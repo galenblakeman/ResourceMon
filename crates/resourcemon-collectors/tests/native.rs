@@ -1,0 +1,64 @@
+//! Checks real readings on whichever platform runs the tests. Assertions hold on virtual machines too.
+
+use std::{thread, time::Duration};
+
+use resourcemon_collectors::SystemCollector;
+use resourcemon_core::Collector;
+
+#[test]
+fn reads_this_machine() {
+    let mut collector = SystemCollector::new().expect("this platform should be supported");
+    let first = collector.collect();
+    assert_eq!(first.system.cpu.total, None, "usage needs two readings");
+    assert!(first.system.disks.iter().all(|disk| disk.read.is_none()));
+
+    thread::sleep(Duration::from_millis(500));
+    let snapshot = collector.collect();
+    let system = &snapshot.system;
+
+    assert!(system.elapsed > first.system.elapsed);
+    assert!(system.uptime_seconds.is_some_and(|seconds| seconds > 0));
+    assert!(!snapshot.info.os.is_empty());
+
+    let total = system.cpu.total.expect("CPU usage");
+    assert!((0.0..=100.0).contains(&total));
+    assert_eq!(system.cpu.logical.len(), snapshot.info.logical_processors);
+    assert!(
+        system
+            .cpu
+            .logical
+            .iter()
+            .all(|cpu| (0.0..=100.0).contains(cpu))
+    );
+
+    let memory = system.memory;
+    assert!(memory.total > 0);
+    assert!(memory.used > 0 && memory.used <= memory.total);
+    assert!(memory.available <= memory.total);
+    assert!(
+        memory
+            .swap_used
+            .is_none_or(|used| used <= memory.swap_total)
+    );
+
+    assert!(system.disks.iter().all(|disk| disk.available <= disk.total));
+    assert!(system.networks.iter().all(|network| {
+        network.receive.is_none_or(|rate| rate >= 0.0)
+            && network.transmit.is_none_or(|rate| rate >= 0.0)
+    }));
+    assert!(
+        system
+            .gpus
+            .iter()
+            .all(|gpu| gpu.usage.is_none_or(|usage| (0.0..=100.0).contains(&usage)))
+    );
+
+    let processes = snapshot.processes.expect("process list");
+    let own = processes
+        .iter()
+        .find(|process| process.key.pid == std::process::id())
+        .expect("this test's process");
+    assert!(own.memory.is_some_and(|memory| memory > 0));
+    assert!(own.cpu.is_some());
+    assert!(!own.name.is_empty());
+}

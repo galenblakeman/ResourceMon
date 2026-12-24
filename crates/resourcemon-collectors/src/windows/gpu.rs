@@ -1,0 +1,203 @@
+//! GPU adapters from DXGI, matched with the load that performance counters report for each.
+
+use std::{collections::HashMap, sync::Arc};
+
+use resourcemon_core::GpuSample;
+
+/// Identifies an adapter until restart.
+type Luid = (u32, u32);
+
+/// Counter values for one pass, added up per adapter.
+#[derive(Default)]
+pub struct Loads {
+    /// Each engine's load, summed over the processes using it.
+    engines: HashMap<(Luid, u32, u32), f64>,
+    memory: HashMap<Luid, f64>,
+}
+
+impl Loads {
+    /// Adds one instance such as `pid_4_luid_0x00000000_0x0000E6F1_phys_0_eng_1_engtype_3D`.
+    pub fn add_engine(&mut self, instance: &str, percent: f64) {
+        if let Some(luid) = luid(instance)
+            && let Some(adapter) = number(instance, "_phys_")
+            && let Some(engine) = number(instance, "_eng_")
+        {
+            *self.engines.entry((luid, adapter, engine)).or_default() += percent;
+        }
+    }
+
+    /// Adds one instance such as `luid_0x00000000_0x0000E6F1_phys_0`.
+    pub fn add_memory(&mut self, instance: &str, bytes: f64) {
+        if let Some(luid) = luid(instance) {
+            *self.memory.entry(luid).or_default() += bytes;
+        }
+    }
+
+    /// The busiest engine, as Task Manager shows. Engines run in parallel, so adding them could pass 100%.
+    fn usage(&self, adapter: Luid) -> Option<f32> {
+        self.engines
+            .iter()
+            .filter(|((luid, ..), _)| *luid == adapter)
+            .map(|(_, percent)| percent.clamp(0.0, 100.0) as f32)
+            .reduce(f32::max)
+    }
+}
+
+fn luid(instance: &str) -> Option<Luid> {
+    let (_, rest) = instance.split_once("luid_0x")?;
+    let (high, rest) = rest.split_once("_0x")?;
+    let low = rest.split('_').next()?;
+    Some((
+        u32::from_str_radix(high, 16).ok()?,
+        u32::from_str_radix(low, 16).ok()?,
+    ))
+}
+
+fn number(instance: &str, label: &str) -> Option<u32> {
+    let (_, rest) = instance.split_once(label)?;
+    rest.split('_').next()?.parse().ok()
+}
+
+struct Adapter {
+    luid: Luid,
+    id: Arc<str>,
+    name: Arc<str>,
+    memory: Option<u64>,
+}
+
+/// The hardware adapters, listed again when Windows says they changed.
+#[derive(Default)]
+pub struct Adapters {
+    dxgi: dxgi::Factory,
+    adapters: Vec<Adapter>,
+}
+
+impl Adapters {
+    pub fn samples(&mut self, loads: &Loads) -> Vec<GpuSample> {
+        if let Some(adapters) = self.dxgi.changed_adapters() {
+            self.adapters = adapters;
+        }
+        self.adapters
+            .iter()
+            .map(|adapter| GpuSample {
+                id: adapter.id.clone(),
+                name: adapter.name.clone(),
+                usage: loads.usage(adapter.luid),
+                memory_used: loads.memory.get(&adapter.luid).map(|bytes| *bytes as u64),
+                memory_total: adapter.memory,
+            })
+            .collect()
+    }
+}
+
+#[allow(unsafe_code)]
+mod dxgi {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
+    };
+
+    use super::Adapter;
+
+    #[derive(Default)]
+    pub struct Factory(Option<IDXGIFactory1>);
+
+    impl Factory {
+        /// Lists the adapters the first time and after a change; otherwise `None`.
+        pub fn changed_adapters(&mut self) -> Option<Vec<Adapter>> {
+            if let Some(factory) = &self.0 {
+                // SAFETY: a COM call on a factory this struct owns.
+                let current = unsafe { factory.IsCurrent() };
+                if current.as_bool() {
+                    return None;
+                }
+            }
+            // SAFETY: has no preconditions; the interface type fixes the returned pointer's type.
+            let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }
+                .inspect_err(|error| tracing::warn!("GPU list unavailable: {error}"))
+                .ok()?;
+            let adapters = (0..)
+                // SAFETY: a COM call on an owned factory. An index past the last adapter returns an error.
+                .map_while(|index| unsafe { factory.EnumAdapters1(index) }.ok())
+                // SAFETY: a COM call on an adapter this closure owns.
+                .filter_map(|adapter| unsafe { adapter.GetDesc1() }.ok())
+                .filter(|adapter| adapter.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0)
+                .map(|adapter| {
+                    let luid = (
+                        adapter.AdapterLuid.HighPart as u32,
+                        adapter.AdapterLuid.LowPart,
+                    );
+                    let name = String::from_utf16_lossy(&adapter.Description);
+                    Adapter {
+                        luid,
+                        id: format!("{:08x}-{:08x}", luid.0, luid.1).into(),
+                        name: name.trim_end_matches('\0').trim().into(),
+                        memory: Some(adapter.DedicatedVideoMemory as u64)
+                            .filter(|bytes| *bytes > 0),
+                    }
+                })
+                .collect();
+            self.0 = Some(factory);
+            Some(adapters)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GPU: Luid = (0, 0xE6F1);
+
+    #[test]
+    fn usage_is_the_busiest_engine_summed_over_processes() {
+        let mut loads = Loads::default();
+        loads.add_engine(
+            "pid_4_luid_0x00000000_0x0000E6F1_phys_0_eng_0_engtype_3D",
+            30.0,
+        );
+        loads.add_engine(
+            "pid_8_luid_0x00000000_0x0000E6F1_phys_0_eng_0_engtype_3D",
+            25.0,
+        );
+        loads.add_engine(
+            "pid_8_luid_0x00000000_0x0000E6F1_phys_0_eng_3_engtype_Copy",
+            50.0,
+        );
+        loads.add_engine(
+            "pid_8_luid_0x00000000_0x0000AAAA_phys_0_eng_0_engtype_3D",
+            99.0,
+        );
+        assert_eq!(loads.usage(GPU), Some(55.0));
+    }
+
+    #[test]
+    fn idle_and_unreported_adapters_differ() {
+        let mut loads = Loads::default();
+        assert_eq!(loads.usage(GPU), None);
+        loads.add_engine(
+            "pid_4_luid_0x00000000_0x0000E6F1_phys_0_eng_0_engtype_3D",
+            0.0,
+        );
+        assert_eq!(loads.usage(GPU), Some(0.0));
+    }
+
+    #[test]
+    fn load_is_capped_and_malformed_names_are_ignored() {
+        let mut loads = Loads::default();
+        for name in [
+            "",
+            "luid_0x",
+            "pid_4_luid_0xZZ_0x1_phys_0_eng_0",
+            "pid_4_luid_0x00000000_0x0000E6F1_phys_0",
+            "pid_4_luid_0x1FFFFFFFF_0x0_phys_0_eng_0",
+        ] {
+            loads.add_engine(name, 10.0);
+        }
+        assert!(loads.engines.is_empty());
+        loads.add_engine(
+            "pid_4_luid_0x00000000_0x0000E6F1_phys_0_eng_0_engtype_3D",
+            180.0,
+        );
+        assert_eq!(loads.usage(GPU), Some(100.0));
+    }
+}

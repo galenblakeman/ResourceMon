@@ -1,0 +1,258 @@
+//! Shared metric models.
+//!
+//! `None` always means "not available", never zero. Percentages are 0 to 100 and rates are bytes per second.
+
+use std::sync::Arc;
+
+/// Everything read in one pass.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub info: Arc<SystemInfo>,
+    pub system: SystemSample,
+    /// `None` when the process list could not be read in this pass.
+    pub processes: Option<Vec<ProcessSample>>,
+}
+
+/// Facts that do not change while the application runs.
+#[derive(Debug, Clone, Default)]
+pub struct SystemInfo {
+    pub os: String,
+    pub architecture: String,
+    pub cpu_model: String,
+    pub physical_cores: Option<usize>,
+    pub logical_processors: usize,
+    pub base_frequency_mhz: Option<u64>,
+}
+
+/// Machine-wide readings. History keeps these, so they hold no per-process data.
+#[derive(Debug, Clone, Default)]
+pub struct SystemSample {
+    /// Monotonic seconds since collection started.
+    pub elapsed: f64,
+    pub uptime_seconds: Option<u64>,
+    pub cpu: CpuSample,
+    pub memory: MemorySample,
+    pub disks: Vec<DiskSample>,
+    pub networks: Vec<NetworkSample>,
+    /// Empty when no GPU was found on this platform.
+    pub gpus: Vec<GpuSample>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CpuSample {
+    /// Share of the whole machine's capacity.
+    pub total: Option<f32>,
+    /// One entry per logical processor, or empty when unavailable.
+    pub logical: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MemorySample {
+    pub total: u64,
+    pub available: u64,
+    pub used: u64,
+    /// Zero when no swap or page file is configured.
+    pub swap_total: u64,
+    pub swap_used: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DiskSample {
+    /// Mount point; unique within a sample.
+    pub id: Arc<str>,
+    /// Display name, including the mount point.
+    pub name: Arc<str>,
+    pub total: u64,
+    pub available: u64,
+    pub read: Option<f64>,
+    pub write: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NetworkSample {
+    /// Interface name; unique within a sample.
+    pub id: Arc<str>,
+    pub receive: Option<f64>,
+    pub transmit: Option<f64>,
+    pub total_received: u64,
+    pub total_transmitted: u64,
+    pub link_bits_per_second: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GpuSample {
+    /// Stable adapter identity; two adapters can share a name.
+    pub id: Arc<str>,
+    pub name: Arc<str>,
+    pub usage: Option<f32>,
+    pub memory_used: Option<u64>,
+    pub memory_total: Option<u64>,
+}
+
+/// Identifies one process lifetime. The start token stops a reused PID inheriting an earlier process's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ProcessKey {
+    pub pid: u32,
+    /// Opaque; units depend on the platform.
+    pub started: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProcessSample {
+    pub key: ProcessKey,
+    pub name: Arc<str>,
+    /// Share of the whole machine's capacity, so all processes add up to at most 100.
+    pub cpu: Option<f32>,
+    /// Resident memory, including shared pages.
+    pub memory: Option<u64>,
+}
+
+impl MemorySample {
+    pub fn used_percent(&self) -> Option<f32> {
+        percent(self.used, self.total)
+    }
+
+    pub fn swap_percent(&self) -> Option<f32> {
+        percent(self.swap_used?, self.swap_total)
+    }
+}
+
+impl DiskSample {
+    pub fn used_percent(&self) -> Option<f32> {
+        percent(self.total.saturating_sub(self.available), self.total)
+    }
+
+    pub fn throughput(&self) -> Option<f64> {
+        sum([self.read, self.write])
+    }
+}
+
+impl NetworkSample {
+    pub fn throughput(&self) -> Option<f64> {
+        sum([self.receive, self.transmit])
+    }
+}
+
+impl GpuSample {
+    pub fn memory_percent(&self) -> Option<f32> {
+        percent(self.memory_used?, self.memory_total?)
+    }
+}
+
+impl SystemSample {
+    pub fn disk_read(&self) -> Option<f64> {
+        sum(self.disks.iter().map(|disk| disk.read))
+    }
+
+    pub fn disk_write(&self) -> Option<f64> {
+        sum(self.disks.iter().map(|disk| disk.write))
+    }
+
+    /// The interface carrying the most traffic.
+    ///
+    /// Interfaces must not be added up: virtual switches, bridges and VPNs repeat the traffic of the adapter below.
+    pub fn busiest_network(&self) -> Option<&NetworkSample> {
+        first_max(&self.networks, |network| network.throughput())
+    }
+
+    /// The adapter with the highest load, or the first one when no load is reported.
+    pub fn busiest_gpu(&self) -> Option<&GpuSample> {
+        first_max(&self.gpus, |gpu| gpu.usage.map(f64::from))
+    }
+}
+
+/// The first item with the highest value, or the first item when no value is available.
+fn first_max<T>(items: &[T], value: impl Fn(&T) -> Option<f64>) -> Option<&T> {
+    let mut best = items.first()?;
+    for item in &items[1..] {
+        if value(item) > value(best) {
+            best = item;
+        }
+    }
+    Some(best)
+}
+
+fn percent(used: u64, total: u64) -> Option<f32> {
+    (total > 0).then(|| (100.0 * used as f64 / total as f64).clamp(0.0, 100.0) as f32)
+}
+
+/// Adds the available values. `None` only when nothing is available.
+fn sum(values: impl IntoIterator<Item = Option<f64>>) -> Option<f64> {
+    values.into_iter().flatten().reduce(|a, b| a + b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gpu(id: &str, usage: Option<f32>) -> GpuSample {
+        GpuSample {
+            id: id.into(),
+            name: id.into(),
+            usage,
+            memory_used: None,
+            memory_total: None,
+        }
+    }
+
+    #[test]
+    fn percentages_need_a_total() {
+        let memory = MemorySample {
+            total: 200,
+            used: 50,
+            ..Default::default()
+        };
+        assert_eq!(memory.used_percent(), Some(25.0));
+        assert_eq!(memory.swap_percent(), None);
+    }
+
+    #[test]
+    fn percentages_stay_in_range() {
+        assert_eq!(percent(300, 200), Some(100.0));
+        assert_eq!(percent(u64::MAX, u64::MAX), Some(100.0));
+    }
+
+    #[test]
+    fn sums_skip_missing_values_but_do_not_invent_zero() {
+        assert_eq!(sum([Some(1.0), None, Some(2.0)]), Some(3.0));
+        assert_eq!(sum([None, None]), None);
+        assert_eq!(SystemSample::default().disk_read(), None);
+    }
+
+    #[test]
+    fn mirrored_interfaces_are_not_added_together() {
+        let network = |id: &str, rate| NetworkSample {
+            id: id.into(),
+            receive: rate,
+            transmit: Some(1.0),
+            total_received: 0,
+            total_transmitted: 0,
+            link_bits_per_second: None,
+        };
+        let sample = SystemSample {
+            networks: vec![
+                network("idle", Some(0.0)),
+                network("Ethernet", Some(500.0)),
+                network("vEthernet", Some(500.0)),
+            ],
+            ..Default::default()
+        };
+        let busiest = sample.busiest_network().unwrap();
+        assert_eq!(
+            (&*busiest.id, busiest.throughput()),
+            ("Ethernet", Some(501.0))
+        );
+    }
+
+    #[test]
+    fn busiest_gpu_prefers_reported_load_then_order() {
+        let mut sample = SystemSample::default();
+        assert!(sample.busiest_gpu().is_none());
+        sample.gpus = vec![gpu("a", None), gpu("b", None)];
+        assert_eq!(&*sample.busiest_gpu().unwrap().id, "a");
+        sample.gpus = vec![gpu("a", None), gpu("b", Some(0.0)), gpu("c", Some(0.0))];
+        assert_eq!(&*sample.busiest_gpu().unwrap().id, "b");
+        sample.gpus.push(gpu("d", Some(9.0)));
+        assert_eq!(&*sample.busiest_gpu().unwrap().id, "d");
+    }
+}

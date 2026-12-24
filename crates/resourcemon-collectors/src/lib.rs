@@ -1,0 +1,235 @@
+//! Reads this machine without administrator rights.
+//!
+//! `sysinfo` supplies what it measures correctly everywhere. The `platform` module supplies processes, GPUs,
+//! network interfaces and page-file use, which need native calls on Windows; see `docs/adr/0003-native-windows-collectors.md`.
+
+use std::{
+    collections::HashSet,
+    ffi::OsStr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use resourcemon_core::{
+    Collector, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessSample,
+    RateTable, Snapshot, SystemInfo, SystemSample,
+};
+use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, System};
+
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod platform;
+#[cfg(not(windows))]
+#[path = "unix.rs"]
+mod platform;
+
+/// Volumes come and go and fill up slowly, so their list and capacity are read less often than their I/O.
+const DISK_LIST_INTERVAL: Duration = Duration::from_secs(10);
+
+/// What the native half of a pass returns.
+#[derive(Default)]
+struct PlatformSample {
+    processes: Option<Vec<ProcessSample>>,
+    gpus: Vec<GpuSample>,
+    swap_used: Option<u64>,
+}
+
+/// One network interface as the platform counts it.
+struct InterfaceCounters {
+    name: String,
+    received: u64,
+    transmitted: u64,
+    link_bits_per_second: Option<u64>,
+}
+
+/// Collects from the current machine. Create it on the thread that will use it: opening counters is slow.
+pub struct SystemCollector {
+    info: Arc<SystemInfo>,
+    system: System,
+    disks: Option<Disks>,
+    platform: platform::Platform,
+    disk_rates: RateTable,
+    network_rates: RateTable,
+    started: Instant,
+    last_pass: Option<Instant>,
+    disks_listed: Option<Instant>,
+}
+
+impl SystemCollector {
+    /// Fails only when this operating system is not supported at all.
+    pub fn new() -> Result<Self, sysinfo::Error> {
+        let mut system = System::new()?;
+        system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_frequency().with_usage());
+        let info = Arc::new(system_info(&system));
+        Ok(Self {
+            platform: platform::Platform::new(info.logical_processors),
+            info,
+            system,
+            disks: available("disks", Disks::new()),
+            disk_rates: RateTable::default(),
+            network_rates: RateTable::default(),
+            started: Instant::now(),
+            last_pass: None,
+            disks_listed: None,
+        })
+    }
+
+    fn cpu(&mut self, first_pass: bool) -> CpuSample {
+        self.system.refresh_cpu_usage();
+        if first_pass {
+            // Usage is a difference between two readings, so the first pass has none.
+            return CpuSample::default();
+        }
+        let percent = |value: f32| value.clamp(0.0, 100.0);
+        CpuSample {
+            total: Some(self.system.global_cpu_usage())
+                .filter(|value| value.is_finite())
+                .map(percent),
+            logical: self
+                .system
+                .cpus()
+                .iter()
+                .map(|cpu| percent(cpu.usage()))
+                .collect(),
+        }
+    }
+
+    fn memory(&mut self, swap_used: Option<u64>) -> MemorySample {
+        self.system.refresh_memory();
+        MemorySample {
+            total: self.system.total_memory(),
+            available: self.system.available_memory(),
+            used: self.system.used_memory(),
+            swap_total: self.system.total_swap(),
+            swap_used,
+        }
+    }
+
+    fn disks(&mut self, now: Instant, seconds: f64) -> Vec<DiskSample> {
+        let Some(disks) = &mut self.disks else {
+            return Vec::new();
+        };
+        if self
+            .disks_listed
+            .is_none_or(|listed| now - listed >= DISK_LIST_INTERVAL)
+        {
+            self.disks_listed = Some(now);
+            disks.refresh_specifics(
+                true,
+                DiskRefreshKind::nothing().with_storage().with_io_usage(),
+            );
+        } else {
+            for disk in disks.iter_mut() {
+                disk.refresh_specifics(DiskRefreshKind::nothing().with_io_usage());
+            }
+        }
+
+        self.disk_rates.begin(seconds);
+        let mut devices = HashSet::new();
+        disks
+            .iter()
+            // Linux names a device once per mount, so bind mounts and subvolumes would count its I/O repeatedly.
+            .filter(|disk| !cfg!(target_os = "linux") || devices.insert(disk.name()))
+            .filter(|disk| disk.total_space() > 0)
+            .map(|disk| {
+                let id: Arc<str> = disk.mount_point().to_string_lossy().into();
+                let usage = disk.usage();
+                let (read, write) =
+                    self.disk_rates
+                        .update(&id, usage.total_read_bytes, usage.total_written_bytes);
+                DiskSample {
+                    name: disk_name(disk.name(), &id),
+                    id,
+                    total: disk.total_space(),
+                    available: disk.available_space(),
+                    read,
+                    write,
+                }
+            })
+            .collect()
+    }
+
+    fn networks(&mut self, seconds: f64) -> Vec<NetworkSample> {
+        self.network_rates.begin(seconds);
+        let mut samples: Vec<_> = self
+            .platform
+            .networks()
+            .into_iter()
+            .map(|interface| {
+                let id: Arc<str> = interface.name.into();
+                let (receive, transmit) =
+                    self.network_rates
+                        .update(&id, interface.received, interface.transmitted);
+                NetworkSample {
+                    id,
+                    receive,
+                    transmit,
+                    total_received: interface.received,
+                    total_transmitted: interface.transmitted,
+                    link_bits_per_second: interface.link_bits_per_second,
+                }
+            })
+            .collect();
+        // Platforms list interfaces in any order; without this, rows would change places.
+        samples.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        samples
+    }
+}
+
+impl Collector for SystemCollector {
+    fn collect(&mut self) -> Snapshot {
+        let now = Instant::now();
+        let seconds = self
+            .last_pass
+            .map_or(0.0, |last| (now - last).as_secs_f64());
+        let first_pass = self.last_pass.replace(now).is_none();
+
+        let cpu = self.cpu(first_pass);
+        let platform = self.platform.collect(&mut self.system);
+        Snapshot {
+            info: self.info.clone(),
+            system: SystemSample {
+                elapsed: (now - self.started).as_secs_f64(),
+                uptime_seconds: System::uptime().ok(),
+                cpu,
+                memory: self.memory(platform.swap_used),
+                disks: self.disks(now, seconds),
+                networks: self.networks(seconds),
+                gpus: platform.gpus,
+            },
+            processes: platform.processes,
+        }
+    }
+}
+
+fn system_info(system: &System) -> SystemInfo {
+    let cpu = system.cpus().first();
+    SystemInfo {
+        os: System::long_os_version()
+            .or_else(|_| System::name())
+            .unwrap_or_else(|_| std::env::consts::OS.into()),
+        architecture: System::cpu_arch(),
+        cpu_model: cpu.map_or_else(String::new, |cpu| cpu.brand().trim().into()),
+        physical_cores: System::physical_core_count().ok(),
+        logical_processors: system.cpus().len().max(1),
+        base_frequency_mhz: cpu.map(|cpu| cpu.frequency()).filter(|mhz| *mhz > 0),
+    }
+}
+
+fn available<T>(what: &str, result: Result<T, sysinfo::Error>) -> Option<T> {
+    result
+        .inspect_err(|error| tracing::warn!("{what} unavailable: {error}"))
+        .ok()
+}
+
+/// Windows labels volumes; elsewhere the mount point is the name people recognize.
+fn disk_name(label: &OsStr, mount: &Arc<str>) -> Arc<str> {
+    if !cfg!(windows) {
+        return mount.clone();
+    }
+    let mount = mount.trim_end_matches('\\');
+    match label.to_string_lossy() {
+        label if label.is_empty() => mount.into(),
+        label => format!("{label} ({mount})").into(),
+    }
+}

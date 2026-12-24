@@ -1,0 +1,109 @@
+//! Readings as text. Missing readings are a dash, never zero.
+
+pub const MISSING: &str = "–";
+
+pub fn percent(value: Option<f32>) -> String {
+    value.map_or_else(|| MISSING.into(), |value| format!("{value:.0}%"))
+}
+
+/// One decimal, for tables, where small differences matter.
+pub fn percent_exact(value: Option<f32>) -> String {
+    value.map_or_else(|| MISSING.into(), |value| format!("{value:.1}%"))
+}
+
+/// Memory and capacity, in binary units.
+pub fn bytes(value: Option<u64>) -> String {
+    let units = ["B", "KiB", "MiB", "GiB", "TiB"];
+    value.map_or_else(
+        || MISSING.into(),
+        |value| scaled(value as f64, 1024.0, &units),
+    )
+}
+
+/// Throughput, in decimal units.
+pub fn rate(value: Option<f64>) -> String {
+    let units = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"];
+    value.map_or_else(|| MISSING.into(), |value| scaled(value, 1000.0, &units))
+}
+
+pub fn link_speed(bits_per_second: Option<u64>) -> String {
+    let units = ["bps", "Kbps", "Mbps", "Gbps", "Tbps"];
+    bits_per_second.map_or_else(
+        || MISSING.into(),
+        |bits| scaled(bits as f64, 1000.0, &units),
+    )
+}
+
+fn scaled(mut value: f64, base: f64, units: &[&str]) -> String {
+    let mut unit = 0;
+    // Compare what will be shown, so that 1023.96 KiB reads as 1.0 MiB rather than 1024.0 KiB.
+    while unit + 1 < units.len() && (value * 10.0).round() / 10.0 >= base {
+        value /= base;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{value:.0} {}", units[unit])
+    } else {
+        format!("{value:.1} {}", units[unit])
+    }
+}
+
+pub fn uptime(seconds: Option<u64>) -> String {
+    let Some(seconds) = seconds else {
+        return MISSING.into();
+    };
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3_600 % 24, seconds / 60 % 60);
+    if days > 0 {
+        format!("{days} d {hours} h {minutes} min")
+    } else if hours > 0 {
+        format!("{hours} h {minutes} min")
+    } else {
+        format!("{minutes} min")
+    }
+}
+
+/// A time before now on a chart, given as negative seconds.
+pub fn ago(seconds: f64) -> String {
+    let seconds = seconds.abs().round() as u64;
+    match seconds {
+        0 => "now".into(),
+        1..120 => format!("{seconds} s ago"),
+        _ if seconds.is_multiple_of(60) => format!("{} min ago", seconds / 60),
+        _ => format!("{} min {} s ago", seconds / 60, seconds % 60),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_is_not_zero() {
+        assert_eq!(percent(None), MISSING);
+        assert_eq!(percent(Some(0.0)), "0%");
+        assert_eq!(rate(None), MISSING);
+        assert_eq!(rate(Some(0.0)), "0 B/s");
+        assert_eq!(bytes(None), MISSING);
+    }
+
+    #[test]
+    fn units_step_up_after_rounding() {
+        assert_eq!(bytes(Some(1023)), "1023 B");
+        assert_eq!(bytes(Some(1024)), "1.0 KiB");
+        assert_eq!(bytes(Some(1024 * 1024 - 1)), "1.0 MiB");
+        assert_eq!(bytes(Some(u64::MAX)), "16777216.0 TiB");
+        assert_eq!(rate(Some(999.96)), "1.0 KB/s");
+        assert_eq!(link_speed(Some(2_500_000_000)), "2.5 Gbps");
+    }
+
+    #[test]
+    fn durations_drop_empty_leading_units() {
+        assert_eq!(uptime(Some(59)), "0 min");
+        assert_eq!(uptime(Some(3_660)), "1 h 1 min");
+        assert_eq!(uptime(Some(180_000)), "2 d 2 h 0 min");
+        assert_eq!(ago(-0.2), "now");
+        assert_eq!(ago(-45.0), "45 s ago");
+        assert_eq!(ago(-150.0), "2 min 30 s ago");
+        assert_eq!(ago(-300.0), "5 min ago");
+    }
+}

@@ -151,21 +151,23 @@ impl SystemSample {
     /// The interface carrying the most traffic.
     ///
     /// Interfaces must not be added up: virtual switches, bridges and VPNs repeat the traffic of the adapter below.
+    /// Such copies are read moments apart, so a small lead does not displace an earlier interface.
     pub fn busiest_network(&self) -> Option<&NetworkSample> {
-        first_max(&self.networks, |network| network.throughput())
+        first_max(&self.networks, 1.1, |network| network.throughput())
     }
 
     /// The adapter with the highest load, or the first one when no load is reported.
     pub fn busiest_gpu(&self) -> Option<&GpuSample> {
-        first_max(&self.gpus, |gpu| gpu.usage.map(f64::from))
+        first_max(&self.gpus, 1.0, |gpu| gpu.usage.map(f64::from))
     }
 }
 
-/// The first item with the highest value, or the first item when no value is available.
-fn first_max<T>(items: &[T], value: impl Fn(&T) -> Option<f64>) -> Option<&T> {
+/// The item with the highest value, or the first item when no value is available.
+/// An item only displaces an earlier one when it is more than `lead` times as high.
+fn first_max<T>(items: &[T], lead: f64, value: impl Fn(&T) -> Option<f64>) -> Option<&T> {
     let mut best = items.first()?;
     for item in &items[1..] {
-        if value(item) > value(best) {
+        if value(item) > value(best).map(|best| best * lead) {
             best = item;
         }
     }
@@ -233,7 +235,7 @@ mod tests {
             networks: vec![
                 network("idle", Some(0.0)),
                 network("Ethernet", Some(500.0)),
-                network("vEthernet", Some(500.0)),
+                network("vEthernet", Some(520.0)),
             ],
             ..Default::default()
         };

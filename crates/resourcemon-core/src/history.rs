@@ -62,22 +62,32 @@ impl History {
         self.samples.back().map(|entry| &entry.sample)
     }
 
+    /// Every kept sample, oldest first.
+    pub fn samples(&self) -> impl Iterator<Item = &SystemSample> {
+        self.samples.iter().map(|entry| &entry.sample)
+    }
+
     /// Splits one metric into unbroken runs of `[elapsed, value]`, broken where readings are missing.
-    pub fn runs(&self, metric: impl Fn(&SystemSample) -> Option<f64>) -> Vec<Vec<[f64; 2]>> {
+    ///
+    /// Samples closer together than `resolution` seconds are thinned to their lowest and highest, so a short spike
+    /// stays visible on a long chart. Zero keeps every sample.
+    pub fn runs(
+        &self,
+        resolution: f64,
+        metric: impl Fn(&SystemSample) -> Option<f64>,
+    ) -> Vec<Vec<[f64; 2]>> {
         let mut runs = Vec::new();
-        let mut run = Vec::new();
+        let mut run = Thinned::new(resolution);
         for entry in &self.samples {
             let value = metric(&entry.sample).filter(|value| value.is_finite());
-            if (entry.after_gap || value.is_none()) && !run.is_empty() {
-                runs.push(std::mem::take(&mut run));
+            if entry.after_gap || value.is_none() {
+                runs.extend(run.take());
             }
             if let Some(value) = value {
                 run.push([entry.sample.elapsed, value]);
             }
         }
-        if !run.is_empty() {
-            runs.push(run);
-        }
+        runs.extend(run.take());
         runs
     }
 
@@ -94,6 +104,68 @@ impl History {
         {
             self.samples.pop_front();
         }
+    }
+}
+
+/// One unbroken run being thinned.
+struct Thinned {
+    resolution: f64,
+    points: Vec<[f64; 2]>,
+    /// The current bucket with its lowest and highest points. Buckets follow absolute time, so that points do not
+    /// shift between them as the chart scrolls.
+    bucket: Option<(f64, [f64; 2], [f64; 2])>,
+}
+
+impl Thinned {
+    fn new(resolution: f64) -> Self {
+        Self {
+            resolution,
+            points: Vec::new(),
+            bucket: None,
+        }
+    }
+
+    fn push(&mut self, point: [f64; 2]) {
+        if self.resolution <= 0.0 {
+            self.points.push(point);
+            return;
+        }
+        let index = (point[0] / self.resolution).floor();
+        match &mut self.bucket {
+            Some((current, low, high)) if *current == index => {
+                if point[1] < low[1] {
+                    *low = point;
+                }
+                if point[1] > high[1] {
+                    *high = point;
+                }
+            }
+            _ => {
+                self.flush();
+                self.bucket = Some((index, point, point));
+            }
+        }
+    }
+
+    fn flush(&mut self) {
+        let Some((_, low, high)) = self.bucket.take() else {
+            return;
+        };
+        let (first, second) = if low[0] <= high[0] {
+            (low, high)
+        } else {
+            (high, low)
+        };
+        self.points.push(first);
+        if first != second {
+            self.points.push(second);
+        }
+    }
+
+    /// Ends the run and returns it, unless it is empty.
+    fn take(&mut self) -> Option<Vec<[f64; 2]>> {
+        self.flush();
+        (!self.points.is_empty()).then(|| std::mem::take(&mut self.points))
     }
 }
 
@@ -123,7 +195,7 @@ mod tests {
             history.push(sample(second.into(), Some(1.0)), SECOND);
         }
         assert_eq!(history.len(), 11);
-        assert_eq!(history.runs(cpu)[0][0][0], 89.0);
+        assert_eq!(history.runs(0.0, cpu)[0][0][0], 89.0);
     }
 
     #[test]
@@ -160,7 +232,7 @@ mod tests {
             history.push(sample(elapsed, value), SECOND);
         }
         assert_eq!(
-            history.runs(cpu),
+            history.runs(0.0, cpu),
             vec![
                 vec![[0.0, 1.0], [1.0, 2.0]],
                 vec![[3.0, 3.0]],
@@ -170,7 +242,21 @@ mod tests {
     }
 
     #[test]
+    fn thinning_keeps_spikes_and_order() {
+        let mut history = History::new(Duration::from_secs(1_000));
+        for second in 0..600 {
+            let value = if second == 333 { 99.0 } else { 5.0 };
+            history.push(sample(second.into(), Some(value)), SECOND);
+        }
+        let runs = history.runs(10.0, cpu);
+        assert_eq!(runs.len(), 1);
+        assert!(runs[0].len() <= 120);
+        assert!(runs[0].contains(&[333.0, 99.0]));
+        assert!(runs[0].is_sorted_by(|a, b| a[0] < b[0]));
+    }
+
+    #[test]
     fn empty_history_has_no_runs() {
-        assert!(History::new(SECOND).runs(cpu).is_empty());
+        assert!(History::new(SECOND).runs(0.0, cpu).is_empty());
     }
 }

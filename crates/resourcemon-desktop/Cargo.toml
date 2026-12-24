@@ -1,0 +1,42 @@
+[package]
+name = "resourcemon-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "resourcemon"
+path = "src/main.rs"
+
+[dependencies]
+dirs = "7"
+eframe = { version = "0.38.1", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "glow",
+    # Process names can be in any script; this finds a font on the system when the bundled ones lack one.
+    "system_fonts",
+    "wayland",
+    "x11",
+] }
+egui_extras = { version = "0.38.1", default-features = false }
+egui_plot = "0.39"
+resourcemon-collectors.workspace = true
+resourcemon-core.workspace = true
+serde = { version = "1", features = ["derive"] }
+toml = "1.2"
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "tracing-log"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Not used directly: turns on the window frame that GNOME on Wayland expects applications to draw.
+winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita", "wayland-dlopen"] }
+
+[dev-dependencies]
+egui_kittest = "0.38.1"
+tempfile = "3"
+
+[lints]
+workspace = true

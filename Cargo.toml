@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 resourcemon-core = { path = "crates/resourcemon-core" }
+resourcemon-collectors = { path = "crates/resourcemon-collectors" }
 tracing = "0.1.45"
 
 [workspace.lints.rust]

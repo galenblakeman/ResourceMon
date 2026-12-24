@@ -1,0 +1,547 @@
+//! Application state, navigation and the settings page.
+
+use std::sync::Arc;
+
+use eframe::egui::{
+    self, Align, Button, ComboBox, Frame, Layout, Margin, Panel, RichText, ScrollArea, Stroke, Ui,
+    Vec2,
+};
+use resourcemon_core::{History, ProcessSample, Sampler, SamplerStatus, SystemInfo, SystemSample};
+
+use crate::{
+    pages,
+    processes::ProcessPage,
+    settings::{self, Store, Theme},
+    theme, widgets,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Overview,
+    Processes,
+    Cpu,
+    Memory,
+    Gpu,
+    Disk,
+    Network,
+    Settings,
+}
+
+impl Page {
+    pub const ALL: [Self; 8] = [
+        Self::Overview,
+        Self::Processes,
+        Self::Cpu,
+        Self::Memory,
+        Self::Gpu,
+        Self::Disk,
+        Self::Network,
+        Self::Settings,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::Processes => "Processes",
+            Self::Cpu => "CPU",
+            Self::Memory => "Memory",
+            Self::Gpu => "GPU",
+            Self::Disk => "Disk",
+            Self::Network => "Network",
+            Self::Settings => "Settings",
+        }
+    }
+}
+
+/// Everything the pages show, filled from the sampler.
+pub struct Readings {
+    pub info: Arc<SystemInfo>,
+    pub history: History,
+    /// `None` when the latest pass could not list processes.
+    pub processes: Option<Vec<ProcessSample>>,
+}
+
+impl Readings {
+    pub fn latest(&self) -> Option<&SystemSample> {
+        self.history.latest()
+    }
+}
+
+/// Devices chosen on their pages, by ID. `None` follows the busiest or first one.
+#[derive(Default)]
+pub struct Selections {
+    pub gpu: Option<Arc<str>>,
+    pub disk: Option<Arc<str>>,
+    pub network: Option<Arc<str>>,
+}
+
+pub struct App {
+    store: Store,
+    sampler: Sampler,
+    status: SamplerStatus,
+    readings: Readings,
+    page: Page,
+    selections: Selections,
+    process_page: ProcessPage,
+}
+
+impl App {
+    pub fn new(ctx: &egui::Context, store: Store, sampler: Sampler) -> Self {
+        theme::install(ctx, store.settings.theme);
+        Self {
+            readings: Readings {
+                info: Arc::default(),
+                history: History::new(store.settings.history()),
+                processes: None,
+            },
+            store,
+            sampler,
+            status: SamplerStatus::Running,
+            page: Page::Overview,
+            selections: Selections::default(),
+            process_page: ProcessPage::default(),
+        }
+    }
+
+    /// Takes in waiting snapshots. Also runs while the window is hidden, so history has no hole afterwards.
+    fn receive(&mut self) {
+        let interval = self.store.settings.interval();
+        let (readings, process_page) = (&mut self.readings, &mut self.process_page);
+        self.status = self.sampler.drain(|snapshot| {
+            readings.info = snapshot.info;
+            readings.history.push(snapshot.system, interval);
+            readings.processes = snapshot.processes;
+            process_page.invalidate();
+        });
+    }
+
+    fn show(&mut self, ui: &mut Ui) {
+        let palette = theme::palette(ui);
+        Panel::left("navigation")
+            .exact_size(208.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(
+                Frame::new()
+                    .fill(palette.card)
+                    .inner_margin(Margin::symmetric(10, 16)),
+            )
+            .show(ui, |ui| self.navigation(ui));
+
+        egui::CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(palette.background)
+                    .inner_margin(Margin::symmetric(20, 16)),
+            )
+            .show(ui, |ui| {
+                ui.heading(self.page.title());
+                ui.add_space(4.0);
+                self.problems(ui);
+                if self.page == Page::Processes {
+                    // The table scrolls by itself, so that only visible rows are drawn.
+                    self.process_page
+                        .show(ui, self.readings.processes.as_deref());
+                    return;
+                }
+                ScrollArea::vertical()
+                    .id_salt(self.page.title())
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        // Keeps cards clear of the scroll bar.
+                        ui.set_max_width(ui.available_width() - 6.0);
+                        if self.page == Page::Settings {
+                            self.settings(ui);
+                        } else {
+                            pages::show(ui, self.page, &self.readings, &mut self.selections);
+                        }
+                    });
+            });
+    }
+
+    fn navigation(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.label(RichText::new("ResourceMon").strong().size(17.0));
+        });
+        ui.add_space(10.0);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for page in Page::ALL {
+            let value = self
+                .readings
+                .latest()
+                .map_or_else(String::new, |sample| pages::headline(page, sample));
+            let selected = self.page == page;
+            let mut button = Button::selectable(selected, page.title())
+                .min_size(Vec2::new(ui.available_width(), 34.0));
+            if !value.is_empty() {
+                button = button.right_text(RichText::new(value).small().weak());
+            }
+            if ui.add(button).clicked() {
+                self.page = page;
+            }
+        }
+    }
+
+    fn problems(&self, ui: &mut Ui) {
+        let color = theme::palette(ui).critical;
+        let problem = |ui: &mut Ui, text: &str| {
+            Frame::new()
+                .stroke(Stroke::new(1.5, color))
+                .corner_radius(8)
+                .inner_margin(10)
+                .show(ui, |ui| ui.label(text));
+            ui.add_space(4.0);
+        };
+        if self.status == SamplerStatus::Stopped {
+            problem(
+                ui,
+                "Collection stopped unexpectedly. These readings are old. Restart ResourceMon to continue.",
+            );
+        }
+        if let Some(text) = &self.store.problem {
+            problem(ui, text);
+        }
+    }
+
+    fn settings(&mut self, ui: &mut Ui) {
+        let before = self.store.settings.clone();
+        let settings = &mut self.store.settings;
+        widgets::card(ui, |ui| {
+            choice(ui, "Theme", "", |ui| {
+                for (theme, name) in [
+                    (Theme::Dark, "Dark"),
+                    (Theme::Light, "Light"),
+                    (Theme::System, "System"),
+                ] {
+                    ui.selectable_value(&mut settings.theme, theme, name);
+                }
+            });
+            ui.separator();
+            let note = "Shorter intervals use more processor time.";
+            choice(ui, "Sampling interval", note, |ui| {
+                let name = |ms: u32| format!("{} s", f64::from(ms) / 1_000.0);
+                let selected = name(settings.interval_ms);
+                select(ui, "interval", selected, |ui| {
+                    for ms in settings::INTERVALS_MS {
+                        ui.selectable_value(&mut settings.interval_ms, ms, name(ms));
+                    }
+                });
+            });
+            ui.separator();
+            let note =
+                "Also how long readings are kept. They are held in memory and cleared on exit.";
+            choice(ui, "Chart history", note, |ui| {
+                let name = |minutes: u32| format!("{minutes} min");
+                let selected = name(settings.history_minutes);
+                select(ui, "history", selected, |ui| {
+                    for minutes in settings::HISTORY_MINUTES {
+                        ui.selectable_value(&mut settings.history_minutes, minutes, name(minutes));
+                    }
+                });
+            });
+        });
+        if let Some(path) = self.store.path() {
+            let text = format!("Saved in {}", path.display());
+            ui.label(RichText::new(text).small().weak());
+        }
+        if self.sampler.dropped() > 0 {
+            let text = format!(
+                "{} samples were skipped because the window was not responding.",
+                self.sampler.dropped()
+            );
+            ui.label(RichText::new(text).small().weak());
+        }
+        ui.label(
+            RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
+                .small()
+                .weak(),
+        );
+
+        let after = &self.store.settings;
+        if *after != before {
+            if after.theme != before.theme {
+                theme::select(ui.ctx(), after.theme);
+            }
+            if after.interval_ms != before.interval_ms {
+                self.sampler.set_interval(after.interval());
+            }
+            self.readings.history.set_span(after.history());
+            self.store.save();
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.receive();
+        ctx.input(|input| {
+            let viewport = input.viewport();
+            let resized = [viewport.maximized, viewport.minimized, viewport.fullscreen]
+                .iter()
+                .all(|state| *state != Some(true));
+            // The size to restore is the one chosen by hand, not a maximized or hidden one.
+            if resized
+                && let Some(rect) = viewport.inner_rect
+                && rect.width() >= settings::MIN_WINDOW[0]
+                && rect.height() >= settings::MIN_WINDOW[1]
+            {
+                self.store.settings.window = rect.size().into();
+            }
+        });
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.store.save();
+    }
+}
+
+/// One setting. Its controls are added from right to left.
+fn choice(ui: &mut Ui, label: &str, note: &str, control: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(40.0);
+        ui.vertical(|ui| {
+            ui.label(label);
+            if !note.is_empty() {
+                ui.label(RichText::new(note).small().weak());
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            control(ui);
+        });
+    });
+}
+
+pub fn select(ui: &mut Ui, id: &str, selected: String, options: impl FnOnce(&mut Ui)) {
+    ComboBox::from_id_salt(id)
+        .selected_text(selected)
+        .width(160.0)
+        .show_ui(ui, options);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::mpsc, time::Duration};
+
+    use egui_kittest::{Harness, kittest::Queryable};
+    use resourcemon_core::{
+        Collector, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessKey,
+        Snapshot,
+    };
+
+    use super::*;
+
+    /// Replays snapshots, then repeats the last one.
+    struct Script(Vec<Snapshot>);
+
+    impl Collector for Script {
+        fn collect(&mut self) -> Snapshot {
+            if self.0.len() > 1 {
+                self.0.remove(0)
+            } else {
+                self.0[0].clone()
+            }
+        }
+    }
+
+    fn process(pid: u32, name: &str, cpu: f32) -> ProcessSample {
+        ProcessSample {
+            key: ProcessKey { pid, started: 1 },
+            name: name.into(),
+            cpu: Some(cpu),
+            memory: Some(1 << 20),
+        }
+    }
+
+    fn full(elapsed: f64, processes: Vec<ProcessSample>) -> Snapshot {
+        let info = SystemInfo {
+            os: "Test OS".into(),
+            cpu_model: "Test CPU".into(),
+            logical_processors: 2,
+            ..Default::default()
+        };
+        let system = SystemSample {
+            elapsed,
+            uptime_seconds: Some(90),
+            cpu: CpuSample {
+                total: Some(42.0),
+                logical: vec![40.0, 44.0],
+            },
+            memory: MemorySample {
+                total: 16 << 30,
+                available: 12 << 30,
+                used: 4 << 30,
+                swap_total: 1 << 30,
+                swap_used: None,
+            },
+            disks: vec![DiskSample {
+                id: "c".into(),
+                name: "Main (C:)".into(),
+                total: 100 << 30,
+                available: 25 << 30,
+                read: Some(5e6),
+                write: Some(0.0),
+            }],
+            networks: vec![NetworkSample {
+                id: "Ethernet".into(),
+                receive: Some(1e6),
+                transmit: Some(2e3),
+                total_received: 1,
+                total_transmitted: 2,
+                link_bits_per_second: Some(1_000_000_000),
+            }],
+            gpus: vec![GpuSample {
+                id: "0".into(),
+                name: "Test GPU".into(),
+                usage: None,
+                memory_used: None,
+                memory_total: Some(8 << 30),
+            }],
+        };
+        Snapshot {
+            info: Arc::new(info),
+            system,
+            processes: Some(processes),
+        }
+    }
+
+    fn empty() -> Snapshot {
+        Snapshot {
+            info: Arc::default(),
+            system: SystemSample::default(),
+            processes: None,
+        }
+    }
+
+    /// Runs the app on `snapshots`, all of which arrive before it is returned.
+    fn harness(snapshots: Vec<Snapshot>) -> Harness<'static, App> {
+        let (notify, notified) = mpsc::channel();
+        let count = snapshots.len();
+        let sampler = Sampler::start(
+            Duration::from_millis(1),
+            move || Script(snapshots),
+            move || {
+                let _ = notify.send(());
+            },
+        )
+        .unwrap();
+        for _ in 0..count {
+            notified.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        // The script would otherwise go on repeating itself during the test.
+        sampler.set_interval(Duration::from_secs(3_600));
+        let mut store = Store::open(None);
+        store.problem = None;
+        let mut themed = false;
+        Harness::builder()
+            .with_size(Vec2::new(1_100.0, 900.0))
+            .build_ui_state(
+                move |ui, app: &mut App| {
+                    // A style applies from the next frame, so this one cannot draw with it yet.
+                    if !std::mem::replace(&mut themed, true) {
+                        theme::install(ui.ctx(), Theme::Dark);
+                        return;
+                    }
+                    app.receive();
+                    app.show(ui);
+                },
+                App::new(&egui::Context::default(), store, sampler),
+            )
+    }
+
+    fn open(harness: &mut Harness<'_, App>, page: Page) {
+        harness.state_mut().page = page;
+        harness.run_steps(3);
+    }
+
+    #[test]
+    fn every_page_works_with_and_without_readings() {
+        for snapshots in [vec![empty()], vec![full(0.0, vec![]), full(1.0, vec![])]] {
+            let mut harness = harness(snapshots);
+            for page in Page::ALL {
+                open(&mut harness, page);
+            }
+        }
+    }
+
+    #[test]
+    fn unsupported_readings_are_not_shown_as_zero() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        open(&mut harness, Page::Gpu);
+        harness.get_by_label_contains("does not report");
+        assert!(harness.query_by_label("0%").is_none());
+
+        let mut harness = self::harness(vec![empty()]);
+        open(&mut harness, Page::Gpu);
+        harness.get_by_label_contains("No supported GPU");
+    }
+
+    #[test]
+    fn a_selected_process_stays_selected_when_rows_move_or_end() {
+        let quiet = vec![process(1, "alpha", 1.0), process(2, "beta", 50.0)];
+        let mut harness = harness(vec![full(0.0, quiet)]);
+        open(&mut harness, Page::Processes);
+        harness.get_by_label("alpha").click();
+        harness.run_steps(2);
+        let selected = |harness: &Harness<'_, App>| harness.state().process_page.selected_key();
+        assert_eq!(selected(&harness).unwrap().pid, 1);
+
+        // Alpha becomes the busiest and changes places with beta.
+        let state = harness.state_mut();
+        state.readings.processes = Some(vec![process(2, "beta", 1.0), process(1, "alpha", 90.0)]);
+        state.process_page.invalidate();
+        harness.run_steps(2);
+        assert_eq!(selected(&harness).unwrap().pid, 1);
+        // Once in its row and once in the details below the table.
+        assert_eq!(harness.query_all_by_label_contains("90.0%").count(), 2);
+
+        // Another process takes over its ID.
+        let mut reused = process(1, "gamma", 5.0);
+        reused.key.started = 2;
+        let state = harness.state_mut();
+        state.readings.processes = Some(vec![reused]);
+        state.process_page.invalidate();
+        harness.run_steps(2);
+        harness.get_by_label_contains("has ended");
+    }
+
+    #[test]
+    fn search_limits_the_rows() {
+        let processes = vec![process(1, "alpha", 1.0), process(2, "beta", 50.0)];
+        let mut harness = harness(vec![full(0.0, processes)]);
+        open(&mut harness, Page::Processes);
+        assert!(harness.query_by_label("beta").is_some());
+        harness.state_mut().process_page.search("ALP");
+        harness.run_steps(2);
+        assert!(harness.query_by_label("alpha").is_some());
+        assert!(harness.query_by_label("beta").is_none());
+    }
+
+    #[test]
+    fn a_stopped_collector_is_reported() {
+        struct Broken;
+        impl Collector for Broken {
+            fn collect(&mut self) -> Snapshot {
+                panic!("requested failure");
+            }
+        }
+        let (notify, notified) = mpsc::channel();
+        let sampler = Sampler::start(
+            Duration::from_secs(1),
+            || Broken,
+            move || {
+                let _ = notify.send(());
+            },
+        )
+        .unwrap();
+        notified.recv_timeout(Duration::from_secs(10)).unwrap();
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.state_mut().sampler = sampler;
+        harness.run_steps(2);
+        harness.get_by_label_contains("Collection stopped");
+    }
+}

@@ -1,0 +1,267 @@
+//! Preferences, kept in a small TOML file.
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use serde::{Deserialize, Serialize};
+
+pub const INTERVALS_MS: [u32; 4] = [500, 1_000, 2_000, 5_000];
+pub const HISTORY_MINUTES: [u32; 5] = [1, 5, 15, 30, 60];
+pub const MIN_WINDOW: [f32; 2] = [760.0, 520.0];
+const MAX_WINDOW: f32 = 16_384.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub interval_ms: u32,
+    pub history_minutes: u32,
+    pub theme: Theme,
+    pub window: [f32; 2],
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            interval_ms: 1_000,
+            history_minutes: 5,
+            theme: Theme::System,
+            window: [1_120.0, 760.0],
+        }
+    }
+}
+
+impl Settings {
+    pub fn interval(&self) -> Duration {
+        Duration::from_millis(self.interval_ms.into())
+    }
+
+    pub fn history(&self) -> Duration {
+        Duration::from_secs(u64::from(self.history_minutes) * 60)
+    }
+
+    /// Replaces values the settings page could not have written, such as after a hand edit.
+    fn sanitized(mut self) -> Self {
+        let defaults = Self::default();
+        if !INTERVALS_MS.contains(&self.interval_ms) {
+            self.interval_ms = defaults.interval_ms;
+        }
+        if !HISTORY_MINUTES.contains(&self.history_minutes) {
+            self.history_minutes = defaults.history_minutes;
+        }
+        for (size, (least, default)) in self
+            .window
+            .iter_mut()
+            .zip(MIN_WINDOW.into_iter().zip(defaults.window))
+        {
+            *size = if size.is_finite() {
+                size.clamp(least, MAX_WINDOW)
+            } else {
+                default
+            };
+        }
+        self
+    }
+}
+
+/// `RESOURCEMON_SETTINGS` names another file, which keeps tests and benchmarks away from real preferences.
+pub fn default_path() -> Option<PathBuf> {
+    match std::env::var_os("RESOURCEMON_SETTINGS") {
+        Some(path) => Some(path.into()),
+        None => Some(
+            dirs::config_dir()?
+                .join("ResourceMon")
+                .join("settings.toml"),
+        ),
+    }
+}
+
+/// The current settings and where they are kept.
+pub struct Store {
+    pub settings: Settings,
+    /// What the user should know about loading or saving, if anything went wrong.
+    pub problem: Option<String>,
+    path: Option<PathBuf>,
+    saved: Option<Settings>,
+}
+
+impl Store {
+    /// Never fails: unusable settings are replaced by defaults and reported.
+    pub fn open(path: Option<PathBuf>) -> Self {
+        let mut store = Self {
+            settings: Settings::default(),
+            problem: None,
+            path,
+            saved: None,
+        };
+        let Some(path) = &store.path else {
+            store.problem = Some("No settings folder was found, so changes are not saved.".into());
+            return store;
+        };
+        match load(path) {
+            Ok(Some(settings)) => {
+                store.saved = Some(settings.clone());
+                store.settings = settings.sanitized();
+            }
+            Ok(None) => {}
+            Err(error) => {
+                // Keep the file for repair; saving would otherwise overwrite it.
+                let backup = path.with_extension("invalid.toml");
+                store.problem = Some(match fs::rename(path, &backup) {
+                    Ok(()) => format!(
+                        "Settings could not be read ({error}). Defaults are in use, and the old file is now {}.",
+                        backup.display()
+                    ),
+                    Err(_) => {
+                        let problem = format!(
+                            "Settings could not be read ({error}). Defaults are in use and changes are not saved."
+                        );
+                        store.path = None;
+                        problem
+                    }
+                });
+            }
+        }
+        if let Some(problem) = &store.problem {
+            tracing::warn!("{problem}");
+        }
+        store
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// Writes the settings if they changed since the last time.
+    pub fn save(&mut self) {
+        let Some(path) = &self.path else { return };
+        if self.saved.as_ref() == Some(&self.settings) {
+            return;
+        }
+        match write(path, &self.settings) {
+            Ok(()) => {
+                self.saved = Some(self.settings.clone());
+                self.problem = None;
+            }
+            Err(error) => {
+                tracing::warn!("settings not saved: {error}");
+                self.problem = Some(format!("Settings could not be saved: {error}"));
+            }
+        }
+    }
+}
+
+fn load(path: &Path) -> io::Result<Option<Settings>> {
+    match fs::read_to_string(path) {
+        Ok(text) => toml::from_str(&text).map(Some).map_err(|error| {
+            io::Error::new(io::ErrorKind::InvalidData, error.message().to_owned())
+        }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Replaces the file in one step, so that a crash leaves either the old settings or the new ones.
+fn write(path: &Path, settings: &Settings) -> io::Result<()> {
+    let text = toml::to_string(settings).map_err(io::Error::other)?;
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let temporary = path.with_extension("tmp");
+    fs::write(&temporary, text)?;
+    fs::rename(&temporary, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder() -> (tempfile::TempDir, PathBuf) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("nested").join("settings.toml");
+        (folder, path)
+    }
+
+    #[test]
+    fn settings_survive_a_restart() {
+        let (_folder, path) = folder();
+        let mut store = Store::open(Some(path.clone()));
+        assert_eq!(store.settings, Settings::default());
+        store.settings.theme = Theme::Dark;
+        store.settings.interval_ms = 2_000;
+        store.settings.history_minutes = 30;
+        store.settings.window = [900.0, 700.0];
+        store.save();
+        assert_eq!(store.problem, None);
+        assert_eq!(Store::open(Some(path)).settings, store.settings);
+    }
+
+    #[test]
+    fn missing_values_use_defaults_and_bad_ones_are_replaced() {
+        let (_folder, path) = folder();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "theme = 'light'\ninterval_ms = 0\nhistory_minutes = 4000000000\nwindow = [nan, 5.0]\nunknown = 1",
+        )
+        .unwrap();
+        let store = Store::open(Some(path));
+        assert_eq!(store.problem, None);
+        assert_eq!(
+            store.settings,
+            Settings {
+                theme: Theme::Light,
+                window: [1_120.0, 520.0],
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn an_unreadable_file_is_kept_and_reported() {
+        let (_folder, path) = folder();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "interval_ms = [broken").unwrap();
+        let mut store = Store::open(Some(path.clone()));
+        assert!(store.problem.is_some());
+        store.save();
+        assert_eq!(
+            fs::read_to_string(path.with_extension("invalid.toml")).unwrap(),
+            "interval_ms = [broken"
+        );
+        assert_eq!(Store::open(Some(path)).problem, None);
+    }
+
+    #[test]
+    fn a_failed_save_is_reported_and_retried() {
+        let (folder, path) = folder();
+        // A file where the folder should be.
+        fs::write(folder.path().join("nested"), "").unwrap();
+        let mut store = Store::open(Some(path.clone()));
+        store.save();
+        assert!(store.problem.is_some());
+        fs::remove_file(folder.path().join("nested")).unwrap();
+        store.path = Some(path.clone());
+        store.save();
+        assert_eq!(store.problem, None);
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn works_without_a_settings_folder() {
+        let mut store = Store::open(None);
+        assert!(store.problem.is_some());
+        store.save();
+        assert_eq!(store.settings, Settings::default());
+    }
+}

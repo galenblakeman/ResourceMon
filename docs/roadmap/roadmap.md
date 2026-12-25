@@ -117,6 +117,9 @@ Decided by the owner on 24 December 2026:
 - **Languages:** the window is in the 10 languages of WinMon. A test finds texts that a language lacks. A model made the
   translations from WinMon's words, and no speaker has read them. German, Russian and Japanese were looked at in the real app,
   the others not. Messages of the operating system and numbers keep their form.
+- **Installers and updates** are written. The check of signatures has tests with a key made for them. The Linux package was made
+  from stand-in programs. The Windows installer and the Mac app were not made yet: that needs the workflow "Packages", or Inno
+  Setup and a Mac. Publishing waits for the owner, a signing key and a public place. See [Making a release](../releasing.md).
 - **Not checked:** the background service while it is installed. Its pipe and its merging of history have tests; counting
   traffic and reading the processor need administrator rights.
 

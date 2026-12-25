@@ -15,6 +15,8 @@ For people and coding agents.
 | `crates/resourcemon-mcp` | The MCP server, program name `resourcemon-mcp`. A library too: the app runs it inside itself for Ask AI. |
 | `crates/resourcemon-service` | The optional background service for Windows, program name `resourcemon-service`. Almost empty: its native half is in `resourcemon-collectors/src/windows/background`, its recording in `resourcemon-monitor`. |
 
+Packages are made by `packaging` and `.github/workflows/release.yml`. See [Making a release](docs/releasing.md).
+
 ## Checks
 
 Run these before each commit. CI runs the same on every platform.

@@ -12,12 +12,16 @@ dirs = "7"
 flate2 = "1"
 # Turns the time of a reading into local time.
 jiff = { version = "1.1", default-features = false, features = ["serde", "std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+# Checks who signed an installer. It has no dependencies.
+minisign-verify = "0.3.2"
 resourcemon-core.workspace = true
 resourcemon-storage.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1.2"
 tracing.workspace = true
+# The system encrypts, so that nothing has to be compiled for that; on Linux that is OpenSSL.
+ureq = { version = "3.6", default-features = false, features = ["json", "native-tls-no-default"] }
 
 [dev-dependencies]
 tempfile = "3"

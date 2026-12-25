@@ -769,6 +769,18 @@ pub fn moment(answer: &Value) -> String {
     )
 }
 
+pub fn update(answer: &Value) -> String {
+    let current = name(&answer["version"]);
+    let page = name(&answer["page"]);
+    match answer["newer_version"].as_str() {
+        None => format!("ResourceMon {current} is the newest version.\n"),
+        Some(newer) if answer["installing"] == true => {
+            format!("The installer of ResourceMon {newer} has started.\n")
+        }
+        Some(newer) => format!("ResourceMon {newer} is available, this is {current}. See {page}\n"),
+    }
+}
+
 pub fn incidents(answer: &Value) -> String {
     let rows: Vec<Vec<String>> = items(&answer["incidents"])
         .map(|incident| {

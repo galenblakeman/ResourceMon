@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Licenses of the software in ResourceMon</title>
+<h1>Licenses of the software in ResourceMon</h1>
+{{#each licenses}}
+<h2>{{name}}</h2>
+<p>{{#each used_by}}{{crate.name}} {{crate.version}}{{#unless @last}}, {{/unless}}{{/each}}</p>
+<pre>{{text}}</pre>
+{{/each}}
+</html>

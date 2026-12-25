@@ -35,6 +35,7 @@ use crate::{
     settings::{self, Settings, Store, Theme},
     theme::{self, Surroundings},
     tray::{self, Tray},
+    updates::Updates,
 };
 use crate::{lang::tr, tf};
 
@@ -100,6 +101,7 @@ pub struct App {
     /// Whether the guide is open.
     guide: bool,
     pub keeper: Keeper,
+    updates: Updates,
     pub captures: Captures,
     /// The Preferences window, while it is open.
     preferences: Option<Preferences>,
@@ -154,6 +156,7 @@ impl App {
             ask: AskPanel::new(store.path()),
             guide: false,
             keeper,
+            updates: Updates::default(),
             captures,
             preferences: None,
             around,
@@ -427,6 +430,12 @@ impl App {
                 if ui.button(name).on_hover_text(help).clicked() {
                     chosen = !compact;
                 }
+                if let Some(version) = self.updates.offer()
+                    && !compact
+                    && ui.button(tf!("Update to {version}", version)).clicked()
+                {
+                    self.dialog = Some(Dialog::About);
+                }
                 if !compact && self.store.settings.ask.on {
                     let button = Button::selectable(self.ask.open, tr("Ask AI"));
                     let hint = ui.ctx().format_shortcut(&ASK);
@@ -679,6 +688,7 @@ impl App {
                 Dialog::About => {
                     ui.label(tf!("Version {version}", version = env!("CARGO_PKG_VERSION")));
                     ui.label(tr("Released under the MIT license."));
+                    self.updates.show(ui);
                     let dropped = self.sampler.dropped();
                     if dropped > 0 {
                         ui.label(tf!("{dropped} readings were skipped because the window was not responding.", dropped));
@@ -958,6 +968,7 @@ impl eframe::App for App {
                 self.restyle(ctx);
             }
         }
+        self.updates.follow(ctx, self.store.settings.check_updates);
         self.follow_tray(ctx, _frame);
         ctx.input(|input| {
             if input.time < self.changing_until {

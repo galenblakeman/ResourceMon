@@ -15,7 +15,6 @@ mod gauges;
 mod guide;
 mod hardware;
 mod history;
-mod http;
 mod keeper;
 mod palettes;
 mod picture;
@@ -30,12 +29,13 @@ mod settings;
 mod theme;
 mod tray;
 mod trends;
+mod updates;
 mod widgets;
 
 use eframe::egui;
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::Sampler;
-use resourcemon_monitor::{captures, devices as resources, format, lang, tf};
+use resourcemon_monitor::{captures, devices as resources, format, http, lang, tf};
 use tracing_subscriber::EnvFilter;
 
 fn main() -> eframe::Result {

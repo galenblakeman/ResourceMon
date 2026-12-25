@@ -51,7 +51,8 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Recording while the app is closed | done | done | done | E | Needs the optional service, and is not tested with it yet. Trends, usage and memory growth, not detailed history |
 | Guide, setup of MCP clients | adapted | done | done | F | [One guide](../guide.md), also under Help in the app. No tour that points at the window |
 | 10 languages | done | n/a | n/a | F | Those of WinMon. Translated by a model and not checked by a speaker. The guide, files, the command line and the MCP server stay in English |
-| Updates, installers | – | – | – | F | |
+| Installers | adapted | adapted | adapted | F | One package with all programs: Windows installer, Debian package, Mac app. Written, but first built and tried by the workflow "Packages", which has not run yet. No WinGet or Homebrew |
+| Updates | adapted | adapted | n/a | F | Windows only installs; elsewhere the app opens the page. CLI `update`. The MCP server is updated with the others. Not tried with a real release, as none is published. See [ADR 0010](../adr/0010-packages-and-updates.md) |
 | Import of WinMon's data | done | done | adapted | F | Incidents only. App: Open incident. CLI `import`. MCP reads them. No history |
 | Hardware tests | done | n/a | n/a | F | CPU and GPU load, memory, disk and network speed. The GPU part is for Windows only. No moving preview of the GPU's work, and Cloudflare only, not M-Lab, which publishes addresses |
 | Ask AI | done | n/a | n/a | F | Seven providers, as in WinMon. Tested against stand-in servers only, not with a real model |

@@ -18,6 +18,8 @@ use resourcemon_core::{
 
 use resourcemon_storage::Kinds;
 
+use resourcemon_monitor::update;
+
 use crate::{
     ask::AskPage,
     background::Task,
@@ -349,6 +351,14 @@ impl Preferences {
             "",
             &mut self.draft.to_tray,
         );
+        if update::is_release() {
+            toggle(
+                ui,
+                tr("Check for updates once a day"),
+                tr("Asks GitHub. Nothing about this computer is sent."),
+                &mut self.draft.check_updates,
+            );
+        }
         self.show_shortcut(ui);
         if let Some(path) = &self.path {
             ui.add_space(8.0);

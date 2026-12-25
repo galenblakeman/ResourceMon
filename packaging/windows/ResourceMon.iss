@@ -1,0 +1,123 @@
+; The installer for one user, which needs no administrator rights. Compile it from the root of the repository:
+;   ISCC /DVersion=7.1.0 /DArch=x64 packaging\windows\ResourceMon.iss
+; It takes the programs from target\release and THIRD-PARTY.html from the root.
+
+#ifndef Version
+  #error Give the version with /DVersion=
+#endif
+#ifndef Arch
+  #error Give x64 or arm64 with /DArch=
+#endif
+#define Root "..\.."
+#define Page "https://github.com/galenblakeman/ResourceMon"
+
+[Setup]
+AppId={{3B8B3844-60A2-48FA-AEAA-5072743B972D}
+AppName=ResourceMon
+AppVersion={#Version}
+AppPublisher=Galen Blakeman
+AppPublisherURL={#Page}
+DefaultDirName={localappdata}\Programs\ResourceMon
+PrivilegesRequired=lowest
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+#endif
+MinVersion=10.0
+; Closes ResourceMon and an MCP server that a client started, so that their files can be replaced.
+CloseApplications=yes
+RestartApplications=no
+ChangesEnvironment=yes
+DisableProgramGroupPage=yes
+LicenseFile={#Root}\LICENSE
+SetupIconFile={#Root}\crates\resourcemon-desktop\assets\icon.ico
+UninstallDisplayIcon={app}\resourcemon-desktop.exe
+OutputDir={#Root}\target\packages
+OutputBaseFilename=ResourceMon-{#Version}-Setup-{#Arch}
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "de"; MessagesFile: "compiler:Languages\German.isl"
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
+Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
+Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
+Name: "pl"; MessagesFile: "compiler:Languages\Polish.isl"
+Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
+Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+Name: "path"; Description: "Run the command line as ""resourcemon"" in any folder (adds to PATH)"
+
+[Files]
+Source: "{#Root}\target\release\resourcemon-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\target\release\resourcemon.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\target\release\resourcemon-mcp.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Only lies here. Preferences installs it as a service, if the user wants it.
+Source: "{#Root}\target\release\resourcemon-service.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\THIRD-PARTY.html"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{userprograms}\ResourceMon"; Filename: "{app}\resourcemon-desktop.exe"
+Name: "{userdesktop}\ResourceMon"; Filename: "{app}\resourcemon-desktop.exe"; Tasks: desktopicon
+
+[Registry]
+Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: path; Check: not OnPath
+; The app writes this when it is told to start at sign-in.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ResourceMon"; Flags: dontcreatekey uninsdeletevalue
+
+[Run]
+Filename: "{app}\resourcemon-desktop.exe"; Description: "{cm:LaunchProgram,ResourceMon}"; Flags: nowait postinstall skipifsilent
+; After an update that the app started.
+Filename: "{app}\resourcemon-desktop.exe"; Flags: nowait; Check: Reopen
+
+[Code]
+function Reopen: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:REOPEN|0}') = '1');
+end;
+
+{ The place of the folder in the user's PATH, or 0. Paths gets a semicolon at both ends. }
+function Find(var Paths: string): Integer;
+begin
+  if not RegQueryStringValue(HKCU, 'Environment', 'Path', Paths) then
+    Paths := '';
+  Paths := ';' + Paths + ';';
+  Result := Pos(';' + Lowercase(ExpandConstant('{app}')) + ';', Lowercase(Paths));
+end;
+
+function OnPath: Boolean;
+var
+  Paths: string;
+begin
+  Result := Find(Paths) > 0;
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := True;
+  if FileExists(ExpandConstant('{commonpf64}\ResourceMon Background\resourcemon-service.exe')) then
+    Result := SuppressibleMsgBox('The background service of ResourceMon is still installed. To remove it, open ResourceMon and use Preferences > Background service first.' + #13#10#13#10 + 'Uninstall ResourceMon and keep the service?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Paths: string;
+  Start: Integer;
+begin
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+  Start := Find(Paths);
+  if Start = 0 then
+    Exit;
+  Delete(Paths, Start, Length(ExpandConstant('{app}')) + 1);
+  RegWriteExpandStringValue(HKCU, 'Environment', 'Path', Copy(Paths, 2, Length(Paths) - 2));
+end;

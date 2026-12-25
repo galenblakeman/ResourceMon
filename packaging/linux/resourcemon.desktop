@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ResourceMon
+Comment=See what the computer is doing
+Exec=resourcemon-desktop
+Icon=resourcemon
+Terminal=false
+Categories=System;Monitor;
+StartupWMClass=ResourceMon

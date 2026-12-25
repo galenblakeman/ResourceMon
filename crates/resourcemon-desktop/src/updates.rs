@@ -1,0 +1,146 @@
+//! Looks for a new version once a day, and installs one when asked to.
+
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Button, Ui, ViewportCommand};
+use resourcemon_monitor::update::{self, Version};
+
+use crate::{background::Task, lang::tr, tf};
+
+const FIRST: Duration = Duration::from_secs(10);
+const AGAIN: Duration = Duration::from_secs(24 * 3_600);
+
+pub struct Updates {
+    check: Task<Option<Version>>,
+    install: Task<()>,
+    next: Instant,
+    /// Whether the user started the check. Only then a failure is worth a word.
+    asked: bool,
+    note: String,
+    offer: Option<Version>,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Self {
+            check: Task::default(),
+            install: Task::default(),
+            next: Instant::now() + FIRST,
+            asked: false,
+            note: String::new(),
+            offer: None,
+        }
+    }
+}
+
+impl Updates {
+    pub fn offer(&self) -> Option<Version> {
+        self.offer
+    }
+
+    /// Runs with each reading.
+    pub fn follow(&mut self, ctx: &egui::Context, automatic: bool) {
+        let due = automatic && update::is_release() && Instant::now() >= self.next;
+        if due && !self.check.running() {
+            self.start(ctx, false);
+        }
+        match self.check.take() {
+            Some(Ok(offer)) => {
+                self.offer = offer;
+                self.note = match offer {
+                    Some(_) => String::new(),
+                    None => tr("You have the newest version.").into(),
+                };
+            }
+            Some(Err(error)) if self.asked => self.note = error,
+            Some(Err(error)) => tracing::warn!("{error}"),
+            None => {}
+        }
+        match self.install.take() {
+            // The installer waits for this file, and opens the app again.
+            Some(Ok(())) => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Some(Err(error)) => self.note = error,
+            None => {}
+        }
+    }
+
+    fn start(&mut self, ctx: &egui::Context, asked: bool) {
+        self.next = Instant::now() + AGAIN;
+        self.asked = asked;
+        self.note.clear();
+        self.check.start(ctx, update::check);
+    }
+
+    pub fn show(&mut self, ui: &mut Ui) {
+        let busy = self.check.running() || self.install.running();
+        ui.add_space(8.0);
+        if let Some(version) = self.offer {
+            ui.label(tf!("Version {version} is available.", version));
+            if !update::installs_itself() {
+                if ui.button(tr("Open the download page")).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(update::PAGE));
+                }
+            } else if ui
+                .add_enabled(!busy, Button::new(tr("Install and restart")))
+                .clicked()
+            {
+                self.note.clear();
+                self.install
+                    .start(ui.ctx(), move || update::install(version, true));
+            }
+        } else if ui
+            .add_enabled(!busy, Button::new(tr("Check for updates")))
+            .clicked()
+        {
+            self.start(ui.ctx(), true);
+        }
+        if busy {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                let installing = self.install.running();
+                ui.label(if installing {
+                    tr("Downloading the update")
+                } else {
+                    tr("Checking for updates")
+                });
+            });
+        } else if !self.note.is_empty() {
+            ui.label(&self.note);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    use super::*;
+
+    #[test]
+    fn a_new_version_is_offered_and_never_installed_by_itself() {
+        let shown = |offer| {
+            let updates = Updates {
+                offer,
+                ..Updates::default()
+            };
+            Harness::new_ui_state(|ui, updates: &mut Updates| updates.show(ui), updates)
+        };
+        let none = shown(None);
+        none.get_by_label("Check for updates");
+        assert!(none.query_by_label("Open the download page").is_none());
+
+        let mut newer = shown(Some(Version::current()));
+        let text = format!("Version {} is available.", Version::current());
+        newer.get_by_label(&text);
+        // The program of the tests was not installed, so it can only open the page.
+        newer.get_by_label("Open the download page");
+        assert!(newer.query_by_label("Install and restart").is_none());
+
+        // Without being told to, a build from source never asks.
+        let ctx = newer.ctx.clone();
+        let updates = newer.state_mut();
+        updates.next = Instant::now();
+        updates.follow(&ctx, true);
+        assert_eq!(updates.check.running(), update::is_release());
+    }
+}

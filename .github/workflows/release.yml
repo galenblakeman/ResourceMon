@@ -1,0 +1,151 @@
+# Builds the packages of a version. Runs only by hand and publishes nothing: see docs/releasing.md.
+name: Packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, processor: x64 }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc, processor: arm64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, processor: arm64 }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, processor: x64 }
+          # The oldest supported image, because a binary needs at least the glibc it was built with.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, processor: x64 }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, processor: arm64 }
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      PROCESSOR: ${{ matrix.processor }}
+      # The public half of the key that signs installers. Empty until the owner made one; the programs then never update.
+      RESOURCEMON_UPDATE_KEY: ${{ vars.RESOURCEMON_UPDATE_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: |
+          rustc -vV | grep -x 'host: ${{ matrix.target }}'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy libssl-dev pkg-config
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --workspace --locked
+      - name: Collect the licenses of dependencies
+        run: |
+          cargo install cargo-about --version 0.9.3 --locked --features cli
+          cargo about generate --fail --locked -o THIRD-PARTY.html packaging/third-party.hbs
+      - name: Read the version
+        run: |
+          version=$(target/release/resourcemon --version | cut -d' ' -f2)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - if: runner.os == 'Windows'
+        name: Make the installer
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $setup
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') { throw 'Another file than expected' }
+          Start-Process $setup -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$env:RUNNER_TEMP\innosetup"
+          & "$env:RUNNER_TEMP\innosetup\ISCC.exe" /Qp "/DVersion=$env:VERSION" "/DArch=$env:PROCESSOR" packaging\windows\ResourceMon.iss
+          if ($LASTEXITCODE) { throw 'The installer was not made' }
+      - if: runner.os == 'Windows'
+        name: Install, run and remove it
+        shell: pwsh
+        run: |
+          function Run($program, $arguments) {
+            $process = Start-Process $program -ArgumentList $arguments -Wait -PassThru
+            if ($process.ExitCode) { throw "$program ended with $($process.ExitCode)" }
+          }
+          $folder = "$env:LOCALAPPDATA\Programs\ResourceMon"
+          $before = (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          $setup = "target\packages\ResourceMon-$env:VERSION-Setup-$env:PROCESSOR.exe"
+          # Twice, because an update installs over the older copy.
+          foreach ($i in 1, 2) { Run $setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=path' }
+          & "$folder\resourcemon.exe" status
+          if ($LASTEXITCODE) { throw 'The installed program does not run' }
+          $path = (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          if (($path -split ';' -eq $folder).Count -ne 1) { throw "PATH is wrong: $path" }
+          Run "$folder\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          for ($i = 0; (Test-Path "$folder\resourcemon.exe") -and $i -lt 30; $i++) { Start-Sleep 1 }
+          if (Test-Path "$folder\resourcemon.exe") { throw 'Files were left behind' }
+          $after = (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          if ($after.Trim(';') -ne $before.Trim(';')) { throw "PATH was not restored: $after" }
+
+      - if: runner.os == 'Linux'
+        name: Make, install and remove the packages
+        run: |
+          packaging/linux/build.sh "$VERSION" "$PROCESSOR"
+          sudo apt-get install -qy "./target/packages/ResourceMon-$VERSION-linux-$PROCESSOR.deb"
+          /usr/bin/resourcemon status
+          sudo apt-get remove -qy resourcemon
+          test ! -e /usr/bin/resourcemon
+
+      - if: runner.os == 'macOS'
+        name: Make the app
+        run: |
+          packaging/macos/build.sh "$VERSION" "$PROCESSOR"
+          target/packages/ResourceMon.app/Contents/MacOS/resourcemon status
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.target }}
+          path: |
+            target/packages/*.exe
+            target/packages/*.deb
+            target/packages/*.tar.gz
+            target/packages/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  # Runs no code of the project, so that the key is never near a build.
+  sign:
+    needs: package
+    if: vars.RESOURCEMON_UPDATE_KEY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    steps:
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo install rsign2 --version 0.7.0 --locked
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Sign the installers and check the result
+        env:
+          SIGNING_KEY: ${{ secrets.RESOURCEMON_SIGNING_KEY }}
+          PUBLIC_KEY: ${{ vars.RESOURCEMON_UPDATE_KEY }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/signing.key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "${SIGNING_KEY:?The secret RESOURCEMON_SIGNING_KEY is missing}" > "$key"
+          cd packages
+          for file in *-Setup-*.exe; do
+            # The programs compare this name, so that an old installer cannot pass as a new one.
+            rsign sign -W -s "$key" -x "$file.minisig" -t "$file" "$file"
+            rsign verify -P "$PUBLIC_KEY" -x "$file.minisig" "$file"
+          done
+          sha256sum -- * > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-packages
+          path: packages
+          if-no-files-found: error
+          retention-days: 7

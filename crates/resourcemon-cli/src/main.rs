@@ -23,7 +23,7 @@ use resourcemon_monitor::{
     recent::{self, Recent, Watch},
     report::{self, Page, UsageAsked},
     saved::{MAX_DETAIL, Saved},
-    settings,
+    settings, update,
 };
 use resourcemon_storage::{KEPT_DAYS, Recording};
 use serde_json::Value;
@@ -46,6 +46,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Whether a new version is out
+    Update {
+        /// Install it. Only for a copy that the installer for Windows put there
+        #[arg(long)]
+        install: bool,
+    },
     /// The interactive monitor, which also starts without any command. Press ? there for its keys
     Watch(watch::Watch),
     /// All resources and the busiest processes
@@ -547,6 +553,19 @@ fn run(cli: &Cli) -> Result<String, String> {
             };
             let value = report::incidents(&captures::list(&folder)?, usize::MAX);
             (report::now(value), text::incidents)
+        }
+        Command::Update { install } => {
+            let newer = update::check()?;
+            if let (true, Some(version)) = (*install, newer) {
+                update::install(version, false)?;
+            }
+            let value = serde_json::json!({
+                "version": update::Version::current().to_string(),
+                "newer_version": newer.map(|version| version.to_string()),
+                "page": update::PAGE,
+                "installing": *install && newer.is_some(),
+            });
+            (report::now(value), text::update)
         }
         Command::Import { file } => {
             let path = captures::import(file, &Saved::open()?.captures())?;

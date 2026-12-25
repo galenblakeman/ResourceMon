@@ -1,0 +1,8 @@
+# cargo about generate packaging/third-party.hbs
+# Keep the lists like those in deny.toml.
+accepted = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "ISC", "Unicode-3.0", "Zlib", "MPL-2.0", "OFL-1.1", "Ubuntu-font-1.0"]
+ignore-dev-dependencies = true
+ignore-build-dependencies = true
+
+[ksni]
+accepted = ["Unlicense"]

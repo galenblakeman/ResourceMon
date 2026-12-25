@@ -217,6 +217,8 @@ pub struct Settings {
     pub gauge_details: bool,
     /// Whether minimizing hides the window, so that only the icon in the notification area is left.
     pub to_tray: bool,
+    /// Looks for a new version once a day. Only a released build does.
+    pub check_updates: bool,
     /// Shows or hides the window from anywhere, as [`tray::text`] writes it, or [`tray::OFF`].
     pub shortcut: String,
     /// The name of the stored background picture, or empty.
@@ -256,6 +258,7 @@ impl Default for Settings {
             activity: Tab::Processes,
             gauge_details: false,
             to_tray: false,
+            check_updates: true,
             shortcut: tray::DEFAULT.into(),
             picture: String::new(),
             picture_opacity: 20,

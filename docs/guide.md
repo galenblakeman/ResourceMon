@@ -121,6 +121,14 @@ For Codex:
 Start a new session after that, and ask why the computer is slow. Trends, history and incidents come from what the app
 saved, so the app must have run. `claude mcp remove resourcemon` or `codex mcp remove resourcemon` undoes it.
 
+## Updates
+
+A copy from a release asks GitHub once a day whether a new version is out, and shows "Update to" in the menu bar. Nothing is
+installed before you press "Install and restart" under Help, "About ResourceMon". On Windows, the update is installed only if
+ResourceMon signed it. On a Mac and Linux, the app opens the download page. Turn the daily question off under "General" in Preferences.
+On the command line: `resourcemon update` and, on Windows, `resourcemon update --install`. Copies built from source never ask
+by themselves.
+
 ## Language
 
 The window follows the language of the system: English, German, Spanish, French, Japanese, Korean, Polish, Brazilian Portuguese,

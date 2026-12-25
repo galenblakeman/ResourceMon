@@ -2,6 +2,7 @@
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+use crate::lang::{self, tr};
 use eframe::egui::Context;
 
 /// One piece of work at a time, and what comes of it.
@@ -44,8 +45,9 @@ impl<T: Send + 'static> Task<T> {
     ) -> impl FnOnce() + Send + 'static {
         let (sender, receiver) = mpsc::sync_channel(1);
         self.0 = Some(receiver);
-        let ctx = ctx.clone();
+        let (ctx, language) = (ctx.clone(), lang::chosen());
         move || {
+            lang::choose(language);
             // Fails only when nobody waits any more.
             let _ = sender.send(work());
             ctx.request_repaint();
@@ -61,7 +63,7 @@ impl<T: Send + 'static> Task<T> {
         let result = match self.0.as_ref()?.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => Err("The work ended unexpectedly.".into()),
+            Err(TryRecvError::Disconnected) => Err(tr("The work ended unexpectedly.").into()),
         };
         self.0 = None;
         Some(result)

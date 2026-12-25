@@ -25,6 +25,10 @@ use crate::{
     theme,
     widgets::{Unit, round_up, select},
 };
+use crate::{
+    lang::{self, tr},
+    tf,
+};
 
 /// Addresses listed below the graph. There are more only after someone changed them.
 const ADDRESSES: usize = 4;
@@ -91,25 +95,25 @@ impl TrendView {
         kept: bool,
     ) -> Option<i64> {
         let Some(storage) = storage else {
-            ui.label("There is no folder to keep trends in.");
+            ui.label(tr("There is no folder to keep trends in."));
             return None;
         };
         self.load(storage);
         ui.horizontal(|ui| {
             let range = |days: i64| {
                 if days == 1 {
-                    "Last 24 hours"
+                    tr("Last 24 hours")
                 } else {
-                    "Last 7 days"
+                    tr("Last 7 days")
                 }
             };
-            select(ui, "Range", range(self.days).into(), |ui| {
+            select(ui, tr("Range"), range(self.days).into(), |ui| {
                 for days in [1, 7] {
                     ui.selectable_value(&mut self.days, days, range(days));
                 }
             });
             let (_, resource, part) = MEASURES[self.measure];
-            select(ui, "Measure", name(devices, resource, part), |ui| {
+            select(ui, tr("Measure"), name(devices, resource, part), |ui| {
                 for (index, (_, resource, part)) in MEASURES.into_iter().enumerate() {
                     let name = name(devices, resource, part);
                     ui.selectable_value(&mut self.measure, index, name);
@@ -117,14 +121,15 @@ impl TrendView {
             });
         });
         if !kept {
-            let off = "Trends are not recorded now. Turn them on in Preferences, under History.";
+            let off =
+                tr("Trends are not recorded now. Turn them on in Preferences, under History.");
             ui.label(RichText::new(off).weak());
         }
         if self.trends.is_empty() {
             let text = if self.waiting.is_some() {
-                "Reading…"
+                tr("Reading…")
             } else {
-                "No minutes are recorded in this range yet."
+                tr("No minutes are recorded in this range yet.")
             };
             ui.add_space(24.0);
             ui.label(text);
@@ -138,31 +143,34 @@ impl TrendView {
         ui.horizontal(|ui| {
             let last = self.trends.len() - 1;
             let selected = self.selected;
-            let earlier = ui.add_enabled(selected != Some(0), Button::new("Earlier"));
+            let earlier = ui.add_enabled(selected != Some(0), Button::new(tr("Earlier")));
             if earlier.clicked() {
                 self.selected = Some(selected.map_or(last, |index| index.saturating_sub(1)));
             }
             let later = selected.is_some_and(|index| index < last);
-            if ui.add_enabled(later, Button::new("Later")).clicked() {
+            if ui.add_enabled(later, Button::new(tr("Later"))).clicked() {
                 self.selected = selected.map(|index| index + 1);
             }
-            if ui.button("Find peak").clicked() {
+            if ui.button(tr("Find peak")).clicked() {
                 let trends = self.trends.iter().enumerate();
                 let peak = trends.max_by(|(_, a), (_, b)| a.most.total_cmp(&b.most));
                 self.selected = peak.map(|(index, _)| index);
             }
-            let detail = Button::new("Open detailed history");
+            let detail = Button::new(tr("Open detailed history"));
             if ui.add_enabled(self.selected.is_some(), detail).clicked() {
                 open = self.selected.map(|index| self.trends[index].peak);
             }
             let ready = !self.export.running();
-            if ui.add_enabled(ready, Button::new("Export CSV…")).clicked() {
+            if ui
+                .add_enabled(ready, Button::new(tr("Export CSV…")))
+                .clicked()
+            {
                 self.start_export(ui, storage);
             }
         });
         let line = match self.selected.and_then(|index| self.trends.get(index)) {
             Some(trend) => describe(trend, part),
-            None => "Select a minute to see its readings.".into(),
+            None => tr("Select a minute to see its readings.").into(),
         };
         ui.label(line);
         self.answers(ui);
@@ -209,8 +217,10 @@ impl TrendView {
             }
         }
         match self.export.take() {
-            Some(Ok(Some(path))) => self.message = Some(format!("Saved {}.", path.display())),
-            Some(Err(error)) => self.message = Some(format!("Not exported: {error}")),
+            Some(Ok(Some(path))) => {
+                self.message = Some(tf!("Saved {file}.", file = path.display()))
+            }
+            Some(Err(error)) => self.message = Some(tf!("Not exported: {error}", error)),
             Some(Ok(None)) | None => {}
         }
     }
@@ -235,11 +245,11 @@ impl TrendView {
         let probes = probes.filter(|one| minute.is_none_or(|minute| one.minute == minute));
         let sums = Probes::sum(probes, &[]);
         let head = match (minute, sums.is_empty()) {
-            (Some(_), true) => "No address was asked in this minute.",
-            (Some(_), false) => "Network latency in this minute:",
-            (None, _) => {
-                "Network latency in the whole range. Marks at the bottom are minutes with a timeout:"
-            }
+            (Some(_), true) => tr("No address was asked in this minute."),
+            (Some(_), false) => tr("Network latency in this minute:"),
+            (None, _) => tr(
+                "Network latency in the whole range. Marks at the bottom are minutes with a timeout:",
+            ),
         };
         ui.label(RichText::new(head).weak());
         for sum in sums.iter().take(ADDRESSES) {
@@ -258,13 +268,13 @@ impl TrendView {
             };
             let mut all = Vec::new();
             for (key, trends) in waiting {
-                let failed = |_| "the trends could not be read".to_owned();
+                let failed = |_| tr("the trends could not be read").to_owned();
                 let trends = trends
                     .recv_timeout(Duration::from_secs(30))
                     .map_err(failed)?;
                 all.push((key, trends));
             }
-            let text = csv::trends(&all);
+            let text = lang::in_english(|| csv::trends(&all));
             export::write(&path, &text)?;
             Ok(Some(path))
         });
@@ -280,8 +290,8 @@ impl TrendView {
         response.widget_info(|| {
             let what = what
                 .clone()
-                .unwrap_or_else(|| "No minute is selected".into());
-            WidgetInfo::labeled(Role::Image, true, format!("Trend graph. {what}"))
+                .unwrap_or_else(|| tr("No minute is selected").into());
+            WidgetInfo::labeled(Role::Image, true, tf!("Trend graph. {what}", what))
         });
         if !area.is_positive() {
             return;
@@ -420,14 +430,14 @@ fn answer(sum: &Probes) -> String {
         Some(value) => format!("{value:.0} ms"),
         None => format::MISSING.into(),
     };
-    format!(
-        "{}: average {}, slowest {} · {} replies, {} timeouts, {} unavailable",
-        sum.target,
-        time(sum.average()),
-        time(sum.slowest),
-        sum.replies,
-        sum.timeouts,
-        sum.unavailable
+    tf!(
+        "{target}: average {time}, slowest {slowest} · {replies} replies, {timeouts} timeouts, {unavailable} unavailable",
+        target = sum.target,
+        time = time(sum.average()),
+        slowest = time(sum.slowest),
+        replies = sum.replies,
+        timeouts = sum.timeouts,
+        unavailable = sum.unavailable
     )
 }
 
@@ -438,14 +448,15 @@ fn describe(trend: &Trend, part: Part) -> String {
     } else {
         format!(" · {}", trend.device)
     };
-    format!(
-        "{}: average {}, lowest {}, highest {} at {} · {:.0} s observed{device}",
-        format::date_and_time(time(trend.minute * 60_000)),
-        value(trend.average),
-        value(trend.least),
-        value(trend.most),
-        format::time(time(trend.peak)),
-        trend.seconds,
+    tf!(
+        "{minute}: average {average}, lowest {least}, highest {most} at {time} · {seconds} s observed{device}",
+        minute = format::date_and_time(time(trend.minute * 60_000)),
+        average = value(trend.average),
+        least = value(trend.least),
+        most = value(trend.most),
+        time = format::time(time(trend.peak)),
+        seconds = format!("{:.0}", trend.seconds),
+        device
     )
 }
 

@@ -2,6 +2,10 @@
 
 use std::time::SystemTime;
 
+use crate::{
+    lang::{self, tr},
+    tf,
+};
 use jiff::{Timestamp, tz::TimeZone};
 
 pub const MISSING: &str = "–";
@@ -28,7 +32,13 @@ pub fn hour(time: SystemTime) -> String {
 
 /// The local day and month.
 pub fn day(time: SystemTime) -> String {
-    local(time, "%a %d %b")
+    // The library only knows English names.
+    let pattern = if lang::chosen() == "en" {
+        "%a %d %b"
+    } else {
+        "%Y-%m-%d"
+    };
+    local(time, pattern)
 }
 
 /// For the name of a file.
@@ -44,7 +54,7 @@ pub fn utc(time: SystemTime) -> String {
 /// A time as other programs write it, such as `2026-01-31T08:30:00Z`.
 pub fn from_utc(text: &str) -> Result<SystemTime, String> {
     let time = text.trim().parse::<Timestamp>();
-    let time = time.map_err(|_| "Times look like 2026-01-31T08:30:00Z.".to_owned())?;
+    let time = time.map_err(|_| tr("Times look like 2026-01-31T08:30:00Z.").to_owned())?;
     Ok(crate::measures::time(time.as_millisecond()))
 }
 
@@ -118,11 +128,11 @@ pub fn uptime(seconds: Option<u64>) -> String {
     };
     let (days, hours, minutes) = (seconds / 86_400, seconds / 3_600 % 24, seconds / 60 % 60);
     if days > 0 {
-        format!("{days} d {hours} h {minutes} min")
+        tf!("{days} d {hours} h {minutes} min", days, hours, minutes)
     } else if hours > 0 {
-        format!("{hours} h {minutes} min")
+        tf!("{hours} h {minutes} min", hours, minutes)
     } else {
-        format!("{minutes} min")
+        tf!("{minutes} min", minutes)
     }
 }
 
@@ -137,9 +147,17 @@ pub fn spent(seconds: Option<f64>) -> String {
     let whole = seconds.round() as u64;
     let (hours, minutes) = (whole / 3_600, whole / 60 % 60);
     if hours > 0 {
-        format!("{} h {minutes:02} min", count(hours))
+        tf!(
+            "{count} h {minutes} min",
+            count = count(hours),
+            minutes = format!("{:02}", minutes)
+        )
     } else {
-        format!("{minutes} min {:02} s", whole % 60)
+        tf!(
+            "{minutes} min {seconds} s",
+            minutes,
+            seconds = format!("{:02}", whole % 60)
+        )
     }
 }
 
@@ -148,7 +166,7 @@ pub fn length(seconds: f64) -> String {
     if seconds < 120.0 {
         format!("{seconds:.0} s")
     } else {
-        format!("{} min", (seconds / 6.0).round() / 10.0)
+        tf!("{minutes} min", minutes = (seconds / 6.0).round() / 10.0)
     }
 }
 
@@ -180,10 +198,14 @@ pub fn clock(mhz: Option<f64>) -> String {
 pub fn ago(seconds: f64) -> String {
     let seconds = seconds.abs().round() as u64;
     match seconds {
-        0 => "now".into(),
-        1..120 => format!("{seconds} s ago"),
-        _ if seconds.is_multiple_of(60) => format!("{} min ago", seconds / 60),
-        _ => format!("{} min {} s ago", seconds / 60, seconds % 60),
+        0 => tr("now").into(),
+        1..120 => tf!("{seconds} s ago", seconds),
+        _ if seconds.is_multiple_of(60) => tf!("{minutes} min ago", minutes = seconds / 60),
+        _ => tf!(
+            "{minutes} min {seconds} s ago",
+            minutes = seconds / 60,
+            seconds = seconds % 60
+        ),
     }
 }
 

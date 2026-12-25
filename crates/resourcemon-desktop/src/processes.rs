@@ -26,6 +26,10 @@ use crate::{
     theme,
     widgets::{Icons, sort_heading},
 };
+use crate::{
+    lang::{mark, tr},
+    tf,
+};
 
 const ROW: f32 = 36.0;
 /// Samples kept for the small charts.
@@ -42,12 +46,12 @@ const NAME: f32 = 190.0;
 const COLUMNS: [(SortKey, &str, f32); 8] = [
     (SortKey::Cpu, "CPU", 66.0),
     (SortKey::Gpu, "GPU", 62.0),
-    (SortKey::Memory, "Memory", 84.0),
-    (SortKey::GpuMemory, "GPU mem", 84.0),
+    (SortKey::Memory, mark("Memory"), 84.0),
+    (SortKey::GpuMemory, mark("GPU mem"), 84.0),
     (SortKey::Io, "I/O", 84.0),
-    (SortKey::Network, "Network", 84.0),
-    (SortKey::Threads, "Threads", 70.0),
-    (SortKey::Handles, "Handles", 76.0),
+    (SortKey::Network, mark("Network"), 84.0),
+    (SortKey::Threads, mark("Threads"), 70.0),
+    (SortKey::Handles, mark("Handles"), 76.0),
 ];
 const LEAVE_OUT: [SortKey; 6] = [
     SortKey::Handles,
@@ -272,9 +276,10 @@ impl ProcessPage {
                 process_id(process.key),
                 format!("PID {} · {}", process.key.pid, process.name),
             ),
-            Selected::Program(name) => {
-                (popout::program_id(name), format!("All processes of {name}"))
-            }
+            Selected::Program(name) => (
+                popout::program_id(name),
+                tf!("All processes of {name}", name),
+            ),
         };
         if let Some(open) = self.popouts.iter().find(|popout| popout.id == id) {
             open.focus(ctx);
@@ -347,7 +352,7 @@ impl ProcessPage {
 
     pub fn show(&mut self, ui: &mut Ui, processes: Option<&[ProcessSample]>) {
         let Some(processes) = processes else {
-            ui.label("The process list is not available right now.");
+            ui.label(tr("The process list is not available right now."));
             return;
         };
         self.controls(ui, processes);
@@ -400,10 +405,10 @@ impl ProcessPage {
         let query = &mut self.query;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            ui.label(RichText::new("Sort by").strong());
+            ui.label(RichText::new(tr("Sort by")).strong());
             let mut sort = query.sort;
-            let named = [(SortKey::Name, "Name"), (SortKey::Pid, "PID")];
-            let choices = COLUMNS.iter().map(|(key, name, _)| (*key, *name));
+            let named = [(SortKey::Name, tr("Name")), (SortKey::Pid, "PID")];
+            let choices = COLUMNS.iter().map(|(key, name, _)| (*key, tr(name)));
             let choices: Vec<_> = choices.chain(named).collect();
             let name = choices.iter().find(|(key, _)| *key == sort);
             ComboBox::from_id_salt("sort")
@@ -415,22 +420,26 @@ impl ProcessPage {
                     }
                 })
                 .response
-                .accessible_name("Sort by");
+                .accessible_name(tr("Sort by"));
             if sort != query.sort {
                 query.sort_by(sort);
             }
             if processes.iter().any(|process| process.windowed.is_some()) {
-                ui.checkbox(&mut query.windowed_only, "Apps only")
-                    .on_hover_text("Only processes with a window");
+                ui.checkbox(&mut query.windowed_only, tr("Apps only"))
+                    .on_hover_text(tr("Only processes with a window"));
             }
-            ui.checkbox(&mut query.pinned_only, "Pinned only");
+            ui.checkbox(&mut query.pinned_only, tr("Pinned only"));
             for (view, name, help) in [
-                (View::Individual, "Individual", "One row for each process"),
-                (View::Grouped, "Grouped", "One row for each program"),
+                (
+                    View::Individual,
+                    tr("Individual"),
+                    tr("One row for each process"),
+                ),
+                (View::Grouped, tr("Grouped"), tr("One row for each program")),
                 (
                     View::Tree,
-                    "Tree",
-                    "Each process below the one that started it",
+                    tr("Tree"),
+                    tr("Each process below the one that started it"),
                 ),
             ] {
                 ui.selectable_value(&mut query.view, view, name)
@@ -440,8 +449,14 @@ impl ProcessPage {
             for process in processes {
                 total.add(&process.usage);
             }
-            let mut text = format!("Processes {}", format::count(processes.len() as u64));
-            for (name, value) in [("Threads", total.threads), ("Handles", total.handles)] {
+            let mut text = tf!(
+                "Processes {count}",
+                count = format::count(processes.len() as u64)
+            );
+            for (name, value) in [
+                (tr("Threads"), total.threads),
+                (tr("Handles"), total.handles),
+            ] {
                 if let Some(value) = value {
                     text += &format!("  ·  {name} {}", format::count(value.into()));
                 }
@@ -545,16 +560,16 @@ impl ProcessPage {
                         change = Some(Change::Sort(key));
                     }
                 };
-                header.col(|ui| sorted(ui, SortKey::Name, "Process"));
+                header.col(|ui| sorted(ui, SortKey::Name, tr("Process")));
                 if history {
                     header.col(|ui| {
-                        ui.label("History")
-                            .on_hover_text("CPU in the last 60 readings, all on one scale");
+                        ui.label(tr("History"))
+                            .on_hover_text(tr("CPU in the last 60 readings, all on one scale"));
                     });
                 }
                 for (key, name, _) in &columns {
                     header.col(|ui| {
-                        ui.with_layout(right, |ui| sorted(ui, *key, *name));
+                        ui.with_layout(right, |ui| sorted(ui, *key, tr(name)));
                     });
                 }
             })
@@ -566,7 +581,8 @@ impl ProcessPage {
                         if let Some(others) = &rows.others {
                             line.col(|ui| {
                                 ui.add_space(26.0);
-                                let text = format!("Other processes ({})", others.members.len());
+                                let text =
+                                    tf!("Other processes ({count})", count = others.members.len());
                                 ui.label(RichText::new(text).weak());
                             });
                             if history {
@@ -645,7 +661,11 @@ impl ProcessPage {
         if self.query.view == View::Tree {
             let (rect, response) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::click());
             if let Some(open) = row.open {
-                let label = if open { "Close branch" } else { "Open branch" };
+                let label = if open {
+                    tr("Close branch")
+                } else {
+                    tr("Open branch")
+                };
                 response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
                 let center = rect.center();
                 let points = if open {
@@ -672,15 +692,15 @@ impl ProcessPage {
             process.title().to_owned()
         };
         let mut details = if row.members.len() > 1 {
-            format!("{} processes", row.members.len())
+            tf!("{count} processes", count = row.members.len())
         } else {
             format!("PID {}", process.key.pid)
         };
         if let Some(windowed) = windowed {
             details += if windowed {
-                " · Windowed"
+                tr(" · Windowed")
             } else {
-                " · Background"
+                tr(" · Background")
             };
         }
         ui.vertical(|ui| {
@@ -730,22 +750,22 @@ impl ProcessPage {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let running = !members.is_empty();
                 let end = match selected {
-                    Selected::Process(_) => "End process",
-                    Selected::Program(_) => "End group",
+                    Selected::Process(_) => tr("End process"),
+                    Selected::Program(_) => tr("End group"),
                 };
                 let button = Button::new(end).stroke(Stroke::new(1.0, palette.critical));
                 if ui.add_enabled(running, button).clicked() {
                     action = Some(Action::End);
                 }
-                ui.menu_button("More", |ui| {
+                ui.menu_button(tr("More"), |ui| {
                     if let Some(chosen) = self.menu(ui, selected, processes) {
                         action = Some(chosen);
                     }
                 });
-                if ui.button("Copy details").clicked() {
+                if ui.button(tr("Copy details")).clicked() {
                     action = Some(Action::Copy);
                 }
-                if ui.button("Properties").clicked() {
+                if ui.button(tr("Properties")).clicked() {
                     action = Some(Action::Properties);
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -762,15 +782,15 @@ impl ProcessPage {
                                 if running {
                                     format!("PID {} · {}", process.key.pid, process.name)
                                 } else {
-                                    format!("PID {} has ended", process.key.pid)
+                                    tf!("PID {pid} has ended", pid = process.key.pid)
                                 },
                             ),
                             Selected::Program(name) => (
                                 known.map_or(&**name, ProcessSample::title).to_owned(),
                                 if running {
-                                    format!("{} processes · {name}", members.len())
+                                    tf!("{count} processes · {name}", count = members.len(), name)
                                 } else {
-                                    format!("{name} has ended")
+                                    tf!("{name} has ended", name)
                                 },
                             ),
                         };
@@ -803,22 +823,22 @@ impl ProcessPage {
                 ui.close();
             }
         };
-        item(ui, true, "Properties", Action::Properties);
-        item(ui, true, "Copy details", Action::Copy);
+        item(ui, true, tr("Properties"), Action::Properties);
+        item(ui, true, tr("Copy details"), Action::Copy);
         let located = first.is_some_and(|process| process.program.is_some());
-        item(ui, located, "Open file location", Action::OpenLocation);
-        item(ui, first.is_some(), "Pop-out monitor", Action::PopOut);
+        item(ui, located, tr("Open file location"), Action::OpenLocation);
+        item(ui, first.is_some(), tr("Pop-out monitor"), Action::PopOut);
         if self.can_ask {
-            item(ui, true, "Ask AI…", Action::Ask);
+            item(ui, true, tr("Ask AI…"), Action::Ask);
         }
         let name = match selected {
             Selected::Process(process) => &process.name,
             Selected::Program(name) => name,
         };
         let pin = if self.query.pinned.contains(name) {
-            "Unpin"
+            tr("Unpin")
         } else {
-            "Pin"
+            tr("Pin")
         };
         item(ui, true, pin, Action::Pin);
         let mut chosen = None;
@@ -826,13 +846,14 @@ impl ProcessPage {
         match selected {
             Selected::Process(process) => {
                 if cfg!(windows) && first.is_some() {
-                    let menu = ui.menu_button("Control", |ui| self.controls.menu(ui, process.key));
+                    let menu =
+                        ui.menu_button(tr("Control"), |ui| self.controls.menu(ui, process.key));
                     chosen = menu.inner.flatten().map(Action::Control);
                 }
-                item(ui, first.is_some(), "End process", Action::End);
-                item(ui, first.is_some(), "End process tree", Action::EndTree);
+                item(ui, first.is_some(), tr("End process"), Action::End);
+                item(ui, first.is_some(), tr("End process tree"), Action::EndTree);
             }
-            Selected::Program(_) => item(ui, first.is_some(), "End group", Action::End),
+            Selected::Program(_) => item(ui, first.is_some(), tr("End group"), Action::End),
         }
         action.or(chosen)
     }
@@ -863,8 +884,9 @@ impl ProcessPage {
                     }
                     Selected::Program(name) => name.to_string(),
                 };
-                self.asked = Some(format!(
-                    "What is {about}, and is what it uses right now normal?"
+                self.asked = Some(tf!(
+                    "What is {about}, and is what it uses right now normal?",
+                    about
                 ));
             }
             Action::Pin => {
@@ -945,7 +967,7 @@ impl ProcessPage {
             match dialog {
                 Dialog::Properties(selected, identity) => {
                     let properties = properties(selected, processes, identity.as_ref());
-                    ui.label(RichText::new("Properties").font(theme::semibold(18.0)));
+                    ui.label(RichText::new(tr("Properties")).font(theme::semibold(18.0)));
                     ui.add_space(8.0);
                     // Command lines can be very long.
                     ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
@@ -962,10 +984,10 @@ impl ProcessPage {
                     });
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Copy").clicked() {
+                        if ui.button(tr("Copy")).clicked() {
                             ui.ctx().copy_text(as_text(&properties));
                         }
-                        ui.button("Close").clicked()
+                        ui.button(tr("Close")).clicked()
                     })
                     .inner
                 }
@@ -993,7 +1015,7 @@ impl ProcessPage {
 
 /// The busiest programs of one moment, ranked by `key`.
 pub fn recorded(ui: &mut Ui, sample: &SystemSample, key: SortKey, when: &str) {
-    let text = format!("The busiest programs at {when}. Others are added up.");
+    let text = tf!("The busiest programs at {when}. Others are added up.", when);
     ui.label(RichText::new(text).small().weak());
     let mut apps: Vec<_> = sample.apps.top.iter().collect();
     apps.sort_by(|a, b| b.value(key).total_cmp_or_last(a.value(key)));
@@ -1015,11 +1037,11 @@ pub fn recorded(ui: &mut Ui, sample: &SystemSample, key: SortKey, when: &str) {
     table
         .header(26.0, |mut header| {
             header.col(|ui| {
-                ui.strong("Program");
+                ui.strong(tr("Program"));
             });
             for (_, name, _) in &columns {
                 header.col(|ui| {
-                    ui.with_layout(right, |ui| ui.strong(*name));
+                    ui.with_layout(right, |ui| ui.strong(tr(name)));
                 });
             }
         })
@@ -1028,7 +1050,7 @@ pub fn recorded(ui: &mut Ui, sample: &SystemSample, key: SortKey, when: &str) {
                 let app = apps[line.index()];
                 line.col(|ui| {
                     let text = if app.name.is_empty() {
-                        format!("Other processes ({})", app.processes)
+                        tf!("Other processes ({processes})", processes = app.processes)
                     } else if app.processes > 1 {
                         format!("{} ×{}", app.name, app.processes)
                     } else {
@@ -1065,7 +1087,11 @@ impl TotalOrLast for Option<f64> {
 }
 
 fn process_id(key: ProcessKey) -> String {
-    format!("process {} {}", key.pid, key.started)
+    format!(
+        "process {pid} {started}",
+        pid = key.pid,
+        started = key.started
+    )
 }
 
 /// The process that represents all processes of a program. Windows does not describe every one of them.
@@ -1128,37 +1154,40 @@ fn properties(
     let mut list = Vec::new();
     let program = match selected {
         Selected::Process(process) => {
-            list.push(("Name", process.title().to_owned()));
-            list.push(("Process", process.name.to_string()));
+            list.push((tr("Name"), process.title().to_owned()));
+            list.push((tr("Process"), process.name.to_string()));
             list.push(("PID", process.key.pid.to_string()));
             let status = if members.is_empty() {
-                "Ended"
+                tr("Ended")
             } else {
-                "Running"
+                tr("Running")
             };
-            list.push(("Status", status.into()));
+            list.push((tr("Status"), status.into()));
             if let Some(started) = resourcemon_collectors::started(process.key) {
-                list.push(("Started", format::date_and_time(started)));
+                list.push((tr("Started"), format::date_and_time(started)));
             }
             if let Some(pid) = process.parent {
                 // An ID that was used again belongs to a process that started later than the child.
                 let parent = processes.iter().find(|parent| {
                     parent.key.pid == pid && parent.key.started <= process.key.started
                 });
-                let parent = parent.map_or("has ended", |parent| parent.title());
-                list.push(("Started by", format!("{parent} (PID {pid})")));
+                let parent = parent.map_or(tr("has ended"), |parent| parent.title());
+                list.push((tr("Started by"), format!("{parent} (PID {pid})")));
             }
             if let Some(private) = process.private {
-                list.push(("Private memory", format::bytes(Some(private))));
+                list.push((tr("Private memory"), format::bytes(Some(private))));
             }
             let private = |value: fn(&Identity) -> &Option<String>| match facts {
                 Some(facts) => value(&facts.identity)
                     .clone()
-                    .unwrap_or("Not available".into()),
-                None => "Reading…".into(),
+                    .unwrap_or(tr("Not available").into()),
+                None => tr("Reading…").into(),
             };
-            list.push(("User", private(|identity| &identity.user)));
-            list.push(("Command line", private(|identity| &identity.command_line)));
+            list.push((tr("User"), private(|identity| &identity.user)));
+            list.push((
+                tr("Command line"),
+                private(|identity| &identity.command_line),
+            ));
             if members.is_empty() {
                 usage = process.usage.clone();
             }
@@ -1167,42 +1196,42 @@ fn properties(
         Selected::Program(name) => {
             let first = face(members.iter().copied());
             let title = first.map_or(&**name, |first| first.title());
-            list.push(("Name", title.to_owned()));
-            list.push(("Processes", format!("{} × {name}", members.len())));
+            list.push((tr("Name"), title.to_owned()));
+            list.push((tr("Processes"), format!("{} × {name}", members.len())));
             first.and_then(|first| first.program.clone())
         }
     };
     if let Some(program) = program {
         let texts = [
-            ("Publisher", program.publisher.clone()),
-            ("Version", program.version.clone()),
-            ("File", Some(program.path.to_string())),
+            (tr("Publisher"), program.publisher.clone()),
+            (tr("Version"), program.version.clone()),
+            (tr("File"), Some(program.path.to_string())),
         ];
         let known = texts.into_iter();
         list.extend(known.filter_map(|(name, text)| Some((name, text?))));
         if let Some(signature) = facts.and_then(|facts| facts.signature.as_ref()) {
             let text = match signature {
-                Signature::Valid(Some(signer)) => format!("Valid, by {signer}"),
-                Signature::Valid(None) => "Valid".into(),
-                Signature::Missing => "Not signed".into(),
-                Signature::Invalid => "Not valid: changed, or signed by someone unknown".into(),
-                Signature::Unknown => "Not available".into(),
+                Signature::Valid(Some(signer)) => tf!("Valid, by {signer}", signer),
+                Signature::Valid(None) => tr("Valid").into(),
+                Signature::Missing => tr("Not signed").into(),
+                Signature::Invalid => tr("Not valid: changed, or signed by someone unknown").into(),
+                Signature::Unknown => tr("Not available").into(),
             };
-            list.push(("Signature", text));
+            list.push((tr("Signature"), text));
         }
     }
     for (key, name, _) in COLUMNS {
         if let Some(value) = key.value(&usage) {
-            list.push((name, usage_text(key, Some(value))));
+            list.push((tr(name), usage_text(key, Some(value))));
         }
     }
     if let (Some(read), Some(write)) = (usage.read, usage.write) {
-        let text = format!(
-            "{} read, {} written",
-            format::rate(Some(read)),
-            format::rate(Some(write))
+        let text = tf!(
+            "{rate} read, {rate2} written",
+            rate = format::rate(Some(read)),
+            rate2 = format::rate(Some(write))
         );
-        list.push(("Transfers", text));
+        list.push((tr("Transfers"), text));
     }
     list
 }
@@ -1222,16 +1251,16 @@ fn end_dialog(
     problem: &mut Option<String>,
 ) -> bool {
     const LISTED: usize = 10;
-    let heading = RichText::new(format!("End {title}?")).font(theme::semibold(18.0));
+    let heading = RichText::new(tf!("End {title}?", title)).font(theme::semibold(18.0));
     ui.label(heading);
     ui.add_space(8.0);
-    ui.label("Work that is not saved can be lost. This ends:");
+    ui.label(tr("Work that is not saved can be lost. This ends:"));
     ui.add_space(4.0);
     for (_, name) in processes.iter().take(LISTED) {
         ui.label(RichText::new(name).weak());
     }
     if let Some(more) = processes.len().checked_sub(LISTED).filter(|more| *more > 0) {
-        ui.label(RichText::new(format!("and {more} more")).weak());
+        ui.label(RichText::new(tf!("and {more} more", more)).weak());
     }
     if let Some(problem) = problem {
         ui.add_space(6.0);
@@ -1239,11 +1268,11 @@ fn end_dialog(
     }
     ui.add_space(10.0);
     ui.horizontal(|ui| {
-        let cancel = ui.button("Cancel").clicked();
+        let cancel = ui.button(tr("Cancel")).clicked();
         let name = if processes.len() == 1 {
-            "End process".into()
+            tr("End process").into()
         } else {
-            format!("End {} processes", processes.len())
+            tf!("End {count} processes", count = processes.len())
         };
         let button = Button::new(name).stroke(Stroke::new(1.0, theme::palette(ui).critical));
         if ui
@@ -1255,8 +1284,8 @@ fn end_dialog(
                 Ok(()) => return true,
                 Err((key, reason)) => {
                     let name = processes.iter().find(|(other, _)| *other == key);
-                    let name = name.map_or("A process", |(_, name)| name);
-                    *problem = Some(format!("{name} could not be ended: {reason}."));
+                    let name = name.map_or(tr("A process"), |(_, name)| name);
+                    *problem = Some(tf!("{name} could not be ended: {reason}.", name, reason));
                 }
             }
         }
@@ -1318,7 +1347,7 @@ fn small_chart(painter: &egui::Painter, values: &[f32], peak: f32, color: Color3
 /// A pin, filled when it is set. Returns whether it was clicked.
 fn pin(ui: &mut Ui, pinned: bool, name: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(14.0, 20.0), Sense::click());
-    let label = format!("{} {name}", if pinned { "Unpin" } else { "Pin" });
+    let label = format!("{} {name}", if pinned { tr("Unpin") } else { tr("Pin") });
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, pinned, &label));
     let palette = theme::palette(ui);
     let color = if let Some(color) = on_selection(ui) {

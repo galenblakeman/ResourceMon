@@ -36,6 +36,8 @@ global-hotkey = "0.11"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 # API keys, in the store that the system has for passwords.
 keyring = "4.2"
+# The language of the system, for a window that follows it.
+sys-locale = "0.3.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"

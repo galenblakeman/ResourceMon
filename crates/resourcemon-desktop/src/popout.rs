@@ -16,6 +16,7 @@ use crate::{
     resources::{Devices, Resource},
     theme,
 };
+use crate::{lang::tr, tf};
 
 const RANGES: [u32; 3] = [2, 10, 30];
 const SHOWN: [Resource; 4] = [
@@ -65,7 +66,10 @@ pub fn sample(elapsed: f64, usage: &Usage, total: u64) -> SystemSample {
             total,
             ..Default::default()
         },
-        disks: vec![disk("I/O read", usage.read), disk("I/O write", usage.write)],
+        disks: vec![
+            disk(tr("I/O read"), usage.read),
+            disk(tr("I/O write"), usage.write),
+        ],
         gpus: vec![GpuSample {
             id: "".into(),
             name: "".into(),
@@ -155,11 +159,11 @@ impl PopOut {
             .frame(Frame::new().inner_margin(vec2(14.0, 10.0)))
             .show(ui, |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    ui.checkbox(&mut self.on_top, "Always on top");
+                    ui.checkbox(&mut self.on_top, tr("Always on top"));
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         let title = RichText::new(&self.title).font(theme::semibold(20.0));
                         ui.add(Label::new(title).truncate());
-                        let ended = if self.running { "" } else { " · Ended" };
+                        let ended = if self.running { "" } else { tr(" · Ended") };
                         let details = format!("{}{ended}", self.details);
                         ui.add(Label::new(RichText::new(details).weak()).truncate());
                     });
@@ -183,13 +187,13 @@ impl PopOut {
                     for minutes in RANGES.into_iter().rev() {
                         let button =
                             ui.selectable_value(&mut self.minutes, minutes, format!("{minutes}m"));
-                        button.accessible_name(format!("Last {minutes} minutes"));
+                        button.accessible_name(tf!("Last {minutes} minutes", minutes));
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         let name = if self.review.paused() {
-                            "Resume live"
+                            tr("Resume live")
                         } else {
-                            "Pause view"
+                            tr("Pause view")
                         };
                         toggled = ui.button(name).clicked();
                     });
@@ -247,33 +251,38 @@ impl PopOut {
                 palette.readout.cpu,
                 percent(usage.cpu.map(f64::from)),
                 vec![
-                    Some(format!("Peak {}", percent(resource(Resource::Cpu)))),
-                    count("Threads", usage.threads),
-                    count("Handles", usage.handles),
+                    Some(tf!(
+                        "Peak {percent}",
+                        percent = percent(resource(Resource::Cpu))
+                    )),
+                    count(tr("Threads"), usage.threads),
+                    count(tr("Handles"), usage.handles),
                 ],
             ),
             (
-                "Memory",
+                tr("Memory"),
                 palette.readout.memory,
                 format::bytes(usage.memory),
                 vec![
-                    share.map(|share| format!("{} of this computer", percent(Some(share)))),
-                    Some(format!("Peak {}", bytes(memory))),
+                    share.map(|share| {
+                        tf!("{percent} of this computer", percent = percent(Some(share)))
+                    }),
+                    Some(tf!("Peak {bytes}", bytes = bytes(memory))),
                 ],
             ),
             (
-                "Process I/O",
+                tr("Process I/O"),
                 palette.readout.disk,
-                format!("{} read", format::rate(usage.read)),
+                tf!("{rate} read", rate = format::rate(usage.read)),
                 vec![
-                    Some(format!("{} written", format::rate(usage.write))),
-                    Some(format!(
-                        "Peak {} read",
-                        format::rate(resource(Resource::Disk))
+                    Some(tf!("{rate} written", rate = format::rate(usage.write))),
+                    Some(tf!(
+                        "Peak {rate} read",
+                        rate = format::rate(resource(Resource::Disk))
                     )),
-                    Some(format!(
-                        "Peak {} written",
-                        format::rate(resource(Resource::SecondDisk))
+                    Some(tf!(
+                        "Peak {rate} written",
+                        rate = format::rate(resource(Resource::SecondDisk))
                     )),
                 ],
             ),
@@ -282,10 +291,13 @@ impl PopOut {
                 palette.readout.gpu,
                 percent(usage.gpu.map(f64::from)),
                 vec![
-                    Some(format!("Peak {}", percent(resource(Resource::Gpu)))),
+                    Some(tf!(
+                        "Peak {percent}",
+                        percent = percent(resource(Resource::Gpu))
+                    )),
                     usage
                         .gpu_memory
-                        .map(|used| format!("Memory {}", format::bytes(Some(used)))),
+                        .map(|used| tf!("Memory {bytes}", bytes = format::bytes(Some(used)))),
                 ],
             ),
         ];

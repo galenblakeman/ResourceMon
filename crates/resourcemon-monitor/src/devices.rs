@@ -10,6 +10,7 @@ use crate::{
     format,
     settings::{Monitoring, NO_DISK},
 };
+use crate::{lang::tr, tf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unit {
@@ -116,8 +117,8 @@ impl Devices {
     /// For the samples that a pop-out monitor makes.
     pub fn of_process() -> Self {
         Self {
-            disk: Some("I/O read".into()),
-            second_disk: Some("I/O write".into()),
+            disk: Some(tr("I/O read").into()),
+            second_disk: Some(tr("I/O write").into()),
             process: true,
             ..Default::default()
         }
@@ -153,15 +154,15 @@ impl Devices {
     pub fn name(&self, resource: Resource) -> String {
         let disk = |id: &Option<Arc<str>>| match id {
             Some(id) if self.process => id.to_string(),
-            Some(id) => format!("Disk ({})", id.trim_end_matches('\\')),
-            None => "Disk".into(),
+            Some(id) => tf!("Disk ({name})", name = id.trim_end_matches('\\')),
+            None => tr("Disk").into(),
         };
         match resource {
             Resource::Cpu => "CPU".into(),
-            Resource::Memory => "Memory".into(),
+            Resource::Memory => tr("Memory").into(),
             Resource::Disk => disk(&self.disk),
             Resource::SecondDisk => disk(&self.second_disk),
-            Resource::Network => "Network".into(),
+            Resource::Network => tr("Network").into(),
             Resource::Gpu => "GPU".into(),
         }
     }
@@ -282,38 +283,48 @@ impl Devices {
         sample: &SystemSample,
     ) -> Vec<(&'static str, String)> {
         let number = |value: Option<usize>| value.map_or(format::MISSING.into(), |n| n.to_string());
-        let missing = || vec![("Device", "Not connected".into())];
+        let missing = || vec![(tr("Device"), tr("Not connected").into())];
         match resource {
             Resource::Cpu => {
                 let mut details = vec![
-                    ("Model", info.cpu_model.clone()),
-                    ("Cores", number(info.physical_cores)),
-                    ("Logical processors", info.logical_processors.to_string()),
-                    ("Clock", format::clock(sample.cpu.clock_mhz)),
-                    ("Kernel time", format::percent(sample.cpu.kernel)),
-                    ("Uptime", format::uptime(sample.uptime_seconds)),
+                    (tr("Model"), info.cpu_model.clone()),
+                    (tr("Cores"), number(info.physical_cores)),
+                    (
+                        tr("Logical processors"),
+                        info.logical_processors.to_string(),
+                    ),
+                    (tr("Clock"), format::clock(sample.cpu.clock_mhz)),
+                    (tr("Kernel time"), format::percent(sample.cpu.kernel)),
+                    (tr("Uptime"), format::uptime(sample.uptime_seconds)),
                 ];
                 if sample.cpu.temperature.is_some() {
-                    details.push(("Temperature", format::temperature(sample.cpu.temperature)));
+                    details.push((
+                        tr("Temperature"),
+                        format::temperature(sample.cpu.temperature),
+                    ));
                 }
                 details
             }
             Resource::Memory => {
                 let memory = sample.memory;
-                let name = if cfg!(windows) { "Page file" } else { "Swap" };
+                let name = if cfg!(windows) {
+                    tr("Page file")
+                } else {
+                    tr("Swap")
+                };
                 let swap = match memory.swap_total {
-                    0 => "Not configured".into(),
+                    0 => tr("Not configured").into(),
                     total => format::part(memory.swap_used, Some(total)),
                 };
                 let mut details = vec![
-                    ("Used", format::bytes(Some(memory.used))),
-                    ("Available", format::bytes(Some(memory.available))),
-                    ("Total", format::bytes(Some(memory.total))),
+                    (tr("Used"), format::bytes(Some(memory.used))),
+                    (tr("Available"), format::bytes(Some(memory.available))),
+                    (tr("Total"), format::bytes(Some(memory.total))),
                     (name, swap),
                 ];
                 if memory.committed.is_some() {
                     let committed = format::part(memory.committed, memory.commit_limit);
-                    details.push(("Committed", committed));
+                    details.push((tr("Committed"), committed));
                 }
                 details
             }
@@ -322,27 +333,27 @@ impl Devices {
                     return missing();
                 };
                 let mut details = vec![
-                    ("Volume", disk.name.to_string()),
-                    ("Read", format::rate(disk.read)),
-                    ("Write", format::rate(disk.write)),
-                    ("Free", format::bytes(Some(disk.available))),
-                    ("Capacity", format::bytes(Some(disk.total))),
+                    (tr("Volume"), disk.name.to_string()),
+                    (tr("Read"), format::rate(disk.read)),
+                    (tr("Write"), format::rate(disk.write)),
+                    (tr("Free"), format::bytes(Some(disk.available))),
+                    (tr("Capacity"), format::bytes(Some(disk.total))),
                 ];
                 if let Some(response) = disk.response_ms {
-                    details.push(("Response time", format!("{response:.1} ms")));
+                    details.push((tr("Response time"), format!("{response:.1} ms")));
                 }
                 if disk.temperature.is_some() {
-                    details.push(("Temperature", format::temperature(disk.temperature)));
+                    details.push((tr("Temperature"), format::temperature(disk.temperature)));
                 }
                 if let Some(health) = disk.health {
                     let state = if health.warning {
-                        "Reports a problem"
+                        tr("Reports a problem")
                     } else {
-                        "Good"
+                        tr("Good")
                     };
-                    details.push(("Health", state.into()));
-                    details.push(("Life used", format!("{}%", health.used_percent)));
-                    details.push(("Spare blocks", format!("{}%", health.spare_percent)));
+                    details.push((tr("Health"), state.into()));
+                    details.push((tr("Life used"), format!("{}%", health.used_percent)));
+                    details.push((tr("Spare blocks"), format!("{}%", health.spare_percent)));
                 }
                 details
             }
@@ -351,32 +362,32 @@ impl Devices {
                     return missing();
                 };
                 vec![
-                    ("Adapter", network.id.to_string()),
-                    ("Receive", format::rate(network.receive)),
-                    ("Send", format::rate(network.transmit)),
-                    ("Link", format::link_speed(network.link_bits_per_second)),
-                    ("Received", format::bytes(Some(network.total_received))),
-                    ("Sent", format::bytes(Some(network.total_transmitted))),
+                    (tr("Adapter"), network.id.to_string()),
+                    (tr("Receive"), format::rate(network.receive)),
+                    (tr("Send"), format::rate(network.transmit)),
+                    (tr("Link"), format::link_speed(network.link_bits_per_second)),
+                    (tr("Received"), format::bytes(Some(network.total_received))),
+                    (tr("Sent"), format::bytes(Some(network.total_transmitted))),
                 ]
             }
             Resource::Gpu => {
                 let Some(gpu) = self.gpu(sample) else {
-                    return vec![("Adapter", "No supported GPU found".into())];
+                    return vec![(tr("Adapter"), tr("No supported GPU found").into())];
                 };
-                let mut details = vec![("Adapter", gpu.name.to_string())];
+                let mut details = vec![(tr("Adapter"), gpu.name.to_string())];
                 if gpu.usage.is_none() {
-                    details.push(("Utilization", "Not reported".into()));
+                    details.push((tr("Utilization"), tr("Not reported").into()));
                 }
                 // macOS shares memory between the GPU and the system, and reports neither.
                 if gpu.memory_used.is_some() || gpu.memory_total.is_some() {
                     let memory = format::part(gpu.memory_used, gpu.memory_total);
-                    details.push(("Memory", memory));
+                    details.push((tr("Memory"), memory));
                 }
                 if gpu.temperature.is_some() {
-                    details.push(("Temperature", format::temperature(gpu.temperature)));
+                    details.push((tr("Temperature"), format::temperature(gpu.temperature)));
                 }
                 if let Some(fan) = gpu.fan_rpm {
-                    details.push(("Fan", format!("{fan} RPM")));
+                    details.push((tr("Fan"), format!("{fan} RPM")));
                 }
                 details
             }

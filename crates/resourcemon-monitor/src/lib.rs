@@ -8,6 +8,7 @@ pub mod devices;
 pub mod diagnosis;
 pub mod format;
 pub mod hardware;
+pub mod lang;
 pub mod measures;
 pub mod recent;
 pub mod recorder;

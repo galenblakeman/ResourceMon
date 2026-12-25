@@ -10,6 +10,10 @@ use resourcemon_core::{History, ProcessSample};
 use resourcemon_monitor::csv;
 
 use crate::{background::Task, format, resources::Devices, settings, theme};
+use crate::{
+    lang::{self, tr},
+    tf,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Data {
@@ -51,12 +55,12 @@ impl Export {
     pub fn show(&mut self, ctx: &Context, source: &Source<'_>) -> bool {
         match self.task.take() {
             Some(Ok(Some(_))) => return false,
-            Some(Err(error)) => self.message = Some(format!("Not exported: {error}")),
+            Some(Err(error)) => self.message = Some(tf!("Not exported: {error}", error)),
             Some(Ok(None)) | None => {}
         }
         let modal = Modal::new(Id::unique("export")).show(ctx, |ui| {
             ui.set_width(400.0);
-            ui.label(RichText::new("Export CSV").font(theme::semibold(18.0)));
+            ui.label(RichText::new(tr("Export CSV")).font(theme::semibold(18.0)));
             ui.add_space(8.0);
             self.contents(ui, source)
         });
@@ -64,23 +68,23 @@ impl Export {
     }
 
     fn contents(&mut self, ui: &mut Ui, source: &Source<'_>) -> bool {
-        ui.label(RichText::new("Data").strong());
+        ui.label(RichText::new(tr("Data")).strong());
         for (data, name) in [
-            (Data::Processes, "Processes now"),
-            (Data::Programs, "Busiest programs over time"),
-            (Data::Resources, "Resource history"),
+            (Data::Processes, tr("Processes now")),
+            (Data::Programs, tr("Busiest programs over time")),
+            (Data::Resources, tr("Resource history")),
         ] {
             ui.radio_value(&mut self.data, data, name);
         }
         ui.add_space(8.0);
         ui.add_enabled_ui(self.data != Data::Processes, |ui| {
-            ui.label(RichText::new("Range").strong());
-            ui.radio_value(&mut self.chart, false, "Everything in memory");
-            ui.radio_value(&mut self.chart, true, "What the chart shows");
+            ui.label(RichText::new(tr("Range")).strong());
+            ui.radio_value(&mut self.chart, false, tr("Everything in memory"));
+            ui.radio_value(&mut self.chart, true, tr("What the chart shows"));
         });
         ui.add_space(8.0);
         if self.data != Data::Resources {
-            let note = "The file contains the names of programs.";
+            let note = tr("The file contains the names of programs.");
             ui.label(RichText::new(note).small().weak());
         }
         if let Some(message) = &self.message {
@@ -90,11 +94,11 @@ impl Export {
         ui.horizontal(|ui| {
             let size = vec2(96.0, 30.0);
             let ready = !self.task.running();
-            let button = Button::new("Export…").min_size(size);
+            let button = Button::new(tr("Export…")).min_size(size);
             if ui.add_enabled(ready, button).clicked() {
                 self.start(ui.ctx(), source);
             }
-            open = !ui.add(Button::new("Cancel").min_size(size)).clicked();
+            open = !ui.add(Button::new(tr("Cancel")).min_size(size)).clicked();
         });
         open
     }
@@ -105,7 +109,8 @@ impl Export {
         } else {
             (f64::NEG_INFINITY, f64::INFINITY)
         };
-        let (text, name) = match self.data {
+        // The file is for other programs, whatever the language of the window is.
+        let (text, name) = lang::in_english(|| match self.data {
             Data::Resources => {
                 let text = csv::resources(source.history, source.devices, from, to);
                 (text, "ResourceMon resources")
@@ -119,7 +124,7 @@ impl Export {
                 let text = csv::processes(source.processes.unwrap_or_default(), latest);
                 (text, "ResourceMon processes")
             }
-        };
+        });
         self.message = None;
         self.task.with_dialog(ctx, move || {
             let Some(path) = ask(name) else {
@@ -134,8 +139,11 @@ impl Export {
 /// Lets the user choose where a file goes.
 pub fn ask(name: &str) -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .set_title("Export CSV")
-        .set_file_name(format!("{name} {}.csv", format::stamp(SystemTime::now())))
+        .set_title(tr("Export CSV"))
+        .set_file_name(format!(
+            "{name} {stamp}.csv",
+            stamp = format::stamp(SystemTime::now())
+        ))
         .add_filter("CSV", &["csv"])
         .save_file()
 }

@@ -3,6 +3,7 @@
 use keyring::{Entry, Error};
 
 use super::Provider;
+use crate::lang::tr;
 
 const SERVICE: &str = "ResourceMon Ask AI";
 const MAX_KEY: usize = 1_024;
@@ -20,9 +21,9 @@ fn entry(provider: Provider, address: &str) -> Result<Entry, String> {
 /// Without details, which could contain a key.
 fn explain(error: &Error) -> String {
     match error {
-        Error::NoStorageAccess(_) => "The system's store for passwords is locked.",
-        Error::NoDefaultStore => "This system has no store for passwords.",
-        _ => "The system's store for passwords had a problem.",
+        Error::NoStorageAccess(_) => tr("The system's store for passwords is locked."),
+        Error::NoDefaultStore => tr("This system has no store for passwords."),
+        _ => tr("The system's store for passwords had a problem."),
     }
     .into()
 }
@@ -39,7 +40,7 @@ pub fn save(provider: Provider, address: &str, key: &str) -> Result<(), String> 
     let key = key.trim();
     // It becomes part of a header.
     if key.is_empty() || key.len() > MAX_KEY || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
-        return Err("That is not an API key.".into());
+        return Err(tr("That is not an API key.").into());
     }
     let entry = entry(provider, address)?;
     entry.set_password(key).map_err(|error| explain(&error))

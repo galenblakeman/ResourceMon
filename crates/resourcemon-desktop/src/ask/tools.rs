@@ -1,5 +1,6 @@
 //! What the model can read: the tools of the MCP server, which runs inside the app while a question is answered.
 
+use crate::lang::{self, tr};
 use std::{path::PathBuf, time::Duration};
 
 use resourcemon_core::{Collector, SystemSample};
@@ -73,7 +74,9 @@ impl Tools {
         tools.request("initialize", hello)?;
         tools.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))?;
         let listed = tools.request("tools/list", json!({}))?;
-        let listed = listed["tools"].as_array().ok_or("There are no readings.")?;
+        let listed = listed["tools"]
+            .as_array()
+            .ok_or(tr("There are no readings."))?;
         // Nothing here may change anything, and there are no watches.
         let usable = listed.iter().filter(|tool| {
             let name = tool["name"].as_str().unwrap_or_default();
@@ -96,7 +99,7 @@ impl Tools {
         let line = format!("{message}\n");
         let sent = self.stream.get_mut().write_all(line.as_bytes());
         let sent = self.runtime.block_on(sent);
-        sent.map_err(|_| "Readings ended unexpectedly.".into())
+        sent.map_err(|_| tr("Readings ended unexpectedly.").into())
     }
 
     fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
@@ -104,24 +107,27 @@ impl Tools {
         let id = self.next;
         self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))?;
         let stream = &mut self.stream;
-        let answer = self.runtime.block_on(async {
-            tokio::time::timeout(PATIENCE, async {
-                loop {
-                    let mut line = String::new();
-                    let read = stream.read_line(&mut line).await;
-                    if read.map_err(|error| error.to_string())? == 0 {
-                        return Err("Readings ended unexpectedly.".to_owned());
+        // The model reads English, and the tools answer on this thread.
+        let answer = lang::in_english(|| {
+            self.runtime.block_on(async {
+                tokio::time::timeout(PATIENCE, async {
+                    loop {
+                        let mut line = String::new();
+                        let read = stream.read_line(&mut line).await;
+                        if read.map_err(|error| error.to_string())? == 0 {
+                            return Err("Readings ended unexpectedly.".to_owned());
+                        }
+                        let answer: Value =
+                            serde_json::from_str(&line).map_err(|error| error.to_string())?;
+                        if answer["id"] == id {
+                            return Ok(answer);
+                        }
                     }
-                    let answer: Value =
-                        serde_json::from_str(&line).map_err(|error| error.to_string())?;
-                    if answer["id"] == id {
-                        return Ok(answer);
-                    }
-                }
+                })
+                .await
             })
-            .await
         });
-        let mut answer = answer.map_err(|_| "The reading took too long.")??;
+        let mut answer = answer.map_err(|_| tr("The reading took too long."))??;
         match answer["error"]["message"].as_str() {
             Some(error) => Err(error.into()),
             None => Ok(answer["result"].take()),

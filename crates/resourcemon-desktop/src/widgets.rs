@@ -11,6 +11,7 @@ use resourcemon_core::Program;
 pub use resourcemon_monitor::{Unit, round_up};
 
 use crate::theme;
+use crate::{lang::tr, tf};
 
 const MAX_ICONS: usize = 512;
 
@@ -52,10 +53,10 @@ pub fn tab(ui: &mut Ui, name: &str, selected: bool, size: f32) -> Response {
     response
 }
 
-/// A button with a chevron that hides or shows the part named by `name`.
-pub fn collapse(ui: &mut Ui, name: &str, collapsed: &mut bool) {
-    let label = format!("{} {name}", if *collapsed { "Show" } else { "Hide" });
-    let response = icon_button(ui, &label, |painter, center, color| {
+/// A button with a chevron that hides or shows a part of the window. The labels are for showing and hiding it.
+pub fn collapse(ui: &mut Ui, [show, hide]: [&str; 2], collapsed: &mut bool) {
+    let label = if *collapsed { show } else { hide };
+    let response = icon_button(ui, label, |painter, center, color| {
         let up = if *collapsed { 1.0 } else { -1.0 };
         let points = [-4.0, 0.0, 4.0]
             .map(|x| center + vec2(x, if x == 0.0 { -2.0 } else { 2.0 } * up))
@@ -113,9 +114,9 @@ pub fn sort_heading(ui: &mut Ui, name: &str, sorted: Option<bool>) -> bool {
         ));
     }
     let hint = match sorted {
-        None => format!("Sort by {name}"),
-        Some(true) => "Sorted in descending order".into(),
-        Some(false) => "Sorted in ascending order".into(),
+        None => tf!("Sort by {name}", name),
+        Some(true) => tr("Sorted in descending order").into(),
+        Some(false) => tr("Sorted in ascending order").into(),
     };
     response.on_hover_text(hint).clicked()
 }

@@ -17,6 +17,7 @@ use resourcemon_monitor::{format, round_up};
 
 use super::{End, Findings, Plot, Progress, disk, memory, network, stress};
 use crate::{background::Task, theme, widgets::tab};
+use crate::{lang::tr, tf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -31,31 +32,31 @@ impl Page {
 
     fn name(self) -> &'static str {
         match self {
-            Self::Stress => "CPU and GPU",
-            Self::Memory => "Memory",
-            Self::Disk => "Disk",
-            Self::Network => "Network",
+            Self::Stress => tr("CPU and GPU"),
+            Self::Memory => tr("Memory"),
+            Self::Disk => tr("Disk"),
+            Self::Network => tr("Network"),
         }
     }
 
     fn about(self) -> &'static str {
         match self {
-            Self::Stress => {
+            Self::Stress => tr(
                 "Keeps every logical processor and one graphics adapter fully busy. The computer gets warm, and other \
-                 programs get slow. Scores count what was done after the first seconds; compare only runs of the same kind."
-            }
-            Self::Memory => {
+                 programs get slow. Scores count what was done after the first seconds; compare only runs of the same kind.",
+            ),
+            Self::Memory => tr(
                 "Reads, writes and copies 256 MiB ten times with one thread, then follows a random path through it for the \
-                 latency. The result is the middle value. It measures speed, and does not look for faulty memory."
-            }
-            Self::Disk => {
+                 latency. The result is the middle value. It measures speed, and does not look for faulty memory.",
+            ),
+            Self::Disk => tr(
                 "Writes a temporary file and reads it again from start to end, past the cache of the system, and deletes it. \
-                 Every pass writes the whole file, which wears a solid-state drive a little."
-            }
-            Self::Network => {
+                 Every pass writes the whole file, which wears a solid-state drive a little.",
+            ),
+            Self::Network => tr(
                 "Measures latency, download and upload with Cloudflare's public speed test servers. Cloudflare sees your \
-                 internet address. A run can use up to 145 MB."
-            }
+                 internet address. A run can use up to 145 MB.",
+            ),
         }
     }
 }
@@ -141,7 +142,7 @@ impl TestsWindow {
     ) -> bool {
         self.finish();
         let builder = ViewportBuilder::default()
-            .with_title("ResourceMon Performance Tests")
+            .with_title(tr("ResourceMon Performance Tests"))
             .with_inner_size([860.0, 660.0])
             .with_min_inner_size([620.0, 480.0]);
         ctx.show_viewport_immediate(Self::id(), builder, |ui, _| {
@@ -167,7 +168,7 @@ impl TestsWindow {
                             let running = self.run.as_ref().is_some_and(|run| run.page == page);
                             let name = page.name();
                             let name = if running {
-                                format!("{name} (running)")
+                                tf!("{name} (running)", name)
                             } else {
                                 name.into()
                             };
@@ -197,7 +198,7 @@ impl TestsWindow {
         let Some(ended) = run.task.take() else { return };
         let problem = match ended.unwrap_or_else(|error| Err(End::Failed(error))) {
             Ok(()) => None,
-            Err(End::Stopped) => Some("Stopped. What was measured until then is below.".into()),
+            Err(End::Stopped) => Some(tr("Stopped. What was measured until then is below.").into()),
             Err(End::Failed(text)) => Some(text),
         };
         self.outcomes[run.page as usize] = Some(Outcome {
@@ -212,9 +213,9 @@ impl TestsWindow {
         if self.closing {
             let running = self.run.is_some();
             ui.horizontal(|ui| {
-                ui.label("A test is running.");
-                open = !(ui.button("Stop and close").clicked() || !running);
-                if ui.button("Keep it running").clicked() {
+                ui.label(tr("A test is running."));
+                open = !(ui.button(tr("Stop and close")).clicked() || !running);
+                if ui.button(tr("Keep it running")).clicked() {
                     self.closing = false;
                 }
             });
@@ -230,15 +231,15 @@ impl TestsWindow {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let button = |text| Button::new(text).min_size(vec2(96.0, 28.0));
                 let (name, ready) = match &self.run {
-                    Some(run) => ("Stop test", !run.progress.stopped()),
-                    None => ("Start test", self.ready(sample)),
+                    Some(run) => (tr("Stop test"), !run.progress.stopped()),
+                    None => (tr("Start test"), self.ready(sample)),
                 };
                 let start = ui.add_enabled(ready, button(name)).on_hover_text("F5");
                 if start.clicked() {
                     self.toggle(ui.ctx(), sample, interval);
                 }
                 let outcome = self.outcomes[self.page as usize].as_ref();
-                let copy = ui.add_enabled(outcome.is_some(), button("Copy result"));
+                let copy = ui.add_enabled(outcome.is_some(), button(tr("Copy result")));
                 if let Some(outcome) = outcome
                     && copy.clicked()
                 {
@@ -315,7 +316,9 @@ impl TestsWindow {
                 if free.is_none_or(|disk| disk.available < needed * 2) {
                     self.outcomes[self.page as usize] = Some(Outcome {
                         findings: Findings::default(),
-                        problem: Some("The drive needs twice the size of the file free.".into()),
+                        problem: Some(
+                            tr("The drive needs twice the size of the file free.").into(),
+                        ),
                     });
                     return;
                 }
@@ -342,7 +345,7 @@ impl TestsWindow {
         ui.label(RichText::new(self.page.about()).weak());
         ui.add_space(8.0);
         let Some(sample) = sample else {
-            ui.label("Waiting for the first reading…");
+            ui.label(tr("Waiting for the first reading…"));
             return;
         };
         let running = self.run.is_some();
@@ -376,14 +379,14 @@ impl TestsWindow {
                     Checkbox::new(&mut self.graphics, "GPU"),
                 );
             } else {
-                ui.label(RichText::new("The GPU can only be tested on Windows.").weak());
+                ui.label(RichText::new(tr("The GPU can only be tested on Windows.")).weak());
             }
             if let Some(adapter) = self.adapter(sample) {
                 let named = |id: &Arc<str>| {
                     let gpu = sample.gpus.iter().find(|gpu| gpu.id == *id);
                     gpu.map_or("", |gpu| &*gpu.name).to_owned()
                 };
-                choose(ui, "Graphics adapter", named(&adapter), |ui| {
+                choose(ui, tr("Graphics adapter"), named(&adapter), |ui| {
                     for gpu in &sample.gpus {
                         let one = Some(gpu.id.clone());
                         let now = one.as_ref() == Some(&adapter);
@@ -393,8 +396,8 @@ impl TestsWindow {
                     }
                 });
                 let name =
-                    |work: Option<GraphicsWork>| work.map_or("All kinds in turn", stress::name);
-                choose(ui, "Kind of work", name(self.work).into(), |ui| {
+                    |work: Option<GraphicsWork>| work.map_or(tr("All kinds in turn"), stress::name);
+                choose(ui, tr("Kind of work"), name(self.work).into(), |ui| {
                     for work in [None].into_iter().chain(GraphicsWork::ALL.map(Some)) {
                         ui.selectable_value(&mut self.work, work, name(work));
                     }
@@ -402,7 +405,7 @@ impl TestsWindow {
             }
         });
         ui.horizontal(|ui| {
-            let label = ui.label("Duration");
+            let label = ui.label(tr("Duration"));
             let slider = Slider::new(&mut self.seconds, 10..=stress::LONGEST)
                 .logarithmic(true)
                 .suffix(" s");
@@ -414,9 +417,12 @@ impl TestsWindow {
             sample.cpu.temperature.filter(|_| self.processor),
             gpu.and_then(|gpu| gpu.temperature),
         ];
-        for (index, name) in ["Stop when the CPU reaches", "Stop when the GPU reaches"]
-            .into_iter()
-            .enumerate()
+        for (index, name) in [
+            tr("Stop when the CPU reaches"),
+            tr("Stop when the GPU reaches"),
+        ]
+        .into_iter()
+        .enumerate()
         {
             ui.horizontal(|ui| {
                 let known = now[index].is_some();
@@ -427,8 +433,11 @@ impl TestsWindow {
                 let slider = Slider::new(&mut self.limits[index], 40.0..=110.0).suffix(" °C");
                 ui.add_enabled(self.limited[index], slider.step_by(1.0));
                 let text = match now[index] {
-                    Some(_) => format!("now {}", format::temperature(now[index])),
-                    None => "No temperature is available.".into(),
+                    Some(_) => tf!(
+                        "now {temperature}",
+                        temperature = format::temperature(now[index])
+                    ),
+                    None => tr("No temperature is available.").into(),
                 };
                 ui.label(RichText::new(text).weak());
             });
@@ -442,8 +451,8 @@ impl TestsWindow {
                 .disks
                 .iter()
                 .find(|disk| Some(&disk.id) == drive.as_ref());
-            let name = disk.map_or("No drive", |disk| &*disk.name);
-            choose(ui, "Drive", name.into(), |ui| {
+            let name = disk.map_or(tr("No drive"), |disk| &*disk.name);
+            choose(ui, tr("Drive"), name.into(), |ui| {
                 for disk in &sample.disks {
                     let now = Some(&disk.id) == drive.as_ref();
                     if ui.selectable_label(now, &*disk.name).clicked() {
@@ -452,26 +461,26 @@ impl TestsWindow {
                 }
             });
             let size = |mebibytes: usize| format::bytes(Some((mebibytes as u64) << 20));
-            choose(ui, "Size of the file", size(self.size), |ui| {
+            choose(ui, tr("Size of the file"), size(self.size), |ui| {
                 for mebibytes in [256, 1_024, 2_048] {
                     ui.selectable_value(&mut self.size, mebibytes, size(mebibytes));
                 }
             });
             let passes = |count: usize| {
                 if count == 1 {
-                    "1 pass".into()
+                    tr("1 pass").into()
                 } else {
-                    format!("{count} passes")
+                    tf!("{count} passes", count)
                 }
             };
-            choose(ui, "Passes", passes(self.passes), |ui| {
+            choose(ui, tr("Passes"), passes(self.passes), |ui| {
                 for count in [1, 3, 5] {
                     ui.selectable_value(&mut self.passes, count, passes(count));
                 }
             });
             if let Some(disk) = disk {
                 let free = format::bytes(Some(disk.available));
-                ui.label(RichText::new(format!("{free} free")).weak());
+                ui.label(RichText::new(tf!("{free} free", free)).weak());
             }
         });
     }
@@ -487,7 +496,7 @@ fn choose(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&mut U
 }
 
 fn as_text(page: Page, outcome: &Outcome) -> String {
-    let mut text = format!("ResourceMon performance test: {}\n", page.name());
+    let mut text = tf!("ResourceMon performance test: {name}\n", name = page.name());
     if let Some(problem) = &outcome.problem {
         text += &format!("{problem}\n");
     }
@@ -543,8 +552,9 @@ fn draw(ui: &mut Ui, plot: &Plot) {
     });
     let size = vec2(ui.available_width(), 180.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    response
-        .widget_info(|| WidgetInfo::labeled(Role::Image, true, format!("{} chart", plot.title)));
+    response.widget_info(|| {
+        WidgetInfo::labeled(Role::Image, true, tf!("{title} chart", title = plot.title))
+    });
     let area = Rect::from_min_max(rect.min + vec2(64.0, 8.0), rect.max - vec2(12.0, 24.0));
     if !area.is_positive() {
         return;

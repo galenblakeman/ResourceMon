@@ -50,7 +50,8 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Network probes | adapted | done | done | E | Windows only, off at first. In the trends of the network, not in detailed history. CLI `network-reliability`. MCP `get_network_reliability`. No capture rules for them |
 | Recording while the app is closed | done | done | done | E | Needs the optional service, and is not tested with it yet. Trends, usage and memory growth, not detailed history |
 | Guide, setup of MCP clients | adapted | done | done | F | [One guide](../guide.md), also under Help in the app. No tour that points at the window |
-| 10 languages, updates, installers | – | – | – | F | |
+| 10 languages | done | n/a | n/a | F | Those of WinMon. Translated by a model and not checked by a speaker. The guide, files, the command line and the MCP server stay in English |
+| Updates, installers | – | – | – | F | |
 | Import of WinMon's data | done | done | adapted | F | Incidents only. App: Open incident. CLI `import`. MCP reads them. No history |
 | Hardware tests | done | n/a | n/a | F | CPU and GPU load, memory, disk and network speed. The GPU part is for Windows only. No moving preview of the GPU's work, and Cloudflare only, not M-Lab, which publishes addresses |
 | Ask AI | done | n/a | n/a | F | Seven providers, as in WinMon. Tested against stand-in servers only, not with a real model |

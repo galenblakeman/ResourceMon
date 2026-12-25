@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, EventFilter, FontId, Frame, Key, Layout, Rect,
-    RichText, Role, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    RichText, Role, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2,
 };
 use resourcemon_core::SystemSample;
 
@@ -20,6 +22,7 @@ use crate::{
     theme,
     widgets::{collapse, icon_button, tab},
 };
+use crate::{lang::tr, tf};
 
 const HEADER: f32 = 42.0;
 const FOOTER: f32 = 36.0;
@@ -107,9 +110,9 @@ impl App {
         let (handle, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), SPLITTER), Sense::click());
         let label = if settings.gauge_details {
-            "Hide details of the gauges"
+            tr("Hide details of the gauges")
         } else {
-            "Show details of the gauges"
+            tr("Show details of the gauges")
         };
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
         grip(ui, handle, response.hovered() || response.has_focus());
@@ -127,21 +130,21 @@ impl App {
         let settings = &mut self.store.settings;
         let resources: Vec<Resource> = self.devices.shown().collect();
         header(ui, |ui| {
-            ui.label(RichText::new("Chart").font(theme::semibold(15.0)));
+            ui.label(RichText::new(tr("Chart")).font(theme::semibold(15.0)));
             let before = (settings.chart, settings.chart_focus);
             egui::ComboBox::from_id_salt("chart type")
-                .selected_text(settings.chart.name())
+                .selected_text(tr(settings.chart.name()))
                 .width(150.0)
                 .height(400.0)
                 .show_ui(ui, |ui| {
                     for (kind, name, help) in ChartKind::ALL {
-                        ui.selectable_value(&mut settings.chart, kind, name)
-                            .on_hover_text(help);
+                        ui.selectable_value(&mut settings.chart, kind, tr(name))
+                            .on_hover_text(tr(help));
                     }
                 })
                 .response
-                .accessible_name("Chart type");
-            let options = icon_button(ui, "Chart options", gear);
+                .accessible_name(tr("Chart type"));
+            let options = icon_button(ui, tr("Chart options"), gear);
             egui::Popup::menu(&options)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| chart_options(ui, settings, &self.devices, &resources));
@@ -149,10 +152,11 @@ impl App {
                 settings.chart_collapsed = false;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                collapse(ui, "chart", &mut settings.chart_collapsed);
+                let labels = [tr("Show chart"), tr("Hide chart")];
+                collapse(ui, labels, &mut settings.chart_collapsed);
                 open_history = ui
-                    .button("History")
-                    .on_hover_text("Look through the recording and longer trends")
+                    .button(tr("History"))
+                    .on_hover_text(tr("Look through the recording and longer trends"))
                     .clicked();
                 if settings.monitoring.capture {
                     open_incident = captures_menu(ui, &self.captures);
@@ -206,8 +210,8 @@ impl App {
         let clock = chart.clock(moment).unwrap_or_default();
         let status = match (self.review.paused(), selected) {
             (false, _) => String::new(),
-            (true, Some(_)) => format!("Reviewing {clock}. Collection and gauges stay live."),
-            (true, None) => format!("Paused at {clock}. Select a point to review it."),
+            (true, Some(_)) => tf!("Reviewing {clock}. Collection and gauges stay live.", clock),
+            (true, None) => tf!("Paused at {clock}. Select a point to review it.", clock),
         };
 
         let (footer, _) =
@@ -228,12 +232,16 @@ impl App {
                 let text = RichText::new(format!("{minutes}m")).small();
                 let button = ui
                     .selectable_value(&mut settings.chart_minutes, minutes, text)
-                    .on_hover_text(format!("Show the last {minutes} minutes"));
-                button.accessible_name(format!("Last {minutes} minutes"));
+                    .on_hover_text(tf!("Show the last {minutes} minutes", minutes));
+                button.accessible_name(tf!("Last {minutes} minutes", minutes));
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let paused = self.review.paused();
-                let name = if paused { "Resume live" } else { "Pause view" };
+                let name = if paused {
+                    tr("Resume live")
+                } else {
+                    tr("Pause view")
+                };
                 let button = ui.button(RichText::new(name).small());
                 let hint = ui.ctx().format_shortcut(&PAUSE);
                 toggled |= button.on_hover_text(hint).clicked();
@@ -262,13 +270,14 @@ impl App {
         let settings = &mut self.store.settings;
         header(ui, |ui| {
             for (list, name) in Tab::available() {
-                if tab(ui, name, settings.activity == list, 14.0).clicked() {
+                if tab(ui, tr(name), settings.activity == list, 14.0).clicked() {
                     settings.activity = list;
                     settings.activity_collapsed = false;
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                collapse(ui, "activity", &mut settings.activity_collapsed);
+                let labels = [tr("Show activity"), tr("Hide activity")];
+                collapse(ui, labels, &mut settings.activity_collapsed);
                 ui.add_space(8.0);
                 let width = (ui.available_width() - 100.0).clamp(60.0, 260.0);
                 let filter = match self.activity.filter(settings.activity) {
@@ -276,11 +285,11 @@ impl App {
                     None => self.process_page.filter(),
                 };
                 let search = TextEdit::singleline(filter)
-                    .hint_text("Search")
+                    .hint_text(tr("Search"))
                     .desired_width(width)
                     .margin(vec2(8.0, 5.0));
                 let search = ui.add(search);
-                let search = search.accessible_name("Search the list");
+                let search = search.accessible_name(tr("Search the list"));
                 if ui.input_mut(|input| input.consume_shortcut(&SEARCH)) {
                     search.request_focus();
                 }
@@ -288,8 +297,8 @@ impl App {
                     self.process_page.invalidate();
                 }
                 let name = |top: usize| match top {
-                    0 => "All".to_owned(),
-                    top => format!("Top {top}"),
+                    0 => tr("All").to_owned(),
+                    top => tf!("Top {top}", top),
                 };
                 egui::ComboBox::from_id_salt("top")
                     .selected_text(name(settings.process_top))
@@ -300,7 +309,7 @@ impl App {
                         }
                     })
                     .response
-                    .accessible_name("Number of rows");
+                    .accessible_name(tr("Number of rows"));
             });
         });
         if settings.activity_collapsed {
@@ -314,7 +323,9 @@ impl App {
             let sample = selected.and_then(|at| self.readings.history.nearest(at));
             if settings.activity != Tab::Processes {
                 if sample.is_some() {
-                    ui.label("This list is not kept in history. Resume live to see it.");
+                    ui.label(tr(
+                        "This list is not kept in history. Resume live to see it.",
+                    ));
                     return;
                 }
                 let processes = self.readings.processes.as_deref().unwrap_or_default();
@@ -335,7 +346,7 @@ impl App {
             if let Some(sample) = sample {
                 let when = sample
                     .time
-                    .map_or_else(|| "that moment".into(), format::time);
+                    .map_or_else(|| tr("that moment").into(), format::time);
                 page.show_recorded(ui, sample, &when);
                 return;
             }
@@ -348,18 +359,18 @@ impl App {
 /// What the rules noticed last. Returns an incident to open.
 fn captures_menu(ui: &mut Ui, captures: &Captures) -> Option<PathBuf> {
     let mut open = None;
-    ui.menu_button("Captures", |ui| {
+    ui.menu_button(tr("Captures"), |ui| {
         ui.set_min_width(260.0);
         if captures.notes.is_empty() {
-            ui.label("The rules have not noticed anything yet.");
+            ui.label(tr("The rules have not noticed anything yet."));
         }
         for note in &captures.notes {
             let when = note.time.map_or_else(String::new, format::time);
             let (state, path) = match &note.outcome {
-                Outcome::Alert => ("alert".into(), None),
-                Outcome::Waiting => ("recording".into(), None),
-                Outcome::Saved(path) => ("saved".into(), Some(path)),
-                Outcome::Failed(error) => (format!("not saved: {error}"), None),
+                Outcome::Alert => (tr("alert").into(), None),
+                Outcome::Waiting => (tr("recording").into(), None),
+                Outcome::Saved(path) => (tr("saved").into(), Some(path)),
+                Outcome::Failed(error) => (tf!("not saved: {error}", error), None),
             };
             let button = egui::Button::new(format!("{when}  {} ({state})", note.text));
             if ui.add_enabled(path.is_some(), button).clicked() {
@@ -374,9 +385,9 @@ fn captures_menu(ui: &mut Ui, captures: &Captures) -> Option<PathBuf> {
 fn chart_options(ui: &mut Ui, settings: &mut Settings, devices: &Devices, resources: &[Resource]) {
     ui.set_min_width(170.0);
     if settings.chart == ChartKind::Focus {
-        ui.label(RichText::new("Focus").strong());
+        ui.label(RichText::new(tr("Focus")).strong());
         for resource in resources {
-            let name = format!("Focus: {}", devices.name(*resource));
+            let name = tf!("Focus: {name}", name = devices.name(*resource));
             if ui
                 .radio_value(&mut settings.chart_focus, *resource, name)
                 .clicked()
@@ -386,12 +397,12 @@ fn chart_options(ui: &mut Ui, settings: &mut Settings, devices: &Devices, resour
         }
         ui.separator();
     }
-    ui.label(RichText::new("Resources").strong());
+    ui.label(RichText::new(tr("Resources")).strong());
     if matches!(
         settings.chart,
         ChartKind::LogicalProcessors | ChartKind::TopProcesses
     ) {
-        ui.label("This chart does not show separate resources.");
+        ui.label(tr("This chart does not show separate resources."));
         return;
     }
     let hidden = &mut settings.chart_hidden;
@@ -446,7 +457,7 @@ fn splitter(ui: &mut Ui, handle: Rect, height: f32, share: &mut f32) {
     let response = ui
         .interact(handle, id, Sense::drag())
         .on_hover_and_drag_cursor(CursorIcon::ResizeVertical);
-    let label = "Resize the chart and the activity panel";
+    let label = tr("Resize the chart and the activity panel");
     response.widget_info(|| WidgetInfo::labeled(Role::Slider, true, label));
     let mut moved = response.drag_delta().y;
     if response.has_focus() {
@@ -493,16 +504,18 @@ fn header(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// A name on the left and a value on the right, cut to the width of a gauge.
+/// A name on the left and a value on the right, cut to the width of a gauge. A long name gives way to the value.
 fn detail(ui: &mut Ui, name: &str, value: &str) {
     let palette = theme::palette(ui);
     let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 17.0), Sense::hover());
     let layout = |text: &str, color: Color32, width: f32| {
-        ui.painter()
-            .layout(text.into(), FontId::proportional(11.0), color, width)
+        let mut job = LayoutJob::simple_singleline(text.into(), FontId::proportional(11.0), color);
+        job.wrap = TextWrapping::truncate_at_width(width);
+        ui.painter().layout_job(job)
     };
-    let name_text = layout(name, palette.weak, f32::INFINITY);
     let value_text = layout(value, palette.text, f32::INFINITY);
+    let left = (row.width() - value_text.size().x - 8.0).max(row.width() * 0.4);
+    let name_text = layout(name, palette.weak, left);
     let room = row.width() - name_text.size().x - 8.0;
     let x = (row.right() - value_text.size().x).max(row.right() - room);
     let painter = ui.painter().with_clip_rect(row);

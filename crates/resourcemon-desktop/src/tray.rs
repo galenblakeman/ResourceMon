@@ -5,6 +5,7 @@ use std::sync::{
     mpsc::{self, Receiver},
 };
 
+use crate::lang::tr;
 use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
 use tray_icon::{
@@ -39,6 +40,8 @@ pub enum Status {
 #[derive(Default)]
 pub struct Tray {
     icon: Option<TrayIcon>,
+    /// Show and Exit.
+    items: Option<[MenuItem; 2]>,
     tooltip: String,
     keys: Option<GlobalHotKeyManager>,
     wanted: Option<HotKey>,
@@ -62,8 +65,8 @@ impl Tray {
         };
         let menu = Menu::new();
         let (show, exit) = (
-            MenuItem::new("Show ResourceMon", true, None),
-            MenuItem::new("Exit", true, None),
+            MenuItem::new(tr("Show ResourceMon"), true, None),
+            MenuItem::new(tr("Exit"), true, None),
         );
         let icon = menu
             .append_items(&[&show, &exit])
@@ -72,9 +75,9 @@ impl Tray {
         if let Err(error) = &icon {
             tracing::warn!("no icon in the notification area: {error}");
         }
-        let (chosen, exit) = (send.clone(), exit.id().clone());
+        let (chosen, leaving) = (send.clone(), exit.id().clone());
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            chosen(if event.id == exit {
+            chosen(if event.id == leaving {
                 Event::Exit
             } else {
                 Event::Show
@@ -102,12 +105,21 @@ impl Tray {
         let keys = supported.then(GlobalHotKeyManager::new);
         let mut tray = Self {
             icon: icon.ok(),
+            items: Some([show, exit]),
             keys: keys.and_then(Result::ok),
             events: Some(events),
             ..Default::default()
         };
         tray.set_shortcut(shortcut);
         tray
+    }
+
+    /// Shows the menu in the language of this thread.
+    pub fn translate(&self) {
+        if let Some([show, exit]) = &self.items {
+            show.set_text(tr("Show ResourceMon"));
+            exit.set_text(tr("Exit"));
+        }
     }
 
     /// Whether a hidden window could be brought back by the icon.
@@ -261,16 +273,18 @@ pub fn problem(shortcut: KeyboardShortcut) -> Option<&'static str> {
             | Key::Delete
     );
     if !(function || one || moves) {
-        return Some("Use a letter, a digit, a function key or a navigation key.");
+        return Some(tr(
+            "Use a letter, a digit, a function key or a navigation key.",
+        ));
     }
     let count = [modifiers.ctrl, modifiers.alt, modifiers.shift];
     let count = count.iter().filter(|pressed| **pressed).count();
     // One alone would take over shortcuts such as Ctrl+C in every program.
     if count < 2 {
-        return Some("Use at least two of Ctrl, Alt and Shift.");
+        return Some(tr("Use at least two of Ctrl, Alt and Shift."));
     }
     if key == Key::Delete && modifiers.ctrl && modifiers.alt {
-        return Some("The system keeps this one for itself.");
+        return Some(tr("The system keeps this one for itself."));
     }
     None
 }

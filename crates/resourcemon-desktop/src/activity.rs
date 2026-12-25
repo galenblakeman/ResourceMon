@@ -30,6 +30,10 @@ use crate::{
     theme,
     widgets::{Icons, sort_heading},
 };
+use crate::{
+    lang::{mark, tr},
+    tf,
+};
 
 const ROW: f32 = 36.0;
 const NAME: f32 = 190.0;
@@ -52,11 +56,11 @@ pub enum Tab {
 
 impl Tab {
     const ALL: [(Self, &str); 5] = [
-        (Self::Processes, "Processes"),
-        (Self::Services, "Services"),
-        (Self::Connections, "Connections"),
-        (Self::Usage, "Usage"),
-        (Self::Startup, "Startup apps"),
+        (Self::Processes, mark("Processes")),
+        (Self::Services, mark("Services")),
+        (Self::Connections, mark("Connections")),
+        (Self::Usage, mark("Usage")),
+        (Self::Startup, mark("Startup apps")),
     ];
 
     /// Those that this system can fill, with their names.
@@ -94,7 +98,7 @@ impl List {
             page,
             found: None,
             items: Vec::new(),
-            note: "Reading…".into(),
+            note: tr("Reading…").into(),
             task: Task::default(),
             read_at: None,
         }
@@ -111,12 +115,12 @@ enum Period {
 
 impl Period {
     const ALL: [(Self, &str); 6] = [
-        (Self::Session, "Session"),
-        (Self::Hours(12), "12 hours"),
-        (Self::Hours(24), "24 hours"),
-        (Self::Days(1), "Day"),
-        (Self::Days(7), "7 days"),
-        (Self::Days(30), "30 days"),
+        (Self::Session, mark("Session")),
+        (Self::Hours(12), mark("12 hours")),
+        (Self::Hours(24), mark("24 hours")),
+        (Self::Days(1), mark("Day")),
+        (Self::Days(7), mark("7 days")),
+        (Self::Days(30), mark("30 days")),
     ];
 
     /// Which saved hours, or `None` for what is only in memory.
@@ -166,10 +170,10 @@ pub struct Activity {
 impl Default for Activity {
     fn default() -> Self {
         Self {
-            services: List::new(ListPage::new("Service", &SERVICE_COLUMNS, 1)),
-            connections: List::new(ListPage::new("Program", &CONNECTION_COLUMNS, 0)),
-            usage: List::new(ListPage::new("Program", &USAGE_COLUMNS, 0)),
-            startup: List::new(ListPage::new("Name", &STARTUP_COLUMNS, 0)),
+            services: List::new(ListPage::new(mark("Service"), &SERVICE_COLUMNS, 1)),
+            connections: List::new(ListPage::new(mark("Program"), &CONNECTION_COLUMNS, 0)),
+            usage: List::new(ListPage::new(mark("Program"), &USAGE_COLUMNS, 0)),
+            startup: List::new(ListPage::new(mark("Name"), &STARTUP_COLUMNS, 0)),
             state: None,
             workers: true,
             windows_tasks: false,
@@ -247,7 +251,10 @@ impl Activity {
                 Some(Found::Services(Some(found))) => services(found, processes, state, workers),
                 Some(Found::Connections(Some(found))) => connections(found, processes),
                 Some(Found::Startup(Some(found))) => startup(found, windows_tasks),
-                _ => (Vec::new(), "This list is not available right now.".into()),
+                _ => (
+                    Vec::new(),
+                    tr("This list is not available right now.").into(),
+                ),
             };
         }
         if !list.task.running() && list.read_at.is_none_or(|at| at.elapsed() >= interval) {
@@ -287,38 +294,48 @@ impl Activity {
         } else if let Some((service, action, host)) = self.asked.take() {
             let question = match action {
                 ServiceAction::Start => None,
-                ServiceAction::Stop => Some(("Stop", "Programs that need it can fail.")),
-                ServiceAction::Restart => {
-                    Some(("Restart", "Programs that need it can fail meanwhile."))
-                }
+                ServiceAction::Stop => Some((
+                    tf!("Stop {service}?", service = service.title),
+                    tr("Programs that need it can fail. Windows may ask for permission."),
+                    tr("Stop service"),
+                )),
+                ServiceAction::Restart => Some((
+                    tf!("Restart {service}?", service = service.title),
+                    tr("Programs that need it can fail meanwhile. Windows may ask for permission."),
+                    tr("Restart service"),
+                )),
             };
             let mut go = question.is_none();
             let mut stay = false;
-            if let Some((verb, risk)) = question {
+            if let Some((title, risk, button)) = question {
                 let modal = Modal::new(egui::Id::unique("service question")).show(ui.ctx(), |ui| {
                     ui.set_width(420.0);
-                    let title = format!("{verb} {}?", service.title);
                     ui.label(RichText::new(title).font(theme::semibold(18.0)));
                     ui.add_space(8.0);
-                    ui.label(format!("{risk} Windows may ask for permission."));
+                    ui.label(risk);
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        stay = !ui.button("Cancel").clicked();
-                        go = ui.button(format!("{verb} service")).clicked();
+                        stay = !ui.button(tr("Cancel")).clicked();
+                        go = ui.button(button).clicked();
                     });
                 });
                 stay &= !modal.should_close();
             }
             if go {
                 self.acting.start(ui.ctx(), move || {
-                    let title = &service.title;
-                    let verb = match action {
-                        ServiceAction::Start => "started",
-                        ServiceAction::Stop => "stopped",
-                        ServiceAction::Restart => "restarted",
-                    };
-                    resourcemon_collectors::change_service(&service.name, action, host)
-                        .map_err(|reason| format!("{title} was not {verb}: {reason}."))
+                    let done = resourcemon_collectors::change_service(&service.name, action, host);
+                    let service = &service.title;
+                    done.map_err(|reason| match action {
+                        ServiceAction::Start => {
+                            tf!("{service} was not started: {reason}.", service, reason)
+                        }
+                        ServiceAction::Stop => {
+                            tf!("{service} was not stopped: {reason}.", service, reason)
+                        }
+                        ServiceAction::Restart => {
+                            tf!("{service} was not restarted: {reason}.", service, reason)
+                        }
+                    })
                 });
             } else if stay {
                 self.asked = Some((service, action, host));
@@ -329,7 +346,7 @@ impl Activity {
                 ui.set_width(420.0);
                 ui.label(problem);
                 ui.add_space(10.0);
-                ui.button("Close").clicked()
+                ui.button(tr("Close")).clicked()
             });
             if modal.inner || modal.should_close() {
                 self.problem = None;
@@ -350,7 +367,7 @@ impl Activity {
             // What is still being read belongs to another period.
             list.task = Task::default();
             list.read_at = None;
-            (list.items, list.note) = (Vec::new(), "Reading…".into());
+            (list.items, list.note) = (Vec::new(), tr("Reading…").into());
         }
         let due = |interval| {
             let read_at = list.read_at;
@@ -360,14 +377,14 @@ impl Activity {
             if due(around.interval) {
                 list.read_at = Some(Instant::now());
                 let since = self.meter.since.map(format::date_and_time);
-                let since = format!("Since {}", since.unwrap_or_default());
+                let since = tf!("Since {time}", time = since.unwrap_or_default());
                 (list.items, list.note) = usage(&self.meter.totals, around.processes, &since);
             }
             return list.page.show(ui, &list.items, top, icons, &list.note);
         };
         if let Some(Ok(Found::Usage(found))) = list.task.take() {
             (list.items, list.note) = match found {
-                Ok(totals) => usage(&totals, around.processes, "By whole hours"),
+                Ok(totals) => usage(&totals, around.processes, tr("By whole hours")),
                 Err(problem) => (Vec::new(), problem),
             };
         }
@@ -377,9 +394,9 @@ impl Activity {
             list.task.start(ui.ctx(), move || {
                 let read = || {
                     let (from, to) = hours?;
-                    let folder = folder.ok_or("There is no folder for saved usage.")?;
+                    let folder = folder.ok_or(tr("There is no folder for saved usage."))?;
                     let reader = Reader::open(&folder, crate::keeper::beside().as_deref())?;
-                    let reader = reader.ok_or("Nothing is saved yet.")?;
+                    let reader = reader.ok_or(tr("Nothing is saved yet."))?;
                     reader.usage(from, to)
                 };
                 Ok(Found::Usage(read()))
@@ -393,27 +410,27 @@ impl Activity {
         let before = (self.period, self.ending);
         let mut reset = false;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Period").strong());
+            ui.label(RichText::new(tr("Period")).strong());
             for (period, name) in Period::ALL {
-                ui.selectable_value(&mut self.period, period, name);
+                ui.selectable_value(&mut self.period, period, tr(name));
             }
             if self.period == Period::Session {
-                let button = ui.button("Reset");
+                let button = ui.button(tr("Reset"));
                 reset = button
-                    .on_hover_text("Counts from now on. What is saved stays.")
+                    .on_hover_text(tr("Counts from now on. What is saved stays."))
                     .clicked();
             } else if matches!(self.period, Period::Days(_)) {
                 let today = dates::today();
                 let oldest = dates::days_before(today, USAGE_DAYS - 1);
                 let (day, ending) = (std::time::Duration::from_secs(86_400), &mut self.ending);
                 *ending = (*ending).clamp(oldest, today);
-                let earlier = egui::Button::new("Earlier");
+                let earlier = egui::Button::new(tr("Earlier"));
                 if ui.add_enabled(*ending > oldest, earlier).clicked() {
                     *ending = ending.saturating_sub(day);
                 }
-                ui.label(format!("until {ending}"));
+                ui.label(tf!("until {ending}", ending));
                 if ui
-                    .add_enabled(*ending < today, egui::Button::new("Later"))
+                    .add_enabled(*ending < today, egui::Button::new(tr("Later")))
                     .clicked()
                 {
                     *ending = ending.saturating_add(day);
@@ -421,15 +438,13 @@ impl Activity {
             }
         });
         if self.growing > 0 {
-            ui.label(format!(
-                "The memory of {} {} kept growing. See Tools, Memory growth.",
-                self.growing,
-                if self.growing == 1 {
-                    "process"
-                } else {
-                    "processes"
-                }
-            ));
+            ui.label(match self.growing {
+                1 => tr("The memory of one process kept growing. See Tools, Memory growth.").into(),
+                count => tf!(
+                    "The memory of {count} processes kept growing. See Tools, Memory growth.",
+                    count
+                ),
+            });
         }
         if reset {
             self.meter = UsageMeter::default();
@@ -445,11 +460,13 @@ impl Activity {
             self.startup.read_at = None;
         }
         let changed = ui.horizontal(|ui| {
-            let changed = ui.checkbox(&mut self.windows_tasks, "Include tasks of Windows");
+            let changed = ui.checkbox(&mut self.windows_tasks, tr("Include tasks of Windows"));
             #[cfg(windows)]
             if ui
-                .button("Change in Windows")
-                .on_hover_text("Opens the settings where startup apps are switched on and off")
+                .button(tr("Change in Windows"))
+                .on_hover_text(tr(
+                    "Opens the settings where startup apps are switched on and off",
+                ))
                 .clicked()
             {
                 crate::processes::open_startup_settings();
@@ -463,16 +480,16 @@ impl Activity {
     fn service_options(&mut self, ui: &mut Ui) -> bool {
         let before = (self.state, self.workers);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Status").strong());
+            ui.label(RichText::new(tr("Status")).strong());
             for (state, name) in [
-                (None, "All"),
-                (Some(RUNNING), "Running"),
-                (Some(STOPPED), "Stopped"),
+                (None, tr("All")),
+                (Some(RUNNING), tr("Running")),
+                (Some(STOPPED), tr("Stopped")),
             ] {
                 ui.selectable_value(&mut self.state, state, name);
             }
-            ui.checkbox(&mut self.workers, "Include worker processes")
-                .on_hover_text("Also count the processes that a service started");
+            ui.checkbox(&mut self.workers, tr("Include worker processes"))
+                .on_hover_text(tr("Also count the processes that a service started"));
         });
         before != (self.state, self.workers)
     }
@@ -512,9 +529,9 @@ fn service_menu(ui: &mut Ui, service: &Service) -> Option<Event> {
     let (stopped, running) = (service.state == STOPPED, service.stoppable);
     let mut event = None;
     for (name, enabled, action) in [
-        ("Start service", stopped, ServiceAction::Start),
-        ("Stop service…", running, ServiceAction::Stop),
-        ("Restart service…", running, ServiceAction::Restart),
+        (tr("Start service"), stopped, ServiceAction::Start),
+        (tr("Stop service…"), running, ServiceAction::Stop),
+        (tr("Restart service…"), running, ServiceAction::Restart),
     ] {
         if ui.add_enabled(enabled, egui::Button::new(name)).clicked() {
             event = Some(Event::Service(service.clone(), action));
@@ -583,7 +600,11 @@ impl ListPage {
         note: &str,
     ) -> Option<Event> {
         let shown = self.arrange(items, top);
-        let note = format!("{note}  ·  {} shown", format::count(shown.len() as u64));
+        let note = tf!(
+            "{note}  ·  {count} shown",
+            note,
+            count = format::count(shown.len() as u64)
+        );
         ui.add(Label::new(RichText::new(note).small().weak()).truncate());
         if let Some(selected) = &mut self.selected
             && let Some(latest) = items.iter().find(|item| item.key == selected.key)
@@ -659,7 +680,7 @@ impl ListPage {
         table
             .header(26.0, |mut header| {
                 header.col(|ui| {
-                    if sort_heading(ui, self.first, self.sort.is_none().then_some(false)) {
+                    if sort_heading(ui, tr(self.first), self.sort.is_none().then_some(false)) {
                         self.sort = None;
                     }
                 });
@@ -667,7 +688,7 @@ impl ListPage {
                     header.col(|ui| {
                         ui.with_layout(right, |ui| {
                             let sorted = (self.sort == Some(index)).then_some(true);
-                            if sort_heading(ui, name, sorted) {
+                            if sort_heading(ui, tr(name), sorted) {
                                 self.sort = Some(index);
                             }
                         });
@@ -716,22 +737,22 @@ impl ListPage {
     /// The menu of a row, which the action bar has too.
     fn menu(&mut self, ui: &mut Ui, item: &Item) -> Option<Event> {
         let mut event = None;
-        if ui.button("Properties").clicked() {
+        if ui.button(tr("Properties")).clicked() {
             self.properties = true;
             ui.close();
         }
-        if ui.button("Copy details").clicked() {
+        if ui.button(tr("Copy details")).clicked() {
             ui.ctx().copy_text(as_text(item));
             ui.close();
         }
         if let Some(program) = &item.program
-            && ui.button("Open file location").clicked()
+            && ui.button(tr("Open file location")).clicked()
         {
             open_location(&program.path);
             ui.close();
         }
         if let Some(name) = &item.process
-            && ui.button("Show in Processes").clicked()
+            && ui.button(tr("Show in Processes")).clicked()
         {
             event = Some(Event::ShowInProcesses(name.clone()));
             ui.close();
@@ -763,11 +784,11 @@ impl ListPage {
         let bar = frame.show(ui, |ui| {
             ui.set_height(34.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.menu_button("More", |ui| event = self.menu(ui, item));
-                if ui.button("Copy details").clicked() {
+                ui.menu_button(tr("More"), |ui| event = self.menu(ui, item));
+                if ui.button(tr("Copy details")).clicked() {
                     ui.ctx().copy_text(as_text(item));
                 }
-                self.properties |= ui.button("Properties").clicked();
+                self.properties |= ui.button(tr("Properties")).clicked();
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     icons.show(ui, item.program.as_deref(), 24.0);
                     ui.vertical(|ui| {
@@ -807,10 +828,10 @@ impl ListPage {
             });
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button("Copy").clicked() {
+                if ui.button(tr("Copy")).clicked() {
                     ui.ctx().copy_text(as_text(item));
                 }
-                ui.button("Close").clicked()
+                ui.button(tr("Close")).clicked()
             })
             .inner
         });
@@ -840,7 +861,7 @@ fn connection_note(connections: &Connections) -> String {
     );
     for (complete, name) in [(connections.ipv4, "IPv4"), (connections.ipv6, "IPv6")] {
         if !complete {
-            note += &format!("  ·  {name} could not be read completely");
+            note += &tf!("  ·  {name} could not be read completely", name);
         }
     }
     note
@@ -858,7 +879,7 @@ fn connections(connections: &Connections, processes: &[ProcessSample]) -> (Vec<I
         let pids = pids.join(", ");
         let mut properties = vec![
             (
-                "Process".to_owned(),
+                tr("Process").to_owned(),
                 text_or_unknown(program.name.as_deref()),
             ),
             ("PID".to_owned(), text_or_unknown(Some(&pids))),
@@ -875,21 +896,21 @@ fn connections(connections: &Connections, processes: &[ProcessSample]) -> (Vec<I
         for one in program.connections.iter().take(MAX_LISTED) {
             let mut text = one.local.to_string();
             if let Some(remote) = one.remote {
-                text += &format!(" with {remote}");
+                text += &tf!(" with {remote}", remote);
             }
             if let Some(state) = one.state {
-                text += &format!(", {state}");
+                text += &format!(", {}", tr(state));
             }
             properties.push((one.protocol.name().to_owned(), text));
         }
         let more = program.connections.len().saturating_sub(MAX_LISTED);
         if more > 0 {
-            properties.push(("More".to_owned(), format::count(more as u64)));
+            properties.push((tr("More").to_owned(), format::count(more as u64)));
         }
         Item {
             key: program.name.as_deref().unwrap_or_default().to_owned(),
             name: member.map_or_else(
-                || "Closed, or owner not known".to_owned(),
+                || tr("Closed, or owner not known").to_owned(),
                 |member| member.title().to_owned(),
             ),
             detail: if pids.is_empty() {
@@ -909,9 +930,9 @@ fn connections(connections: &Connections, processes: &[ProcessSample]) -> (Vec<I
 }
 
 const SERVICE_COLUMNS: [(&str, f32); 4] = [
-    ("Status", 80.0),
+    (mark("Status"), 80.0),
     ("CPU", 66.0),
-    ("Memory", 84.0),
+    (mark("Memory"), 84.0),
     ("I/O", 84.0),
 ];
 
@@ -934,13 +955,16 @@ fn services(
         items.push(service(group, processes));
     }
     let running = services.iter().filter(|one| one.state == RUNNING).count();
-    let mut note = format!(
-        "Services {}  ·  Running {}",
-        format::count(services.len() as u64),
-        format::count(running as u64),
+    let mut note = tf!(
+        "Services {count}  ·  Running {running}",
+        count = format::count(services.len() as u64),
+        running = format::count(running as u64)
     );
     if shared > 0 {
-        note += &format!("  ·  {shared} rows are processes with several services");
+        note += &tf!(
+            "  ·  {shared} rows are processes with several services",
+            shared
+        );
     }
     (items, note)
 }
@@ -949,27 +973,35 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample]) -> Item {
     let first = &group.services[0];
     let start = |service: &Service| {
         let events = if service.triggered {
-            ", or by an event"
+            tr(", or by an event")
         } else {
             ""
         };
         let start = service.start.map(StartMode::name);
-        start.map_or("Not known".to_owned(), |start| format!("{start}{events}"))
+        start.map_or(tr("not known").to_owned(), |start| {
+            format!("{}{events}", tr(start))
+        })
     };
     let host = group.processes.first().map(|at| &processes[*at]);
     let mut properties = Vec::new();
     let mut add = |name: &str, value: String| properties.push((name.to_owned(), value));
     for service in &group.services {
-        add("Service", format!("{} ({})", service.title, service.name));
-        add("Status", service.state.to_owned());
-        add("Starts", start(service));
+        add(
+            tr("Service"),
+            format!("{} ({})", service.title, service.name),
+        );
+        add(tr("Status"), tr(service.state).to_owned());
+        add(tr("Starts"), start(service));
     }
     if let Some(host) = host {
-        add("Process", format!("{} (PID {})", host.name, host.key.pid));
+        add(
+            tr("Process"),
+            format!("{} (PID {})", host.name, host.key.pid),
+        );
         for at in group.processes.iter().skip(1).take(MAX_LISTED) {
             let worker = &processes[*at];
             add(
-                "Worker",
+                tr("Worker"),
                 format!("{} (PID {})", worker.title(), worker.key.pid),
             );
         }
@@ -979,9 +1011,9 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample]) -> Item {
         (Some(pid), None) => format!("PID {pid}"),
         (None, _) => first.name.clone(),
     };
-    detail += &format!(" · starts {}", start(first).to_lowercase());
+    detail += &tf!(" · starts {start}", start = start(first));
     let mut cells = vec![Cell {
-        text: first.state.to_owned(),
+        text: tr(first.state).to_owned(),
         order: f64::from(u8::from(first.state != STOPPED)),
     }];
     for key in [SortKey::Cpu, SortKey::Memory, SortKey::Io] {
@@ -996,7 +1028,11 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample]) -> Item {
         key: first.name.clone(),
         name: match group.services.len() {
             1 => first.title.clone(),
-            count => format!("{} and {} more", first.title, count - 1),
+            count => tf!(
+                "{title} and {count} more",
+                title = first.title,
+                count = count - 1
+            ),
         },
         detail,
         program: host.and_then(|host| host.program.clone()),
@@ -1008,13 +1044,13 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample]) -> Item {
 }
 
 const USAGE_COLUMNS: [(&str, f32); 7] = [
-    ("CPU time", 84.0),
-    ("Share", 60.0),
+    (mark("CPU time"), 84.0),
+    (mark("Share"), 60.0),
     ("I/O", 80.0),
-    ("Network", 80.0),
-    ("GPU time", 84.0),
-    ("Processes", 74.0),
-    ("Last active", 80.0),
+    (mark("Network"), 80.0),
+    (mark("GPU time"), 84.0),
+    (mark("Processes"), 74.0),
+    (mark("Last active"), 80.0),
 ];
 
 fn usage(totals: &UsageTotals, processes: &[ProcessSample], about: &str) -> (Vec<Item>, String) {
@@ -1027,11 +1063,12 @@ fn usage(totals: &UsageTotals, processes: &[ProcessSample], about: &str) -> (Vec
         let running = running.get(&**name).copied();
         used_by(name, used, totals.share(used), running)
     });
-    let note = format!(
-        "{about}, observed for {}  ·  Busy {}  ·  Not attributed {}",
-        format::spent(Some(totals.seconds)),
-        format::spent(Some(totals.busy)),
-        format::spent(Some(totals.unattributed())),
+    let note = tf!(
+        "{about}, observed for {time}  ·  Busy {busy}  ·  Not attributed {rest}",
+        about,
+        time = format::spent(Some(totals.seconds)),
+        busy = format::spent(Some(totals.busy)),
+        rest = format::spent(Some(totals.unattributed()))
     );
     (items.collect(), note)
 }
@@ -1064,19 +1101,19 @@ fn used_by(
         (last_text(false), used.last.map_or(-1.0, |last| last as f64)),
     ];
     let count = running.map_or(0, |(count, _)| count);
-    let names = USAGE_COLUMNS.iter().map(|(name, _)| (*name).to_owned());
+    let names = USAGE_COLUMNS.iter().map(|(name, _)| tr(name).to_owned());
     let mut properties: Vec<_> = names
         .zip(values.iter().map(|(text, _)| text.clone()))
         .collect();
     properties[6].1 = last_text(true);
-    properties.insert(0, ("Process".to_owned(), name.to_string()));
-    properties.push(("Running".to_owned(), format::count(count as u64)));
+    properties.insert(0, (tr("Process").to_owned(), name.to_string()));
+    properties.push((tr("Running").to_owned(), format::count(count as u64)));
     Item {
         key: name.to_string(),
         name: running.map_or(&**name, |(_, one)| one.title()).to_owned(),
         detail: match count {
-            0 => "not running".to_owned(),
-            count => format!("{name} · {count} running"),
+            0 => tr("not running").to_owned(),
+            count => tf!("{name} · {count} running", name, count),
         },
         program: running.and_then(|(_, one)| one.program.clone()),
         process: running.map(|_| name.clone()),
@@ -1086,7 +1123,7 @@ fn used_by(
     }
 }
 
-const STARTUP_COLUMNS: [(&str, f32); 2] = [("State", 80.0), ("Starts from", 190.0)];
+const STARTUP_COLUMNS: [(&str, f32); 2] = [(mark("State"), 80.0), (mark("Starts from"), 190.0)];
 
 fn startup(startup: &Startup, windows_tasks: bool) -> (Vec<Item>, String) {
     let shown = startup.apps.iter();
@@ -1096,36 +1133,39 @@ fn startup(startup: &Startup, windows_tasks: bool) -> (Vec<Item>, String) {
         let some = apps.iter().filter(|app| app.enabled == state).count();
         format::count(some as u64)
     };
-    let mut note = format!(
-        "Enabled {}  ·  Disabled {}",
-        count(Some(true)),
-        count(Some(false))
+    let mut note = tf!(
+        "Enabled {count}  ·  Disabled {disabled}",
+        count = count(Some(true)),
+        disabled = count(Some(false))
     );
     for source in &startup.incomplete {
-        note += &format!("  ·  {} could not be read completely", source.name());
+        note += &tf!(
+            "  ·  {name} could not be read completely",
+            name = tr(source.name())
+        );
     }
     (apps.into_iter().map(startup_app).collect(), note)
 }
 
 fn startup_app(app: &StartupApp) -> Item {
     let (state, order) = match app.enabled {
-        Some(true) => ("enabled", 2.0),
-        None => ("not known", 1.0),
-        Some(false) => ("disabled", 0.0),
+        Some(true) => (tr("enabled"), 2.0),
+        None => (tr("not known"), 1.0),
+        Some(false) => (tr("disabled"), 0.0),
     };
     let program = app.program.as_deref();
     let publisher = program.and_then(|program| program.publisher.as_deref());
     let version = program.and_then(|program| program.version.as_deref());
     let properties = [
-        ("State", state.to_owned()),
-        ("Starts from", app.source.name().to_owned()),
-        ("Publisher", text_or_unknown(publisher)),
-        ("Version", text_or_unknown(version)),
+        (tr("State"), state.to_owned()),
+        (tr("Starts from"), tr(app.source.name()).to_owned()),
+        (tr("Publisher"), text_or_unknown(publisher)),
+        (tr("Version"), text_or_unknown(version)),
         (
-            "File",
+            tr("File"),
             text_or_unknown(program.map(|program| &*program.path)),
         ),
-        ("Command", text_or_unknown(Some(&app.command))),
+        (tr("Command"), text_or_unknown(Some(&app.command))),
     ];
     let cell = |text: &str, order| Cell {
         text: text.to_owned(),
@@ -1141,7 +1181,7 @@ fn startup_app(app: &StartupApp) -> Item {
         cells: vec![
             cell(state, order),
             // In the order in which the places are declared.
-            cell(app.source.name(), f64::from(app.source as u8)),
+            cell(tr(app.source.name()), f64::from(app.source as u8)),
         ],
         properties: properties
             .map(|(name, value)| (name.to_owned(), value))
@@ -1152,14 +1192,14 @@ fn startup_app(app: &StartupApp) -> Item {
 fn key_name(key: SortKey) -> &'static str {
     match key {
         SortKey::Cpu => "CPU",
-        SortKey::Memory => "Memory",
+        SortKey::Memory => tr("Memory"),
         _ => "I/O",
     }
 }
 
 fn text_or_unknown(text: Option<&str>) -> String {
     let text = text.filter(|text| !text.is_empty());
-    text.unwrap_or("Not known").to_owned()
+    text.unwrap_or(tr("Not known")).to_owned()
 }
 
 #[cfg(test)]

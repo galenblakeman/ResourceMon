@@ -2,6 +2,7 @@
 
 use std::{fs, io, path::Path};
 
+use crate::{lang::tr, tf};
 use eframe::egui::Color32;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
@@ -55,7 +56,8 @@ impl<'de> Deserialize<'de> for Hex {
             digits.len() == 6 && digits.bytes().all(|digit| digit.is_ascii_hexdigit())
         });
         let number = digits.and_then(|digits| u32::from_str_radix(digits, 16).ok());
-        let number = number.ok_or_else(|| D::Error::custom("a color must look like #1A2B3C"))?;
+        let number =
+            number.ok_or_else(|| D::Error::custom(tr("a color must look like #1A2B3C")))?;
         let [_, red, green, blue] = number.to_be_bytes();
         Ok(Self(Color32::from_rgb(red, green, blue)))
     }
@@ -90,12 +92,12 @@ impl Colors {
     pub fn named(&mut self) -> [(&'static str, &mut Color32); 7] {
         [
             ("CPU", &mut self.cpu.0),
-            ("Memory", &mut self.memory.0),
-            ("Primary disk", &mut self.disk.0),
-            ("Secondary disk", &mut self.second_disk.0),
-            ("Network", &mut self.network.0),
+            (tr("Memory"), &mut self.memory.0),
+            (tr("Primary disk"), &mut self.disk.0),
+            (tr("Secondary disk"), &mut self.second_disk.0),
+            (tr("Network"), &mut self.network.0),
             ("GPU", &mut self.gpu.0),
-            ("Temperature", &mut self.temperature.0),
+            (tr("Temperature"), &mut self.temperature.0),
         ]
     }
 }
@@ -129,29 +131,32 @@ pub fn unique_name(name: &str, taken: &[CustomPalette]) -> String {
 pub fn read(path: &Path) -> Result<Vec<CustomPalette>, String> {
     let read = || -> io::Result<Vec<u8>> {
         if fs::metadata(path)?.len() > MAX_FILE_BYTES {
-            return Err(io::Error::other("it is too large"));
+            return Err(io::Error::other(tr("it is too large")));
         }
         fs::read(path)
     };
-    let bytes = read().map_err(|error| format!("The file could not be read: {error}."))?;
+    let bytes = read().map_err(|error| tf!("The file could not be read: {error}.", error))?;
     parse(&bytes)
 }
 
 fn parse(bytes: &[u8]) -> Result<Vec<CustomPalette>, String> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let document: Document = serde_json::from_slice(bytes)
-        .map_err(|error| format!("This is not a palette file: {error}."))?;
+        .map_err(|error| tf!("This is not a palette file: {error}.", error))?;
     if document.format != FORMAT || document.palettes.is_empty() {
-        return Err("This is not a palette file.".into());
+        return Err(tr("This is not a palette file.").into());
     }
     if document.version != VERSION {
-        return Err("This palette file comes from a newer version.".into());
+        return Err(tr("This palette file comes from a newer version.").into());
     }
     if document.palettes.len() > MAX_PALETTES {
-        return Err(format!("The file has more than {MAX_PALETTES} palettes."));
+        return Err(tf!(
+            "The file has more than {MAX_PALETTES} palettes.",
+            MAX_PALETTES
+        ));
     }
     let palettes = document.palettes.into_iter().map(|palette| {
-        let name = clean_name(&palette.name).ok_or("A palette in the file has no name.")?;
+        let name = clean_name(&palette.name).ok_or(tr("A palette in the file has no name."))?;
         Ok(CustomPalette { name, ..palette })
     });
     palettes.collect()
@@ -164,7 +169,7 @@ pub fn write(path: &Path, palettes: &[CustomPalette]) -> Result<(), String> {
         palettes: palettes.to_vec(),
     };
     let text = serde_json::to_string_pretty(&document).map_err(|error| error.to_string())?;
-    fs::write(path, text).map_err(|error| format!("The file could not be written: {error}."))
+    fs::write(path, text).map_err(|error| tf!("The file could not be written: {error}.", error))
 }
 
 #[cfg(test)]

@@ -21,12 +21,16 @@ use super::{
     provider::{Client, End, Frame, NeedsKey, Tokens, results},
     tools::{Tool, Tools},
 };
+use crate::{
+    lang::{self, mark, tr},
+    tf,
+};
 
 /// Requests to the model for one question. The last one has to answer.
 const MAX_ROUNDS: u32 = 7;
 const MAX_READINGS: usize = 12;
 const EVENTS: usize = 256;
-pub const REFUSED: &str = "The model declined to answer this.";
+pub const REFUSED: &str = mark("The model declined to answer this.");
 const PROPOSE: &str = "propose_capture_rule";
 
 const SYSTEM: &str = "You are Ask AI in ResourceMon, a system monitor. You answer questions about the computer it runs \
@@ -110,7 +114,7 @@ impl Talk {
             move |thread| {
                 let (provider, connection) = (question.provider, &question.connection);
                 if connection.model.is_empty() {
-                    return Err("Choose a model in Preferences first.".into());
+                    return Err(tr("Choose a model in Preferences first.").into());
                 }
                 let key = match provider.needs_key() {
                     NeedsKey::No => None,
@@ -118,7 +122,10 @@ impl Talk {
                 };
                 if key.is_none() && provider.needs_key() == NeedsKey::Yes {
                     let name = provider.name();
-                    return Err(format!("{name} needs an API key. Save one in Preferences."));
+                    return Err(tf!(
+                        "{name} needs an API key. Save one in Preferences.",
+                        name
+                    ));
                 }
                 let client = Client::new(provider, connection, key)?;
                 let create =
@@ -141,7 +148,9 @@ impl Talk {
             stop: stop.clone(),
             wake: Box::new(wake),
         };
+        let language = lang::chosen();
         thread::spawn(move || {
+            lang::choose(language);
             let event = match work(&worker) {
                 Ok(answer) => Event::Done(Box::new(answer)),
                 Err(problem) => Event::Failed(problem),
@@ -228,13 +237,15 @@ impl Thread {
             if !goes_on {
                 answer.note = match reply.end {
                     End::Refused => Some(REFUSED),
-                    End::Cut => Some("The answer was too long and is cut off."),
+                    End::Cut => Some(tr("The answer was too long and is cut off.")),
                     _ if !wrote => {
-                        return Err("The model gave no answer. Try again, or another model.".into());
+                        return Err(
+                            tr("The model gave no answer. Try again, or another model.").into()
+                        );
                     }
-                    _ if client.without_tools && question.data != Data::Off => {
-                        Some("This model cannot read data, so this answer uses no readings.")
-                    }
+                    _ if client.without_tools && question.data != Data::Off => Some(tr(
+                        "This model cannot read data, so this answer uses no readings.",
+                    )),
                     _ => None,
                 };
                 if reply.end == End::Answered {
@@ -248,7 +259,7 @@ impl Thread {
             let mut done = Vec::new();
             for call in reply.calls {
                 if self.stop.load(Ordering::Relaxed) {
-                    return Err("Stopped.".into());
+                    return Err(tr("Stopped.").into());
                 }
                 let result = match (&call.arguments, &mut tools) {
                     (None, _) | (_, None) => Err("The arguments are not a JSON object.".into()),
@@ -275,7 +286,7 @@ impl Thread {
             let fresh = &answer.readings[before..];
             if question.data == Data::Review && provider.is_cloud() && !fresh.is_empty() {
                 self.tell(Event::Review(fresh.to_vec()));
-                if !self.allowed.recv().map_err(|_| "Stopped.")? {
+                if !self.allowed.recv().map_err(|_| tr("Stopped."))? {
                     answer.readings.truncate(before);
                     for (_, result) in &mut done {
                         if result.is_ok() {

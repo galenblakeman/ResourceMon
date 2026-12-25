@@ -7,6 +7,7 @@ use resourcemon_collectors::background::{Change, Live, State, ask, read, state};
 use resourcemon_monitor::format;
 
 use crate::{background::Task, theme};
+use crate::{lang::tr, tf};
 
 const READ_EVERY: Duration = Duration::from_secs(2);
 
@@ -51,13 +52,15 @@ impl ServicePage {
 
     fn draw(&mut self, ui: &mut Ui) {
         ui.label(
-            "Some things only a Windows service can do. ResourceMon works without it, and everything else stays as it is.",
+            tr("Some things only a Windows service can do. ResourceMon works without it, and everything else stays as it is."),
         );
         ui.add_space(8.0);
         for point in [
-            "Shows what each program receives and sends over the network, and saves it by the hour. It counts bytes and does not look at addresses or contents.",
-            "Reads the temperature of the processor, if the PawnIO driver is installed.",
-            "Records resource trends and usage by program while ResourceMon is closed.",
+            tr(
+                "Shows what each program receives and sends over the network, and saves it by the hour. It counts bytes and does not look at addresses or contents.",
+            ),
+            tr("Reads the temperature of the processor, if the PawnIO driver is installed."),
+            tr("Records resource trends and usage by program while ResourceMon is closed."),
         ] {
             ui.horizontal(|ui| {
                 ui.label("•");
@@ -67,21 +70,24 @@ impl ServicePage {
         ui.add_space(12.0);
         let (state, live) = self.status.clone().unwrap_or_default();
         let text = match state {
-            _ if self.changing.running() => "Waiting for Windows…",
-            Some(State::Running) => "The service runs.",
-            Some(State::Stopped) => "The service is installed, but does not run.",
-            Some(State::Missing) => "The service is not installed.",
-            None => "Not known yet whether the service is installed.",
+            _ if self.changing.running() => tr("Waiting for Windows…"),
+            Some(State::Running) => tr("The service runs."),
+            Some(State::Stopped) => tr("The service is installed, but does not run."),
+            Some(State::Missing) => tr("The service is not installed."),
+            None => tr("Not known yet whether the service is installed."),
         };
         ui.label(RichText::new(text).font(theme::semibold(14.0)));
         if let Some(live) = &live {
             let counted = live.traffic.as_ref().map(std::collections::HashMap::len);
             let mut facts = Vec::new();
-            facts.extend(counted.map(|count| format!("Traffic of {count} processes counted")));
+            facts.extend(counted.map(|count| tf!("Traffic of {count} processes counted", count)));
             let degrees = live.processor;
-            facts.extend(
-                degrees.map(|degrees| format!("Processor {}", format::temperature(Some(degrees)))),
-            );
+            facts.extend(degrees.map(|degrees| {
+                tf!(
+                    "Processor {temperature}",
+                    temperature = format::temperature(Some(degrees))
+                )
+            }));
             ui.label(RichText::new(facts.join("  ·  ")).weak());
             for note in &live.notes {
                 ui.label(format!("{note}."));
@@ -89,19 +95,21 @@ impl ServicePage {
         }
         if let Some(problem) = &self.problem {
             let color = theme::palette(ui).critical;
-            ui.label(RichText::new(format!("That did not work: {problem}.")).color(color));
+            ui.label(RichText::new(tf!("That did not work: {problem}.", problem)).color(color));
         }
         ui.add_space(12.0);
         let known = state.filter(|_| !self.changing.running());
         ui.add_enabled_ui(known.is_some(), |ui| {
             let mut change = None;
             if self.asking {
-                ui.label("Also delete what the service recorded? This cannot be undone.");
+                ui.label(tr(
+                    "Also delete what the service recorded? This cannot be undone.",
+                ));
                 ui.horizontal(|ui| {
                     for (name, choice) in [
-                        ("Keep the history", Some(Change::Remove)),
-                        ("Delete the history", Some(Change::RemoveWithHistory)),
-                        ("Cancel", None),
+                        (tr("Keep the history"), Some(Change::Remove)),
+                        (tr("Delete the history"), Some(Change::RemoveWithHistory)),
+                        (tr("Cancel"), None),
                     ] {
                         if ui.button(name).clicked() {
                             change = choice;
@@ -113,14 +121,14 @@ impl ServicePage {
                 ui.horizontal(|ui| {
                     let missing = state == Some(State::Missing);
                     let name = if missing {
-                        "Install the service…"
+                        tr("Install the service…")
                     } else {
-                        "Update or repair…"
+                        tr("Update or repair…")
                     };
                     if ui.button(name).clicked() {
                         change = Some(Change::Install);
                     }
-                    if !missing && ui.button("Remove the service…").clicked() {
+                    if !missing && ui.button(tr("Remove the service…")).clicked() {
                         self.asking = true;
                     }
                 });
@@ -131,8 +139,10 @@ impl ServicePage {
             }
         });
         ui.add_space(8.0);
-        let note = "Windows asks for the permission of an administrator. Only your Windows account can read what the \
-            service records. Its files are in the folder ResourceMon Background below Program Files.";
+        let note = tr(
+            "Windows asks for the permission of an administrator. Only your Windows account can read what the \
+            service records. Its files are in the folder ResourceMon Background below Program Files.",
+        );
         ui.label(RichText::new(note).small().weak());
     }
 }

@@ -9,6 +9,7 @@ use eframe::egui::{
 use resourcemon_core::{SystemInfo, SystemSample};
 use resourcemon_monitor::hardware::{self, Section};
 
+use crate::lang::tr;
 use crate::{background::Task, theme};
 
 #[derive(Default)]
@@ -50,7 +51,7 @@ impl HardwareWindow {
             });
         }
         let builder = ViewportBuilder::default()
-            .with_title("ResourceMon Hardware Info")
+            .with_title(tr("ResourceMon Hardware Info"))
             .with_inner_size([720.0, 640.0])
             .with_min_inner_size([460.0, 360.0]);
         ctx.show_viewport_immediate(Self::id(), builder, |ui, _| {
@@ -64,12 +65,12 @@ impl HardwareWindow {
                 .show(ui, |ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let button = |text| Button::new(text).min_size(vec2(96.0, 28.0));
-                        open &= !ui.add(button("Close")).clicked();
+                        open &= !ui.add(button(tr("Close"))).clicked();
                         let ready = self.sections.is_some();
-                        if ui.add_enabled(ready, button("Refresh")).clicked() {
+                        if ui.add_enabled(ready, button(tr("Refresh"))).clicked() {
                             *self = Self::default();
                         }
-                        let copy = ui.add_enabled(ready, button("Copy report"));
+                        let copy = ui.add_enabled(ready, button(tr("Copy report")));
                         if let Some(sections) = &self.sections
                             && copy.clicked()
                         {
@@ -86,13 +87,13 @@ impl HardwareWindow {
     }
 
     fn content(&self, ui: &mut Ui) {
-        ui.label(RichText::new("Hardware Info").font(theme::semibold(20.0)));
+        ui.label(RichText::new(tr("Hardware Info")).font(theme::semibold(20.0)));
         ui.add_space(6.0);
         if let Some(problem) = &self.problem {
             ui.label(problem);
         }
         let Some(sections) = &self.sections else {
-            ui.label("Reading…");
+            ui.label(tr("Reading…"));
             return;
         };
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {

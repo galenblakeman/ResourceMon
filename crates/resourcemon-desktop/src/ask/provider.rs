@@ -14,6 +14,10 @@ use ureq::{Body, http::Response};
 
 use super::{Connection, tools::Tool};
 use crate::http;
+use crate::{
+    lang::{mark, tr},
+    tf,
+};
 
 const VERSION: &str = "2026-10-21";
 /// What Claude may write for one request, with its thinking.
@@ -134,9 +138,9 @@ impl Provider {
             Some(format!("http://{host}:{port}/v1"))
         };
         parse().ok_or_else(|| {
-            format!(
-                "The address must be on this computer, such as {}.",
-                self.address()
+            tf!(
+                "The address must be on this computer, such as {address}.",
+                address = self.address()
             )
         })
     }
@@ -264,9 +268,9 @@ impl Client {
     }
 
     fn unexpected(&self) -> String {
-        format!(
-            "{} sent an answer that cannot be read.",
-            self.provider.name()
+        tf!(
+            "{name} sent an answer that cannot be read.",
+            name = self.provider.name()
         )
     }
 
@@ -277,8 +281,12 @@ impl Client {
     ) -> Result<Response<Body>, String> {
         let name = self.provider.name();
         let mut response = response.map_err(|error| match self.provider.is_cloud() {
-            true => format!("{name} cannot be reached: {error}"),
-            false => format!("{name} does not answer at {}. Is it running?", self.address),
+            true => tf!("{name} cannot be reached: {error}", name, error),
+            false => tf!(
+                "{name} does not answer at {address}. Is it running?",
+                name,
+                address = self.address
+            ),
         })?;
         let status = response.status().as_u16();
         if (200..300).contains(&status) {
@@ -290,11 +298,15 @@ impl Client {
         let reason = reason["message"].as_str().or(reason.as_str());
         let reason: String = reason.unwrap_or_default().chars().take(300).collect();
         let problem = match status {
-            401 | 403 => format!("{name} did not accept the API key."),
-            404 => format!("{name} does not know this model or address."),
-            429 => format!("{name} allows no more requests now. Try again later."),
-            500.. => format!("{name} has a problem now ({status}). Try again later."),
-            _ => format!("{name} refused the request ({status})."),
+            401 | 403 => tf!("{name} did not accept the API key.", name),
+            404 => tf!("{name} does not know this model or address.", name),
+            429 => tf!("{name} allows no more requests now. Try again later.", name),
+            500.. => tf!(
+                "{name} has a problem now ({status}). Try again later.",
+                name,
+                status
+            ),
+            _ => tf!("{name} refused the request ({status}).", name, status),
         };
         Err(format!("{problem} {reason}").trim_end().into())
     }
@@ -397,8 +409,8 @@ struct Parts {
     finished: bool,
 }
 
-const EARLY: &str = "the answer ended early. Try again.";
-const INVALID: &str = "the answer cannot be read.";
+const EARLY: &str = mark("the answer ended early. Try again.");
+const INVALID: &str = mark("the answer cannot be read.");
 
 fn read(
     claude: bool,
@@ -415,7 +427,7 @@ fn read(
         if stop.load(Ordering::Relaxed) {
             return Err("stopped.".into());
         }
-        if read.map_err(|error| format!("the connection broke: {error}"))? == 0 {
+        if read.map_err(|error| tf!("the connection broke: {error}", error))? == 0 {
             break;
         }
         let Some(data) = line.trim_ascii().strip_prefix(b"data:") else {
@@ -435,7 +447,7 @@ fn read(
         })?;
         if let Some(error) = event.get("error").filter(|error| !error.is_null()) {
             let reason = error["message"].as_str().or(error.as_str());
-            let reason: String = reason.unwrap_or("an error").chars().take(300).collect();
+            let reason: String = reason.unwrap_or(tr("an error")).chars().take(300).collect();
             return Err(reason);
         }
         let text = if claude {

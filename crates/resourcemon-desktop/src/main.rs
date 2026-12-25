@@ -35,7 +35,7 @@ mod widgets;
 use eframe::egui;
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::Sampler;
-use resourcemon_monitor::{captures, devices as resources, format};
+use resourcemon_monitor::{captures, devices as resources, format, lang, tf};
 use tracing_subscriber::EnvFilter;
 
 fn main() -> eframe::Result {
@@ -50,6 +50,7 @@ fn main() -> eframe::Result {
     let mut store = settings::Store::open(settings::default_path());
     let settings = &mut store.settings;
     settings.compact = settings.starts_compact();
+    settings.speak();
     let glass = theme::glass_supported();
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"));
     let mut viewport = egui::ViewportBuilder::default()

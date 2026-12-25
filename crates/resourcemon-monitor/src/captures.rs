@@ -20,6 +20,10 @@ use crate::{
     settings::Monitoring,
     winmon,
 };
+use crate::{
+    lang::{self, tr},
+    tf,
+};
 
 pub const EXTENSION: &str = "rmincident";
 /// Seconds in an automatic incident, before what happened and after it was noticed.
@@ -127,7 +131,8 @@ impl Captures {
                     number,
                     header: Header {
                         saved: sample.time,
-                        reason: text.clone(),
+                        // Other programs read it too.
+                        reason: lang::in_english(|| describe(&fired, devices)),
                         resource: resource(fired.rule.metric).key().into(),
                         moment: Some(fired.peak_at),
                         interval_ms: settings.interval_ms,
@@ -164,7 +169,7 @@ impl Captures {
             .writing
             .extract_if(.., |(_, thread)| thread.is_finished())
         {
-            let ended = || Err("the work ended unexpectedly".into());
+            let ended = || Err(tr("the work ended unexpectedly").into());
             let result = thread.join().unwrap_or_else(|_| ended());
             self.saved += u64::from(result.is_ok());
             if let Some(note) = self.notes.iter_mut().find(|note| note.number == number) {
@@ -286,15 +291,26 @@ pub fn open(path: &Path) -> io::Result<Recording> {
 
 /// Saves an incident of WinMon as one of ResourceMon. The original stays, and nothing is replaced.
 pub fn import(file: &Path, folder: &Path) -> Result<PathBuf, String> {
-    let recording = winmon::open(file)
-        .map_err(|error| format!("{} could not be opened: {error}.", file.display()))?;
+    let recording = winmon::open(file).map_err(|error| {
+        tf!(
+            "{file} could not be opened: {error}.",
+            file = file.display(),
+            error
+        )
+    })?;
     let name = file.file_stem().unwrap_or_default().to_string_lossy();
     let path = folder.join(format!("{name}.{EXTENSION}"));
     if path.exists() {
-        return Err(format!("{} exists already.", path.display()));
+        return Err(tf!("{file} exists already.", file = path.display()));
     }
     let saved = recording.header.save(&path, &recording.samples);
-    saved.map_err(|error| format!("{} could not be saved: {error}.", path.display()))?;
+    saved.map_err(|error| {
+        tf!(
+            "{file} could not be saved: {error}.",
+            file = path.display(),
+            error
+        )
+    })?;
     Ok(path)
 }
 
@@ -386,37 +402,40 @@ pub fn name(metric: Metric, devices: &Devices) -> String {
             Resource::Disk
         };
         match devices.name(resource) {
-            name if second && name == "Disk" => "Second disk".into(),
+            name if second && name == tr("Disk") => tr("Second disk").into(),
             name => name,
         }
     };
     match metric {
         Metric::Cpu => "CPU".into(),
-        Metric::Memory => "Memory".into(),
-        Metric::Committed => "Committed memory".into(),
+        Metric::Memory => tr("Memory").into(),
+        Metric::Committed => tr("Committed memory").into(),
         Metric::Disk | Metric::SecondDisk => {
-            format!("{} activity", disk(metric == Metric::SecondDisk))
+            tf!("{disk} activity", disk = disk(metric == Metric::SecondDisk))
         }
         Metric::DiskResponse | Metric::SecondDiskResponse => {
             let second = metric == Metric::SecondDiskResponse;
-            format!("{} response time", disk(second))
+            tf!("{disk} response time", disk = disk(second))
         }
         Metric::DiskSpace | Metric::SecondDiskSpace => {
-            format!("{} free space", disk(metric == Metric::SecondDiskSpace))
+            tf!(
+                "{disk} free space",
+                disk = disk(metric == Metric::SecondDiskSpace)
+            )
         }
-        Metric::CpuTemperature => "CPU temperature".into(),
-        Metric::GpuTemperature => "GPU temperature".into(),
+        Metric::CpuTemperature => tr("CPU temperature").into(),
+        Metric::GpuTemperature => tr("GPU temperature").into(),
         Metric::DiskTemperature | Metric::SecondDiskTemperature => {
             let second = metric == Metric::SecondDiskTemperature;
-            format!("{} temperature", disk(second))
+            tf!("{disk} temperature", disk = disk(second))
         }
-        Metric::Network => "Network, busier direction".into(),
+        Metric::Network => tr("Network, busier direction").into(),
         Metric::Gpu => "GPU".into(),
-        Metric::AnyProgram => "Any one program, CPU".into(),
-        Metric::NotResponding => "Any app not responding".into(),
+        Metric::AnyProgram => tr("Any one program, CPU").into(),
+        Metric::NotResponding => tr("Any app not responding").into(),
         Metric::ProgramCpu => "CPU".into(),
-        Metric::ProgramMemory => "Memory".into(),
-        Metric::ProgramExit => "Exit".into(),
+        Metric::ProgramMemory => tr("Memory").into(),
+        Metric::ProgramExit => tr("Program exit").into(),
     }
 }
 
@@ -425,7 +444,7 @@ pub fn unit(metric: Metric) -> &'static str {
     match metric {
         Metric::DiskResponse | Metric::SecondDiskResponse => " ms",
         Metric::Network => " Mbit/s",
-        Metric::AnyProgram | Metric::ProgramCpu => "% of one processor",
+        Metric::AnyProgram | Metric::ProgramCpu => tr("% of one processor"),
         Metric::ProgramMemory => " MiB",
         Metric::DiskSpace | Metric::SecondDiskSpace => " GiB",
         Metric::CpuTemperature
@@ -443,26 +462,41 @@ fn describe(fired: &Fired, devices: &Devices) -> String {
     let program = fired.program.clone().unwrap_or_else(|| Arc::from(""));
     let seconds = rule.seconds;
     match rule.metric {
-        Metric::NotResponding => format!("{program} did not respond for {seconds} s"),
-        Metric::ProgramExit => format!("{program} has not run for {seconds} s"),
+        Metric::NotResponding => tf!(
+            "{program} did not respond for {seconds} s",
+            program,
+            seconds
+        ),
+        Metric::ProgramExit => tf!("{program} has not run for {seconds} s", program, seconds),
         Metric::DiskSpace | Metric::SecondDiskSpace => {
             let name = name(rule.metric, devices);
-            format!(
-                "{name} is below {}{unit}: {:.1}{unit}",
-                rule.limit, fired.peak
+            tf!(
+                "{name} is below {limit}{unit}: {peak}{unit}",
+                name,
+                limit = rule.limit,
+                unit,
+                peak = format!("{:.1}", fired.peak)
             )
         }
         metric => {
             let name = match metric {
-                Metric::ProgramMemory => format!("{program} memory"),
+                Metric::ProgramMemory => tf!("{program} memory", program),
                 Metric::AnyProgram | Metric::ProgramCpu => format!("{program} CPU"),
                 metric => name(metric, devices),
             };
             let peak = fired.peak;
-            let short = unit.split(" of").next().unwrap_or_default();
-            format!(
-                "{name} above {}{unit} for {seconds} s, peak {peak:.1}{short}",
-                rule.limit
+            let short = match metric {
+                Metric::AnyProgram | Metric::ProgramCpu => "%",
+                _ => unit,
+            };
+            tf!(
+                "{name} above {limit}{unit} for {seconds} s, peak {peak}{short}",
+                name,
+                limit = rule.limit,
+                unit,
+                seconds,
+                peak = format!("{:.1}", peak),
+                short
             )
         }
     }

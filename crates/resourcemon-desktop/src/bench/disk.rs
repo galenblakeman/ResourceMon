@@ -8,6 +8,7 @@ use std::{
 };
 
 use super::{End, Plot, Progress, Series, median};
+use crate::{lang::tr, tf};
 
 const BLOCK: usize = 1 << 20;
 /// Where unbuffered memory must begin. No drive in use needs more.
@@ -39,7 +40,7 @@ pub fn run(progress: &Progress, setup: &Setup) -> Result<(), End> {
     }
     let (mut writes, mut reads) = (Vec::new(), Vec::new());
     progress.update(|findings| {
-        findings.plots = vec![Plot::new("Speed", "MB/s", "s", Vec::new())];
+        findings.plots = vec![Plot::new(tr("Speed"), "MB/s", "s", Vec::new())];
     });
     for pass in 1..=setup.passes {
         progress.check()?;
@@ -48,27 +49,37 @@ pub fn run(progress: &Progress, setup: &Setup) -> Result<(), End> {
         let mut file = open(&folder.path().join("test.tmp")).map_err(failed)?;
         let mut phase = |name: &str, dashed| {
             progress.update(|findings| {
-                findings.step = format!("{name}, pass {pass} of {}", setup.passes);
+                findings.step = tf!(
+                    "{name}, pass {pass} of {passes}",
+                    name,
+                    pass,
+                    passes = setup.passes
+                );
                 let name = format!("{name} {pass}");
                 let series = Series::new(name, pass - 1, dashed);
                 findings.plots[0].series.push(series);
             });
             measure(&mut file, block, setup.blocks, dashed, progress)
         };
-        writes.push(phase("Write", true)?);
-        reads.push(phase("Read", false)?);
+        writes.push(phase(tr("Write"), true)?);
+        reads.push(phase(tr("Read"), false)?);
         progress.update(|findings| {
             let line = |name: &str, speeds: &[f64]| {
                 let least = speeds.iter().copied().fold(f64::INFINITY, f64::min);
                 let most = speeds.iter().copied().fold(0.0, f64::max);
                 let middle = median(speeds);
-                let text = format!("{middle:.0} MB/s ({least:.0} to {most:.0})");
+                let text = tf!(
+                    "{middle} MB/s ({least} to {most})",
+                    middle = format!("{:.0}", middle),
+                    least = format!("{:.0}", least),
+                    most = format!("{:.0}", most)
+                );
                 (name.to_owned(), text)
             };
             findings.lines = vec![
-                line("Read", &reads),
-                line("Write", &writes),
-                ("Passes".into(), pass.to_string()),
+                line(tr("Read"), &reads),
+                line(tr("Write"), &writes),
+                (tr("Passes").into(), pass.to_string()),
             ];
         });
         drop(file);
@@ -78,7 +89,7 @@ pub fn run(progress: &Progress, setup: &Setup) -> Result<(), End> {
 }
 
 fn failed(error: io::Error) -> End {
-    End::Failed(format!("The drive cannot be tested: {error}."))
+    End::Failed(tf!("The drive cannot be tested: {error}.", error))
 }
 
 /// Megabytes a second for the whole file.

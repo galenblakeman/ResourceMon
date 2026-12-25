@@ -9,6 +9,7 @@ use ureq::{Agent, SendBody};
 
 use super::{End, Plot, Progress, Series, median};
 use crate::http;
+use crate::{lang::tr, tf};
 
 const HOST: &str = "https://speed.cloudflare.com";
 const SIZES: [usize; 4] = [100_000, 1_000_000, 10_000_000, 25_000_000];
@@ -23,8 +24,8 @@ pub fn run(progress: &Progress) -> Result<(), End> {
 
 fn measure(progress: &Progress, host: &str, agent: &Agent) -> Result<(), End> {
     progress.update(|findings| {
-        findings.step = "Latency".into();
-        findings.plots = vec![Plot::new("Speed", "Mbit/s", "s", Vec::new())];
+        findings.step = tr("Latency").into();
+        findings.plots = vec![Plot::new(tr("Speed"), "Mbit/s", "s", Vec::new())];
     });
     let request = |bytes, upload| request(progress, agent, host, bytes, upload);
     // The first one also sets the connection up.
@@ -33,10 +34,13 @@ fn measure(progress: &Progress, host: &str, agent: &Agent) -> Result<(), End> {
     for _ in 0..3 {
         waits.push(request(0, false)? * 1_000.0);
     }
-    let latency = ("Latency".to_owned(), format!("{:.0} ms", median(&waits)));
+    let latency = (
+        tr("Latency").to_owned(),
+        format!("{:.0} ms", median(&waits)),
+    );
     progress.update(|findings| findings.lines.push(latency));
     let mut moved = 0;
-    for (name, upload) in [("Download", false), ("Upload", true)] {
+    for (name, upload) in [(tr("Download"), false), (tr("Upload"), true)] {
         progress.update(|findings| {
             findings.step = name.into();
             let series = Series::new(name, usize::from(upload), upload);
@@ -71,7 +75,7 @@ fn measure(progress: &Progress, host: &str, agent: &Agent) -> Result<(), End> {
         }
     }
     let moved = format!("{:.1} MB", moved as f64 / 1e6);
-    progress.update(|findings| findings.lines.push(("Data used".into(), moved)));
+    progress.update(|findings| findings.lines.push((tr("Data used").into(), moved)));
     Ok(())
 }
 
@@ -89,7 +93,7 @@ fn request(
         if progress.stopped() {
             End::Stopped
         } else {
-            End::Failed(format!("The speed test server did not answer: {error}."))
+            End::Failed(tf!("The speed test server did not answer: {error}.", error))
         }
     };
     let (mut response, expected) = if upload {
@@ -121,7 +125,7 @@ fn request(
         }
     }
     if expected.is_some_and(|expected| expected != received) || received == limit {
-        let text = "The speed test server sent something else than it was asked for.";
+        let text = tr("The speed test server sent something else than it was asked for.");
         return Err(End::Failed(text.into()));
     }
     Ok(started.elapsed().as_secs_f64().max(1e-6))

@@ -21,6 +21,10 @@ use super::{
     text,
 };
 use crate::{captures, resources::Devices, theme, widgets::select};
+use crate::{
+    lang::{mark, tr},
+    tf,
+};
 
 pub const MIN_WIDTH: f32 = 280.0;
 pub const MAX_WIDTH: f32 = 900.0;
@@ -32,10 +36,10 @@ const SEND: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::Enter
 const EARLIER: f64 = 300.0;
 
 const SUGGESTIONS: [&str; 4] = [
-    "Why is my computer slow right now?",
-    "What uses the most memory?",
-    "What was busy in the last 5 minutes?",
-    "Is anything wrong with this computer?",
+    mark("Why is my computer slow right now?"),
+    mark("What uses the most memory?"),
+    mark("What was busy in the last 5 minutes?"),
+    mark("Is anything wrong with this computer?"),
 ];
 
 /// What the main window has to do.
@@ -131,7 +135,7 @@ impl AskPanel {
 
     fn stop(&mut self) {
         if self.talk.is_some() {
-            self.finish("Stopped.");
+            self.finish(tr("Stopped."));
         }
     }
 
@@ -172,7 +176,7 @@ impl AskPanel {
             let event = match talk.events.try_recv() {
                 Ok(event) => event,
                 Err(std::sync::mpsc::TryRecvError::Empty) => return,
-                Err(_) => Event::Failed("The answer ended unexpectedly.".into()),
+                Err(_) => Event::Failed(tr("The answer ended unexpectedly.").into()),
             };
             let same = same.clone();
             let Some(turn) = self.chat.turns.last_mut() else {
@@ -264,23 +268,23 @@ impl AskPanel {
             .frame(Frame::new().fill(palette.header).inner_margin(8))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Ask AI").font(theme::semibold(15.0)));
+                    ui.label(RichText::new(tr("Ask AI")).font(theme::semibold(15.0)));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Close").clicked() {
+                        if ui.button(tr("Close")).clicked() {
                             self.open = false;
                         }
-                        if ui.selectable_label(self.browsing, "Chats").clicked() {
+                        if ui.selectable_label(self.browsing, tr("Chats")).clicked() {
                             self.browsing = !self.browsing;
                             self.clearing = false;
                         }
-                        if ui.button("New chat").clicked() {
+                        if ui.button(tr("New chat")).clicked() {
                             self.start_over(Chat::default());
                         }
                     });
                 });
                 let connection = around.ask.connection();
                 let model = match connection.model.as_str() {
-                    "" => "no model chosen",
+                    "" => tr("no model chosen"),
                     model => model,
                 };
                 let name = format!("{} · {model}", around.ask.provider.name());
@@ -289,7 +293,10 @@ impl AskPanel {
                         .truncate()
                         .sense(egui::Sense::click()),
                 );
-                if link.on_hover_text("Change this in Preferences").clicked() {
+                if link
+                    .on_hover_text(tr("Change this in Preferences"))
+                    .clicked()
+                {
                     asked = Some(Asked::Preferences);
                 }
             });
@@ -326,8 +333,10 @@ impl AskPanel {
                             ui.horizontal(|ui| {
                                 ui.spinner();
                                 ui.label(match &self.reads {
-                                    Some(tool) => format!("Reading: {}", readable(tool)),
-                                    None => "Waiting for the model…".into(),
+                                    Some(tool) => {
+                                        tf!("Reading: {tool}", tool = readable(tool))
+                                    }
+                                    None => tr("Waiting for the model…").into(),
                                 });
                             });
                         }
@@ -337,9 +346,9 @@ impl AskPanel {
     }
 
     fn suggestions(&mut self, ui: &mut Ui) {
-        ui.label("Ask about this computer, now or earlier.");
+        ui.label(tr("Ask about this computer, now or earlier."));
         ui.add_space(6.0);
-        for suggestion in SUGGESTIONS {
+        for suggestion in SUGGESTIONS.map(tr) {
             if ui.add(Button::new(suggestion).wrap()).clicked() {
                 self.question = suggestion.into();
                 self.focus = true;
@@ -353,13 +362,13 @@ impl AskPanel {
         let mut decided = None;
         card(ui, |ui| {
             let name = provider.name();
-            ui.strong(format!("Send these readings to {name}?"));
-            show_readings(ui, "Read", readings);
+            ui.strong(tf!("Send these readings to {name}?", name));
+            show_readings(ui, false, readings);
             ui.horizontal(|ui| {
-                if ui.button("Send").clicked() {
+                if ui.button(tr("Send readings")).clicked() {
                     decided = Some(true);
                 }
-                if ui.button("Don't send").clicked() {
+                if ui.button(tr("Don't send")).clicked() {
                     decided = Some(false);
                 }
             });
@@ -374,13 +383,13 @@ impl AskPanel {
         let rule = self.rule.as_ref()?;
         let mut decided = None;
         card(ui, |ui| {
-            ui.strong("Suggested capture rule");
+            ui.strong(tr("Suggested capture rule"));
             ui.label(describe(rule, devices));
             ui.horizontal(|ui| {
-                if ui.button("Turn on").clicked() {
+                if ui.button(tr("Turn on")).clicked() {
                     decided = Some(true);
                 }
-                if ui.button("Discard").clicked() {
+                if ui.button(tr("Discard")).clicked() {
                     decided = Some(false);
                 }
             });
@@ -398,27 +407,25 @@ impl AskPanel {
         }
         if self.asking {
             let name = around.ask.provider.name();
-            ui.label(format!(
-                "This chat was with another provider. Its questions and answers would go to {name} too."
-            ));
+            ui.label(tf!("This chat was with another provider. Its questions and answers would go to {name} too.", name));
             ui.horizontal(|ui| {
-                if ui.button("Send the chat").clicked() {
+                if ui.button(tr("Send the chat")).clicked() {
                     self.send(ui, around);
                 }
-                if ui.button("Start a new chat").clicked() {
+                if ui.button(tr("Start a new chat")).clicked() {
                     let question = std::mem::take(&mut self.question);
                     self.start_over(Chat::default());
                     self.question = question;
                     self.send(ui, around);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     self.asking = false;
                 }
             });
             return;
         }
         if self.chat.turns.len() >= MAX_TURNS && self.talk.is_none() {
-            ui.label("This chat is full. Start a new one.");
+            ui.label(tr("This chat is full. Start a new one."));
             return;
         }
         let id = egui::Id::unique("ask-field");
@@ -427,12 +434,12 @@ impl AskPanel {
             && ui.input_mut(|input| input.consume_shortcut(&SEND));
         let field = TextEdit::multiline(&mut self.question)
             .id(id)
-            .hint_text("Ask a question")
+            .hint_text(tr("Ask a question"))
             .char_limit(MAX_QUESTION)
             .desired_rows(2)
             .desired_width(f32::INFINITY);
         let response = ui.add(field);
-        response.clone().accessible_name("Question");
+        response.clone().accessible_name(tr("Question"));
         if std::mem::take(&mut self.focus) {
             response.request_focus();
         }
@@ -440,13 +447,13 @@ impl AskPanel {
             data_mode(ui, around.ask);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if self.talk.is_some() {
-                    if ui.button("Stop").clicked() {
+                    if ui.button(tr("Stop")).clicked() {
                         self.stop();
                     }
                     return;
                 }
                 let ready = !self.question.trim().is_empty();
-                let clicked = ui.add_enabled(ready, Button::new("Ask")).clicked();
+                let clicked = ui.add_enabled(ready, Button::new(tr("Ask"))).clicked();
                 if ready && (clicked || enter) {
                     if self.is_news(around.ask.provider) {
                         self.asking = true;
@@ -462,20 +469,20 @@ impl AskPanel {
         self.chats();
         let chats = self.chats.as_deref().unwrap_or_default();
         if chats.is_empty() {
-            ui.label("There are no earlier chats.");
+            ui.label(tr("There are no earlier chats."));
             return;
         }
         let (mut open, mut delete, mut clear) = (None, None, false);
-        let note = "Kept on this computer, without the readings that were used.";
+        let note = tr("Kept on this computer, without the readings that were used.");
         ui.label(RichText::new(note).small().weak());
         ui.horizontal(|ui| {
             if !self.clearing {
-                self.clearing = ui.button("Delete all").clicked();
+                self.clearing = ui.button(tr("Delete all")).clicked();
                 return;
             }
-            ui.label("Delete every chat?");
-            clear = ui.button("Delete").clicked();
-            if clear || ui.button("Cancel").clicked() {
+            ui.label(tr("Delete every chat?"));
+            clear = ui.button(tr("Delete")).clicked();
+            if clear || ui.button(tr("Cancel")).clicked() {
                 self.clearing = false;
             }
         });
@@ -484,7 +491,7 @@ impl AskPanel {
             for chat in chats {
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("Delete").clicked() {
+                        if ui.small_button(tr("Delete")).clicked() {
                             delete = Some(chat.id);
                         }
                         let title = Button::selectable(chat.id == self.chat.id, chat.title());
@@ -517,10 +524,10 @@ impl AskPanel {
 
 fn data_mode(ui: &mut Ui, ask: &mut Ask) {
     let name = |data| match data {
-        Data::Off => "No readings",
-        Data::Review => "Review readings",
-        Data::Auto if ask.provider.is_cloud() => "Send readings",
-        Data::Auto => "Use readings",
+        Data::Off => tr("No readings"),
+        Data::Review => tr("Review readings"),
+        Data::Auto if ask.provider.is_cloud() => tr("Send readings"),
+        Data::Auto => tr("Use readings"),
     };
     let modes: &[Data] = if ask.provider.is_cloud() {
         &[Data::Review, Data::Auto, Data::Off]
@@ -530,7 +537,7 @@ fn data_mode(ui: &mut Ui, ask: &mut Ask) {
     let mut data = ask.data();
     ui.scope(|ui| {
         ui.spacing_mut().combo_width = 120.0;
-        select(ui, "Readings", name(data).into(), |ui| {
+        select(ui, tr("Readings"), name(data).into(), |ui| {
             for mode in modes {
                 ui.selectable_value(&mut data, *mode, name(*mode));
             }
@@ -567,14 +574,14 @@ fn show_turn(ui: &mut Ui, turn: &Turn) {
     ui.add_space(4.0);
     text::show(ui, &turn.answer);
     if !turn.note.is_empty() {
-        ui.label(RichText::new(&turn.note).color(palette.critical));
+        ui.label(RichText::new(tr(&turn.note)).color(palette.critical));
     }
     if !turn.readings.is_empty() {
-        show_readings(ui, "Used", &turn.readings);
+        show_readings(ui, true, &turn.readings);
     } else if !turn.read.is_empty() {
         let read: Vec<_> = turn.read.iter().map(|tool| readable(tool)).collect();
         ui.label(
-            RichText::new(format!("Used: {}", read.join(", ")))
+            RichText::new(tf!("Used: {list}", list = read.join(", ")))
                 .small()
                 .weak(),
         );
@@ -582,27 +589,36 @@ fn show_turn(ui: &mut Ui, turn: &Turn) {
     if turn.tokens != Tokens::default() {
         let Tokens { input, output } = turn.tokens;
         let (input, output) = (format::count(input), format::count(output));
-        let used = format!("{} · {input} tokens read, {output} written", turn.by);
+        let used = tf!(
+            "{by} · {input} tokens read, {output} written",
+            by = turn.by,
+            input,
+            output
+        );
         ui.label(RichText::new(used).small().weak());
     }
     ui.add_space(12.0);
 }
 
-fn show_readings(ui: &mut Ui, done: &str, readings: &[Reading]) {
+fn show_readings(ui: &mut Ui, used: bool, readings: &[Reading]) {
     for (index, reading) in readings.iter().enumerate() {
-        egui::CollapsingHeader::new(
-            RichText::new(format!("{done}: {}", readable(&reading.tool))).small(),
-        )
-        .id_salt(("reading", index))
-        .show(ui, |ui| {
-            let text = |text: &str| RichText::new(text).monospace().small();
-            if reading.arguments != "{}" {
-                ui.label(text(&reading.arguments));
-            }
-            ScrollArea::vertical()
-                .max_height(220.0)
-                .show(ui, |ui| ui.add(Label::new(text(&reading.result)).wrap()));
-        });
+        let list = readable(&reading.tool);
+        let title = if used {
+            tf!("Used: {list}", list)
+        } else {
+            tf!("Read: {list}", list)
+        };
+        egui::CollapsingHeader::new(RichText::new(title).small())
+            .id_salt(("reading", index))
+            .show(ui, |ui| {
+                let text = |text: &str| RichText::new(text).monospace().small();
+                if reading.arguments != "{}" {
+                    ui.label(text(&reading.arguments));
+                }
+                ScrollArea::vertical()
+                    .max_height(220.0)
+                    .show(ui, |ui| ui.add(Label::new(text(&reading.result)).wrap()));
+            });
     }
 }
 
@@ -616,7 +632,7 @@ fn describe(rule: &Rule, devices: &Devices) -> String {
     let of = if rule.program.is_empty() {
         String::new()
     } else {
-        format!(" of {}", rule.program)
+        tf!(" of {program}", program = rule.program)
     };
     let limit = if rule.metric.has_limit() {
         format!(": {}{}", rule.limit, captures::unit(rule.metric))
@@ -624,11 +640,18 @@ fn describe(rule: &Rule, devices: &Devices) -> String {
         String::new()
     };
     let result = if rule.alert_only {
-        "Only notifies"
+        tr("Only notifies")
     } else {
-        "Saves an incident"
+        tr("Saves an incident")
     };
-    format!("{name}{of}{limit}, for {} s. {result}.", rule.seconds)
+    tf!(
+        "{name}{of}{limit}, for {seconds} s. {result}.",
+        name,
+        of,
+        limit,
+        seconds = rule.seconds,
+        result
+    )
 }
 
 #[cfg(test)]

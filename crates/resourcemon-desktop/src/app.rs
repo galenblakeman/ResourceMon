@@ -36,6 +36,7 @@ use crate::{
     theme::{self, Surroundings},
     tray::{self, Tray},
 };
+use crate::{lang::tr, tf};
 
 const GUIDE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F1);
 const ON_TOP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F7);
@@ -413,21 +414,21 @@ impl App {
                 self.menu_lists(ui, &mut open_preferences, &mut chosen, &mut on_top);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let keep = Button::selectable(on_top, "Keep on top");
+                let keep = Button::selectable(on_top, tr("Keep on top"));
                 let hint = ui.ctx().format_shortcut(&ON_TOP);
                 if ui.add(keep).on_hover_text(hint).clicked() {
                     on_top = !on_top;
                 }
                 let (name, help) = if compact {
-                    ("Full", "Show the chart and activity again")
+                    (tr("Full"), tr("Show the chart and activity again"))
                 } else {
-                    ("Compact", "Show only the gauges")
+                    (tr("Compact"), tr("Show only the gauges"))
                 };
                 if ui.button(name).on_hover_text(help).clicked() {
                     chosen = !compact;
                 }
                 if !compact && self.store.settings.ask.on {
-                    let button = Button::selectable(self.ask.open, "Ask AI");
+                    let button = Button::selectable(self.ask.open, tr("Ask AI"));
                     let hint = ui.ctx().format_shortcut(&ASK);
                     if ui.add(button).on_hover_text(hint).clicked() {
                         self.toggle_ask();
@@ -526,70 +527,70 @@ impl App {
         compact: &mut bool,
         on_top: &mut bool,
     ) {
-        ui.menu_button("File", |ui| {
-            if ui.button("Open incident…").clicked() {
+        ui.menu_button(tr("File"), |ui| {
+            if ui.button(tr("Open incident…")).clicked() {
                 self.open_history(ui.ctx());
                 if let Some(history) = &mut self.history {
                     history.open_file(ui.ctx(), self.captures.folder.as_deref());
                 }
             }
             let shortcut = ui.ctx().format_shortcut(&EXPORT);
-            let button = Button::new("Export CSV…").shortcut_text(shortcut);
+            let button = Button::new(tr("Export CSV…")).shortcut_text(shortcut);
             if ui.add(button).clicked() {
                 self.export.get_or_insert_default();
             }
             ui.separator();
             let shortcut = ui.ctx().format_shortcut(&PREFERENCES);
-            let button = Button::new("Preferences…").shortcut_text(shortcut);
+            let button = Button::new(tr("Preferences…")).shortcut_text(shortcut);
             *open_preferences |= ui.add(button).clicked();
             ui.separator();
-            if ui.button("Exit").clicked() {
+            if ui.button(tr("Exit")).clicked() {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Close);
             }
         });
-        ui.menu_button("View", |ui| {
-            ui.radio_value(compact, false, "Full view");
-            ui.radio_value(compact, true, "Compact view");
+        ui.menu_button(tr("View"), |ui| {
+            ui.radio_value(compact, false, tr("Full view"));
+            ui.radio_value(compact, true, tr("Compact view"));
             ui.separator();
-            ui.checkbox(on_top, "Keep on top");
+            ui.checkbox(on_top, tr("Keep on top"));
             ui.separator();
             let shortcut = ui.ctx().format_shortcut(&HISTORY);
-            let button = Button::new("History").shortcut_text(shortcut);
+            let button = Button::new(tr("History")).shortcut_text(shortcut);
             if ui.add(button).clicked() {
                 self.open_history(ui.ctx());
             }
         });
-        ui.menu_button("Tools", |ui| {
+        ui.menu_button(tr("Tools"), |ui| {
             let shortcut = ui.ctx().format_shortcut(&HARDWARE);
             if ui
-                .add(Button::new("Hardware Info").shortcut_text(shortcut))
+                .add(Button::new(tr("Hardware Info")).shortcut_text(shortcut))
                 .clicked()
             {
                 self.open_hardware(ui.ctx());
             }
             let shortcut = ui.ctx().format_shortcut(&ASK);
-            let button = Button::new("Ask AI").shortcut_text(shortcut);
+            let button = Button::new(tr("Ask AI")).shortcut_text(shortcut);
             if ui.add(button).clicked() {
                 self.toggle_ask();
             }
-            if ui.button("Performance tests").clicked() {
+            if ui.button(tr("Performance tests")).clicked() {
                 self.open_tests(ui.ctx());
             }
             // Only Windows tells how much memory belongs to a process alone.
-            if cfg!(windows) && ui.button("Memory growth").clicked() {
+            if cfg!(windows) && ui.button(tr("Memory growth")).clicked() {
                 self.dialog = Some(Dialog::Growth);
             }
         });
-        ui.menu_button("Help", |ui| {
+        ui.menu_button(tr("Help"), |ui| {
             let shortcut = ui.ctx().format_shortcut(&GUIDE);
-            let button = Button::new("Guide").shortcut_text(shortcut);
+            let button = Button::new(tr("Guide")).shortcut_text(shortcut);
             if ui.add(button).clicked() {
                 self.open_guide(ui.ctx());
             }
-            if ui.button("Keyboard shortcuts").clicked() {
+            if ui.button(tr("Keyboard shortcuts")).clicked() {
                 self.dialog = Some(Dialog::Shortcuts);
             }
-            if ui.button("About ResourceMon").clicked() {
+            if ui.button(tr("About ResourceMon")).clicked() {
                 self.dialog = Some(Dialog::About);
             }
         });
@@ -608,7 +609,9 @@ impl App {
         if self.status == SamplerStatus::Stopped {
             problem(
                 ui,
-                "Collection stopped unexpectedly. These readings are old. Restart ResourceMon to continue.",
+                tr(
+                    "Collection stopped unexpectedly. These readings are old. Restart ResourceMon to continue.",
+                ),
             );
         }
         if let Some(text) = &self.store.problem {
@@ -628,8 +631,8 @@ impl App {
                 340.0
             });
             let title = match dialog {
-                Dialog::Shortcuts => "Keyboard shortcuts",
-                Dialog::Growth => "Memory growth",
+                Dialog::Shortcuts => tr("Keyboard shortcuts"),
+                Dialog::Growth => tr("Memory growth"),
                 Dialog::About => "ResourceMon",
             };
             ui.label(RichText::new(title).font(theme::semibold(18.0)));
@@ -638,54 +641,52 @@ impl App {
                 Dialog::Shortcuts => {
                     Grid::new("shortcuts").spacing([24.0, 6.0]).show(ui, |ui| {
                         for (shortcut, action) in [
-                            (GUIDE, "Open the guide"),
-                            (PREFERENCES, "Open Preferences"),
-                            (HISTORY, "Open the History window"),
-                            (EXPORT, "Export readings as CSV"),
-                            (HARDWARE, "Show what the computer is built from"),
-                            (ASK, "Open or close Ask AI"),
-                            (SEARCH, "Search the list"),
-                            (ON_TOP, "Keep the window on top of others"),
-                            (PAUSE, "Pause the chart, or return to live readings"),
+                            (GUIDE, tr("Open the guide")),
+                            (PREFERENCES, tr("Open Preferences")),
+                            (HISTORY, tr("Open the History window")),
+                            (EXPORT, tr("Export readings as CSV")),
+                            (HARDWARE, tr("Show what the computer is built from")),
+                            (ASK, tr("Open or close Ask AI")),
+                            (SEARCH, tr("Search the list")),
+                            (ON_TOP, tr("Keep the window on top of others")),
+                            (PAUSE, tr("Pause the chart, or return to live readings")),
                         ] {
                             ui.label(ui.ctx().format_shortcut(&shortcut));
                             ui.label(action);
                             ui.end_row();
                         }
                         let state = match self.tray.status() {
-                            tray::Status::Unavailable => " (unavailable)",
+                            tray::Status::Unavailable => tr(" (unavailable)"),
                             tray::Status::Off | tray::Status::Ready => "",
                         };
                         let shortcut = &self.store.settings.shortcut;
                         let off = shortcut == tray::OFF;
-                        ui.label(if off { "Off" } else { shortcut });
-                        ui.label(format!("Show or hide the window from anywhere{state}"));
+                        ui.label(if off { tr("Off") } else { shortcut });
+                        ui.label(tf!("Show or hide the window from anywhere{state}", state));
                         ui.end_row();
-                        ui.label("Up, Down");
-                        ui.label("Choose another process");
+                        ui.label(tr("Up, Down"));
+                        ui.label(tr("Choose another process"));
                         ui.end_row();
-                        ui.label("Left, Right");
-                        ui.label("Choose another moment, with the focus on the chart");
+                        ui.label(tr("Left, Right"));
+                        ui.label(tr("Choose another moment, with the focus on the chart"));
                         ui.end_row();
-                        ui.label("Esc, End");
-                        ui.label("Return the chart to live readings");
+                        ui.label(tr("Esc, End"));
+                        ui.label(tr("Return the chart to live readings"));
                         ui.end_row();
                     });
                 }
                 Dialog::Growth => self.growth(ui),
                 Dialog::About => {
-                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                    ui.label("Released under the MIT license.");
+                    ui.label(tf!("Version {version}", version = env!("CARGO_PKG_VERSION")));
+                    ui.label(tr("Released under the MIT license."));
                     let dropped = self.sampler.dropped();
                     if dropped > 0 {
-                        ui.label(format!(
-                            "{dropped} readings were skipped because the window was not responding."
-                        ));
+                        ui.label(tf!("{dropped} readings were skipped because the window was not responding.", dropped));
                     }
                 }
             }
             ui.add_space(8.0);
-            ui.vertical_centered(|ui| ui.button("Close").clicked())
+            ui.vertical_centered(|ui| ui.button(tr("Close")).clicked())
                 .inner
         });
         if modal.inner || modal.should_close() {
@@ -697,30 +698,28 @@ impl App {
         let processes = self.readings.processes.as_deref().unwrap_or_default();
         let growing = report::still_running(&self.keeper.growing, processes);
         if self.keeper.storage().is_none() || !self.store.settings.monitoring.keep_usage {
-            ui.label("This needs “Keep 35 days of usage by program” in Preferences.");
-        } else if growing.is_empty() {
-            ui.label(format!(
-                "No running process kept growing. ResourceMon must see a process for {} hours to tell, and tells only \
-                 of a rise of {} or more that is a quarter of its memory.",
-                GROWTH_HOURS + 2,
-                format::bytes(Some(GROWTH_BYTES))
+            ui.label(tr(
+                "This needs “Keep 35 days of usage by program” in Preferences.",
             ));
+        } else if growing.is_empty() {
+            ui.label(tf!("No running process kept growing. ResourceMon must see a process for {hours} hours to tell, and tells only \
+                 of a rise of {bytes} or more that is a quarter of its memory.", hours = GROWTH_HOURS + 2, bytes = format::bytes(Some(GROWTH_BYTES))));
         } else {
             ui.label(
-                "The memory of these processes kept rising, by the lowest amount of each hour. That is not always a \
-                 fault: a cache that is still filling looks the same.",
+                tr("The memory of these processes kept rising, by the lowest amount of each hour. That is not always a \
+                 fault: a cache that is still filling looks the same."),
             );
             ui.add_space(8.0);
             ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 for (process, growth) in growing {
                     let name = format!("{} (PID {})", process.title(), process.key.pid);
                     ui.label(RichText::new(name).strong());
-                    ui.label(format!(
-                        "{} more: from {} to {} within {} hours",
-                        format::bytes(Some(growth.bytes())),
-                        format::bytes(Some(growth.from)),
-                        format::bytes(Some(growth.to)),
-                        growth.hours
+                    ui.label(tf!(
+                        "{bytes} more: from {bytes2} to {bytes3} within {hours} hours",
+                        bytes = format::bytes(Some(growth.bytes())),
+                        bytes2 = format::bytes(Some(growth.from)),
+                        bytes3 = format::bytes(Some(growth.to)),
+                        hours = growth.hours
                     ));
                     ui.add_space(6.0);
                 }
@@ -890,6 +889,10 @@ impl App {
         }
         .sanitized();
         let other_picture = after.picture != before.picture;
+        if after.language != before.language {
+            after.speak();
+            self.tray.translate();
+        }
         if after.shortcut != before.shortcut {
             self.tray.set_shortcut(&after.shortcut);
         }
@@ -2068,7 +2071,7 @@ mod tests {
         // It is below the visible part.
         harness.get_by_label("Add").click_accesskit();
         harness.run();
-        harness.get_by_label("backup.exe: Exit");
+        harness.get_by_label("backup.exe: Program exit");
         harness.get_by_label("Save").click();
         harness.run();
         let settings = &harness.state().store.settings;

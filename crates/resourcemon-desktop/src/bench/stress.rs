@@ -15,6 +15,7 @@ use resourcemon_core::SystemSample;
 use resourcemon_monitor::format;
 
 use super::{End, Plot, Progress, Series};
+use crate::{lang::tr, tf};
 
 pub const LONGEST: u32 = 1_800;
 /// Steps between two looks at the clock.
@@ -120,7 +121,7 @@ struct Counts {
 pub fn run(progress: &Progress, setup: &Setup, feed: &Feed) -> Result<(), End> {
     #[cfg(windows)]
     let _awake = resourcemon_collectors::Awake::new();
-    progress.update(|findings| findings.step = "Preparing".into());
+    progress.update(|findings| findings.step = tr("Preparing").into());
     let times = Times::new(setup.seconds);
     let counts = Counts::default();
     thread::scope(|scope| {
@@ -139,7 +140,9 @@ pub fn run(progress: &Progress, setup: &Setup, feed: &Feed) -> Result<(), End> {
         counts.done.store(true, Ordering::Relaxed);
         let drawn = graphics.map_or(Ok(()), |graphics| {
             graphics.join().unwrap_or_else(|_| {
-                Err(End::Failed("The graphics test ended unexpectedly.".into()))
+                Err(End::Failed(
+                    tr("The graphics test ended unexpectedly.").into(),
+                ))
             })
         });
         drawn.and(ended)
@@ -197,16 +200,16 @@ fn supervise<'scope>(
                         .points
                         .extend(value.map(|value| [elapsed, f64::from(value)]));
                 }
-                findings.step = format!(
-                    "Running, {} of {} seconds",
-                    (now - times.start).as_secs(),
-                    setup.seconds
+                findings.step = tf!(
+                    "Running, {passed} of {seconds} seconds",
+                    passed = (now - times.start).as_secs(),
+                    seconds = setup.seconds
                 );
                 findings.lines = lines(setup, times, counts, &peaks);
             });
             limits(setup.limits, [values[2], values[3]])?;
         } else if now - seen > FRESH + setup.interval {
-            let text = "Readings stayed away for too long, so the test ended.";
+            let text = tr("Readings stayed away for too long, so the test ended.");
             return Err(End::Failed(text.into()));
         }
         thread::sleep(Duration::from_millis(50));
@@ -214,7 +217,7 @@ fn supervise<'scope>(
 }
 
 fn limits(limits: [Option<f32>; 2], now: [Option<f32>; 2]) -> Result<(), End> {
-    for ((name, limit), now) in ["processor", "graphics adapter"]
+    for ((name, limit), now) in [tr("processor"), tr("graphics adapter")]
         .iter()
         .zip(limits)
         .zip(now)
@@ -222,8 +225,15 @@ fn limits(limits: [Option<f32>; 2], now: [Option<f32>; 2]) -> Result<(), End> {
         let Some(limit) = limit else { continue };
         let text = match now {
             Some(now) if now < limit => continue,
-            Some(now) => format!("The {name} reached {now:.0} °C, so the test ended."),
-            None => format!("The temperature of the {name} is not available, so the test ended."),
+            Some(now) => tf!(
+                "The {name} reached {now} °C, so the test ended.",
+                name,
+                now = format!("{:.0}", now)
+            ),
+            None => tf!(
+                "The temperature of the {name} is not available, so the test ended.",
+                name
+            ),
         };
         return Err(End::Failed(text));
     }
@@ -232,8 +242,8 @@ fn limits(limits: [Option<f32>; 2], now: [Option<f32>; 2]) -> Result<(), End> {
 
 fn plots(setup: &Setup) -> Vec<Plot> {
     let pair = || vec![Series::new("CPU", 0, false), Series::new("GPU", 5, false)];
-    let mut plots = vec![Plot::new("Load", "%", "s", pair())];
-    plots.push(Plot::new("Temperature", "°C", "s", pair()));
+    let mut plots = vec![Plot::new(tr("Load"), "%", "s", pair())];
+    plots.push(Plot::new(tr("Temperature"), "°C", "s", pair()));
     if setup.graphics.is_none() {
         for plot in &mut plots {
             // Kept in place, because values are matched by their order.
@@ -257,8 +267,11 @@ fn lines(
         let steps = counts.steps.load(Ordering::Relaxed) as f64;
         let score = steps / 1e6 * 60.0 / counted;
         lines.push((
-            "CPU score".into(),
-            format!("{} million steps a minute", format::count(score as u64)),
+            tr("CPU score").into(),
+            tf!(
+                "{count} million steps a minute",
+                count = format::count(score as u64)
+            ),
         ));
     }
     if setup.graphics.is_some() {
@@ -268,8 +281,11 @@ fn lines(
                 let pixels = counts.pixels[work as usize].load(Ordering::Relaxed) as f64;
                 let score = pixels / 1e9 * 60.0 / seconds;
                 lines.push((
-                    format!("GPU score, {}", name(work).to_lowercase()),
-                    format!("{score:.1} billion pixels a minute"),
+                    tf!("GPU score, {name}", name = name(work)),
+                    tf!(
+                        "{score} billion pixels a minute",
+                        score = format!("{:.1}", score)
+                    ),
                 ));
             }
         }
@@ -278,11 +294,14 @@ fn lines(
     for (index, (name, peak)) in names.into_iter().zip(peaks).enumerate() {
         if let Some(peak) = peak {
             let (what, unit) = if index < 2 {
-                ("load", "%")
+                (tr("load"), "%")
             } else {
-                ("temperature", " °C")
+                (tr("temperature"), " °C")
             };
-            lines.push((format!("Highest {name} {what}"), format!("{peak:.0}{unit}")));
+            lines.push((
+                tf!("Highest {name} {what}", name, what),
+                format!("{peak:.0}{unit}"),
+            ));
         }
     }
     lines
@@ -290,9 +309,9 @@ fn lines(
 
 pub fn name(work: GraphicsWork) -> &'static str {
     match work {
-        GraphicsWork::Arithmetic => "Arithmetic",
-        GraphicsWork::Geometry => "Geometry",
-        GraphicsWork::Textures => "Textures",
+        GraphicsWork::Arithmetic => tr("Arithmetic"),
+        GraphicsWork::Geometry => tr("Geometry"),
+        GraphicsWork::Textures => tr("Textures"),
     }
 }
 

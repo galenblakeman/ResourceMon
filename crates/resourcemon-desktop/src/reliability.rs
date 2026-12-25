@@ -8,6 +8,7 @@ use resourcemon_core::{Event, Events};
 use resourcemon_monitor::format;
 
 use crate::{background::Task, widgets::select};
+use crate::{lang::tr, tf};
 
 const DAY: Duration = Duration::from_secs(86_400);
 
@@ -47,24 +48,24 @@ impl ReliabilityView {
             let days = self.days;
             self.reading.start(ui.ctx(), move || {
                 let events = resourcemon_collectors::events(days * DAY, Duration::ZERO);
-                let mut events = events.ok_or("ResourceMon can read these only on Windows.")?;
+                let mut events = events.ok_or(tr("ResourceMon can read these only on Windows."))?;
                 events.list.retain(|event| event.kind.is_problem());
                 Ok((events, days))
             });
         }
         ui.horizontal(|ui| {
             let name = |days| match days {
-                1 => "Last 24 hours",
-                7 => "Last 7 days",
-                _ => "Last 30 days",
+                1 => tr("Last 24 hours"),
+                7 => tr("Last 7 days"),
+                _ => tr("Last 30 days"),
             };
-            select(ui, "Period", name(self.days).into(), |ui| {
+            select(ui, tr("Period"), name(self.days).into(), |ui| {
                 for days in [1, 7, 30] {
                     ui.selectable_value(&mut self.days, days, name(days));
                 }
             });
             if self.reading.running() {
-                ui.label(RichText::new("Reading…").weak());
+                ui.label(RichText::new(tr("Reading…")).weak());
             }
         });
         if let Some(problem) = &self.problem {
@@ -77,7 +78,7 @@ impl ReliabilityView {
         ui.add_space(6.0);
         if events.list.is_empty() {
             ui.add_space(24.0);
-            ui.label("Nothing was found in the records that were read.");
+            ui.label(tr("Nothing was found in the records that were read."));
             return;
         }
         TableBuilder::new(ui)
@@ -90,7 +91,7 @@ impl ReliabilityView {
             .column(Column::remainder().clip(true))
             .column(Column::exact(230.0).clip(true))
             .header(24.0, |mut header| {
-                for name in ["Time", "Problem", "Details", "Recorded by"] {
+                for name in [tr("Time"), tr("Problem"), tr("Details"), tr("Recorded by")] {
                     header.col(|ui| {
                         ui.strong(name);
                     });
@@ -101,7 +102,7 @@ impl ReliabilityView {
                     let event = &events.list[row.index()];
                     for text in [
                         format::date_and_time(event.time),
-                        event.kind.name().into(),
+                        tr(event.kind.name()).into(),
                         details(event),
                         format!("{} {}", event.source, event.id),
                     ] {
@@ -121,8 +122,8 @@ fn details(event: &Event) -> String {
     let mut text = failure.app.clone();
     for (before, part) in [
         (" ", &failure.app_version),
-        (" in ", &failure.module),
-        (", code ", &failure.code),
+        (tr(" in "), &failure.module),
+        (tr(", code "), &failure.code),
     ] {
         if !part.is_empty() {
             text += before;
@@ -135,19 +136,19 @@ fn details(event: &Event) -> String {
 /// An empty list must not look like good news when the logs do not reach that far.
 fn coverage(events: &Events, days: u32) -> String {
     let start = std::time::SystemTime::now().checked_sub(days * DAY);
-    let mut text = String::from(
+    let mut text = String::from(tr(
         "From the event logs of Windows. An unexpected shutdown has the time of the next start.",
-    );
+    ));
     for log in &events.logs {
         let name = log.name;
         if log.limited {
-            text += &format!(" The {name} log holds more; these are the newest.");
+            text += &tf!(" The {name} log holds more; these are the newest.", name);
         } else if !log.complete {
-            text += &format!(" The {name} log could not be read completely.");
+            text += &tf!(" The {name} log could not be read completely.", name);
         }
         if let Some(oldest) = log.oldest.filter(|oldest| Some(*oldest) > start) {
             let oldest = format::date_and_time(oldest);
-            text += &format!(" The {name} log starts on {oldest}.");
+            text += &tf!(" The {name} log starts on {oldest}.", name, oldest);
         }
     }
     text

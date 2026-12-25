@@ -12,6 +12,7 @@ use resourcemon_collectors::{Change, Priority, change};
 use resourcemon_core::{ProcessKey, ProcessSample};
 
 use crate::{background::Task, format, theme};
+use crate::{lang::tr, tf};
 
 /// What the menu can lead to.
 pub enum Choice {
@@ -64,28 +65,28 @@ impl Controls {
         let now = match resourcemon_collectors::control(process) {
             Ok(now) => now,
             Err(reason) => {
-                ui.label(format!("Not available: {reason}."));
+                ui.label(tf!("Not available: {reason}.", reason));
                 return None;
             }
         };
         let mut choice = None;
         if self.suspended.iter().any(|(key, _)| *key == process) {
-            if ui.button("Resume").clicked() {
+            if ui.button(tr("Resume")).clicked() {
                 choice = Some(Choice::Change(Change::Resume));
             }
-        } else if ui.button("Suspend…").clicked() {
+        } else if ui.button(tr("Suspend…")).clicked() {
             choice = Some(Choice::Suspend);
         }
         ui.separator();
         for (priority, name) in [
-            (Priority::AboveNormal, "Priority above normal"),
-            (Priority::Normal, "Normal priority"),
-            (Priority::BelowNormal, "Priority below normal"),
-            (Priority::Low, "Low priority"),
+            (Priority::AboveNormal, tr("Priority above normal")),
+            (Priority::Normal, tr("Normal priority")),
+            (Priority::BelowNormal, tr("Priority below normal")),
+            (Priority::Low, tr("Low priority")),
         ] {
             if ui
                 .radio(now.priority == Some(priority), name)
-                .on_hover_text("Until the process ends")
+                .on_hover_text(tr("Until the process ends"))
                 .clicked()
             {
                 choice = Some(Choice::Change(Change::Priority(priority)));
@@ -93,17 +94,17 @@ impl Controls {
         }
         ui.separator();
         let mut efficiency = now.efficiency == Some(true);
-        let mode = egui::Checkbox::new(&mut efficiency, "Efficiency mode");
+        let mode = egui::Checkbox::new(&mut efficiency, tr("Efficiency mode"));
         if ui
             .add_enabled(now.efficiency.is_some(), mode)
             .on_hover_text(
-                "Runs it slowly and with less power, at low priority. Has little effect on Windows 10.",
+                tr("Runs it slowly and with less power, at low priority. Has little effect on Windows 10."),
             )
             .clicked()
         {
             choice = Some(Choice::Change(Change::Efficiency(efficiency)));
         }
-        let processors = Button::new("Choose processors…");
+        let processors = Button::new(tr("Choose processors…"));
         if ui
             .add_enabled(now.processors.is_some(), processors)
             .clicked()
@@ -112,7 +113,7 @@ impl Controls {
             choice = Some(Choice::Processors(allowed, present));
         }
         ui.separator();
-        let dump = Button::new("Save its memory to a file…");
+        let dump = Button::new(tr("Save its memory to a file…"));
         if ui.add_enabled(!self.dumping.running(), dump).clicked() {
             choice = Some(Choice::Dump);
         }
@@ -149,7 +150,7 @@ impl Controls {
                 }
                 Ok(()) => {}
                 Err(reason) => {
-                    let text = format!("{title} could not be changed: {reason}.");
+                    let text = tf!("{title} could not be changed: {reason}.", title, reason);
                     self.dialog = Some(Dialog::Notice(text));
                 }
             },
@@ -165,7 +166,7 @@ impl Controls {
             }
             self.dialog = Some(Dialog::Leave);
         } else if self.dumping.running() {
-            let text = "ResourceMon closes once the memory of the process is saved.";
+            let text = tr("ResourceMon closes once the memory of the process is saved.");
             self.dialog = Some(Dialog::Notice(text.into()));
         } else {
             return true;
@@ -175,14 +176,13 @@ impl Controls {
 
     pub fn show(&mut self, ctx: &Context) {
         if let Some(result) = self.dumping.take() {
-            let text = match result {
-                Ok(Some(path)) => Some(format!("Saved as {}.", path.display())),
-                Ok(None) => None,
-                Err(problem) => Some(format!("The memory was not saved: {problem}")),
-            };
-            let failed = text.as_ref().is_some_and(|text| !text.starts_with("Saved"));
             // Someone who waits to close should still learn of a failure.
-            self.closing &= !failed;
+            self.closing &= result.is_ok();
+            let text = match result {
+                Ok(Some(path)) => Some(tf!("Saved as {file}.", file = path.display())),
+                Ok(None) => None,
+                Err(problem) => Some(tf!("The memory was not saved: {problem}", problem)),
+            };
             self.dialog = text.map(Dialog::Notice);
         }
         if self.closing && self.suspended.is_empty() && !self.dumping.running() {
@@ -217,13 +217,13 @@ impl Controls {
         };
         match dialog {
             Dialog::Suspend(process, title) => {
-                heading(ui, format!("Suspend {title}?"));
+                heading(ui, tf!("Suspend {title}?", title));
                 ui.label(
-                    "It stands still until you choose Resume. Its windows do not answer, and programs that wait for \
+                    tr("It stands still until you choose Resume. Its windows do not answer, and programs that wait for \
                      it can hang too. If another tool suspends or resumes it as well, ResourceMon cannot restore \
-                     exactly how it was.",
+                     exactly how it was."),
                 );
-                let (stay, go) = buttons(ui, "Suspend", true);
+                let (stay, go) = buttons(ui, tr("Suspend"), true);
                 if go {
                     return !self.change(*process, title, Change::Suspend);
                 }
@@ -235,14 +235,16 @@ impl Controls {
                 chosen,
                 present,
             } => {
-                heading(ui, format!("Processors for {title}"));
-                ui.label("It runs only on the chosen logical processors, until it ends.");
+                heading(ui, tf!("Processors for {title}", title));
+                ui.label(tr(
+                    "It runs only on the chosen logical processors, until it ends.",
+                ));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("All").clicked() {
+                    if ui.button(tr("All")).clicked() {
                         *chosen = *present;
                     }
-                    if ui.button("None").clicked() {
+                    if ui.button(tr("None")).clicked() {
                         *chosen = 0;
                     }
                 });
@@ -270,14 +272,14 @@ impl Controls {
                 file,
                 whole,
             } => {
-                heading(ui, format!("Save the memory of {title}"));
+                heading(ui, tf!("Save the memory of {title}", title));
                 ui.label(
-                    "This is for finding faults with a debugger. The file can contain anything that the program works \
-                     with, such as documents and passwords. Share it only with people you trust.",
+                    tr("This is for finding faults with a debugger. The file can contain anything that the program works \
+                     with, such as documents and passwords. Share it only with people you trust."),
                 );
                 ui.add_space(6.0);
-                ui.checkbox(whole, "All of its memory (a large file)");
-                let (stay, go) = buttons(ui, "Choose file…", true);
+                ui.checkbox(whole, tr("All of its memory (a large file)"));
+                let (stay, go) = buttons(ui, tr("Choose file…"), true);
                 if go {
                     let (process, file, whole) = (*process, file.clone(), *whole);
                     self.dumping
@@ -289,36 +291,41 @@ impl Controls {
                 stay && !go
             }
             Dialog::Leave => {
-                heading(ui, "Some processes are suspended".into());
-                ui.label("They stand still after ResourceMon closes, unless they are resumed:");
+                heading(ui, tr("Some processes are suspended").into());
+                ui.label(tr(
+                    "They stand still after ResourceMon closes, unless they are resumed:",
+                ));
                 for (_, name) in &self.suspended {
                     ui.label(RichText::new(name).weak());
                 }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Resume and close").clicked() {
+                    if ui.button(tr("Resume and close")).clicked() {
                         self.problem = None;
                         for (key, name) in std::mem::take(&mut self.suspended) {
                             if let Err(reason) = change(key, Change::Resume)
                                 && reason != resourcemon_collectors::ENDED
                             {
-                                self.problem =
-                                    Some(format!("{name} could not be resumed: {reason}."));
+                                self.problem = Some(tf!(
+                                    "{name} could not be resumed: {reason}.",
+                                    name,
+                                    reason
+                                ));
                                 self.suspended.push((key, name));
                             }
                         }
                     }
-                    if ui.button("Leave suspended and close").clicked() {
+                    if ui.button(tr("Leave suspended and close")).clicked() {
                         self.suspended.clear();
                     }
-                    !ui.button("Cancel").clicked()
+                    !ui.button(tr("Cancel")).clicked()
                 })
                 .inner
             }
             Dialog::Notice(text) => {
                 ui.label(&*text);
                 ui.add_space(10.0);
-                !ui.button("Close").clicked()
+                !ui.button(tr("Close")).clicked()
             }
         }
     }
@@ -334,7 +341,11 @@ impl Controls {
                 true
             }
             Err(reason) => {
-                self.problem = Some(format!("{title} could not be changed: {reason}."));
+                self.problem = Some(tf!(
+                    "{title} could not be changed: {reason}.",
+                    title,
+                    reason
+                ));
                 false
             }
         }
@@ -345,7 +356,7 @@ impl Controls {
 fn buttons(ui: &mut Ui, name: &str, enabled: bool) -> (bool, bool) {
     ui.add_space(10.0);
     ui.horizontal(|ui| {
-        let stay = !ui.button("Cancel").clicked();
+        let stay = !ui.button(tr("Cancel")).clicked();
         (stay, ui.add_enabled(enabled, Button::new(name)).clicked())
     })
     .inner
@@ -353,9 +364,12 @@ fn buttons(ui: &mut Ui, name: &str, enabled: bool) -> (bool, bool) {
 
 fn ask(name: &str) -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .set_title("Save memory")
-        .set_file_name(format!("{name} {}.dmp", format::stamp(SystemTime::now())))
-        .add_filter("Memory dump", &["dmp"])
+        .set_title(tr("Save memory"))
+        .set_file_name(format!(
+            "{name} {stamp}.dmp",
+            stamp = format::stamp(SystemTime::now())
+        ))
+        .add_filter(tr("Memory dump"), &["dmp"])
         .save_file()
 }
 

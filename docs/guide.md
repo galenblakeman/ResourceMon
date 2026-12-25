@@ -121,6 +121,12 @@ For Codex:
 Start a new session after that, and ask why the computer is slow. Trends, history and incidents come from what the app
 saved, so the app must have run. `claude mcp remove resourcemon` or `codex mcp remove resourcemon` undoes it.
 
+## Language
+
+The window follows the language of the system: English, German, Spanish, French, Japanese, Korean, Polish, Brazilian Portuguese,
+Russian or Simplified Chinese. Choose another under "General" in Preferences. This guide, saved files, the command line and
+the MCP server are in English.
+
 ## Why something is missing
 
 - A dash means that the system does not tell, or that a reading is not there yet. It never means zero.

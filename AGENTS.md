@@ -48,6 +48,8 @@ To lint another platform's code without that machine: `rustup target add aarch64
 - Everything that grows needs a limit: queues, history, buffers from the system, tables of devices.
 - A reading that the app shows belongs in `resourcemon-monitor` too, so that the command line and the MCP server give the same answer.
 - The window must not wait for a reading. Collect on the sampling thread.
+- Wrap each text of the window in `tr`, `tf!` or `mark` from `resourcemon-monitor/src/lang.rs`, and add it to every file in
+  `src/lang` there; a test fails on a missing one. The CLI, the MCP server and files stay in English.
 - The bundled fonts have few symbols. Draw shapes instead; a test fails on a missing glyph.
 - Show command lines and user names only in a process's Properties and Copy details. Never save them, log them, or
   return them from the CLI or the MCP server. Do not read window titles. See [ADR 0006](docs/adr/0006-command-lines-and-users.md).

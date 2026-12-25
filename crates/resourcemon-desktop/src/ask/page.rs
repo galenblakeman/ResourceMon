@@ -7,6 +7,7 @@ use super::{
     provider::{Client, NeedsKey},
 };
 use crate::{background::Task, theme, widgets::select};
+use crate::{lang::tr, tf};
 
 /// A provider and its address, which a key belongs to.
 type Place = (Provider, String);
@@ -34,15 +35,15 @@ impl AskPage {
             None => {}
         }
         ui.label(
-            "Ask questions about this computer in a panel beside the dashboard. Answers come from the provider you choose here.",
+            tr("Ask questions about this computer in a panel beside the dashboard. Answers come from the provider you choose here."),
         );
         ui.add_space(8.0);
-        ui.checkbox(&mut ask.on, "Turn on Ask AI");
+        ui.checkbox(&mut ask.on, tr("Turn on Ask AI"));
         ui.add_space(8.0);
         let before = ask.provider;
         ui.horizontal(|ui| {
-            ui.label("Provider");
-            select(ui, "Provider", ask.provider.name().into(), |ui| {
+            ui.label(tr("Provider"));
+            select(ui, tr("Provider"), ask.provider.name().into(), |ui| {
                 for provider in Provider::ALL {
                     ui.selectable_value(&mut ask.provider, provider, provider.name());
                 }
@@ -54,34 +55,34 @@ impl AskPage {
             self.problem = None;
         }
         let note = if provider.is_cloud() {
-            format!(
-                "Your questions, the chat and the readings you allow go to {}, which bills them to your API key. Readings can contain names of programs, devices and addresses, but never command lines or user names.",
-                provider.name()
+            tf!(
+                "Your questions, the chat and the readings you allow go to {name}, which bills them to your API key. Readings can contain names of programs, devices and addresses, but never command lines or user names.",
+                name = provider.name()
             )
         } else {
-            format!(
-                "{} runs on this computer. ResourceMon sends nothing to the internet for it.",
-                provider.name()
+            tf!(
+                "{name} runs on this computer. ResourceMon sends nothing to the internet for it.",
+                name = provider.name()
             )
         };
         ui.label(RichText::new(note).small().weak());
         ui.hyperlink_to(
             if provider.is_cloud() {
-                "Get an API key"
+                tr("Get an API key")
             } else {
-                "Get the program"
+                tr("Get the program")
             },
             provider.site(),
         );
         ui.add_space(12.0);
         if !provider.is_cloud() {
             let connection = ask.connections.entry(provider).or_default();
-            ui.label("Address");
+            ui.label(tr("Address"));
             let field = TextEdit::singleline(&mut connection.address)
                 .hint_text(provider.address())
                 .char_limit(200)
                 .desired_width(360.0);
-            ui.add(field).accessible_name("Address");
+            ui.add(field).accessible_name(tr("Address"));
             ui.add_space(8.0);
         }
         let connection = ask.connection();
@@ -116,31 +117,33 @@ impl AskPage {
         }
         let known = self.stored.as_ref().filter(|(known, _)| known == place);
         let state = match known.map(|(_, state)| state) {
-            None => "Looking for a saved key…".to_owned(),
-            Some(Ok(true)) => "A key is saved.".into(),
+            None => tr("Looking for a saved key…").to_owned(),
+            Some(Ok(true)) => tr("A key is saved.").into(),
             Some(Ok(false)) if place.0.needs_key() == NeedsKey::Maybe => {
-                "No key is saved. It is only needed if the server asks for one.".into()
+                tr("No key is saved. It is only needed if the server asks for one.").into()
             }
-            Some(Ok(false)) => "No key is saved.".into(),
+            Some(Ok(false)) => tr("No key is saved.").into(),
             Some(Err(problem)) => problem.clone(),
         };
         let saved = known.is_some_and(|(_, state)| *state == Ok(true));
-        ui.label("API key");
+        ui.label(tr("API key"));
         let mut change = None;
         ui.horizontal(|ui| {
             let field = TextEdit::singleline(&mut self.typed)
                 .password(true)
                 .desired_width(280.0);
-            ui.add(field).accessible_name("API key");
+            ui.add(field).accessible_name(tr("API key"));
             let ready = !self.typed.trim().is_empty() && !self.looking.running();
-            if ui.add_enabled(ready, Button::new("Save key")).clicked() {
+            if ui.add_enabled(ready, Button::new(tr("Save key"))).clicked() {
                 change = Some(Some(std::mem::take(&mut self.typed)));
             }
-            if saved && ui.button("Remove key").clicked() {
+            if saved && ui.button(tr("Remove key")).clicked() {
                 change = Some(None);
             }
         });
-        let note = "The key is kept in this system's store for passwords, not in the settings. Save key and Remove key work at once.";
+        let note = tr(
+            "The key is kept in this system's store for passwords, not in the settings. Save key and Remove key work at once.",
+        );
         ui.label(RichText::new(format!("{state} {note}")).small().weak());
         ui.add_space(8.0);
         if let Some(key) = change {
@@ -160,19 +163,22 @@ impl AskPage {
     fn model(&mut self, ui: &mut Ui, ask: &mut Ask, place: Place) {
         let provider = place.0;
         let connection = ask.connections.entry(provider).or_default();
-        ui.label("Model");
+        ui.label(tr("Model"));
         ui.horizontal(|ui| {
             let hint = match provider.model() {
-                "" => "Load the list, or type a name",
+                "" => tr("Load the list, or type a name"),
                 model => model,
             };
             let field = TextEdit::singleline(&mut connection.model)
                 .hint_text(hint)
                 .char_limit(256)
                 .desired_width(280.0);
-            ui.add(field).accessible_name("Model");
+            ui.add(field).accessible_name(tr("Model"));
             let ready = !self.loading.running();
-            if ui.add_enabled(ready, Button::new("Load models")).clicked() {
+            if ui
+                .add_enabled(ready, Button::new(tr("Load models")))
+                .clicked()
+            {
                 self.problem = None;
                 let place = place.clone();
                 let connection = super::Connection {
@@ -194,23 +200,30 @@ impl AskPage {
         });
         if let Some((_, models)) = self.models.as_ref().filter(|(known, _)| *known == place) {
             if models.is_empty() {
-                ui.label("There are no models yet. Load one in the program first.");
+                ui.label(tr(
+                    "There are no models yet. Load one in the program first.",
+                ));
             } else {
-                let name = "Models found";
-                select(ui, name, format!("{} models found", models.len()), |ui| {
-                    for model in models {
-                        ui.selectable_value(&mut connection.model, model.clone(), model);
-                    }
-                });
+                let name = tr("Models found");
+                select(
+                    ui,
+                    name,
+                    tf!("{count} models found", count = models.len()),
+                    |ui| {
+                        for model in models {
+                            ui.selectable_value(&mut connection.model, model.clone(), model);
+                        }
+                    },
+                );
             }
         }
         let note = match provider {
-            Provider::Claude => {
-                "Claude Opus 5.6 only works for organizations that let Anthropic keep requests for 30 days. Others can choose claude-opus-5-5."
-            }
-            _ if !provider.is_cloud() => {
-                "The model has to support tools to read this computer. Larger ones answer better."
-            }
+            Provider::Claude => tr(
+                "Claude Opus 5.6 only works for organizations that let Anthropic keep requests for 30 days. Others can choose claude-opus-5-5.",
+            ),
+            _ if !provider.is_cloud() => tr(
+                "The model has to support tools to read this computer. Larger ones answer better.",
+            ),
             _ => "",
         };
         ui.label(RichText::new(note).small().weak());

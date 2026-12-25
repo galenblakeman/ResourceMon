@@ -33,6 +33,10 @@ use crate::{
     tray,
     widgets::{select, tab},
 };
+use crate::{
+    lang::{self, mark, tr},
+    tf,
+};
 
 const SIZE: Vec2 = vec2(780.0, 720.0);
 
@@ -54,14 +58,14 @@ enum Section {
 
 impl Section {
     const ALL: &[(Self, &str)] = &[
-        (Self::General, "General"),
-        (Self::Appearance, "Appearance"),
-        (Self::Devices, "Monitored devices"),
-        (Self::History, "History"),
-        (Self::Captures, "Automatic captures"),
-        (Self::AskAi, "Ask AI"),
+        (Self::General, mark("General")),
+        (Self::Appearance, mark("Appearance")),
+        (Self::Devices, mark("Monitored devices")),
+        (Self::History, mark("History")),
+        (Self::Captures, mark("Automatic captures")),
+        (Self::AskAi, mark("Ask AI")),
         #[cfg(windows)]
-        (Self::Service, "Background service"),
+        (Self::Service, mark("Background service")),
     ];
 }
 
@@ -193,7 +197,7 @@ impl Preferences {
     ) -> Option<Closed> {
         self.notice = notice;
         let builder = ViewportBuilder::default()
-            .with_title("ResourceMon Preferences")
+            .with_title(tr("ResourceMon Preferences"))
             .with_inner_size(SIZE)
             .with_min_inner_size([560.0, 420.0]);
         let id = ViewportId::from_hash_of("preferences");
@@ -218,12 +222,12 @@ impl Preferences {
                 .show(ui, |ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let size = vec2(96.0, 30.0);
-                        if ui.add(Button::new("Save").min_size(size)).clicked()
+                        if ui.add(Button::new(tr("Save")).min_size(size)).clicked()
                             && self.save_sign_in()
                         {
                             closed = Some(Closed::Saved(Box::new(self.draft.clone().sanitized())));
                         }
-                        if ui.add(Button::new("Cancel").min_size(size)).clicked() {
+                        if ui.add(Button::new(tr("Cancel")).min_size(size)).clicked() {
                             closed = Some(Closed::Cancelled);
                         }
                     });
@@ -248,7 +252,7 @@ impl Preferences {
         {
             self.section = Section::General;
             self.sign_in = [before; 2];
-            self.sign_in_problem = Some(format!("Windows did not allow this: {error}"));
+            self.sign_in_problem = Some(tf!("Windows did not allow this: {error}", error));
             return false;
         }
         true
@@ -264,7 +268,7 @@ impl Preferences {
         for &(section, name) in Section::ALL {
             let selected = self.section == section;
             let button =
-                Button::selectable(selected, name).min_size(vec2(ui.available_width(), 36.0));
+                Button::selectable(selected, tr(name)).min_size(vec2(ui.available_width(), 36.0));
             if ui.add(button).clicked() {
                 self.section = section;
                 self.recording = false;
@@ -277,7 +281,7 @@ impl Preferences {
         let name = Section::ALL
             .iter()
             .find(|(section, _)| *section == self.section);
-        let name = name.map_or("", |(_, name)| name);
+        let name = name.map_or("", |(_, name)| tr(name));
         ui.label(RichText::new(name).font(theme::semibold(20.0)));
         ui.add_space(10.0);
         match self.section {
@@ -293,47 +297,62 @@ impl Preferences {
     }
 
     fn general(&mut self, ui: &mut Ui) {
-        let note = "Shorter intervals use more processor time.";
-        choice(ui, "Sampling interval", note, |ui| {
+        choice(ui, tr("Language"), "", |ui| {
+            let system = tr("System default");
+            // Speakers must find their language in every other one.
+            let name = |language: &str| {
+                let known = lang::LANGUAGES.iter().find(|(id, _)| *id == language);
+                known.map_or(system, |(_, name)| name)
+            };
+            let language = &mut self.draft.language;
+            select(ui, tr("Language"), name(language).into(), |ui| {
+                let all = lang::LANGUAGES.iter().map(|(id, _)| *id);
+                for id in std::iter::once(settings::SYSTEM_LANGUAGE).chain(all) {
+                    ui.selectable_value(language, id.into(), name(id));
+                }
+            });
+        });
+        let note = tr("Shorter intervals use more processor time.");
+        choice(ui, tr("Sampling interval"), note, |ui| {
             let name = |ms: u32| format!("{} s", f64::from(ms) / 1_000.0);
             let interval = &mut self.draft.monitoring.interval_ms;
-            select(ui, "Sampling interval", name(*interval), |ui| {
+            select(ui, tr("Sampling interval"), name(*interval), |ui| {
                 for ms in settings::INTERVALS_MS {
                     ui.selectable_value(interval, ms, name(ms));
                 }
             });
         });
-        choice(ui, "Startup view", "", |ui| {
+        choice(ui, tr("Startup view"), "", |ui| {
             let view = &mut self.draft.start_view;
             let selected = StartView::ALL.iter().find(|(choice, _)| choice == view);
-            let selected = selected.map_or("", |(_, name)| name);
-            select(ui, "Startup view", selected.into(), |ui| {
+            let selected = selected.map_or("", |(_, name)| tr(name));
+            select(ui, tr("Startup view"), selected.into(), |ui| {
                 for (choice, name) in StartView::ALL {
-                    ui.selectable_value(view, choice, name);
+                    ui.selectable_value(view, choice, tr(name));
                 }
             });
         });
         #[cfg(windows)]
         {
             let note = self.sign_in_problem.as_deref();
-            let note = note.unwrap_or("Only for you, and visible in the settings of Windows.");
+            let note = note.unwrap_or(tr("Only for you, and visible in the settings of Windows."));
             toggle(
                 ui,
-                "Start when I sign in to Windows",
+                tr("Start when I sign in to Windows"),
                 note,
                 &mut self.sign_in[1],
             );
         }
         toggle(
             ui,
-            "Minimize to the notification area",
+            tr("Minimize to the notification area"),
             "",
             &mut self.draft.to_tray,
         );
         self.show_shortcut(ui);
         if let Some(path) = &self.path {
             ui.add_space(8.0);
-            let text = format!("Saved in {}", path.display());
+            let text = tf!("Saved in {file}", file = path.display());
             ui.label(RichText::new(text).small().weak());
         }
     }
@@ -347,27 +366,27 @@ impl Preferences {
         let problem = self.problem.clone();
         let note = match &problem {
             Some(problem) => problem,
-            None if unavailable => "Not available now. Another program may use it.",
-            None => "Works while another program has the focus.",
+            None if unavailable => tr("Not available now. Another program may use it."),
+            None => tr("Works while another program has the focus."),
         };
-        choice(ui, "Show or hide ResourceMon", note, |ui| {
-            if ui.button("Reset").clicked() {
+        choice(ui, tr("Show or hide ResourceMon"), note, |ui| {
+            if ui.button(tr("Reset")).clicked() {
                 *shortcut = tray::DEFAULT.into();
                 self.recording = false;
             }
-            if ui.button("Off").clicked() {
+            if ui.button(tr("Off")).clicked() {
                 *shortcut = tray::OFF.into();
                 self.recording = false;
             }
             let text = match shortcut.as_str() {
-                _ if self.recording => "Press the keys…",
-                tray::OFF => "Off",
+                _ if self.recording => tr("Press the keys…"),
+                tray::OFF => tr("Off"),
                 shortcut => shortcut,
             };
             let button = Button::selectable(self.recording, text).min_size(vec2(150.0, 28.0));
             let button = ui.add(button.stroke(ui.visuals().window_stroke));
-            let button = button.on_hover_text("Click, then press the new shortcut");
-            if button.accessible_name("Shortcut").clicked() {
+            let button = button.on_hover_text(tr("Click, then press the new shortcut"));
+            if button.accessible_name(tr("Shortcut")).clicked() {
                 self.recording = !self.recording;
                 self.problem = None;
             }
@@ -418,7 +437,7 @@ impl Preferences {
 
     fn appearance(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for (gauges, name) in [(false, "Theme and charts"), (true, "Gauges")] {
+            for (gauges, name) in [(false, tr("Theme and charts")), (true, tr("Gauges"))] {
                 if tab(ui, name, self.gauges == gauges, 13.0).clicked() {
                     self.gauges = gauges;
                 }
@@ -434,19 +453,20 @@ impl Preferences {
 
     fn theme(&mut self, ui: &mut Ui) {
         let draft = &mut self.draft;
-        choice(ui, "Theme", "", |ui| {
-            select(ui, "Theme", format!("{:?}", draft.theme), |ui| {
+        choice(ui, tr("Theme"), "", |ui| {
+            let name = |theme| tr(&format!("{theme:?}")).to_owned();
+            select(ui, tr("Theme"), name(draft.theme), |ui| {
                 for theme in Theme::ALL {
-                    ui.selectable_value(&mut draft.theme, theme, format!("{theme:?}"));
+                    ui.selectable_value(&mut draft.theme, theme, name(theme));
                 }
             });
         });
-        choice(ui, "Chart palette", "", |ui| {
+        choice(ui, tr("Chart palette"), "", |ui| {
             let selected = match draft.custom() {
                 Some(custom) => custom.name.clone(),
                 None => palette_name(draft.palette).into(),
             };
-            select(ui, "Chart palette", selected, |ui| {
+            select(ui, tr("Chart palette"), selected, |ui| {
                 let custom = draft.palettes.iter().map(|palette| Settings {
                     custom_palette: palette.name.clone(),
                     palettes: vec![palette.clone()],
@@ -518,60 +538,68 @@ impl Preferences {
             let size = vec2(ui.available_width(), 300.0);
             chart.show(ui, size, &mut Review::default());
         });
-        ui.label(RichText::new("Example readings").small().weak());
+        ui.label(RichText::new(tr("Example readings")).small().weak());
     }
 
     /// Making, changing and exchanging palettes.
     fn custom_palettes(&mut self, ui: &mut Ui) {
         let free = !self.files.running();
-        choice(ui, "Custom palettes", "Files work in WinMon too.", |ui| {
-            let some = !self.draft.palettes.is_empty();
-            if ui
-                .add_enabled(free && some, Button::new("Export…"))
-                .clicked()
-            {
-                let palettes = self.draft.palettes.clone();
-                self.problem = None;
-                self.files.with_dialog(ui.ctx(), move || {
-                    let path = rfd::FileDialog::new()
-                        .set_title("Export chart palettes")
-                        .set_file_name(format!("ResourceMon.{}", palettes::EXTENSION))
-                        .save_file();
-                    path.map_or(Ok(()), |path| palettes::write(&path, &palettes))?;
-                    Ok(Done::Nothing)
-                });
-            }
-            if ui.add_enabled(free, Button::new("Import…")).clicked() {
-                self.problem = None;
-                self.files.with_dialog(ui.ctx(), || {
-                    let path = rfd::FileDialog::new()
-                        .set_title("Import chart palettes")
-                        .add_filter("Chart palettes", &["json"])
-                        .pick_file();
-                    path.map_or(Ok(Done::Nothing), |path| {
-                        palettes::read(&path).map(Done::Palettes)
-                    })
-                });
-            }
-            let room = self.draft.palettes.len() < MAX_PALETTES;
-            let new = ui.add_enabled(room, Button::new("New"));
-            if new.on_hover_text("Start from the current colors").clicked() {
-                let finish = theme::finish(self.draft.theme, ui.visuals().dark_mode);
-                let colors = theme::chart_colors(finish, &self.draft);
-                self.add_palette("My palette", Colors::from_resources(colors));
-            }
-        });
+        choice(
+            ui,
+            tr("Custom palettes"),
+            tr("Files work in WinMon too."),
+            |ui| {
+                let some = !self.draft.palettes.is_empty();
+                if ui
+                    .add_enabled(free && some, Button::new(tr("Export…")))
+                    .clicked()
+                {
+                    let palettes = self.draft.palettes.clone();
+                    self.problem = None;
+                    self.files.with_dialog(ui.ctx(), move || {
+                        let path = rfd::FileDialog::new()
+                            .set_title(tr("Export chart palettes"))
+                            .set_file_name(format!("ResourceMon.{}", palettes::EXTENSION))
+                            .save_file();
+                        path.map_or(Ok(()), |path| palettes::write(&path, &palettes))?;
+                        Ok(Done::Nothing)
+                    });
+                }
+                if ui.add_enabled(free, Button::new(tr("Import…"))).clicked() {
+                    self.problem = None;
+                    self.files.with_dialog(ui.ctx(), || {
+                        let path = rfd::FileDialog::new()
+                            .set_title(tr("Import chart palettes"))
+                            .add_filter(tr("Chart palettes"), &["json"])
+                            .pick_file();
+                        path.map_or(Ok(Done::Nothing), |path| {
+                            palettes::read(&path).map(Done::Palettes)
+                        })
+                    });
+                }
+                let room = self.draft.palettes.len() < MAX_PALETTES;
+                let new = ui.add_enabled(room, Button::new(tr("New")));
+                if new
+                    .on_hover_text(tr("Start from the current colors"))
+                    .clicked()
+                {
+                    let finish = theme::finish(self.draft.theme, ui.visuals().dark_mode);
+                    let colors = theme::chart_colors(finish, &self.draft);
+                    self.add_palette(tr("My palette"), Colors::from_resources(colors));
+                }
+            },
+        );
         let chosen = &self.draft.custom_palette;
         let place = self.draft.palettes.iter();
         let place = place.clone().position(|palette| palette.name == *chosen);
         let Some(place) = place else { return };
         let mut palette = self.draft.palettes.remove(place);
         let mut delete = false;
-        choice(ui, "Name", "", |ui| {
-            delete = ui.button("Delete").clicked();
+        choice(ui, tr("Name"), "", |ui| {
+            delete = ui.button(tr("Delete")).clicked();
             let mut name = palette.name.clone();
             let edit = egui::TextEdit::singleline(&mut name).desired_width(200.0);
-            let edit = ui.add(edit).accessible_name("Palette name");
+            let edit = ui.add(edit).accessible_name(tr("Palette name"));
             if edit.changed()
                 && let Some(name) = palettes::clean_name(&name)
             {
@@ -580,8 +608,8 @@ impl Preferences {
         });
         choice(
             ui,
-            "Colors",
-            "Hard to see ones are adjusted to the theme.",
+            tr("Colors"),
+            tr("Hard to see ones are adjusted to the theme."),
             |ui| {
                 for (name, color) in palette.colors.named().into_iter().rev() {
                     let [red, green, blue, _] = color.to_array();
@@ -611,22 +639,22 @@ impl Preferences {
         }
         choice(
             ui,
-            "Background picture",
-            "Replaces the glass of translucent themes.",
+            tr("Background picture"),
+            tr("Replaces the glass of translucent themes."),
             |ui| {
-                if ui.add_enabled(shown, Button::new("Remove")).clicked() {
+                if ui.add_enabled(shown, Button::new(tr("Remove"))).clicked() {
                     self.draft.picture.clear();
                     self.picture = None;
                 }
                 let ready = !self.files.running() && folder.is_some();
-                if ui.add_enabled(ready, Button::new("Choose…")).clicked()
+                if ui.add_enabled(ready, Button::new(tr("Choose…"))).clicked()
                     && let Some(folder) = folder.clone()
                 {
                     self.problem = None;
                     self.files.with_dialog(ui.ctx(), move || {
                         let path = rfd::FileDialog::new()
-                            .set_title("Choose a background picture")
-                            .add_filter("Pictures", &["jpg", "jpeg", "png"])
+                            .set_title(tr("Choose a background picture"))
+                            .add_filter(tr("Pictures"), &["jpg", "jpeg", "png"])
                             .pick_file();
                         path.map_or(Ok(Done::Nothing), |path| {
                             picture::import(&path, &folder).map(Done::Picture)
@@ -636,28 +664,34 @@ impl Preferences {
             },
         );
         if !self.draft.picture.is_empty() {
-            choice(ui, "Picture opacity", "", |ui| {
+            choice(ui, tr("Picture opacity"), "", |ui| {
                 let opacity = &mut self.draft.picture_opacity;
                 let slider = egui::Slider::new(opacity, settings::PICTURE_OPACITY).suffix("%");
-                ui.add(slider).accessible_name("Picture opacity");
+                ui.add(slider).accessible_name(tr("Picture opacity"));
             });
         }
     }
 
     fn gauge_style(&mut self, ui: &mut Ui) {
         let draft = &mut self.draft;
-        choice(ui, "Gauge style", "", |ui| {
-            select(ui, "Gauge style", draft.gauges.name().into(), |ui| {
-                for (gauges, name) in Gauges::ALL {
-                    ui.selectable_value(&mut draft.gauges, gauges, name);
-                }
-            });
+        choice(ui, tr("Gauge style"), "", |ui| {
+            select(
+                ui,
+                tr("Gauge style"),
+                tr(draft.gauges.name()).into(),
+                |ui| {
+                    for (gauges, name) in Gauges::ALL {
+                        ui.selectable_value(&mut draft.gauges, gauges, tr(name));
+                    }
+                },
+            );
         });
-        let note =
-            "The mark shows the highest reading in this time. History gauges cover the same time.";
-        choice(ui, "Gauge peak marker", note, |ui| {
+        let note = tr(
+            "The mark shows the highest reading in this time. History gauges cover the same time.",
+        );
+        choice(ui, tr("Gauge peak marker"), note, |ui| {
             let selected = minutes(draft.peak_minutes);
-            select(ui, "Gauge peak marker", selected, |ui| {
+            select(ui, tr("Gauge peak marker"), selected, |ui| {
                 for choice in settings::PEAK_MINUTES {
                     ui.selectable_value(&mut draft.peak_minutes, choice, minutes(choice));
                 }
@@ -687,7 +721,7 @@ impl Preferences {
                 gauges::show(column, &self.example, draft.gauges, EXAMPLE_SECONDS, &gauge);
             }
         });
-        ui.label(RichText::new("Example readings").small().weak());
+        ui.label(RichText::new(tr("Example readings")).small().weak());
     }
 
     fn devices(&mut self, ui: &mut Ui, sample: Option<&SystemSample>) {
@@ -699,18 +733,18 @@ impl Preferences {
             .iter()
             .map(|disk| (&*disk.id, &*disk.name))
             .collect();
-        let first = ("", "First volume");
+        let first = ("", tr("First volume"));
         device(
             ui,
-            "Primary disk",
+            tr("Primary disk"),
             &[first],
             &disks,
             &mut draft.monitoring.disk,
         );
-        let choices = [("", "Next volume"), (NO_DISK, "None")];
+        let choices = [("", tr("Next volume")), (NO_DISK, tr("None"))];
         device(
             ui,
-            "Secondary disk",
+            tr("Secondary disk"),
             &choices,
             &disks,
             &mut draft.monitoring.second_disk,
@@ -719,10 +753,10 @@ impl Preferences {
         let networks: Vec<_> = networks
             .map(|network| (&*network.id, &*network.id))
             .collect();
-        let automatic = ("", "Automatic, the busiest");
+        let automatic = ("", tr("Automatic, the busiest"));
         device(
             ui,
-            "Network adapter",
+            tr("Network adapter"),
             &[automatic],
             &networks,
             &mut draft.monitoring.network,
@@ -731,7 +765,7 @@ impl Preferences {
         let gpus: Vec<_> = gpus.map(|gpu| (&*gpu.id, &*gpu.name)).collect();
         device(
             ui,
-            "Graphics processor",
+            tr("Graphics processor"),
             &[automatic],
             &gpus,
             &mut draft.monitoring.gpu,
@@ -741,43 +775,49 @@ impl Preferences {
         }
         ui.add_space(8.0);
         let note =
-            "A device that is not connected stays chosen and has no readings until it returns.";
+            tr("A device that is not connected stays chosen and has no readings until it returns.");
         ui.label(RichText::new(note).small().weak());
     }
 
     fn history(&mut self, ui: &mut Ui) {
-        let note = "Detailed readings, held in memory.";
-        choice(ui, "Keep readings for", note, |ui| {
+        let note = tr("Detailed readings, held in memory.");
+        choice(ui, tr("Keep readings for"), note, |ui| {
             let selected = minutes(self.draft.monitoring.history_minutes);
-            select(ui, "Keep readings for", selected, |ui| {
+            select(ui, tr("Keep readings for"), selected, |ui| {
                 for choice in settings::HISTORY_MINUTES {
                     let kept = &mut self.draft.monitoring.history_minutes;
                     ui.selectable_value(kept, choice, minutes(choice));
                 }
             });
         });
-        let note = "Saves these readings on this computer every minute, with the names of the busiest \
-            programs. Turning this off deletes what was saved.";
+        let note = tr(
+            "Saves these readings on this computer every minute, with the names of the busiest \
+            programs. Turning this off deletes what was saved.",
+        );
         toggle(
             ui,
-            "Keep history across restarts",
+            tr("Keep history across restarts"),
             note,
             &mut self.draft.monitoring.keep_history,
         );
-        let note = "One-minute averages and peaks for the longer trends in History. They name no \
-            programs.";
+        let note = tr(
+            "One-minute averages and peaks for the longer trends in History. They name no \
+            programs.",
+        );
         toggle(
             ui,
-            "Keep 7 days of resource trends",
+            tr("Keep 7 days of resource trends"),
             note,
             &mut self.draft.monitoring.keep_trends,
         );
-        let note = "Processor time, reads and writes and GPU time of each program, by the hour, with the \
+        let note = tr(
+            "Processor time, reads and writes and GPU time of each program, by the hour, with the \
             names of the programs. For the list Usage, and for Memory growth the least memory of each \
-            running process by the hour.";
+            running process by the hour.",
+        );
         toggle(
             ui,
-            "Keep 35 days of usage by program",
+            tr("Keep 35 days of usage by program"),
             note,
             &mut self.draft.monitoring.keep_usage,
         );
@@ -792,40 +832,41 @@ impl Preferences {
                                 usage: true,
                                 ..none
                             },
-                            "usage by program",
+                            tr("usage by program"),
                         ),
                         (
                             Kinds {
                                 trends: true,
                                 ..none
                             },
-                            "resource trends",
+                            tr("resource trends"),
                         ),
                         (
                             Kinds {
                                 recordings: true,
                                 ..none
                             },
-                            "saved history",
+                            tr("saved history"),
                         ),
                     ];
                     for (kinds, what) in kinds {
-                        if ui.button(format!("Clear {what}…")).clicked() {
+                        if ui.button(tf!("Clear {what}…", what)).clicked() {
                             self.asking = Some((kinds, what));
                         }
                     }
                 });
             }
             Some((kinds, what)) => {
-                ui.label(format!(
-                    "Delete all {what} from this computer? This cannot be undone."
+                ui.label(tf!(
+                    "Delete all {what} from this computer? This cannot be undone.",
+                    what
                 ));
                 ui.horizontal(|ui| {
-                    if ui.button("Delete").clicked() {
+                    if ui.button(tr("Delete")).clicked() {
                         self.clear = Some(kinds);
                         self.asking = None;
                     }
-                    if ui.button("Keep").clicked() {
+                    if ui.button(tr("Keep")).clicked() {
                         self.asking = None;
                     }
                 });
@@ -839,31 +880,33 @@ impl Preferences {
 
     fn captures(&mut self, ui: &mut Ui, sample: Option<&SystemSample>) {
         let draft = &mut self.draft;
-        let note = "When a rule below holds for its time, the 30 seconds before it and the 15 after are \
-            saved as an incident, with the names of the busiest programs. The newest 200 are kept.";
+        let note = tr(
+            "When a rule below holds for its time, the 30 seconds before it and the 15 after are \
+            saved as an incident, with the names of the busiest programs. The newest 200 are kept.",
+        );
         toggle(
             ui,
-            "Watch for problems",
+            tr("Watch for problems"),
             note,
             &mut draft.monitoring.capture,
         );
         let empty = SystemSample::default();
         let devices = Devices::new(&draft.monitoring, sample.unwrap_or(&empty));
         ui.add_enabled_ui(draft.monitoring.capture, |ui| {
-            let note = "Rules that only alert always notify.";
+            let note = tr("Rules that only alert always notify.");
             toggle(
                 ui,
-                "Notify about captures",
+                tr("Notify about captures"),
                 note,
                 &mut draft.monitoring.notify,
             );
-            choice(ui, "Wait before a rule fires again", "", |ui| {
+            choice(ui, tr("Wait before a rule fires again"), "", |ui| {
                 let range = settings::COOLDOWN_MINUTES;
                 let value = DragValue::new(&mut draft.monitoring.cooldown_minutes)
                     .range(range)
-                    .suffix(" min");
+                    .suffix(tr(" min"));
                 ui.add(value)
-                    .accessible_name("Wait before a rule fires again");
+                    .accessible_name(tr("Wait before a rule fires again"));
             });
             ui.add_space(8.0);
             let mut removed = None;
@@ -871,7 +914,7 @@ impl Preferences {
                 .striped(true)
                 .spacing([14.0, 6.0])
                 .show(ui, |ui| {
-                    for title in ["Rule", "Limit", "For", "Only alert"] {
+                    for title in [tr("Rule"), tr("Limit"), tr("For"), tr("Only alert")] {
                         ui.label(RichText::new(title).strong());
                     }
                     ui.end_row();
@@ -886,21 +929,26 @@ impl Preferences {
                 draft.monitoring.rules.remove(index);
             }
             ui.add_space(10.0);
-            ui.label("Watch one program");
+            ui.label(tr("Watch one program"));
             ui.horizontal(|ui| {
                 let name = TextEdit::singleline(&mut self.program)
-                    .hint_text("Name, such as backup.exe")
+                    .hint_text(tr("Name, such as backup.exe"))
                     .desired_width(180.0);
-                ui.add(name).accessible_name("Program");
+                ui.add(name).accessible_name(tr("Program"));
                 let kinds = [
-                    (Metric::ProgramExit, "Stopped running", 1.0, 10),
-                    (Metric::ProgramCpu, "CPU above a limit", 90.0, 30),
-                    (Metric::ProgramMemory, "Memory above a limit", 1_024.0, 30),
+                    (Metric::ProgramExit, tr("Stopped running"), 1.0, 10),
+                    (Metric::ProgramCpu, tr("CPU above a limit"), 90.0, 30),
+                    (
+                        Metric::ProgramMemory,
+                        tr("Memory above a limit"),
+                        1_024.0,
+                        30,
+                    ),
                 ];
                 let chosen = kinds.iter().find(|(metric, ..)| *metric == self.metric);
                 select(
                     ui,
-                    "What to watch",
+                    tr("What to watch"),
                     chosen.map_or("", |kind| kind.1).into(),
                     |ui| {
                         for (metric, name, ..) in kinds {
@@ -915,7 +963,9 @@ impl Preferences {
                     .filter(|rule| rule.metric == self.metric);
                 let room = same.count() < MAX_PROGRAMS;
                 let named = !self.program.trim().is_empty();
-                if ui.add_enabled(room && named, Button::new("Add")).clicked()
+                if ui
+                    .add_enabled(room && named, Button::new(tr("Add")))
+                    .clicked()
                     && let Some((metric, _, limit, seconds)) = chosen
                 {
                     draft.monitoring.rules.push(Rule {
@@ -940,10 +990,10 @@ fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
         let below = matches!(rule.metric, Metric::DiskSpace | Metric::SecondDiskSpace);
         let limit = DragValue::new(&mut rule.limit)
             .range(rule.metric.limits())
-            .prefix(if below { "below " } else { "above " })
+            .prefix(if below { tr("below ") } else { tr("above ") })
             .suffix(captures::unit(rule.metric))
             .max_decimals(1);
-        ui.add(limit).accessible_name(format!("Limit of {name}"));
+        ui.add(limit).accessible_name(tf!("Limit of {name}", name));
     } else {
         ui.label("");
     }
@@ -951,13 +1001,13 @@ fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
         .range(1..=300)
         .suffix(" s");
     ui.add(seconds)
-        .accessible_name(format!("Duration of {name}"));
+        .accessible_name(tf!("Duration of {name}", name));
     let free = !rule.metric.only_alerts();
     let only = Checkbox::without_text(&mut rule.alert_only);
     ui.add_enabled(free, only)
-        .accessible_name(format!("Only alert about {name}"));
+        .accessible_name(tf!("Only alert about {name}", name));
     if rule.metric.is_program() {
-        return ui.button("Remove").clicked();
+        return ui.button(tr("Remove")).clicked();
     }
     false
 }
@@ -967,25 +1017,32 @@ type Device<'a> = (&'a str, &'a str);
 
 /// Which addresses are asked for an answer.
 fn probes(ui: &mut Ui, monitoring: &mut Monitoring) {
-    let note = "Asks one of these addresses every five seconds, and keeps for 7 days whether it answered and how \
-        fast. Shown in History under Longer trends, for the network.";
-    toggle(ui, "Record network latency", note, &mut monitoring.probe);
+    let note = tr(
+        "Asks one of these addresses every five seconds, and keeps for 7 days whether it answered and how \
+        fast. Shown in History under Longer trends, for the network.",
+    );
+    toggle(
+        ui,
+        tr("Record network latency"),
+        note,
+        &mut monitoring.probe,
+    );
     if !monitoring.probe {
         return;
     }
     let targets = &mut monitoring.probe_targets;
     for index in 0..MAX_TARGETS {
         let mut target = targets.get(index).cloned().unwrap_or_default();
-        let label = format!("Address {}", index + 1);
+        let label = tf!("Address {number}", number = index + 1);
         let wrong = !target.trim().is_empty() && !is_target(target.trim());
         let note = if wrong {
-            "Not a host name or an IP address, so it will not be kept."
+            tr("Not a host name or an IP address, so it will not be kept.")
         } else {
             ""
         };
         choice(ui, &label, note, |ui| {
             let edit = TextEdit::singleline(&mut target)
-                .hint_text("Host name or IP address")
+                .hint_text(tr("Host name or IP address"))
                 .char_limit(253)
                 .desired_width(220.0);
             if ui.add(edit).accessible_name(&label).changed() {
@@ -1011,7 +1068,7 @@ fn device(
         let selected = all().find(|(id, _)| *id == chosen);
         let selected = match selected {
             Some((_, name)) => (*name).to_owned(),
-            None => format!("{chosen} (not connected)"),
+            None => tf!("{chosen} (not connected)", chosen),
         };
         select(ui, label, selected, |ui| {
             for (id, name) in all() {
@@ -1025,8 +1082,8 @@ fn device(
 
 fn minutes(minutes: u32) -> String {
     match minutes {
-        1 => "1 minute".into(),
-        _ => format!("{minutes} minutes"),
+        1 => tr("1 minute").into(),
+        _ => tf!("{minutes} minutes", minutes),
     }
 }
 
@@ -1034,7 +1091,7 @@ fn palette_name(palette: ChartPalette) -> &'static str {
     PALETTES
         .iter()
         .find(|colors| colors.palette == palette)
-        .map_or("Match theme", |colors| colors.name)
+        .map_or(tr("Match theme"), |colors| tr(colors.name))
 }
 
 /// A palette's colors as small squares.

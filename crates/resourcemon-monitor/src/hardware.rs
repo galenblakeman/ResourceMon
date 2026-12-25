@@ -4,6 +4,7 @@ use resourcemon_core::{Hardware, SystemInfo, SystemSample};
 use serde_json::{Value, json};
 
 use crate::{format, report};
+use crate::{lang::tr, tf};
 
 /// `null` where the system does not tell. Serial numbers, labels of volumes and names of connections are left out.
 pub fn answer(hardware: &Hardware, info: &SystemInfo, sample: &SystemSample) -> Value {
@@ -124,7 +125,7 @@ pub fn sections(answer: &Value) -> Vec<Section> {
     };
     let section = |title, list: &Value, line: &dyn Fn(&Value) -> (String, Parts)| {
         let Some(list) = list.as_array() else {
-            let summary = "not available on this system".to_owned();
+            let summary = tr("not available on this system").to_owned();
             return Section {
                 title,
                 summary,
@@ -140,12 +141,12 @@ pub fn sections(answer: &Value) -> Vec<Section> {
         });
         let lines: Vec<(String, String)> = lines.collect();
         let summary = match &lines[..] {
-            [] => "none found".to_owned(),
+            [] => tr("none found").to_owned(),
             [(name, _)] => name.clone(),
             [(first, _), rest @ ..] if rest.iter().all(|(name, _)| name == first) => {
                 format!("{} × {first}", lines.len())
             }
-            [(first, _), ..] => format!("{first} and {} more", lines.len() - 1),
+            [(first, _), ..] => tf!("{first} and {count} more", first, count = lines.len() - 1),
         };
         Section {
             title,
@@ -153,78 +154,86 @@ pub fn sections(answer: &Value) -> Vec<Section> {
             lines,
         }
     };
-    let known = |name: Option<String>| name.unwrap_or_else(|| "Unknown".into());
+    let known = |name: Option<String>| name.unwrap_or_else(|| tr("Unknown").into());
     let memory = &answer["memory"];
-    let mut modules = section("Memory", &memory["modules"], &|module| {
+    let mut modules = section(tr("Memory"), &memory["modules"], &|module| {
         let name = text(&module["part_number"]).or_else(|| text(&module["maker"]));
         let speed = some(&module["configured_mhz"], " MHz");
-        let slot = text(&module["slot"]).map(|slot| format!("in {slot}"));
+        let slot = text(&module["slot"]).map(|slot| tf!("in {slot}", slot));
         (
             known(name),
             vec![bytes(&module["bytes"]), text(&module["type"]), speed, slot],
         )
     });
-    let slots = memory["slots"]
-        .as_u64()
-        .map(|slots| format!(", {} of {slots} slots used", modules.lines.len()));
+    let slots = memory["slots"].as_u64().map(|slots| {
+        tf!(
+            ", {count} of {slots} slots used",
+            count = modules.lines.len(),
+            slots
+        )
+    });
     let usable = format::bytes(memory["usable_bytes"].as_u64());
-    modules.summary = format!("{usable} usable{}", slots.unwrap_or_default());
+    modules.summary = tf!(
+        "{usable} usable{slots}",
+        usable,
+        slots = slots.unwrap_or_default()
+    );
     vec![
-        section("Processor", &answer["processors"], &|one| {
+        section(tr("Processor"), &answer["processors"], &|one| {
             let l2 = bytes(&one["l2_bytes"]).map(|size| format!("{size} L2"));
             let l3 = bytes(&one["l3_bytes"]).map(|size| format!("{size} L3"));
-            let socket = text(&one["socket"]).map(|socket| format!("socket {socket}"));
+            let socket = text(&one["socket"]).map(|socket| tf!("socket {socket}", socket));
             let parts = vec![
-                some(&one["cores"], " cores"),
-                some(&one["logical_processors"], " logical processors"),
-                some(&one["rated_mhz"], " MHz rated"),
+                some(&one["cores"], tr(" cores")),
+                some(&one["logical_processors"], tr(" logical processors")),
+                some(&one["rated_mhz"], tr(" MHz rated")),
                 l2,
                 l3,
                 socket,
             ];
             (known(text(&one["name"])), parts)
         }),
-        section("Motherboard", &answer["motherboards"], &|board| {
-            let version = text(&board["version"]).map(|version| format!("version {version}"));
+        section(tr("Motherboard"), &answer["motherboards"], &|board| {
+            let version = text(&board["version"]).map(|version| tf!("version {version}", version));
             (
                 known(text(&board["model"])),
                 vec![text(&board["maker"]), version],
             )
         }),
         modules,
-        section("Graphics", &answer["gpus"], &|gpu| {
-            let memory = bytes(&gpu["memory_bytes"]).map(|size| format!("{size} dedicated"));
+        section(tr("Graphics"), &answer["gpus"], &|gpu| {
+            let memory = bytes(&gpu["memory_bytes"]).map(|size| tf!("{size} dedicated", size));
             (known(text(&gpu["name"])), vec![memory])
         }),
-        section("Drives", &answer["drives"], &|drive| {
+        section(tr("Drives"), &answer["drives"], &|drive| {
             let volumes = drive["volumes"].as_array().into_iter().flatten();
             let volumes: Vec<&str> = volumes.filter_map(Value::as_str).collect();
             let parts = vec![
                 bytes(&drive["bytes"]),
                 text(&drive["type"]),
                 text(&drive["bus"]),
-                text(&drive["health"]),
+                text(&drive["health"]).map(|health| tr(&health).into()),
                 (!volumes.is_empty()).then(|| volumes.join(" ")),
             ];
             (known(text(&drive["model"])), parts)
         }),
-        section("Volumes", &answer["volumes"], &|volume| {
+        section(tr("Volumes"), &answer["volumes"], &|volume| {
             let total = bytes(&volume["total_bytes"]);
-            let free = bytes(&volume["available_bytes"]).map(|size| format!("{size} free"));
+            let free = bytes(&volume["available_bytes"]).map(|size| tf!("{size} free", size));
             (known(text(&volume["mount"])), vec![total, free])
         }),
         section(
-            "Network adapters",
+            tr("Network adapters"),
             &answer["network_adapters"],
             &|adapter| {
                 let speed = &adapter["link_bits_per_second"];
                 let parts = vec![
-                    either(&adapter["connected"], "connected", "not connected"),
+                    either(&adapter["connected"], tr("connected"), tr("not connected")),
                     speed.as_u64().map(|speed| format::link_speed(Some(speed))),
                     adapter["virtual"]
                         .as_bool()
                         .filter(|made| *made)
-                        .map(|_| "virtual".into()),
+                        .map(|_| tr("virtual").into()),
                 ];
                 (known(text(&adapter["name"])), parts)
             },

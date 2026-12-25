@@ -114,6 +114,9 @@ Decided by the owner on 24 December 2026:
 - **Ask AI** ran in the real app against a stand-in for a model server, with real readings. It was not tried with a real model or key.
 - **Hardware tests** ran on one PC: the processor and graphics adapter stayed at 100%, and the app still got a reading every
   second. Results were not compared with WinMon's side by side, and the tests were not tried on a real Mac or on Linux.
+- **Languages:** the window is in the 10 languages of WinMon. A test finds texts that a language lacks. A model made the
+  translations from WinMon's words, and no speaker has read them. German, Russian and Japanese were looked at in the real app,
+  the others not. Messages of the operating system and numbers keep their form.
 - **Not checked:** the background service while it is installed. Its pipe and its merging of history have tests; counting
   traffic and reading the processor need administrator rights.
 

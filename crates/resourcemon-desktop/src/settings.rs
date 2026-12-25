@@ -19,6 +19,10 @@ use crate::{
     resources::Resource,
     tray,
 };
+use crate::{
+    lang::{self, mark, tr},
+    tf,
+};
 
 pub const PEAK_MINUTES: [u32; 4] = [1, 2, 5, 10];
 pub const PICTURE_OPACITY: std::ops::RangeInclusive<u8> = 5..=40;
@@ -67,6 +71,9 @@ impl Theme {
         Self::Wildberry,
     ];
 }
+
+/// How settings say to follow the system.
+pub const SYSTEM_LANGUAGE: &str = "system";
 
 /// The colors of resources in gauges and charts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,16 +147,16 @@ pub enum Gauges {
 
 impl Gauges {
     pub const ALL: [(Self, &str); 10] = [
-        (Self::Bowl, "Bowl"),
-        (Self::Needle, "Needle"),
-        (Self::SegmentedArc, "Segmented arc"),
-        (Self::LeftBar, "Left bar"),
-        (Self::BottomBar, "Bottom bar"),
-        (Self::SegmentedBar, "Segmented bar"),
-        (Self::HistoryLine, "History line"),
-        (Self::HistoryBars, "History bars"),
-        (Self::HistoryBackdrop, "History backdrop"),
-        (Self::None, "None"),
+        (Self::Bowl, mark("Bowl")),
+        (Self::Needle, mark("Needle")),
+        (Self::SegmentedArc, mark("Segmented arc")),
+        (Self::LeftBar, mark("Left bar")),
+        (Self::BottomBar, mark("Bottom bar")),
+        (Self::SegmentedBar, mark("Segmented bar")),
+        (Self::HistoryLine, mark("History line")),
+        (Self::HistoryBars, mark("History bars")),
+        (Self::HistoryBackdrop, mark("History backdrop")),
+        (Self::None, mark("None")),
     ];
 
     pub fn name(self) -> &'static str {
@@ -169,15 +176,17 @@ pub enum StartView {
 
 impl StartView {
     pub const ALL: [(Self, &str); 3] = [
-        (Self::Last, "Last used"),
-        (Self::Full, "Full"),
-        (Self::Compact, "Compact"),
+        (Self::Last, mark("Last used")),
+        (Self::Full, mark("Full")),
+        (Self::Compact, mark("Compact")),
     ];
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// One of [`lang::LANGUAGES`], or [`SYSTEM_LANGUAGE`].
+    pub language: String,
     pub theme: Theme,
     pub palette: ChartPalette,
     pub gauges: Gauges,
@@ -225,6 +234,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: SYSTEM_LANGUAGE.into(),
             theme: Theme::System,
             palette: ChartPalette::Theme,
             gauges: Gauges::Bowl,
@@ -258,6 +268,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Shows the app in the chosen language from now on.
+    pub fn speak(&self) {
+        if self.language == SYSTEM_LANGUAGE {
+            lang::choose(&sys_locale::get_locale().unwrap_or_default());
+        } else {
+            lang::choose(&self.language);
+        }
+    }
+
     /// The palette made by the user that is in use, if any.
     pub fn custom(&self) -> Option<&CustomPalette> {
         let mut palettes = self.palettes.iter();
@@ -276,6 +295,10 @@ impl Settings {
     /// Replaces values that do not fit, such as after a hand edit or when less history is kept.
     pub fn sanitized(mut self) -> Self {
         let defaults = Self::default();
+        let mut languages = lang::LANGUAGES.iter();
+        if !languages.any(|(id, _)| *id == self.language) {
+            self.language = defaults.language;
+        }
         self.monitoring = self.monitoring.sanitized();
         self.ask = self.ask.sanitized();
         if !HISTORY_MINUTES.contains(&self.chart_minutes)
@@ -350,7 +373,8 @@ impl Store {
             saved: None,
         };
         let Some(path) = &store.path else {
-            store.problem = Some("No settings folder was found, so changes are not saved.".into());
+            store.problem =
+                Some(tr("No settings folder was found, so changes are not saved.").into());
             return store;
         };
         match load(path) {
@@ -363,13 +387,15 @@ impl Store {
                 // Keep the file for repair; saving would otherwise overwrite it.
                 let backup = path.with_extension("invalid.toml");
                 store.problem = Some(match fs::rename(path, &backup) {
-                    Ok(()) => format!(
-                        "Settings could not be read ({error}). Defaults are in use, and the old file is now {}.",
-                        backup.display()
+                    Ok(()) => tf!(
+                        "Settings could not be read ({error}). Defaults are in use, and the old file is now {file}.",
+                        error,
+                        file = backup.display()
                     ),
                     Err(_) => {
-                        let problem = format!(
-                            "Settings could not be read ({error}). Defaults are in use and changes are not saved."
+                        let problem = tf!(
+                            "Settings could not be read ({error}). Defaults are in use and changes are not saved.",
+                            error
                         );
                         store.path = None;
                         problem
@@ -400,7 +426,7 @@ impl Store {
             }
             Err(error) => {
                 tracing::warn!("settings not saved: {error}");
-                self.problem = Some(format!("Settings could not be saved: {error}"));
+                self.problem = Some(tf!("Settings could not be saved: {error}", error));
             }
         }
     }

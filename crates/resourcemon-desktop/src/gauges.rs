@@ -5,7 +5,7 @@ use std::f32::consts::PI;
 
 use eframe::egui::{
     Align, Align2, Color32, FontId, Label, Layout, Painter, Pos2, Rect, RichText, Sense, Shape,
-    Stroke, TextFormat, Ui, UiBuilder, Vec2, pos2, text::LayoutJob, vec2,
+    Stroke, TextFormat, TextStyle, Ui, UiBuilder, Vec2, pos2, text::LayoutJob, vec2,
 };
 use resourcemon_core::{History, SystemSample};
 
@@ -78,12 +78,21 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
     };
     let header = |ui: &mut Ui, indent: f32| {
         let row = row(0.0, 18.0).with_min_x(tile.left() + indent);
-        put(ui, row, left, name.clone());
+        put(ui, row, left, name.clone())
     };
     let header_with_peak = |ui: &mut Ui| {
-        header(ui, 0.0);
+        let title = header(ui, 0.0);
         if let Some((_, sample)) = highest.filter(|_| tile.width() >= 130.0) {
-            let text = RichText::new((gauge.peak_text)(sample)).small().weak();
+            let text = (gauge.peak_text)(sample);
+            let font = TextStyle::Small.resolve(ui.style());
+            let wide = ui
+                .painter()
+                .layout_no_wrap(text.clone(), font, palette.weak);
+            // Names are longer in some languages.
+            if title.right() + wide.size().x + 12.0 > tile.right() {
+                return;
+            }
+            let text = RichText::new(text).small().weak();
             let right = Layout::right_to_left(Align::Center);
             let place = put(ui, row(0.0, 18.0), right, text);
             // The same mark as on the gauge.

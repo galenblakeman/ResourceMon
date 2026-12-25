@@ -2,6 +2,7 @@
 
 use eframe::egui::Color32;
 
+use crate::lang::mark;
 use crate::settings::{ChartPalette, Theme};
 
 pub struct Finish {
@@ -377,7 +378,7 @@ pub struct Colors {
 pub static PALETTES: [Colors; 19] = [
     Colors {
         palette: ChartPalette::Classic,
-        name: "Classic",
+        name: mark("Classic"),
         dark: [
             hex(0x73FF35),
             hex(0x4285FF),
@@ -397,7 +398,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Ocean,
-        name: "Ocean",
+        name: mark("Ocean"),
         dark: [
             hex(0x55CFFF),
             hex(0xB0A0FF),
@@ -417,7 +418,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Colorblind,
-        name: "Colorblind",
+        name: mark("Colorblind"),
         dark: [
             hex(0x56B4E9),
             hex(0xE69F00),
@@ -437,7 +438,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::HighContrast,
-        name: "High contrast",
+        name: mark("High contrast"),
         dark: [
             hex(0x05C49A),
             hex(0x5C7CFF),
@@ -457,7 +458,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Sophisticated,
-        name: "Sophisticated",
+        name: mark("Sophisticated"),
         dark: [
             hex(0xD5E8A3),
             hex(0xC5CBEF),
@@ -477,7 +478,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Vibrant,
-        name: "Vibrant",
+        name: mark("Vibrant"),
         dark: [
             hex(0x2E9E5E),
             hex(0x3A9AE0),
@@ -497,7 +498,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::EarthTones,
-        name: "Earth tones",
+        name: mark("Earth tones"),
         dark: [
             hex(0x60CA81),
             hex(0xE29F3D),
@@ -517,7 +518,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::CoolTech,
-        name: "Cool tech",
+        name: mark("Cool tech"),
         dark: [
             hex(0x00A8E8),
             hex(0x00C9A7),
@@ -537,7 +538,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Studio,
-        name: "Studio",
+        name: mark("Studio"),
         dark: [
             hex(0x59A14F),
             hex(0x4E79A7),
@@ -557,7 +558,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Signal,
-        name: "Signal",
+        name: mark("Signal"),
         dark: [
             hex(0x009E73),
             hex(0x0072B2),
@@ -577,7 +578,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Botanical,
-        name: "Botanical",
+        name: mark("Botanical"),
         dark: [
             hex(0x66A61E),
             hex(0x7570B3),
@@ -597,7 +598,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Spectrum,
-        name: "Spectrum",
+        name: mark("Spectrum"),
         dark: [
             hex(0x22A884),
             hex(0x3A8FA8),
@@ -617,7 +618,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Neon,
-        name: "Neon",
+        name: mark("Neon"),
         dark: [
             hex(0x00E5FF),
             hex(0xFF1493),
@@ -637,7 +638,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Arcade,
-        name: "Arcade",
+        name: mark("Arcade"),
         dark: [
             hex(0xFF1744),
             hex(0x2979FF),
@@ -657,7 +658,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Tropical,
-        name: "Tropical",
+        name: mark("Tropical"),
         dark: [
             hex(0xFF3D71),
             hex(0x00B8D9),
@@ -677,7 +678,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Candy,
-        name: "Candy",
+        name: mark("Candy"),
         dark: [
             hex(0x7EE36E),
             hex(0x5FA8FF),
@@ -697,7 +698,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Wildberry,
-        name: "Wildberry",
+        name: mark("Wildberry"),
         dark: [
             hex(0x9BD87B),
             hex(0x81A8FF),
@@ -717,7 +718,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Copper,
-        name: "Copper",
+        name: mark("Copper"),
         dark: [
             hex(0x77DC95),
             hex(0xAFC0E5),
@@ -737,7 +738,7 @@ pub static PALETTES: [Colors; 19] = [
     },
     Colors {
         palette: ChartPalette::Gunmetal,
-        name: "Gunmetal",
+        name: mark("Gunmetal"),
         dark: [
             hex(0x5CE47F),
             hex(0x6BB7FA),

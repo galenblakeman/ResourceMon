@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::{provider::Tokens, talk::Reading};
 use crate::settings::replace;
+use crate::{lang::tr, tf};
 
 const MAX_CHATS: usize = 100;
 /// Longer chats are slow and costly. A new one starts fresh.
@@ -88,7 +89,7 @@ pub fn keep(chats: &mut Vec<Chat>, chat: &Chat) {
 pub fn load(path: &Path) -> Result<Vec<Chat>, String> {
     let read = || -> io::Result<Vec<Chat>> {
         if fs::metadata(path)?.len() > MAX_FILE {
-            return Err(io::Error::other("the file is too large"));
+            return Err(io::Error::other(tr("the file is too large")));
         }
         let mut chats: Vec<Chat> = serde_json::from_slice(&fs::read(path)?)?;
         chats.truncate(MAX_CHATS);
@@ -100,7 +101,7 @@ pub fn load(path: &Path) -> Result<Vec<Chat>, String> {
         Err(error) => {
             // Keep the file for repair; saving would otherwise overwrite it.
             let kept = fs::rename(path, path.with_extension("invalid.json"));
-            kept.map_err(|_| format!("Earlier chats cannot be read: {error}"))?;
+            kept.map_err(|_| tf!("Earlier chats cannot be read: {error}", error))?;
             Ok(Vec::new())
         }
     }
@@ -113,7 +114,7 @@ pub fn save(path: &Path, chats: &[Chat]) -> Result<(), String> {
         if bytes.len() as u64 > MAX_FILE && chats.pop().is_some() {
             continue;
         }
-        return replace(path, &bytes).map_err(|error| format!("Chats are not saved: {error}"));
+        return replace(path, &bytes).map_err(|error| tf!("Chats are not saved: {error}", error));
     }
 }
 

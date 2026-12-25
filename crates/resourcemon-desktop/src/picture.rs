@@ -7,6 +7,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use crate::{lang::tr, tf};
 use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use image::{
     DynamicImage, ImageDecoder, ImageReader, Limits, codecs::jpeg::JpegEncoder,
@@ -20,7 +21,7 @@ const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
 /// Stores a smaller copy beside the settings, so that the original can move. Returns the name of the copy.
 pub fn import(original: &Path, folder: &Path) -> Result<String, String> {
     let picture =
-        decode(original).map_err(|error| format!("The picture could not be read: {error}."))?;
+        decode(original).map_err(|error| tf!("The picture could not be read: {error}.", error))?;
     let picture = if picture.width().max(picture.height()) > LONGEST {
         picture.resize(LONGEST, LONGEST, FilterType::Triangle)
     } else {
@@ -29,7 +30,7 @@ pub fn import(original: &Path, folder: &Path) -> Result<String, String> {
     let mut bytes = Cursor::new(Vec::new());
     let encoder = JpegEncoder::new_with_quality(&mut bytes, 90);
     let written = DynamicImage::from(picture.to_rgb8()).write_with_encoder(encoder);
-    written.map_err(|error| format!("The picture could not be stored: {error}."))?;
+    written.map_err(|error| tf!("The picture could not be stored: {error}.", error))?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let name = format!(
         "background-{:032x}.jpg",
@@ -39,13 +40,13 @@ pub fn import(original: &Path, folder: &Path) -> Result<String, String> {
         fs::create_dir_all(folder)?;
         fs::write(folder.join(&name), bytes.into_inner())
     };
-    store().map_err(|error| format!("The picture could not be stored: {error}."))?;
+    store().map_err(|error| tf!("The picture could not be stored: {error}.", error))?;
     Ok(name)
 }
 
 fn decode(path: &Path) -> Result<DynamicImage, Box<dyn std::error::Error>> {
     if fs::metadata(path)?.len() > MAX_FILE_BYTES {
-        return Err("it is too large".into());
+        return Err(tr("it is too large").into());
     }
     let mut reader = ImageReader::open(path)?.with_guessed_format()?;
     let mut limits = Limits::default();

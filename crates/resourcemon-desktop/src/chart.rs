@@ -19,6 +19,10 @@ use crate::{
     theme::{self, Palette},
     widgets::{Unit, round_up},
 };
+use crate::{
+    lang::{mark, tr},
+    tf,
+};
 
 const LABEL: f32 = 12.0;
 /// Programs that the Top processes chart shows on their own.
@@ -42,33 +46,35 @@ impl ChartKind {
     pub const ALL: [(Self, &str, &str); 6] = [
         (
             Self::Overlay,
-            "Overlay",
-            "Compare resource activity on one graph.",
+            mark("Overlay"),
+            mark("Compare resource activity on one graph."),
         ),
         (
             Self::SmallMultiples,
-            "Small multiples",
-            "Give each visible resource its own aligned graph.",
+            mark("Small multiples"),
+            mark("Give each visible resource its own aligned graph."),
         ),
         (
             Self::Heatmap,
-            "Heatmap",
-            "Spot busy periods by color intensity; stronger color means more activity.",
+            mark("Heatmap"),
+            mark("Spot busy periods by color intensity; stronger color means more activity."),
         ),
         (
             Self::Focus,
-            "Focus",
-            "Enlarge one resource. Use the chart options to show others in smaller graphs below.",
+            mark("Focus"),
+            mark(
+                "Enlarge one resource. Use the chart options to show others in smaller graphs below.",
+            ),
         ),
         (
             Self::LogicalProcessors,
-            "Logical processors",
-            "See a separate CPU graph for each logical processor.",
+            mark("Logical processors"),
+            mark("See a separate CPU graph for each logical processor."),
         ),
         (
             Self::TopProcesses,
-            "Top processes",
-            "See the five busiest programs stacked over time, ranked by the Processes sort.",
+            mark("Top processes"),
+            mark("See the five busiest programs stacked over time, ranked by the Processes sort."),
         ),
     ];
 
@@ -219,7 +225,7 @@ impl<'a> Chart<'a> {
         } else if self.kind == ChartKind::LogicalProcessors {
             self.logical_processors(&plot)
         } else if self.shown.is_empty() {
-            plot.message("No resource is chosen in the chart options.");
+            plot.message(tr("No resource is chosen in the chart options."));
             Drawn::default()
         } else if self.kind == ChartKind::Overlay {
             self.overlay(&plot)
@@ -259,7 +265,7 @@ impl<'a> Chart<'a> {
             } else {
                 let time = format::length(self.seconds * f64::from(1.0 - part));
                 if quarter == 0 {
-                    format!("{time} ago")
+                    tf!("{time} ago", time)
                 } else {
                     time
                 }
@@ -310,7 +316,11 @@ impl<'a> Chart<'a> {
             let trace = self.trace(plot, plot.area, *resource, wash);
             if self.devices.unit(*resource) == Unit::Rate {
                 let name = self.devices.name(*resource);
-                let text = format!("{name} scale {}", Unit::Rate.scale(trace.top));
+                let text = tf!(
+                    "{name} scale {scale}",
+                    name,
+                    scale = Unit::Rate.scale(trace.top)
+                );
                 let color = self.palette.readout.of(*resource);
                 plot.text(label, Align2::RIGHT_TOP, text, color);
                 label.y += LABEL + 4.0;
@@ -400,7 +410,7 @@ impl<'a> Chart<'a> {
                 let kernel: Metric = Box::new(|sample| sample.cpu.kernel.map(f64::from));
                 traces.push(first);
                 traces.push(second(kernel, 100.0, true, color, 0.12));
-                legend = vec![("Total", color, false), ("Kernel", color, true)];
+                legend = vec![(tr("Total"), color, false), (tr("Kernel"), color, true)];
             }
             Resource::Memory => {
                 let committed: Metric =
@@ -409,7 +419,7 @@ impl<'a> Chart<'a> {
                 first.wash = 0.2;
                 traces.push(first);
                 traces.push(second(committed, 100.0, true, weak, 0.0));
-                legend = vec![("In use", color, false), ("Committed", weak, true)];
+                legend = vec![(tr("In use"), color, false), (tr("Committed"), weak, true)];
             }
             Resource::Network => {
                 let receive: Metric = Box::new(|sample| devices.network(sample)?.receive);
@@ -424,7 +434,7 @@ impl<'a> Chart<'a> {
                 let weak = self.palette.weak;
                 traces.push(first);
                 traces.push(second(memory, 100.0, true, weak, 0.0));
-                legend = vec![("Use", color, false), ("Memory", weak, true)];
+                legend = vec![(tr("Use"), color, false), (tr("Memory"), weak, true)];
             }
             Resource::Disk | Resource::SecondDisk => traces.push(first),
         }
@@ -469,7 +479,7 @@ impl<'a> Chart<'a> {
             for (name, scale, top, metrics) in [
                 ("I/O", Unit::Rate.scale(top), top, vec![read, write]),
                 (
-                    "Response",
+                    tr("Response"),
                     format!("0–{slowest} ms"),
                     slowest,
                     vec![response],
@@ -493,7 +503,7 @@ impl<'a> Chart<'a> {
                     });
                 }
             }
-            legend = vec![("Read", color, false), ("Write", color, true)];
+            legend = vec![(tr("Read"), color, false), (tr("Write"), color, true)];
         }
         for other in others {
             let area = row(height);
@@ -528,7 +538,9 @@ impl<'a> Chart<'a> {
         let count = samples.map(|sample| sample.cpu.logical.len()).max();
         let count = count.unwrap_or(0);
         if count == 0 {
-            plot.message("This system does not report logical processors separately.");
+            plot.message(tr(
+                "This system does not report logical processors separately.",
+            ));
             return Drawn::default();
         }
         let color = self.palette.chart.of(Resource::Cpu);
@@ -581,8 +593,8 @@ impl<'a> Chart<'a> {
     /// What the Top processes chart can rank by: thread and handle counts, names and IDs fall back to CPU.
     fn ranked(&self) -> (SortKey, &'static str) {
         match self.sort {
-            SortKey::Memory => (SortKey::Memory, "Memory"),
-            SortKey::GpuMemory => (SortKey::GpuMemory, "GPU memory"),
+            SortKey::Memory => (SortKey::Memory, tr("Memory")),
+            SortKey::GpuMemory => (SortKey::GpuMemory, tr("GPU memory")),
             SortKey::Io => (SortKey::Io, "I/O"),
             SortKey::Gpu => (SortKey::Gpu, "GPU"),
             _ => (SortKey::Cpu, "CPU"),
@@ -629,7 +641,7 @@ impl<'a> Chart<'a> {
         at.x = title.right() + 14.0;
         let names = slots.iter().enumerate();
         let names = names.filter_map(|(slot, name)| Some((name.clone()?, self.slot_color(slot))));
-        for (name, color) in names.chain([("Other processes".into(), weak)]) {
+        for (name, color) in names.chain([(tr("Other processes").into(), weak)]) {
             let name = shortened(&name);
             let galley = plot.layout(name, self.palette.text);
             if at.x + 22.0 + galley.size().x > rect.right() - 4.0 && at.y < rect.top() + 10.0 {
@@ -661,7 +673,7 @@ impl<'a> Chart<'a> {
             format::short(usage_text(key, Some(top * f64::from(part))))
         });
         if ranking.is_empty() {
-            plot.message("No process activity in this range.");
+            plot.message(tr("No process activity in this range."));
         }
         let painter = plot.painter.with_clip_rect(plot.area);
         let bottom = plot.area.bottom();
@@ -758,14 +770,17 @@ impl<'a> Chart<'a> {
                 self.shown.iter().map(value).collect::<Vec<_>>().join(", ")
             });
             let when = match review.selected {
-                Some(at) => self.clock(at).unwrap_or_else(|| "The chosen moment".into()),
-                None => "Now".into(),
+                Some(at) => self
+                    .clock(at)
+                    .unwrap_or_else(|| tr("The chosen moment").into()),
+                None => tr("Now").into(),
             };
-            let label = format!(
-                "Chart of the last {}: {}. {when}: {}",
-                format::length(self.seconds),
-                self.kind.name(),
-                values.unwrap_or_else(|| "no readings".into())
+            let label = tf!(
+                "Chart of the last {time}: {name}. {when}: {values}",
+                time = format::length(self.seconds),
+                name = tr(self.kind.name()),
+                when,
+                values = values.unwrap_or_else(|| tr("no readings").into())
             );
             WidgetInfo::labeled(Role::Image, true, label)
         });
@@ -873,7 +888,7 @@ impl<'a> Chart<'a> {
                 let named = named.filter_map(|(slot, (name, value))| {
                     Some((self.slot_color(slot), shortened(name.as_ref()?), value))
                 });
-                let rest = (self.palette.weak, "Other processes".into(), others);
+                let rest = (self.palette.weak, tr("Other processes").into(), others);
                 named
                     .chain([rest])
                     .map(|(color, name, value)| (color, name, usage_text(key, Some(value))))
@@ -1208,7 +1223,7 @@ pub fn card(ui: &Ui, rect: Rect, chart: &Chart<'_>, sample: &SystemSample, until
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                let title = format!("Reviewing · {when}");
+                let title = tf!("Reviewing · {when}", when);
                 ui.label(RichText::new(title).font(theme::semibold(13.0)));
                 egui::Grid::new("review")
                     .spacing([18.0, 4.0])
@@ -1231,7 +1246,7 @@ pub fn card(ui: &Ui, rect: Rect, chart: &Chart<'_>, sample: &SystemSample, until
                     });
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Copy readings").clicked() {
+                    if ui.button(tr("Copy readings")).clicked() {
                         let mut text = format!("ResourceMon, {when}\n");
                         for resource in &resources {
                             let name = chart.devices.name(*resource);
@@ -1241,7 +1256,7 @@ pub fn card(ui: &Ui, rect: Rect, chart: &Chart<'_>, sample: &SystemSample, until
                         }
                         ui.ctx().copy_text(text);
                     }
-                    ui.button("Resume live").clicked()
+                    ui.button(tr("Resume live")).clicked()
                 })
                 .inner
             })

@@ -29,6 +29,7 @@ use crate::{
     trends::TrendView,
     widgets::{select, tab},
 };
+use crate::{lang::tr, tf};
 
 /// Programs in the comparison.
 const COMPARED: usize = 10;
@@ -174,9 +175,9 @@ impl HistoryWindow {
         self.message = None;
         self.files.with_dialog(ctx, move || {
             let mut dialog = rfd::FileDialog::new()
-                .set_title("Open incident")
+                .set_title(tr("Open incident"))
                 .add_filter(
-                    "Incidents",
+                    tr("Incidents"),
                     &[EXTENSION, resourcemon_monitor::winmon::EXTENSION],
                 );
             if let Some(folder) = folder.filter(|folder| folder.is_dir()) {
@@ -207,7 +208,7 @@ impl HistoryWindow {
         let samples: Vec<SystemSample> = samples.cloned().collect();
         let reason = match &self.file {
             Some((_, reason)) => reason.clone(),
-            None => "Saved by hand".into(),
+            None => tr("Saved by hand").into(),
         };
         let when = moment.and_then(|at| self.history.nearest(at)?.time);
         let header = Header {
@@ -223,9 +224,9 @@ impl HistoryWindow {
         self.message = None;
         self.files.with_dialog(ctx, move || {
             let mut dialog = rfd::FileDialog::new()
-                .set_title("Save incident")
+                .set_title(tr("Save incident"))
                 .set_file_name(format!("incident {stamp}.{EXTENSION}"))
-                .add_filter("Incidents", &[EXTENSION]);
+                .add_filter(tr("Incidents"), &[EXTENSION]);
             if let Some(folder) = folder
                 && std::fs::create_dir_all(&folder).is_ok()
             {
@@ -235,7 +236,7 @@ impl HistoryWindow {
                 return Ok(Done::Nothing);
             };
             let saved = header.save(&path, &samples);
-            saved.map_err(|error| format!("The incident was not saved: {error}"))?;
+            saved.map_err(|error| tf!("The incident was not saved: {error}", error))?;
             Ok(Done::Saved(path))
         });
     }
@@ -244,7 +245,7 @@ impl HistoryWindow {
         match self.files.take() {
             Some(Ok(Done::Opened(path, recording))) => self.load(path, *recording),
             Some(Ok(Done::Saved(path))) => {
-                self.message = Some(format!("Saved {}.", path.display()));
+                self.message = Some(tf!("Saved {file}.", file = path.display()));
                 self.incidents = None;
             }
             Some(Err(error)) => self.message = Some(error),
@@ -283,7 +284,7 @@ impl HistoryWindow {
     pub fn show(&mut self, ctx: &Context, around: &Around<'_>) -> bool {
         self.receive();
         let builder = ViewportBuilder::default()
-            .with_title("ResourceMon History")
+            .with_title(tr("ResourceMon History"))
             .with_inner_size([1_000.0, 760.0])
             .with_min_inner_size([620.0, 520.0]);
         let id = ViewportId::from_hash_of("history");
@@ -297,7 +298,7 @@ impl HistoryWindow {
                 .frame(Frame::new().fill(palette.header).inner_margin(10))
                 .show(ui, |ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let close = Button::new("Close").min_size(vec2(96.0, 28.0));
+                        let close = Button::new(tr("Close")).min_size(vec2(96.0, 28.0));
                         open &= !ui.add(close).clicked();
                         let text = self.message.as_deref().unwrap_or_default();
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -327,40 +328,40 @@ impl HistoryWindow {
 
     fn heading(&mut self, ui: &mut Ui, around: &Around<'_>) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("History").font(theme::semibold(20.0)));
+            ui.label(RichText::new(tr("History")).font(theme::semibold(20.0)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (name, help) = if self.file.is_some() {
                     (
-                        "Return to live",
-                        "Leave the file and load this machine's readings",
+                        tr("Return to live"),
+                        tr("Leave the file and load this machine's readings"),
                     )
                 } else {
-                    ("Refresh", "Load the latest readings")
+                    (tr("Refresh"), tr("Load the latest readings"))
                 };
                 if ui.button(name).on_hover_text(help).clicked() {
                     self.freeze(around);
                     self.incidents = None;
                 }
                 let ready = !self.files.running();
-                let open = Button::new("Open incident…");
+                let open = Button::new(tr("Open incident…"));
                 if ui.add_enabled(ready, open).clicked() {
                     self.open_file(ui.ctx(), around.folder);
                 }
                 ui.add_enabled_ui(ready && !self.history.is_empty(), |ui| {
-                    ui.menu_button("Save incident…", |ui| {
+                    ui.menu_button(tr("Save incident…"), |ui| {
                         let mut range = None;
                         for (name, seconds) in [
-                            ("30 seconds on each side", Some(30.0)),
-                            ("1 minute on each side", Some(60.0)),
-                            ("5 minutes on each side", Some(300.0)),
-                            ("The whole recording", None),
+                            (tr("30 seconds on each side"), Some(30.0)),
+                            (tr("1 minute on each side"), Some(60.0)),
+                            (tr("5 minutes on each side"), Some(300.0)),
+                            (tr("The whole recording"), None),
                         ] {
                             if ui.button(name).clicked() {
                                 range = Some(seconds);
                             }
                         }
                         ui.separator();
-                        let note = "The file contains the names of programs.";
+                        let note = tr("The file contains the names of programs.");
                         ui.label(RichText::new(note).small().weak());
                         if let Some(range) = range {
                             self.save(ui.ctx(), range, around.folder);
@@ -381,13 +382,21 @@ impl HistoryWindow {
         let coverage = match &self.file {
             Some((path, reason)) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
-                format!(
-                    "{name}: {reason}. {from} – {to} · {count} readings on {}.",
-                    self.info.os
+                tf!(
+                    "{name}: {reason}. {from} – {to} · {count} readings on {os}.",
+                    name,
+                    reason,
+                    from,
+                    to,
+                    count,
+                    os = self.info.os
                 )
             }
-            None => format!(
-                "Frozen recording: {from} – {to} · {count} readings. Collection goes on; Refresh loads the latest."
+            None => tf!(
+                "Frozen recording: {from} – {to} · {count} readings. Collection goes on; Refresh loads the latest.",
+                from,
+                to,
+                count
             ),
         };
         ui.label(RichText::new(coverage).weak());
@@ -396,10 +405,10 @@ impl HistoryWindow {
         }
         ui.horizontal(|ui| {
             for (tab_of, name) in [
-                (Tab::Detailed, "Detailed history"),
-                (Tab::Trends, "Longer trends"),
-                (Tab::Reliability, "Reliability"),
-                (Tab::Incidents, "Saved incidents"),
+                (Tab::Detailed, tr("Detailed history")),
+                (Tab::Trends, tr("Longer trends")),
+                (Tab::Reliability, tr("Reliability")),
+                (Tab::Incidents, tr("Saved incidents")),
             ] {
                 // Only Windows has these logs.
                 if tab_of == Tab::Reliability && !cfg!(windows) {
@@ -418,16 +427,16 @@ impl HistoryWindow {
         ui.horizontal(|ui| {
             let resources: Vec<Resource> = self.devices.shown().collect();
             let name = self.devices.name(self.resource);
-            select(ui, "Resource", name, |ui| {
+            select(ui, tr("Resource"), name, |ui| {
                 for resource in resources {
                     let name = self.devices.name(resource);
                     ui.selectable_value(&mut self.resource, resource, name);
                 }
             });
-            if ui.button("Find peak").clicked() {
+            if ui.button(tr("Find peak")).clicked() {
                 self.find_peak();
             }
-            for (name, step) in [("Previous", -1), ("Next", 1)] {
+            for (name, step) in [(tr("Previous"), -1), (tr("Next"), 1)] {
                 if ui.button(name).clicked()
                     && let Some(at) = self.review.selected()
                     && let Some(sample) = self.history.step(at, step)
@@ -447,7 +456,7 @@ impl HistoryWindow {
         });
         if self.history.is_empty() {
             ui.add_space(24.0);
-            ui.label("There are no readings yet.");
+            ui.label(tr("There are no readings yet."));
             return;
         }
         let shown: Vec<Resource> = self.devices.shown().collect();
@@ -472,15 +481,18 @@ impl HistoryWindow {
             return;
         };
         let time = sample.time;
-        let when = time.map_or_else(|| "The chosen moment".into(), format::date_and_time);
+        let when = time.map_or_else(|| tr("The chosen moment").into(), format::date_and_time);
         ui.horizontal(|ui| {
             ui.label(RichText::new(&when).font(theme::semibold(14.0)));
             // A file can come from another computer.
-            if self.can_ask && self.file.is_none() && ui.button("Ask AI…").clicked() {
+            if self.can_ask && self.file.is_none() && ui.button(tr("Ask AI…")).clicked() {
                 let name = self.devices.name(self.resource);
                 let value = self.devices.text(self.resource, sample);
-                self.asked = Some(format!(
-                    "What was happening at {when}, when {name} was at {value}?"
+                self.asked = Some(tf!(
+                    "What was happening at {when}, when {name} was at {value}?",
+                    when,
+                    name,
+                    value
                 ));
             }
         });
@@ -495,10 +507,10 @@ impl HistoryWindow {
             }
         });
         ui.horizontal(|ui| {
-            if tab(ui, "Compare periods", self.compare, 13.0).clicked() {
+            if tab(ui, tr("Compare periods"), self.compare, 13.0).clicked() {
                 self.compare = true;
             }
-            if tab(ui, "Selected moment", !self.compare, 13.0).clicked() {
+            if tab(ui, tr("Selected moment"), !self.compare, 13.0).clicked() {
                 self.compare = false;
             }
         });
@@ -518,7 +530,7 @@ impl HistoryWindow {
             }
             self.comparison(ui, key);
         } else {
-            let when = time.map_or_else(|| "that moment".into(), format::time);
+            let when = time.map_or_else(|| tr("that moment").into(), format::time);
             recorded(ui, sample, key, &when);
         }
     }
@@ -528,11 +540,12 @@ impl HistoryWindow {
             return;
         };
         let note = match key {
-            SortKey::Io => " Programs show their traffic with files, networks and devices.",
+            SortKey::Io => tr(" Programs show their traffic with files, networks and devices."),
             _ => "",
         };
-        let text = format!(
-            "Averages of 10 s before, during and after the moment, with the number of readings.{note}"
+        let text = tf!(
+            "Averages of 10 s before, during and after the moment, with the number of readings.{note}",
+            note
         );
         ui.label(RichText::new(text).small().weak());
         let unit = self.devices.unit(self.resource);
@@ -563,9 +576,9 @@ impl HistoryWindow {
             .columns(Column::exact(120.0), 4)
             .header(24.0, |mut header| {
                 header.col(|ui| {
-                    ui.strong("Program");
+                    ui.strong(tr("Program"));
                 });
-                for name in ["Before", "During", "After", "Change"] {
+                for name in [tr("Before"), tr("During"), tr("After"), tr("Change")] {
                     header.col(|ui| {
                         ui.with_layout(right, |ui| ui.strong(name));
                     });
@@ -576,8 +589,10 @@ impl HistoryWindow {
                     let (name, periods, text): (String, &Periods, &dyn Fn(f64) -> String) =
                         match row.index() {
                             0 => {
-                                let name =
-                                    format!("{}, whole machine", self.devices.name(self.resource));
+                                let name = tf!(
+                                    "{name}, whole machine",
+                                    name = self.devices.name(self.resource)
+                                );
                                 (name, &compared.whole, &machine)
                             }
                             index => {
@@ -617,7 +632,7 @@ impl HistoryWindow {
             }
             None => {
                 self.message = Some(
-                    "That minute is no longer in the detailed history. Saved incidents may have it."
+                    tr("That minute is no longer in the detailed history. Saved incidents may have it.")
                         .into(),
                 );
             }
@@ -626,7 +641,7 @@ impl HistoryWindow {
 
     fn incidents(&mut self, ui: &mut Ui, around: &Around<'_>) {
         let Some(folder) = around.folder else {
-            ui.label("There is no folder to keep incidents in.");
+            ui.label(tr("There is no folder to keep incidents in."));
             return;
         };
         if self.incidents.is_none() && !self.listing.running() {
@@ -634,14 +649,16 @@ impl HistoryWindow {
             let list = move || captures::list(&folder);
             self.listing.start(ui.ctx(), list);
         }
-        ui.label(RichText::new(format!("In {}", folder.display())).weak());
+        ui.label(RichText::new(tf!("In {folder}", folder = folder.display())).weak());
         let Some(incidents) = &self.incidents else {
-            ui.label("Reading…");
+            ui.label(tr("Reading…"));
             return;
         };
         if incidents.is_empty() {
             ui.add_space(24.0);
-            ui.label("No incidents are saved. Automatic captures are set up in Preferences.");
+            ui.label(tr(
+                "No incidents are saved. Automatic captures are set up in Preferences.",
+            ));
             return;
         }
         let mut open = None;
@@ -666,7 +683,7 @@ impl HistoryWindow {
                     }
                 }
             });
-        let ready = Button::new("Open");
+        let ready = Button::new(tr("Open"));
         let chosen = incidents.get(self.chosen);
         if ui.add_enabled(!self.files.running(), ready).clicked() {
             open = chosen.map(|incident| incident.path.clone());
@@ -683,10 +700,15 @@ impl HistoryWindow {
 }
 
 fn open(path: PathBuf) -> Result<Done, String> {
-    let recording = captures::open(&path)
-        .map_err(|error| format!("{} could not be opened: {error}.", path.display()))?;
+    let recording = captures::open(&path).map_err(|error| {
+        tf!(
+            "{file} could not be opened: {error}.",
+            file = path.display(),
+            error
+        )
+    })?;
     if recording.samples.is_empty() {
-        return Err(format!("{} has no readings.", path.display()));
+        return Err(tf!("{file} has no readings.", file = path.display()));
     }
     Ok(Done::Opened(path, Box::new(recording)))
 }

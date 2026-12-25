@@ -3,6 +3,7 @@
 use std::{hint::black_box, time::Instant};
 
 use super::{End, Plot, Progress, Series, median};
+use crate::{lang::tr, tf};
 
 const PASSES: usize = 10;
 /// Numbers of four bytes in each of the two buffers: 256 MiB.
@@ -16,15 +17,16 @@ const JUMPS: usize = 1 << 20;
 
 pub fn run(progress: &Progress, available: u64, length: usize) -> Result<(), End> {
     if available < NEEDED {
-        let text = "This test needs 2 GB of available memory, so that other programs keep theirs.";
+        let text =
+            tr("This test needs 2 GB of available memory, so that other programs keep theirs.");
         return Err(End::Failed(text.into()));
     }
     let series = |name, color| Series::new(name, color, false);
-    let names = [("Read", 0), ("Write", 1), ("Copy", 2)];
+    let names = [(tr("Read"), 0), (tr("Write"), 1), (tr("Copy"), 2)];
     progress.update(|findings| {
-        findings.step = "Preparing".into();
+        findings.step = tr("Preparing").into();
         let series = names.map(|(name, color)| series(name, color)).into();
-        findings.plots = vec![Plot::new("Speed by pass", "GB/s", "", series)];
+        findings.plots = vec![Plot::new(tr("Speed by pass"), "GB/s", "", series)];
     });
     let mut from = vec![1_u32; length];
     let mut to = vec![2_u32; length];
@@ -40,7 +42,7 @@ pub fn run(progress: &Progress, available: u64, length: usize) -> Result<(), End
             continue;
         }
         progress.update(|findings| {
-            findings.step = format!("Speed, pass {pass} of {PASSES}");
+            findings.step = tf!("Speed, pass {pass} of {PASSES}", PASSES, pass);
             for ((speeds, speed), series) in speeds
                 .iter_mut()
                 .zip(measured)
@@ -60,14 +62,16 @@ pub fn run(progress: &Progress, available: u64, length: usize) -> Result<(), End
     let mut waits = Vec::new();
     let (mut at, _) = follow(&from, 0, JUMPS / 256, progress)?;
     for pass in 1..=PASSES {
-        progress.update(|findings| findings.step = format!("Latency, pass {pass} of {PASSES}"));
+        progress.update(|findings| {
+            findings.step = tf!("Latency, pass {pass} of {PASSES}", PASSES, pass)
+        });
         let (next, wait) = follow(&from, at, JUMPS, progress)?;
         at = next;
         waits.push(wait);
     }
     progress.update(|findings| {
-        let wait = format!("{:.1} ns", median(&waits));
-        findings.lines.push(("Latency".into(), wait));
+        let wait = tf!("{median} ns", median = format!("{:.1}", median(&waits)));
+        findings.lines.push((tr("Latency").into(), wait));
     });
     Ok(())
 }

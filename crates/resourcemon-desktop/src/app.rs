@@ -32,7 +32,7 @@ use crate::{
     history::{self, HistoryWindow},
     keeper::Keeper,
     picture,
-    preferences::{Closed, Preferences},
+    preferences::{Closed, Preferences, Section},
     processes::{self, ProcessPage},
     resources::Devices,
     settings::{self, Settings, Store, Theme},
@@ -126,6 +126,8 @@ pub struct App {
     pub captures: Captures,
     /// The Preferences window, while it is open.
     preferences: Option<Preferences>,
+    /// What Preferences showed last, until the app ends.
+    preferences_section: Section,
     around: Surroundings,
     tray: Tray,
     presence: Presence,
@@ -196,6 +198,7 @@ impl App {
             licenses: licenses(),
             captures,
             preferences: None,
+            preferences_section: Section::General,
             around,
             tray,
             presence: Presence::Shown,
@@ -395,7 +398,9 @@ impl App {
 
     fn show(&mut self, ui: &mut Ui) {
         let palette = theme::palette(ui);
-        if !dialog_open(ui.ctx()) {
+        // Where a system has only one window for all, as in the tests, the one on top takes the keys.
+        let covered = ui.ctx().embed_viewports() && self.preferences.is_some();
+        if !dialog_open(ui.ctx()) && !covered {
             self.activity_keys(ui.ctx());
         }
         Panel::top("menus")
@@ -526,6 +531,13 @@ impl App {
             self.set_on_top(ui.ctx(), on_top);
         }
         if open_preferences {
+            if self.preferences.is_some() {
+                let id = egui::ViewportId::from_hash_of("preferences");
+                // A minimized window does not take the focus.
+                for command in [ViewportCommand::Minimized(false), ViewportCommand::Focus] {
+                    ui.ctx().send_viewport_cmd_to(id, command);
+                }
+            }
             self.open_preferences();
         }
         free
@@ -534,8 +546,11 @@ impl App {
     fn open_preferences(&mut self) -> &mut Preferences {
         let (path, status) = (self.store.path(), self.tray.status());
         let settings = &self.store.settings;
-        self.preferences
-            .get_or_insert_with(|| Preferences::new(settings, path, status))
+        self.preferences.get_or_insert_with(|| {
+            let mut preferences = Preferences::new(settings, path, status);
+            preferences.go(self.preferences_section);
+            preferences
+        })
     }
 
     /// Opens or closes the panel, or explains it as long as it is not set up.
@@ -716,6 +731,8 @@ impl App {
             self.store.save();
         }
         let Some(dialog) = self.dialog else { return };
+        let keys = [OPEN, history::SAVE, NEXT_LIST, PREVIOUS_LIST];
+        let [open, save, next, previous] = keys.map(|key| ui.ctx().format_shortcut(&key));
         let modal = Modal::new(egui::Id::unique("dialog")).show(ui.ctx(), |ui| {
             ui.set_width(if dialog == Dialog::Growth {
                 440.0
@@ -782,6 +799,23 @@ impl App {
                                     (tr("Ctrl+Left, Ctrl+Right"), tr("Jump to the previous or next marker")),
                                     (tr("Home"), tr("Jump to the earliest visible sample")),
                                     (tr("Esc, End"), tr("Return the chart to live readings")),
+                                ],
+                            ),
+                            (
+                                tr("History"),
+                                &[
+                                    (&open, tr("Open incident…")),
+                                    (&save, tr("Save 30 seconds on each side of the moment")),
+                                    (tr("Ctrl+Left, Ctrl+Right"), tr("Jump to the previous or next event on the focused timeline")),
+                                    (tr("Home, End"), tr("Go to the first or the last reading")),
+                                ],
+                            ),
+                            (
+                                tr("Preferences"),
+                                &[
+                                    (&next, tr("Go to the next section")),
+                                    (&previous, tr("Go to the previous section")),
+                                    (tr("Enter"), tr("Save")),
                                 ],
                             ),
                         ] {
@@ -856,7 +890,9 @@ impl App {
     pub fn open_history(&mut self, ctx: &egui::Context) {
         if self.history.is_some() {
             let id = egui::ViewportId::from_hash_of("history");
-            ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
+            for command in [ViewportCommand::Minimized(false), ViewportCommand::Focus] {
+                ctx.send_viewport_cmd_to(id, command);
+            }
             return;
         }
         let window = HistoryWindow::new(&self.around_history());
@@ -937,6 +973,7 @@ impl App {
             self.ask.suggest(question);
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
         }
+        self.store.settings.trend_days = history.trend_days();
         self.history = open.then_some(history);
     }
 
@@ -989,6 +1026,7 @@ impl App {
         };
         let mut unused = std::mem::take(&mut preferences.pictures);
         let reset_charts = preferences.reset_charts;
+        self.preferences_section = preferences.section_shown();
         self.preferences = None;
         if let Closed::Saved(settings) = closed {
             unused.push(self.store.settings.picture.clone());
@@ -1024,6 +1062,7 @@ impl App {
             chart_views: before.chart_views.clone(),
             lists: before.lists.clone(),
             actions_hidden: before.actions_hidden,
+            trend_days: before.trend_days,
             chart_share: before.chart_share,
             chart_collapsed: before.chart_collapsed,
             activity_collapsed: before.activity_collapsed,
@@ -1600,7 +1639,9 @@ mod tests {
             harness.run();
             harness.get_by_label_contains("Preferences…").click();
             harness.run();
-            harness.get_by_label("Appearance").click();
+            harness
+                .get_by_role_and_label(Role::Button, "Appearance")
+                .click();
             harness.run();
             for (list, choice) in [("Theme", "Copper"), ("Chart palette", "High contrast")] {
                 harness.get_by_role_and_label(Role::ComboBox, list).click();
@@ -1642,6 +1683,18 @@ mod tests {
             harness.run();
         }
         harness.get_by_label_contains("Not a host name");
+        harness.get_by_label("Save").click();
+        harness.run();
+        assert!(
+            harness.state().preferences.is_some(),
+            "it is not dropped silently"
+        );
+        harness
+            .get_by_role_and_label(Role::TextInput, "Address 3")
+            .focus();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness.key_press(Key::Delete);
+        harness.run();
         harness.get_by_label("Save").click();
         harness.run();
         let monitoring = &harness.state().store.settings.monitoring;
@@ -1688,7 +1741,9 @@ mod tests {
             harness.run();
             harness.get_by_label_contains("Preferences…").click();
             harness.run();
-            harness.get_by_label("Appearance").click();
+            harness
+                .get_by_role_and_label(Role::Button, "Appearance")
+                .click();
             harness.run();
             harness.get_by_label(button).click();
             harness.run();
@@ -2218,6 +2273,48 @@ mod tests {
     }
 
     #[test]
+    fn preferences_have_keys_and_return_to_their_section() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run_steps(2);
+        let section = |harness: &Harness<'_, App>| {
+            let preferences = harness.state().preferences.as_ref();
+            preferences.map(|preferences| preferences.section_shown())
+        };
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+        harness.run_steps(3);
+        assert_eq!(section(&harness), Some(Section::General));
+        harness.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab);
+        harness.run_steps(2);
+        assert_ne!(section(&harness), Some(Section::General));
+        for _ in 0..2 {
+            harness.key_press_modifiers(Modifiers::CTRL, Key::Tab);
+            harness.run_steps(2);
+        }
+        assert_eq!(section(&harness), Some(Section::Appearance));
+        assert_eq!(harness.state().store.settings.activity, Tab::Processes);
+        harness.key_press(Key::Enter);
+        harness.run_steps(3);
+        assert_eq!(section(&harness), None);
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+        harness.run_steps(3);
+        assert_eq!(section(&harness), Some(Section::Appearance));
+    }
+
+    #[test]
+    fn preferences_say_what_cannot_be_saved() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run_steps(2);
+        harness.state_mut().store.settings.monitoring.probe = true;
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+        harness.run_steps(3);
+        harness.key_press(Key::Enter);
+        harness.run_steps(3);
+        harness.get_by_label_contains("Enter an address to ask");
+        let preferences = harness.state().preferences.as_ref().unwrap();
+        assert_eq!(preferences.section_shown(), Section::Devices);
+    }
+
+    #[test]
     fn focus_keeps_its_own_choices() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.run_steps(3);
@@ -2350,6 +2447,15 @@ mod tests {
         harness.get_by_label("Next").click();
         harness.run();
         assert_eq!(selected(&harness), Some(61.0));
+        for (key, at) in [(Key::Home, 0.0), (Key::End, 119.0)] {
+            harness.key_press(key);
+            harness.run();
+            assert_eq!(selected(&harness), Some(at));
+        }
+        let next = harness.get_by_label("Next");
+        assert!(next.accesskit_node().is_disabled());
+        harness.state_mut().history.as_mut().unwrap().select(61.0);
+        harness.run();
         harness.get_by_label("Selected moment").click();
         harness.run();
         harness.get_by_label_contains("The busiest programs at");
@@ -2374,6 +2480,15 @@ mod tests {
         window.show_network(sample);
         harness.run();
         harness.get_by_label_contains("Address 2 did not answer at");
+        // That is the only mark.
+        harness.key_press(Key::Home);
+        harness.run();
+        assert_eq!(selected(&harness), Some(0.0));
+        for _ in 0..2 {
+            harness.key_press_modifiers(Modifiers::COMMAND, Key::ArrowRight);
+            harness.run();
+            assert_eq!(selected(&harness), Some(131.0));
+        }
         for (tab, text) in [
             ("Longer trends", "There is no folder to keep trends in."),
             (

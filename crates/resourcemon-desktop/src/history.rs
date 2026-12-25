@@ -7,8 +7,8 @@ use std::{
 };
 
 use eframe::egui::{
-    Align, Button, CentralPanel, Context, Frame, Key, Layout, Panel, RichText, ScrollArea, Ui,
-    ViewportBuilder, ViewportId, vec2,
+    Align, Button, CentralPanel, Context, Frame, Key, KeyboardShortcut, Layout, Modifiers, Panel,
+    RichText, ScrollArea, Ui, ViewportBuilder, ViewportId, vec2,
 };
 use egui_extras::{Column, TableBuilder};
 use resourcemon_core::{
@@ -19,7 +19,7 @@ use resourcemon_monitor::measures;
 use resourcemon_storage::{Header, Recording, Storage};
 
 use crate::{
-    app::Readings,
+    app::{OPEN, Readings},
     background::Task,
     captures::{self, EXTENSION, Incident},
     chart::{Chart, ChartKind, Review, usage_text},
@@ -34,6 +34,7 @@ use crate::{
 };
 use crate::{lang::tr, tf};
 
+pub const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 /// Programs in the comparison.
 const COMPARED: usize = 10;
 /// How many seconds an answer of an address may be older than the chosen moment.
@@ -94,6 +95,8 @@ pub struct HistoryWindow {
     trends: TrendView,
     reliability: ReliabilityView,
     incidents: Option<Vec<Incident>>,
+    /// Whether the folder has to be read again.
+    stale: bool,
     listing: Task<Vec<Incident>>,
     chosen: usize,
     files: Task<Done>,
@@ -107,6 +110,7 @@ struct Compared {
 
 impl HistoryWindow {
     pub fn new(around: &Around<'_>) -> Self {
+        let trends = TrendView::new(around.settings.trend_days);
         let mut window = Self {
             can_ask: false,
             asked: None,
@@ -122,9 +126,10 @@ impl HistoryWindow {
             events: None,
             reading: Task::default(),
             compared: None,
-            trends: TrendView::default(),
+            trends,
             reliability: ReliabilityView::default(),
             incidents: None,
+            stale: true,
             listing: Task::default(),
             chosen: 0,
             files: Task::default(),
@@ -146,6 +151,11 @@ impl HistoryWindow {
         self.restart(chosen);
         self.trends.refresh();
         self.reliability.refresh();
+    }
+
+    /// How many days the longer trends show.
+    pub fn trend_days(&self) -> i64 {
+        self.trends.days()
     }
 
     fn restart(&mut self, chosen: Option<f64>) {
@@ -269,18 +279,23 @@ impl HistoryWindow {
             Some(Ok(Done::Opened(path, recording))) => self.load(path, *recording),
             Some(Ok(Done::Saved(path))) => {
                 self.message = Some(tf!("Saved {file}.", file = path.display()));
-                self.incidents = None;
+                self.stale = true;
             }
             Some(Err(error)) => self.message = Some(error),
             Some(Ok(Done::Nothing)) | None => {}
         }
         match self.listing.take() {
             Some(Ok(incidents)) => {
+                let before = self.incidents.take().unwrap_or_default();
+                let chosen = before.get(self.chosen).map(|incident| &incident.path);
+                let again = incidents.iter().position(|one| Some(&one.path) == chosen);
+                self.chosen = again.unwrap_or_default();
                 self.incidents = Some(incidents);
-                self.chosen = 0;
+                self.stale = false;
             }
             Some(Err(error)) => {
                 self.incidents = Some(Vec::new());
+                self.stale = false;
                 self.message = Some(error);
             }
             None => {}
@@ -301,6 +316,7 @@ impl HistoryWindow {
             .unwrap_or(Resource::Cpu);
         self.file = Some((path, header.reason));
         self.restart(header.moment);
+        self.review.focus();
     }
 
     /// Shows the window. Returns whether it stays open.
@@ -316,6 +332,7 @@ impl HistoryWindow {
             let escape = ui.input(|input| input.key_pressed(Key::Escape))
                 && !eframe::egui::Popup::is_any_open(ui.ctx());
             let mut open = !escape && !ui.input(|input| input.viewport().close_requested());
+            self.keys(ui, around);
             Panel::bottom("close")
                 .resizable(false)
                 .frame(Frame::new().fill(palette.header).inner_margin(10))
@@ -349,11 +366,43 @@ impl HistoryWindow {
         })
     }
 
+    /// The keys are for the same as the buttons, and work where those are.
+    fn keys(&mut self, ui: &Ui, around: &Around<'_>) {
+        if self.files.running() || eframe::egui::Popup::is_any_open(ui.ctx()) {
+            return;
+        }
+        let pressed = |shortcut| ui.input_mut(|input| input.consume_shortcut(shortcut));
+        if self.can_save() && pressed(&SAVE) {
+            self.save(ui.ctx(), Some(30.0), around.folder);
+        } else if self.can_open() && pressed(&OPEN) {
+            self.open_file(ui.ctx(), around.folder);
+        }
+    }
+
+    fn can_save(&self) -> bool {
+        self.tab == Tab::Detailed && !self.history.is_empty()
+    }
+
+    fn can_open(&self) -> bool {
+        matches!(self.tab, Tab::Detailed | Tab::Incidents)
+    }
+
+    /// Loads what the tab shows again.
+    fn refresh(&mut self, around: &Around<'_>) {
+        match self.tab {
+            Tab::Detailed => self.freeze(around),
+            Tab::Trends => self.trends.refresh(),
+            Tab::Reliability => self.reliability.refresh(),
+            Tab::Incidents => self.stale = true,
+        }
+    }
+
     fn heading(&mut self, ui: &mut Ui, around: &Around<'_>) {
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr("History")).font(theme::semibold(20.0)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (name, help) = if self.file.is_some() {
+                let detailed = self.tab == Tab::Detailed;
+                let (name, help) = if detailed && self.file.is_some() {
                     (
                         tr("Return to live"),
                         tr("Leave the file and load this machine's readings"),
@@ -361,14 +410,20 @@ impl HistoryWindow {
                 } else {
                     (tr("Refresh"), tr("Load the latest readings"))
                 };
-                if ui.button(name).on_hover_text(help).clicked() {
-                    self.freeze(around);
-                    self.incidents = None;
-                }
                 let ready = !self.files.running();
-                let open = Button::new(tr("Open incident…"));
-                if ui.add_enabled(ready, open).clicked() {
-                    self.open_file(ui.ctx(), around.folder);
+                let refresh = ui.add_enabled(ready, Button::new(name));
+                if refresh.on_hover_text(help).clicked() {
+                    self.refresh(around);
+                }
+                if self.can_open() {
+                    let open = ui.add_enabled(ready, Button::new(tr("Open incident…")));
+                    let hint = ui.ctx().format_shortcut(&OPEN);
+                    if open.on_hover_text(hint).clicked() {
+                        self.open_file(ui.ctx(), around.folder);
+                    }
+                }
+                if !detailed {
+                    return;
                 }
                 ui.add_enabled_ui(ready && !self.history.is_empty(), |ui| {
                     ui.menu_button(tr("Save incident…"), |ui| {
@@ -379,7 +434,11 @@ impl HistoryWindow {
                             (tr("5 minutes on each side"), Some(300.0)),
                             (tr("The whole recording"), None),
                         ] {
-                            if ui.button(name).clicked() {
+                            let mut button = Button::new(name);
+                            if seconds == Some(30.0) {
+                                button = button.shortcut_text(ui.ctx().format_shortcut(&SAVE));
+                            }
+                            if ui.add(button).clicked() {
                                 range = Some(seconds);
                             }
                         }
@@ -430,8 +489,8 @@ impl HistoryWindow {
             for (tab_of, name) in [
                 (Tab::Detailed, tr("Detailed history")),
                 (Tab::Trends, tr("Longer trends")),
-                (Tab::Reliability, tr("Reliability")),
                 (Tab::Incidents, tr("Saved incidents")),
+                (Tab::Reliability, tr("Reliability")),
             ] {
                 // Only Windows has these logs.
                 if tab_of == Tab::Reliability && !cfg!(windows) {
@@ -456,18 +515,24 @@ impl HistoryWindow {
                     ui.selectable_value(&mut self.resource, resource, name);
                 }
             });
-            if ui.button(tr("Find peak")).clicked() {
+            let some = !self.history.is_empty();
+            if ui.add_enabled(some, Button::new(tr("Find peak"))).clicked() {
                 self.find_peak();
             }
             for (name, step) in [(tr("Previous"), -1), (tr("Next"), 1)] {
-                if ui.button(name).clicked()
-                    && let Some(at) = self.review.selected()
-                    && let Some(sample) = self.history.step(at, step)
+                let selected = self.review.selected();
+                let other = selected.and_then(|at| {
+                    let sample = self.history.step(at, step)?;
+                    (sample.elapsed != self.history.nearest(at)?.elapsed).then_some(sample.elapsed)
+                });
+                let button = ui.add_enabled(other.is_some(), Button::new(name));
+                if button.clicked()
+                    && let Some(at) = other
                 {
-                    self.review.select(sample.elapsed);
+                    self.review.select(at);
                 }
             }
-            if ui.memory(|memory| memory.focused().is_none()) {
+            if !ui.ctx().text_edit_focused() && !eframe::egui::Popup::is_any_open(ui.ctx()) {
                 let (home, end) =
                     ui.input(|input| (input.key_pressed(Key::Home), input.key_pressed(Key::End)));
                 let mut samples = self.history.samples();
@@ -481,6 +546,10 @@ impl HistoryWindow {
             ui.add_space(24.0);
             ui.label(tr("There are no readings yet."));
             return;
+        }
+        // The logs of this computer say nothing about a file, which can come from another one.
+        if cfg!(windows) && self.file.is_none() {
+            self.read_events(ui.ctx());
         }
         let shown: Vec<Resource> = self.devices.shown().collect();
         let network = self.resource == Resource::Network;
@@ -558,7 +627,6 @@ impl HistoryWindow {
                 (Below::Moment, tr("Selected moment")),
                 (Below::Events, tr("Windows events")),
             ] {
-                // The logs of this computer say nothing about a file, which can come from another one.
                 if below == Below::Events && (!cfg!(windows) || self.file.is_some()) {
                     continue;
                 }
@@ -592,13 +660,28 @@ impl HistoryWindow {
         }
     }
 
-    fn events(&mut self, ui: &mut Ui) {
+    fn read_events(&mut self, ctx: &Context) {
         if let Some(read) = self.reading.take() {
             self.events = Some(read);
         }
         let first = self.history.samples().next();
         let first = first.and_then(|sample| sample.time);
         let last = self.history.latest().and_then(|sample| sample.time);
+        if let (None, false, Some(first), Some(last)) =
+            (&self.events, self.reading.running(), first, last)
+        {
+            let ago = |time: SystemTime| time.elapsed().unwrap_or_default();
+            let (since, until) = (ago(first), ago(last));
+            self.reading.start(ctx, move || {
+                resourcemon_collectors::events(since, until)
+                    .ok_or_else(|| tr("ResourceMon can read these only on Windows.").into())
+            });
+        }
+    }
+
+    fn events(&mut self, ui: &mut Ui) {
+        let first = self.history.samples().next();
+        let first = first.and_then(|sample| sample.time);
         let events = match &self.events {
             Some(Ok(events)) => events,
             Some(Err(problem)) => {
@@ -606,14 +689,6 @@ impl HistoryWindow {
                 return;
             }
             None => {
-                if let (false, Some(first), Some(last)) = (self.reading.running(), first, last) {
-                    let ago = |time: SystemTime| time.elapsed().unwrap_or_default();
-                    let (since, until) = (ago(first), ago(last));
-                    self.reading.start(ui.ctx(), move || {
-                        resourcemon_collectors::events(since, until)
-                            .ok_or_else(|| tr("ResourceMon can read these only on Windows.").into())
-                    });
-                }
                 ui.label(RichText::new(tr("Reading…")).weak());
                 return;
             }
@@ -728,6 +803,10 @@ impl HistoryWindow {
         match nearest.filter(|sample| away(sample) < Duration::from_secs(10)) {
             Some(sample) => {
                 self.review.select(sample.elapsed);
+                let resource = self.trends.resource();
+                if self.devices.shown().any(|shown| shown == resource) {
+                    self.resource = resource;
+                }
                 self.tab = Tab::Detailed;
                 self.message = None;
             }
@@ -745,7 +824,7 @@ impl HistoryWindow {
             ui.label(tr("There is no folder to keep incidents in."));
             return;
         };
-        if self.incidents.is_none() && !self.listing.running() {
+        if self.stale && !self.listing.running() {
             let folder = folder.to_owned();
             let list = move || captures::list(&folder);
             self.listing.start(ui.ctx(), list);
@@ -779,7 +858,9 @@ impl HistoryWindow {
                     if button.clicked() {
                         self.chosen = index;
                     }
-                    if button.double_clicked() {
+                    let enter =
+                        button.has_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+                    if button.double_clicked() || enter {
                         open = Some(incident.path.clone());
                     }
                 }
@@ -799,6 +880,12 @@ impl HistoryWindow {
         let at = sample.elapsed;
         self.history.push(sample, Duration::from_secs(1));
         self.resource = Resource::Network;
+        self.restart(Some(at));
+        self.review.focus();
+    }
+
+    #[cfg(test)]
+    pub fn select(&mut self, at: f64) {
         self.review.select(at);
     }
 

@@ -42,7 +42,8 @@ between them. On Linux you can turn that on under "Appearance" in Preferences.
 
 View, History shows more than the chart. "Find peak" jumps to the highest moment, and "Compare periods" shows what
 changed around it. "Windows events" lists the crashes, errors, updates and shutdowns that Windows wrote down in that time, and
-marks them in the chart. "Longer trends" has one-minute averages of seven days.
+marks them in the chart. Ctrl+Left and Ctrl+Right go from mark to mark, and Ctrl+S saves the
+minute around the chosen moment. "Longer trends" has one-minute averages of seven days.
 
 Detailed readings are lost when the app closes, unless you turn on "Keep history across restarts" in Preferences. They
 name the programs that ran, so they are off at first.

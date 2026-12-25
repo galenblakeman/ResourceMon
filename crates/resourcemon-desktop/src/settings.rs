@@ -268,6 +268,8 @@ pub struct Settings {
     pub activity: Tab,
     /// Whether the bar below a list is only a strip with what is selected.
     pub actions_hidden: bool,
+    /// How many days the longer trends show: 1 or 7.
+    pub trend_days: i64,
     pub gauge_details: bool,
     /// Shows temperatures in Fahrenheit. Rules and files stay in Celsius.
     pub fahrenheit: bool,
@@ -322,6 +324,7 @@ impl Default for Settings {
             activity_collapsed: false,
             activity: Tab::Processes,
             actions_hidden: false,
+            trend_days: 1,
             gauge_details: false,
             fahrenheit: false,
             menu_in_title: false,
@@ -442,6 +445,9 @@ impl Settings {
             .retain(|view| HISTORY_MINUTES.contains(&view.minutes));
         self.chart_views
             .truncate(ChartKind::ALL.len() + Resource::ALL.len());
+        if ![1, 7].contains(&self.trend_days) {
+            self.trend_days = defaults.trend_days;
+        }
         if !PEAK_MINUTES.contains(&self.peak_minutes) {
             self.peak_minutes = defaults.peak_minutes;
         }

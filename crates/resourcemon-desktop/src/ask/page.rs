@@ -25,6 +25,11 @@ pub struct AskPage {
 }
 
 impl AskPage {
+    /// Whether a key was typed and not saved.
+    pub fn typing(&self) -> bool {
+        !self.typed.trim().is_empty()
+    }
+
     pub fn show(&mut self, ui: &mut Ui, ask: &mut Ask) {
         if let Some(Ok(found)) = self.looking.take() {
             self.stored = Some(found);

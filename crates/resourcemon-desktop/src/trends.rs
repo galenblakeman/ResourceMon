@@ -58,6 +58,8 @@ pub struct TrendView {
     probes: Vec<Probes>,
     waiting_probes: Option<Receiver<Vec<Probes>>>,
     selected: Option<usize>,
+    /// The minute to select again when the trends are there. Without one, the newest is.
+    keep: Option<i64>,
     export: Task<Option<PathBuf>>,
     message: Option<String>,
 }
@@ -74,6 +76,7 @@ impl Default for TrendView {
             probes: Vec::new(),
             waiting_probes: None,
             selected: None,
+            keep: None,
             export: Task::default(),
             message: None,
         }
@@ -81,6 +84,22 @@ impl Default for TrendView {
 }
 
 impl TrendView {
+    pub fn new(days: i64) -> Self {
+        Self {
+            days,
+            ..Self::default()
+        }
+    }
+
+    pub fn days(&self) -> i64 {
+        self.days
+    }
+
+    /// The resource of the chosen measure.
+    pub fn resource(&self) -> Resource {
+        MEASURES[self.measure].1
+    }
+
     /// Reads the present trends again.
     pub fn refresh(&mut self) {
         self.shown = None;
@@ -185,7 +204,9 @@ impl TrendView {
         if self.shown != Some(wanted) {
             self.shown = Some(wanted);
             self.until = milliseconds(SystemTime::now()).div_euclid(60_000);
-            self.selected = None;
+            // Nothing is kept of a load that did not finish, so the minute of the one before it stays.
+            let selected = self.selected.take().map(|index| self.trends[index].minute);
+            self.keep = selected.or(self.keep);
             self.trends.clear();
             let from = self.until - self.days * 24 * 60;
             self.waiting = Some(storage.trends(MEASURES[self.measure].0, from));
@@ -198,6 +219,9 @@ impl TrendView {
                 Ok(mut trends) => {
                     // A clock that was set back leaves minutes from the future.
                     trends.retain(|trend| trend.minute <= self.until);
+                    let kept = self.keep.take();
+                    let again = trends.iter().position(|trend| Some(trend.minute) == kept);
+                    self.selected = again.or(trends.len().checked_sub(1));
                     self.trends = trends;
                     self.waiting = None;
                 }
@@ -377,10 +401,15 @@ impl TrendView {
                 ..Default::default()
             };
             ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
-            let steps = ui.input(|input| {
-                input.num_presses(Key::ArrowRight) as isize
-                    - input.num_presses(Key::ArrowLeft) as isize
+            let (steps, home, end) = ui.input(|input| {
+                let steps = input.num_presses(Key::ArrowRight) as isize
+                    - input.num_presses(Key::ArrowLeft) as isize;
+                let pressed = |key| input.key_pressed(key);
+                (steps, pressed(Key::Home), pressed(Key::End))
             });
+            if home || end {
+                self.selected = Some(if home { 0 } else { self.trends.len() - 1 });
+            }
             if steps != 0 {
                 let last = self.trends.len() - 1;
                 let current = self.selected.unwrap_or(last);

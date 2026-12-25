@@ -25,6 +25,7 @@ use crate::{
     background::Task,
     captures,
     chart::{Chart, ChartKind, Review},
+    dashboard::{NEXT_LIST, PREVIOUS_LIST},
     finishes::PALETTES,
     gauges::{self, Gauge},
     palettes::{self, Colors, CustomPalette, MAX_PALETTES},
@@ -47,7 +48,7 @@ const SIZE: Vec2 = vec2(780.0, 720.0);
 const NAME: &str = "ResourceMon";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Section {
+pub enum Section {
     General,
     Appearance,
     Devices,
@@ -116,6 +117,8 @@ pub struct Preferences {
     problem: Option<String>,
     /// Whether saving also forgets what was chosen for each chart.
     pub reset_charts: bool,
+    /// Why the settings were not saved.
+    refused: Option<String>,
 }
 
 /// What came of a file dialog.
@@ -152,11 +155,53 @@ impl Preferences {
             metric: Metric::ProgramExit,
             problem: None,
             reset_charts: false,
+            refused: None,
         }
     }
 
     pub fn show_ask(&mut self) {
-        self.section = Section::AskAi;
+        self.go(Section::AskAi);
+    }
+
+    pub fn section_shown(&self) -> Section {
+        self.section
+    }
+
+    pub fn go(&mut self, section: Section) {
+        self.section = section;
+        self.recording = false;
+        self.problem = None;
+    }
+
+    /// What saving would drop or could not use, and where that is. The rest is limited by its controls.
+    fn check(&self) -> Option<(Section, &'static str)> {
+        let monitoring = &self.draft.monitoring;
+        let mut targets = monitoring.probe_targets.iter().map(|target| target.trim());
+        let some = targets.clone().any(|target| !target.is_empty());
+        let bad = targets.any(|target| !target.is_empty() && !is_target(target));
+        let ask = &self.draft.ask;
+        if monitoring.probe && bad {
+            Some((Section::Devices, tr("Not a host name or an IP address.")))
+        } else if monitoring.probe && !some {
+            Some((
+                Section::Devices,
+                tr("Enter an address to ask, or turn off “Record network latency”."),
+            ))
+        } else if !monitoring.disk.is_empty() && monitoring.disk == monitoring.second_disk {
+            Some((Section::Devices, tr("Choose two different disks.")))
+        } else if self.ask.typing() {
+            Some((
+                Section::AskAi,
+                tr("The API key is not saved yet. Choose Save key, or empty the field."),
+            ))
+        } else if ask.on && ask.connection().model.trim().is_empty() {
+            Some((
+                Section::AskAi,
+                tr("Ask AI needs a model. Choose one, or turn off Ask AI."),
+            ))
+        } else {
+            None
+        }
     }
 
     /// Adds a rule that the user turned on elsewhere, which saving would otherwise remove.
@@ -178,6 +223,13 @@ impl Preferences {
             }
             Ok(Done::Palettes(palettes)) => {
                 let room = MAX_PALETTES.saturating_sub(self.draft.palettes.len());
+                if palettes.len() > room {
+                    let count = MAX_PALETTES;
+                    self.problem = Some(tf!(
+                        "There is room for {count} palettes. The others were not added.",
+                        count
+                    ));
+                }
                 for palette in palettes.into_iter().take(room) {
                     self.add_palette(&palette.name, palette.colors);
                 }
@@ -215,6 +267,27 @@ impl Preferences {
             if (escape && !open) || ui.input(|input| input.viewport().close_requested()) {
                 closed = Some(Closed::Cancelled);
             }
+            let mut save = false;
+            if !self.recording {
+                let steps = ui.input_mut(|input| {
+                    // With Shift first, as the other one also matches that.
+                    let back = input.consume_shortcut(&PREVIOUS_LIST);
+                    isize::from(input.consume_shortcut(&NEXT_LIST)) - isize::from(back)
+                });
+                if steps != 0 {
+                    let mut all = Section::ALL.iter();
+                    let at = all.position(|(section, _)| *section == self.section);
+                    let next = at.unwrap_or_default() as isize + steps;
+                    self.go(Section::ALL[next.rem_euclid(Section::ALL.len() as isize) as usize].0);
+                }
+                let free = ui.memory(|memory| memory.focused().is_none());
+                save = free
+                    && !open
+                    && self.asking.is_none()
+                    && ui.input_mut(|input| {
+                        input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                    });
+            }
             let palette = theme::palette(ui);
             Panel::left("sections")
                 .exact_size(200.0)
@@ -227,13 +300,28 @@ impl Preferences {
                 .show(ui, |ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let size = vec2(96.0, 30.0);
-                        if ui.add(Button::new(tr("Save")).min_size(size)).clicked()
-                            && self.save_sign_in()
-                        {
-                            closed = Some(Closed::Saved(Box::new(self.draft.clone().sanitized())));
+                        // A picture or palettes may still be on their way.
+                        let ready = !self.files.running();
+                        let button = Button::new(tr("Save")).min_size(size);
+                        save |= ui.add_enabled(ready, button).clicked();
+                        if save && ready {
+                            let refused = self.check();
+                            self.refused = refused.map(|(_, why)| why.into());
+                            if let Some((section, _)) = refused {
+                                self.go(section);
+                            } else if self.save_sign_in() {
+                                let settings = self.draft.clone().sanitized();
+                                closed = Some(Closed::Saved(Box::new(settings)));
+                            }
                         }
                         if ui.add(Button::new(tr("Cancel")).min_size(size)).clicked() {
                             closed = Some(Closed::Cancelled);
+                        }
+                        if let Some(refused) = &self.refused {
+                            let text = RichText::new(refused).color(palette.critical);
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                ui.add(egui::Label::new(text).wrap());
+                            });
                         }
                     });
                 });
@@ -274,10 +362,22 @@ impl Preferences {
             let selected = self.section == section;
             let button =
                 Button::selectable(selected, tr(name)).min_size(vec2(ui.available_width(), 36.0));
-            if ui.add(button).clicked() {
-                self.section = section;
-                self.recording = false;
-                self.problem = None;
+            let button = ui.add(button);
+            let on = match section {
+                Section::Captures => Some(self.draft.monitoring.capture),
+                Section::AskAi => Some(self.draft.ask.on),
+                _ => None,
+            };
+            if let Some(on) = on {
+                let text = if on { tr("On") } else { tr("Off") };
+                let at = button.rect.right_center() - vec2(8.0, 0.0);
+                let font = egui::FontId::proportional(11.0);
+                let color = theme::palette(ui).weak;
+                ui.painter()
+                    .text(at, egui::Align2::RIGHT_CENTER, text, font, color);
+            }
+            if button.clicked() {
+                self.go(section);
             }
         }
     }
@@ -1146,7 +1246,7 @@ fn probes(ui: &mut Ui, monitoring: &mut Monitoring) {
         let label = tf!("Address {number}", number = index + 1);
         let wrong = !target.trim().is_empty() && !is_target(target.trim());
         let note = if wrong {
-            tr("Not a host name or an IP address, so it will not be kept.")
+            tr("Not a host name or an IP address.")
         } else {
             ""
         };

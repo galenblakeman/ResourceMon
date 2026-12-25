@@ -98,6 +98,8 @@ pub struct Review {
     selected: Option<f64>,
     /// The program that each color of the Top processes chart stands for. It keeps it while it stays among them.
     slots: [Option<Arc<str>>; TOP],
+    /// Whether the chart should take the keyboard focus.
+    focus: bool,
 }
 
 impl Review {
@@ -111,6 +113,11 @@ impl Review {
 
     pub fn selected(&self) -> Option<f64> {
         self.selected
+    }
+
+    /// Gives the chart the keyboard focus, so that the arrow keys work at once.
+    pub fn focus(&mut self) {
+        self.focus = true;
     }
 
     pub fn select(&mut self, elapsed: f64) {
@@ -247,6 +254,9 @@ impl<'a> Chart<'a> {
             plot.mark(&drawn, sample, true);
         }
         let slots = review.slots.clone();
+        if std::mem::take(&mut review.focus) {
+            response.request_focus();
+        }
         self.choose(ui, &plot, &drawn, response, review, &slots)
     }
 
@@ -915,6 +925,10 @@ impl<'a> Chart<'a> {
             .nearest(at)
             .filter(|sample| (sample.elapsed - at).abs() <= near)?;
         plot.mark(drawn, sample, false);
+        let near = 6.0 * (plot.to - plot.from) / f64::from(graph.width());
+        let away = |mark: f64| (mark - at).abs();
+        let marks = self.marks.iter().filter(|(mark, _)| away(*mark) <= near);
+        let marks: Vec<_> = marks.collect();
         let clicked = response.clicked();
         if clicked {
             response.request_focus();
@@ -928,12 +942,7 @@ impl<'a> Chart<'a> {
                 None => ago,
             };
             ui.label(RichText::new(when).strong());
-            let near = 6.0 * (plot.to - plot.from) / f64::from(graph.width());
-            for (_, text) in self
-                .marks
-                .iter()
-                .filter(|(mark, _)| (mark - at).abs() <= near)
-            {
+            for (_, text) in &marks {
                 ui.label(RichText::new(text).color(self.palette.critical));
             }
             for (color, name, value) in self.values(sample, index, slots) {
@@ -945,7 +954,11 @@ impl<'a> Chart<'a> {
                 });
             }
         });
-        clicked.then_some(sample.elapsed)
+        // A click on a mark means its moment, not the reading that happens to be nearer.
+        let mark = marks.iter().map(|(mark, _)| *mark);
+        let mark = mark.min_by(|a, b| away(*a).total_cmp(&away(*b)));
+        let mark = mark.and_then(|mark| Some(self.history.nearest(mark)?.elapsed));
+        clicked.then_some(mark.unwrap_or(sample.elapsed))
     }
 
     /// What the hint lists for a moment. `graph` is the one under the pointer.

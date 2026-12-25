@@ -1,7 +1,7 @@
 # ResourceMon
 
-A small, fast system monitor for Windows, macOS and Linux, written in Rust. It is meant to replace [WinMon](https://github.com/galenblakeman/WinMon),
-[MacMon](https://github.com/galenblakeman/MacMon) and [LnxMon](https://github.com/galenblakeman/LnxMon).
+A small, fast system monitor for Windows, macOS and Linux, written in Rust. It is meant to replace
+[WinMon](https://github.com/galenblakeman/WinMon).
 
 ![Dashboard with six gauges and a chart of the last two minutes](docs/images/dashboard.png)
 
@@ -72,7 +72,7 @@ its AI model.
 - [Guide](docs/guide.md), also under Help in the app, with the setup for Claude Code and Codex
 - [Architecture](docs/architecture/overview.md) and [decisions](docs/adr)
 - [What each reading means, and platform limits](docs/architecture/metrics.md)
-- [Review of WinMon, MacMon and LnxMon, and feature comparison](docs/architecture/discovery.md)
+- [Review of the earlier programs, and feature comparison](docs/architecture/discovery.md)
 - [Measurements](docs/benchmarks/results.md)
 - [Security and dependencies](docs/architecture/security.md)
 - [Progress, roadmap and recommendation](docs/roadmap/roadmap.md)

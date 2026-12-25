@@ -14,7 +14,8 @@ use std::{
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{
-    Collector, Connections, History, ProcessQuery, ProcessSample, Snapshot, SortKey, milliseconds,
+    Collector, Connections, Events, History, ProcessQuery, ProcessSample, Snapshot, SortKey,
+    milliseconds,
 };
 use resourcemon_monitor::{
     Devices, Monitoring, captures, csv, dates, diagnosis, format,
@@ -120,6 +121,19 @@ enum Command {
         /// Also list the scheduled tasks that belong to Windows
         #[arg(long)]
         windows_tasks: bool,
+    },
+    /// Apps that crashed or stopped responding, the most frequent first
+    Crashes {
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=90))]
+        days: u32,
+        /// Only apps with this in their name
+        #[arg(long, default_value = "")]
+        filter: String,
+    },
+    /// Crashes, unexpected shutdowns, disk errors and other events that Windows wrote down
+    Reliability {
+        #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u32).range(1..=90))]
+        days: u32,
     },
     /// Which program uses a port of this computer
     Port {
@@ -436,6 +450,14 @@ fn run(cli: &Cli) -> Result<String, String> {
             let value = report::startup(&startup, filter, *windows_tasks, first(0));
             (value, text::startup)
         }
+        Command::Crashes { days, filter } => {
+            let value = report::crashes(&events(*days)?, filter, first(0));
+            (value, text::crashes)
+        }
+        Command::Reliability { days } => (
+            report::reliability(&events(*days)?, first(0)),
+            text::reliability,
+        ),
         Command::Port { port } => (
             report::port(&connections()?, &running()?, *port),
             text::port,
@@ -696,6 +718,12 @@ fn first(top: usize) -> Page {
         limit: if top == 0 { usize::MAX } else { top },
         top: 0,
     }
+}
+
+fn events(days: u32) -> Result<Events, String> {
+    let since = days * Duration::from_secs(86_400);
+    resourcemon_collectors::events(since, Duration::ZERO)
+        .ok_or("ResourceMon can read these only on Windows.".into())
 }
 
 fn connections() -> Result<Connections, String> {

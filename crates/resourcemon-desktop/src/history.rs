@@ -22,6 +22,7 @@ use crate::{
     chart::{Chart, ChartKind, Review, usage_text},
     format,
     processes::recorded,
+    reliability::ReliabilityView,
     resources::{Devices, Resource},
     settings::Settings,
     theme,
@@ -36,6 +37,7 @@ const COMPARED: usize = 10;
 enum Tab {
     Detailed,
     Trends,
+    Reliability,
     Incidents,
 }
 
@@ -70,6 +72,7 @@ pub struct HistoryWindow {
     /// The comparison of a moment, which is too much work for every frame.
     compared: Option<(f64, Resource, Compared)>,
     trends: TrendView,
+    reliability: ReliabilityView,
     incidents: Option<Vec<Incident>>,
     listing: Task<Vec<Incident>>,
     chosen: usize,
@@ -96,6 +99,7 @@ impl HistoryWindow {
             compare: true,
             compared: None,
             trends: TrendView::default(),
+            reliability: ReliabilityView::default(),
             incidents: None,
             listing: Task::default(),
             chosen: 0,
@@ -117,6 +121,7 @@ impl HistoryWindow {
         self.file = None;
         self.restart(chosen);
         self.trends.refresh();
+        self.reliability.refresh();
     }
 
     fn restart(&mut self, chosen: Option<f64>) {
@@ -304,6 +309,7 @@ impl HistoryWindow {
                             self.open_moment(moment);
                         }
                     }
+                    Tab::Reliability => self.reliability.show(ui),
                     Tab::Incidents => self.incidents(ui, around),
                 }
             });
@@ -384,8 +390,13 @@ impl HistoryWindow {
             for (tab_of, name) in [
                 (Tab::Detailed, "Detailed history"),
                 (Tab::Trends, "Longer trends"),
+                (Tab::Reliability, "Reliability"),
                 (Tab::Incidents, "Saved incidents"),
             ] {
+                // Only Windows has these logs.
+                if tab_of == Tab::Reliability && !cfg!(windows) {
+                    continue;
+                }
                 if tab(ui, name, self.tab == tab_of, 14.0).clicked() {
                     self.tab = tab_of;
                 }

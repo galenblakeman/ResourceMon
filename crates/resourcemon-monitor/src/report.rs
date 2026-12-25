@@ -3,13 +3,13 @@
 //! Amounts are plain numbers in the unit that their name ends with, times are universal, and `null` means that a
 //! reading is unavailable. Command lines, user names and paths are never part of an answer.
 
-use std::time::SystemTime;
+use std::{collections::BTreeMap, time::SystemTime};
 
 use resourcemon_core::{
-    Connections, DiskSample, Endpoints, GpuSample, History, NetworkSample, Periods, ProcessQuery,
-    ProcessSample, Protocol, RUNNING, Service, ServiceGroup, SortKey, StartMode, Startup,
-    StartupApp, StartupSource, SystemInfo, SystemSample, Trend, UsageTotals, Used, arrange,
-    by_program, compare, port_owners, service_groups,
+    Connections, DiskSample, Endpoints, EventKind, Events, Failure, GpuSample, History,
+    NetworkSample, Periods, ProcessQuery, ProcessSample, Protocol, RUNNING, Service, ServiceGroup,
+    SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo, SystemSample, Trend,
+    UsageTotals, Used, arrange, by_program, compare, port_owners, service_groups,
 };
 use resourcemon_storage::{Bounds, Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -868,6 +868,122 @@ pub fn compare_incidents(
         "first": first,
         "second": second,
         "change_second_minus_first": change,
+    }))
+}
+
+/// What the logs cover. Without it, an empty list could mean that nothing was looked at.
+fn logs(events: &Events) -> Value {
+    let logs = events.logs.iter().map(|log| {
+        json!({
+            "log": log.name,
+            "complete": log.complete,
+            "limited": log.limited,
+            "oldest_utc": utc(log.oldest),
+        })
+    });
+    logs.collect()
+}
+
+/// What an exception code means, for the common ones.
+fn exception(code: &str) -> Option<&'static str> {
+    Some(
+        match code.trim_start_matches("0x").to_ascii_lowercase().as_str() {
+            "c0000005" => "access violation",
+            "c0000374" => "damaged heap",
+            "c0000409" => "ended itself after an error",
+            "c00000fd" => "stack overflow",
+            "c000001d" => "illegal instruction",
+            "c0000094" => "division by zero",
+            "c06d007e" => "missing library",
+            "e06d7363" => "C++ exception",
+            "e0434352" => ".NET exception",
+            "80000003" => "breakpoint",
+            _ => return None,
+        },
+    )
+}
+
+/// Without the zeros in front.
+fn hexadecimal(text: &str) -> Value {
+    let digits = text.trim_start_matches("0x").trim_start_matches('0');
+    match text {
+        "" => Value::Null,
+        _ if digits.is_empty() => json!("0x0"),
+        _ => json!(format!("0x{}", name(digits))),
+    }
+}
+
+fn failure(failure: &Failure) -> Value {
+    let some = |text: &str| (!text.is_empty()).then(|| name(text));
+    json!({
+        "app": name(&failure.app),
+        "app_version": some(&failure.app_version),
+        "module": some(&failure.module),
+        "module_version": some(&failure.module_version),
+        "exception_code": hexadecimal(&failure.code),
+        "exception": exception(&failure.code),
+        "offset": hexadecimal(&failure.offset),
+    })
+}
+
+/// How often each kind of event happened, and the crashes, lost shutdowns and disk errors one by one, newest first.
+pub fn reliability(events: &Events, page: Page) -> Value {
+    let mut kinds: BTreeMap<EventKind, (usize, SystemTime)> = BTreeMap::new();
+    for event in &events.list {
+        let (count, last) = kinds.entry(event.kind).or_insert((0, event.time));
+        *count += 1;
+        *last = event.time.max(*last);
+    }
+    let kinds = kinds.into_iter().map(|(kind, (count, last))| {
+        json!({
+            "kind": kind.key(),
+            "label": kind.name(),
+            "count": count,
+            "last_utc": utc(Some(last)),
+        })
+    });
+    let problems = events.list.iter().filter(|event| event.kind.is_problem());
+    let matching = problems.clone().count();
+    let shown = problems.skip(page.offset).take(page.limit).map(|event| {
+        json!({
+            "timestamp_utc": utc(Some(event.time)),
+            "kind": event.kind.key(),
+            "label": event.kind.name(),
+            "source": name(&event.source),
+            "event_id": event.id,
+            "failure": event.failure.as_ref().map(failure),
+        })
+    });
+    now(json!({
+        "logs": logs(events),
+        "kinds": kinds.collect::<Vec<_>>(),
+        "matching": matching,
+        "next_offset": next(page, matching),
+        "problems": shown.collect::<Vec<_>>(),
+    }))
+}
+
+/// Failures of apps by their signature, the most frequent first.
+pub fn crashes(events: &Events, filter: &str, page: Page) -> Value {
+    let filter = filter.trim().to_lowercase();
+    let mut groups = events.recurring();
+    groups.retain(|group| group.failure.app.to_lowercase().contains(&filter));
+    let shown = groups.iter().skip(page.offset).take(page.limit);
+    let shown = shown.map(|group| {
+        let mut value = failure(&group.failure);
+        value["kind"] = json!(group.kind.key());
+        value["count"] = json!(group.count);
+        value["first_utc"] = utc(Some(group.first));
+        value["last_utc"] = utc(Some(group.last));
+        let versions = group.versions.iter().map(|version| name(version));
+        value["app_versions"] = versions.collect();
+        value
+    });
+    now(json!({
+        "logs": logs(events),
+        "matching": groups.len(),
+        "next_offset": next(page, groups.len()),
+        "failures": shown.collect::<Vec<_>>(),
     }))
 }
 

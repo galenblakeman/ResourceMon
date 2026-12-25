@@ -16,6 +16,7 @@ mod picture;
 mod popout;
 mod preferences;
 mod processes;
+mod reliability;
 mod settings;
 mod theme;
 mod tray;

@@ -49,6 +49,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         resourcemon_collectors::startup().is_some()
     });
 
+    time("events of 30 days", &|| {
+        let days = Duration::from_secs(30 * 86_400);
+        resourcemon_collectors::events(days, Duration::ZERO).is_some()
+    });
+
     println!("{:#?}\n{:#?}", snapshot.info, snapshot.system);
     let processes = snapshot.processes.unwrap_or_default();
     println!("{} processes, busiest:", processes.len());

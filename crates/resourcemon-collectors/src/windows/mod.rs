@@ -3,6 +3,7 @@
 pub mod connections;
 pub mod contrast;
 mod end;
+pub mod events;
 pub mod focus;
 mod gpu;
 mod networks;

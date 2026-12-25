@@ -11,8 +11,9 @@ use std::{
 };
 
 use resourcemon_core::{
-    Apps, Collector, Connections, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample,
-    ProcessKey, ProcessSample, RateTable, Service, Snapshot, Startup, SystemInfo, SystemSample,
+    Apps, Collector, Connections, CpuSample, DiskSample, Events, GpuSample, MemorySample,
+    NetworkSample, ProcessKey, ProcessSample, RateTable, Service, Snapshot, Startup, SystemInfo,
+    SystemSample,
 };
 use sysinfo::{
     CpuRefreshKind, DiskRefreshKind, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
@@ -87,6 +88,18 @@ pub fn startup() -> Option<Startup> {
     return Some(platform::startup::read());
     #[cfg(not(windows))]
     None
+}
+
+/// Crashes, shutdowns and errors that the system wrote down, from some time ago until some time ago. Takes up to some
+/// seconds. `None` on systems other than Windows.
+pub fn events(since: Duration, until: Duration) -> Option<Events> {
+    #[cfg(windows)]
+    return Some(platform::events::read(since, until));
+    #[cfg(not(windows))]
+    {
+        let _ = (since, until);
+        None
+    }
 }
 
 /// What is private about a process. Only read when the user asks for it, and never saved, logged or passed on; see

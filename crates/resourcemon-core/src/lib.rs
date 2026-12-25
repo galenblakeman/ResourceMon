@@ -9,6 +9,7 @@ mod history;
 mod model;
 mod processes;
 mod rates;
+mod reliability;
 mod rules;
 mod sampler;
 mod services;
@@ -26,6 +27,7 @@ pub use model::{
 };
 pub use processes::{ProcessQuery, Row, Rows, SortKey, View, arrange, descendants};
 pub use rates::RateTable;
+pub use reliability::{Event, EventKind, Events, Failure, LogState, Recurring};
 pub use rules::{Fired, MAX_PROGRAMS, Metric, Reading, Rule, Rules};
 pub use sampler::{Collector, Sampler, SamplerStatus};
 pub use services::{RUNNING, STOPPED, Service, ServiceGroup, StartMode, service_groups};

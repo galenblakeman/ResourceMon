@@ -435,6 +435,87 @@ pub fn startup(answer: &Value) -> String {
     text
 }
 
+/// What the logs do not cover. An empty list alone would look like good news.
+fn coverage(answer: &Value) -> String {
+    let mut text = String::new();
+    for log in items(&answer["logs"]) {
+        let state = match (log["complete"].as_bool(), log["limited"].as_bool()) {
+            (_, Some(true)) => "holds more; only the newest were read",
+            (Some(true), _) => "was read completely",
+            _ => "could not be read completely",
+        };
+        let _ = writeln!(
+            text,
+            "The {} log {state}. Its oldest event is of {}.",
+            name(&log["log"]),
+            local(&log["oldest_utc"]),
+        );
+    }
+    text
+}
+
+pub fn crashes(answer: &Value) -> String {
+    let rows = items(&answer["failures"]).map(|failure| {
+        let hang = failure["kind"] == "hang";
+        let how = if hang {
+            "stopped responding"
+        } else {
+            "crashed"
+        };
+        vec![
+            name(&failure["app"]),
+            how.to_owned(),
+            name(&failure["module"]),
+            name(&failure["exception_code"]),
+            count(&failure["count"]),
+            local(&failure["last_utc"]),
+        ]
+    });
+    let head = ["App", "What happened", "In", "Code", "Times", "Last"];
+    let rows: Vec<Vec<String>> = rows.collect();
+    if rows.is_empty() {
+        return "No app failures were found.\n".to_owned() + &coverage(answer);
+    }
+    table(4, &head, rows) + &coverage(answer)
+}
+
+pub fn reliability(answer: &Value) -> String {
+    let mut text = String::new();
+    let rows = items(&answer["problems"]).map(|problem| {
+        let app = &problem["failure"];
+        let about = if app.is_null() {
+            &problem["source"]
+        } else {
+            &app["app"]
+        };
+        vec![
+            local(&problem["timestamp_utc"]),
+            sentence(&problem["label"]),
+            name(about),
+        ]
+    });
+    let rows: Vec<Vec<String>> = rows.collect();
+    if rows.is_empty() {
+        text += "No problems were found.\n";
+    } else {
+        text += &table(3, &["Time", "Problem", "About"], rows);
+    }
+    let kinds = items(&answer["kinds"]).map(|kind| {
+        vec![
+            sentence(&kind["label"]),
+            count(&kind["count"]),
+            local(&kind["last_utc"]),
+        ]
+    });
+    let kinds: Vec<Vec<String>> = kinds.collect();
+    if !kinds.is_empty() {
+        text.push('\n');
+        text += &table(1, &["All events", "Times", "Last"], kinds);
+    }
+    text.push('\n');
+    text + &coverage(answer)
+}
+
 pub fn port(answer: &Value) -> String {
     let text = gaps(answer);
     let rows = items(&answer["owners"]).map(|owner| {

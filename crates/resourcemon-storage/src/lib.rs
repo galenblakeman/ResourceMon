@@ -8,4 +8,4 @@ mod storage;
 
 pub use database::{Bounds, Kinds};
 pub use recording::{Header, Recording};
-pub use storage::{KEPT_DAYS, Reader, Storage, USAGE_DAYS};
+pub use storage::{Growing, KEPT_DAYS, Reader, Storage, USAGE_DAYS};

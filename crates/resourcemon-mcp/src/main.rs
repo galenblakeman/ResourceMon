@@ -998,6 +998,18 @@ where
         ))
     }
 
+    async fn memory_growth(&self) -> Result<Value, String> {
+        let saved = self.saved()?;
+        let growing = saved.reader()?.growing()?;
+        let live = self.live.snapshot().await?;
+        Ok(report::memory_growth(
+            &growing,
+            list(&live),
+            &saved.settings,
+            100,
+        ))
+    }
+
     fn incidents(&self, asked: &ListIncidents) -> Result<Value, String> {
         let limit = within("limit", asked.limit, 30, 1..=200)?;
         let folder = match &asked.folder {
@@ -1258,6 +1270,13 @@ where
         reply(self.network_reliability(&asked.0))
     }
 
+    /// Running processes whose private memory kept growing for hours, by the lowest amount of each hour while the app ran.
+    /// Growth is not proof of a leak: a cache that is still filling looks the same.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn get_memory_growth(&self) -> CallToolResult {
+        reply(self.memory_growth().await)
+    }
+
     /// Whether the app saves history, and which times it covers.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_recorder_status(&self) -> CallToolResult {
@@ -1457,7 +1476,7 @@ mod tests {
         let mut client = Client::new(folder.path()).await;
         let answer = client.ask("tools/list", json!({})).await;
         let tools = answer["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 30);
+        assert_eq!(tools.len(), 31);
         let writing = [
             "record_incident",
             "start_incident_watch",
@@ -1811,6 +1830,24 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(both["metrics"][1]["average"], Value::Null);
+        let running = client.call("list_processes", json!({})).await.unwrap();
+        let process = &running["processes"][0];
+        let key = ProcessKey {
+            pid: process["pid"].as_u64().unwrap() as u32,
+            started: process["start_token"].as_str().unwrap().parse().unwrap(),
+        };
+        let hour = milliseconds(now) / 3_600_000;
+        for ago in 0..14 {
+            let lows = [(key, (14 - ago) << 30)].into();
+            storage.save_lows(hour - ago as i64, lows);
+        }
+        storage
+            .growing()
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap();
+        let growth = client.call("get_memory_growth", json!({})).await.unwrap();
+        assert_eq!(growth["processes"][0]["growth_bytes"], 8_u64 << 30);
+        assert_eq!(growth["processes"][0]["pid"], key.pid);
         let network = client
             .call("get_network_reliability", json!({}))
             .await

@@ -5,6 +5,7 @@
 mod apps;
 mod compare;
 mod connections;
+mod growth;
 mod hardware;
 mod history;
 mod model;
@@ -22,6 +23,7 @@ mod usage;
 pub use apps::{App, Apps, group};
 pub use compare::{Mean, Periods, compare};
 pub use connections::{Connection, Connections, Endpoints, Protocol, by_program, port_owners};
+pub use growth::{GROWTH_BYTES, GROWTH_HOURS, Growth, HourlyLows, LowMeter};
 pub use hardware::{Adapter, Board, Drive, Hardware, MemoryModule, Processor};
 pub use history::{History, MAX_HISTORY_SAMPLES};
 pub use model::{

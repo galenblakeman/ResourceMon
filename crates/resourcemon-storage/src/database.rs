@@ -6,11 +6,11 @@ use std::{
     time::Duration,
 };
 
-use resourcemon_core::{Probes, Trend, UsageTotals, Used};
+use resourcemon_core::{Growth, HourlyLows, Probes, ProcessKey, Trend, UsageTotals, Used};
 use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 
 /// What each version added. A file gets the steps that it does not have yet.
-const STEPS: [&str; 3] = [
+const STEPS: [&str; 4] = [
     "CREATE TABLE recordings (
         id INTEGER PRIMARY KEY,
         last INTEGER NOT NULL,
@@ -54,6 +54,14 @@ const STEPS: [&str; 3] = [
         total REAL NOT NULL,
         slowest REAL,
         PRIMARY KEY (minute, target)
+    ) WITHOUT ROWID;",
+    // The least private memory of running processes, by whole hours since 1970.
+    "CREATE TABLE lows (
+        pid INTEGER NOT NULL,
+        started INTEGER NOT NULL,
+        hour INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        PRIMARY KEY (pid, started, hour)
     ) WITHOUT ROWID;",
 ];
 const VERSION: usize = STEPS.len();
@@ -380,6 +388,61 @@ impl Database {
         Ok(minutes)
     }
 
+    /// Adds the least memory of processes within an hour, and forgets all processes that are not among them, all or
+    /// nothing.
+    pub fn save_lows(&mut self, hour: i64, lows: &HourlyLows) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        {
+            let mut known = transaction.prepare("SELECT DISTINCT pid, started FROM lows")?;
+            let known = known.query_map([], |row| Ok((key(row)?, row.get(1)?)))?;
+            let known = known.collect::<Result<Vec<(ProcessKey, i64)>>>()?;
+            let mut forget =
+                transaction.prepare("DELETE FROM lows WHERE pid = ?1 AND started = ?2")?;
+            for (key, started) in known {
+                if !lows.contains_key(&key) {
+                    forget.execute(params![key.pid, started])?;
+                }
+            }
+            let mut insert = transaction.prepare(
+                "INSERT INTO lows VALUES (?1, ?2, ?3, ?4)
+                ON CONFLICT DO UPDATE SET bytes = min(bytes, excluded.bytes)",
+            )?;
+            for (key, bytes) in lows {
+                let bytes = i64::try_from(*bytes).unwrap_or(i64::MAX);
+                insert.execute(params![key.pid, key.started.cast_signed(), hour, bytes])?;
+            }
+        }
+        transaction.commit()
+    }
+
+    /// Processes whose memory kept growing, the largest growth first. Some may have ended since. Holds the hours of one
+    /// process at a time.
+    pub fn growing(&self) -> Result<Vec<(ProcessKey, Growth)>> {
+        let mut growing = Vec::new();
+        if !self.connection.table_exists(None, "lows")? {
+            return Ok(growing);
+        }
+        let sql = "SELECT pid, started, hour, bytes FROM lows ORDER BY pid, started, hour";
+        let mut query = self.connection.prepare(sql)?;
+        let mut rows = query.query([])?;
+        let mut present = None;
+        let mut lows = Vec::new();
+        loop {
+            let row = rows.next()?;
+            let next = row.map(key).transpose()?;
+            if next != present {
+                let growth = Growth::find(&lows);
+                growing.extend(present.zip(growth));
+                lows.clear();
+                present = next;
+            }
+            let Some(row) = row else { break };
+            lows.push((row.get(2)?, row.get::<_, i64>(3)?.max(0).cast_unsigned()));
+        }
+        growing.sort_by_key(|(key, growth)| (std::cmp::Reverse(growth.bytes()), key.pid));
+        Ok(growing)
+    }
+
     /// Deletes recordings that ended before `recordings`, minutes before `trends` and hours before `usage`. Those from a future that a
     /// wrong clock made up go too.
     pub fn clean(&self, now: i64, recordings: i64, trends: i64, usage: i64) -> Result<()> {
@@ -392,6 +455,9 @@ impl Database {
             self.connection
                 .execute(&sql, [trends, now / 60_000 + day])?;
         }
+        let sql = "DELETE FROM lows WHERE hour < ?1 OR hour > ?2";
+        self.connection
+            .execute(sql, [trends.div_euclid(60), now / 3_600_000 + 24])?;
         for table in ["hours", "usage"] {
             let sql = format!("DELETE FROM {table} WHERE hour < ?1 OR hour > ?2");
             self.connection
@@ -408,6 +474,7 @@ impl Database {
             (kinds.trends, "probes"),
             (kinds.usage, "hours"),
             (kinds.usage, "usage"),
+            (kinds.usage, "lows"),
         ];
         for (_, table) in tables.iter().filter(|(chosen, _)| *chosen) {
             self.connection
@@ -418,6 +485,14 @@ impl Database {
         self.connection
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], checkpoint)
     }
+}
+
+/// The process that the first two columns name.
+fn key(row: &rusqlite::Row<'_>) -> Result<ProcessKey> {
+    Ok(ProcessKey {
+        pid: row.get(0)?,
+        started: row.get::<_, i64>(1)?.cast_unsigned(),
+    })
 }
 
 /// Moves a damaged database out of the way. Its log belongs to it, and would damage the next one.
@@ -633,6 +708,52 @@ mod tests {
     }
 
     #[test]
+    fn growing_processes_are_found_until_they_end() {
+        const MIB: u64 = 1 << 20;
+        let (_folder, _path, mut database) = database();
+        let key = |pid| ProcessKey {
+            pid,
+            // Any 64 bits come back.
+            started: u64::MAX - 5,
+        };
+        for hour in 0..20 {
+            let grown = 200 + hour * 50;
+            let lows = [(1, 700), (2, grown), (3, 2 * grown), (4, grown)];
+            // The last one ended before the last hour.
+            let lows = lows.into_iter().take(if hour < 19 { 4 } else { 3 });
+            let lows: HourlyLows = lows.map(|(pid, low)| (key(pid), low * MIB)).collect();
+            database.save_lows(hour as i64, &lows).unwrap();
+        }
+        let growing = database.growing().unwrap();
+        let found: Vec<_> = growing.iter().map(|(key, _)| *key).collect();
+        assert_eq!(found, [key(3), key(2)]);
+        assert_eq!(growing[0].1.bytes(), 2 * growing[1].1.bytes());
+
+        // An hour that was saved in two parts keeps the lower one.
+        let lows = |bytes| [(key(2), bytes)].into();
+        database.save_lows(10, &lows(0)).unwrap();
+        database.save_lows(10, &lows(900 * MIB)).unwrap();
+        assert!(database.growing().unwrap().is_empty());
+
+        let hours = |database: &Database| -> u32 {
+            let sql = "SELECT count(*) FROM lows";
+            database
+                .connection
+                .query_row(sql, [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(hours(&database), 20);
+        database.clean(19 * 3_600_000, 0, 15 * 60, 0).unwrap();
+        assert_eq!(hours(&database), 5);
+        let usage = Kinds {
+            usage: true,
+            ..Default::default()
+        };
+        database.clear(usage).unwrap();
+        assert_eq!(hours(&database), 0);
+    }
+
+    #[test]
     fn a_file_of_the_first_version_keeps_its_contents() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("history.db");
@@ -644,6 +765,7 @@ mod tests {
         let old = Database::open_to_read(&path).unwrap();
         assert_eq!(old.usage(0, 9).unwrap(), UsageTotals::default());
         assert!(old.probes(0, 9).unwrap().is_empty());
+        assert!(old.growing().unwrap().is_empty());
         old.connection.close().unwrap();
 
         let connection = Connection::open(&path).unwrap();

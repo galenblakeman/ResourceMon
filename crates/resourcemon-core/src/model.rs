@@ -134,6 +134,8 @@ pub struct ProcessSample {
     pub windowed: Option<bool>,
     /// Whether one of its windows has stopped answering.
     pub hung: Option<bool>,
+    /// Memory that belongs to it alone and that it asked for, whether that is in use now or not.
+    pub private: Option<u64>,
     pub usage: Usage,
 }
 

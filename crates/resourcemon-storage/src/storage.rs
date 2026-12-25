@@ -11,7 +11,9 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use resourcemon_core::{Probes, SystemSample, Trend, UsageTotals, milliseconds};
+use resourcemon_core::{
+    Growth, HourlyLows, Probes, ProcessKey, SystemSample, Trend, UsageTotals, milliseconds,
+};
 
 use crate::{
     Header, Recording,
@@ -29,11 +31,15 @@ const KEPT_SAMPLES: Duration = Duration::from_secs(3_600);
 const QUEUE: usize = 32;
 const ELSEWHERE: &str = "another ResourceMon that is running saves it";
 
+/// Processes whose memory kept growing, the largest growth first.
+pub type Growing = Vec<(ProcessKey, Growth)>;
+
 enum Work {
     Record(Box<Header>, Vec<SystemSample>),
     Trends(Vec<(&'static str, Trend)>),
     Usage(i64, UsageTotals),
     Probes(Vec<Probes>),
+    Lows(i64, HourlyLows),
     Restore {
         since: SystemTime,
         started: SystemTime,
@@ -45,6 +51,7 @@ enum Work {
         reply: SyncSender<Vec<Trend>>,
     },
     ReadProbes(i64, SyncSender<Vec<Probes>>),
+    ReadGrowing(SyncSender<Growing>),
     Clear(Kinds),
 }
 
@@ -160,6 +167,19 @@ impl Storage {
         receiver
     }
 
+    /// Adds the least memory of the processes that run, within an hour counted since 1970. Other processes are
+    /// forgotten, and so are hours older than [`KEPT_DAYS`].
+    pub fn save_lows(&self, hour: i64, lows: HourlyLows) {
+        self.send(Work::Lows(hour, lows));
+    }
+
+    /// Processes whose memory kept growing, as [`Storage::trends`]. Some may have ended since.
+    pub fn growing(&self) -> Receiver<Growing> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(Work::ReadGrowing(reply));
+        receiver
+    }
+
     /// Deletes everything of a kind.
     pub fn clear(&self, kinds: Kinds) {
         self.send(Work::Clear(kinds));
@@ -210,6 +230,11 @@ impl Reader {
     /// What addresses answered from one minute until another. The last one is not included.
     pub fn probes(&self, from: i64, to: i64) -> Result<Vec<Probes>, String> {
         self.0.probes(from, to).map_err(|error| error.to_string())
+    }
+
+    /// As [`Storage::growing`].
+    pub fn growing(&self) -> Result<Growing, String> {
+        self.0.growing().map_err(|error| error.to_string())
     }
 
     pub fn bounds(&self) -> Result<Bounds, String> {
@@ -349,6 +374,14 @@ fn perform(database: &mut Database, work: Work) -> Result<(), String> {
             .save_usage(hour, &totals)
             .and_then(|()| clean(database))
             .map_err(text),
+        Work::Lows(hour, lows) => database
+            .save_lows(hour, &lows)
+            .and_then(|()| clean(database))
+            .map_err(text),
+        Work::ReadGrowing(reply) => {
+            let _ = reply.try_send(database.growing().map_err(text)?);
+            Ok(())
+        }
         Work::Clear(kinds) => database.clear(kinds).map_err(text),
     }
 }

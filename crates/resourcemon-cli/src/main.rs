@@ -143,6 +143,8 @@ enum Command {
         #[arg(long, default_value = "24h", value_parser = duration)]
         duration: Duration,
     },
+    /// Running processes whose memory kept growing for hours, from what the app saved
+    MemoryGrowth,
     /// Which program uses a port of this computer
     Port {
         #[arg(value_parser = clap::value_parser!(u16).range(1..))]
@@ -493,6 +495,12 @@ fn run(cli: &Cli) -> Result<String, String> {
             let answers = saved.reader()?.probes(from, to)?;
             let value = report::network_reliability(&answers, &saved.settings, (from, to));
             (value, text::network_reliability)
+        }
+        Command::MemoryGrowth => {
+            let saved = Saved::open()?;
+            let growing = saved.reader()?.growing()?;
+            let value = report::memory_growth(&growing, &running()?, &saved.settings, usize::MAX);
+            (value, text::memory_growth)
         }
         Command::Port { port } => (
             report::port(&connections()?, &running()?, *port),

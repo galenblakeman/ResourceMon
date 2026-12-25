@@ -1114,6 +1114,9 @@ fn properties(
                 let parent = parent.map_or("has ended", |parent| parent.title());
                 list.push(("Started by", format!("{parent} (PID {pid})")));
             }
+            if let Some(private) = process.private {
+                list.push(("Private memory", format::bytes(Some(private))));
+            }
             let private = |value: fn(&Identity) -> &Option<String>| match facts {
                 Some(facts) => value(&facts.identity)
                     .clone()

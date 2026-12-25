@@ -150,6 +150,8 @@ pub struct Activity {
     windows_tasks: bool,
     /// Since the start, or since it was reset.
     meter: UsageMeter,
+    /// How many programs keep taking more memory.
+    pub growing: usize,
     period: Period,
     /// The last day of a period of days.
     ending: dates::Date,
@@ -166,6 +168,7 @@ impl Default for Activity {
             workers: true,
             windows_tasks: false,
             meter: UsageMeter::default(),
+            growing: 0,
             period: Period::Session,
             ending: dates::today(),
         }
@@ -334,6 +337,17 @@ impl Activity {
                 }
             }
         });
+        if self.growing > 0 {
+            ui.label(format!(
+                "{} {} memory kept growing. See Tools, Memory growth.",
+                self.growing,
+                if self.growing == 1 {
+                    "process whose"
+                } else {
+                    "processes whose"
+                }
+            ));
+        }
         if reset {
             self.meter = UsageMeter::default();
         }

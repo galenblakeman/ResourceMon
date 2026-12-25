@@ -7,10 +7,10 @@ use std::{
 
 use eframe::egui::Context;
 use resourcemon_core::{
-    History, ProcessSample, SystemInfo, SystemSample, Trends, UsageMeter, milliseconds,
+    History, LowMeter, ProcessSample, SystemInfo, SystemSample, Trends, UsageMeter, milliseconds,
 };
 use resourcemon_monitor::measures;
-use resourcemon_storage::{Header, Kinds, Recording, Storage};
+use resourcemon_storage::{Growing, Header, Kinds, Recording, Storage};
 
 use crate::{
     probe::Prober,
@@ -32,6 +32,10 @@ pub struct Keeper {
     hour: i64,
     /// Samples up to this moment are saved. Those of earlier runs are negative.
     saved: Option<f64>,
+    lows: LowMeter,
+    /// Processes whose memory kept growing until the last whole hour. Some may have ended since.
+    pub growing: Growing,
+    finding: Option<Receiver<Growing>>,
     prober: Option<Prober>,
     restored: Option<Receiver<Recording>>,
 }
@@ -50,9 +54,13 @@ impl Keeper {
                 Some(storage.restore(now.checked_sub(settings.history())?, now))
             });
         Self {
-            storage,
             restored,
             prober: Prober::new(settings.probed().to_vec()),
+            finding: storage
+                .as_ref()
+                .filter(|_| settings.keep_usage)
+                .map(Storage::growing),
+            storage,
             ..Default::default()
         }
     }
@@ -102,9 +110,25 @@ impl Keeper {
         info: &SystemInfo,
         settings: &Monitoring,
     ) {
-        let (Some(_), Some(time), true) = (&self.storage, sample.time, settings.keep_usage) else {
+        let (Some(storage), Some(time), true) = (&self.storage, sample.time, settings.keep_usage)
+        else {
             return;
         };
+        if let Some(growing) = self
+            .finding
+            .as_ref()
+            .and_then(|found| found.try_recv().ok())
+        {
+            self.growing = growing;
+            self.finding = None;
+        }
+        let finished = self
+            .lows
+            .observe(milliseconds(time), processes.unwrap_or_default());
+        if let Some((hour, lows)) = processes.and(finished) {
+            storage.save_lows(hour, lows);
+            self.finding = Some(storage.growing());
+        }
         let hour = milliseconds(time).div_euclid(3_600_000);
         if hour != self.hour || self.usage.totals.seconds >= SAVE_EVERY {
             self.save_usage();
@@ -147,6 +171,8 @@ impl Keeper {
     pub fn apply(&mut self, before: &Monitoring, after: &Monitoring) {
         if before.keep_usage && !after.keep_usage {
             self.save_usage();
+            self.lows = LowMeter::default();
+            self.growing.clear();
         }
         let Some(storage) = &self.storage else { return };
         if before.keep_history && !after.keep_history {
@@ -174,6 +200,9 @@ impl Keeper {
         if let Some(storage) = self.storage.take() {
             if let Some(prober) = &mut self.prober {
                 storage.save_probes(prober.finish());
+            }
+            if let Some((hour, lows)) = self.lows.take() {
+                storage.save_lows(hour, lows);
             }
             storage.save_trends(self.trends.finish());
         }
@@ -222,5 +251,41 @@ mod tests {
         }
         let both = reader.usage(hour - 1, hour + 1).unwrap();
         assert_eq!(both.programs[""].processes, 1, "it is one process");
+    }
+
+    #[test]
+    fn growing_memory_is_found_across_hours() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut keeper = Keeper {
+            storage: Some(Storage::open(folder.path(), || {})),
+            ..Default::default()
+        };
+        let (info, settings) = (SystemInfo::default(), Monitoring::default());
+        let mut process = ProcessSample::default();
+        let mut look = |keeper: &mut Keeper, ago: u32| {
+            let time = SystemTime::now() - ago * Duration::from_secs(3_600);
+            let sample = SystemSample {
+                time: Some(time),
+                ..Default::default()
+            };
+            process.private = Some(u64::from(20 - ago) << 30);
+            keeper.count(&sample, Some(&[process.clone()]), &info, &settings);
+        };
+        for ago in (1..=14).rev() {
+            look(&mut keeper, ago);
+            // Storage takes the work of one hour at a time here.
+            if let Some(found) = keeper.finding.take() {
+                found.recv_timeout(Duration::from_secs(20)).unwrap();
+            }
+        }
+        for _ in 0..500 {
+            // The hour that this one ends is the last that is needed.
+            look(&mut keeper, 0);
+            if !keeper.growing.is_empty() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the growth was not found");
     }
 }

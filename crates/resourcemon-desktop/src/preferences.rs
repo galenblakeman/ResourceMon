@@ -748,7 +748,8 @@ impl Preferences {
             &mut self.draft.monitoring.keep_trends,
         );
         let note = "Processor time, reads and writes and GPU time of each program, by the hour, with the \
-            names of the programs. For the list Usage.";
+            names of the programs. For the list Usage, and for Memory growth the least memory of each \
+            running process by the hour.";
         toggle(
             ui,
             "Keep 35 days of usage by program",

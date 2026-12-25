@@ -6,11 +6,11 @@
 use std::{collections::BTreeMap, time::SystemTime};
 
 use resourcemon_core::{
-    Connections, DiskSample, Endpoints, EventKind, Events, Failure, GpuSample, History,
-    NetworkSample, Periods, Probes, ProcessQuery, ProcessSample, Protocol, RUNNING, Service,
-    ServiceGroup, Signature, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo,
-    SystemSample, Trend, UsageTotals, Used, arrange, by_program, compare, port_owners,
-    service_groups,
+    Connections, DiskSample, Endpoints, EventKind, Events, Failure, GROWTH_BYTES, GROWTH_HOURS,
+    GpuSample, Growth, History, NetworkSample, Periods, Probes, ProcessKey, ProcessQuery,
+    ProcessSample, Protocol, RUNNING, Service, ServiceGroup, Signature, SortKey, StartMode,
+    Startup, StartupApp, StartupSource, SystemInfo, SystemSample, Trend, UsageTotals, Used,
+    arrange, by_program, compare, port_owners, service_groups,
 };
 use resourcemon_storage::{Bounds, Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -222,6 +222,7 @@ fn process(process: &ProcessSample) -> Value {
         "cpu_percent": number(usage.cpu),
         "gpu_percent": number(usage.gpu),
         "memory_bytes": usage.memory,
+        "private_memory_bytes": process.private,
         "gpu_memory_bytes": usage.gpu_memory,
         "read_bytes_per_second": number(usage.read),
         "write_bytes_per_second": number(usage.write),
@@ -760,6 +761,49 @@ pub fn trend_summary(measure: usize, trends: &[Trend], (from, to): (i64, i64)) -
     value["from_utc"] = minute(from);
     value["to_utc"] = minute(to);
     value
+}
+
+/// Those of `growing` that still run, with their names.
+pub fn still_running<'a>(
+    growing: &[(ProcessKey, Growth)],
+    processes: &'a [ProcessSample],
+) -> Vec<(&'a ProcessSample, Growth)> {
+    let running = growing.iter().filter_map(|(key, growth)| {
+        let process = processes.iter().find(|process| process.key == *key)?;
+        Some((process, *growth))
+    });
+    running.collect()
+}
+
+/// Running processes whose private memory kept growing while the app ran, the largest growth first.
+pub fn memory_growth(
+    growing: &[(ProcessKey, Growth)],
+    processes: &[ProcessSample],
+    settings: &Monitoring,
+    limit: usize,
+) -> Value {
+    let running = still_running(growing, processes);
+    let shown = running.iter().take(limit).map(|(process, growth)| {
+        json!({
+            "pid": process.key.pid,
+            "start_token": process.key.started.to_string(),
+            "name": name(&process.name),
+            "title": name(process.title()),
+            "from_bytes": growth.from,
+            "to_bytes": growth.to,
+            "growth_bytes": growth.bytes(),
+            "hours": growth.hours,
+            "private_memory_bytes": process.private,
+        })
+    });
+    now(json!({
+        "is_recording_on": settings.keep_usage,
+        "is_supported": processes.iter().any(|process| process.private.is_some()),
+        "least_hours": GROWTH_HOURS + 2,
+        "least_growth_bytes": GROWTH_BYTES,
+        "count": running.len(),
+        "processes": shown.collect::<Vec<_>>(),
+    }))
 }
 
 /// What the addresses in the settings answered from one minute until another. They have numbers in the order of the

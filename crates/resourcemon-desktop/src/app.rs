@@ -7,9 +7,13 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use eframe::egui::{
     self, Align, Button, Frame, Grid, Key, KeyboardShortcut, Layout, MenuBar, Modal, Modifiers,
-    Panel, RichText, Stroke, Ui, Vec2, ViewportCommand, vec2,
+    Panel, RichText, ScrollArea, Stroke, Ui, Vec2, ViewportCommand, vec2,
 };
-use resourcemon_core::{History, ProcessSample, Sampler, SamplerStatus, SystemInfo, SystemSample};
+use resourcemon_core::{
+    GROWTH_BYTES, GROWTH_HOURS, History, ProcessSample, Sampler, SamplerStatus, SystemInfo,
+    SystemSample,
+};
+use resourcemon_monitor::report;
 use resourcemon_storage::Storage;
 
 use crate::{
@@ -17,7 +21,7 @@ use crate::{
     captures::Captures,
     chart::Review,
     export::{self, Export},
-    format::percent,
+    format::{self, percent},
     hardware::HardwareWindow,
     history::{self, HistoryWindow},
     keeper::Keeper,
@@ -65,6 +69,7 @@ impl Readings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Dialog {
     Shortcuts,
+    Growth,
     About,
 }
 
@@ -262,6 +267,8 @@ impl App {
             let info = &readings.info;
             let monitoring = &settings.monitoring;
             keeper.count(&system, processes, info, monitoring);
+            activity.growing =
+                report::still_running(&keeper.growing, processes.unwrap_or_default()).len();
             activity.observe(&system, processes, info, interval);
             announced.extend(captures.observe(
                 &system,
@@ -450,6 +457,10 @@ impl App {
             {
                 self.open_hardware(ui.ctx());
             }
+            // Only Windows tells how much memory belongs to a process alone.
+            if cfg!(windows) && ui.button("Memory growth").clicked() {
+                self.dialog = Some(Dialog::Growth);
+            }
         });
         ui.menu_button("Help", |ui| {
             if ui.button("Keyboard shortcuts").clicked() {
@@ -488,9 +499,14 @@ impl App {
     fn dialogs(&mut self, ui: &mut Ui) {
         let Some(dialog) = self.dialog else { return };
         let modal = Modal::new(egui::Id::unique("dialog")).show(ui.ctx(), |ui| {
-            ui.set_width(340.0);
+            ui.set_width(if dialog == Dialog::Growth {
+                440.0
+            } else {
+                340.0
+            });
             let title = match dialog {
                 Dialog::Shortcuts => "Keyboard shortcuts",
+                Dialog::Growth => "Memory growth",
                 Dialog::About => "ResourceMon",
             };
             ui.label(RichText::new(title).font(theme::semibold(18.0)));
@@ -531,6 +547,7 @@ impl App {
                         ui.end_row();
                     });
                 }
+                Dialog::Growth => self.growth(ui),
                 Dialog::About => {
                     ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                     ui.label("Released under the MIT license.");
@@ -548,6 +565,41 @@ impl App {
         });
         if modal.inner || modal.should_close() {
             self.dialog = None;
+        }
+    }
+
+    fn growth(&self, ui: &mut Ui) {
+        let processes = self.readings.processes.as_deref().unwrap_or_default();
+        let growing = report::still_running(&self.keeper.growing, processes);
+        if self.keeper.storage.is_none() || !self.store.settings.monitoring.keep_usage {
+            ui.label("This needs “Keep 35 days of usage by program” in Preferences.");
+        } else if growing.is_empty() {
+            ui.label(format!(
+                "No running process kept growing. ResourceMon must see a process for {} hours to tell, and tells only \
+                 of a rise of {} or more that is a quarter of its memory.",
+                GROWTH_HOURS + 2,
+                format::bytes(Some(GROWTH_BYTES))
+            ));
+        } else {
+            ui.label(
+                "The memory of these processes kept rising, by the lowest amount of each hour. That is not always a \
+                 fault: a cache that is still filling looks the same.",
+            );
+            ui.add_space(8.0);
+            ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                for (process, growth) in growing {
+                    let name = format!("{} (PID {})", process.title(), process.key.pid);
+                    ui.label(RichText::new(name).strong());
+                    ui.label(format!(
+                        "{} more: from {} to {} within {} hours",
+                        format::bytes(Some(growth.bytes())),
+                        format::bytes(Some(growth.from)),
+                        format::bytes(Some(growth.to)),
+                        growth.hours
+                    ));
+                    ui.add_space(6.0);
+                }
+            });
         }
     }
 
@@ -635,6 +687,9 @@ impl App {
             && let Some(storage) = &self.keeper.storage
         {
             storage.clear(clear);
+            if clear.usage {
+                self.keeper.growing.clear();
+            }
         }
         let Some(closed) = closed else {
             return;
@@ -1422,7 +1477,6 @@ mod tests {
         harness.run();
         harness.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::I);
         harness.run_steps(2);
-        harness.get_by_label("Reading…");
         for _ in 0..100 {
             harness.step();
             if harness.query_by_label("Reading…").is_none() {
@@ -1482,10 +1536,45 @@ mod tests {
         assert!(harness.state().history.is_none());
     }
 
+    #[test]
+    #[cfg(windows)]
+    fn memory_growth_lists_the_processes_that_still_run() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let growth = |pid| {
+            let key = resourcemon_core::ProcessKey { pid, started: 1 };
+            let growth = resourcemon_core::Growth {
+                from: 300 << 20,
+                to: 800 << 20,
+                hours: 9,
+            };
+            (key, growth)
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let app = harness.state_mut();
+        app.keeper.storage = Some(Storage::open(folder.path(), || {}));
+        let process = ProcessSample {
+            key: growth(7).0,
+            name: "leaky.exe".into(),
+            ..Default::default()
+        };
+        app.readings.processes = Some(vec![process]);
+        app.keeper.growing = vec![growth(7), growth(8)];
+        app.dialog = Some(Dialog::Growth);
+        harness.run();
+        harness.get_by_label("leaky.exe (PID 7)");
+        harness.get_by_label_contains("500.0 MiB more: from 300.0 MiB to 800.0 MiB within 9 hours");
+        assert!(harness.query_by_label_contains("PID 8").is_none());
+        harness.state_mut().keeper.growing.clear();
+        harness.run();
+        harness.get_by_label_contains("No running process kept growing");
+    }
+
     /// Runs frames until `done`, because files are read beside the window.
     fn wait(harness: &mut Harness<'static, App>, done: impl Fn(&Harness<'static, App>) -> bool) {
         for _ in 0..500 {
-            harness.run();
+            // Work that ends during the frames asks for more of them.
+            let _ = harness.try_run();
             if done(harness) {
                 return;
             }

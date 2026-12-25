@@ -46,6 +46,7 @@ struct Record<'a> {
     key: ProcessKey,
     cpu_ticks: u64,
     working_set: u64,
+    private: u64,
     read: u64,
     written: u64,
     parent: u32,
@@ -99,6 +100,7 @@ impl ProcessReader {
                 key: record.key,
                 parent: Some(record.parent).filter(|pid| *pid != 0),
                 name: name.clone(),
+                private: Some(record.private),
                 usage: Usage {
                     cpu,
                     memory: Some(record.working_set),
@@ -213,6 +215,7 @@ impl<'a> Iterator for Records<'a> {
             },
             cpu_ticks: field!(u64, UserTime).saturating_add(field!(u64, KernelTime)),
             working_set: field!(usize, WorkingSetSize) as u64,
+            private: field!(usize, PrivatePageCount) as u64,
             read: field!(u64, ReadTransferCount),
             written: field!(u64, WriteTransferCount),
             parent: field!(usize, InheritedFromUniqueProcessId) as u32,
@@ -242,6 +245,7 @@ mod tests {
         assert_eq!(first.usage.cpu, None);
         assert_eq!(first.usage.read, None);
         assert!(first.usage.memory.unwrap() > 0);
+        assert!(first.private.unwrap() > 0);
         assert!(first.usage.threads.unwrap() > 0 && first.usage.handles.unwrap() > 0);
         assert!(first.parent.is_some());
         assert!(first.name.ends_with(".exe"));

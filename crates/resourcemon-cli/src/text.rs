@@ -479,6 +479,37 @@ pub fn crashes(answer: &Value) -> String {
     table(4, &head, rows) + &coverage(answer)
 }
 
+pub fn memory_growth(answer: &Value) -> String {
+    let bytes = |value: &Value| format::bytes(value.as_u64());
+    let rows = items(&answer["processes"]).map(|process| {
+        vec![
+            name(&process["title"]),
+            count(&process["pid"]),
+            bytes(&process["growth_bytes"]),
+            bytes(&process["from_bytes"]),
+            bytes(&process["to_bytes"]),
+            count(&process["hours"]),
+        ]
+    });
+    let rows: Vec<Vec<String>> = rows.collect();
+    let mut text = if answer["is_supported"] == false {
+        "This system does not tell how much memory belongs to a process alone.\n".to_owned()
+    } else if rows.is_empty() {
+        format!(
+            "No running process kept growing. The app must see one for {} hours to tell.\n",
+            count(&answer["least_hours"])
+        )
+    } else {
+        let head = ["Process", "PID", "Growth", "From", "To", "Hours"];
+        table(1, &head, rows)
+            + "\nThis is not always a fault: a cache that is still filling looks the same.\n"
+    };
+    if answer["is_recording_on"] == false {
+        text += "Recording is off. Turn on usage by program in the app, in Preferences.\n";
+    }
+    text
+}
+
 pub fn network_reliability(answer: &Value) -> String {
     let limit = |value: &Value| match value.as_f64() {
         Some(value) => format!("{value:.0} ms"),

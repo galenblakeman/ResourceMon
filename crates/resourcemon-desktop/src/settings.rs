@@ -107,10 +107,41 @@ impl ChartPalette {
 
 /// How the overview shows current values above its charts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Gauges {
     None,
     Bowl,
+    Needle,
+    SegmentedArc,
+    LeftBar,
+    BottomBar,
+    SegmentedBar,
+    HistoryLine,
+    HistoryBars,
+    HistoryBackdrop,
+    /// Text without a drawing.
+    Values,
+}
+
+impl Gauges {
+    pub const ALL: [(Self, &str); 11] = [
+        (Self::None, "None"),
+        (Self::Bowl, "Bowl"),
+        (Self::Needle, "Needle"),
+        (Self::SegmentedArc, "Segmented arc"),
+        (Self::LeftBar, "Left bar"),
+        (Self::BottomBar, "Bottom bar"),
+        (Self::SegmentedBar, "Segmented bar"),
+        (Self::HistoryLine, "History line"),
+        (Self::HistoryBars, "History bars"),
+        (Self::HistoryBackdrop, "History backdrop"),
+        (Self::Values, "Numbers only"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        let named = Self::ALL.iter().find(|(gauges, _)| *gauges == self);
+        named.map_or("", |(_, name)| name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -295,7 +326,7 @@ mod tests {
         assert_eq!(store.settings, Settings::default());
         store.settings.theme = Theme::Slate;
         store.settings.palette = ChartPalette::HighContrast;
-        store.settings.gauges = Gauges::Bowl;
+        store.settings.gauges = Gauges::HistoryLine;
         store.settings.interval_ms = 2_000;
         store.settings.history_minutes = 30;
         store.settings.window = [900.0, 700.0];

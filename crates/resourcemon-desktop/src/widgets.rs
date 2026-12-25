@@ -1,10 +1,10 @@
 //! Pieces shared by the pages: cards, figures, meters and charts.
 
-use std::{f32::consts::PI, ops::RangeInclusive};
+use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    Align, Color32, CornerRadius, FontId, Frame, Label, Layout, Margin, Pos2, Rangef, Rect,
-    RichText, Sense, Shape, Stroke, TextFormat, TextStyle, Ui, Vec2, text::LayoutJob,
+    Color32, CornerRadius, Frame, Margin, Rangef, Rect, RichText, Sense, Stroke, TextStyle, Ui,
+    Vec2,
 };
 use egui_plot::{
     AxisHints, GridInput, GridMark, HoverPosition, Line, LineStyle, Plot, PlotBounds, PlotPoints,
@@ -75,86 +75,6 @@ pub fn meter(ui: &mut Ui, percent: Option<f32>, width: f32, color: Color32) {
     }
 }
 
-pub struct Gauge<'a> {
-    pub name: &'a str,
-    pub color: Color32,
-    pub unit: Unit,
-    pub metric: &'a dyn Fn(&SystemSample) -> Option<f64>,
-    pub detail: String,
-}
-
-/// WinMon's default gauge: a half ring around the current value, with a mark at the recent peak.
-/// Rates have no natural maximum, so they use the same scale as their chart.
-pub fn bowl(ui: &mut Ui, history: &History, gauge: &Gauge<'_>) {
-    const HEIGHT: f32 = 58.0;
-    const THICKNESS: f32 = 8.0;
-    let palette = theme::palette(ui);
-    let value = history.latest().and_then(gauge.metric);
-    let peak = history.samples().filter_map(gauge.metric).reduce(f64::max);
-    // As in WinMon, a narrow window gets smaller text.
-    let narrow = ui.available_width() < 110.0;
-    let peak_fits = ui.available_width() >= 130.0;
-    ui.spacing_mut().item_spacing.y = 2.0;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(gauge.name).color(gauge.color));
-        if let Some(peak) = peak.filter(|_| peak_fits) {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let text = RichText::new(gauge.unit.text(peak)).small().weak();
-                ui.add(Label::new(text).truncate())
-                    .on_hover_text("Highest value in the chart history");
-                // The same mark as on the ring.
-                let (mark, _) = ui.allocate_exact_size(Vec2::new(2.0, 9.0), Sense::hover());
-                ui.painter().rect_filled(mark, 0, palette.text);
-            });
-        }
-    });
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), HEIGHT), Sense::hover());
-    let center = Pos2::new(rect.center().x, rect.bottom());
-    let height = (HEIGHT - THICKNESS / 2.0 - 1.0).min(rect.width() / 2.0 - THICKNESS);
-    let radius = Vec2::new((height * 1.2).min(rect.width() / 2.0 - THICKNESS), height);
-    let at = |fraction: f32, outward: f32| {
-        let angle = PI * (1.0 - fraction);
-        center + Vec2::new(angle.cos(), -angle.sin()) * (radius + Vec2::splat(outward))
-    };
-    let arc = |to: f32, color| {
-        const STEPS: u8 = 48;
-        let points = (0..=STEPS).map(|step| at(to * f32::from(step) / f32::from(STEPS), 0.0));
-        ui.painter()
-            .add(Shape::line(points.collect(), Stroke::new(THICKNESS, color)));
-    };
-    let top = gauge.unit.axis_top(peak.unwrap_or(0.0));
-    let level = |value: f64| (value / top).clamp(0.0, 1.0) as f32;
-    arc(1.0, palette.track);
-    if let Some(value) = value {
-        arc(level(value), gauge.color);
-    }
-    if let Some(peak) = peak {
-        let ends = [-THICKNESS / 2.0 - 2.0, THICKNESS / 2.0 + 1.0];
-        let ends = ends.map(|outward| at(level(peak), outward));
-        ui.painter()
-            .line_segment(ends, Stroke::new(2.0, palette.text));
-    }
-    let text = value.map_or("—".into(), |value| gauge.unit.text(value));
-    // The unit is smaller, so that a rate fits inside the ring.
-    let (number, unit) = text.split_at(text.find(' ').unwrap_or(text.len()));
-    let mut label = LayoutJob::default();
-    let sizes = if narrow { [15.0, 9.0] } else { [22.0, 13.0] };
-    for (text, size) in [number, unit].into_iter().zip(sizes) {
-        label.append(
-            text,
-            0.0,
-            TextFormat::simple(FontId::proportional(size), gauge.color),
-        );
-    }
-    let place = Rect::from_center_size(
-        center - Vec2::new(0.0, 14.0),
-        Vec2::new(radius.x * 2.0, 28.0),
-    );
-    ui.put(place, Label::new(label).extend());
-    ui.vertical_centered(|ui| ui.add(Label::new(RichText::new(&gauge.detail).small()).truncate()));
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Unit {
     Percent,
@@ -170,7 +90,7 @@ impl Unit {
     }
 
     /// The top of the axis for a chart whose highest value is `peak`.
-    fn axis_top(self, peak: f64) -> f64 {
+    pub fn axis_top(self, peak: f64) -> f64 {
         match self {
             Self::Percent => 100.0,
             // Quiet devices still show a scale instead of magnifying noise.

@@ -56,9 +56,8 @@ In order. Each step starts only when the one before it holds.
 6. **Process depth.** GPU, disk and thread columns, then grouping by program.
 7. **Incidents and alerts,** built on storage.
 8. **Per-app network data, services, sensors.** Each differs on every platform and may need more rights.
-9. **Appearance.** Custom chart palettes with import and export, WinMon's other gauge styles,
-   compact view, background picture and pop-out windows. Use the system's font, the most
-   visible difference left.
+9. **Appearance.** Custom chart palettes with import and export, compact view, background picture and pop-out
+   windows. Use the system's font, the most visible difference left.
 
 Small items: an application icon, a memory comparison of the `wgpu` renderer, and a table view of chart data for
 screen readers.
@@ -66,16 +65,17 @@ screen readers.
 ## WinMon's look
 
 Done on 24 December 2026: a trial with the Slate theme and Bowl gauge, then all 12 of WinMon's named themes, its Light and
-Dark, and its 19 chart palettes. Choose them under Settings. "Match theme" picks the palette that belongs to the theme.
+Dark, its 19 chart palettes and its 10 gauge styles. Choose them under Settings.
+"Match theme" picks the palette that belongs to the theme.
 
 | Part | Result |
 | --- | --- |
 | Colors | WinMon's own values, in `finishes.rs`. Colors that are hard to see on a theme become lighter or darker by WinMon's rule. Tests check the contrast of text and of every palette in every theme. |
 | Blurred window | Crystal and Prism use Mica; Frost, Sapphire and Slate use Acrylic. Windows draws it from one safe call in `winit`, so no unsafe code was needed. The blur was captured in title bars. The content is drawn with WinMon's opacities but was captured only from the app itself, because the display was off. |
 | Metal and glass headers | Copper and Gunmetal have fine lines, Crystal and Prism a reflection. The reflection is weaker than WinMon's in Copper and Crystal, because page names cross it here. |
-| Gauge | Matches WinMon's shape, peak mark, dividers and small text in narrow windows. |
+| Gauges | All styles have WinMon's shapes, peak marks and layout, and one height. Numbers shrink to fit a narrow window. WinMon's "None" is "Numbers only" here, because "None" hides the gauges. |
 | Directions | Read and receive are solid lines, write and transmit dashed, in the color of the resource. |
-| Cost | None measurable: 9 to 11 ms of processor time per second and 89 MB with gauges, against 13 ms and 87 MB in Dark without. Measured with the display off, so the cost of blending in Windows itself is not included. |
+| Cost | None measurable: 13 to 15 ms of processor time per second and 88 to 89 MB with the bowl and history gauges, against 14 ms and 87 MB without. Themes make no difference either. Measured with the display off, so the cost of blending in Windows itself is not included. |
 | macOS, Linux, Windows before 11 22H2 | The same colors without transparency. Compiled, not looked at. |
 
 Differences left: the font, and disk gauges that show throughput because active time is not collected yet. The high-contrast

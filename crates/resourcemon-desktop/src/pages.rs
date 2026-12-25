@@ -10,9 +10,10 @@ use resourcemon_core::{
 use crate::{
     app::{Page, Readings, Selections, select},
     format,
+    gauges::{self, Gauge},
     settings::Gauges,
     theme,
-    widgets::{GAP, Gauge, Series, Unit, bowl, card, chart, columns, figures, meter},
+    widgets::{GAP, Series, Unit, card, chart, columns, figures, meter},
 };
 
 const TALL: f32 = 260.0;
@@ -43,8 +44,8 @@ pub fn show(
     };
     match page {
         Page::Overview => {
-            if gauge_style == Gauges::Bowl {
-                gauges(ui, readings, sample);
+            if gauge_style != Gauges::None {
+                gauge_strip(ui, readings, sample, gauge_style);
                 ui.add_space(GAP);
             }
             overview(ui, readings, sample);
@@ -70,7 +71,7 @@ fn network_throughput(sample: &SystemSample) -> Option<f64> {
 }
 
 /// The strip of gauges above WinMon's chart.
-fn gauges(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
+fn gauge_strip(ui: &mut Ui, readings: &Readings, sample: &SystemSample, style: Gauges) {
     let palette = theme::palette(ui);
     let history = &readings.history;
     let memory = sample.memory;
@@ -121,7 +122,7 @@ fn gauges(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
     ui.spacing_mut().item_spacing.x = 24.0;
     ui.columns(values.len(), |columns| {
         for (column, gauge) in columns.iter_mut().zip(&values) {
-            bowl(column, history, gauge);
+            gauges::show(column, history, style, gauge);
         }
         for column in &columns[1..] {
             let rect = column.min_rect();

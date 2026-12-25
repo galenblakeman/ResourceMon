@@ -1,0 +1,504 @@
+//! WinMon's gauge styles: the current value of one resource and its recent peak, from `MetricGauge.cs` and
+//! `MetricReadout.cs`.
+
+use std::f32::consts::PI;
+
+use eframe::egui::{
+    Align, Align2, Color32, FontId, Label, Layout, Mesh, Painter, Pos2, Rect, RichText, Sense,
+    Shape, Stroke, TextFormat, Ui, UiBuilder, Vec2, pos2, text::LayoutJob, vec2,
+};
+use resourcemon_core::{History, SystemSample};
+
+use crate::{format, settings::Gauges, theme, widgets::Unit};
+
+/// Every style has this height, so that a change of style does not move the charts below.
+const HEIGHT: f32 = 98.0;
+const SEGMENTS: u8 = 10;
+/// Room above full scale for the peak mark of a history.
+const HISTORY_TOP: f32 = 3.0;
+
+pub struct Gauge<'a> {
+    pub name: &'a str,
+    pub color: Color32,
+    pub unit: Unit,
+    pub metric: &'a dyn Fn(&SystemSample) -> Option<f64>,
+    pub detail: String,
+}
+
+/// Draws one gauge in the width that is available.
+/// Rates have no natural maximum, so they use the same scale as their chart.
+pub fn show(ui: &mut Ui, history: &History, style: Gauges, gauge: &Gauge<'_>) {
+    let palette = theme::palette(ui);
+    let metric = |sample: &SystemSample| (gauge.metric)(sample).filter(|value| value.is_finite());
+    let value = history.latest().and_then(metric);
+    let peak = history.samples().filter_map(metric).reduce(f64::max);
+    let top = gauge.unit.axis_top(peak.unwrap_or(0.0));
+    let level = |value: f64| (value / top).clamp(0.0, 1.0) as f32;
+    let marks = Marks {
+        painter: ui.painter().clone(),
+        fill: gauge.color,
+        track: palette.track,
+        mark: palette.text,
+        value: value.map(level),
+        peak: peak.map(level),
+    };
+
+    let (tile, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::hover());
+    let row = |top: f32, bottom: f32| {
+        Rect::from_min_max(
+            tile.left_top() + vec2(0.0, top),
+            tile.right_top() + vec2(0.0, bottom),
+        )
+    };
+    let left = Layout::left_to_right(Align::Center);
+    let centered = Layout::centered_and_justified(eframe::egui::Direction::LeftToRight);
+    let name = RichText::new(gauge.name).color(gauge.color);
+    let detail = |size: f32| RichText::new(&gauge.detail).size(size);
+    let number = |ui: &Ui, width: f32, size: [f32; 2], color: Color32| {
+        let text = value.map_or(format::MISSING.into(), |value| gauge.unit.text(value));
+        fitted(ui, &text, gauge.unit, width, size, color)
+    };
+    // The name, value and detail in rows, as the styles without an arc or a history have them.
+    let labels = |ui: &mut Ui, indent: f32, color: Color32| {
+        let row = |top, bottom| row(top, bottom).with_min_x(tile.left() + indent);
+        let text = number(ui, tile.width() - indent, [27.0, 16.0], color);
+        put(ui, row(21.0, 55.0), left, text);
+        put(ui, row(56.0, 74.0), left, detail(13.0));
+    };
+    let header = |ui: &mut Ui, indent: f32| {
+        let row = row(0.0, 18.0).with_min_x(tile.left() + indent);
+        put(ui, row, left, name.clone());
+    };
+    let header_with_peak = |ui: &mut Ui| {
+        header(ui, 0.0);
+        if let Some(peak) = peak.filter(|_| tile.width() >= 130.0) {
+            let text = RichText::new(gauge.unit.text(peak)).small().weak();
+            let right = Layout::right_to_left(Align::Center);
+            let place = put(ui, row(0.0, 18.0), right, text);
+            // The same mark as on the gauge.
+            let mark = Rect::from_center_size(place.left_center() - vec2(5.0, 0.0), vec2(2.0, 9.0));
+            ui.painter().rect_filled(mark, 0, palette.text);
+        }
+    };
+
+    match style {
+        Gauges::None => {}
+        Gauges::Values => {
+            header(ui, 0.0);
+            labels(ui, 0.0, gauge.color);
+        }
+        Gauges::Bowl | Gauges::SegmentedArc => {
+            header_with_peak(ui);
+            let arc = Arc::new(row(24.0, 82.0), 8.0, 1.2);
+            marks.arc(&arc, style == Gauges::SegmentedArc);
+            let width = 2.0 * arc.radius.x - 2.0 * arc.thickness;
+            let place = Rect::from_center_size(arc.center - vec2(0.0, 14.0), vec2(width, 28.0));
+            let text = number(ui, width, [22.0, 13.0], gauge.color);
+            put(ui, place, centered, text);
+            put(ui, row(82.0, 98.0), centered, detail(12.0));
+        }
+        Gauges::Needle => {
+            header_with_peak(ui);
+            // The hub hangs below the center.
+            let arc = Arc::new(row(24.0, 68.0), 6.0, 1.0);
+            marks.arc(&arc, false);
+            if let Some(value) = marks.value {
+                let ends = [arc.center, arc.at(value, -arc.thickness / 2.0 - 1.0)];
+                marks
+                    .painter
+                    .line_segment(ends, Stroke::new(3.0, gauge.color));
+                marks.painter.circle_filled(arc.center, 4.0, gauge.color);
+            }
+            let text = number(ui, tile.width(), [22.0, 13.0], gauge.color);
+            put(ui, row(72.0, 98.0), centered, text);
+            // There is no room for the detail.
+            response.on_hover_text(&gauge.detail);
+        }
+        Gauges::LeftBar => {
+            header(ui, 28.0);
+            labels(ui, 28.0, gauge.color);
+            let rail = Rect::from_min_size(tile.min + vec2(0.0, 6.0), vec2(22.0, 76.0));
+            marks.rail(rail, palette.header);
+        }
+        Gauges::BottomBar | Gauges::SegmentedBar => {
+            header(ui, 0.0);
+            labels(ui, 0.0, gauge.color);
+            marks.bar(row(85.0, 93.0), style == Gauges::SegmentedBar);
+        }
+        Gauges::HistoryLine | Gauges::HistoryBars => {
+            header_with_peak(ui);
+            let text = number(ui, tile.width(), [22.0, 13.0], gauge.color);
+            let place = put(ui, row(19.0, 44.0), left, text);
+            let font = FontId::proportional(11.0);
+            let short = ui.painter().layout_no_wrap(
+                gauge.detail.clone(),
+                font.clone(),
+                Color32::PLACEHOLDER,
+            );
+            // The value and its detail share a row where both fit.
+            if place.right() + 8.0 + short.size().x <= tile.right() {
+                let right = Layout::right_to_left(Align::Center);
+                put(ui, row(22.0, 44.0), right, detail(11.0));
+            }
+            let area = row(48.0, 98.0);
+            marks.scale(area);
+            if style == Gauges::HistoryBars {
+                marks.history_bars(area, history, &metric, top);
+            } else {
+                let middle = area.center().y + HISTORY_TOP / 2.0;
+                marks.dashes([pos2(area.left(), middle), pos2(area.right(), middle)]);
+                marks.history_line(area, history, &metric, top, 1.0);
+            }
+        }
+        Gauges::HistoryBackdrop => {
+            // Up to the dividers beside the tile. The text is drawn over it.
+            let area = tile.expand2(vec2(11.0, 0.0)).intersect(ui.clip_rect());
+            marks.history_line(area, history, &metric, top, 0.5);
+            header_with_peak(ui);
+            labels(ui, 0.0, palette.text);
+        }
+    }
+}
+
+/// Places text without changing the layout around it. Returns where it is.
+fn put(
+    ui: &mut Ui,
+    place: Rect,
+    layout: Layout,
+    text: impl Into<eframe::egui::WidgetText>,
+) -> Rect {
+    let builder = UiBuilder::new().max_rect(place).layout(layout);
+    let label = Label::new(text).truncate();
+    ui.scope_builder(builder, |ui| ui.add(label).rect).inner
+}
+
+/// A value with a smaller unit. Both shrink where the widest value would not fit, so that the size does not change
+/// from one reading to the next.
+fn fitted(
+    ui: &Ui,
+    text: &str,
+    unit: Unit,
+    width: f32,
+    size: [f32; 2],
+    color: Color32,
+) -> LayoutJob {
+    let job = |text: &str, size: [f32; 2]| {
+        let mut job = LayoutJob::default();
+        let fonts = size.map(FontId::proportional);
+        let [large, small] = ui.fonts_mut(|all| [0, 1].map(|index| all.row_height(&fonts[index])));
+        // Text is aligned by its lower edge, so the unit is raised by as much as the number reaches lower.
+        let heights = [large, small + (large - small) * 0.17];
+        let (number, unit) = text.split_at(text.find(' ').unwrap_or(text.len()));
+        for ((text, font), height) in [number, unit].into_iter().zip(fonts).zip(heights) {
+            let format = TextFormat {
+                valign: Align::BOTTOM,
+                line_height: Some(height),
+                ..TextFormat::simple(font, color)
+            };
+            job.append(text, 0.0, format);
+        }
+        job
+    };
+    let widest = match unit {
+        Unit::Percent => "100.0%",
+        Unit::Rate => "888.8 MB/s",
+    };
+    let widest = ui.painter().layout_job(job(widest, size)).size().x;
+    let scale = (width / widest).min(1.0);
+    // Smaller than this is hard to read; the end is cut instead.
+    job(
+        text,
+        [(size[0] * scale).max(15.0), (size[1] * scale).max(9.0)],
+    )
+}
+
+/// The upper half of an ellipse, from left to right.
+struct Arc {
+    center: Pos2,
+    radius: Vec2,
+    thickness: f32,
+}
+
+impl Arc {
+    /// The largest that fits, at most `widening` times as wide as it is high.
+    fn new(area: Rect, thickness: f32, widening: f32) -> Self {
+        let across = (area.width() / 2.0 - thickness / 2.0 - 1.0).max(1.0);
+        let height = (area.height() - thickness / 2.0 - 1.0).min(across);
+        Self {
+            center: area.center_bottom(),
+            radius: vec2((height * widening).min(across), height),
+            thickness,
+        }
+    }
+
+    fn at(&self, fraction: f32, outward: f32) -> Pos2 {
+        let angle = PI * (1.0 - fraction);
+        self.center + vec2(angle.cos(), -angle.sin()) * (self.radius + Vec2::splat(outward))
+    }
+
+    fn line(&self, from: f32, to: f32, color: Color32) -> Shape {
+        const STEPS: u8 = 48;
+        let steps = (f32::from(STEPS) * (to - from)).ceil().max(2.0) as u8;
+        let points = (0..=steps)
+            .map(|step| from + (to - from) * f32::from(step) / f32::from(steps))
+            .map(|fraction| self.at(fraction, 0.0));
+        Shape::line(points.collect(), Stroke::new(self.thickness, color))
+    }
+}
+
+type Metric<'a> = &'a dyn Fn(&SystemSample) -> Option<f64>;
+
+/// What is common to the drawings. Levels are parts of the full scale, or `None` without a reading.
+struct Marks {
+    painter: Painter,
+    fill: Color32,
+    track: Color32,
+    mark: Color32,
+    value: Option<f32>,
+    peak: Option<f32>,
+}
+
+impl Marks {
+    fn arc(&self, arc: &Arc, segmented: bool) {
+        if segmented {
+            // Gaps of about two points between the smoothed ends.
+            let gap = 1.4 / (PI * arc.radius.x);
+            for (index, color) in self.segments() {
+                let from = f32::from(index) / f32::from(SEGMENTS);
+                let to = f32::from(index + 1) / f32::from(SEGMENTS);
+                self.painter.add(arc.line(from + gap, to - gap, color));
+            }
+        } else {
+            self.painter.add(arc.line(0.0, 1.0, self.track));
+            if let Some(value) = self.value.filter(|value| *value > 0.0) {
+                self.painter.add(arc.line(0.0, value, self.fill));
+            }
+        }
+        if let Some(peak) = self.peak {
+            let half = arc.thickness / 2.0;
+            let ends = [arc.at(peak, -half - 2.0), arc.at(peak, half + 1.0)];
+            self.painter.line_segment(ends, self.mark_line());
+        }
+    }
+
+    fn segments(&self) -> impl Iterator<Item = (u8, Color32)> {
+        let lit = (self.value.unwrap_or(0.0) * f32::from(SEGMENTS)).round() as u8;
+        let (fill, track) = (self.fill, self.track);
+        (0..SEGMENTS).map(move |index| (index, if index < lit { fill } else { track }))
+    }
+
+    fn mark_line(&self) -> Stroke {
+        Stroke::new(2.0, self.mark)
+    }
+
+    fn rail(&self, rail: Rect, empty: Color32) {
+        let border = Stroke::new(1.0, self.track);
+        self.painter
+            .rect(rail, 0, empty, border, eframe::egui::StrokeKind::Inside);
+        let inner = rail.shrink2(vec2(1.0, 2.0));
+        let at = |level: f32| inner.bottom() - inner.height() * level;
+        if let Some(value) = self.value {
+            self.painter
+                .rect_filled(inner.with_min_y(at(value)), 0, self.fill);
+        }
+        if let Some(peak) = self.peak {
+            self.painter
+                .hline(rail.x_range(), at(peak), self.mark_line());
+        }
+    }
+
+    fn bar(&self, area: Rect, segmented: bool) {
+        if segmented {
+            const GAP: f32 = 2.0;
+            let count = f32::from(SEGMENTS);
+            let width = (area.width() - GAP * (count - 1.0)) / count;
+            for (index, color) in self.segments() {
+                let x = area.left() + f32::from(index) * (width + GAP);
+                let segment = Rect::from_min_size(pos2(x, area.top() + 1.0), vec2(width, 6.0));
+                self.painter.rect_filled(segment, 0, color);
+            }
+        } else {
+            let bar = area.shrink2(vec2(0.0, 1.5));
+            self.painter.rect_filled(bar, 2.5, self.track);
+            if let Some(value) = self.value.filter(|value| *value > 0.0) {
+                let width = (bar.width() * value).max(bar.height());
+                self.painter
+                    .rect_filled(bar.with_max_x(bar.left() + width), 2.5, self.fill);
+            }
+        }
+        if let Some(peak) = self.peak {
+            let x =
+                (area.left() + area.width() * peak).clamp(area.left() + 1.0, area.right() - 1.0);
+            self.painter.vline(x, area.y_range(), self.mark_line());
+        }
+    }
+
+    fn dashes(&self, ends: [Pos2; 2]) {
+        let line = Stroke::new(1.0, self.track);
+        self.painter
+            .extend(Shape::dashed_line(&ends, line, 2.0, 3.0));
+    }
+
+    /// A dashed line at full scale and a solid one at zero.
+    fn scale(&self, area: Rect) {
+        let top = area.top() + HISTORY_TOP + 0.5;
+        self.dashes([pos2(area.left(), top), pos2(area.right(), top)]);
+        let line = Stroke::new(1.0, self.track);
+        self.painter
+            .hline(area.x_range(), area.bottom() - 0.5, line);
+    }
+
+    fn history_line(
+        &self,
+        area: Rect,
+        history: &History,
+        metric: Metric<'_>,
+        top: f64,
+        opacity: f32,
+    ) {
+        let Some(now) = history.latest().map(|sample| sample.elapsed) else {
+            return;
+        };
+        let span = history.span().as_secs_f64();
+        let bottom = area.bottom() - 1.0;
+        // The dot at the end stays inside.
+        let width = (area.width() - 3.0).max(1.0);
+        let place = |[at, value]: [f64; 2]| {
+            let level = (value / top).clamp(0.0, 1.0) as f32;
+            pos2(
+                area.left() + width * (1.0 - (now - at) / span) as f32,
+                bottom - (bottom - area.top() - HISTORY_TOP) * level,
+            )
+        };
+        let mut peak: Option<Pos2> = None;
+        // Two points for every two pixels is as much as a line can show.
+        for run in history.runs(span / f64::from(width) * 2.0, metric) {
+            let line: Vec<Pos2> = run.into_iter().map(place).collect();
+            let mut below = Mesh::default();
+            for (index, point) in (0_u32..).zip(&line) {
+                let shade = self.fill.gamma_multiply(0.24);
+                below.colored_vertex(*point, shade);
+                below.colored_vertex(pos2(point.x, bottom), shade);
+                if index > 0 {
+                    let corner = index * 2;
+                    below.add_triangle(corner - 2, corner - 1, corner);
+                    below.add_triangle(corner - 1, corner, corner + 1);
+                }
+                // The latest of equal peaks. A higher level has a smaller y.
+                if peak.is_none_or(|peak| point.y <= peak.y) {
+                    peak = Some(*point);
+                }
+            }
+            self.painter.add(below);
+            let color = self.fill.gamma_multiply(opacity);
+            self.painter.add(Shape::line(line, Stroke::new(1.5, color)));
+        }
+        if let Some(peak) = peak {
+            let top = (peak.y - 3.0).max(area.top());
+            self.painter
+                .vline(peak.x, top..=top + 7.0, self.mark_line());
+        }
+        if let Some(value) = history.latest().and_then(metric) {
+            self.painter
+                .circle_filled(place([now, value]), 2.5, self.fill);
+        }
+    }
+
+    fn history_bars(&self, area: Rect, history: &History, metric: Metric<'_>, top: f64) {
+        let intervals = if area.width() < 92.0 { 12 } else { 24 };
+        let (bars, peak) = bars(history, metric, intervals);
+        let bottom = area.bottom() - 1.0;
+        let pitch = area.width() / bars.len() as f32;
+        for (index, value) in bars.iter().enumerate() {
+            let Some(value) = value else { continue };
+            let left = (index as f32 * pitch).round();
+            let width = (((index + 1) as f32 * pitch).round() - left - 2.0).max(1.0);
+            let level = (value / top).clamp(0.0, 1.0) as f32;
+            let height = ((bottom - area.top() - HISTORY_TOP) * level).max(2.0);
+            let color = if index == intervals {
+                self.fill
+            } else {
+                self.fill.gamma_multiply(0.5)
+            };
+            let corner = pos2(area.left() + left, bottom - height);
+            self.painter
+                .rect_filled(Rect::from_min_size(corner, vec2(width, height)), 0, color);
+            if Some(index) == peak {
+                let cap = Align2::LEFT_BOTTOM.anchor_size(corner, vec2(width, 2.0));
+                self.painter.rect_filled(cap, 0, self.mark);
+            }
+        }
+    }
+}
+
+/// The highest value in each interval, oldest first, and the latest of the highest bars.
+///
+/// Bars cover fixed intervals of time, so a sample stays in its bar as time passes. One extra bar holds the oldest
+/// part of the history while the newest one fills.
+fn bars(
+    history: &History,
+    metric: Metric<'_>,
+    intervals: usize,
+) -> (Vec<Option<f64>>, Option<usize>) {
+    let mut bars = vec![None; intervals + 1];
+    let mut peak: Option<(usize, f64)> = None;
+    let seconds = history.span().as_secs_f64() / intervals as f64;
+    let newest = history
+        .latest()
+        .map_or(0.0, |sample| (sample.elapsed / seconds).floor());
+    for sample in history.samples() {
+        let age = (newest - (sample.elapsed / seconds).floor()) as usize;
+        let (Some(value), Some(bar)) = (metric(sample), intervals.checked_sub(age)) else {
+            continue;
+        };
+        bars[bar] = Some(value.max(bars[bar].unwrap_or(0.0)));
+        if peak.is_none_or(|(_, highest)| value >= highest) {
+            peak = Some((bar, value));
+        }
+    }
+    (bars, peak.map(|(bar, _)| bar))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn bars_keep_the_highest_value_and_leave_gaps() {
+        let mut history = History::new(Duration::from_secs(40));
+        for (elapsed, cpu) in [
+            (0.0, Some(10.0)),
+            (5.0, Some(90.0)),
+            (12.0, None),
+            (21.0, Some(90.0)),
+            (33.0, Some(20.0)),
+        ] {
+            let mut sample = SystemSample {
+                elapsed,
+                ..SystemSample::default()
+            };
+            sample.cpu.total = cpu;
+            history.push(sample, Duration::from_secs(20));
+        }
+        let metric = |sample: &SystemSample| sample.cpu.total.map(f64::from);
+        let (values, peak) = bars(&history, &metric, 4);
+        assert_eq!(values, [None, Some(90.0), None, Some(90.0), Some(20.0)]);
+        assert_eq!(peak, Some(3));
+        let empty = History::new(Duration::from_secs(40));
+        assert_eq!(bars(&empty, &metric, 4), (vec![None; 5], None));
+    }
+
+    #[test]
+    fn arcs_fit_their_area_at_any_width() {
+        for width in [1.0, 40.0, 83.0, 150.0, 900.0] {
+            let area = Rect::from_min_size(Pos2::ZERO, vec2(width, 58.0));
+            let arc = Arc::new(area, 8.0, 1.2);
+            assert!(arc.radius.min_elem() >= 1.0);
+            assert!(arc.radius.x <= (width / 2.0 - 5.0).max(1.0));
+            assert!(arc.at(0.5, 5.0).y >= 0.0);
+        }
+    }
+}

@@ -4,6 +4,7 @@
 mod app;
 mod finishes;
 mod format;
+mod gauges;
 mod pages;
 mod processes;
 mod settings;

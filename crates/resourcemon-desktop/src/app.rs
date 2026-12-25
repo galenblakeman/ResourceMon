@@ -275,9 +275,11 @@ impl App {
             ui.separator();
             let note = "Current values above the charts on the overview.";
             choice(ui, "Gauges", note, |ui| {
-                for (gauges, name) in [(Gauges::Bowl, "Bowl"), (Gauges::None, "None")] {
-                    ui.selectable_value(&mut settings.gauges, gauges, name);
-                }
+                select(ui, "Gauges", settings.gauges.name().into(), |ui| {
+                    for (gauges, name) in Gauges::ALL {
+                        ui.selectable_value(&mut settings.gauges, gauges, name);
+                    }
+                });
             });
             ui.separator();
             let note = "Shorter intervals use more processor time.";
@@ -565,9 +567,19 @@ mod tests {
         for snapshots in [vec![empty()], vec![full(0.0, vec![]), full(1.0, vec![])]] {
             let mut harness = harness(snapshots);
             theme::select(&harness.ctx, Theme::Copper, ChartPalette::Neon, true);
-            harness.state_mut().store.settings.gauges = Gauges::Bowl;
             for page in Page::ALL {
                 open(&mut harness, page);
+            }
+            open(&mut harness, Page::Overview);
+            for (gauges, name) in Gauges::ALL {
+                harness.state_mut().store.settings.gauges = gauges;
+                for width in [640.0, 1_100.0, 2_000.0] {
+                    harness.set_size(Vec2::new(width, 900.0));
+                    harness.run();
+                    let cpu = harness.query_all_by_label("CPU").count();
+                    // The titles of the card and the gauge.
+                    assert_eq!(cpu, if gauges == Gauges::None { 1 } else { 2 }, "{name}");
+                }
             }
         }
     }
@@ -700,7 +712,10 @@ mod tests {
                 .history
                 .push(sample, Duration::from_millis(500));
         }
-        for page in Page::ALL {
+        let pages = Page::ALL.map(|page| (page, Gauges::None));
+        let gauges = Gauges::ALL.map(|(gauges, _)| (Page::Overview, gauges));
+        for (page, gauges) in pages.into_iter().chain(gauges) {
+            harness.state_mut().store.settings.gauges = gauges;
             open(&mut harness, page);
             let started = std::time::Instant::now();
             for _ in 0..50 {
@@ -708,7 +723,11 @@ mod tests {
                 harness.state_mut().process_page.invalidate();
                 harness.step();
             }
-            println!("{}: {:.2?} a frame", page.title(), started.elapsed() / 50);
+            let (page, gauges) = (page.title(), gauges.name());
+            println!(
+                "{page}, gauges {gauges}: {:.2?} a frame",
+                started.elapsed() / 50
+            );
         }
     }
 }

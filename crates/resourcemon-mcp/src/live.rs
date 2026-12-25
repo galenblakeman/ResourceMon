@@ -1,9 +1,12 @@
 //! Collects only while someone asks: the first request starts one sampler that all of them share, and it stops after
 //! a while without requests.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex as Lock, PoisonError},
+    time::Duration,
+};
 
-use resourcemon_core::{Collector, Sampler, SamplerStatus, Snapshot};
+use resourcemon_core::{Collector, Sampler, SamplerStatus, Snapshot, UsageMeter};
 use tokio::{
     sync::Mutex,
     time::{Instant, sleep},
@@ -23,13 +26,18 @@ struct Running {
     passes: u32,
     received: Instant,
     used: Instant,
+    meter: Arc<Lock<UsageMeter>>,
 }
 
 impl Running {
     /// Takes what was collected. Returns whether collecting goes on.
     fn update(&mut self) -> bool {
         let (mut latest, mut passes) = (None, 0);
+        let mut meter = self.meter.lock().unwrap_or_else(PoisonError::into_inner);
         let status = self.sampler.drain(|snapshot| {
+            let processors = snapshot.info.logical_processors;
+            let processes = snapshot.processes.as_deref();
+            meter.observe(&snapshot.system, processes, processors, INTERVAL);
             latest = Some(snapshot);
             passes += 1;
         });
@@ -46,6 +54,8 @@ pub struct Live<F> {
     create: F,
     idle: Duration,
     running: Arc<Mutex<Option<Running>>>,
+    /// Goes on when collecting starts again.
+    meter: Arc<Lock<UsageMeter>>,
 }
 
 impl<C, F> Live<F>
@@ -58,6 +68,7 @@ where
             create,
             idle: IDLE,
             running: Arc::default(),
+            meter: Arc::default(),
         }
     }
 
@@ -88,6 +99,12 @@ where
         Err("The system did not answer in time. Try again.".into())
     }
 
+    /// What programs used while this collected.
+    pub fn usage(&self) -> UsageMeter {
+        let meter = self.meter.lock().unwrap_or_else(PoisonError::into_inner);
+        meter.clone()
+    }
+
     fn start(&self) -> Result<Running, String> {
         let create = self.create.clone();
         let sampler = Sampler::start(INTERVAL, create, || {});
@@ -110,6 +127,7 @@ where
             passes: 0,
             received: Instant::now(),
             used: Instant::now(),
+            meter: self.meter.clone(),
         })
     }
 }

@@ -16,13 +16,13 @@ use resourcemon_core::{
     milliseconds,
 };
 use resourcemon_monitor::{
-    Devices, Monitoring, captures, format,
+    Devices, Monitoring, captures, dates, format,
     measures::{self, MEASURES},
-    report::{self, Page},
+    report::{self, Page, UsageAsked},
     saved::Saved,
     settings,
 };
-use resourcemon_storage::{KEPT_DAYS, Recording};
+use resourcemon_storage::{KEPT_DAYS, Recording, USAGE_DAYS};
 use rmcp::{
     ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,
@@ -115,6 +115,40 @@ struct ListServices {
     limit: Option<usize>,
     /// Also count the processes that a service started. Default true
     include_workers: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "schemars")]
+#[serde(deny_unknown_fields)]
+struct Usage {
+    /// cpu-time, io, gpu-time, processes or last-active. Default cpu-time
+    sort: Option<String>,
+    /// Part of a program name, at most 256 characters
+    filter: Option<String>,
+    /// Where to go on, from next_offset
+    offset: Option<usize>,
+    /// 1 to 200, default 20
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "schemars")]
+#[serde(deny_unknown_fields)]
+struct UsageHistory {
+    /// The last 1 to 840 hours. Use either this or the dates
+    hours: Option<u32>,
+    /// The first day, such as 2026-01-31, in the time zone of the computer
+    start_date: Option<String>,
+    /// The last day, at most 35 days with the first. Default: the same as start_date
+    end_date: Option<String>,
+    /// cpu-time, io, gpu-time, processes or last-active. Default cpu-time
+    sort: Option<String>,
+    /// Part of a program name, at most 256 characters
+    filter: Option<String>,
+    /// Where to go on, from next_offset
+    offset: Option<usize>,
+    /// 1 to 200, default 20
+    limit: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -390,6 +424,48 @@ where
         report::services(live.system.time, &services, list(&live), &asked, page)
     }
 
+    async fn usage(&self, asked: Usage) -> Result<Value, String> {
+        let filter = filter(asked.filter)?;
+        let asked = UsageAsked {
+            sort: asked.sort.as_deref().unwrap_or("cpu-time"),
+            filter: &filter,
+            page: Page {
+                offset: asked.offset.unwrap_or(0),
+                limit: within("limit", asked.limit, 20, 1..=200)?,
+                top: 0,
+            },
+        };
+        let live = self.live.snapshot().await?;
+        let meter = self.live.usage();
+        let mut value = report::usage(&meter.totals, live.processes.as_deref(), &asked)?;
+        value["start_utc"] = json!(meter.since.map(format::utc));
+        Ok(value)
+    }
+
+    fn usage_history(&self, asked: UsageHistory) -> Result<Value, String> {
+        let range = match (asked.hours, &asked.start_date, &asked.end_date) {
+            (Some(_), None, None) => {
+                dates::last_hours(within("hours", asked.hours, 24, 1..=USAGE_DAYS * 24)?)
+            }
+            (None, Some(first), last) => {
+                let last = last.as_ref().unwrap_or(first);
+                dates::days(dates::date(first)?, dates::date(last)?)?
+            }
+            _ => return Err("Use either hours, or start_date and end_date.".into()),
+        };
+        let filter = filter(asked.filter)?;
+        let asked = UsageAsked {
+            sort: asked.sort.as_deref().unwrap_or("cpu-time"),
+            filter: &filter,
+            page: Page {
+                offset: asked.offset.unwrap_or(0),
+                limit: within("limit", asked.limit, 20, 1..=200)?,
+                top: 0,
+            },
+        };
+        report::saved_usage(&self.saved()?, range, &asked)
+    }
+
     async fn startup(asked: StartupApps) -> Result<Value, String> {
         let filter = filter(asked.filter)?;
         let page = Page {
@@ -575,6 +651,20 @@ where
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn list_services(&self, asked: Parameters<ListServices>) -> CallToolResult {
         reply(self.services(asked.0).await)
+    }
+
+    /// What each program used while this server collected readings, which it does during requests and for 30 seconds
+    /// after the last one. Includes programs that ended. For longer times use get_usage_history.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn get_usage(&self, asked: Parameters<Usage>) -> CallToolResult {
+        reply(self.usage(asked.0).await)
+    }
+
+    /// What each program used in the last hours or on past days, up to 35, while the app ran. cpu_seconds are of one
+    /// logical processor. The hours are whole, so a range can begin and end up to an hour off.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn get_usage_history(&self, asked: Parameters<UsageHistory>) -> CallToolResult {
+        reply(self.usage_history(asked.0))
     }
 
     /// What Windows starts when someone signs in, and whether it is switched on. How long each takes is not measured.
@@ -805,7 +895,7 @@ mod tests {
         let mut client = Client::new(folder.path()).await;
         let answer = client.ask("tools/list", json!({})).await;
         let tools = answer["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 15);
+        assert_eq!(tools.len(), 17);
         for tool in tools {
             assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");
             assert!(tool["description"].as_str().unwrap().len() > 20);
@@ -845,6 +935,17 @@ mod tests {
             ("list_services", json!({ "sort": "pid" })),
             ("list_services", json!({ "limit": 0 })),
             ("get_startup_apps", json!({ "limit": 0 })),
+            ("get_usage", json!({ "sort": "name" })),
+            ("get_usage_history", json!({})),
+            ("get_usage_history", json!({ "hours": 841 })),
+            (
+                "get_usage_history",
+                json!({ "hours": 1, "start_date": "2026-01-01" }),
+            ),
+            (
+                "get_usage_history",
+                json!({ "start_date": "2026-01-01", "end_date": "2026-03-01" }),
+            ),
             ("get_port_owner", json!({ "port": 0 })),
             ("get_port_owner", json!({ "port": 65_536 })),
             ("get_port_owner", json!({})),

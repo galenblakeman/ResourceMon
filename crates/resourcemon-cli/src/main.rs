@@ -13,12 +13,13 @@ use std::{
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{
-    Collector, Connections, History, ProcessQuery, ProcessSample, Snapshot, SortKey, milliseconds,
+    Collector, Connections, History, ProcessQuery, ProcessSample, Snapshot, SortKey, UsageMeter,
+    milliseconds,
 };
 use resourcemon_monitor::{
-    Devices, Monitoring, captures, csv, format,
+    Devices, Monitoring, captures, csv, dates, format,
     measures::{self, MEASURES},
-    report::{self, Page},
+    report::{self, Page, UsageAsked},
     saved::{MAX_DETAIL, Saved},
     settings,
 };
@@ -82,6 +83,27 @@ enum Command {
         /// Leave out the processes that a service started
         #[arg(long)]
         without_workers: bool,
+    },
+    /// What each program uses during some seconds, added up
+    Usage {
+        /// How many seconds to observe
+        #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=60))]
+        seconds: u32,
+        #[command(flatten)]
+        chosen: Programs,
+    },
+    /// What each program used on past days, as the app saved it
+    UsageHistory {
+        /// The last hours instead of days
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=840), conflicts_with_all = ["days", "ending"])]
+        hours: Option<u32>,
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=35))]
+        days: u32,
+        /// The last day, such as 2026-01-31. Otherwise today
+        #[arg(long, value_parser = dates::date)]
+        ending: Option<dates::Date>,
+        #[command(flatten)]
+        chosen: Programs,
     },
     /// What Windows starts when someone signs in
     Startup {
@@ -158,6 +180,29 @@ struct Processes {
     /// How many to show. 0 shows all
     #[arg(long, default_value_t = 10)]
     top: usize,
+}
+
+#[derive(Args)]
+struct Programs {
+    /// cpu-time, io, gpu-time, processes or last-active
+    #[arg(long, default_value = "cpu-time")]
+    sort: String,
+    /// Only programs with this in their name
+    #[arg(long, default_value = "")]
+    filter: String,
+    /// How many to show. 0 shows all
+    #[arg(long, default_value_t = 20)]
+    top: usize,
+}
+
+impl Programs {
+    fn asked(&self) -> UsageAsked<'_> {
+        UsageAsked {
+            sort: &self.sort,
+            filter: &self.filter,
+            page: first(self.top),
+        }
+    }
 }
 
 #[derive(Args)]
@@ -286,6 +331,23 @@ fn run(cli: &Cli) -> Result<String, String> {
             let value = report::services(live.system.time, &services, processes, &asked, page)?;
             (value, text::services)
         }
+        Command::Usage { seconds, chosen } => (usage(*seconds, chosen)?, text::usage),
+        Command::UsageHistory {
+            hours,
+            days,
+            ending,
+            chosen,
+        } => {
+            let range = match hours {
+                Some(hours) => dates::last_hours(*hours),
+                None => {
+                    let last = ending.unwrap_or_else(dates::today);
+                    dates::days(dates::days_before(last, days - 1), last)?
+                }
+            };
+            let value = report::saved_usage(&Saved::open()?, range, &chosen.asked())?;
+            (value, text::usage)
+        }
         Command::Startup {
             filter,
             windows_tasks,
@@ -373,6 +435,32 @@ fn live() -> Result<Snapshot, String> {
     collector.collect();
     thread::sleep(Duration::from_secs(1));
     Ok(collector.collect())
+}
+
+/// Adds up what programs use while this waits.
+fn usage(seconds: u32, chosen: &Programs) -> Result<Value, String> {
+    // A wrong name should not take a minute to notice.
+    report::usage_sort(&chosen.sort)?;
+    let interval = Duration::from_secs(1);
+    let mut collector = SystemCollector::new().map_err(|error| error.to_string())?;
+    let mut meter = UsageMeter::default();
+    let mut live = collector.collect();
+    let mut observe = |live: &Snapshot| {
+        let processors = live.info.logical_processors;
+        meter.observe(
+            &live.system,
+            live.processes.as_deref(),
+            processors,
+            interval,
+        );
+    };
+    observe(&live);
+    for _ in 0..seconds {
+        thread::sleep(interval);
+        live = collector.collect();
+        observe(&live);
+    }
+    report::usage(&meter.totals, live.processes.as_deref(), &chosen.asked())
 }
 
 /// The devices that the app shows, or its defaults when its settings cannot be read.

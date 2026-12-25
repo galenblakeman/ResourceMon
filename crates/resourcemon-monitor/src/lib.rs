@@ -3,6 +3,7 @@
 
 pub mod captures;
 pub mod csv;
+pub mod dates;
 pub mod devices;
 pub mod format;
 pub mod measures;

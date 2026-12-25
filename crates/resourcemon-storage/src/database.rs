@@ -6,14 +6,52 @@ use std::{
     time::Duration,
 };
 
-use resourcemon_core::Trend;
+use resourcemon_core::{Trend, UsageTotals, Used};
 use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 
-const VERSION: i32 = 1;
+/// What each version added. A file gets the steps that it does not have yet.
+const STEPS: [&str; 2] = [
+    "CREATE TABLE recordings (
+        id INTEGER PRIMARY KEY,
+        last INTEGER NOT NULL,
+        data BLOB NOT NULL
+    );
+    CREATE INDEX recordings_by_time ON recordings (last);
+    CREATE TABLE trends (
+        minute INTEGER NOT NULL,
+        measure TEXT NOT NULL,
+        device TEXT NOT NULL,
+        average REAL NOT NULL,
+        least REAL NOT NULL,
+        most REAL NOT NULL,
+        peak INTEGER NOT NULL,
+        seconds REAL NOT NULL,
+        PRIMARY KEY (minute, measure, device)
+    ) WITHOUT ROWID;",
+    // What programs used, by whole hours since 1970.
+    "CREATE TABLE hours (
+        hour INTEGER PRIMARY KEY,
+        seconds REAL NOT NULL,
+        busy REAL NOT NULL
+    );
+    CREATE TABLE usage (
+        hour INTEGER NOT NULL,
+        program TEXT NOT NULL,
+        cpu REAL NOT NULL,
+        io REAL NOT NULL,
+        gpu REAL,
+        processes INTEGER NOT NULL,
+        last INTEGER,
+        PRIMARY KEY (hour, program)
+    ) WITHOUT ROWID;",
+];
+const VERSION: usize = STEPS.len();
 /// The file never grows beyond this many pages of 4 KiB, which is 256 MiB.
 const MAX_PAGES: u32 = 65_536;
 /// Minutes that one query returns: seven days.
 pub const MAX_TRENDS: u32 = 7 * 24 * 60;
+/// Programs that one query returns.
+const MAX_USED: u32 = 10_000;
 
 type Result<T> = std::result::Result<T, rusqlite::Error>;
 
@@ -28,6 +66,14 @@ pub struct Bounds {
     pub newest: Option<i64>,
     /// The first and the last minute with averages.
     pub minutes: Option<(i64, i64)>,
+}
+
+/// What to delete.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Kinds {
+    pub recordings: bool,
+    pub trends: bool,
+    pub usage: bool,
 }
 
 /// Why a database cannot be used.
@@ -80,34 +126,15 @@ impl Database {
         // In KiB.
         connection.pragma_update(None, "cache_size", -512)?;
         let version: i32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        match version {
-            0 => connection.execute_batch(&format!(
-                "BEGIN;
-                CREATE TABLE recordings (
-                    id INTEGER PRIMARY KEY,
-                    last INTEGER NOT NULL,
-                    data BLOB NOT NULL
-                );
-                CREATE INDEX recordings_by_time ON recordings (last);
-                CREATE TABLE trends (
-                    minute INTEGER NOT NULL,
-                    measure TEXT NOT NULL,
-                    device TEXT NOT NULL,
-                    average REAL NOT NULL,
-                    least REAL NOT NULL,
-                    most REAL NOT NULL,
-                    peak INTEGER NOT NULL,
-                    seconds REAL NOT NULL,
-                    PRIMARY KEY (minute, measure, device)
-                ) WITHOUT ROWID;
-                PRAGMA user_version = {VERSION};
-                COMMIT;"
-            ))?,
-            VERSION => {}
-            _ => {
-                let newer = "a newer version of ResourceMon made the file";
-                return Err(Unusable::Other(newer.into()));
-            }
+        let missing = usize::try_from(version).ok();
+        let Some(missing) = missing.and_then(|version| STEPS.get(version..)) else {
+            let newer = "a newer version of ResourceMon made the file";
+            return Err(Unusable::Other(newer.into()));
+        };
+        if !missing.is_empty() {
+            let steps = missing.concat();
+            let steps = format!("BEGIN; {steps} PRAGMA user_version = {VERSION}; COMMIT;");
+            connection.execute_batch(&steps)?;
         }
         // Finds damage that would otherwise show up at some later reading.
         let sound: String = connection.pragma_query_value(None, "quick_check", |row| row.get(0))?;
@@ -120,15 +147,18 @@ impl Database {
     /// Opens the database beside the program that writes it, without changing it.
     pub fn open_to_read(path: &Path) -> std::result::Result<Self, String> {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let open = || -> Result<(Self, i32)> {
+        let open = || -> Result<(Self, usize)> {
             let connection = Connection::open_with_flags(path, flags)?;
             connection.busy_timeout(Duration::from_secs(5))?;
             connection.pragma_update(None, "cache_size", -512)?;
-            let version = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            let version: i32 =
+                connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            let version = usize::try_from(version).unwrap_or_default();
             Ok((Self { connection }, version))
         };
         match open().map_err(|error| error.to_string())? {
-            (database, VERSION) => Ok(database),
+            // An app that was not started since an update leaves an older one.
+            (database, 1..=VERSION) => Ok(database),
             (_, version) => Err(format!("it has version {version}, not {VERSION}")),
         }
     }
@@ -221,25 +251,97 @@ impl Database {
         Ok(trends)
     }
 
-    /// Deletes recordings that ended before `recordings` and minutes before `trends`. Those from a future that a
+    /// Adds what programs used to an hour, all or nothing.
+    pub fn save_usage(&mut self, hour: i64, totals: &UsageTotals) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "INSERT INTO hours VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET
+                seconds = min(3600, seconds + excluded.seconds), busy = busy + excluded.busy",
+            params![hour, totals.seconds, totals.busy],
+        )?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO usage VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                ON CONFLICT DO UPDATE SET
+                    cpu = cpu + excluded.cpu,
+                    io = io + excluded.io,
+                    gpu = coalesce(gpu + excluded.gpu, gpu, excluded.gpu),
+                    processes = processes + excluded.processes,
+                    last = coalesce(max(last, excluded.last), last, excluded.last)",
+            )?;
+            for (program, used) in &totals.programs {
+                if used.last.is_none() && used.processes == 0 {
+                    continue;
+                }
+                insert.execute(params![
+                    hour,
+                    &**program,
+                    used.cpu,
+                    used.io,
+                    used.gpu,
+                    used.processes,
+                    used.last
+                ])?;
+            }
+        }
+        transaction.commit()
+    }
+
+    /// What programs used from one hour until another, the last one not included.
+    pub fn usage(&self, from: i64, to: i64) -> Result<UsageTotals> {
+        let mut totals = UsageTotals::default();
+        if !self.connection.table_exists(None, "usage")? {
+            return Ok(totals);
+        }
+        let sql = "SELECT total(seconds), total(busy) FROM hours WHERE hour >= ?1 AND hour < ?2";
+        let read = |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?));
+        (totals.seconds, totals.busy) = self.connection.query_row(sql, [from, to], read)?;
+        let mut query = self.connection.prepare(
+            "SELECT program, sum(cpu), sum(io), sum(gpu), sum(processes), max(last) FROM usage
+            WHERE hour >= ?1 AND hour < ?2 GROUP BY program ORDER BY sum(cpu) DESC LIMIT ?3",
+        )?;
+        let rows = query.query_map(params![from, to, MAX_USED], |row| {
+            let used = Used {
+                cpu: row.get(1)?,
+                io: row.get(2)?,
+                gpu: row.get(3)?,
+                processes: row.get(4)?,
+                last: row.get(5)?,
+            };
+            Ok((row.get_ref(0)?.as_str()?.into(), used))
+        })?;
+        totals.programs = rows.collect::<Result<_>>()?;
+        Ok(totals)
+    }
+
+    /// Deletes recordings that ended before `recordings`, minutes before `trends` and hours before `usage`. Those from a future that a
     /// wrong clock made up go too.
-    pub fn clean(&self, now: i64, recordings: i64, trends: i64) -> Result<()> {
+    pub fn clean(&self, now: i64, recordings: i64, trends: i64, usage: i64) -> Result<()> {
         let day = 24 * 60;
         let sql = "DELETE FROM recordings WHERE last < ?1 OR last > ?2";
         self.connection
             .execute(sql, [recordings, now + day * 60_000])?;
         let sql = "DELETE FROM trends WHERE minute < ?1 OR minute > ?2";
         self.connection.execute(sql, [trends, now / 60_000 + day])?;
+        for table in ["hours", "usage"] {
+            let sql = format!("DELETE FROM {table} WHERE hour < ?1 OR hour > ?2");
+            self.connection
+                .execute(&sql, [usage, now / 3_600_000 + 24])?;
+        }
         Ok(())
     }
 
-    /// Deletes all recordings or all trends, also from the unused parts of the files.
-    pub fn clear(&self, recordings: bool, trends: bool) -> Result<()> {
-        if recordings {
-            self.connection.execute("DELETE FROM recordings", [])?;
-        }
-        if trends {
-            self.connection.execute("DELETE FROM trends", [])?;
+    /// Deletes everything of some kinds, also from the unused parts of the files.
+    pub fn clear(&self, kinds: Kinds) -> Result<()> {
+        let tables = [
+            (kinds.recordings, "recordings"),
+            (kinds.trends, "trends"),
+            (kinds.usage, "hours"),
+            (kinds.usage, "usage"),
+        ];
+        for (_, table) in tables.iter().filter(|(chosen, _)| *chosen) {
+            self.connection
+                .execute(&format!("DELETE FROM {table}"), [])?;
         }
         self.connection.execute_batch("VACUUM")?;
         let checkpoint = |_: &rusqlite::Row<'_>| Ok(());
@@ -345,7 +447,7 @@ mod tests {
         database
             .save_trends(&minutes.map(|minute| trend(minute, "", 1.0, 1.0)))
             .unwrap();
-        database.clean(now, now - 5, 999_999).unwrap();
+        database.clean(now, now - 5, 999_999, 0).unwrap();
         assert_eq!(recordings(&database, 0).len(), 2);
         let left = database.trends("cpu", 0).unwrap();
         assert_eq!(
@@ -359,7 +461,11 @@ mod tests {
         let (folder, _, database) = database();
         let secret = b"secret-program.exe".repeat(400);
         database.save_recording(1, &secret).unwrap();
-        database.clear(true, false).unwrap();
+        let recordings = Kinds {
+            recordings: true,
+            ..Default::default()
+        };
+        database.clear(recordings).unwrap();
         for file in fs::read_dir(folder.path()).unwrap() {
             let bytes = fs::read(file.unwrap().path()).unwrap();
             assert!(!bytes.windows(14).any(|part| part == b"secret-program"));
@@ -374,6 +480,79 @@ mod tests {
         let (mut database, aside) = Database::open(&path).unwrap();
         assert!(fs::read(aside.unwrap()).unwrap().starts_with(b"not a"));
         database.save_trends(&[trend(1, "", 1.0, 1.0)]).unwrap();
+    }
+
+    #[test]
+    fn usage_is_added_up_by_hour_and_forgotten() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("history.db");
+        let mut database = Database::open(&path).unwrap().0;
+        let used = |cpu, gpu, last| Used {
+            cpu,
+            io: 10.0,
+            gpu,
+            processes: 1,
+            last,
+        };
+        let totals = |programs: [(&str, Used); 2]| UsageTotals {
+            seconds: 60.0,
+            busy: 9.0,
+            programs: programs.map(|(name, used)| (name.into(), used)).into(),
+        };
+        let idle = Used::default();
+        let first = totals([("a", used(1.0, None, Some(5))), ("idle", idle)]);
+        let second = totals([
+            ("a", used(2.0, Some(0.5), None)),
+            ("b", used(4.0, None, None)),
+        ]);
+        database.save_usage(100, &first).unwrap();
+        database.save_usage(100, &second).unwrap();
+        database.save_usage(101, &second).unwrap();
+        let both = database.usage(100, 102).unwrap();
+        assert_eq!(
+            (both.seconds, both.busy, both.programs.len()),
+            (180.0, 27.0, 2)
+        );
+        let a = both.programs["a"];
+        assert_eq!((a.cpu, a.io, a.gpu), (5.0, 30.0, Some(1.0)));
+        assert_eq!((a.processes, a.last), (3, Some(5)));
+        assert_eq!(database.usage(101, 101).unwrap(), UsageTotals::default());
+
+        database.clean(101 * 3_600_000, 0, 0, 101).unwrap();
+        assert_eq!(database.usage(0, 200).unwrap().busy, 9.0);
+        let usage = Kinds {
+            usage: true,
+            ..Default::default()
+        };
+        database.clear(usage).unwrap();
+        assert_eq!(database.usage(0, 200).unwrap(), UsageTotals::default());
+    }
+
+    #[test]
+    fn a_file_of_the_first_version_keeps_its_contents() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("history.db");
+        let connection = Connection::open(&path).unwrap();
+        connection.execute_batch(STEPS[0]).unwrap();
+        connection.pragma_update(None, "user_version", 1).unwrap();
+        drop(connection);
+        // Read before the app upgrades it.
+        let old = Database::open_to_read(&path).unwrap();
+        assert_eq!(old.usage(0, 9).unwrap(), UsageTotals::default());
+        old.connection.close().unwrap();
+
+        let connection = Connection::open(&path).unwrap();
+        let sql = "INSERT INTO trends VALUES (7, 'cpu', '', 1, 1, 1, 1, 60)";
+        connection.execute(sql, []).unwrap();
+        drop(connection);
+        let (mut database, aside) = Database::open(&path).unwrap();
+        assert_eq!((aside, database.trends("cpu", 0).unwrap().len()), (None, 1));
+        let totals = UsageTotals {
+            seconds: 1.0,
+            ..Default::default()
+        };
+        database.save_usage(1, &totals).unwrap();
+        assert!(Database::open_to_read(&path).is_ok());
     }
 
     #[test]

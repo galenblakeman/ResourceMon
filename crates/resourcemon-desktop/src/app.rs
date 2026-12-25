@@ -21,7 +21,7 @@ use crate::{
     history::{self, HistoryWindow},
     keeper::Keeper,
     picture,
-    preferences::{Clear, Closed, Preferences},
+    preferences::{Closed, Preferences},
     processes::ProcessPage,
     resources::Devices,
     settings::{self, Settings, Store, Theme},
@@ -241,6 +241,7 @@ impl App {
         let interval = settings.monitoring.interval();
         let (readings, process_page) = (&mut self.readings, &mut self.process_page);
         let (keeper, captures) = (&mut self.keeper, &mut self.captures);
+        let activity = &mut self.activity;
         let devices = &mut self.devices;
         let mut received = false;
         let mut announced = Vec::new();
@@ -254,6 +255,9 @@ impl App {
             keeper.observe(&system, devices, &settings.monitoring);
             let processes = snapshot.processes.as_deref();
             let info = &readings.info;
+            let monitoring = &settings.monitoring;
+            keeper.count(&system, processes, info, monitoring);
+            activity.observe(&system, processes, info, interval);
             announced.extend(captures.observe(
                 &system,
                 processes,
@@ -596,10 +600,7 @@ impl App {
         if let Some(clear) = preferences.clear.take()
             && let Some(storage) = &self.keeper.storage
         {
-            match clear {
-                Clear::Trends => storage.clear(false, true),
-                Clear::History => storage.clear(true, false),
-            }
+            storage.clear(clear);
         }
         let Some(closed) = closed else {
             return;
@@ -1502,6 +1503,26 @@ mod tests {
         );
         assert!(harness.query_by_label_contains("other.exe").is_none());
     }
+
+    #[test]
+    fn usage_is_counted_and_can_start_again() {
+        let mut busy = process(1, "busy.exe", 50.0);
+        busy.usage.cpu = Some(50.0);
+        let mut harness = harness(vec![full(0.0, vec![busy.clone()]), full(1.0, vec![busy])]);
+        harness.get_by_label("Usage").click();
+        harness.run();
+        assert!(harness.query_all_by_label_contains("busy.exe").count() > 0);
+        harness.get_by_label("Reset").click();
+        harness.run();
+        assert_eq!(harness.query_all_by_label_contains("busy.exe").count(), 0);
+        harness.get_by_label("7 days").click();
+        wait(&mut harness, |harness| {
+            harness.query_by_label_contains("Reading").is_none()
+        });
+        harness.get_by_label("Earlier").click();
+        harness.run();
+    }
+
     #[test]
     fn readings_can_be_exported() {
         let mut harness = harness(vec![full(0.0, vec![])]);

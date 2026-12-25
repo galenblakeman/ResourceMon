@@ -15,6 +15,8 @@ use resourcemon_core::{
     DiskSample, History, MAX_PROGRAMS, Metric, NetworkSample, Rule, SortKey, SystemSample,
 };
 
+use resourcemon_storage::Kinds;
+
 use crate::{
     background::Task,
     captures,
@@ -61,12 +63,6 @@ pub enum Closed {
     Cancelled,
 }
 
-/// Saved readings that the user wants gone. This does not wait for Save.
-pub enum Clear {
-    History,
-    Trends,
-}
-
 pub struct Preferences {
     draft: Settings,
     /// Whether Windows starts ResourceMon at sign-in, before and now. Windows keeps this, not the settings file.
@@ -91,10 +87,10 @@ pub struct Preferences {
     picture: Option<TextureHandle>,
     /// A file dialog, while it is open.
     files: Task<Done>,
-    /// Taken by the application as soon as it is set.
-    pub clear: Option<Clear>,
-    /// Which of them the user is being asked about.
-    asking: Option<bool>,
+    /// What the user wants gone. Taken by the application as soon as it is set, without waiting for Save.
+    pub clear: Option<Kinds>,
+    /// What the user is being asked about, with its name.
+    asking: Option<(Kinds, &'static str)>,
     /// What is wrong with saved history.
     notice: Option<String>,
     /// The rule being added.
@@ -747,34 +743,56 @@ impl Preferences {
             note,
             &mut self.draft.monitoring.keep_trends,
         );
+        let note = "Processor time, reads and writes and GPU time of each program, by the hour, with the \
+            names of the programs. For the list Usage.";
+        toggle(
+            ui,
+            "Keep 35 days of usage by program",
+            note,
+            &mut self.draft.monitoring.keep_usage,
+        );
         ui.add_space(12.0);
         match self.asking {
             None => {
                 ui.horizontal(|ui| {
-                    if ui.button("Clear resource trends…").clicked() {
-                        self.asking = Some(true);
-                    }
-                    if ui.button("Clear saved history…").clicked() {
-                        self.asking = Some(false);
+                    let none = Kinds::default();
+                    let kinds = [
+                        (
+                            Kinds {
+                                usage: true,
+                                ..none
+                            },
+                            "usage by program",
+                        ),
+                        (
+                            Kinds {
+                                trends: true,
+                                ..none
+                            },
+                            "resource trends",
+                        ),
+                        (
+                            Kinds {
+                                recordings: true,
+                                ..none
+                            },
+                            "saved history",
+                        ),
+                    ];
+                    for (kinds, what) in kinds {
+                        if ui.button(format!("Clear {what}…")).clicked() {
+                            self.asking = Some((kinds, what));
+                        }
                     }
                 });
             }
-            Some(trends) => {
-                let what = if trends {
-                    "resource trends"
-                } else {
-                    "saved history"
-                };
+            Some((kinds, what)) => {
                 ui.label(format!(
                     "Delete all {what} from this computer? This cannot be undone."
                 ));
                 ui.horizontal(|ui| {
                     if ui.button("Delete").clicked() {
-                        self.clear = Some(if trends {
-                            Clear::Trends
-                        } else {
-                            Clear::History
-                        });
+                        self.clear = Some(kinds);
                         self.asking = None;
                     }
                     if ui.button("Keep").clicked() {

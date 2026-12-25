@@ -8,8 +8,8 @@ use std::time::SystemTime;
 use resourcemon_core::{
     Connections, DiskSample, Endpoints, GpuSample, History, NetworkSample, Periods, ProcessQuery,
     ProcessSample, Protocol, RUNNING, Service, ServiceGroup, SortKey, StartMode, Startup,
-    StartupApp, StartupSource, SystemInfo, SystemSample, Trend, arrange, by_program, compare,
-    port_owners, service_groups,
+    StartupApp, StartupSource, SystemInfo, SystemSample, Trend, UsageTotals, Used, arrange,
+    by_program, compare, port_owners, service_groups,
 };
 use resourcemon_storage::{Bounds, Header, Reader};
 use serde_json::{Map, Value, json};
@@ -365,6 +365,86 @@ pub fn startup(startup: &Startup, filter: &str, windows_tasks: bool, page: Page)
         "next_offset": next(page, apps.len()),
         "apps": shown.collect::<Vec<_>>(),
     }))
+}
+
+/// What usage can be sorted by.
+pub const USAGE_SORTS: [&str; 5] = ["cpu-time", "io", "gpu-time", "processes", "last-active"];
+
+pub fn usage_sort(name: &str) -> Result<fn(&Used) -> f64, String> {
+    Ok(match name.trim() {
+        "cpu-time" => |used| used.cpu,
+        "io" => |used| used.io,
+        "gpu-time" => |used| used.gpu.unwrap_or(-1.0),
+        "processes" => |used| used.processes.into(),
+        "last-active" => |used| used.last.map_or(-1.0, |last| last as f64),
+        _ => {
+            let names = USAGE_SORTS.join(", ");
+            return Err(format!("Usage cannot be sorted by that. Use {names}."));
+        }
+    })
+}
+
+/// Which programs to list, and how.
+pub struct UsageAsked<'a> {
+    pub sort: &'a str,
+    pub filter: &'a str,
+    pub page: Page,
+}
+
+/// What each program used. `processes` are those of now, if the totals reach until now.
+pub fn usage(
+    totals: &UsageTotals,
+    processes: Option<&[ProcessSample]>,
+    asked: &UsageAsked,
+) -> Result<Value, String> {
+    let order = usage_sort(asked.sort)?;
+    let filter = asked.filter.trim().to_lowercase();
+    let mut programs: Vec<_> = totals.programs.iter().collect();
+    programs.retain(|(name, _)| filter.is_empty() || name.to_lowercase().contains(&filter));
+    programs.sort_by(|a, b| order(b.1).total_cmp(&order(a.1)).then_with(|| a.0.cmp(b.0)));
+    let page = asked.page;
+    let shown = programs.iter().skip(page.offset).take(page.limit);
+    let shown = shown.map(|(program, used)| {
+        let running = processes.map(|processes| {
+            let same = processes.iter().filter(|process| process.name == **program);
+            same.count()
+        });
+        json!({
+            "name": name(program),
+            "cpu_seconds": number(Some(used.cpu)),
+            "cpu_share_percent": number(totals.share(used)),
+            "io_bytes": number(Some(used.io.round())),
+            "gpu_seconds": number(used.gpu),
+            "processes": used.processes,
+            "running": running,
+            "last_active_utc": utc(used.last.map(time)),
+        })
+    });
+    Ok(now(json!({
+        "observed_seconds": number(Some(totals.seconds)),
+        "busy_cpu_seconds": number(Some(totals.busy)),
+        "unattributed_cpu_seconds": number(Some(totals.unattributed())),
+        "matching": programs.len(),
+        "next_offset": next(page, programs.len()),
+        "programs": shown.collect::<Vec<_>>(),
+    })))
+}
+
+/// What each program used in some hours that the app saved.
+pub fn saved_usage(
+    saved: &Saved,
+    (from, to): (i64, i64),
+    asked: &UsageAsked,
+) -> Result<Value, String> {
+    let totals = saved.reader()?.usage(from, to)?;
+    let mut value = usage(&totals, None, asked)?;
+    let hour = |hour: i64| json!(format::utc(time(hour.saturating_mul(3_600_000))));
+    value["start_utc"] = hour(from);
+    value["end_utc"] = hour(to);
+    if totals.programs.is_empty() {
+        value["note"] = json!("The app saved nothing about that time.");
+    }
+    Ok(value)
 }
 
 /// How many connections of one program are listed.
@@ -727,6 +807,7 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
         json!({
             "saves_detailed_history": settings.keep_history,
             "saves_trends": settings.keep_trends,
+            "saves_usage": settings.keep_usage,
             "interval_milliseconds": settings.interval_ms,
             "newest_detail_utc": utc(newest),
             "first_trend_utc": bounds.minutes.map(|(first, _)| minute(first)),
@@ -1001,6 +1082,52 @@ mod tests {
         assert_eq!(ask(&asked).unwrap()["matching"], 1);
         asked.sort = "pid";
         assert!(ask(&asked).is_err());
+    }
+
+    #[test]
+    fn usage_is_sorted_and_adds_up() {
+        let used = |cpu, last| Used {
+            cpu,
+            io: 5.4,
+            gpu: None,
+            processes: 2,
+            last,
+        };
+        let programs = [
+            ("a.exe", used(1.0, Some(9_000))),
+            ("B.exe", used(3.0, None)),
+        ];
+        let totals = UsageTotals {
+            seconds: 10.0,
+            busy: 5.0,
+            programs: programs.map(|(name, used)| (name.into(), used)).into(),
+        };
+        let page = Page {
+            offset: 0,
+            limit: 1,
+            top: 0,
+        };
+        let ask = |sort, filter| usage(&totals, Some(&[]), &UsageAsked { sort, filter, page });
+        let value = ask("cpu-time", "").unwrap();
+        let first = &value["programs"][0];
+        assert_eq!(
+            (&first["name"], &first["cpu_share_percent"]),
+            (&json!("B.exe"), &json!(60.0))
+        );
+        assert_eq!(
+            (&first["gpu_seconds"], &first["running"]),
+            (&Value::Null, &json!(0))
+        );
+        assert_eq!(
+            (&value["unattributed_cpu_seconds"], &value["next_offset"]),
+            (&json!(1.0), &json!(1))
+        );
+        assert_eq!(
+            ask("last-active", "").unwrap()["programs"][0]["name"],
+            "a.exe"
+        );
+        assert_eq!(ask("io", "b.").unwrap()["matching"], 1);
+        assert!(ask("size", "").is_err());
     }
 
     #[test]

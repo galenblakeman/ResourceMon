@@ -1,6 +1,12 @@
 //! The list of services, as the Services console of Windows shows it. Only reads.
 #![allow(unsafe_code)]
 
+use std::{
+    collections::HashMap,
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
 use resourcemon_core::{RUNNING, STOPPED, Service, StartMode};
 use windows::{
     Win32::{
@@ -26,6 +32,15 @@ const LIST: usize = 256 << 10;
 const CONFIG: usize = 8 << 10;
 /// Far more than any computer has.
 const MAX_SERVICES: usize = 10_000;
+
+/// How long a configuration counts. It rarely changes, and reading all of them takes most of the time.
+const CONFIG_AGE: Duration = Duration::from_secs(60);
+
+/// How a service starts, and whether an event starts it too.
+type Start = Option<(StartMode, bool)>;
+
+/// Since when they are kept, and those of each service by its name.
+static KNOWN: Mutex<Option<(Instant, HashMap<String, Start>)>> = Mutex::new(None);
 
 struct Handle(SC_HANDLE);
 
@@ -105,8 +120,21 @@ pub fn read() -> Option<Vec<Service>> {
         }
     }
     let mut buffer = Buffer::new(CONFIG);
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let (_, known) = match &mut *known {
+        Some(kept) if kept.0.elapsed() < CONFIG_AGE => kept,
+        old => old.insert((Instant::now(), HashMap::new())),
+    };
     for service in &mut services {
-        if let Some((start, triggered)) = configuration(&manager, &service.name, &mut buffer) {
+        let start = match known.get(&service.name) {
+            Some(start) => *start,
+            None => {
+                let start = configuration(&manager, &service.name, &mut buffer);
+                known.insert(service.name.clone(), start);
+                start
+            }
+        };
+        if let Some((start, triggered)) = start {
             service.start = Some(start);
             service.triggered = triggered;
         }
@@ -114,8 +142,8 @@ pub fn read() -> Option<Vec<Service>> {
     Some(services)
 }
 
-/// How a service starts, and whether an event starts it too. `None` if Windows does not allow to see it.
-fn configuration(manager: &Handle, name: &str, buffer: &mut Buffer) -> Option<(StartMode, bool)> {
+/// `None` if Windows does not allow to see it.
+fn configuration(manager: &Handle, name: &str, buffer: &mut Buffer) -> Start {
     let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
     // SAFETY: the name ends with zero and lives until the call returns.
     let service = unsafe { OpenServiceW(manager.0, PCWSTR(name.as_ptr()), SERVICE_QUERY_CONFIG) };

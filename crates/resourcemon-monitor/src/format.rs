@@ -126,6 +126,23 @@ pub fn uptime(seconds: Option<u64>) -> String {
     }
 }
 
+/// Processor time, which can be a moment or days.
+pub fn spent(seconds: Option<f64>) -> String {
+    let Some(seconds) = seconds.filter(|seconds| seconds.is_finite()) else {
+        return MISSING.into();
+    };
+    if seconds < 59.95 {
+        return format!("{seconds:.1} s");
+    }
+    let whole = seconds.round() as u64;
+    let (hours, minutes) = (whole / 3_600, whole / 60 % 60);
+    if hours > 0 {
+        format!("{} h {minutes:02} min", count(hours))
+    } else {
+        format!("{minutes} min {:02} s", whole % 60)
+    }
+}
+
 /// A length of time on the axis of a chart.
 pub fn length(seconds: f64) -> String {
     if seconds < 120.0 {
@@ -169,6 +186,22 @@ pub fn ago(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn processor_time_fits_its_size() {
+        let texts = [0.04, 59.94, 59.99, 3_599.0, 3_600.0, 4_000_000.0];
+        let texts = texts.map(|seconds| spent(Some(seconds)));
+        let expected = [
+            "0.0 s",
+            "59.9 s",
+            "1 min 00 s",
+            "59 min 59 s",
+            "1 h 00 min",
+            "1,111 h 06 min",
+        ];
+        assert_eq!(texts, expected);
+        assert_eq!(spent(None), MISSING);
+    }
 
     #[test]
     fn counts_have_separators() {

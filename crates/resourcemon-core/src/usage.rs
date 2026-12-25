@@ -1,0 +1,191 @@
+//! What each program used over a time, including programs that have ended.
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+
+use crate::{ProcessKey, ProcessSample, SystemSample, milliseconds};
+
+/// Programs that are counted one by one. More share [`OTHERS`].
+const MAX_PROGRAMS: usize = 4_096;
+pub const OTHERS: &str = "Other programs";
+
+/// What one program used, all its processes together.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Used {
+    /// Seconds of one logical processor.
+    pub cpu: f64,
+    /// Bytes from and to files, networks and devices.
+    pub io: f64,
+    /// Seconds that its busiest engine worked.
+    pub gpu: Option<f64>,
+    /// How many processes there were.
+    pub processes: u32,
+    /// When it last did something, in milliseconds since 1970.
+    pub last: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UsageTotals {
+    /// How long was observed.
+    pub seconds: f64,
+    /// Seconds of one logical processor that the whole machine was busy.
+    pub busy: f64,
+    pub programs: HashMap<Arc<str>, Used>,
+}
+
+impl UsageTotals {
+    /// Busy seconds that belong to no program, such as those of processes that ran only between two samples.
+    pub fn unattributed(&self) -> f64 {
+        let known: f64 = self.programs.values().map(|used| used.cpu).sum();
+        (self.busy - known).max(0.0)
+    }
+
+    /// Share of the busy time in percent.
+    pub fn share(&self, used: &Used) -> Option<f64> {
+        (self.busy > 0.0).then(|| (used.cpu / self.busy * 100.0).min(100.0))
+    }
+
+    fn program(&mut self, name: &Arc<str>) -> &mut Used {
+        if self.programs.contains_key(name) || self.programs.len() < MAX_PROGRAMS {
+            self.programs.entry(name.clone()).or_default()
+        } else {
+            self.programs.entry(OTHERS.into()).or_default()
+        }
+    }
+}
+
+/// Adds up samples.
+#[derive(Debug, Clone, Default)]
+pub struct UsageMeter {
+    /// The time of the first sample.
+    pub since: Option<SystemTime>,
+    pub totals: UsageTotals,
+    /// The processes of the last sample, which are counted already.
+    known: HashSet<ProcessKey>,
+    last: Option<f64>,
+}
+
+impl UsageMeter {
+    /// Adds one sample. Without a list of processes it says nothing, not even that they ended.
+    pub fn observe(
+        &mut self,
+        system: &SystemSample,
+        processes: Option<&[ProcessSample]>,
+        processors: usize,
+        interval: Duration,
+    ) {
+        let Some(processes) = processes else { return };
+        self.since = self.since.or(system.time);
+        // As for trends: a sample stands for the time since the one before, unless some are missing in between.
+        let interval = interval.as_secs_f64();
+        let since = self.last.map(|last| system.elapsed - last);
+        let seconds = since
+            .filter(|since| *since > 0.0 && *since <= interval * 2.5)
+            .unwrap_or(interval);
+        self.last = Some(system.elapsed);
+        let all =
+            |percent: Option<f32>| f64::from(percent.unwrap_or(0.0).clamp(0.0, 100.0)) / 100.0;
+        let whole = seconds * processors as f64;
+        if system.cpu.total.is_some() {
+            self.totals.seconds += seconds;
+            self.totals.busy += all(system.cpu.total) * whole;
+        }
+        let time = system.time.map(milliseconds);
+        for process in processes {
+            let used = self.totals.program(&process.name);
+            if !self.known.contains(&process.key) {
+                used.processes += 1;
+            }
+            let cpu = all(process.usage.cpu) * whole;
+            let io = process.usage.io().unwrap_or(0.0).max(0.0) * seconds;
+            let gpu = process.usage.gpu.map(|gpu| all(Some(gpu)) * seconds);
+            used.cpu += cpu;
+            used.io += io;
+            if let Some(gpu) = gpu {
+                *used.gpu.get_or_insert(0.0) += gpu;
+            }
+            if cpu > 0.0 || io > 0.0 || gpu > Some(0.0) {
+                used.last = time.or(used.last);
+            }
+        }
+        self.known.clear();
+        self.known
+            .extend(processes.iter().map(|process| process.key));
+    }
+
+    /// Hands over the totals and begins new ones. Processes that still run are not counted again.
+    pub fn take(&mut self) -> UsageTotals {
+        self.since = None;
+        std::mem::take(&mut self.totals)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Usage;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    fn process(pid: u32, name: &str, cpu: Option<f32>) -> ProcessSample {
+        ProcessSample {
+            key: ProcessKey { pid, started: 1 },
+            name: name.into(),
+            usage: Usage {
+                cpu,
+                read: cpu.map(|_| 100.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    fn sample(elapsed: f64, total: Option<f32>) -> SystemSample {
+        let mut sample = SystemSample {
+            elapsed,
+            time: Some(SystemTime::UNIX_EPOCH + Duration::from_secs_f64(elapsed)),
+            ..Default::default()
+        };
+        sample.cpu.total = total;
+        sample
+    }
+
+    #[test]
+    fn adds_up_programs_and_what_belongs_to_none() {
+        let mut meter = UsageMeter::default();
+        let first = [process(1, "a", None), process(2, "a", None)];
+        meter.observe(&sample(1.0, None), Some(&first), 4, SECOND);
+        // Without processes nothing is known, and they do not count again afterwards.
+        meter.observe(&sample(2.0, Some(90.0)), None, 4, SECOND);
+        let second = [process(1, "a", Some(25.0)), process(3, "b", Some(0.0))];
+        meter.observe(&sample(3.0, Some(50.0)), Some(&second), 4, SECOND);
+        let totals = &meter.totals;
+        // Two seconds passed since the last list of processes.
+        assert_eq!((totals.seconds, totals.busy), (2.0, 4.0));
+        let a = totals.programs["a"];
+        assert_eq!((a.cpu, a.io, a.gpu, a.processes), (2.0, 200.0, None, 2));
+        assert_eq!(a.last, Some(3_000));
+        assert_eq!((totals.unattributed(), totals.share(&a)), (2.0, Some(50.0)));
+
+        assert_eq!(meter.take().programs.len(), 2);
+        meter.observe(&sample(4.0, Some(50.0)), Some(&second), 4, SECOND);
+        assert_eq!(meter.totals.programs["a"].processes, 0);
+        // A computer that slept did not work for an hour.
+        meter.observe(&sample(3_600.0, Some(50.0)), Some(&second), 4, SECOND);
+        assert_eq!(meter.totals.seconds, 2.0);
+    }
+
+    #[test]
+    fn many_programs_do_not_grow_without_end() {
+        let mut meter = UsageMeter::default();
+        let many = (0..5_000).map(|pid| process(pid, &pid.to_string(), Some(0.01)));
+        let many: Vec<_> = many.collect();
+        meter.observe(&sample(1.0, Some(50.0)), Some(&many), 1, SECOND);
+        assert_eq!(meter.totals.programs.len(), MAX_PROGRAMS + 1);
+        assert_eq!(meter.totals.programs[OTHERS].processes, 904);
+        assert_eq!(UsageTotals::default().share(&Used::default()), None);
+    }
+}

@@ -332,6 +332,51 @@ pub fn services(answer: &Value) -> String {
     text
 }
 
+pub fn usage(answer: &Value) -> String {
+    let spent = |value: &Value| format::spent(value.as_f64());
+    let rows = items(&answer["programs"]).map(|program| {
+        vec![
+            name(&program["name"]),
+            spent(&program["cpu_seconds"]),
+            percent(&program["cpu_share_percent"]),
+            format::bytes(program["io_bytes"].as_f64().map(|bytes| bytes as u64)),
+            spent(&program["gpu_seconds"]),
+            count(&program["processes"]),
+            local(&program["last_active_utc"]),
+        ]
+    });
+    let rows: Vec<Vec<String>> = rows.collect();
+    let mut text = String::new();
+    if !rows.is_empty() {
+        let head = [
+            "Program",
+            "CPU time",
+            "Share",
+            "I/O",
+            "GPU time",
+            "Processes",
+            "Last active",
+        ];
+        text = table(1, &head, rows);
+    }
+    if answer["start_utc"].is_string() {
+        let (start, end) = (local(&answer["start_utc"]), local(&answer["end_utc"]));
+        let _ = writeln!(text, "From {start} until {end}");
+    }
+    let _ = writeln!(
+        text,
+        "{} programs, observed for {}. The machine was busy for {} of processor time, {} of it by no known program.",
+        count(&answer["matching"]),
+        spent(&answer["observed_seconds"]),
+        spent(&answer["busy_cpu_seconds"]),
+        spent(&answer["unattributed_cpu_seconds"]),
+    );
+    if let Some(note) = answer["note"].as_str() {
+        let _ = writeln!(text, "{note}");
+    }
+    text
+}
+
 pub fn startup(answer: &Value) -> String {
     let rows = items(&answer["apps"]).map(|app| {
         let state = match app["enabled"].as_bool() {
@@ -577,6 +622,7 @@ pub fn recorder(answer: &Value) -> String {
         ("Detailed history", on("saves_detailed_history")),
         ("Newest reading", local(&answer["newest_detail_utc"])),
         ("One-minute trends", on("saves_trends")),
+        ("Usage by program", on("saves_usage")),
         ("First minute", local(&answer["first_trend_utc"])),
         ("Last minute", local(&answer["last_trend_utc"])),
     ])

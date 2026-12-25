@@ -1,6 +1,6 @@
 //! WinMon's main window: gauges on top, one chart below them, and the activity panel at the bottom.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, EventFilter, FontId, Frame, Key, Layout, Rect,
@@ -9,7 +9,7 @@ use eframe::egui::{
 use resourcemon_core::SystemSample;
 
 use crate::{
-    activity::{Event, Tab},
+    activity::{Around, Event, Tab},
     app::{App, PAUSE, SEARCH},
     captures::{Captures, Outcome},
     chart::{self, Chart, ChartKind},
@@ -258,6 +258,7 @@ impl App {
     }
 
     fn activity(&mut self, ui: &mut Ui) {
+        let folder = self.store.path().and_then(Path::parent).map(Path::to_owned);
         let settings = &mut self.store.settings;
         header(ui, |ui| {
             for (list, name) in Tab::available() {
@@ -317,11 +318,14 @@ impl App {
                     return;
                 }
                 let processes = self.readings.processes.as_deref().unwrap_or_default();
-                let interval = settings.monitoring.interval();
+                let around = Around {
+                    processes,
+                    interval: settings.monitoring.interval(),
+                    folder: folder.as_deref(),
+                };
                 let (top, icons) = (settings.process_top, &mut page.icons);
-                let event =
-                    self.activity
-                        .show(ui, settings.activity, processes, top, interval, icons);
+                let tab = settings.activity;
+                let event = self.activity.show(ui, tab, &around, top, icons);
                 if let Some(Event::ShowInProcesses(name)) = event {
                     settings.activity = Tab::Processes;
                     page.look_for(&name);

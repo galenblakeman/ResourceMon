@@ -1,6 +1,8 @@
 //! The lists beside the processes: connections and others that are read only while someone looks.
 
 use std::{
+    collections::HashMap,
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -12,9 +14,11 @@ use eframe::egui::{
 use egui_extras::{Column, TableBuilder};
 use resourcemon_core::{
     Connections, Endpoints, ProcessSample, Program, Protocol, RUNNING, STOPPED, Service,
-    ServiceGroup, SortKey, StartMode, Startup, StartupApp, StartupSource, by_program,
-    service_groups,
+    ServiceGroup, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo, SystemSample,
+    UsageMeter, UsageTotals, Used, by_program, service_groups,
 };
+use resourcemon_monitor::{dates, measures};
+use resourcemon_storage::{Reader, USAGE_DAYS};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -28,6 +32,8 @@ use crate::{
 
 const ROW: f32 = 36.0;
 const NAME: f32 = 190.0;
+/// Usage is saved once a minute.
+const SAVED_USAGE_INTERVAL: Duration = Duration::from_secs(60);
 /// The least time between two readings of what starts with Windows.
 const STARTUP_INTERVAL: Duration = Duration::from_secs(30);
 /// More would make the dialog slow, and nobody reads them.
@@ -39,21 +45,23 @@ pub enum Tab {
     Processes,
     Services,
     Connections,
+    Usage,
     Startup,
 }
 
 impl Tab {
-    const ALL: [(Self, &str); 4] = [
+    const ALL: [(Self, &str); 5] = [
         (Self::Processes, "Processes"),
         (Self::Services, "Services"),
         (Self::Connections, "Connections"),
+        (Self::Usage, "Usage"),
         (Self::Startup, "Startup apps"),
     ];
 
     /// Those that this system can fill, with their names.
     pub fn available() -> impl Iterator<Item = (Self, &'static str)> {
         Self::ALL.into_iter().filter(|(tab, _)| match tab {
-            Self::Processes => true,
+            Self::Processes | Self::Usage => true,
             Self::Services | Self::Startup => cfg!(windows),
             Self::Connections => cfg!(any(windows, target_os = "linux")),
         })
@@ -64,6 +72,8 @@ impl Tab {
 enum Found {
     Services(Option<Vec<Service>>),
     Connections(Option<Connections>),
+    /// Or why it could not be read.
+    Usage(Result<UsageTotals, String>),
     Startup(Option<Startup>),
 }
 
@@ -90,10 +100,47 @@ impl List {
     }
 }
 
+/// Which time the usage is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Period {
+    Session,
+    Hours(u32),
+    Days(u32),
+}
+
+impl Period {
+    const ALL: [(Self, &str); 6] = [
+        (Self::Session, "Session"),
+        (Self::Hours(12), "12 hours"),
+        (Self::Hours(24), "24 hours"),
+        (Self::Days(1), "Day"),
+        (Self::Days(7), "7 days"),
+        (Self::Days(30), "30 days"),
+    ];
+
+    /// Which saved hours, or `None` for what is only in memory.
+    fn hours(self, ending: dates::Date) -> Option<Result<(i64, i64), String>> {
+        match self {
+            Self::Session => None,
+            Self::Hours(hours) => Some(Ok(dates::last_hours(hours))),
+            Self::Days(days) => Some(dates::days(dates::days_before(ending, days - 1), ending)),
+        }
+    }
+}
+
+/// What the lists need from the application.
+pub struct Around<'a> {
+    pub processes: &'a [ProcessSample],
+    pub interval: Duration,
+    /// Where usage is saved.
+    pub folder: Option<&'a Path>,
+}
+
 /// The lists beside the processes.
 pub struct Activity {
     services: List,
     connections: List,
+    usage: List,
     startup: List,
     /// Only services in this state.
     state: Option<&'static str>,
@@ -101,6 +148,11 @@ pub struct Activity {
     workers: bool,
     /// Whether the tasks of Windows itself are listed.
     windows_tasks: bool,
+    /// Since the start, or since it was reset.
+    meter: UsageMeter,
+    period: Period,
+    /// The last day of a period of days.
+    ending: dates::Date,
 }
 
 impl Default for Activity {
@@ -108,10 +160,14 @@ impl Default for Activity {
         Self {
             services: List::new(ListPage::new("Service", &SERVICE_COLUMNS, 1)),
             connections: List::new(ListPage::new("Program", &CONNECTION_COLUMNS, 0)),
+            usage: List::new(ListPage::new("Program", &USAGE_COLUMNS, 0)),
             startup: List::new(ListPage::new("Name", &STARTUP_COLUMNS, 0)),
             state: None,
             workers: true,
             windows_tasks: false,
+            meter: UsageMeter::default(),
+            period: Period::Session,
+            ending: dates::today(),
         }
     }
 }
@@ -122,6 +178,7 @@ impl Activity {
             Tab::Processes => None,
             Tab::Services => Some(&mut self.services),
             Tab::Connections => Some(&mut self.connections),
+            Tab::Usage => Some(&mut self.usage),
             Tab::Startup => Some(&mut self.startup),
         }
     }
@@ -131,21 +188,37 @@ impl Activity {
         self.list(tab).map(|list| &mut list.page.filter)
     }
 
+    /// Counts what programs use, also while the list is not shown.
+    pub fn observe(
+        &mut self,
+        sample: &SystemSample,
+        processes: Option<&[ProcessSample]>,
+        info: &SystemInfo,
+        interval: Duration,
+    ) {
+        self.meter
+            .observe(sample, processes, info.logical_processors, interval);
+    }
+
     /// Reads again when the last reading is older than `interval`, so nothing is read for a list that is not shown.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         tab: Tab,
-        processes: &[ProcessSample],
+        around: &Around,
         top: usize,
-        interval: Duration,
         icons: &mut Icons,
     ) -> Option<Event> {
+        let (processes, interval) = (around.processes, around.interval);
         let changed = match tab {
             Tab::Services => self.service_options(ui),
             Tab::Startup => self.startup_options(ui),
+            Tab::Usage => self.usage_options(ui),
             _ => false,
         };
+        if tab == Tab::Usage {
+            return self.show_usage(ui, around, top, icons, changed);
+        }
         let interval = match tab {
             // It rarely changes, and reading it opens hundreds of files.
             Tab::Startup => interval.max(STARTUP_INTERVAL),
@@ -176,6 +249,95 @@ impl Activity {
             });
         }
         list.page.show(ui, &list.items, top, icons, &list.note)
+    }
+
+    fn show_usage(
+        &mut self,
+        ui: &mut Ui,
+        around: &Around,
+        top: usize,
+        icons: &mut Icons,
+        changed: bool,
+    ) -> Option<Event> {
+        let list = &mut self.usage;
+        if changed {
+            // What is still being read belongs to another period.
+            list.task = Task::default();
+            list.read_at = None;
+            (list.items, list.note) = (Vec::new(), "Reading…".into());
+        }
+        let due = |interval| {
+            let read_at = list.read_at;
+            read_at.is_none_or(|at| at.elapsed() >= interval)
+        };
+        let Some(hours) = self.period.hours(self.ending) else {
+            if due(around.interval) {
+                list.read_at = Some(Instant::now());
+                let since = self.meter.since.map(format::date_and_time);
+                let since = format!("Since {}", since.unwrap_or_default());
+                (list.items, list.note) = usage(&self.meter.totals, around.processes, &since);
+            }
+            return list.page.show(ui, &list.items, top, icons, &list.note);
+        };
+        if let Some(Ok(Found::Usage(found))) = list.task.take() {
+            (list.items, list.note) = match found {
+                Ok(totals) => usage(&totals, around.processes, "By whole hours"),
+                Err(problem) => (Vec::new(), problem),
+            };
+        }
+        if !list.task.running() && due(SAVED_USAGE_INTERVAL) {
+            list.read_at = Some(Instant::now());
+            let folder = around.folder.map(Path::to_owned);
+            list.task.start(ui.ctx(), move || {
+                let read = || {
+                    let (from, to) = hours?;
+                    let folder = folder.ok_or("There is no folder for saved usage.")?;
+                    let reader = Reader::open(&folder)?;
+                    let reader = reader.ok_or("Nothing is saved yet.")?;
+                    reader.usage(from, to)
+                };
+                Ok(Found::Usage(read()))
+            });
+        }
+        list.page.show(ui, &list.items, top, icons, &list.note)
+    }
+
+    /// Returns whether they changed.
+    fn usage_options(&mut self, ui: &mut Ui) -> bool {
+        let before = (self.period, self.ending);
+        let mut reset = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Period").strong());
+            for (period, name) in Period::ALL {
+                ui.selectable_value(&mut self.period, period, name);
+            }
+            if self.period == Period::Session {
+                let button = ui.button("Reset");
+                reset = button
+                    .on_hover_text("Counts from now on. What is saved stays.")
+                    .clicked();
+            } else if matches!(self.period, Period::Days(_)) {
+                let today = dates::today();
+                let oldest = dates::days_before(today, USAGE_DAYS - 1);
+                let (day, ending) = (std::time::Duration::from_secs(86_400), &mut self.ending);
+                *ending = (*ending).clamp(oldest, today);
+                let earlier = egui::Button::new("Earlier");
+                if ui.add_enabled(*ending > oldest, earlier).clicked() {
+                    *ending = ending.saturating_sub(day);
+                }
+                ui.label(format!("until {ending}"));
+                if ui
+                    .add_enabled(*ending < today, egui::Button::new("Later"))
+                    .clicked()
+                {
+                    *ending = ending.saturating_add(day);
+                }
+            }
+        });
+        if reset {
+            self.meter = UsageMeter::default();
+        }
+        reset || before != (self.period, self.ending)
     }
 
     /// Returns whether they changed.
@@ -715,6 +877,79 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample]) -> Item {
     }
 }
 
+const USAGE_COLUMNS: [(&str, f32); 6] = [
+    ("CPU time", 84.0),
+    ("Share", 60.0),
+    ("I/O", 80.0),
+    ("GPU time", 84.0),
+    ("Processes", 74.0),
+    ("Last active", 80.0),
+];
+
+fn usage(totals: &UsageTotals, processes: &[ProcessSample], about: &str) -> (Vec<Item>, String) {
+    let mut running: HashMap<&str, (usize, &ProcessSample)> = HashMap::new();
+    for process in processes {
+        running.entry(&process.name).or_insert((0, process)).0 += 1;
+    }
+    let programs = totals.programs.iter();
+    let items = programs.map(|(name, used)| {
+        let running = running.get(&**name).copied();
+        used_by(name, used, totals.share(used), running)
+    });
+    let note = format!(
+        "{about}, observed for {}  ·  Busy {}  ·  Not attributed {}",
+        format::spent(Some(totals.seconds)),
+        format::spent(Some(totals.busy)),
+        format::spent(Some(totals.unattributed())),
+    );
+    (items.collect(), note)
+}
+
+fn used_by(
+    name: &Arc<str>,
+    used: &Used,
+    share: Option<f64>,
+    running: Option<(usize, &ProcessSample)>,
+) -> Item {
+    let last = used.last.map(measures::time);
+    let recent = last.is_some_and(dates::is_today);
+    let last_text = |full: bool| match last {
+        None => format::MISSING.to_owned(),
+        Some(last) if full => format::date_and_time(last),
+        Some(last) if recent => format::time(last),
+        Some(last) => format::day(last),
+    };
+    let share_text = format::percent(share.map(|share| share as f32));
+    let values = [
+        (format::spent(Some(used.cpu)), used.cpu),
+        (share_text, used.cpu),
+        (format::bytes(Some(used.io as u64)), used.io),
+        (format::spent(used.gpu), used.gpu.unwrap_or(-1.0)),
+        (format::count(used.processes.into()), used.processes.into()),
+        (last_text(false), used.last.map_or(-1.0, |last| last as f64)),
+    ];
+    let count = running.map_or(0, |(count, _)| count);
+    let names = USAGE_COLUMNS.iter().map(|(name, _)| (*name).to_owned());
+    let mut properties: Vec<_> = names
+        .zip(values.iter().map(|(text, _)| text.clone()))
+        .collect();
+    properties[5].1 = last_text(true);
+    properties.insert(0, ("Process".to_owned(), name.to_string()));
+    properties.push(("Running".to_owned(), format::count(count as u64)));
+    Item {
+        key: name.to_string(),
+        name: running.map_or(&**name, |(_, one)| one.title()).to_owned(),
+        detail: match count {
+            0 => "not running".to_owned(),
+            count => format!("{name} · {count} running"),
+        },
+        program: running.and_then(|(_, one)| one.program.clone()),
+        process: running.map(|_| name.clone()),
+        cells: values.map(|(text, order)| Cell { text, order }).into(),
+        properties,
+    }
+}
+
 const STARTUP_COLUMNS: [(&str, f32); 2] = [("State", 80.0), ("Starts from", 190.0)];
 
 fn startup(startup: &Startup, windows_tasks: bool) -> (Vec<Item>, String) {
@@ -824,6 +1059,41 @@ mod tests {
         assert_eq!(items[1].detail, "c · starts automatic, or by an event");
         assert!(note.contains("Running 2"), "{note}");
         assert_eq!(services(&all, &[], Some(STOPPED), true).0.len(), 1);
+    }
+
+    #[test]
+    fn usage_names_programs_that_run_and_those_that_ended() {
+        let used = |cpu, last| Used {
+            cpu,
+            processes: 3,
+            last,
+            ..Default::default()
+        };
+        let programs = [("a.exe", used(30.0, Some(0))), ("b.exe", used(90.0, None))];
+        let totals = UsageTotals {
+            seconds: 60.0,
+            busy: 200.0,
+            programs: programs.map(|(name, used)| (name.into(), used)).into(),
+        };
+        let running = ProcessSample {
+            name: "a.exe".into(),
+            ..Default::default()
+        };
+        let (mut items, note) = usage(&totals, &[running.clone(), running], "Now");
+        items.sort_by(|a, b| a.key.cmp(&b.key));
+        assert_eq!(items[0].detail, "a.exe · 2 running");
+        assert_eq!(
+            (&*items[1].detail, &items[1].process),
+            ("not running", &None)
+        );
+        let texts: Vec<_> = items[1].cells.iter().map(|cell| &*cell.text).collect();
+        assert_eq!(texts[..2], ["1 min 30 s", "45.0%"]);
+        assert_eq!((texts[3], texts[5]), (format::MISSING, format::MISSING));
+        assert!(note.contains("Not attributed 1 min 20 s"), "{note}");
+        assert!(Period::Session.hours(dates::today()).is_none());
+        for (period, _) in &Period::ALL[1..] {
+            assert!(period.hours(dates::today()).unwrap().is_ok());
+        }
     }
 
     #[test]

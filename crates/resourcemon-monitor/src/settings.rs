@@ -26,6 +26,8 @@ pub struct Monitoring {
     pub keep_history: bool,
     /// Whether one-minute averages are kept for a week.
     pub keep_trends: bool,
+    /// Whether it is kept for 35 days what each program used.
+    pub keep_usage: bool,
     /// Whether any of `rules` is watched.
     pub capture: bool,
     /// How long a rule waits after it fired.
@@ -50,6 +52,7 @@ impl Default for Monitoring {
             history_minutes: 30,
             keep_history: false,
             keep_trends: true,
+            keep_usage: true,
             capture: false,
             cooldown_minutes: 5,
             notify: false,

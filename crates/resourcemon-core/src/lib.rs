@@ -14,6 +14,7 @@ mod sampler;
 mod services;
 mod startup;
 mod trends;
+mod usage;
 
 pub use apps::{App, Apps, group};
 pub use compare::{Mean, Periods, compare};
@@ -30,3 +31,4 @@ pub use sampler::{Collector, Sampler, SamplerStatus};
 pub use services::{RUNNING, STOPPED, Service, ServiceGroup, StartMode, service_groups};
 pub use startup::{Startup, StartupApp, StartupSource};
 pub use trends::{Trend, Trends, milliseconds};
+pub use usage::{OTHERS, UsageMeter, UsageTotals, Used};

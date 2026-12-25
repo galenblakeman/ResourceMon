@@ -6,9 +6,11 @@ use std::{
 };
 
 use eframe::egui::Context;
-use resourcemon_core::{History, SystemInfo, SystemSample, Trends};
+use resourcemon_core::{
+    History, ProcessSample, SystemInfo, SystemSample, Trends, UsageMeter, milliseconds,
+};
 use resourcemon_monitor::measures;
-use resourcemon_storage::{Header, Recording, Storage};
+use resourcemon_storage::{Header, Kinds, Recording, Storage};
 
 use crate::{
     resources::Devices,
@@ -23,6 +25,10 @@ pub struct Keeper {
     /// `None` when there is no folder for settings either.
     pub storage: Option<Storage>,
     trends: Trends,
+    /// What programs used and is not saved yet.
+    usage: UsageMeter,
+    /// The hour since 1970 that `usage` belongs to.
+    hour: i64,
     /// Samples up to this moment are saved. Those of earlier runs are negative.
     saved: Option<f64>,
     restored: Option<Receiver<Recording>>,
@@ -77,6 +83,34 @@ impl Keeper {
         }
     }
 
+    /// Adds what programs used to the present hour.
+    pub fn count(
+        &mut self,
+        sample: &SystemSample,
+        processes: Option<&[ProcessSample]>,
+        info: &SystemInfo,
+        settings: &Monitoring,
+    ) {
+        let (Some(_), Some(time), true) = (&self.storage, sample.time, settings.keep_usage) else {
+            return;
+        };
+        let hour = milliseconds(time).div_euclid(3_600_000);
+        if hour != self.hour || self.usage.totals.seconds >= SAVE_EVERY {
+            self.save_usage();
+            self.hour = hour;
+        }
+        let interval = settings.interval();
+        self.usage
+            .observe(sample, processes, info.logical_processors, interval);
+    }
+
+    fn save_usage(&mut self) {
+        let totals = self.usage.take();
+        if let Some(storage) = &self.storage {
+            storage.save_usage(self.hour, totals);
+        }
+    }
+
     /// Saves the new samples if a minute has passed, or `now`.
     pub fn save(&mut self, history: &History, info: &SystemInfo, settings: &Monitoring, now: bool) {
         let (Some(storage), Some(latest)) = (&self.storage, history.latest()) else {
@@ -100,9 +134,15 @@ impl Keeper {
 
     /// Follows a change of settings.
     pub fn apply(&mut self, before: &Monitoring, after: &Monitoring) {
+        if before.keep_usage && !after.keep_usage {
+            self.save_usage();
+        }
         let Some(storage) = &self.storage else { return };
         if before.keep_history && !after.keep_history {
-            storage.clear(true, false);
+            storage.clear(Kinds {
+                recordings: true,
+                ..Default::default()
+            });
             self.saved = None;
         }
         if before.keep_trends && !after.keep_trends {
@@ -113,8 +153,54 @@ impl Keeper {
     /// Saves what is left, and waits until it is on the disk.
     pub fn close(&mut self, history: &History, info: &SystemInfo, settings: &Monitoring) {
         self.save(history, info, settings, true);
+        self.save_usage();
         if let Some(storage) = self.storage.take() {
             storage.save_trends(self.trends.finish());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use resourcemon_storage::Reader;
+
+    use super::*;
+
+    #[test]
+    fn usage_is_saved_by_the_hour_and_when_the_app_closes() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut keeper = Keeper {
+            storage: Some(Storage::open(folder.path(), || {})),
+            ..Default::default()
+        };
+        let info = SystemInfo {
+            logical_processors: 2,
+            ..Default::default()
+        };
+        let settings = Monitoring::default();
+        let now = SystemTime::now();
+        let hour = milliseconds(now) / 3_600_000;
+        let mut process = ProcessSample::default();
+        process.usage.cpu = Some(50.0);
+        // The end of the hour before, and the beginning of this one.
+        for (second, seconds) in [(0, -2), (1, -1), (2, 0), (3, 1)] {
+            let time = hour * 3_600 + seconds;
+            let mut sample = SystemSample {
+                elapsed: f64::from(second),
+                time: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(time as u64)),
+                ..Default::default()
+            };
+            sample.cpu.total = Some(100.0);
+            keeper.count(&sample, Some(&[process.clone()]), &info, &settings);
+        }
+        keeper.close(&History::new(Duration::from_secs(60)), &info, &settings);
+        let reader = Reader::open(folder.path()).unwrap().unwrap();
+        for hour in [hour - 1, hour] {
+            let totals = reader.usage(hour, hour + 1).unwrap();
+            assert_eq!((totals.seconds, totals.busy), (2.0, 4.0));
+            assert_eq!(totals.programs[""].cpu, 2.0);
+        }
+        let both = reader.usage(hour - 1, hour + 1).unwrap();
+        assert_eq!(both.programs[""].processes, 1, "it is one process");
     }
 }

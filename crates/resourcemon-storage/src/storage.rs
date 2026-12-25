@@ -11,16 +11,18 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use resourcemon_core::{SystemSample, Trend, milliseconds};
+use resourcemon_core::{SystemSample, Trend, UsageTotals, milliseconds};
 
 use crate::{
     Header, Recording,
-    database::{Bounds, Database},
+    database::{Bounds, Database, Kinds},
     recording::Names,
 };
 
 /// How long one-minute trends are kept.
 pub const KEPT_DAYS: u32 = 7;
+/// How long it is kept what programs used.
+pub const USAGE_DAYS: u32 = 35;
 /// How long samples are kept, which is the longest history that can be chosen.
 const KEPT_SAMPLES: Duration = Duration::from_secs(3_600);
 /// Work that may wait. There is a little each minute, so more means that the disk does not answer.
@@ -30,6 +32,7 @@ const ELSEWHERE: &str = "another ResourceMon that is running saves it";
 enum Work {
     Record(Box<Header>, Vec<SystemSample>),
     Trends(Vec<(&'static str, Trend)>),
+    Usage(i64, UsageTotals),
     Restore {
         since: SystemTime,
         started: SystemTime,
@@ -40,10 +43,7 @@ enum Work {
         from: i64,
         reply: SyncSender<Vec<Trend>>,
     },
-    Clear {
-        recordings: bool,
-        trends: bool,
-    },
+    Clear(Kinds),
 }
 
 #[derive(Default)]
@@ -114,6 +114,13 @@ impl Storage {
         }
     }
 
+    /// Adds what programs used within an hour, counted since 1970. Older than [`USAGE_DAYS`] is deleted.
+    pub fn save_usage(&self, hour: i64, totals: UsageTotals) {
+        if !totals.programs.is_empty() {
+            self.send(Work::Usage(hour, totals));
+        }
+    }
+
     /// The samples taken after `since` by earlier runs. Their elapsed seconds count from `started`, so they are
     /// negative.
     pub fn restore(&self, since: SystemTime, started: SystemTime) -> Receiver<Recording> {
@@ -138,8 +145,8 @@ impl Storage {
     }
 
     /// Deletes everything of a kind.
-    pub fn clear(&self, recordings: bool, trends: bool) {
-        self.send(Work::Clear { recordings, trends });
+    pub fn clear(&self, kinds: Kinds) {
+        self.send(Work::Clear(kinds));
     }
 
     fn send(&self, work: Work) {
@@ -177,6 +184,11 @@ impl Reader {
     pub fn trends(&self, measure: &str, from: i64) -> Result<Vec<Trend>, String> {
         let trends = self.0.trends(measure, from);
         trends.map_err(|error| error.to_string())
+    }
+
+    /// What programs used from one hour until another, counted since 1970. The last one is not included.
+    pub fn usage(&self, from: i64, to: i64) -> Result<UsageTotals, String> {
+        self.0.usage(from, to).map_err(|error| error.to_string())
     }
 
     pub fn bounds(&self) -> Result<Bounds, String> {
@@ -265,7 +277,8 @@ fn perform(database: &mut Database, work: Work) -> Result<(), String> {
     let clean = |database: &Database| {
         let oldest = now - KEPT_SAMPLES.as_millis() as i64;
         let minutes = now / 60_000 - i64::from(KEPT_DAYS) * 24 * 60;
-        database.clean(now, oldest, minutes)
+        let hours = now / 3_600_000 - i64::from(USAGE_DAYS) * 24;
+        database.clean(now, oldest, minutes, hours)
     };
     match work {
         Work::Record(header, samples) => {
@@ -303,7 +316,11 @@ fn perform(database: &mut Database, work: Work) -> Result<(), String> {
             let _ = reply.try_send(database.trends(measure, from).map_err(text)?);
             Ok(())
         }
-        Work::Clear { recordings, trends } => database.clear(recordings, trends).map_err(text),
+        Work::Usage(hour, totals) => database
+            .save_usage(hour, &totals)
+            .and_then(|()| clean(database))
+            .map_err(text),
+        Work::Clear(kinds) => database.clear(kinds).map_err(text),
     }
 }
 
@@ -384,7 +401,10 @@ mod tests {
         assert_eq!(restored.header.interval_ms, 1_000);
         let recent = storage.restore(ago(70), now).recv_timeout(SOON).unwrap();
         assert_eq!(recent.samples.len(), 1);
-        storage.clear(true, false);
+        storage.clear(Kinds {
+            recordings: true,
+            ..Default::default()
+        });
         let none = storage.restore(ago(300), now).recv_timeout(SOON).unwrap();
         assert!(none.samples.is_empty());
         assert_eq!(storage.problem(), None);
@@ -430,7 +450,7 @@ mod tests {
         let reader = Reader::open(folder.path()).unwrap().unwrap();
         assert_eq!(reader.restore(since, now).unwrap().samples.len(), 1);
         assert_eq!(reader.bounds().unwrap().newest, Some(milliseconds(now)));
-        assert!(reader.0.clear(true, true).is_err(), "it cannot write");
+        assert!(reader.0.clear(Kinds::default()).is_err(), "it cannot write");
     }
 
     #[test]

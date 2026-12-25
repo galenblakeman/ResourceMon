@@ -6,7 +6,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::{ProcessKey, ProcessSample, SystemSample, milliseconds};
+use crate::{History, ProcessKey, ProcessSample, SortKey, SystemSample, milliseconds};
 
 /// Programs that are counted one by one. More share [`OTHERS`].
 const MAX_PROGRAMS: usize = 4_096;
@@ -46,7 +46,65 @@ pub struct UsageTotals {
     pub programs: HashMap<Arc<str>, Used>,
 }
 
+/// How long a sample stands for: the time since the one before, unless some are missing in between.
+fn seconds(last: Option<f64>, elapsed: f64, interval: Duration) -> f64 {
+    let interval = interval.as_secs_f64();
+    let since = last.map(|last| elapsed - last);
+    since
+        .filter(|since| *since > 0.0 && *since <= interval * 2.5)
+        .unwrap_or(interval)
+}
+
+fn part(percent: f64) -> f64 {
+    percent.clamp(0.0, 100.0) / 100.0
+}
+
 impl UsageTotals {
+    /// Adds up what history kept from `from` to `to`, in elapsed seconds. It names only the busiest programs of each
+    /// sample, so a program can have used more: that is in [`OTHERS`].
+    pub fn recorded(
+        history: &History,
+        (from, to): (f64, f64),
+        processors: usize,
+        interval: Duration,
+    ) -> Self {
+        let mut totals = Self::default();
+        let others: Arc<str> = OTHERS.into();
+        let mut last = None;
+        for sample in history.between(from, to) {
+            let seconds = seconds(last.replace(sample.elapsed), sample.elapsed, interval);
+            let whole = seconds * processors as f64;
+            if let Some(busy) = sample.cpu.total {
+                totals.seconds += seconds;
+                totals.busy += part(busy.into()) * whole;
+            }
+            let time = sample.time.map(milliseconds);
+            let rest = sample.apps.rest.iter().map(|rest| (&others, rest));
+            for (name, app) in sample
+                .apps
+                .top
+                .iter()
+                .map(|app| (&app.name, app))
+                .chain(rest)
+            {
+                let used = totals.program(name);
+                let cpu = part(app.value(SortKey::Cpu).unwrap_or(0.0)) * whole;
+                let io = app.value(SortKey::Io).unwrap_or(0.0).max(0.0) * seconds;
+                used.cpu += cpu;
+                used.io += io;
+                let gpu = app.value(SortKey::Gpu).map(|gpu| part(gpu) * seconds);
+                if let Some(gpu) = gpu {
+                    *used.gpu.get_or_insert(0.0) += gpu;
+                }
+                used.processes = used.processes.max(app.processes);
+                if cpu > 0.0 || io > 0.0 || gpu > Some(0.0) {
+                    used.last = time.or(used.last);
+                }
+            }
+        }
+        totals
+    }
+
     /// Busy seconds that belong to no program, such as those of processes that ran only between two samples.
     pub fn unattributed(&self) -> f64 {
         let known: f64 = self.programs.values().map(|used| used.cpu).sum();
@@ -110,15 +168,8 @@ impl UsageMeter {
     ) {
         let Some(processes) = processes else { return };
         self.since = self.since.or(system.time);
-        // As for trends: a sample stands for the time since the one before, unless some are missing in between.
-        let interval = interval.as_secs_f64();
-        let since = self.last.map(|last| system.elapsed - last);
-        let seconds = since
-            .filter(|since| *since > 0.0 && *since <= interval * 2.5)
-            .unwrap_or(interval);
-        self.last = Some(system.elapsed);
-        let all =
-            |percent: Option<f32>| f64::from(percent.unwrap_or(0.0).clamp(0.0, 100.0)) / 100.0;
+        let seconds = seconds(self.last.replace(system.elapsed), system.elapsed, interval);
+        let all = |percent: Option<f32>| part(percent.unwrap_or(0.0).into());
         let whole = seconds * processors as f64;
         if system.cpu.total.is_some() {
             self.totals.seconds += seconds;
@@ -215,6 +266,33 @@ mod tests {
         // A computer that slept did not work for an hour.
         meter.observe(&sample(3_600.0, Some(50.0)), Some(&second), 4, SECOND);
         assert_eq!(meter.totals.seconds, 2.0);
+    }
+
+    #[test]
+    fn a_recorded_time_is_added_up_from_history() {
+        let mut history = History::new(Duration::from_secs(100));
+        for second in 1..=5_u32 {
+            let mut one = sample(second.into(), Some(50.0));
+            let programs: Vec<_> = (0..12)
+                .map(|pid| {
+                    process(
+                        pid,
+                        &format!("p{pid}"),
+                        Some(if pid == 0 { 25.0 } else { 1.0 }),
+                    )
+                })
+                .collect();
+            one.apps = crate::Apps::new(&programs);
+            history.push(one, SECOND);
+        }
+        let totals = UsageTotals::recorded(&history, (2.0, 4.0), 4, SECOND);
+        assert_eq!((totals.seconds, totals.busy), (3.0, 6.0));
+        let first = totals.programs["p0"];
+        assert_eq!((first.cpu, first.io, first.processes), (3.0, 300.0, 1));
+        assert_eq!(first.last, Some(4_000));
+        let known: f64 = totals.programs.values().map(|used| used.cpu).sum();
+        assert!((known - 4.32).abs() < 1e-6, "with the others: {known}");
+        assert!(totals.programs[OTHERS].cpu > 0.0);
     }
 
     #[test]

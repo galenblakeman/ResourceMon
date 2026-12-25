@@ -14,6 +14,10 @@ The list below the chart has tabs for processes, services, connections, usage an
 sort, or type in the search field. The pin before a process, service or program with connections keeps it at the top. "Export
 CSV" in the File menu saves what a list shows; the file of the connections contains their addresses.
 
+After you choose a moment in the chart, the lists show that moment: services and connections for the last two minutes, and
+usage for as long as the chart is. History keeps only the busiest programs of each moment, so usage adds up the rest as
+"Other programs".
+
 "Compact" at the top right leaves only the gauges. On Windows the menus are in the title bar; drag the window by the free room
 between them. On Linux you can turn that on under "Appearance" in Preferences.
 

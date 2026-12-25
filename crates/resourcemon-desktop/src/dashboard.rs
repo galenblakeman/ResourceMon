@@ -11,7 +11,7 @@ use eframe::egui::{
 use resourcemon_core::SystemSample;
 
 use crate::{
-    activity::{Around, Event, Tab},
+    activity::{Around, Event, Recorded, Tab},
     app::{App, PAUSE, SEARCH},
     captures::{Captures, Outcome},
     chart::{self, Chart, ChartKind},
@@ -322,12 +322,6 @@ impl App {
             let selected = self.review.selected();
             let sample = selected.and_then(|at| self.readings.history.nearest(at));
             if settings.activity != Tab::Processes {
-                if sample.is_some() {
-                    ui.label(tr(
-                        "This list is not kept in history. Resume live to see it.",
-                    ));
-                    return;
-                }
                 let processes = self.readings.processes.as_deref().unwrap_or_default();
                 let around = Around {
                     processes,
@@ -336,7 +330,17 @@ impl App {
                 };
                 let (top, icons) = (settings.process_top, &mut page.icons);
                 let tab = settings.activity;
-                let event = self.activity.show(ui, tab, &around, top, icons);
+                let event = if let Some(sample) = sample {
+                    let recorded = Recorded {
+                        history: &self.readings.history,
+                        sample,
+                        seconds: f64::from(settings.chart_minutes) * 60.0,
+                    };
+                    self.activity
+                        .show_past(ui, tab, recorded, &around, top, icons)
+                } else {
+                    self.activity.show(ui, tab, &around, top, icons)
+                };
                 [settings.pinned_services, settings.pinned_connections] = self.activity.pinned();
                 if let Some(Event::ShowInProcesses(name)) = event {
                     settings.activity = Tab::Processes;

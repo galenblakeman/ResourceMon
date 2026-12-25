@@ -9,6 +9,7 @@ mod growth;
 mod hardware;
 mod history;
 mod model;
+mod moments;
 mod probe;
 mod processes;
 mod rates;
@@ -31,6 +32,7 @@ pub use model::{
     NetworkSample, ProcessKey, ProcessSample, Program, Signature, Snapshot, SystemInfo,
     SystemSample, ThermalZone, Usage,
 };
+pub use moments::{Moment, Moments};
 pub use probe::{MAX_TARGETS, ProbeOutcome, Probes, is_target};
 pub use processes::{ProcessQuery, Row, Rows, SortKey, View, arrange, descendants};
 pub use rates::RateTable;

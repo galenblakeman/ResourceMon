@@ -292,6 +292,7 @@ impl App {
         let (readings, process_page) = (&mut self.readings, &mut self.process_page);
         let (keeper, captures) = (&mut self.keeper, &mut self.captures);
         let activity = &mut self.activity;
+        activity.hold = self.review.paused();
         let devices = &mut self.devices;
         let mut received = false;
         let mut announced = Vec::new();
@@ -309,7 +310,7 @@ impl App {
             keeper.count(&system, processes, info, monitoring);
             activity.growing =
                 report::still_running(&keeper.growing, processes.unwrap_or_default()).len();
-            activity.observe(&system, processes, info, interval);
+            activity.observe(ctx, &system, processes, info, interval);
             announced.extend(captures.observe(
                 &system,
                 processes,

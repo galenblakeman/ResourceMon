@@ -71,7 +71,8 @@ Decided by the owner on 24 December 2026:
 
 - **Checked against Windows and WinMon on one PC:** the numbers of services, of TCP and UDP endpoints and of startup apps
   were equal. Processor time added up over 20 seconds was within 5% of Windows' own counters for the programs it tells about.
-- **Left out:** looking at these lists at a moment of the past. Pins, CSV files and the control of services came later.
+- **Added later:** pins, CSV files, the control of services, and looking at these lists at a moment of the past. That
+  history is short on purpose, because whole lists are large.
 - **Saved usage** is kept by the hour, so that days follow the local calendar. Where a time zone is not a whole hour
   from universal time, a day begins up to 45 minutes off.
 - **macOS** has only Usage of these four lists, Linux also Connections. Neither was looked at there.

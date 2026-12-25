@@ -147,6 +147,11 @@ The MCP server has 31 tools. It used 2.6 MB before the first request, at most 14
 With power and limits of processor and graphics card, on the same day: the app used 94.9 MB, the MCP server at most 14.1 MB
 and 10.7 MB at rest. Reading watts from NVIDIA's library instead added 19 MB to the MCP server, so it was left out.
 
+With the lists of the last two minutes, on the same day, beside the build before it and after a first start of each: 96.7 MB
+after 30 seconds and 103.9 MB after 140, against 95.4 and 99.4 MB, and 22.9 ms of processor time per second against 20.9.
+So the app passes its limit of 100 MB by 4 MB once those lists are full. About 540 processes and 400 connections were open. Reading
+the services takes 19 ms and the connections 0.6 ms, every five seconds.
+
 ## Method
 
 `scripts/profile.ps1` starts its own copies with temporary settings, reads process counters once a second and closes

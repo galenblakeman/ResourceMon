@@ -4,7 +4,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::Path,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use eframe::egui::{
@@ -14,9 +14,10 @@ use eframe::egui::{
 use egui_extras::{Column, TableBuilder};
 use resourcemon_collectors::ServiceAction;
 use resourcemon_core::{
-    Connections, Endpoints, ProcessKey, ProcessSample, Program, Protocol, RUNNING, STOPPED,
-    Service, ServiceGroup, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo,
-    SystemSample, UsageMeter, UsageTotals, Used, by_program, service_groups,
+    Connections, Endpoints, History, Moment, Moments, OTHERS, ProcessKey, ProcessSample, Program,
+    Protocol, RUNNING, STOPPED, Service, ServiceGroup, SortKey, StartMode, Startup, StartupApp,
+    StartupSource, SystemInfo, SystemSample, UsageMeter, UsageTotals, Used, by_program,
+    service_groups,
 };
 use resourcemon_monitor::{dates, measures};
 use resourcemon_storage::{Reader, USAGE_DAYS};
@@ -141,6 +142,26 @@ pub struct Around<'a> {
     pub folder: Option<&'a Path>,
 }
 
+/// A past moment to show.
+#[derive(Clone, Copy)]
+pub struct Recorded<'a> {
+    pub history: &'a History,
+    pub sample: &'a SystemSample,
+    /// How long before it usage is added up.
+    pub seconds: f64,
+}
+
+/// What the lists held when one sample was taken.
+struct Past {
+    /// The list, the sample and the choices above the list.
+    about: (Tab, f64, Option<&'static str>, bool),
+    /// `None` if it was not kept.
+    found: Option<(Vec<Item>, String)>,
+}
+
+/// Services and connections as they were read, for the moment that waits for them.
+type Lists = (Option<Vec<Service>>, Option<Connections>);
+
 /// The lists beside the processes.
 pub struct Activity {
     services: List,
@@ -165,6 +186,14 @@ pub struct Activity {
     period: Period,
     /// The last day of a period of days.
     ending: dates::Date,
+    moments: Moments,
+    /// The moment whose lists are still being read.
+    waiting: Option<Moment>,
+    reading: Task<Lists>,
+    past: Option<Past>,
+    /// While a past moment can be chosen, those that are kept stay.
+    pub hold: bool,
+    processors: usize,
 }
 
 impl Default for Activity {
@@ -186,6 +215,12 @@ impl Default for Activity {
             growing: 0,
             period: Period::Session,
             ending: dates::today(),
+            moments: Moments::default(),
+            waiting: None,
+            reading: Task::default(),
+            past: None,
+            hold: false,
+            processors: 1,
         }
     }
 }
@@ -220,16 +255,118 @@ impl Activity {
         })
     }
 
-    /// Counts what programs use, also while the list is not shown.
+    /// Counts what programs use and keeps the lists of some moments, also while no list is shown.
     pub fn observe(
         &mut self,
+        ctx: &egui::Context,
         sample: &SystemSample,
         processes: Option<&[ProcessSample]>,
         info: &SystemInfo,
         interval: Duration,
     ) {
+        self.processors = info.logical_processors;
         self.meter
             .observe(sample, processes, info.logical_processors, interval);
+        let kept = [Tab::Services, Tab::Connections];
+        if !Tab::available().any(|(tab, _)| kept.contains(&tab)) || self.hold {
+            return;
+        }
+        if let Some(read) = self.reading.take()
+            && let (Some(mut moment), Ok((services, connections))) = (self.waiting.take(), read)
+        {
+            moment.services = services.map(Into::into);
+            moment.connections = connections;
+            self.moments.push(moment);
+        }
+        if !self.reading.running() && self.moments.due(sample.elapsed) {
+            let processes = processes.unwrap_or_default();
+            self.waiting = Some(Moment::new(sample.elapsed, sample.time, processes));
+            self.reading.start(ctx, || {
+                Ok((
+                    resourcemon_collectors::services(),
+                    resourcemon_collectors::connections(),
+                ))
+            });
+        }
+    }
+
+    /// Shows a list as it was at a past moment.
+    pub fn show_past(
+        &mut self,
+        ui: &mut Ui,
+        tab: Tab,
+        recorded: Recorded,
+        around: &Around,
+        top: usize,
+        icons: &mut Icons,
+    ) -> Option<Event> {
+        match tab {
+            Tab::Services => {
+                self.service_options(ui);
+            }
+            Tab::Connections => self.connections.page.pinned_option(ui),
+            _ => {}
+        }
+        let about = (tab, recorded.sample.elapsed, self.state, self.workers);
+        if self.past.as_ref().is_none_or(|past| past.about != about) {
+            let found = self.recorded(tab, recorded, around);
+            self.past = Some(Past { about, found });
+        }
+        let past = self.past.take()?;
+        let mut event = None;
+        if let Some((items, note)) = &past.found
+            && let Some(list) = self.list(tab)
+        {
+            list.page.recorded = true;
+            event = list.page.show(ui, items, top, icons, note);
+            list.page.recorded = false;
+        } else {
+            ui.label(match tab {
+                Tab::Startup => tr("This list is not kept in history. Resume live to see it."),
+                _ => {
+                    tr("This list was not kept for that moment. It is kept for about two minutes.")
+                }
+            });
+        }
+        self.past = Some(past);
+        event
+    }
+
+    fn recorded(
+        &self,
+        tab: Tab,
+        recorded: Recorded,
+        around: &Around,
+    ) -> Option<(Vec<Item>, String)> {
+        let Recorded {
+            history,
+            sample,
+            seconds,
+        } = recorded;
+        let clock = |time: Option<SystemTime>| time.map(format::time).unwrap_or_default();
+        if tab == Tab::Usage {
+            let range = (sample.elapsed - seconds, sample.elapsed);
+            let totals = UsageTotals::recorded(history, range, self.processors, around.interval);
+            let first = history.between(range.0, range.1).next()?;
+            let about = tf!(
+                "Recorded from {from} to {to}",
+                from = clock(first.time),
+                to = clock(sample.time)
+            );
+            return Some(usage(&totals, around.processes, &about));
+        }
+        let moment = self.moments.nearest(sample.elapsed)?;
+        let processes = &moment.processes();
+        let (items, note) = match tab {
+            Tab::Services => {
+                let found = moment.services.as_deref()?;
+                services(found, processes, self.state, self.workers)
+            }
+            Tab::Connections => connections(moment.connections.as_ref()?, processes),
+            _ => return None,
+        };
+        let when = tf!("Recorded at {when}", when = clock(moment.time));
+        Some((items, format!("{when}  ·  {note}")))
     }
 
     /// Reads again when the last reading is older than `interval`, so nothing is read for a list that is not shown.
@@ -242,6 +379,7 @@ impl Activity {
         icons: &mut Icons,
     ) -> Option<Event> {
         let (processes, interval) = (around.processes, around.interval);
+        self.past = None;
         let changed = match tab {
             Tab::Services => self.service_options(ui),
             Tab::Startup => self.startup_options(ui),
@@ -546,8 +684,9 @@ pub enum Event {
     Service(Service, ServiceAction),
 }
 
-fn service_menu(ui: &mut Ui, service: &Service) -> Option<Event> {
-    let (stopped, running) = (service.state == STOPPED, service.stoppable);
+/// `live` tells whether this is how the service is now.
+fn service_menu(ui: &mut Ui, service: &Service, live: bool) -> Option<Event> {
+    let (stopped, running) = (live && service.state == STOPPED, live && service.stoppable);
     let mut event = None;
     for (name, enabled, action) in [
         (tr("Start service"), stopped, ServiceAction::Start),
@@ -582,6 +721,8 @@ pub struct ListPage {
     /// Names of those that come first. `None` for a list without pins.
     pins: Option<HashSet<String>>,
     pinned_only: bool,
+    /// Whether this is about a past moment.
+    recorded: bool,
 }
 
 impl ListPage {
@@ -596,6 +737,7 @@ impl ListPage {
             properties: false,
             pins: None,
             pinned_only: false,
+            recorded: false,
         }
     }
 
@@ -770,7 +912,8 @@ impl ListPage {
                         ui.add_space(4.0);
                         if self.pins.is_some() {
                             if item.pin_names().next().is_none() {
-                                ui.add_space(14.0);
+                                // As wide as a pin and the space after it.
+                                ui.add_space(20.0);
                             } else if pin(ui, self.is_pinned(item), &item.name) {
                                 self.toggle_pin(item);
                             }
@@ -845,10 +988,10 @@ impl ListPage {
         }
         for service in &item.services {
             if item.services.len() == 1 {
-                event = service_menu(ui, service).or(event);
+                event = service_menu(ui, service, !self.recorded).or(event);
             } else {
                 ui.menu_button(&service.title, |ui| {
-                    event = service_menu(ui, service).or(event.take());
+                    event = service_menu(ui, service, !self.recorded).or(event.take());
                 });
             }
         }
@@ -1199,6 +1342,7 @@ fn used_by(
         key: name.to_string(),
         name: running.map_or(&**name, |(_, one)| one.title()).to_owned(),
         detail: match count {
+            _ if **name == *OTHERS => String::new(),
             0 => tr("not running").to_owned(),
             count => tf!("{name} · {count} running", name, count),
         },
@@ -1310,18 +1454,22 @@ mod tests {
             stoppable: true,
         };
         let mut harness = Harness::new_ui_state(
-            |ui, (activity, service): &mut (Activity, Service)| {
+            |ui, (activity, service, live): &mut (Activity, Service, bool)| {
                 if ui.ctx().cumulative_pass_nr() == 0 {
                     theme::install_fonts(ui.ctx());
                     return;
                 }
-                if let Some(Event::Service(service, action)) = service_menu(ui, service) {
+                if let Some(Event::Service(service, action)) = service_menu(ui, service, *live) {
                     activity.asked = Some((service, action, None));
                 }
                 activity.change_service(ui);
             },
-            (Activity::default(), service),
+            (Activity::default(), service, false),
         );
+        let stop = harness.get_by_label("Stop service…");
+        assert!(stop.accesskit_node().is_disabled(), "it is long ago");
+        harness.state_mut().2 = true;
+        harness.run();
         let start = harness.get_by_label("Start service");
         assert!(start.accesskit_node().is_disabled(), "it runs already");
         harness.get_by_label("Restart service…").click();
@@ -1434,6 +1582,67 @@ mod tests {
                 .contains(&("Command".into(), "a.exe -x".into()))
         );
         assert_eq!(startup(&found, true).0.len(), 2);
+    }
+
+    #[test]
+    fn the_lists_of_a_past_moment_come_back() {
+        let mut history = History::new(Duration::from_secs(600));
+        let process = ProcessSample {
+            key: ProcessKey { pid: 7, started: 1 },
+            name: "host.exe".into(),
+            private: Some(1 << 20),
+            usage: resourcemon_core::Usage {
+                cpu: Some(10.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for second in 0..200_u32 {
+            let mut sample = SystemSample {
+                elapsed: second.into(),
+                time: Some(SystemTime::now()),
+                apps: resourcemon_core::Apps::new(std::slice::from_ref(&process)),
+                ..Default::default()
+            };
+            sample.cpu.total = Some(50.0);
+            history.push(sample, Duration::from_secs(1));
+        }
+        let service = Service {
+            name: "host".into(),
+            title: "The host".into(),
+            state: RUNNING,
+            pid: Some(7),
+            start: None,
+            triggered: false,
+            stoppable: true,
+        };
+        let mut activity = Activity::default();
+        let mut moment = Moment::new(150.0, None, &[process]);
+        moment.services = Some([service].into());
+        activity.moments.push(moment);
+        let around = Around {
+            processes: &[],
+            interval: Duration::from_secs(1),
+            folder: None,
+        };
+        let at = |tab, second: f64| {
+            let recorded = Recorded {
+                history: &history,
+                sample: history.nearest(second).unwrap(),
+                seconds: 60.0,
+            };
+            activity.recorded(tab, recorded, &around)
+        };
+        let (items, _) = at(Tab::Services, 152.0).unwrap();
+        assert_eq!(
+            (&*items[0].name, &*items[0].cells[2].text),
+            ("The host", "1.0 MiB")
+        );
+        assert!(at(Tab::Services, 60.0).is_none(), "too long ago");
+        assert!(at(Tab::Connections, 150.0).is_none(), "could not be read");
+        assert!(at(Tab::Startup, 150.0).is_none());
+        let (items, _) = at(Tab::Usage, 60.0).unwrap();
+        assert_eq!(items[0].key, "host.exe");
     }
 
     #[test]

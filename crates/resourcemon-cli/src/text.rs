@@ -285,6 +285,53 @@ pub fn connections(answer: &Value) -> String {
     text
 }
 
+pub fn services(answer: &Value) -> String {
+    let rows = items(&answer["groups"]).map(|group| {
+        let services: Vec<&Value> = items(&group["services"]).collect();
+        let first = services[0];
+        let mut title = name(&first["title"]);
+        if services.len() > 1 {
+            title += &format!(" +{}", services.len() - 1);
+        }
+        let mut start = sentence(&first["start"]);
+        if first["started_by_events"] == true {
+            start += ", events";
+        }
+        vec![
+            title,
+            name(&first["name"]),
+            name(&first["state"]),
+            start,
+            group["pid"]
+                .as_u64()
+                .map_or(String::new(), |pid| pid.to_string()),
+            percent(&group["cpu_percent"]),
+            bytes(&group["memory_bytes"]),
+            format::rate(sum(
+                &group["read_bytes_per_second"],
+                &group["write_bytes_per_second"],
+            )),
+        ]
+    });
+    let rows: Vec<Vec<String>> = rows.collect();
+    if rows.is_empty() {
+        return "No service matches.\n".into();
+    }
+    let shown = rows.len();
+    let head = [
+        "Service", "Name", "State", "Start", "PID", "CPU", "Memory", "I/O",
+    ];
+    let mut text = table(4, &head, rows);
+    let _ = writeln!(
+        text,
+        "{shown} of {} rows, {} services, {} running. +1 means one more service in the same process.",
+        count(&answer["matching"]),
+        count(&answer["services"]),
+        count(&answer["running"]),
+    );
+    text
+}
+
 pub fn port(answer: &Value) -> String {
     let text = gaps(answer);
     let rows = items(&answer["owners"]).map(|owner| {
@@ -302,13 +349,17 @@ pub fn port(answer: &Value) -> String {
     text + &table(4, &["PID", "Program", "Kind", "State"], rows)
 }
 
+/// Unavailable only if both are.
+fn sum(a: &Value, b: &Value) -> Option<f64> {
+    match (a.as_f64(), b.as_f64()) {
+        (None, None) => None,
+        (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
+    }
+}
+
 pub fn processes(answer: &Value) -> String {
     let rows: Vec<Vec<String>> = items(&answer["processes"])
         .map(|process| {
-            let sum = |a: &Value, b: &Value| match (a.as_f64(), b.as_f64()) {
-                (None, None) => None,
-                (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
-            };
             let io = sum(
                 &process["read_bytes_per_second"],
                 &process["write_bytes_per_second"],

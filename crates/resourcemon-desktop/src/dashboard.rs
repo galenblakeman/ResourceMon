@@ -260,7 +260,7 @@ impl App {
     fn activity(&mut self, ui: &mut Ui) {
         let settings = &mut self.store.settings;
         header(ui, |ui| {
-            for (list, name) in Tab::ALL {
+            for (list, name) in Tab::available() {
                 if tab(ui, name, settings.activity == list, 14.0).clicked() {
                     settings.activity = list;
                     settings.activity_collapsed = false;
@@ -319,7 +319,9 @@ impl App {
                 let processes = self.readings.processes.as_deref().unwrap_or_default();
                 let interval = settings.monitoring.interval();
                 let (top, icons) = (settings.process_top, &mut page.icons);
-                let event = self.activity.show(ui, processes, top, interval, icons);
+                let event =
+                    self.activity
+                        .show(ui, settings.activity, processes, top, interval, icons);
                 if let Some(Event::ShowInProcesses(name)) = event {
                     settings.activity = Tab::Processes;
                     page.look_for(&name);

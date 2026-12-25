@@ -285,6 +285,9 @@ impl Settings {
         if !PROCESS_TOP.contains(&self.process_top) {
             self.process_top = defaults.process_top;
         }
+        if !Tab::available().any(|(tab, _)| tab == self.activity) {
+            self.activity = defaults.activity;
+        }
         self.pinned.truncate(MAX_PINNED);
         self.palettes.truncate(MAX_PALETTES);
         if self.custom().is_none() {

@@ -11,6 +11,7 @@ mod pdh;
 mod power;
 mod processes;
 mod programs;
+pub mod services;
 
 pub use end::Target;
 

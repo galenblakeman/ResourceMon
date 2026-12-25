@@ -65,6 +65,24 @@ enum Command {
         #[arg(long)]
         endpoints: bool,
     },
+    /// Windows services and what their processes use
+    Services {
+        /// cpu, memory, io or name
+        #[arg(long, default_value = "cpu")]
+        sort: String,
+        /// Only services with this in their name, process name or process ID
+        #[arg(long, default_value = "")]
+        filter: String,
+        /// Only services in this state, such as running or stopped
+        #[arg(long)]
+        state: Option<String>,
+        /// How many to show. 0 shows all
+        #[arg(long, default_value_t = 20)]
+        top: usize,
+        /// Leave out the processes that a service started
+        #[arg(long)]
+        without_workers: bool,
+    },
     /// Which program uses a port of this computer
     Port {
         #[arg(value_parser = clap::value_parser!(u16).range(1..))]
@@ -237,6 +255,27 @@ fn run(cli: &Cli) -> Result<String, String> {
             let page = first(*top);
             let value = report::connections(&connections, &running()?, filter, page, *endpoints);
             (value, text::connections)
+        }
+        Command::Services {
+            sort,
+            filter,
+            state,
+            top,
+            without_workers,
+        } => {
+            let services = resourcemon_collectors::services();
+            let services = services.ok_or("This system has no Windows services.")?;
+            let live = live()?;
+            let asked = report::Services {
+                sort,
+                filter,
+                state: state.as_deref(),
+                workers: !without_workers,
+            };
+            let processes = list(&live);
+            let page = first(*top);
+            let value = report::services(live.system.time, &services, processes, &asked, page)?;
+            (value, text::services)
         }
         Command::Port { port } => (
             report::port(&connections()?, &running()?, *port),

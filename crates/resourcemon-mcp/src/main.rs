@@ -102,6 +102,24 @@ struct PortOwner {
 #[derive(Deserialize, JsonSchema)]
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
+struct ListServices {
+    /// cpu (default), memory, io or name
+    sort: Option<String>,
+    /// Part of a service name, process name or process ID, at most 256 characters
+    filter: Option<String>,
+    /// Only services in this state, such as running or stopped
+    state: Option<String>,
+    /// Where to go on, from next_offset
+    offset: Option<usize>,
+    /// 1 to 200, default 20
+    limit: Option<usize>,
+    /// Also count the processes that a service started. Default true
+    include_workers: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "schemars")]
+#[serde(deny_unknown_fields)]
 struct DetailedHistory {
     /// cpu, memory, disk, second-disk, network, gpu, or a metric name such as disk_response_milliseconds
     metric: String,
@@ -335,6 +353,29 @@ where
         Ok(report::port(&connections()?, list(&live), port))
     }
 
+    async fn services(&self, asked: ListServices) -> Result<Value, String> {
+        let filter = filter(asked.filter)?;
+        let state = asked
+            .state
+            .map(|state| self::filter(Some(state)))
+            .transpose()?;
+        let page = Page {
+            offset: asked.offset.unwrap_or(0),
+            limit: within("limit", asked.limit, 20, 1..=200)?,
+            top: 0,
+        };
+        let asked = report::Services {
+            sort: asked.sort.as_deref().unwrap_or("cpu"),
+            filter: &filter,
+            state: state.as_deref(),
+            workers: asked.include_workers.unwrap_or(true),
+        };
+        let services = resourcemon_collectors::services();
+        let services = services.ok_or("This system has no Windows services.")?;
+        let live = self.live.snapshot().await?;
+        report::services(live.system.time, &services, list(&live), &asked, page)
+    }
+
     fn history(&self, asked: &DetailedHistory) -> Result<Value, String> {
         let measure = measures::find(&asked.metric)?;
         let page = Page {
@@ -498,6 +539,13 @@ where
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_port_owner(&self, asked: Parameters<PortOwner>) -> CallToolResult {
         reply(self.port(asked.0).await)
+    }
+
+    /// Windows services with what their processes use. Services in one process are one group, because it cannot be told
+    /// which of them uses what.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn list_services(&self, asked: Parameters<ListServices>) -> CallToolResult {
+        reply(self.services(asked.0).await)
     }
 
     /// Every saved sample of one metric within the last hour, with the busiest programs of each. Needs an option in the
@@ -722,7 +770,7 @@ mod tests {
         let mut client = Client::new(folder.path()).await;
         let answer = client.ask("tools/list", json!({})).await;
         let tools = answer["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 13);
+        assert_eq!(tools.len(), 14);
         for tool in tools {
             assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");
             assert!(tool["description"].as_str().unwrap().len() > 20);
@@ -759,6 +807,8 @@ mod tests {
         let long = "x".repeat(257);
         for (tool, arguments) in [
             ("list_processes", json!({ "limit": 0 })),
+            ("list_services", json!({ "sort": "pid" })),
+            ("list_services", json!({ "limit": 0 })),
             ("get_port_owner", json!({ "port": 0 })),
             ("get_port_owner", json!({ "port": 65_536 })),
             ("get_port_owner", json!({})),

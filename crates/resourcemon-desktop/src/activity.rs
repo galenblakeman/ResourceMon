@@ -10,11 +10,15 @@ use eframe::egui::{
     vec2,
 };
 use egui_extras::{Column, TableBuilder};
-use resourcemon_core::{Connections, Endpoints, ProcessSample, Program, Protocol, by_program};
+use resourcemon_core::{
+    Connections, Endpoints, ProcessSample, Program, Protocol, RUNNING, STOPPED, Service,
+    ServiceGroup, SortKey, StartMode, by_program, service_groups,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     background::Task,
+    chart::usage_text,
     format, theme,
     widgets::{Icons, sort_heading},
 };
@@ -28,29 +32,48 @@ const MAX_LISTED: usize = 500;
 #[serde(rename_all = "kebab-case")]
 pub enum Tab {
     Processes,
+    Services,
     Connections,
 }
 
 impl Tab {
-    pub const ALL: [(Self, &str); 2] = [
+    const ALL: [(Self, &str); 3] = [
         (Self::Processes, "Processes"),
+        (Self::Services, "Services"),
         (Self::Connections, "Connections"),
     ];
+
+    /// Those that this system can fill, with their names.
+    pub fn available() -> impl Iterator<Item = (Self, &'static str)> {
+        Self::ALL.into_iter().filter(|(tab, _)| match tab {
+            Self::Processes => true,
+            Self::Services => cfg!(windows),
+            Self::Connections => cfg!(any(windows, target_os = "linux")),
+        })
+    }
 }
 
-/// The lists and what they show.
-pub struct Activity {
-    connections: ListPage,
+/// What was read for a list. `None` inside means that this system does not tell.
+enum Found {
+    Services(Option<Vec<Service>>),
+    Connections(Option<Connections>),
+}
+
+/// One list and what it shows.
+struct List {
+    page: ListPage,
+    found: Option<Found>,
     items: Vec<Item>,
     note: String,
-    task: Task<Option<Connections>>,
+    task: Task<Found>,
     read_at: Option<Instant>,
 }
 
-impl Default for Activity {
-    fn default() -> Self {
+impl List {
+    fn new(page: ListPage) -> Self {
         Self {
-            connections: ListPage::new("Program", &CONNECTION_COLUMNS),
+            page,
+            found: None,
             items: Vec::new(),
             note: "Reading…".into(),
             task: Task::default(),
@@ -59,43 +82,93 @@ impl Default for Activity {
     }
 }
 
+/// The lists beside the processes.
+pub struct Activity {
+    services: List,
+    connections: List,
+    /// Only services in this state.
+    state: Option<&'static str>,
+    /// Whether services count the processes that they started.
+    workers: bool,
+}
+
+impl Default for Activity {
+    fn default() -> Self {
+        Self {
+            services: List::new(ListPage::new("Service", &SERVICE_COLUMNS, 1)),
+            connections: List::new(ListPage::new("Program", &CONNECTION_COLUMNS, 0)),
+            state: None,
+            workers: true,
+        }
+    }
+}
+
 impl Activity {
-    /// What to search for in a list, or `None` for the processes, which have a search of their own.
-    pub fn filter(&mut self, tab: Tab) -> Option<&mut String> {
+    fn list(&mut self, tab: Tab) -> Option<&mut List> {
         match tab {
             Tab::Processes => None,
-            Tab::Connections => Some(&mut self.connections.filter),
+            Tab::Services => Some(&mut self.services),
+            Tab::Connections => Some(&mut self.connections),
         }
+    }
+
+    /// What to search for in a list, or `None` for the processes, which have a search of their own.
+    pub fn filter(&mut self, tab: Tab) -> Option<&mut String> {
+        self.list(tab).map(|list| &mut list.page.filter)
     }
 
     /// Reads again when the last reading is older than `interval`, so nothing is read for a list that is not shown.
     pub fn show(
         &mut self,
         ui: &mut Ui,
+        tab: Tab,
         processes: &[ProcessSample],
         top: usize,
         interval: Duration,
         icons: &mut Icons,
     ) -> Option<Event> {
-        if let Some(found) = self.task.take() {
-            match found.ok().flatten() {
-                Some(found) => {
-                    self.items = connections(&found, processes);
-                    self.note = connection_note(&found);
-                }
-                None => {
-                    self.items.clear();
-                    self.note = "ResourceMon cannot read connections on this system yet.".into();
-                }
+        let changed = tab == Tab::Services && self.service_options(ui);
+        let (state, workers) = (self.state, self.workers);
+        let list = self.list(tab)?;
+        let found = list.task.take();
+        if found.is_some() || changed {
+            if let Some(Ok(found)) = found {
+                list.found = Some(found);
             }
+            (list.items, list.note) = match &list.found {
+                Some(Found::Services(Some(found))) => services(found, processes, state, workers),
+                Some(Found::Connections(Some(found))) => connections(found, processes),
+                _ => (Vec::new(), "This list is not available right now.".into()),
+            };
         }
-        if !self.task.running() && self.read_at.is_none_or(|at| at.elapsed() >= interval) {
-            self.read_at = Some(Instant::now());
-            let read = || Ok(resourcemon_collectors::connections());
-            self.task.start(ui.ctx(), read);
+        if !list.task.running() && list.read_at.is_none_or(|at| at.elapsed() >= interval) {
+            list.read_at = Some(Instant::now());
+            list.task.start(ui.ctx(), move || {
+                Ok(match tab {
+                    Tab::Services => Found::Services(resourcemon_collectors::services()),
+                    _ => Found::Connections(resourcemon_collectors::connections()),
+                })
+            });
         }
-        self.connections
-            .show(ui, &self.items, top, icons, &self.note)
+        list.page.show(ui, &list.items, top, icons, &list.note)
+    }
+
+    /// Returns whether they changed.
+    fn service_options(&mut self, ui: &mut Ui) -> bool {
+        let before = (self.state, self.workers);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Status").strong());
+            for (state, name) in [
+                (None, "All"),
+                (Some(RUNNING), "Running"),
+                (Some(STOPPED), "Stopped"),
+            ] {
+                ui.selectable_value(&mut self.state, state, name);
+            }
+            ui.checkbox(&mut self.workers, "Include worker processes")
+                .on_hover_text("Also count the processes that a service started");
+        });
+        before != (self.state, self.workers)
     }
 }
 
@@ -137,12 +210,13 @@ pub struct ListPage {
 }
 
 impl ListPage {
-    pub fn new(first: &'static str, columns: &'static [(&'static str, f32)]) -> Self {
+    /// Sorts by one of the columns at first.
+    pub fn new(first: &'static str, columns: &'static [(&'static str, f32)], sort: usize) -> Self {
         Self {
             first,
             columns,
             filter: String::new(),
-            sort: Some(0),
+            sort: Some(sort),
             selected: None,
             properties: false,
         }
@@ -409,7 +483,7 @@ fn as_text(item: &Item) -> String {
     format!("{}\n{}", item.name, lines.collect::<String>())
 }
 
-pub const CONNECTION_COLUMNS: [(&str, f32); 2] = [("TCP", 70.0), ("UDP", 70.0)];
+const CONNECTION_COLUMNS: [(&str, f32); 2] = [("TCP", 70.0), ("UDP", 70.0)];
 
 fn connection_note(connections: &Connections) -> String {
     let count = |protocol| {
@@ -430,7 +504,7 @@ fn connection_note(connections: &Connections) -> String {
 }
 
 /// The connections of each program.
-pub fn connections(connections: &Connections, processes: &[ProcessSample]) -> Vec<Item> {
+fn connections(connections: &Connections, processes: &[ProcessSample]) -> (Vec<Item>, String) {
     let programs = by_program(&connections.list, processes);
     let item = |program: Endpoints| {
         let mut members = processes.iter();
@@ -486,7 +560,114 @@ pub fn connections(connections: &Connections, processes: &[ProcessSample]) -> Ve
             properties,
         }
     };
-    programs.into_iter().map(item).collect()
+    let items = programs.into_iter().map(item).collect();
+    (items, connection_note(connections))
+}
+
+const SERVICE_COLUMNS: [(&str, f32); 4] = [
+    ("Status", 80.0),
+    ("CPU", 66.0),
+    ("Memory", 84.0),
+    ("I/O", 84.0),
+];
+
+/// Services, those in one process together.
+fn services(
+    services: &[Service],
+    processes: &[ProcessSample],
+    state: Option<&str>,
+    workers: bool,
+) -> (Vec<Item>, String) {
+    let groups = service_groups(services, processes, workers);
+    let mut shared = 0;
+    let mut items = Vec::new();
+    for group in &groups {
+        let mut states = group.services.iter().map(|service| service.state);
+        if state.is_some_and(|state| !states.any(|one| one == state)) {
+            continue;
+        }
+        shared += usize::from(group.services.len() > 1);
+        items.push(service(group, processes));
+    }
+    let running = services.iter().filter(|one| one.state == RUNNING).count();
+    let mut note = format!(
+        "Services {}  ·  Running {}",
+        format::count(services.len() as u64),
+        format::count(running as u64),
+    );
+    if shared > 0 {
+        note += &format!("  ·  {shared} rows are processes with several services");
+    }
+    (items, note)
+}
+
+fn service(group: &ServiceGroup, processes: &[ProcessSample]) -> Item {
+    let first = &group.services[0];
+    let start = |service: &Service| {
+        let events = if service.triggered {
+            ", or by an event"
+        } else {
+            ""
+        };
+        let start = service.start.map(StartMode::name);
+        start.map_or("Not known".to_owned(), |start| format!("{start}{events}"))
+    };
+    let host = group.processes.first().map(|at| &processes[*at]);
+    let mut properties = Vec::new();
+    let mut add = |name: &str, value: String| properties.push((name.to_owned(), value));
+    for service in &group.services {
+        add("Service", format!("{} ({})", service.title, service.name));
+        add("Status", service.state.to_owned());
+        add("Starts", start(service));
+    }
+    if let Some(host) = host {
+        add("Process", format!("{} (PID {})", host.name, host.key.pid));
+        for at in group.processes.iter().skip(1).take(MAX_LISTED) {
+            let worker = &processes[*at];
+            add(
+                "Worker",
+                format!("{} (PID {})", worker.title(), worker.key.pid),
+            );
+        }
+    }
+    let mut detail = match (first.pid, host) {
+        (Some(pid), Some(host)) => format!("{} · PID {pid}", host.name),
+        (Some(pid), None) => format!("PID {pid}"),
+        (None, _) => first.name.clone(),
+    };
+    detail += &format!(" · starts {}", start(first).to_lowercase());
+    let mut cells = vec![Cell {
+        text: first.state.to_owned(),
+        order: f64::from(u8::from(first.state != STOPPED)),
+    }];
+    for key in [SortKey::Cpu, SortKey::Memory, SortKey::Io] {
+        let value = key.value(&group.usage);
+        let text = usage_text(key, value);
+        add(key_name(key), text.clone());
+        let order = value.unwrap_or(-1.0);
+        cells.push(Cell { text, order });
+    }
+    Item {
+        // The process can be another one after a restart.
+        key: first.name.clone(),
+        name: match group.services.len() {
+            1 => first.title.clone(),
+            count => format!("{} and {} more", first.title, count - 1),
+        },
+        detail,
+        program: host.and_then(|host| host.program.clone()),
+        process: host.map(|host| host.name.clone()),
+        cells,
+        properties,
+    }
+}
+
+fn key_name(key: SortKey) -> &'static str {
+    match key {
+        SortKey::Cpu => "CPU",
+        SortKey::Memory => "Memory",
+        _ => "I/O",
+    }
 }
 
 fn text_or_unknown(text: Option<&str>) -> String {
@@ -512,9 +693,28 @@ mod tests {
     }
 
     #[test]
+    fn services_in_one_process_are_one_row() {
+        let make = |name: &str, pid| Service {
+            name: name.into(),
+            title: format!("The {name}"),
+            state: if pid == Some(5) { RUNNING } else { STOPPED },
+            pid,
+            start: Some(StartMode::Automatic),
+            triggered: true,
+        };
+        let all = [make("a", Some(5)), make("b", Some(5)), make("c", None)];
+        let (items, note) = services(&all, &[], None, true);
+        assert_eq!(items[0].name, "The a and 1 more");
+        assert_eq!(items[0].cells[2].text, format::MISSING);
+        assert_eq!(items[1].detail, "c · starts automatic, or by an event");
+        assert!(note.contains("Running 2"), "{note}");
+        assert_eq!(services(&all, &[], Some(STOPPED), true).0.len(), 1);
+    }
+
+    #[test]
     fn items_are_sorted_searched_and_limited() {
         let items = [item("b", 1.0), item("A", 1.0), item("c", 5.0)];
-        let mut page = ListPage::new("Program", &CONNECTION_COLUMNS);
+        let mut page = ListPage::new("Program", &CONNECTION_COLUMNS, 0);
         let names = |page: &ListPage, top| {
             let shown = page.arrange(&items, top).into_iter();
             shown.map(|item| item.name.clone()).collect::<Vec<_>>()

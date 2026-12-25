@@ -7,8 +7,8 @@ use std::time::SystemTime;
 
 use resourcemon_core::{
     Connections, DiskSample, Endpoints, GpuSample, History, NetworkSample, Periods, ProcessQuery,
-    ProcessSample, Protocol, SortKey, SystemInfo, SystemSample, Trend, arrange, by_program,
-    compare, port_owners,
+    ProcessSample, Protocol, RUNNING, Service, ServiceGroup, SortKey, StartMode, SystemInfo,
+    SystemSample, Trend, arrange, by_program, compare, port_owners, service_groups,
 };
 use resourcemon_storage::{Bounds, Header, Reader};
 use serde_json::{Map, Value, json};
@@ -258,6 +258,82 @@ pub fn details(
     });
     value["children"] = json!(children.count());
     Ok(answer(when, json!({ "process": value })))
+}
+
+/// What services can be sorted by.
+pub const SERVICE_SORTS: [&str; 4] = ["cpu", "memory", "io", "name"];
+
+/// Services, those in one process together because it cannot be told which of them uses what.
+pub fn services(
+    when: Option<SystemTime>,
+    services: &[Service],
+    processes: &[ProcessSample],
+    asked: &Services,
+    page: Page,
+) -> Result<Value, String> {
+    if !SERVICE_SORTS.contains(&asked.sort) {
+        let names = SERVICE_SORTS.join(", ");
+        return Err(format!("Services cannot be sorted by that. Use {names}."));
+    }
+    let filter = asked.filter.trim().to_lowercase();
+    let mut groups = service_groups(services, processes, asked.workers);
+    groups.retain(|group| {
+        let mut states = group.services.iter().map(|service| service.state);
+        asked
+            .state
+            .is_none_or(|state| states.any(|one| one == state))
+            && group.matches(&filter, processes)
+    });
+    groups.sort_by_cached_key(|group| group.services[0].title.to_lowercase());
+    if asked.sort != "name" {
+        let key = sort_key(asked.sort)?;
+        let value = |group: &ServiceGroup| key.value(&group.usage).unwrap_or(-1.0);
+        groups.sort_by(|a, b| value(b).total_cmp(&value(a)));
+    }
+    let shown = groups.iter().skip(page.offset).take(page.limit);
+    let shown = shown.map(|group| {
+        let services = group.services.iter().map(|service| {
+            json!({
+                "name": name(&service.name),
+                "title": name(&service.title),
+                "state": service.state,
+                "start": service.start.map(StartMode::name),
+                "started_by_events": service.start.map(|_| service.triggered),
+            })
+        });
+        let host = group.processes.first().map(|at| &processes[*at]);
+        json!({
+            "services": services.collect::<Vec<_>>(),
+            "pid": group.services[0].pid,
+            "start_token": host.map(|host| host.key.started.to_string()),
+            "process": host.map(|host| name(&host.name)),
+            "processes": group.processes.len(),
+            "cpu_percent": number(group.usage.cpu),
+            "memory_bytes": group.usage.memory,
+            "read_bytes_per_second": number(group.usage.read),
+            "write_bytes_per_second": number(group.usage.write),
+        })
+    });
+    Ok(answer(
+        when,
+        json!({
+            "services": services.len(),
+            "running": services.iter().filter(|one| one.state == RUNNING).count(),
+            "matching": groups.len(),
+            "next_offset": next(page, groups.len()),
+            "groups": shown.collect::<Vec<_>>(),
+        }),
+    ))
+}
+
+/// Which services to list, and how.
+pub struct Services<'a> {
+    pub sort: &'a str,
+    pub filter: &'a str,
+    /// Only those in this state.
+    pub state: Option<&'a str>,
+    /// Whether to count the processes that a service started.
+    pub workers: bool,
 }
 
 /// How many connections of one program are listed.
@@ -840,5 +916,59 @@ mod tests {
         assert_eq!(owners["owners"].as_array().unwrap().len(), 2);
         assert_eq!(owners["owners"][1]["start_token"], "1");
         assert!(!owners.to_string().contains("203.0"));
+    }
+
+    #[test]
+    fn services_are_sorted_and_searched_with_their_processes() {
+        let service = |name: &str, pid: Option<u32>| Service {
+            name: name.into(),
+            title: name.to_uppercase(),
+            state: if pid.is_some() { RUNNING } else { "stopped" },
+            pid,
+            start: Some(StartMode::Delayed),
+            triggered: true,
+        };
+        let all = [
+            service("b", None),
+            service("a", Some(7)),
+            service("c", Some(7)),
+        ];
+        let processes = [ProcessSample {
+            key: ProcessKey { pid: 7, started: 1 },
+            name: "host".into(),
+            usage: Usage {
+                memory: Some(5),
+                ..Default::default()
+            },
+            ..Default::default()
+        }];
+        let page = Page {
+            offset: 0,
+            limit: 1,
+            top: 0,
+        };
+        let mut asked = Services {
+            sort: "memory",
+            filter: "",
+            state: None,
+            workers: true,
+        };
+        let ask = |asked: &Services| services(None, &all, &processes, asked, page);
+        let value = ask(&asked).unwrap();
+        assert_eq!(
+            (&value["matching"], &value["next_offset"]),
+            (&json!(2), &json!(1))
+        );
+        assert_eq!(value["groups"][0]["services"][1]["title"], "C");
+        assert_eq!(value["groups"][0]["memory_bytes"], 5);
+        asked.state = Some("stopped");
+        let value = ask(&asked).unwrap();
+        assert_eq!(value["groups"][0]["services"][0]["name"], "b");
+        assert_eq!(value["groups"][0]["memory_bytes"], Value::Null);
+        asked.state = None;
+        asked.filter = "HOST";
+        assert_eq!(ask(&asked).unwrap()["matching"], 1);
+        asked.sort = "pid";
+        assert!(ask(&asked).is_err());
     }
 }

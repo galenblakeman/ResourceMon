@@ -11,6 +11,7 @@ mod processes;
 mod rates;
 mod rules;
 mod sampler;
+mod services;
 mod trends;
 
 pub use apps::{App, Apps, group};
@@ -25,4 +26,5 @@ pub use processes::{ProcessQuery, Row, Rows, SortKey, View, arrange, descendants
 pub use rates::RateTable;
 pub use rules::{Fired, MAX_PROGRAMS, Metric, Reading, Rule, Rules};
 pub use sampler::{Collector, Sampler, SamplerStatus};
+pub use services::{RUNNING, STOPPED, Service, ServiceGroup, StartMode, service_groups};
 pub use trends::{Trend, Trends, milliseconds};

@@ -12,7 +12,7 @@ use std::{
 
 use resourcemon_core::{
     Apps, Collector, Connections, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample,
-    ProcessKey, ProcessSample, RateTable, Snapshot, SystemInfo, SystemSample,
+    ProcessKey, ProcessSample, RateTable, Service, Snapshot, SystemInfo, SystemSample,
 };
 use sysinfo::{
     CpuRefreshKind, DiskRefreshKind, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
@@ -70,6 +70,14 @@ pub fn connections() -> Option<Connections> {
     #[cfg(target_os = "linux")]
     return platform::connections();
     #[cfg(not(any(windows, target_os = "linux")))]
+    None
+}
+
+/// All Windows services. Takes some milliseconds. `None` if Windows does not tell, and on other systems.
+pub fn services() -> Option<Vec<Service>> {
+    #[cfg(windows)]
+    return platform::services::read();
+    #[cfg(not(windows))]
     None
 }
 

@@ -51,6 +51,8 @@ type Execute = unsafe extern "system" fn(
 type Close = unsafe extern "system" fn(HANDLE) -> HRESULT;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Windows on ARM has neither.
+#[cfg_attr(target_arch = "aarch64", expect(dead_code))]
 enum Maker {
     Amd,
     Intel,

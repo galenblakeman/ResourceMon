@@ -31,6 +31,7 @@ cargo deny check
 To lint another platform's code without that machine: `rustup target add aarch64-apple-darwin`, then
 `cargo clippy --workspace --all-targets --target aarch64-apple-darwin -- -D warnings`. Set `SQLITE3_LIB_DIR=/none` and
 `LIBSQLITE3_SYS_USE_PKG_CONFIG=1` for it, because SQLite would otherwise need a C compiler for that platform. Linux needs the headers of OpenSSL too, so lint it there or in CI.
+Windows on ARM (`aarch64-pc-windows-msvc`) leaves out some code for processors, so lint it after changes to `src/windows`.
 
 | Kind of test | Where | Run |
 | --- | --- | --- |

@@ -1714,6 +1714,8 @@ mod tests {
             harness.step();
         }
         harness.get_by_label(program);
+        // The dialog grew with it, which moves the button.
+        harness.run();
         harness.get_by_label("Close").click();
         harness.run();
         harness.get_by_label("End process").click();

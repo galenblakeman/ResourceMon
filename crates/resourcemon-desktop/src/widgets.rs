@@ -7,7 +7,7 @@ use eframe::egui::{
     RichText, Sense, Shape, Stroke, TextFormat, TextStyle, Ui, Vec2, text::LayoutJob,
 };
 use egui_plot::{
-    AxisHints, GridInput, GridMark, HoverPosition, Line, Plot, PlotBounds, PlotPoints,
+    AxisHints, GridInput, GridMark, HoverPosition, Line, LineStyle, Plot, PlotBounds, PlotPoints,
 };
 use resourcemon_core::{History, SystemSample};
 
@@ -93,10 +93,11 @@ pub fn bowl(ui: &mut Ui, history: &History, gauge: &Gauge<'_>) {
     let peak = history.samples().filter_map(gauge.metric).reduce(f64::max);
     // As in WinMon, a narrow window gets smaller text.
     let narrow = ui.available_width() < 110.0;
+    let peak_fits = ui.available_width() >= 130.0;
     ui.spacing_mut().item_spacing.y = 2.0;
     ui.horizontal(|ui| {
         ui.label(RichText::new(gauge.name).color(gauge.color));
-        if let Some(peak) = peak.filter(|_| !narrow) {
+        if let Some(peak) = peak.filter(|_| peak_fits) {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let text = RichText::new(gauge.unit.text(peak)).small().weak();
@@ -181,6 +182,8 @@ impl Unit {
 pub struct Series<'a> {
     pub name: &'a str,
     pub color: Color32,
+    /// Tells two directions of one resource apart without a second color, as WinMon does.
+    pub dashed: bool,
     pub metric: &'a dyn Fn(&SystemSample) -> Option<f64>,
 }
 
@@ -217,6 +220,10 @@ pub fn chart(
                 let (key, _) = ui.allocate_exact_size(Vec2::new(12.0, 12.0), Sense::hover());
                 let key = Rect::from_center_size(key.center(), Vec2::new(12.0, 3.0));
                 ui.painter().rect_filled(key, 1, series.color);
+                if series.dashed {
+                    let gap = Rect::from_center_size(key.center(), Vec2::new(4.0, 3.0));
+                    ui.painter().rect_filled(gap, 0, palette.card);
+                }
             }
             let summary = match statistics.mean() {
                 Some(mean) => format!(
@@ -236,13 +243,14 @@ pub fn chart(
                     .into_iter()
                     .map(|[at, value]| [at - now, value])
                     .collect();
-                lines.push(
-                    Line::new(series.name, points)
-                        .color(series.color)
-                        .width(2.0)
-                        .fill(0.0)
-                        .fill_alpha(0.10),
-                );
+                let line = Line::new(series.name, points)
+                    .color(series.color)
+                    .width(2.0);
+                lines.push(if series.dashed {
+                    line.style(LineStyle::dashed_dense())
+                } else {
+                    line.fill(0.0).fill_alpha(0.10)
+                });
             }
         });
     }

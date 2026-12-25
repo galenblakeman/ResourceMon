@@ -56,28 +56,30 @@ In order. Each step starts only when the one before it holds.
 6. **Process depth.** GPU, disk and thread columns, then grouping by program.
 7. **Incidents and alerts,** built on storage.
 8. **Per-app network data, services, sensors.** Each differs on every platform and may need more rights.
-9. **Appearance.** WinMon's other eleven finishes, its chart palettes with import and export, custom palettes, gauge styles,
+9. **Appearance.** Custom chart palettes with import and export, WinMon's other gauge styles,
    compact view, background picture and pop-out windows. Use the system's font, the most
    visible difference left.
 
 Small items: an application icon, a memory comparison of the `wgpu` renderer, and a table view of chart data for
 screen readers.
 
-## Trial of WinMon's look
+## WinMon's look
 
-Done on 24 December 2026 with the parts expected to be hardest: the Slate theme, its Ocean palette and the Bowl gauge.
-Choose them under Settings.
+Done on 24 December 2026: a trial with the Slate theme and Bowl gauge, then all 12 of WinMon's named themes, its Light and
+Dark, and its 19 chart palettes. Choose them under Settings. "Match theme" picks the palette that belongs to the theme.
 
 | Part | Result |
 | --- | --- |
-| Blurred window | Windows draws it from one safe call in `winit`, so no unsafe code was needed. The title bar was captured with real blur. The content is drawn with WinMon's opacities, 190 to 255, but was captured only from the app itself, because the display was off. |
-| Theme and palette | WinMon's own color values. A test checks text contrast over the brightest and darkest blur. |
+| Colors | WinMon's own values, in `finishes.rs`. Colors that are hard to see on a theme become lighter or darker by WinMon's rule. Tests check the contrast of text and of every palette in every theme. |
+| Blurred window | Crystal and Prism use Mica; Frost, Sapphire and Slate use Acrylic. Windows draws it from one safe call in `winit`, so no unsafe code was needed. The blur was captured in title bars. The content is drawn with WinMon's opacities but was captured only from the app itself, because the display was off. |
+| Metal and glass headers | Copper and Gunmetal have fine lines, Crystal and Prism a reflection. The reflection is weaker than WinMon's in Copper and Crystal, because page names cross it here. |
 | Gauge | Matches WinMon's shape, peak mark, dividers and small text in narrow windows. |
-| Cost | None measurable: 12 to 13 ms of processor time per second and 87 MB, against 14 to 15 ms and 86 MB in Dark. Measured with the display off, so the cost of blending in Windows itself is not included. |
+| Directions | Read and receive are solid lines, write and transmit dashed, in the color of the resource. |
+| Cost | None measurable: 9 to 11 ms of processor time per second and 89 MB with gauges, against 13 ms and 87 MB in Dark without. Measured with the display off, so the cost of blending in Windows itself is not included. |
 | macOS, Linux, Windows before 11 22H2 | The same colors without transparency. Compiled, not looked at. |
 
-Differences left: the font, one color per direction in disk and network charts, and disk gauges that show throughput
-because active time is not collected yet. High-contrast mode is not handled.
+Differences left: the font, and disk gauges that show throughput because active time is not collected yet. The high-contrast
+mode of Windows is not followed.
 
 ## Distribution
 

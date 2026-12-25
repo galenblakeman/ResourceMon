@@ -3,15 +3,16 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align, Button, ComboBox, Frame, Layout, Margin, Panel, RichText, ScrollArea, Stroke, Ui,
-    Vec2,
+    self, Align, Button, ComboBox, Frame, Layout, Margin, Panel, Rect, RichText, ScrollArea, Sense,
+    Stroke, Ui, Vec2,
 };
 use resourcemon_core::{History, ProcessSample, Sampler, SamplerStatus, SystemInfo, SystemSample};
 
 use crate::{
+    finishes::PALETTES,
     pages,
     processes::ProcessPage,
-    settings::{self, Gauges, Store, Theme},
+    settings::{self, ChartPalette, Gauges, Store, Theme},
     theme, widgets,
 };
 
@@ -85,13 +86,13 @@ pub struct App {
     process_page: ProcessPage,
     /// Whether the window can be translucent.
     glass: bool,
-    /// The theme the native window was last told about.
-    backdrop: Option<Theme>,
+    /// The theme the native window was last told about, and whether it was dark.
+    backdrop: Option<(Theme, bool)>,
 }
 
 impl App {
     pub fn new(ctx: &egui::Context, store: Store, sampler: Sampler, glass: bool) -> Self {
-        theme::install(ctx, store.settings.theme, glass);
+        theme::select(ctx, store.settings.theme, store.settings.palette, glass);
         Self {
             readings: Readings {
                 info: Arc::default(),
@@ -122,8 +123,8 @@ impl App {
         });
     }
 
-    fn set_backdrop(&mut self, _frame: &eframe::Frame) {
-        let theme = self.store.settings.theme;
+    fn set_backdrop(&mut self, dark: bool, _frame: &eframe::Frame) {
+        let theme = (self.store.settings.theme, dark);
         if self.backdrop == Some(theme) {
             return;
         }
@@ -132,7 +133,7 @@ impl App {
         if self.glass
             && let Some(window) = _frame.winit_window()
         {
-            theme::set_backdrop(window, theme);
+            theme::set_backdrop(window, theme::finish(theme.0, dark));
         }
     }
 
@@ -142,12 +143,12 @@ impl App {
             .exact_size(208.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(
-                Frame::new()
-                    .fill(palette.navigation)
-                    .inner_margin(Margin::symmetric(10, 16)),
-            )
-            .show(ui, |ui| self.navigation(ui));
+            .frame(Frame::new().inner_margin(Margin::symmetric(10, 16)))
+            .show(ui, |ui| {
+                let area = ui.max_rect().expand2(Vec2::new(10.0, 16.0));
+                palette.paint_header(&ui.painter().with_clip_rect(area), area);
+                self.navigation(ui);
+            });
 
         egui::CentralPanel::default()
             .frame(
@@ -156,6 +157,8 @@ impl App {
                     .inner_margin(Margin::symmetric(20, 16)),
             )
             .show(ui, |ui| {
+                let area = ui.max_rect().expand2(Vec2::new(20.0, 16.0));
+                palette.paint_grain(&ui.painter().with_clip_rect(area), area);
                 ui.heading(self.page.title());
                 ui.add_space(4.0);
                 self.problems(ui);
@@ -237,14 +240,37 @@ impl App {
         let settings = &mut self.store.settings;
         widgets::card(ui, |ui| {
             choice(ui, "Theme", "", |ui| {
-                for (theme, name) in [
-                    (Theme::Slate, "Slate"),
-                    (Theme::Dark, "Dark"),
-                    (Theme::Light, "Light"),
-                    (Theme::System, "System"),
-                ] {
-                    ui.selectable_value(&mut settings.theme, theme, name);
-                }
+                select(ui, "Theme", format!("{:?}", settings.theme), |ui| {
+                    for theme in Theme::ALL {
+                        ui.selectable_value(&mut settings.theme, theme, format!("{theme:?}"));
+                    }
+                });
+            });
+            ui.separator();
+            let note = "Colors of the resources in gauges and charts.";
+            choice(ui, "Chart palette", note, |ui| {
+                let theme = settings.theme;
+                select(
+                    ui,
+                    "Chart palette",
+                    palette_name(settings.palette).into(),
+                    |ui| {
+                        for palette in ChartPalette::ALL {
+                            ui.horizontal(|ui| {
+                                let name = Button::selectable(
+                                    settings.palette == palette,
+                                    palette_name(palette),
+                                );
+                                if ui.add(name.min_size(Vec2::new(130.0, 0.0))).clicked() {
+                                    settings.palette = palette;
+                                    ui.close();
+                                }
+                                swatches(ui, theme, palette);
+                            });
+                        }
+                    },
+                );
+                swatches(ui, theme, settings.palette);
             });
             ui.separator();
             let note = "Current values above the charts on the overview.";
@@ -258,7 +284,7 @@ impl App {
             choice(ui, "Sampling interval", note, |ui| {
                 let name = |ms: u32| format!("{} s", f64::from(ms) / 1_000.0);
                 let selected = name(settings.interval_ms);
-                select(ui, "interval", selected, |ui| {
+                select(ui, "Sampling interval", selected, |ui| {
                     for ms in settings::INTERVALS_MS {
                         ui.selectable_value(&mut settings.interval_ms, ms, name(ms));
                     }
@@ -270,7 +296,7 @@ impl App {
             choice(ui, "Chart history", note, |ui| {
                 let name = |minutes: u32| format!("{minutes} min");
                 let selected = name(settings.history_minutes);
-                select(ui, "history", selected, |ui| {
+                select(ui, "Chart history", selected, |ui| {
                     for minutes in settings::HISTORY_MINUTES {
                         ui.selectable_value(&mut settings.history_minutes, minutes, name(minutes));
                     }
@@ -296,8 +322,8 @@ impl App {
 
         let after = &self.store.settings;
         if *after != before {
-            if after.theme != before.theme {
-                theme::select(ui.ctx(), after.theme, self.glass);
+            if (after.theme, after.palette) != (before.theme, before.palette) {
+                theme::select(ui.ctx(), after.theme, after.palette, self.glass);
             }
             if after.interval_ms != before.interval_ms {
                 self.sampler.set_interval(after.interval());
@@ -333,7 +359,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
-        self.set_backdrop(frame);
+        self.set_backdrop(ui.visuals().dark_mode, frame);
         // With `RUST_LOG=resourcemon=trace`, the profiling script times startup and counts frames.
         tracing::trace!("frame");
         self.show(ui);
@@ -341,6 +367,25 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.store.save();
+    }
+}
+
+fn palette_name(palette: ChartPalette) -> &'static str {
+    PALETTES
+        .iter()
+        .find(|colors| colors.palette == palette)
+        .map_or("Match theme", |colors| colors.name)
+}
+
+/// A palette's colors as small squares.
+fn swatches(ui: &mut Ui, theme: Theme, palette: ChartPalette) {
+    const SIZE: f32 = 12.0;
+    let colors = theme::swatches(ui, theme, palette);
+    let (area, _) = ui.allocate_exact_size(Vec2::new(6.0 * 16.0, SIZE), Sense::hover());
+    for (index, color) in (0_u8..).zip(colors) {
+        let corner = area.min + Vec2::new(f32::from(index) * 16.0, 0.0);
+        ui.painter()
+            .rect_filled(Rect::from_min_size(corner, Vec2::splat(SIZE)), 3, color);
     }
 }
 
@@ -360,11 +405,14 @@ fn choice(ui: &mut Ui, label: &str, note: &str, control: impl FnOnce(&mut Ui)) {
     });
 }
 
-pub fn select(ui: &mut Ui, id: &str, selected: String, options: impl FnOnce(&mut Ui)) {
-    ComboBox::from_id_salt(id)
+/// A drop-down list. Screen readers read its name.
+pub fn select(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&mut Ui)) {
+    ComboBox::from_id_salt(name)
         .selected_text(selected)
         .width(160.0)
-        .show_ui(ui, options);
+        .show_ui(ui, options)
+        .response
+        .accessible_name(name);
 }
 
 #[cfg(test)]
@@ -487,7 +535,7 @@ mod tests {
                 move |ui, app: &mut App| {
                     // A style applies from the next frame, so this one cannot draw with it yet.
                     if !std::mem::replace(&mut themed, true) {
-                        theme::install(ui.ctx(), Theme::Dark, false);
+                        theme::select(ui.ctx(), Theme::Dark, ChartPalette::Theme, false);
                         return;
                     }
                     app.receive();
@@ -516,12 +564,28 @@ mod tests {
     fn every_page_works_with_glass_and_gauges() {
         for snapshots in [vec![empty()], vec![full(0.0, vec![]), full(1.0, vec![])]] {
             let mut harness = harness(snapshots);
-            theme::select(&harness.ctx, Theme::Slate, true);
+            theme::select(&harness.ctx, Theme::Copper, ChartPalette::Neon, true);
             harness.state_mut().store.settings.gauges = Gauges::Bowl;
             for page in Page::ALL {
                 open(&mut harness, page);
             }
         }
+    }
+
+    #[test]
+    fn a_theme_and_a_palette_can_be_chosen_from_their_lists() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        open(&mut harness, Page::Settings);
+        for (shown, choice) in [("System", "Copper"), ("Match theme", "High contrast")] {
+            harness.get_by_value(shown).click();
+            harness.run();
+            harness.get_by_label(choice).click();
+            harness.run();
+            assert!(harness.query_by_value(choice).is_some(), "{choice}");
+        }
+        let settings = &harness.state().store.settings;
+        assert_eq!(settings.theme, Theme::Copper);
+        assert_eq!(settings.palette, ChartPalette::HighContrast);
     }
 
     #[test]

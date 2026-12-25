@@ -38,7 +38,7 @@ were read only.
 | Temperatures and fans | yes | yes | some processors and GPUs | no | Deferred: needs drivers or more rights |
 | Background collection | yes | yes | yes | no | Redesign: one collector shared by all clients |
 | Ask AI, performance tests | yes | yes | yes | no | Deferred; may stay separate tools |
-| Themes | many | many | yes | light, dark | Later: WinMon's themes and chart palettes |
+| Themes | many | many | yes | WinMon's 14 | Custom chart palettes later |
 | Compact view, pop-outs, tray | yes | yes | yes | no | Deferred |
 | Display languages | 10 | not checked | yes | English | Deferred |
 | Signed installers and updates | yes | yes | yes | no | Deferred |

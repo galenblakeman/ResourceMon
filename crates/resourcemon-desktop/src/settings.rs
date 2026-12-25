@@ -19,8 +19,90 @@ pub enum Theme {
     System,
     Light,
     Dark,
-    /// WinMon's translucent blue-gray theme with its Ocean chart palette.
+    Candy,
+    Copper,
+    Crystal,
+    Evergreen,
+    Frost,
+    Gunmetal,
+    Midnight,
+    Porcelain,
+    Prism,
+    Sapphire,
     Slate,
+    Wildberry,
+}
+
+impl Theme {
+    pub const ALL: [Self; 15] = [
+        Self::System,
+        Self::Light,
+        Self::Dark,
+        Self::Candy,
+        Self::Copper,
+        Self::Crystal,
+        Self::Evergreen,
+        Self::Frost,
+        Self::Gunmetal,
+        Self::Midnight,
+        Self::Porcelain,
+        Self::Prism,
+        Self::Sapphire,
+        Self::Slate,
+        Self::Wildberry,
+    ];
+}
+
+/// The colors of resources in gauges and charts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChartPalette {
+    /// The one that belongs to the theme.
+    Theme,
+    Classic,
+    Ocean,
+    Colorblind,
+    HighContrast,
+    Sophisticated,
+    Vibrant,
+    EarthTones,
+    CoolTech,
+    Studio,
+    Signal,
+    Botanical,
+    Spectrum,
+    Neon,
+    Arcade,
+    Tropical,
+    Candy,
+    Wildberry,
+    Copper,
+    Gunmetal,
+}
+
+impl ChartPalette {
+    pub const ALL: [Self; 20] = [
+        Self::Theme,
+        Self::Classic,
+        Self::Ocean,
+        Self::Colorblind,
+        Self::HighContrast,
+        Self::Sophisticated,
+        Self::Vibrant,
+        Self::EarthTones,
+        Self::CoolTech,
+        Self::Studio,
+        Self::Signal,
+        Self::Botanical,
+        Self::Spectrum,
+        Self::Neon,
+        Self::Arcade,
+        Self::Tropical,
+        Self::Candy,
+        Self::Wildberry,
+        Self::Copper,
+        Self::Gunmetal,
+    ];
 }
 
 /// How the overview shows current values above its charts.
@@ -37,6 +119,7 @@ pub struct Settings {
     pub interval_ms: u32,
     pub history_minutes: u32,
     pub theme: Theme,
+    pub palette: ChartPalette,
     pub gauges: Gauges,
     pub window: [f32; 2],
 }
@@ -47,6 +130,7 @@ impl Default for Settings {
             interval_ms: 1_000,
             history_minutes: 5,
             theme: Theme::System,
+            palette: ChartPalette::Theme,
             gauges: Gauges::None,
             window: [1_120.0, 760.0],
         }
@@ -210,6 +294,7 @@ mod tests {
         let mut store = Store::open(Some(path.clone()));
         assert_eq!(store.settings, Settings::default());
         store.settings.theme = Theme::Slate;
+        store.settings.palette = ChartPalette::HighContrast;
         store.settings.gauges = Gauges::Bowl;
         store.settings.interval_ms = 2_000;
         store.settings.history_minutes = 30;

@@ -80,14 +80,14 @@ fn gauges(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
     let values = [
         Gauge {
             name: "CPU",
-            color: palette.cpu,
+            color: palette.readout.cpu,
             unit: Unit::Percent,
             metric: &|sample| sample.cpu.total.map(f64::from),
             detail: format!("{} processors", readings.info.logical_processors),
         },
         Gauge {
             name: "Memory",
-            color: palette.memory,
+            color: palette.readout.memory,
             unit: Unit::Percent,
             metric: &|sample| sample.memory.used_percent().map(f64::from),
             detail: format!(
@@ -98,21 +98,21 @@ fn gauges(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
         },
         Gauge {
             name: "Disk",
-            color: palette.disk,
+            color: palette.readout.disk,
             unit: Unit::Rate,
             metric: &disk_throughput,
             detail: direction("Write", sample.disk_write()),
         },
         Gauge {
             name: "Network",
-            color: palette.network,
+            color: palette.readout.network,
             unit: Unit::Rate,
             metric: &network_throughput,
             detail: direction("Transmit", network.and_then(|network| network.transmit)),
         },
         Gauge {
             name: "GPU",
-            color: palette.gpu,
+            color: palette.readout.gpu,
             unit: Unit::Percent,
             metric: &|sample| sample.busiest_gpu()?.usage.map(f64::from),
             detail: format::bytes(gpu.and_then(|gpu| gpu.memory_used)),
@@ -135,13 +135,13 @@ fn gauges(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
 
 fn overview(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
     let palette = theme::palette(ui);
-    let (inward, outward) = (theme::palette(ui).inward, theme::palette(ui).outward);
     let history = &readings.history;
     type Metric<'a> = &'a dyn Fn(&SystemSample) -> Option<f64>;
     let percent_chart = |ui: &mut Ui, id: &str, color: Color32, metric: Metric<'_>| {
         let series = Series {
             name: "",
             color,
+            dashed: false,
             metric,
         };
         chart(ui, id, history, Unit::Percent, SHORT, &[series]);
@@ -155,7 +155,7 @@ fn overview(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
                 card(ui, |ui| {
                     let detail = &readings.info.cpu_model;
                     title(ui, "CPU", detail, &format::percent(sample.cpu.total));
-                    percent_chart(ui, "overview-cpu", palette.cpu, &|sample| {
+                    percent_chart(ui, "overview-cpu", palette.chart.cpu, &|sample| {
                         sample.cpu.total.map(f64::from)
                     });
                 });
@@ -170,7 +170,7 @@ fn overview(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
                     );
                     let value = format::percent(memory.used_percent());
                     title(ui, "Memory", &detail, &value);
-                    percent_chart(ui, "overview-memory", palette.memory, &|sample| {
+                    percent_chart(ui, "overview-memory", palette.chart.memory, &|sample| {
                         sample.memory.used_percent().map(f64::from)
                     });
                 });
@@ -184,9 +184,11 @@ fn overview(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
                     match gpu {
                         Some(gpu) if usage.is_none() => gpu_unreported(ui, gpu),
                         None => {}
-                        Some(_) => percent_chart(ui, "overview-gpu", palette.gpu, &|sample| {
-                            sample.busiest_gpu()?.usage.map(f64::from)
-                        }),
+                        Some(_) => {
+                            percent_chart(ui, "overview-gpu", palette.chart.gpu, &|sample| {
+                                sample.busiest_gpu()?.usage.map(f64::from)
+                            })
+                        }
                     }
                 });
             },
@@ -201,12 +203,14 @@ fn overview(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
                     let series = [
                         Series {
                             name: "Read",
-                            color: inward,
+                            color: palette.chart.disk,
+                            dashed: false,
                             metric: &SystemSample::disk_read,
                         },
                         Series {
                             name: "Write",
-                            color: outward,
+                            color: palette.chart.disk,
+                            dashed: true,
                             metric: &SystemSample::disk_write,
                         },
                     ];
@@ -222,12 +226,14 @@ fn overview(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
                     let series = [
                         Series {
                             name: "Receive",
-                            color: inward,
+                            color: palette.chart.network,
+                            dashed: false,
                             metric: &|sample| sample.busiest_network()?.receive,
                         },
                         Series {
                             name: "Transmit",
-                            color: outward,
+                            color: palette.chart.network,
+                            dashed: true,
                             metric: &|sample| sample.busiest_network()?.transmit,
                         },
                     ];
@@ -258,7 +264,7 @@ fn overview(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
 }
 
 fn cpu(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
-    let accent = theme::palette(ui).cpu;
+    let accent = theme::palette(ui).chart.cpu;
     let info: &SystemInfo = &readings.info;
     ui.spacing_mut().item_spacing.y = GAP;
     card(ui, |ui| {
@@ -267,6 +273,7 @@ fn cpu(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
         let series = Series {
             name: "",
             color: accent,
+            dashed: false,
             metric: &|sample| sample.cpu.total.map(f64::from),
         };
         chart(ui, "cpu", &readings.history, Unit::Percent, TALL, &[series]);
@@ -310,7 +317,7 @@ fn cpu(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
 }
 
 fn memory(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
-    let accent = theme::palette(ui).memory;
+    let accent = theme::palette(ui).chart.memory;
     let memory = sample.memory;
     ui.spacing_mut().item_spacing.y = GAP;
     card(ui, |ui| {
@@ -320,6 +327,7 @@ fn memory(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
         let series = Series {
             name: "",
             color: accent,
+            dashed: false,
             metric: &|sample| sample.memory.used_percent().map(f64::from),
         };
         let history = &readings.history;
@@ -351,6 +359,7 @@ fn swap(ui: &mut Ui, readings: &Readings, memory: &MemorySample, accent: Color32
     let series = Series {
         name: "",
         color: accent,
+        dashed: false,
         metric: &|sample| sample.memory.swap_percent().map(f64::from),
     };
     let history = &readings.history;
@@ -358,7 +367,7 @@ fn swap(ui: &mut Ui, readings: &Readings, memory: &MemorySample, accent: Color32
 }
 
 fn gpu(ui: &mut Ui, readings: &Readings, sample: &SystemSample, selections: &mut Selections) {
-    let accent = theme::palette(ui).gpu;
+    let accent = theme::palette(ui).chart.gpu;
     let Some(busiest) = sample.busiest_gpu() else {
         card(ui, |ui| {
             ui.label(RichText::new("No supported GPU found").strong());
@@ -367,7 +376,7 @@ fn gpu(ui: &mut Ui, readings: &Readings, sample: &SystemSample, selections: &mut
         return;
     };
     let names = sample.gpus.iter().map(|gpu| (&gpu.id, &gpu.name));
-    picker(ui, "gpu", "Busiest adapter", names, &mut selections.gpu);
+    picker(ui, "Adapter", "Busiest adapter", names, &mut selections.gpu);
     let chosen = selections.gpu.clone();
     let find = move |sample: &SystemSample| -> Option<GpuSample> {
         match &chosen {
@@ -386,6 +395,7 @@ fn gpu(ui: &mut Ui, readings: &Readings, sample: &SystemSample, selections: &mut
         let series = Series {
             name: "",
             color: accent,
+            dashed: false,
             metric: &|sample| find(sample)?.usage.map(f64::from),
         };
         chart(ui, "gpu", &readings.history, Unit::Percent, TALL, &[series]);
@@ -412,14 +422,14 @@ fn gpu_unreported(ui: &mut Ui, gpu: &GpuSample) {
 }
 
 fn disk(ui: &mut Ui, readings: &Readings, sample: &SystemSample, selections: &mut Selections) {
-    let (inward, outward) = (theme::palette(ui).inward, theme::palette(ui).outward);
+    let color = theme::palette(ui).chart.disk;
     let Some(first) = sample.disks.first() else {
         ui.label("No volumes found.");
         return;
     };
     let chosen = selections.disk.get_or_insert_with(|| first.id.clone());
     let names = sample.disks.iter().map(|disk| (&disk.id, &disk.name));
-    device_picker(ui, "disk", names, chosen);
+    device_picker(ui, "Volume", names, chosen);
     let id = chosen.clone();
     let find = |sample: &SystemSample, value: fn(&DiskSample) -> Option<f64>| {
         value(sample.disks.iter().find(|disk| disk.id == id)?)
@@ -435,12 +445,14 @@ fn disk(ui: &mut Ui, readings: &Readings, sample: &SystemSample, selections: &mu
         let series = [
             Series {
                 name: "Read",
-                color: inward,
+                color,
+                dashed: false,
                 metric: &|sample| find(sample, |disk| disk.read),
             },
             Series {
                 name: "Write",
-                color: outward,
+                color,
+                dashed: true,
                 metric: &|sample| find(sample, |disk| disk.write),
             },
         ];
@@ -461,17 +473,12 @@ fn disk(ui: &mut Ui, readings: &Readings, sample: &SystemSample, selections: &mu
             format::bytes(Some(disk.total))
         );
         title(ui, "Capacity used", &detail, &value);
-        meter(
-            ui,
-            disk.used_percent(),
-            ui.available_width(),
-            theme::palette(ui).disk,
-        );
+        meter(ui, disk.used_percent(), ui.available_width(), color);
     });
 }
 
 fn network(ui: &mut Ui, readings: &Readings, sample: &SystemSample, selections: &mut Selections) {
-    let (inward, outward) = (theme::palette(ui).inward, theme::palette(ui).outward);
+    let color = theme::palette(ui).chart.network;
     if sample.networks.is_empty() {
         ui.label("No active network interface found.");
         return;
@@ -481,7 +488,7 @@ fn network(ui: &mut Ui, readings: &Readings, sample: &SystemSample, selections: 
         .iter()
         .map(|network| (&network.id, &network.id));
     let automatic = "Busiest interface";
-    picker(ui, "network", automatic, names, &mut selections.network);
+    picker(ui, "Interface", automatic, names, &mut selections.network);
     let chosen = selections.network.clone();
     fn find<'a>(sample: &'a SystemSample, chosen: Option<&Arc<str>>) -> Option<&'a NetworkSample> {
         match chosen {
@@ -500,12 +507,14 @@ fn network(ui: &mut Ui, readings: &Readings, sample: &SystemSample, selections: 
         let series = [
             Series {
                 name: "Receive",
-                color: inward,
+                color,
+                dashed: false,
                 metric: &|sample| find(sample, chosen.as_ref())?.receive,
             },
             Series {
                 name: "Transmit",
-                color: outward,
+                color,
+                dashed: true,
                 metric: &|sample| find(sample, chosen.as_ref())?.transmit,
             },
         ];
@@ -553,7 +562,7 @@ fn optional<T: ToString>(value: Option<T>) -> String {
 /// Chooses a device, or `None` to follow whichever is busiest.
 fn picker<'a>(
     ui: &mut Ui,
-    id: &str,
+    label: &str,
     automatic: &str,
     devices: impl Iterator<Item = (&'a Arc<str>, &'a Arc<str>)>,
     chosen: &mut Option<Arc<str>>,
@@ -563,7 +572,7 @@ fn picker<'a>(
         Some(id) => name_of(&devices, id),
         None => automatic.into(),
     };
-    select(ui, id, selected, |ui| {
+    select(ui, label, selected, |ui| {
         ui.selectable_value(chosen, None, automatic);
         for (id, name) in devices {
             ui.selectable_value(chosen, Some(id.clone()), &**name);
@@ -573,13 +582,13 @@ fn picker<'a>(
 
 fn device_picker<'a>(
     ui: &mut Ui,
-    id: &str,
+    label: &str,
     devices: impl Iterator<Item = (&'a Arc<str>, &'a Arc<str>)>,
     chosen: &mut Arc<str>,
 ) {
     let devices: Vec<_> = devices.collect();
     let selected = name_of(&devices, chosen);
-    select(ui, id, selected, |ui| {
+    select(ui, label, selected, |ui| {
         for (id, name) in devices {
             ui.selectable_value(chosen, id.clone(), &**name);
         }

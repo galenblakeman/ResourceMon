@@ -112,7 +112,7 @@ pub fn file(key: ProcessKey) -> Option<String> {
     (created == key.started).then(|| image(&process))?
 }
 
-fn image(process: &Owned<HANDLE>) -> Option<String> {
+pub fn image(process: &Owned<HANDLE>) -> Option<String> {
     // The longest path that Windows has.
     let mut buffer = vec![0_u16; 32_768];
     let mut length = buffer.len() as u32;

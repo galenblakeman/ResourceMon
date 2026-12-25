@@ -20,6 +20,7 @@ use resourcemon_core::{
 use crate::{
     background::Task,
     chart::{below, usage_text},
+    control::{Choice, Controls},
     format,
     popout::{self, PopOut},
     theme,
@@ -87,6 +88,7 @@ enum Action {
     Pin,
     PopOut,
     OpenLocation,
+    Control(Choice),
     End,
     EndTree,
 }
@@ -115,6 +117,7 @@ pub struct ProcessPage {
     /// What to copy once `identity` is there.
     copying: Option<Selected>,
     popouts: Vec<PopOut>,
+    pub controls: Controls,
     /// Also for the other lists.
     pub icons: Icons,
 }
@@ -216,6 +219,7 @@ impl ProcessPage {
         self.invalidate();
         if let Some(processes) = processes {
             self.recent.smooth(processes, system.elapsed);
+            self.controls.observe(processes);
             for popout in &mut self.popouts {
                 let members: Vec<_> = processes
                     .iter()
@@ -808,15 +812,20 @@ impl ProcessPage {
             "Pin"
         };
         item(ui, true, pin, Action::Pin);
+        let mut chosen = None;
         ui.separator();
         match selected {
-            Selected::Process(_) => {
+            Selected::Process(process) => {
+                if cfg!(windows) && first.is_some() {
+                    let menu = ui.menu_button("Control", |ui| self.controls.menu(ui, process.key));
+                    chosen = menu.inner.flatten().map(Action::Control);
+                }
                 item(ui, first.is_some(), "End process", Action::End);
                 item(ui, first.is_some(), "End process tree", Action::EndTree);
             }
             Selected::Program(_) => item(ui, first.is_some(), "End group", Action::End),
         }
-        action
+        action.or(chosen)
     }
 
     fn act(&mut self, ui: &Ui, action: Action, processes: &[ProcessSample]) {
@@ -850,6 +859,11 @@ impl ProcessPage {
                 let face = face(members.iter().copied());
                 if let Some(program) = face.and_then(|face| face.program.as_ref()) {
                     open_location(&program.path);
+                }
+            }
+            Action::Control(choice) => {
+                if let Some(process) = members.first() {
+                    self.controls.choose(process, choice);
                 }
             }
             Action::End | Action::EndTree => {

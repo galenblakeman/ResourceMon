@@ -2,6 +2,7 @@
 
 pub mod connections;
 pub mod contrast;
+pub mod control;
 mod end;
 pub mod events;
 pub mod focus;

@@ -5,6 +5,7 @@ mod activity;
 mod app;
 mod background;
 mod chart;
+mod control;
 mod dashboard;
 mod export;
 mod finishes;

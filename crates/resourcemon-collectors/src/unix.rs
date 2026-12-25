@@ -22,6 +22,27 @@ pub struct Platform {
     first_pass: bool,
 }
 
+/// Not written for these systems.
+pub mod control {
+    use resourcemon_core::ProcessKey;
+
+    use crate::{Change, Control};
+
+    const MISSING: &str = "ResourceMon can do this only on Windows";
+
+    pub fn control(_: ProcessKey) -> Result<Control, &'static str> {
+        Err(MISSING)
+    }
+
+    pub fn change(_: ProcessKey, _: Change) -> Result<(), &'static str> {
+        Err(MISSING)
+    }
+
+    pub fn dump(_: ProcessKey, _: &std::fs::File, _: bool) -> Result<(), String> {
+        Err(MISSING.into())
+    }
+}
+
 /// A process that may be ended.
 pub struct Target(System, Pid);
 

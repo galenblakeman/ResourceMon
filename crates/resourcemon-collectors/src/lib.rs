@@ -51,6 +51,58 @@ pub fn end_processes(keys: &[ProcessKey]) -> Result<(), (ProcessKey, &'static st
     Ok(())
 }
 
+/// How much a process is preferred to others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Priority {
+    Low,
+    BelowNormal,
+    Normal,
+    AboveNormal,
+}
+
+/// How a process is told to run. `None` means that the system does not tell, or that it is something else.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Control {
+    pub priority: Option<Priority>,
+    /// Whether it runs slowly on purpose, to save power.
+    pub efficiency: Option<bool>,
+    /// The logical processors that it may use, and those that there are, a bit for each.
+    pub processors: Option<(u64, u64)>,
+}
+
+/// What to change about a process, until it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Suspend,
+    Resume,
+    Priority(Priority),
+    Efficiency(bool),
+    /// A bit for each logical processor.
+    Processors(u64),
+}
+
+/// How a process runs now.
+pub fn control(key: ProcessKey) -> Result<Control, &'static str> {
+    platform::control::control(key)
+}
+
+/// Changes how a process runs. Refuses this one, and those that the system depends on.
+pub fn change(key: ProcessKey, change: Change) -> Result<(), &'static str> {
+    if key.pid == std::process::id() {
+        return Err("it is ResourceMon itself");
+    }
+    platform::control::change(key, change)
+}
+
+/// Writes what a process has in memory to a file. That can contain anything that it works with, such as passwords.
+/// `whole` writes all of it, and otherwise little more than what its threads do.
+pub fn dump(key: ProcessKey, file: &std::fs::File, whole: bool) -> Result<(), String> {
+    if key.pid == std::process::id() {
+        return Err("it is ResourceMon itself".into());
+    }
+    platform::control::dump(key, file, whole)
+}
+
 /// When a process started.
 pub fn started(key: ProcessKey) -> Option<SystemTime> {
     let since = if cfg!(windows) {
@@ -185,7 +237,7 @@ pub fn identity(key: ProcessKey) -> Identity {
     }
 }
 
-const ENDED: &str = "it has already ended";
+pub const ENDED: &str = "it has already ended";
 
 /// Volumes come and go and fill up slowly, so their list and capacity are read less often than their I/O.
 const DISK_LIST_INTERVAL: Duration = Duration::from_secs(10);

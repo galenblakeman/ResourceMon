@@ -217,6 +217,15 @@ impl App {
                 tray::Event::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
             }
         }
+        let closing = ctx.input(|input| input.viewport().close_requested());
+        if closing && !self.process_page.controls.may_close() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            show |= minimized || self.presence == Presence::Hidden;
+            // The question does not fit there.
+            if self.store.settings.compact {
+                self.set_compact(ctx, false);
+            }
+        }
         if show {
             self.presence = Presence::Returning;
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));
@@ -355,6 +364,7 @@ impl App {
         self.show_history(ui.ctx());
         self.show_hardware(ui.ctx());
         self.process_page.show_popouts(ui.ctx());
+        self.process_page.controls.show(ui.ctx());
         self.show_preferences(ui);
     }
 
@@ -1447,6 +1457,75 @@ mod tests {
         harness.run();
         assert!(harness.query_by_label("End waiting?").is_none());
         child.wait().unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_suspended_process_is_resumed_before_the_window_closes() {
+        use resourcemon_collectors::Priority;
+        let mut child = std::process::Command::new("sort.exe")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut collector = resourcemon_collectors::SystemCollector::new().unwrap();
+        let mut processes = collector.collect().processes.unwrap();
+        processes.retain(|process| process.key.pid == child.id());
+        processes[0].program = None;
+        processes[0].name = "waiting".into();
+        let key = processes[0].key;
+        let control = || resourcemon_collectors::control(key).unwrap();
+
+        let mut harness = harness(vec![full(0.0, processes)]);
+        harness.run_steps(3);
+        harness.get_by_label("waiting").click();
+        harness.run();
+        let choose = |harness: &mut Harness<'static, App>, entry: &str| {
+            harness.get_by_label("More").click();
+            harness.run();
+            harness.get_by_label_contains("Control").click();
+            harness.run();
+            harness.get_by_label(entry).click();
+            harness.run();
+        };
+        choose(&mut harness, "Priority below normal");
+        assert_eq!(control().priority, Some(Priority::BelowNormal));
+
+        if let Some((_, present)) = control().processors {
+            choose(&mut harness, "Choose processors…");
+            harness.get_by_label("None").click();
+            harness.run();
+            harness.get_by_label("OK").click();
+            harness.run();
+            assert_eq!(
+                control().processors,
+                Some((present, present)),
+                "none is refused"
+            );
+            harness.get_by_label("0").click();
+            harness.run();
+            harness.get_by_label("OK").click();
+            harness.run();
+            assert_eq!(control().processors, Some((1, present)));
+        }
+
+        choose(&mut harness, "Suspend…");
+        harness.get_by_label("Suspend waiting?");
+        harness.get_by_label("Suspend").click();
+        harness.run();
+        // The end of its input would end it.
+        drop(child.stdin.take());
+        assert!(!harness.state_mut().process_page.controls.may_close());
+        harness.run();
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        assert!(child.try_wait().unwrap().is_none(), "it stands still");
+        assert!(!harness.state_mut().process_page.controls.may_close());
+        harness.run();
+        harness.get_by_label("Resume and close").click();
+        harness.run_steps(3);
+        assert!(child.wait().unwrap().success());
+        assert!(harness.state_mut().process_page.controls.may_close());
     }
 
     #[test]

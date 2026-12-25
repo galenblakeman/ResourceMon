@@ -1,10 +1,17 @@
 //! The Preferences window. Changes apply when they are saved, as in WinMon.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, TryRecvError},
+    },
+    time::Duration,
+};
 
 use eframe::egui::{
     self, Align, Button, CentralPanel, Context, Frame, Key, Layout, Panel, Rect, RichText,
-    ScrollArea, Sense, Ui, Vec2, ViewportBuilder, ViewportId, vec2,
+    ScrollArea, Sense, TextureHandle, Ui, Vec2, ViewportBuilder, ViewportId, vec2,
 };
 use resourcemon_core::{DiskSample, History, NetworkSample, SortKey, SystemSample};
 
@@ -12,6 +19,8 @@ use crate::{
     chart::{Chart, ChartKind, Review},
     finishes::PALETTES,
     gauges::{self, Gauge},
+    palettes::{self, Colors, CustomPalette, MAX_PALETTES},
+    picture,
     resources::{Devices, Resource},
     settings::{self, ChartPalette, Gauges, NO_DISK, Settings, StartView, Theme},
     theme::{self, Palette},
@@ -39,7 +48,7 @@ impl Section {
 
 /// How the window was closed.
 pub enum Closed {
-    Saved(Settings),
+    Saved(Box<Settings>),
     Cancelled,
 }
 
@@ -50,18 +59,93 @@ pub struct Preferences {
     gauges: bool,
     /// Made-up readings for the previews.
     example: History,
-    saved_in: Option<String>,
+    /// The settings file.
+    path: Option<PathBuf>,
+    /// The copies of pictures made since the window opened, one of which may be in use.
+    pub pictures: Vec<String>,
+    /// The chosen picture, for the preview.
+    picture: Option<TextureHandle>,
+    /// A file dialog, while it is open.
+    files: Option<Receiver<Result<Done, String>>>,
+    problem: Option<String>,
+}
+
+/// What came of a file dialog.
+enum Done {
+    Nothing,
+    Picture(String),
+    Palettes(Vec<CustomPalette>),
 }
 
 impl Preferences {
-    pub fn new(settings: &Settings, saved_in: Option<String>) -> Self {
+    pub fn new(settings: &Settings, path: Option<&Path>) -> Self {
         Self {
             draft: settings.clone(),
             section: Section::General,
             gauges: false,
             example: example(),
-            saved_in,
+            path: path.map(Into::into),
+            pictures: Vec::new(),
+            picture: None,
+            files: None,
+            problem: None,
         }
+    }
+
+    /// Runs a file dialog and what follows it beside the window, which must go on collecting.
+    fn with_files(
+        &mut self,
+        ctx: &Context,
+        work: impl FnOnce() -> Result<Done, String> + Send + 'static,
+    ) {
+        let (sender, receiver) = mpsc::channel();
+        self.files = Some(receiver);
+        self.problem = None;
+        let ctx = ctx.clone();
+        let work = move || {
+            // Fails only when Preferences was closed meanwhile.
+            let _ = sender.send(work());
+            ctx.request_repaint();
+        };
+        if cfg!(target_os = "macos") {
+            // Dialogs only work on the main thread there.
+            work();
+        } else {
+            std::thread::spawn(work);
+        }
+    }
+
+    fn receive_files(&mut self, ctx: &Context) {
+        let Some(files) = &self.files else { return };
+        let done = match files.try_recv() {
+            Ok(done) => done,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("The file dialog did not open.".into()),
+        };
+        self.files = None;
+        match done {
+            Ok(Done::Nothing) => {}
+            Ok(Done::Picture(name)) => {
+                let folder = self.path.as_deref().and_then(Path::parent);
+                self.picture = folder.and_then(|folder| picture::load(ctx, folder, &name));
+                self.pictures.push(name.clone());
+                self.draft.picture = name;
+            }
+            Ok(Done::Palettes(palettes)) => {
+                let room = MAX_PALETTES.saturating_sub(self.draft.palettes.len());
+                for palette in palettes.into_iter().take(room) {
+                    self.add_palette(&palette.name, palette.colors);
+                }
+            }
+            Err(problem) => self.problem = Some(problem),
+        }
+    }
+
+    /// Adds a palette under a free name and chooses it.
+    fn add_palette(&mut self, name: &str, colors: Colors) {
+        let name = palettes::unique_name(name, &self.draft.palettes);
+        self.draft.custom_palette = name.clone();
+        self.draft.palettes.push(CustomPalette { name, colors });
     }
 
     /// Shows the window. `sample` has the devices to choose from.
@@ -71,6 +155,7 @@ impl Preferences {
             .with_inner_size(SIZE)
             .with_min_inner_size([560.0, 420.0]);
         let id = ViewportId::from_hash_of("preferences");
+        self.receive_files(ctx);
         ctx.show_viewport_immediate(id, builder, |ui, _| {
             let mut closed = None;
             // A list that is open takes the key first.
@@ -92,7 +177,7 @@ impl Preferences {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let size = vec2(96.0, 30.0);
                         if ui.add(Button::new("Save").min_size(size)).clicked() {
-                            closed = Some(Closed::Saved(self.draft.clone().sanitized()));
+                            closed = Some(Closed::Saved(Box::new(self.draft.clone().sanitized())));
                         }
                         if ui.add(Button::new("Cancel").min_size(size)).clicked() {
                             closed = Some(Closed::Cancelled);
@@ -158,9 +243,10 @@ impl Preferences {
                 }
             });
         });
-        if let Some(path) = &self.saved_in {
+        if let Some(path) = &self.path {
             ui.add_space(8.0);
-            ui.label(RichText::new(format!("Saved in {path}")).small().weak());
+            let text = format!("Saved in {}", path.display());
+            ui.label(RichText::new(text).small().weak());
         }
     }
 
@@ -190,26 +276,61 @@ impl Preferences {
             });
         });
         choice(ui, "Chart palette", "", |ui| {
-            let theme = draft.theme;
-            let selected = palette_name(draft.palette).into();
+            let selected = match draft.custom() {
+                Some(custom) => custom.name.clone(),
+                None => palette_name(draft.palette).into(),
+            };
             select(ui, "Chart palette", selected, |ui| {
-                for palette in ChartPalette::ALL {
+                let custom = draft.palettes.iter().map(|palette| Settings {
+                    custom_palette: palette.name.clone(),
+                    palettes: vec![palette.clone()],
+                    ..Default::default()
+                });
+                let named = ChartPalette::ALL.map(|palette| Settings {
+                    palette,
+                    ..Default::default()
+                });
+                let mut chosen = None;
+                for mut look in custom.chain(named) {
+                    look.theme = draft.theme;
+                    let selected = look.custom_palette == draft.custom_palette
+                        && (look.custom().is_some() || look.palette == draft.palette);
+                    let name = match look.custom() {
+                        Some(custom) => &custom.name,
+                        None => palette_name(look.palette),
+                    };
                     ui.horizontal(|ui| {
-                        let name =
-                            Button::selectable(draft.palette == palette, palette_name(palette));
-                        if ui.add(name.min_size(vec2(130.0, 0.0))).clicked() {
-                            draft.palette = palette;
+                        let name = Button::selectable(selected, name).truncate();
+                        if ui.add_sized(vec2(150.0, 24.0), name).clicked() {
+                            chosen = Some((look.palette, look.custom_palette.clone()));
                             ui.close();
                         }
-                        swatches(ui, theme, palette);
+                        swatches(ui, &look);
                     });
                 }
+                if let Some((palette, custom)) = chosen {
+                    // The built-in one stays remembered, for when a custom one is deleted.
+                    if custom.is_empty() {
+                        draft.palette = palette;
+                    }
+                    draft.custom_palette = custom;
+                }
             });
-            swatches(ui, theme, draft.palette);
+            swatches(ui, draft);
         });
+        self.custom_palettes(ui);
+        self.background(ui);
+        if let Some(problem) = &self.problem {
+            let color = theme::palette(ui).critical;
+            ui.label(RichText::new(problem).color(color));
+        }
         ui.add_space(8.0);
+        let draft = &self.draft;
         let finish = theme::finish(draft.theme, ui.visuals().dark_mode);
-        let palette = Palette::new(finish, draft.palette, false);
+        let mut palette = Palette::new(finish, theme::chart_colors(finish, draft), false);
+        if let Some(picture) = self.picture.clone().filter(|_| !draft.picture.is_empty()) {
+            palette = palette.with_picture(picture, draft.picture_opacity, finish.light);
+        }
         let frame = Frame::new()
             .fill(palette.background)
             .stroke((1.0, palette.border))
@@ -231,6 +352,126 @@ impl Preferences {
             chart.show(ui, size, &mut Review::default());
         });
         ui.label(RichText::new("Example readings").small().weak());
+    }
+
+    /// Making, changing and exchanging palettes.
+    fn custom_palettes(&mut self, ui: &mut Ui) {
+        let free = self.files.is_none();
+        choice(ui, "Custom palettes", "Files work in WinMon too.", |ui| {
+            let some = !self.draft.palettes.is_empty();
+            if ui
+                .add_enabled(free && some, Button::new("Export…"))
+                .clicked()
+            {
+                let palettes = self.draft.palettes.clone();
+                self.with_files(ui.ctx(), move || {
+                    let path = rfd::FileDialog::new()
+                        .set_title("Export chart palettes")
+                        .set_file_name(format!("ResourceMon.{}", palettes::EXTENSION))
+                        .save_file();
+                    path.map_or(Ok(()), |path| palettes::write(&path, &palettes))?;
+                    Ok(Done::Nothing)
+                });
+            }
+            if ui.add_enabled(free, Button::new("Import…")).clicked() {
+                self.with_files(ui.ctx(), || {
+                    let path = rfd::FileDialog::new()
+                        .set_title("Import chart palettes")
+                        .add_filter("Chart palettes", &["json"])
+                        .pick_file();
+                    path.map_or(Ok(Done::Nothing), |path| {
+                        palettes::read(&path).map(Done::Palettes)
+                    })
+                });
+            }
+            let room = self.draft.palettes.len() < MAX_PALETTES;
+            let new = ui.add_enabled(room, Button::new("New"));
+            if new.on_hover_text("Start from the current colors").clicked() {
+                let finish = theme::finish(self.draft.theme, ui.visuals().dark_mode);
+                let colors = theme::chart_colors(finish, &self.draft);
+                self.add_palette("My palette", Colors::from_resources(colors));
+            }
+        });
+        let chosen = &self.draft.custom_palette;
+        let place = self.draft.palettes.iter();
+        let place = place.clone().position(|palette| palette.name == *chosen);
+        let Some(place) = place else { return };
+        let mut palette = self.draft.palettes.remove(place);
+        let mut delete = false;
+        choice(ui, "Name", "", |ui| {
+            delete = ui.button("Delete").clicked();
+            let mut name = palette.name.clone();
+            let edit = egui::TextEdit::singleline(&mut name).desired_width(200.0);
+            let edit = ui.add(edit).accessible_name("Palette name");
+            if edit.changed()
+                && let Some(name) = palettes::clean_name(&name)
+            {
+                palette.name = palettes::unique_name(&name, &self.draft.palettes);
+            }
+        });
+        choice(
+            ui,
+            "Colors",
+            "Hard to see ones are adjusted to the theme.",
+            |ui| {
+                for (name, color) in palette.colors.named().into_iter().rev() {
+                    let [red, green, blue, _] = color.to_array();
+                    let mut rgb = [red, green, blue];
+                    let button = ui.color_edit_button_srgb(&mut rgb).on_hover_text(name);
+                    button.accessible_name(name);
+                    *color = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                }
+            },
+        );
+        if delete {
+            self.draft.custom_palette.clear();
+        } else {
+            self.draft.custom_palette = palette.name.clone();
+            self.draft.palettes.insert(place, palette);
+        }
+    }
+
+    fn background(&mut self, ui: &mut Ui) {
+        let folder = self.path.as_deref().and_then(Path::parent);
+        let folder = folder.map(Path::to_path_buf);
+        let shown = !self.draft.picture.is_empty();
+        if shown && self.picture.is_none() {
+            let folder = folder.as_deref();
+            self.picture =
+                folder.and_then(|folder| picture::load(ui.ctx(), folder, &self.draft.picture));
+        }
+        choice(
+            ui,
+            "Background picture",
+            "Replaces the glass of translucent themes.",
+            |ui| {
+                if ui.add_enabled(shown, Button::new("Remove")).clicked() {
+                    self.draft.picture.clear();
+                    self.picture = None;
+                }
+                let ready = self.files.is_none() && folder.is_some();
+                if ui.add_enabled(ready, Button::new("Choose…")).clicked()
+                    && let Some(folder) = folder.clone()
+                {
+                    self.with_files(ui.ctx(), move || {
+                        let path = rfd::FileDialog::new()
+                            .set_title("Choose a background picture")
+                            .add_filter("Pictures", &["jpg", "jpeg", "png"])
+                            .pick_file();
+                        path.map_or(Ok(Done::Nothing), |path| {
+                            picture::import(&path, &folder).map(Done::Picture)
+                        })
+                    });
+                }
+            },
+        );
+        if !self.draft.picture.is_empty() {
+            choice(ui, "Picture opacity", "", |ui| {
+                let opacity = &mut self.draft.picture_opacity;
+                let slider = egui::Slider::new(opacity, settings::PICTURE_OPACITY).suffix("%");
+                ui.add(slider).accessible_name("Picture opacity");
+            });
+        }
     }
 
     fn gauge_style(&mut self, ui: &mut Ui) {
@@ -381,9 +622,9 @@ fn palette_name(palette: ChartPalette) -> &'static str {
 }
 
 /// A palette's colors as small squares.
-fn swatches(ui: &mut Ui, theme: Theme, palette: ChartPalette) {
+fn swatches(ui: &mut Ui, settings: &Settings) {
     const SIZE: f32 = 12.0;
-    let colors = theme::swatches(ui, theme, palette);
+    let colors = theme::swatches(ui, settings);
     let (area, _) = ui.allocate_exact_size(vec2(6.0 * 16.0, SIZE), Sense::hover());
     for (index, color) in (0_u8..).zip(colors) {
         let corner = area.min + vec2(f32::from(index) * 16.0, 0.0);

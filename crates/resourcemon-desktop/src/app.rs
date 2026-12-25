@@ -1,6 +1,6 @@
 //! Application state, menus and dialogs.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use eframe::egui::{
     self, Align, Button, Frame, Grid, Key, KeyboardShortcut, Layout, MenuBar, Modal, Modifiers,
@@ -10,11 +10,12 @@ use resourcemon_core::{History, ProcessSample, Sampler, SamplerStatus, SystemInf
 
 use crate::{
     chart::Review,
+    picture,
     preferences::{Closed, Preferences},
     processes::ProcessPage,
     resources::Devices,
     settings::{self, Settings, Store, Theme},
-    theme,
+    theme::{self, Surroundings},
 };
 
 const ON_TOP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F7);
@@ -53,8 +54,7 @@ pub struct App {
     dialog: Option<Dialog>,
     /// The Preferences window, while it is open.
     preferences: Option<Preferences>,
-    /// Whether the window can be translucent.
-    glass: bool,
+    around: Surroundings,
     /// The height that the compact window was last given.
     compact_height: Option<f32>,
     /// Until when sizes of the window are its old ones, after changing the view.
@@ -66,7 +66,12 @@ pub struct App {
 impl App {
     pub fn new(ctx: &egui::Context, store: Store, sampler: Sampler, glass: bool) -> Self {
         theme::install_fonts(ctx);
-        theme::select(ctx, store.settings.theme, store.settings.palette, glass);
+        let around = Surroundings {
+            glass,
+            picture: load_picture(ctx, &store),
+            contrast: resourcemon_collectors::high_contrast(),
+        };
+        theme::select(ctx, &store.settings, &around);
         let mut process_page = ProcessPage::default();
         process_page.set_pinned(&store.settings.pinned);
         Self {
@@ -83,7 +88,7 @@ impl App {
             review: Review::default(),
             dialog: None,
             preferences: None,
-            glass,
+            around,
             backdrop: None,
             compact_height: None,
             changing_until: 0.0,
@@ -134,7 +139,7 @@ impl App {
     }
 
     /// Takes in waiting snapshots. Also runs while the window is hidden, so history has no hole afterwards.
-    fn receive(&mut self) {
+    fn receive(&mut self) -> bool {
         let interval = self.store.settings.interval();
         let (readings, process_page) = (&mut self.readings, &mut self.process_page);
         let mut received = false;
@@ -149,6 +154,7 @@ impl App {
         if received {
             self.choose_devices();
         }
+        received
     }
 
     fn set_backdrop(&mut self, dark: bool, _frame: &eframe::Frame) {
@@ -158,11 +164,19 @@ impl App {
         }
         self.backdrop = Some(theme);
         #[cfg(windows)]
-        if self.glass
+        if self.around.glass
             && let Some(window) = _frame.winit_window()
         {
-            theme::set_backdrop(window, theme::finish(theme.0, dark));
+            let finish = theme::finish(theme.0, dark);
+            theme::set_backdrop(window, finish, self.around.shows_glass());
         }
+    }
+
+    /// Applies the theme again after something about it changed.
+    fn restyle(&mut self, ctx: &egui::Context) {
+        theme::select(ctx, &self.store.settings, &self.around);
+        self.backdrop = None;
+        ctx.request_repaint();
     }
 
     fn show(&mut self, ui: &mut Ui) {
@@ -181,6 +195,7 @@ impl App {
             .show(ui, |ui| {
                 let area = ui.max_rect();
                 palette.paint_grain(&ui.painter().with_clip_rect(area), area);
+                palette.paint_picture(ui.painter(), area, false);
                 self.problems(ui);
                 if self.store.settings.compact {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -229,7 +244,7 @@ impl App {
             self.set_on_top(ui.ctx(), on_top);
         }
         if open_preferences && self.preferences.is_none() {
-            let path = self.store.path().map(|path| path.display().to_string());
+            let path = self.store.path();
             self.preferences = Some(Preferences::new(&self.store.settings, path));
         }
     }
@@ -346,12 +361,21 @@ impl App {
         let Some(preferences) = &mut self.preferences else {
             return;
         };
-        match preferences.show(ui.ctx(), self.readings.history.latest()) {
-            None => return,
-            Some(Closed::Cancelled) => {}
-            Some(Closed::Saved(settings)) => self.apply(ui.ctx(), settings),
-        }
+        let Some(closed) = preferences.show(ui.ctx(), self.readings.history.latest()) else {
+            return;
+        };
+        let mut unused = std::mem::take(&mut preferences.pictures);
         self.preferences = None;
+        if let Closed::Saved(settings) = closed {
+            unused.push(self.store.settings.picture.clone());
+            self.apply(ui.ctx(), *settings);
+        }
+        unused.retain(|picture| *picture != self.store.settings.picture);
+        if let Some(folder) = self.store.path().and_then(Path::parent) {
+            for picture in unused {
+                picture::delete(folder, &picture);
+            }
+        }
     }
 
     /// Takes over the settings from Preferences, except those that the main window changes itself.
@@ -375,18 +399,24 @@ impl App {
             ..saved
         }
         .sanitized();
-        if (after.theme, after.palette) != (before.theme, before.palette) {
-            theme::select(ctx, after.theme, after.palette, self.glass);
-        }
+        let other_picture = after.picture != before.picture;
         if after.interval_ms != before.interval_ms {
             self.sampler.set_interval(after.interval());
         }
         self.readings.history.set_span(after.history());
         self.store.settings = after;
+        if other_picture {
+            self.around.picture = load_picture(ctx, &self.store);
+        }
+        self.restyle(ctx);
         self.choose_devices();
         self.store.save();
-        ctx.request_repaint();
     }
+}
+
+fn load_picture(ctx: &egui::Context, store: &Store) -> Option<egui::TextureHandle> {
+    let folder = store.path()?.parent()?;
+    picture::load(ctx, folder, &store.settings.picture)
 }
 
 impl eframe::App for App {
@@ -396,7 +426,13 @@ impl eframe::App for App {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.receive();
+        if self.receive() {
+            let contrast = resourcemon_collectors::high_contrast();
+            if contrast != self.around.contrast {
+                self.around.contrast = contrast;
+                self.restyle(ctx);
+            }
+        }
         ctx.input(|input| {
             if input.time < self.changing_until {
                 return;
@@ -573,7 +609,11 @@ mod tests {
                     // A style applies from the next frame, so this one cannot draw with it yet.
                     if !std::mem::replace(&mut themed, true) {
                         theme::install_fonts(ui.ctx());
-                        theme::select(ui.ctx(), Theme::Dark, ChartPalette::Theme, false);
+                        let settings = Settings {
+                            theme: Theme::Dark,
+                            ..Default::default()
+                        };
+                        theme::select(ui.ctx(), &settings, &Surroundings::default());
                         return;
                     }
                     app.receive();
@@ -587,7 +627,16 @@ mod tests {
     fn the_dashboard_works_at_every_size_and_with_every_gauge() {
         for snapshots in [vec![empty()], vec![full(0.0, vec![]), full(1.0, vec![])]] {
             let mut harness = harness(snapshots);
-            theme::select(&harness.ctx, Theme::Copper, ChartPalette::Neon, true);
+            let settings = Settings {
+                theme: Theme::Copper,
+                palette: ChartPalette::Neon,
+                ..Default::default()
+            };
+            let around = Surroundings {
+                glass: true,
+                ..Default::default()
+            };
+            theme::select(&harness.ctx, &settings, &around);
             for (gauges, name) in Gauges::ALL {
                 harness.state_mut().store.settings.gauges = gauges;
                 for size in [[600.0, 480.0], [1_000.0, 860.0], [2_000.0, 300.0]] {
@@ -769,6 +818,27 @@ mod tests {
         }
         let palette = harness.state().store.settings.palette;
         assert_eq!(palette, ChartPalette::HighContrast);
+    }
+
+    #[test]
+    fn a_palette_can_be_made_used_and_deleted() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        for (button, left) in [("New", 1), ("Delete", 0)] {
+            harness.get_by_label("File").click();
+            harness.run();
+            harness.get_by_label_contains("Preferences…").click();
+            harness.run();
+            harness.get_by_label("Appearance").click();
+            harness.run();
+            harness.get_by_label(button).click();
+            harness.run();
+            assert_eq!(harness.query_by_label("Palette name").is_some(), left == 1);
+            harness.get_by_label("Save").click();
+            harness.run();
+            let settings = &harness.state().store.settings;
+            assert_eq!(settings.palettes.len(), left, "{button}");
+            assert_eq!(settings.custom().is_some(), left == 1, "{button}");
+        }
     }
 
     #[test]

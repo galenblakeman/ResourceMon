@@ -8,6 +8,8 @@ use eframe::egui::{
     TextureOptions, TextureWrapMode, Theme, Vec2, Visuals, pos2,
 };
 
+use resourcemon_collectors::ContrastColors;
+
 use crate::{
     finishes::{Colors, DARK, FINISHES, Finish, LIGHT, PALETTES, Texture},
     settings::{self, ChartPalette},
@@ -24,6 +26,15 @@ pub struct Resources {
     pub gpu: Color32,
 }
 
+/// A picture behind the window and how much of it shows.
+#[derive(Clone)]
+struct Picture {
+    texture: TextureHandle,
+    chart: f32,
+    /// Fainter, so that text on it stays readable.
+    panel: f32,
+}
+
 #[derive(Clone, Default)]
 pub struct Palette {
     pub background: Color32,
@@ -32,6 +43,7 @@ pub struct Palette {
     sheen: Option<Color32>,
     /// The lines of brushed metal.
     grain: Option<TextureHandle>,
+    picture: Option<Picture>,
     pub card: Color32,
     control: Color32,
     pub border: Color32,
@@ -52,7 +64,8 @@ pub struct Palette {
 }
 
 impl Palette {
-    pub fn new(finish: &Finish, palette: ChartPalette, glass: bool) -> Self {
+    /// `colors` are those of the resources in the order of the built-in palettes.
+    pub fn new(finish: &Finish, colors: [Color32; 6], glass: bool) -> Self {
         let light = finish.light;
         let glass = finish.glass.as_ref().filter(|_| glass);
         let see_through = |color, opacity: Option<u8>| match opacity {
@@ -60,8 +73,6 @@ impl Palette {
             None => color,
         };
         let header = |color| see_through(color, glass.map(|glass| glass.header));
-        let colors = colors(finish, palette);
-        let colors = if light { colors.light } else { colors.dark };
         let resources = |surfaces: &[(Color32, f32)]| {
             let [cpu, memory, disk, network, gpu, second_disk] =
                 colors.map(|color| readable(color, surfaces, light));
@@ -82,6 +93,7 @@ impl Palette {
             header: header(finish.header),
             sheen: sheen(finish).map(header),
             grain: None,
+            picture: None,
             card: finish.plot,
             control: finish.raised,
             border: finish.line,
@@ -96,6 +108,38 @@ impl Palette {
             selected: finish.selected,
             selected_text: finish.selected_text,
         }
+    }
+
+    /// Puts a picture behind the window. `opacity` is in percent.
+    pub fn with_picture(mut self, texture: TextureHandle, opacity: u8, light: bool) -> Self {
+        let chart = f32::from(opacity) / 100.0;
+        self.picture = Some(Picture {
+            texture,
+            chart,
+            panel: panel_opacity(chart, light, self.background, self.weak),
+        });
+        self
+    }
+
+    /// Paints the part of the picture that lies behind an area, as if the picture filled the window.
+    pub fn paint_picture(&self, painter: &Painter, area: Rect, chart: bool) {
+        let Some(picture) = &self.picture else {
+            return;
+        };
+        let window = painter.ctx().content_rect();
+        let size = picture.texture.resolution_vec2();
+        let scale = (window.width() / size.x).max(window.height() / size.y);
+        let whole = Rect::from_center_size(window.center(), size * scale);
+        let place = |point: Pos2| ((point - whole.min) / whole.size()).to_pos2();
+        let part = Rect::from_min_max(place(area.min), place(area.max));
+        let opacity = if chart { picture.chart } else { picture.panel };
+        let tint = Color32::from_white_alpha((opacity * 255.0).round() as u8);
+        painter.image(picture.texture.id(), area, part, tint);
+    }
+
+    /// Whether lines need an outline to stand out.
+    pub fn has_picture(&self) -> bool {
+        self.picture.is_some()
     }
 
     /// Fills an area the way WinMon fills its section headers.
@@ -146,6 +190,37 @@ fn sheen(finish: &Finish) -> Option<Color32> {
         .find(|color| contrast(finish.text, *color) >= 4.6)
 }
 
+/// WinMon's rule: a third of the opacity on charts, or less if faint text would be hard to read on the worst picture.
+fn panel_opacity(chart: f32, light: bool, panel: Color32, faint: Color32) -> f32 {
+    let worst = if light {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
+    (0..=100_u8)
+        .rev()
+        .map(|step| chart / 3.0 * f32::from(step) / 100.0)
+        .find(|opacity| contrast(faint, panel.lerp_to_gamma(worst, *opacity)) >= 4.5)
+        .unwrap_or(0.0)
+}
+
+/// The colors of resources in a theme, before they are made readable.
+pub fn chart_colors(finish: &Finish, settings: &settings::Settings) -> [Color32; 6] {
+    match settings.custom() {
+        Some(custom) => custom.colors.resources(),
+        None => named_colors(finish, settings.palette),
+    }
+}
+
+fn named_colors(finish: &Finish, palette: ChartPalette) -> [Color32; 6] {
+    let colors = colors(finish, palette);
+    if finish.light {
+        colors.light
+    } else {
+        colors.dark
+    }
+}
+
 /// The palette a theme uses when `palette` is "Match theme", or the chosen one.
 fn colors(finish: &Finish, palette: ChartPalette) -> &'static Colors {
     let name = match palette {
@@ -159,14 +234,9 @@ fn colors(finish: &Finish, palette: ChartPalette) -> &'static Colors {
 }
 
 /// The six colors to show beside a palette's name.
-pub fn swatches(ui: &egui::Ui, theme: settings::Theme, palette: ChartPalette) -> [Color32; 6] {
-    let finish = finish(theme, ui.visuals().dark_mode);
-    let colors = colors(finish, palette);
-    let colors = if finish.light {
-        colors.light
-    } else {
-        colors.dark
-    };
+pub fn swatches(ui: &egui::Ui, settings: &settings::Settings) -> [Color32; 6] {
+    let finish = finish(settings.theme, ui.visuals().dark_mode);
+    let colors = chart_colors(finish, settings);
     colors.map(|color| readable(color, &[(finish.plot, 3.5)], finish.light))
 }
 
@@ -278,6 +348,34 @@ pub fn finish(theme: settings::Theme, dark: bool) -> &'static Finish {
         .unwrap_or(if dark { DARK } else { LIGHT })
 }
 
+/// The finish that high contrast asks for, whatever theme is chosen.
+fn contrast_finish(colors: &ContrastColors) -> Finish {
+    let color = |[red, green, blue]: [u8; 3]| Color32::from_rgb(red, green, blue);
+    let (window, text) = (color(colors.window), color(colors.text));
+    Finish {
+        theme: settings::Theme::System,
+        palette: ChartPalette::HighContrast,
+        light: contrast(window, Color32::BLACK) > contrast(window, Color32::WHITE),
+        surface: window,
+        raised: color(colors.control),
+        chrome: window,
+        header: window,
+        plot: window,
+        selected: color(colors.selected),
+        selected_text: color(colors.selected_text),
+        text,
+        // Faint text would defeat the purpose.
+        muted: text,
+        line: text,
+        // The color of disabled text can be so bright that an empty gauge looks full.
+        track: window.lerp_to_gamma(text, 0.25),
+        highlight: text,
+        accent: Some(color(colors.link)),
+        texture: Texture::Plain,
+        glass: None,
+    }
+}
+
 /// The colors in use.
 pub fn palette(ui: &egui::Ui) -> Arc<Palette> {
     let id = Id::unique(("palette", ui.visuals().dark_mode));
@@ -291,17 +389,18 @@ pub fn glass_supported() -> bool {
 
 /// Sets what Windows draws behind the window and its title.
 #[cfg(windows)]
-pub fn set_backdrop(window: &winit::window::Window, finish: &Finish) {
+pub fn set_backdrop(window: &winit::window::Window, finish: &Finish, glass: bool) {
     use crate::finishes::Blur;
     use winit::platform::windows::{BackdropType, Color, WindowExtWindows};
     let native = |color: Color32| Color::from_rgb(color.r(), color.g(), color.b());
-    window.set_system_backdrop(match finish.glass.as_ref().map(|glass| glass.blur) {
+    let shown = finish.glass.as_ref().filter(|_| glass);
+    window.set_system_backdrop(match shown.map(|glass| glass.blur) {
         Some(Blur::Mica) => BackdropType::MainWindow,
         Some(Blur::Acrylic) => BackdropType::TransientWindow,
         None => BackdropType::None,
     });
     // A title with its own color would hide the blur.
-    window.set_title_background_color(Some(match finish.glass {
+    window.set_title_background_color(Some(match shown {
         Some(_) => Color::SYSTEM_DEFAULT,
         None => native(finish.chrome),
     }));
@@ -347,13 +446,41 @@ pub fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-pub fn select(ctx: &egui::Context, theme: settings::Theme, palette: ChartPalette, glass: bool) {
+/// What decides the look besides the settings.
+#[derive(Clone, Default)]
+pub struct Surroundings {
+    /// Whether the window can be translucent.
+    pub glass: bool,
+    pub picture: Option<TextureHandle>,
+    pub contrast: Option<ContrastColors>,
+}
+
+impl Surroundings {
+    /// A picture takes the place of glass, and high contrast allows neither.
+    pub fn shows_glass(&self) -> bool {
+        self.glass && self.picture.is_none() && self.contrast.is_none()
+    }
+}
+
+pub fn select(ctx: &egui::Context, settings: &settings::Settings, around: &Surroundings) {
+    let theme = settings.theme;
+    let contrast = around.contrast.as_ref().map(contrast_finish);
     for (dark, preference) in [(false, Theme::Light), (true, Theme::Dark)] {
         // A theme with a name has one look, whatever the system prefers.
-        let finish = Some(finish(theme, dark))
+        let named = Some(finish(theme, dark))
             .filter(|finish| finish.light != dark)
             .unwrap_or(if dark { DARK } else { LIGHT });
-        let mut palette = Palette::new(finish, palette, glass);
+        let finish = contrast.as_ref().unwrap_or(named);
+        let colors = match contrast {
+            Some(_) => named_colors(finish, ChartPalette::Theme),
+            None => chart_colors(finish, settings),
+        };
+        let mut palette = Palette::new(finish, colors, around.shows_glass());
+        if let Some(picture) = &around.picture
+            && contrast.is_none()
+        {
+            palette = palette.with_picture(picture.clone(), settings.picture_opacity, finish.light);
+        }
         if finish.texture == Texture::Brushed {
             let options = TextureOptions {
                 wrap_mode: TextureWrapMode::Repeat,
@@ -368,6 +495,14 @@ pub fn select(ctx: &egui::Context, theme: settings::Theme, palette: ChartPalette
         };
         ctx.style_mut_of(preference, |style| apply(style, &palette, visuals));
         ctx.data_mut(|data| data.insert_temp(Id::unique(("palette", dark)), Arc::new(palette)));
+    }
+    if let Some(contrast) = contrast {
+        ctx.set_theme(if contrast.light {
+            Theme::Light
+        } else {
+            Theme::Dark
+        });
+        return;
     }
     ctx.set_theme(match theme {
         settings::Theme::System => egui::ThemePreference::System,
@@ -401,7 +536,12 @@ fn apply(style: &mut Style, palette: &Palette, mut visuals: Visuals) {
     visuals.menu_corner_radius = radius;
     visuals.window_shadow = Shadow::NONE;
     visuals.extreme_bg_color = palette.card;
-    visuals.faint_bg_color = palette.background;
+    // Every other row of the list. A solid one would cut the background picture into strips.
+    visuals.faint_bg_color = if palette.has_picture() {
+        palette.background.gamma_multiply(0.5)
+    } else {
+        palette.background
+    };
     visuals.weak_text_color = Some(palette.weak);
     visuals.error_fg_color = palette.critical;
     visuals.selection.bg_fill = palette.selected;
@@ -461,7 +601,8 @@ mod tests {
         let mut problems = Vec::new();
         for finish in &FINISHES {
             for glass in [false, true] {
-                let palette = Palette::new(finish, ChartPalette::Theme, glass);
+                let colors = named_colors(finish, ChartPalette::Theme);
+                let palette = Palette::new(finish, colors, glass);
                 for behind in behind(finish) {
                     let background = behind.blend(palette.background);
                     let mut header = vec![behind.blend(palette.header)];
@@ -491,7 +632,8 @@ mod tests {
         let mut problems = Vec::new();
         for finish in &FINISHES {
             for colors in &PALETTES {
-                let palette = Palette::new(finish, colors.palette, false);
+                let chosen = named_colors(finish, colors.palette);
+                let palette = Palette::new(finish, chosen, false);
                 let name = format!("{:?} with {}", finish.theme, colors.name);
                 let all = |set: Resources| {
                     let disks = [set.disk, set.second_disk];
@@ -514,6 +656,42 @@ mod tests {
             }
         }
         assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    #[test]
+    fn faint_text_stays_readable_on_any_picture() {
+        for finish in &FINISHES {
+            let panel = panel_opacity(0.4, finish.light, finish.surface, finish.muted);
+            assert!((0.0..=0.4 / 3.0).contains(&panel));
+            for picture in [Color32::BLACK, Color32::WHITE] {
+                let surface = finish.surface.lerp_to_gamma(picture, panel);
+                let ratio = contrast(finish.muted, surface);
+                assert!(ratio >= 4.5, "{:?}: {ratio}", finish.theme);
+            }
+        }
+    }
+
+    #[test]
+    fn high_contrast_uses_only_the_colors_of_the_system() {
+        let colors = ContrastColors {
+            window: [0; 3],
+            text: [255; 3],
+            control: [0; 3],
+            control_text: [255, 255, 0],
+            selected: [0, 128, 0],
+            selected_text: [255; 3],
+            disabled: [63, 242, 63],
+            link: [255, 255, 0],
+        };
+        let finish = contrast_finish(&colors);
+        assert!(!finish.light);
+        let colors = named_colors(&finish, ChartPalette::Theme);
+        let palette = Palette::new(&finish, colors, true);
+        assert_eq!(
+            (palette.background, palette.weak),
+            (Color32::BLACK, Color32::WHITE)
+        );
+        assert!(contrast(palette.readout.memory, Color32::BLACK) >= 4.7);
     }
 
     #[test]

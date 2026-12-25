@@ -89,6 +89,27 @@ struct InterfaceCounters {
     link_bits_per_second: Option<u64>,
 }
 
+/// The colors a person chose for the high-contrast mode of Windows, as red, green and blue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContrastColors {
+    pub window: [u8; 3],
+    pub text: [u8; 3],
+    pub control: [u8; 3],
+    pub control_text: [u8; 3],
+    pub selected: [u8; 3],
+    pub selected_text: [u8; 3],
+    pub disabled: [u8; 3],
+    pub link: [u8; 3],
+}
+
+/// `None` unless Windows is in high-contrast mode.
+pub fn high_contrast() -> Option<ContrastColors> {
+    #[cfg(windows)]
+    return platform::contrast::colors();
+    #[cfg(not(windows))]
+    None
+}
+
 /// The build number of Windows, or `None` elsewhere.
 pub fn windows_build() -> Option<u32> {
     cfg!(windows)
@@ -104,6 +125,8 @@ pub struct SystemCollector {
     system: System,
     disks: Option<Disks>,
     platform: platform::Platform,
+    /// The names in samples, which history would otherwise repeat thousands of times.
+    names: HashSet<Arc<str>>,
     disk_rates: RateTable,
     network_rates: RateTable,
     started: Instant,
@@ -122,6 +145,7 @@ impl SystemCollector {
             info,
             system,
             disks: available("disks", Disks::new()),
+            names: HashSet::new(),
             disk_rates: RateTable::default(),
             network_rates: RateTable::default(),
             started: Instant::now(),
@@ -200,6 +224,7 @@ impl SystemCollector {
         }
 
         self.disk_rates.begin(seconds);
+        let names = &mut self.names;
         let mut devices = HashSet::new();
         disks
             .iter()
@@ -209,7 +234,7 @@ impl SystemCollector {
             // macOS keeps these beside "/" on one disk, and each reports the activity and capacity of all of it.
             .filter(|disk| !disk.mount_point().starts_with("/System/Volumes"))
             .map(|disk| {
-                let id: Arc<str> = disk.mount_point().to_string_lossy().into();
+                let id = shared(names, &disk.mount_point().to_string_lossy());
                 let usage = disk.usage();
                 let activity = platform::disk_key(disk).and_then(|key| activity.get(&key));
                 // Mounting reads a volume, so one that never counted a byte has no counters: a network or virtual one.
@@ -218,7 +243,7 @@ impl SystemCollector {
                     (read, written) => self.disk_rates.update(&id, read, written),
                 };
                 DiskSample {
-                    name: disk_name(disk.name(), &id),
+                    name: shared(names, &disk_name(disk.name(), &id)),
                     id,
                     total: disk.total_space(),
                     available: disk.available_space(),
@@ -238,7 +263,7 @@ impl SystemCollector {
             .networks()
             .into_iter()
             .map(|interface| {
-                let id: Arc<str> = interface.name.into();
+                let id = shared(&mut self.names, &interface.name);
                 let (receive, transmit) =
                     self.network_rates
                         .update(&id, interface.received, interface.transmitted);
@@ -308,6 +333,19 @@ fn available<T>(what: &str, result: Result<T, sysinfo::Error>) -> Option<T> {
     result
         .inspect_err(|error| tracing::warn!("{what} unavailable: {error}"))
         .ok()
+}
+
+/// One copy of a name for all samples. Forgets all of them when there are far more than a machine has devices.
+fn shared(names: &mut HashSet<Arc<str>>, name: &str) -> Arc<str> {
+    if let Some(name) = names.get(name) {
+        return name.clone();
+    }
+    if names.len() >= 512 {
+        names.clear();
+    }
+    let name: Arc<str> = name.into();
+    names.insert(name.clone());
+    name
 }
 
 /// Windows labels volumes; elsewhere the mount point is the name people recognize.

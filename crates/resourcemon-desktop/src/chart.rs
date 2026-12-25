@@ -164,6 +164,8 @@ struct Plot<'a> {
     from: f64,
     to: f64,
     palette: &'a Palette,
+    /// Whether the background picture shows through. It would mix with the shades of a heatmap.
+    picture: bool,
 }
 
 /// Everything that a pointer or a selected moment has to know about a drawn chart.
@@ -198,6 +200,7 @@ impl<'a> Chart<'a> {
             from: to - self.seconds,
             to,
             palette: self.palette,
+            picture: self.palette.has_picture() && self.kind != ChartKind::Heatmap,
         };
         if response.has_focus() {
             let line = Stroke::new(1.0, self.palette.accent);
@@ -909,6 +912,9 @@ impl Plot<'_> {
     /// The background with lines at every quarter of the time.
     fn surface(&self, area: Rect) {
         self.painter.rect_filled(area, 0, self.palette.card);
+        if self.picture {
+            self.palette.paint_picture(&self.painter, area, true);
+        }
         let line = Stroke::new(1.0, self.palette.border);
         for quarter in 0..=4_u8 {
             let x = area.left() + area.width() * f32::from(quarter) / 4.0;
@@ -1000,6 +1006,10 @@ impl Plot<'_> {
             if trace.wash > 0.0 {
                 let color = trace.color.gamma_multiply(trace.wash);
                 painter.add(below(&line, area.bottom(), color));
+            }
+            if self.picture {
+                let outline = Stroke::new(4.0, self.palette.card.gamma_multiply(0.7));
+                painter.add(Shape::line(line.clone(), outline));
             }
             let stroke = Stroke::new(1.5, trace.color);
             if trace.dashed {

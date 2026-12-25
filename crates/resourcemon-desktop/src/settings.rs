@@ -8,12 +8,18 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{chart::ChartKind, resources::Resource};
+use crate::{
+    chart::ChartKind,
+    palettes::{CustomPalette, MAX_PALETTES},
+    picture::is_stored,
+    resources::Resource,
+};
 
 pub const INTERVALS_MS: [u32; 4] = [500, 1_000, 2_000, 5_000];
 /// How long readings can be kept, and the time a chart can cover.
 pub const HISTORY_MINUTES: [u32; 4] = [2, 10, 30, 60];
 pub const PEAK_MINUTES: [u32; 4] = [1, 2, 5, 10];
+pub const PICTURE_OPACITY: std::ops::RangeInclusive<u8> = 5..=40;
 pub const PROCESS_TOP: [usize; 5] = [0, 5, 10, 20, 50];
 /// A limit for a file edited by hand.
 const MAX_PINNED: usize = 500;
@@ -209,6 +215,13 @@ pub struct Settings {
     pub network: String,
     /// Empty follows the busiest GPU.
     pub gpu: String,
+    /// The name of the stored background picture, or empty.
+    pub picture: String,
+    /// In percent, on charts. Other surfaces show the picture fainter.
+    pub picture_opacity: u8,
+    /// The name of one of `palettes` to use instead of `palette`, or empty.
+    pub custom_palette: String,
+    pub palettes: Vec<CustomPalette>,
 }
 
 impl Default for Settings {
@@ -239,11 +252,21 @@ impl Default for Settings {
             second_disk: String::new(),
             network: String::new(),
             gpu: String::new(),
+            picture: String::new(),
+            picture_opacity: 20,
+            custom_palette: String::new(),
+            palettes: Vec::new(),
         }
     }
 }
 
 impl Settings {
+    /// The palette made by the user that is in use, if any.
+    pub fn custom(&self) -> Option<&CustomPalette> {
+        let mut palettes = self.palettes.iter();
+        palettes.find(|palette| palette.name == self.custom_palette)
+    }
+
     /// Whether to begin with the compact view.
     pub fn starts_compact(&self) -> bool {
         match self.start_view {
@@ -282,6 +305,16 @@ impl Settings {
             self.process_top = defaults.process_top;
         }
         self.pinned.truncate(MAX_PINNED);
+        self.palettes.truncate(MAX_PALETTES);
+        if self.custom().is_none() {
+            self.custom_palette.clear();
+        }
+        if !is_stored(&self.picture) {
+            self.picture.clear();
+        }
+        self.picture_opacity = self
+            .picture_opacity
+            .clamp(*PICTURE_OPACITY.start(), *PICTURE_OPACITY.end());
         self.chart_share = if self.chart_share.is_finite() {
             self.chart_share.clamp(0.1, 0.9)
         } else {
@@ -418,6 +451,7 @@ fn write(path: &Path, settings: &Settings) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::palettes::Colors;
 
     fn folder() -> (tempfile::TempDir, PathBuf) {
         let folder = tempfile::tempdir().unwrap();
@@ -436,6 +470,11 @@ mod tests {
         store.settings.interval_ms = 2_000;
         store.settings.history_minutes = 30;
         store.settings.window = [900.0, 700.0];
+        store.settings.custom_palette = "Mine".into();
+        store.settings.palettes = vec![CustomPalette {
+            name: "Mine".into(),
+            colors: Colors::from_resources([eframe::egui::Color32::GOLD; 6]),
+        }];
         store.save();
         assert_eq!(store.problem, None);
         assert_eq!(Store::open(Some(path)).settings, store.settings);

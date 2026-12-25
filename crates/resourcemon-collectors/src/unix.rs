@@ -1,11 +1,12 @@
 //! Processes, GPUs and swap from `sysinfo`, which reads procfs, sysfs and NVML on Linux and the kernel and
 //! IOKit on macOS.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
-use resourcemon_core::{GpuSample, ProcessKey, ProcessSample, RateTable, Usage};
+use resourcemon_core::{GpuSample, ProcessKey, ProcessSample, Program, RateTable, Usage};
 use sysinfo::{
-    CpuRefreshKind, Disk, Gpus, Networks, ProcessRefreshKind, ProcessesToUpdate, System,
+    CpuRefreshKind, Disk, Gpus, Networks, Pid, ProcessRefreshKind, ProcessesToUpdate, Signal,
+    System, UpdateKind,
 };
 
 use crate::{DiskActivity, InterfaceCounters, PlatformSample, available};
@@ -15,7 +16,37 @@ pub struct Platform {
     gpus: Option<Gpus>,
     networks: Option<Networks>,
     disk_times: RateTable,
+    programs: HashMap<ProcessKey, Arc<Program>>,
     first_pass: bool,
+}
+
+/// A process that may be ended.
+pub struct Target(System, Pid);
+
+impl Target {
+    /// Refuses this system's first process and another one with the same ID.
+    pub fn open(key: ProcessKey) -> Result<Self, &'static str> {
+        if key.pid <= 1 {
+            return Err("the system depends on it");
+        }
+        let mut system = System::new().map_err(|_| "it could not be checked")?;
+        let pid = Pid::from_u32(key.pid);
+        let kind = ProcessRefreshKind::nothing().without_tasks();
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, kind);
+        match system.process(pid) {
+            Some(process) if process.start_time() == key.started => Ok(Self(system, pid)),
+            _ => Err(crate::ENDED),
+        }
+    }
+
+    /// Asks it to end, so that it can save its work.
+    pub fn end(self) -> Result<(), &'static str> {
+        let process = self.0.process(self.1).ok_or(crate::ENDED)?;
+        match process.kill_with(Signal::Term) {
+            Some(true) => Ok(()),
+            _ => Err("the system did not allow it"),
+        }
+    }
 }
 
 impl Platform {
@@ -25,6 +56,7 @@ impl Platform {
             gpus: available("GPUs", Gpus::new()),
             networks: available("network interfaces", Networks::new()),
             disk_times: RateTable::default(),
+            programs: HashMap::new(),
             first_pass: true,
         }
     }
@@ -38,6 +70,7 @@ impl Platform {
                 .with_cpu()
                 .with_memory()
                 .with_disk_usage()
+                .with_exe(UpdateKind::OnlyIfNotSet)
                 .without_tasks(),
         );
         PlatformSample {
@@ -92,7 +125,8 @@ impl Platform {
             .collect()
     }
 
-    fn processes(&self, system: &System, first_pass: bool, seconds: f64) -> Vec<ProcessSample> {
+    fn processes(&mut self, system: &System, first_pass: bool, seconds: f64) -> Vec<ProcessSample> {
+        let mut before = std::mem::take(&mut self.programs);
         system
             .processes()
             .values()
@@ -107,11 +141,22 @@ impl Platform {
                 let rate = |bytes: u64| {
                     (counted && !first_pass && seconds > 0.0).then_some(bytes as f64 / seconds)
                 };
+                let key = ProcessKey {
+                    pid: process.pid().as_u32(),
+                    started: process.start_time(),
+                };
+                let program = before.remove(&key).or_else(|| {
+                    Some(Arc::new(Program {
+                        path: process.exe()?.to_string_lossy().into(),
+                        ..Default::default()
+                    }))
+                });
+                if let Some(program) = &program {
+                    self.programs.insert(key, program.clone());
+                }
                 ProcessSample {
-                    key: ProcessKey {
-                        pid: process.pid().as_u32(),
-                        started: process.start_time(),
-                    },
+                    key,
+                    program,
                     parent: process.parent().map(|parent| parent.as_u32()),
                     name: process.name().to_string_lossy().into(),
                     usage: Usage {
@@ -122,6 +167,7 @@ impl Platform {
                         write: rate(files.written_bytes),
                         ..Default::default()
                     },
+                    ..Default::default()
                 }
             })
             .collect()

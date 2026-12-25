@@ -62,6 +62,8 @@ impl App {
     pub fn new(ctx: &egui::Context, store: Store, sampler: Sampler, glass: bool) -> Self {
         theme::install_fonts(ctx);
         theme::select(ctx, store.settings.theme, store.settings.palette, glass);
+        let mut process_page = ProcessPage::default();
+        process_page.set_pinned(&store.settings.pinned);
         Self {
             readings: Readings {
                 info: Arc::default(),
@@ -72,7 +74,7 @@ impl App {
             sampler,
             status: SamplerStatus::Running,
             devices: Devices::default(),
-            process_page: ProcessPage::default(),
+            process_page,
             review: Review::default(),
             dialog: None,
             preferences: None,
@@ -86,13 +88,13 @@ impl App {
         let interval = self.store.settings.interval();
         let (readings, process_page) = (&mut self.readings, &mut self.process_page);
         let mut received = false;
-        self.status = self.sampler.drain(|snapshot| {
+        self.status = self.sampler.drain(|mut snapshot| {
             tracing::trace!("reading");
             received = true;
             readings.info = snapshot.info;
+            process_page.observe(snapshot.processes.as_mut(), snapshot.system.elapsed);
             readings.history.push(snapshot.system, interval);
             readings.processes = snapshot.processes;
-            process_page.invalidate();
         });
         if received {
             self.choose_devices();
@@ -254,6 +256,8 @@ impl App {
         let before = &self.store.settings;
         let after = Settings {
             window: before.window,
+            process_top: before.process_top,
+            pinned: before.pinned.clone(),
             chart: before.chart,
             chart_hidden: before.chart_hidden.clone(),
             chart_focus: before.chart_focus,
@@ -595,7 +599,10 @@ mod tests {
     fn both_panels_collapse_and_return() {
         let mut harness = harness(vec![full(0.0, vec![process(1, "alpha", 1.0)])]);
         harness.run_steps(2);
-        for (name, contents) in [("chart", "Chart of the last 2 min"), ("activity", "alpha")] {
+        for (name, contents) in [
+            ("chart", "Chart of the last 2 min"),
+            ("activity", "Processes 1"),
+        ] {
             assert!(harness.query_by_label_contains(contents).is_some());
             harness.get_by_label(&format!("Hide {name}")).click();
             harness.run();
@@ -674,7 +681,7 @@ mod tests {
         harness.run_steps(2);
         assert_eq!(selected(&harness).unwrap().pid, 1);
         // Once in its row and once in the details below the table.
-        assert_eq!(harness.query_all_by_label_contains("90.0%").count(), 2);
+        assert_eq!(harness.query_all_by_label("alpha").count(), 2);
 
         // Another process takes over its ID.
         let mut reused = process(1, "gamma", 5.0);
@@ -698,6 +705,107 @@ mod tests {
         harness.run_steps(2);
         assert!(harness.query_by_label("alpha").is_some());
         assert!(harness.query_by_label("beta").is_none());
+    }
+
+    /// Alpha started beta. There are two gammas, one of them with a window.
+    fn programs() -> Vec<ProcessSample> {
+        let mut processes = vec![
+            process(1, "alpha", 1.0),
+            process(2, "beta", 5.0),
+            process(3, "gamma", 20.0),
+            process(4, "gamma", 30.0),
+        ];
+        processes[1].parent = Some(1);
+        for process in &mut processes {
+            process.windowed = Some(process.key.pid == 4);
+        }
+        processes
+    }
+
+    #[test]
+    fn processes_can_be_grouped_shown_as_a_tree_and_pinned() {
+        let mut harness = harness(vec![full(0.0, programs())]);
+        harness.run_steps(3);
+        assert_eq!(harness.query_all_by_label("gamma").count(), 2);
+        harness.get_by_label("Grouped").click();
+        harness.run();
+        harness.get_by_label("gamma ×2").click();
+        harness.run();
+        harness.get_by_label("End group");
+        harness.get_by_label_contains("50.0%");
+
+        harness.get_by_label("Tree").click();
+        harness.run();
+        assert!(harness.query_by_label("End group").is_none());
+        harness.get_by_label("Close branch").click();
+        harness.run();
+        assert!(harness.query_by_label("beta").is_none());
+        harness.get_by_label("Open branch").click();
+        harness.run();
+
+        harness.get_by_label("Pin beta").click();
+        harness.run();
+        harness.get_by_label("Unpin beta");
+        assert_eq!(harness.state().store.settings.pinned, ["beta"]);
+        harness.get_by_label("Pinned only").click();
+        harness.get_by_label("Individual").click();
+        harness.run();
+        assert!(harness.query_by_label("beta").is_some());
+        assert!(harness.query_by_label("alpha").is_none());
+        harness.get_by_label("Pinned only").click();
+        harness.get_by_label("Apps only").click();
+        harness.run();
+        assert!(harness.query_by_label("beta").is_none());
+        assert_eq!(harness.query_all_by_label("gamma").count(), 1);
+    }
+
+    #[test]
+    fn a_process_ends_only_after_the_question() {
+        // Waits for input that never comes.
+        let program = if cfg!(windows) { "sort.exe" } else { "cat" };
+        let mut child = std::process::Command::new(program)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut collector = resourcemon_collectors::SystemCollector::new().unwrap();
+        let mut processes = collector.collect().processes.unwrap();
+        processes.retain(|process| process.key.pid == child.id());
+        processes[0].program = None;
+        processes[0].name = "waiting".into();
+
+        let mut harness = harness(vec![full(0.0, processes)]);
+        harness.run_steps(3);
+        harness.get_by_label("waiting").click();
+        harness.run();
+        harness.get_by_label("Properties").click();
+        harness.run();
+        harness.get_by_label("Running");
+        harness.get_by_label("Close").click();
+        harness.run();
+        harness.get_by_label("End process").click();
+        harness.run();
+        harness.get_by_label("End waiting?");
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        assert!(child.try_wait().unwrap().is_none(), "it still runs");
+        harness.get_by_label("End process").click();
+        harness.run();
+        let buttons = harness.query_all_by_label("End process");
+        buttons.last().unwrap().click();
+        harness.run();
+        assert!(harness.query_by_label("End waiting?").is_none());
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn a_chosen_moment_shows_its_programs() {
+        let mut harness = harness(vec![full(0.0, programs()), full(1.0, programs())]);
+        harness.run_steps(3);
+        harness.state_mut().review.select(0.0);
+        harness.run_steps(2);
+        harness.get_by_label_contains("The busiest programs at");
+        assert!(harness.query_all_by_label_contains("gamma ×2").count() > 0);
     }
 
     #[test]
@@ -757,6 +865,16 @@ mod tests {
                 harness.step();
             }
             println!("gauges {name}: {:.2?} a frame", started.elapsed() / 50);
+        }
+        for view in ["Grouped", "Tree", "Individual"] {
+            harness.get_by_label(view).click();
+            harness.run_steps(3);
+            let started = std::time::Instant::now();
+            for _ in 0..50 {
+                harness.state_mut().process_page.invalidate();
+                harness.step();
+            }
+            println!("processes {view}: {:.2?} a frame", started.elapsed() / 50);
         }
         for (kind, name, _) in ChartKind::ALL {
             harness.state_mut().store.settings.chart = kind;

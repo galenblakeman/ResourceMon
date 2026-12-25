@@ -1131,7 +1131,7 @@ pub fn usage_text(key: SortKey, value: Option<f64>) -> String {
         SortKey::Cpu | SortKey::Gpu => format::percent(value.map(|value| value as f32)),
         SortKey::Memory | SortKey::GpuMemory => format::bytes(value.map(|value| value as u64)),
         SortKey::Io => format::rate(value),
-        _ => value.map_or(format::MISSING.into(), |value| format!("{value:.0}")),
+        _ => value.map_or(format::MISSING.into(), |value| format::count(value as u64)),
     }
 }
 

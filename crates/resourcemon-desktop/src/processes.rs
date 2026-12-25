@@ -1,22 +1,159 @@
-//! The process table.
+//! The process list, as in WinMon's Processes tab.
+
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Arc,
+};
 
 use eframe::egui::{
-    self, Align, Button, Key, Label, Layout, RichText, Sense, Shape, Stroke, Ui, Vec2, pos2,
+    self, Align, Button, Color32, ColorImage, ComboBox, Frame, Grid, Key, Label, Layout, Modal,
+    Rect, RichText, Role, Sense, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use egui_extras::{Column, TableBuilder};
-use resourcemon_core::{ProcessKey, ProcessQuery, ProcessSample, SortKey, arrange};
+use resourcemon_core::{
+    ProcessKey, ProcessQuery, ProcessSample, Program, Row, Rows, SortKey, SystemSample, Usage,
+    View, arrange, descendants,
+};
 
-use crate::{format, theme};
+use crate::{
+    chart::{below, usage_text},
+    format, theme,
+};
 
-const ROW: f32 = 28.0;
+const ROW: f32 = 36.0;
+/// Samples kept for the small charts.
+const RECENT: usize = 60;
+/// Readings of a second jump, so the list shows their mean over this many seconds, as WinMon does.
+const AVERAGE_SECONDS: f64 = 5.0;
+const MAX_ICONS: usize = 512;
+const HISTORY: f32 = 120.0;
+const NAME: f32 = 190.0;
+
+/// The readings in the order of their columns, with the width of each. A narrow window leaves out the last ones of
+/// [`LEAVE_OUT`] first.
+const COLUMNS: [(SortKey, &str, f32); 7] = [
+    (SortKey::Cpu, "CPU", 66.0),
+    (SortKey::Gpu, "GPU", 62.0),
+    (SortKey::Memory, "Memory", 84.0),
+    (SortKey::GpuMemory, "GPU mem", 84.0),
+    (SortKey::Io, "I/O", 84.0),
+    (SortKey::Threads, "Threads", 70.0),
+    (SortKey::Handles, "Handles", 76.0),
+];
+const LEAVE_OUT: [SortKey; 5] = [
+    SortKey::Handles,
+    SortKey::Threads,
+    SortKey::GpuMemory,
+    SortKey::Io,
+    SortKey::Gpu,
+];
+
+/// Processor and GPU use, and bytes read and written per second. Not a number means unavailable.
+type Point = [f32; 4];
+
+/// What the last minute was like for each running process.
+#[derive(Default)]
+struct Recent {
+    times: VecDeque<f64>,
+    processes: HashMap<ProcessKey, VecDeque<Point>>,
+}
+
+#[derive(Clone)]
+enum Selected {
+    Process(Box<ProcessSample>),
+    Program(Arc<str>),
+}
+
+impl Selected {
+    fn is(&self, process: &ProcessSample, view: View) -> bool {
+        match self {
+            Self::Process(selected) => view != View::Grouped && selected.key == process.key,
+            Self::Program(name) => view == View::Grouped && *name == process.name,
+        }
+    }
+}
+
+/// What to do with a process or with all processes of a program.
+enum Action {
+    Properties,
+    Copy,
+    Pin,
+    OpenLocation,
+    End,
+    EndTree,
+}
+
+enum Dialog {
+    Properties(Selected),
+    End {
+        title: String,
+        /// Each with its name.
+        processes: Vec<(ProcessKey, String)>,
+        problem: Option<String>,
+    },
+}
 
 #[derive(Default)]
 pub struct ProcessPage {
     query: ProcessQuery,
-    /// Indexes into the process list in display order. `None` after the list or query changes, so that they are
-    /// worked out only when shown.
-    rows: Option<Vec<usize>>,
-    selected: Option<ProcessSample>,
+    /// `None` after the list or query changes, so that they are worked out only when shown.
+    rows: Option<Rows>,
+    recent: Recent,
+    selected: Option<Selected>,
+    dialog: Option<Dialog>,
+    icons: HashMap<Arc<str>, TextureHandle>,
+}
+
+impl Recent {
+    /// Takes in the readings of one pass and puts their recent mean in their place.
+    fn smooth(&mut self, processes: &mut [ProcessSample], elapsed: f64) {
+        self.times.push_back(elapsed);
+        if self.times.len() > RECENT {
+            self.times.pop_front();
+        }
+        let times = self.times.iter().rev();
+        let window = times.take_while(|time| elapsed - **time < AVERAGE_SECONDS);
+        let window = window.count();
+        let mut before = std::mem::take(&mut self.processes);
+        for process in processes {
+            let mut points = before.remove(&process.key).unwrap_or_default();
+            let usage = &mut process.usage;
+            let or_missing = |value: Option<f64>| value.map_or(f32::NAN, |value| value as f32);
+            points.push_back([
+                usage.cpu.unwrap_or(f32::NAN),
+                usage.gpu.unwrap_or(f32::NAN),
+                or_missing(usage.read),
+                or_missing(usage.write),
+            ]);
+            if points.len() > RECENT {
+                points.pop_front();
+            }
+            let mean = |index: usize| {
+                let values = points.iter().rev().take(window).map(|point| point[index]);
+                let known = values.filter(|value| value.is_finite());
+                let (sum, count) = known.fold((0.0, 0), |(sum, n), value| (sum + value, n + 1));
+                (count > 0).then_some(sum / count as f32)
+            };
+            usage.cpu = mean(0);
+            usage.gpu = mean(1);
+            usage.read = mean(2).map(f64::from);
+            usage.write = mean(3).map(f64::from);
+            self.processes.insert(process.key, points);
+        }
+    }
+
+    /// The processor time of these processes together, the newest last.
+    fn cpu(&self, keys: impl Iterator<Item = ProcessKey>) -> Vec<f32> {
+        let mut sums: Vec<f32> = Vec::new();
+        for points in keys.filter_map(|key| self.processes.get(&key)) {
+            sums.resize(sums.len().max(points.len()), 0.0);
+            for (sum, point) in sums.iter_mut().zip(points.iter().rev()) {
+                *sum += if point[0].is_finite() { point[0] } else { 0.0 };
+            }
+        }
+        sums.reverse();
+        sums
+    }
 }
 
 impl ProcessPage {
@@ -24,13 +161,37 @@ impl ProcessPage {
         self.rows = None;
     }
 
-    pub fn sort(&self) -> SortKey {
-        self.query.sort
+    /// Takes in a new list. Call it once for each pass.
+    pub fn observe(&mut self, processes: Option<&mut Vec<ProcessSample>>, elapsed: f64) {
+        self.invalidate();
+        if let Some(processes) = processes {
+            self.recent.smooth(processes, elapsed);
+            let query = &mut self.query;
+            if !query.closed.is_empty() {
+                let running: HashSet<_> = processes.iter().map(|process| process.key).collect();
+                query.closed.retain(|key| running.contains(key));
+            }
+        }
     }
 
-    #[cfg(test)]
-    pub fn selected_key(&self) -> Option<ProcessKey> {
-        self.selected.as_ref().map(|process| process.key)
+    pub fn set_pinned(&mut self, pinned: &[String]) {
+        self.query.pinned = pinned.iter().map(|name| name.as_str().into()).collect();
+        self.invalidate();
+    }
+
+    pub fn pinned(&self) -> Vec<String> {
+        let mut pinned: Vec<String> = self
+            .query
+            .pinned
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        pinned.sort_unstable();
+        pinned
+    }
+
+    pub fn sort(&self) -> SortKey {
+        self.query.sort
     }
 
     /// What to search for. Call [`Self::invalidate`] after changing it.
@@ -38,158 +199,940 @@ impl ProcessPage {
         &mut self.query.filter
     }
 
+    /// How many rows to show at most. Zero means all.
+    pub fn set_top(&mut self, top: usize) {
+        let top = (top > 0).then_some(top);
+        if self.query.top != top {
+            self.query.top = top;
+            self.invalidate();
+        }
+    }
+
+    #[cfg(test)]
+    pub fn selected_key(&self) -> Option<ProcessKey> {
+        match &self.selected {
+            Some(Selected::Process(process)) => Some(process.key),
+            _ => None,
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui, processes: Option<&[ProcessSample]>) {
         let Some(processes) = processes else {
             ui.label("The process list is not available right now.");
             return;
         };
+        self.controls(ui, processes);
         let query = &self.query;
-        let rows = self.rows.get_or_insert_with(|| arrange(processes, query));
-        let count = if rows.len() == processes.len() {
-            format!("{} processes", processes.len())
-        } else {
-            format!("{} of {} processes", rows.len(), processes.len())
-        };
-        ui.label(RichText::new(count).small().weak());
+        let rows = self.rows.take();
+        let rows = rows.unwrap_or_else(|| arrange(processes, query));
 
-        let moved = keyboard(ui, rows, processes, &mut self.selected);
+        let moved = self.keyboard(ui, &rows.shown, processes);
         // Follow the selected process with its newest readings while it runs.
-        let running = self.selected.as_mut().is_some_and(|selected| {
-            let latest = processes.iter().find(|process| process.key == selected.key);
-            if let Some(latest) = latest {
-                *selected = latest.clone();
-            }
-            latest.is_some()
-        });
-        if let Some(selected) = &self.selected {
-            let clear = egui::Panel::bottom("selected-process")
+        if let Some(Selected::Process(selected)) = &mut self.selected
+            && let Some(latest) = processes.iter().find(|process| process.key == selected.key)
+        {
+            **selected = latest.clone();
+        }
+        let mut action = None;
+        if let Some(selected) = self.selected.clone() {
+            egui::Panel::bottom("selected-process")
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(egui::Frame::new().inner_margin(egui::Margin::ZERO))
-                .show(ui, |ui| details(ui, selected, running))
-                .inner;
-            if clear {
-                self.selected = None;
+                .frame(Frame::new())
+                .show(ui, |ui| action = self.action_bar(ui, &selected, processes));
+        }
+        if let Some(changed) = self.table(ui, &rows, processes, moved, &mut action) {
+            match changed {
+                Change::Sort(key) => self.query.sort_by(key),
+                Change::Branch(key) => {
+                    if !self.query.closed.remove(&key) {
+                        self.query.closed.insert(key);
+                    }
+                }
+                Change::Pin(name) => self.toggle_pin(&name),
             }
+        } else {
+            // Nothing changed, so the next frame can use them again.
+            self.rows = Some(rows);
         }
-        if let Some(sort) = table(ui, &self.query, rows, processes, &mut self.selected, moved) {
-            self.query.sort_by(sort);
-            self.rows = None;
+        if let Some(action) = action {
+            self.act(ui, action, processes);
+        }
+        self.dialogs(ui, processes);
+    }
+
+    fn controls(&mut self, ui: &mut Ui, processes: &[ProcessSample]) {
+        let before = (
+            self.query.sort,
+            self.query.view,
+            self.query.windowed_only,
+            self.query.pinned_only,
+        );
+        let query = &mut self.query;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(RichText::new("Sort by").strong());
+            let mut sort = query.sort;
+            let named = [(SortKey::Name, "Name"), (SortKey::Pid, "PID")];
+            let choices = COLUMNS.iter().map(|(key, name, _)| (*key, *name));
+            let choices: Vec<_> = choices.chain(named).collect();
+            let name = choices.iter().find(|(key, _)| *key == sort);
+            ComboBox::from_id_salt("sort")
+                .selected_text(name.map_or("", |(_, name)| name))
+                .width(90.0)
+                .show_ui(ui, |ui| {
+                    for (key, name) in &choices {
+                        ui.selectable_value(&mut sort, *key, *name);
+                    }
+                })
+                .response
+                .accessible_name("Sort by");
+            if sort != query.sort {
+                query.sort_by(sort);
+            }
+            if processes.iter().any(|process| process.windowed.is_some()) {
+                ui.checkbox(&mut query.windowed_only, "Apps only")
+                    .on_hover_text("Only processes with a window");
+            }
+            ui.checkbox(&mut query.pinned_only, "Pinned only");
+            for (view, name, help) in [
+                (View::Individual, "Individual", "One row for each process"),
+                (View::Grouped, "Grouped", "One row for each program"),
+                (
+                    View::Tree,
+                    "Tree",
+                    "Each process below the one that started it",
+                ),
+            ] {
+                ui.selectable_value(&mut query.view, view, name)
+                    .on_hover_text(help);
+            }
+            let mut total = Usage::default();
+            for process in processes {
+                total.add(&process.usage);
+            }
+            let mut text = format!("Processes {}", format::count(processes.len() as u64));
+            for (name, value) in [("Threads", total.threads), ("Handles", total.handles)] {
+                if let Some(value) = value {
+                    text += &format!("  ·  {name} {}", format::count(value.into()));
+                }
+            }
+            let text = RichText::new(text).small().weak();
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add(Label::new(text).truncate());
+            });
+        });
+        let after = (
+            self.query.sort,
+            self.query.view,
+            self.query.windowed_only,
+            self.query.pinned_only,
+        );
+        if before != after {
+            self.invalidate();
+        }
+        if before.1 != after.1 {
+            // A process and its program are different things to end.
+            self.selected = None;
         }
     }
-}
 
-/// Moves the selection with the arrow keys. Returns the row to bring into view.
-fn keyboard(
-    ui: &Ui,
-    rows: &[usize],
-    processes: &[ProcessSample],
-    selected: &mut Option<ProcessSample>,
-) -> Option<usize> {
-    if ui.memory(|memory| memory.focused().is_some()) || rows.is_empty() {
-        return None;
+    fn select(&mut self, row: &Row, processes: &[ProcessSample]) {
+        let process = &processes[row.members[0]];
+        self.selected = Some(if self.query.view == View::Grouped {
+            Selected::Program(process.name.clone())
+        } else {
+            Selected::Process(Box::new(process.clone()))
+        });
     }
-    let (up, down) = ui.input(|input| {
-        (
-            input.key_pressed(Key::ArrowUp),
-            input.key_pressed(Key::ArrowDown),
-        )
-    });
-    if up == down {
-        return None;
-    }
-    let key: Option<ProcessKey> = selected.as_ref().map(|process| process.key);
-    let current = rows.iter().position(|row| Some(processes[*row].key) == key);
-    let next = match current {
-        Some(row) if up => row.saturating_sub(1),
-        Some(row) => (row + 1).min(rows.len() - 1),
-        None => 0,
-    };
-    *selected = Some(processes[rows[next]].clone());
-    Some(next)
-}
 
-/// Returns the column whose header was clicked.
-fn table(
-    ui: &mut Ui,
-    query: &ProcessQuery,
-    rows: &[usize],
-    processes: &[ProcessSample],
-    selected: &mut Option<ProcessSample>,
-    scroll_to: Option<usize>,
-) -> Option<SortKey> {
-    let mut sort = None;
-    {
+    /// Moves the selection with the arrow keys. Returns the row to bring into view.
+    fn keyboard(&mut self, ui: &Ui, rows: &[Row], processes: &[ProcessSample]) -> Option<usize> {
+        let busy = ui.memory(|memory| memory.focused().is_some()) || self.dialog.is_some();
+        if busy || rows.is_empty() || egui::Popup::is_any_open(ui.ctx()) {
+            return None;
+        }
+        let pressed = |key| ui.input(|input| input.key_pressed(key));
+        let (up, down) = (pressed(Key::ArrowUp), pressed(Key::ArrowDown));
+        if up == down {
+            return None;
+        }
+        let view = self.query.view;
+        let selected = self.selected.as_ref();
+        let current = selected.and_then(|selected| {
+            let mut rows = rows.iter();
+            rows.position(|row| selected.is(&processes[row.members[0]], view))
+        });
+        let next = match current {
+            Some(row) if up => row.saturating_sub(1),
+            Some(row) => (row + 1).min(rows.len() - 1),
+            None => 0,
+        };
+        self.select(&rows[next], processes);
+        Some(next)
+    }
+
+    fn table(
+        &mut self,
+        ui: &mut Ui,
+        rows: &Rows,
+        processes: &[ProcessSample],
+        scroll_to: Option<usize>,
+        action: &mut Option<Action>,
+    ) -> Option<Change> {
+        let columns = columns(
+            processes.iter().map(|process| &process.usage),
+            ui.available_width(),
+        );
+        let width: f32 = columns.iter().map(|(.., width)| width + 8.0).sum();
+        let history = ui.available_width() - width - NAME >= HISTORY;
         let right = Layout::right_to_left(Align::Center);
+        let color = theme::palette(ui).chart.cpu;
+        let mut change = None;
         let mut table = TableBuilder::new(ui)
             .id_salt("processes")
             .sense(Sense::click())
             .cell_layout(Layout::left_to_right(Align::Center))
             .auto_shrink(false)
-            .column(Column::remainder().at_least(180.0).clip(true))
-            .column(Column::exact(100.0))
-            .column(Column::exact(100.0))
-            .column(Column::exact(120.0));
+            // Otherwise rows cover the action bar in a low panel.
+            .min_scrolled_height(0.0)
+            .column(Column::remainder().clip(true));
+        if history {
+            table = table.column(Column::exact(HISTORY));
+        }
+        for (.., width) in &columns {
+            table = table.column(Column::exact(*width));
+        }
         if let Some(row) = scroll_to {
             table = table.scroll_to_row(row, None);
         }
+        // All small charts have the same scale, so that they can be compared.
+        let mut peak = 1.0_f32;
+        let query = self.query.clone();
         table
-            .header(32.0, |mut header| {
-                for (key, name) in [
-                    (SortKey::Name, "Name"),
-                    (SortKey::Pid, "PID"),
-                    (SortKey::Cpu, "CPU"),
-                    (SortKey::Memory, "Memory"),
-                ] {
+            .header(26.0, |mut header| {
+                let mut sorted = |ui: &mut Ui, key, name| {
+                    if heading(ui, &query, key, name) {
+                        change = Some(Change::Sort(key));
+                    }
+                };
+                header.col(|ui| sorted(ui, SortKey::Name, "Process"));
+                if history {
                     header.col(|ui| {
-                        let mut add = |ui: &mut Ui| {
-                            if heading(ui, query, key, name) {
-                                sort = Some(key);
-                            }
-                        };
-                        if key == SortKey::Name {
-                            add(ui);
-                        } else {
-                            ui.with_layout(right, add);
-                        }
+                        ui.label("History")
+                            .on_hover_text("CPU in the last 60 readings, all on one scale");
+                    });
+                }
+                for (key, name, _) in &columns {
+                    header.col(|ui| {
+                        ui.with_layout(right, |ui| sorted(ui, *key, *name));
                     });
                 }
             })
             .body(|body| {
-                body.rows(ROW, rows.len(), |mut row| {
-                    let process = &processes[rows[row.index()]];
-                    row.set_selected(
-                        selected
-                            .as_ref()
-                            .is_some_and(|selected| selected.key == process.key),
+                let count = rows.shown.len() + usize::from(rows.others.is_some());
+                let mut charts: Vec<(egui::Painter, Color32, Vec<f32>)> = Vec::new();
+                body.rows(ROW, count, |mut line| {
+                    let Some(row) = rows.shown.get(line.index()) else {
+                        if let Some(others) = &rows.others {
+                            line.col(|ui| {
+                                ui.add_space(26.0);
+                                let text = format!("Other processes ({})", others.members.len());
+                                ui.label(RichText::new(text).weak());
+                            });
+                            if history {
+                                line.col(|_| ());
+                            }
+                            for (key, ..) in &columns {
+                                let value = usage_text(*key, key.value(&others.usage));
+                                line.col(|ui| {
+                                    ui.with_layout(right, |ui| ui.weak(value));
+                                });
+                            }
+                        }
+                        return;
+                    };
+                    let members = row.members.iter().map(|index| &processes[*index]);
+                    let process = face(members.clone()).unwrap_or(&processes[row.members[0]]);
+                    let selected = self.selected.as_ref();
+                    line.set_selected(
+                        selected.is_some_and(|selected| selected.is(process, query.view)),
                     );
-                    row.col(|ui| {
-                        // Selecting text would swallow clicks on the row.
-                        ui.add(Label::new(&*process.name).selectable(false).truncate());
+                    line.col(|ui| {
+                        let windowed = members.filter_map(|process| process.windowed).max();
+                        if let Some(changed) = self.name(ui, row, process, windowed) {
+                            change = Some(changed);
+                        }
                     });
-                    for text in [
-                        process.key.pid.to_string(),
-                        format::percent(process.usage.cpu),
-                        format::bytes(process.usage.memory),
-                    ] {
-                        row.col(|ui| {
+                    if history {
+                        line.col(|ui| {
+                            let area = ui.max_rect().shrink2(vec2(4.0, 6.0));
+                            let color = on_selection(ui).unwrap_or(color);
+                            let keys = row.members.iter().map(|index| processes[*index].key);
+                            let values = self.recent.cpu(keys);
+                            peak = values.iter().copied().fold(peak, f32::max);
+                            charts.push((ui.painter().with_clip_rect(area), color, values));
+                        });
+                    }
+                    for (key, ..) in &columns {
+                        let value = usage_text(*key, key.value(&row.usage));
+                        line.col(|ui| {
                             ui.with_layout(right, |ui| {
-                                ui.add(Label::new(text).selectable(false));
+                                ui.add(Label::new(value).selectable(false));
                             });
                         });
                     }
-                    if row.response().clicked() {
-                        *selected = Some(process.clone());
+                    let response = line.response();
+                    if response.clicked() || response.secondary_clicked() {
+                        self.select(row, processes);
+                    }
+                    response.context_menu(|ui| {
+                        if let Some(selected) = &self.selected
+                            && let Some(chosen) = self.menu(ui, selected, processes)
+                        {
+                            *action = Some(chosen);
+                        }
+                    });
+                });
+                // Drawn last, when the scale of all of them is known.
+                for (painter, color, values) in charts {
+                    small_chart(&painter, &values, peak, color);
+                }
+            });
+        change
+    }
+
+    /// The pin, icon, title and details of a row.
+    fn name(
+        &mut self,
+        ui: &mut Ui,
+        row: &Row,
+        process: &ProcessSample,
+        windowed: Option<bool>,
+    ) -> Option<Change> {
+        let mut change = None;
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.add_space(row.depth.min(12) as f32 * 14.0);
+        if self.query.view == View::Tree {
+            let (rect, response) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::click());
+            if let Some(open) = row.open {
+                let label = if open { "Close branch" } else { "Open branch" };
+                response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+                let center = rect.center();
+                let points = if open {
+                    [vec2(-4.0, -2.0), vec2(0.0, 2.0), vec2(4.0, -2.0)]
+                } else {
+                    [vec2(-2.0, -4.0), vec2(2.0, 0.0), vec2(-2.0, 4.0)]
+                };
+                let points = points.map(|point| center + point).to_vec();
+                let line = Stroke::new(1.5, ui.visuals().text_color());
+                ui.painter().add(Shape::line(points, line));
+                if response.clicked() {
+                    change = Some(Change::Branch(process.key));
+                }
+            }
+        }
+        let pinned = self.query.pinned.contains(&process.name);
+        if pin(ui, pinned, &process.name) {
+            change = Some(Change::Pin(process.name.clone()));
+        }
+        self.icon(ui, process.program.as_deref(), 20.0);
+        let title = if row.members.len() > 1 {
+            format!("{} ×{}", process.title(), row.members.len())
+        } else {
+            process.title().to_owned()
+        };
+        let mut details = if row.members.len() > 1 {
+            format!("{} processes", row.members.len())
+        } else {
+            format!("PID {}", process.key.pid)
+        };
+        if let Some(windowed) = windowed {
+            details += if windowed {
+                " · Windowed"
+            } else {
+                " · Background"
+            };
+        }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(2.0);
+            // Selecting text would swallow clicks on the row.
+            ui.add(Label::new(title).selectable(false).truncate());
+            let mut details = RichText::new(details).size(10.0);
+            if on_selection(ui).is_none() {
+                details = details.weak();
+            }
+            ui.add(Label::new(details).selectable(false).truncate());
+        });
+        change
+    }
+
+    fn toggle_pin(&mut self, name: &Arc<str>) {
+        let pinned = &mut self.query.pinned;
+        if !pinned.remove(name) {
+            pinned.insert(name.clone());
+        }
+        self.invalidate();
+    }
+
+    fn icon(&mut self, ui: &mut Ui, program: Option<&Program>, size: f32) {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+        let image = program.and_then(|program| Some((program, program.icon.as_ref()?)));
+        let Some((program, icon)) = image else {
+            // A window without contents.
+            let color = ui.visuals().weak_text_color();
+            let area = rect.shrink2(vec2(2.0, 3.0));
+            let line = Stroke::new(1.0, color);
+            ui.painter()
+                .rect_stroke(area, 1, line, egui::StrokeKind::Inside);
+            let bar = Rect::from_min_size(area.min, vec2(area.width(), 3.0));
+            ui.painter().rect_filled(bar, 1, color);
+            return;
+        };
+        if self.icons.len() >= MAX_ICONS {
+            self.icons.clear();
+        }
+        let texture = self.icons.entry(program.path.clone()).or_insert_with(|| {
+            let image = ColorImage::from_rgba_unmultiplied([icon.size; 2], &icon.rgba);
+            let options = egui::TextureOptions::LINEAR;
+            ui.ctx().load_texture("program", image, options)
+        });
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        ui.painter()
+            .image(texture.id(), rect, whole, Color32::WHITE);
+    }
+
+    /// The selected process and what can be done with it.
+    fn action_bar(
+        &mut self,
+        ui: &mut Ui,
+        selected: &Selected,
+        processes: &[ProcessSample],
+    ) -> Option<Action> {
+        let palette = theme::palette(ui);
+        let members = members(selected, processes);
+        let known = match selected {
+            Selected::Process(process) => Some(&**process),
+            Selected::Program(_) => face(members.iter().copied()),
+        };
+        let mut action = None;
+        ui.add_space(4.0);
+        let frame = Frame::new()
+            .fill(palette.card)
+            .stroke(Stroke::new(1.0, palette.border))
+            .corner_radius(4)
+            .inner_margin(egui::Margin::symmetric(12, 6));
+        let bar = frame.show(ui, |ui| {
+            ui.set_height(34.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let running = !members.is_empty();
+                let end = match selected {
+                    Selected::Process(_) => "End process",
+                    Selected::Program(_) => "End group",
+                };
+                let button = Button::new(end).stroke(Stroke::new(1.0, palette.critical));
+                if ui.add_enabled(running, button).clicked() {
+                    action = Some(Action::End);
+                }
+                ui.menu_button("More", |ui| {
+                    if let Some(chosen) = self.menu(ui, selected, processes) {
+                        action = Some(chosen);
+                    }
+                });
+                if ui.button("Copy details").clicked() {
+                    action = Some(Action::Copy);
+                }
+                if ui.button("Properties").clicked() {
+                    action = Some(Action::Properties);
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    self.icon(
+                        ui,
+                        known.and_then(|process| process.program.as_deref()),
+                        24.0,
+                    );
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let (title, details) = match selected {
+                            Selected::Process(process) => (
+                                process.title().to_owned(),
+                                if running {
+                                    format!("PID {} · {}", process.key.pid, process.name)
+                                } else {
+                                    format!("PID {} has ended", process.key.pid)
+                                },
+                            ),
+                            Selected::Program(name) => (
+                                known.map_or(&**name, ProcessSample::title).to_owned(),
+                                if running {
+                                    format!("{} processes · {name}", members.len())
+                                } else {
+                                    format!("{name} has ended")
+                                },
+                            ),
+                        };
+                        let title = RichText::new(title).font(theme::semibold(14.0));
+                        ui.add(Label::new(title).truncate());
+                        ui.add(Label::new(RichText::new(details).small().weak()).truncate());
+                    });
+                });
+            });
+        });
+        let area = bar.response.rect;
+        let strip = Rect::from_min_size(area.min, vec2(3.0, area.height()));
+        ui.painter().rect_filled(strip, 1, palette.accent);
+        action
+    }
+
+    /// The menu of a row, which the action bar has too.
+    fn menu(
+        &self,
+        ui: &mut Ui,
+        selected: &Selected,
+        processes: &[ProcessSample],
+    ) -> Option<Action> {
+        let members = members(selected, processes);
+        let first = face(members.iter().copied());
+        let mut action = None;
+        let mut item = |ui: &mut Ui, enabled: bool, name: &str, chosen: Action| {
+            if ui.add_enabled(enabled, Button::new(name)).clicked() {
+                action = Some(chosen);
+                ui.close();
+            }
+        };
+        item(ui, true, "Properties", Action::Properties);
+        item(ui, true, "Copy details", Action::Copy);
+        let located = first.is_some_and(|process| process.program.is_some());
+        item(ui, located, "Open file location", Action::OpenLocation);
+        let name = match selected {
+            Selected::Process(process) => &process.name,
+            Selected::Program(name) => name,
+        };
+        let pin = if self.query.pinned.contains(name) {
+            "Unpin"
+        } else {
+            "Pin"
+        };
+        item(ui, true, pin, Action::Pin);
+        ui.separator();
+        match selected {
+            Selected::Process(_) => {
+                item(ui, first.is_some(), "End process", Action::End);
+                item(ui, first.is_some(), "End process tree", Action::EndTree);
+            }
+            Selected::Program(_) => item(ui, first.is_some(), "End group", Action::End),
+        }
+        action
+    }
+
+    fn act(&mut self, ui: &Ui, action: Action, processes: &[ProcessSample]) {
+        let Some(selected) = self.selected.clone() else {
+            return;
+        };
+        let members = members(&selected, processes);
+        match action {
+            Action::Properties => self.dialog = Some(Dialog::Properties(selected)),
+            Action::Copy => ui
+                .ctx()
+                .copy_text(as_text(&properties(&selected, processes))),
+            Action::Pin => {
+                let name = match &selected {
+                    Selected::Process(process) => &process.name,
+                    Selected::Program(name) => name,
+                };
+                self.toggle_pin(name);
+            }
+            Action::OpenLocation => {
+                let face = face(members.iter().copied());
+                if let Some(program) = face.and_then(|face| face.program.as_ref()) {
+                    open_location(&program.path);
+                }
+            }
+            Action::End | Action::EndTree => {
+                let keys: Vec<ProcessKey> = match (&action, &selected) {
+                    (Action::EndTree, Selected::Process(process)) => {
+                        descendants(processes, process.key)
+                    }
+                    _ => members.iter().map(|process| process.key).collect(),
+                };
+                let named = keys.into_iter().filter_map(|key| {
+                    let process = processes.iter().find(|process| process.key == key)?;
+                    Some((key, format!("{} (PID {})", process.title(), key.pid)))
+                });
+                let title = match &selected {
+                    Selected::Process(process) => process.title(),
+                    Selected::Program(name) => {
+                        face(members.iter().copied()).map_or(&**name, |face| face.title())
+                    }
+                };
+                self.dialog = Some(Dialog::End {
+                    title: title.to_owned(),
+                    processes: named.collect(),
+                    problem: None,
+                });
+            }
+        }
+    }
+
+    fn dialogs(&mut self, ui: &mut Ui, processes: &[ProcessSample]) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        let modal = Modal::new(egui::Id::unique("process dialog"));
+        let modal = modal.show(ui.ctx(), |ui| {
+            ui.set_width(420.0);
+            match dialog {
+                Dialog::Properties(selected) => {
+                    let properties = properties(selected, processes);
+                    ui.label(RichText::new("Properties").font(theme::semibold(18.0)));
+                    ui.add_space(8.0);
+                    Grid::new("properties")
+                        .num_columns(2)
+                        .spacing([18.0, 5.0])
+                        .show(ui, |ui| {
+                            for (name, value) in &properties {
+                                ui.label(RichText::new(*name).weak());
+                                ui.add(Label::new(value).wrap());
+                                ui.end_row();
+                            }
+                        });
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Copy").clicked() {
+                            ui.ctx().copy_text(as_text(&properties));
+                        }
+                        ui.button("Close").clicked()
+                    })
+                    .inner
+                }
+                Dialog::End {
+                    title,
+                    processes,
+                    problem,
+                } => end_dialog(ui, title, processes, problem),
+            }
+        });
+        if modal.inner || modal.should_close() {
+            self.dialog = None;
+        }
+    }
+
+    /// The programs that were busiest at a moment in the past.
+    pub fn show_recorded(&mut self, ui: &mut Ui, sample: &SystemSample, when: &str) {
+        let key = match self.query.sort {
+            SortKey::Name | SortKey::Pid | SortKey::Threads | SortKey::Handles => SortKey::Cpu,
+            key => key,
+        };
+        let text = format!("The busiest programs at {when}. Others are added up.");
+        ui.label(RichText::new(text).small().weak());
+        let mut apps: Vec<_> = sample.apps.top.iter().collect();
+        apps.sort_by(|a, b| b.value(key).total_cmp_or_last(a.value(key)));
+        apps.extend(&sample.apps.rest);
+        let kept = COLUMNS.iter().filter(|(key, ..)| {
+            let mut apps = apps.iter();
+            apps.any(|app| app.value(*key).is_some())
+        });
+        let columns: Vec<_> = kept.collect();
+        let right = Layout::right_to_left(Align::Center);
+        let mut table = TableBuilder::new(ui)
+            .id_salt("recorded")
+            .cell_layout(Layout::left_to_right(Align::Center))
+            .auto_shrink(false)
+            .column(Column::remainder().clip(true));
+        for (.., width) in &columns {
+            table = table.column(Column::exact(*width));
+        }
+        table
+            .header(26.0, |mut header| {
+                header.col(|ui| {
+                    ui.strong("Program");
+                });
+                for (_, name, _) in &columns {
+                    header.col(|ui| {
+                        ui.with_layout(right, |ui| ui.strong(*name));
+                    });
+                }
+            })
+            .body(|body| {
+                body.rows(26.0, apps.len(), |mut line| {
+                    let app = apps[line.index()];
+                    line.col(|ui| {
+                        let text = if app.name.is_empty() {
+                            format!("Other processes ({})", app.processes)
+                        } else if app.processes > 1 {
+                            format!("{} ×{}", app.name, app.processes)
+                        } else {
+                            app.name.to_string()
+                        };
+                        ui.add(Label::new(text).truncate());
+                    });
+                    for (key, ..) in &columns {
+                        line.col(|ui| {
+                            let value = usage_text(*key, app.value(*key));
+                            ui.with_layout(right, |ui| ui.label(value));
+                        });
                     }
                 });
             });
     }
-    sort
+}
+
+enum Change {
+    Sort(SortKey),
+    Branch(ProcessKey),
+    Pin(Arc<str>),
+}
+
+trait TotalOrLast {
+    fn total_cmp_or_last(self, other: Self) -> std::cmp::Ordering;
+}
+
+impl TotalOrLast for Option<f64> {
+    /// Missing readings are the smallest.
+    fn total_cmp_or_last(self, other: Self) -> std::cmp::Ordering {
+        let known = |value: Self| value.unwrap_or(-1.0);
+        known(self).total_cmp(&known(other))
+    }
+}
+
+/// The process that represents all processes of a program. Windows does not describe every one of them.
+fn face<'a>(
+    mut members: impl Iterator<Item = &'a ProcessSample> + Clone,
+) -> Option<&'a ProcessSample> {
+    let first = members.clone().next();
+    members.find(|process| process.program.is_some()).or(first)
+}
+
+/// The running processes that a selection stands for.
+fn members<'a>(selected: &Selected, processes: &'a [ProcessSample]) -> Vec<&'a ProcessSample> {
+    let chosen = |process: &&ProcessSample| match selected {
+        Selected::Process(selected) => selected.key == process.key,
+        Selected::Program(name) => *name == process.name,
+    };
+    processes.iter().filter(chosen).collect()
+}
+
+/// The columns to show: those with readings on this system, as many as fit beside the names.
+fn columns<'a>(
+    usages: impl Iterator<Item = &'a Usage> + Clone,
+    width: f32,
+) -> Vec<(SortKey, &'static str, f32)> {
+    let known = |key: SortKey| usages.clone().any(|usage| key.value(usage).is_some());
+    let mut columns: Vec<_> = COLUMNS
+        .into_iter()
+        .filter(|(key, ..)| matches!(key, SortKey::Cpu | SortKey::Memory) || known(*key))
+        .collect();
+    for left_out in LEAVE_OUT {
+        let used: f32 = columns.iter().map(|(.., width)| width + 8.0).sum();
+        if used + NAME <= width {
+            break;
+        }
+        columns.retain(|(key, ..)| *key != left_out);
+    }
+    columns
+}
+
+/// Everything known about a process, or about all processes of a program.
+fn properties(selected: &Selected, processes: &[ProcessSample]) -> Vec<(&'static str, String)> {
+    let members = members(selected, processes);
+    let mut usage = Usage::default();
+    for member in &members {
+        usage.add(&member.usage);
+    }
+    let mut list = Vec::new();
+    let program = match selected {
+        Selected::Process(process) => {
+            list.push(("Name", process.title().to_owned()));
+            list.push(("Process", process.name.to_string()));
+            list.push(("PID", process.key.pid.to_string()));
+            let status = if members.is_empty() {
+                "Ended"
+            } else {
+                "Running"
+            };
+            list.push(("Status", status.into()));
+            if let Some(started) = resourcemon_collectors::started(process.key) {
+                list.push(("Started", format::date_and_time(started)));
+            }
+            if let Some(pid) = process.parent {
+                // An ID that was used again belongs to a process that started later than the child.
+                let parent = processes.iter().find(|parent| {
+                    parent.key.pid == pid && parent.key.started <= process.key.started
+                });
+                let parent = parent.map_or("has ended", |parent| parent.title());
+                list.push(("Started by", format!("{parent} (PID {pid})")));
+            }
+            if members.is_empty() {
+                usage = process.usage.clone();
+            }
+            process.program.clone()
+        }
+        Selected::Program(name) => {
+            let first = face(members.iter().copied());
+            let title = first.map_or(&**name, |first| first.title());
+            list.push(("Name", title.to_owned()));
+            list.push(("Processes", format!("{} × {name}", members.len())));
+            first.and_then(|first| first.program.clone())
+        }
+    };
+    if let Some(program) = program {
+        let texts = [
+            ("Publisher", program.publisher.clone()),
+            ("Version", program.version.clone()),
+            ("File", Some(program.path.to_string())),
+        ];
+        let known = texts.into_iter();
+        list.extend(known.filter_map(|(name, text)| Some((name, text?))));
+    }
+    for (key, name, _) in COLUMNS {
+        if let Some(value) = key.value(&usage) {
+            list.push((name, usage_text(key, Some(value))));
+        }
+    }
+    if let (Some(read), Some(write)) = (usage.read, usage.write) {
+        let text = format!(
+            "{} read, {} written",
+            format::rate(Some(read)),
+            format::rate(Some(write))
+        );
+        list.push(("Transfers", text));
+    }
+    list
+}
+
+fn as_text(properties: &[(&str, String)]) -> String {
+    let lines = properties
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}\n"));
+    lines.collect()
+}
+
+/// Asks before ending processes. Returns whether to close the dialog.
+fn end_dialog(
+    ui: &mut Ui,
+    title: &str,
+    processes: &[(ProcessKey, String)],
+    problem: &mut Option<String>,
+) -> bool {
+    const LISTED: usize = 10;
+    let heading = RichText::new(format!("End {title}?")).font(theme::semibold(18.0));
+    ui.label(heading);
+    ui.add_space(8.0);
+    ui.label("Work that is not saved can be lost. This ends:");
+    ui.add_space(4.0);
+    for (_, name) in processes.iter().take(LISTED) {
+        ui.label(RichText::new(name).weak());
+    }
+    if let Some(more) = processes.len().checked_sub(LISTED).filter(|more| *more > 0) {
+        ui.label(RichText::new(format!("and {more} more")).weak());
+    }
+    if let Some(problem) = problem {
+        ui.add_space(6.0);
+        ui.label(RichText::new(problem.as_str()).color(theme::palette(ui).critical));
+    }
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        let cancel = ui.button("Cancel").clicked();
+        let name = if processes.len() == 1 {
+            "End process".into()
+        } else {
+            format!("End {} processes", processes.len())
+        };
+        let button = Button::new(name).stroke(Stroke::new(1.0, theme::palette(ui).critical));
+        if ui
+            .add_enabled(problem.is_none() && !processes.is_empty(), button)
+            .clicked()
+        {
+            let keys: Vec<ProcessKey> = processes.iter().map(|(key, _)| *key).collect();
+            match resourcemon_collectors::end_processes(&keys) {
+                Ok(()) => return true,
+                Err((key, reason)) => {
+                    let name = processes.iter().find(|(other, _)| *other == key);
+                    let name = name.map_or("A process", |(_, name)| name);
+                    *problem = Some(format!("{name} could not be ended: {reason}."));
+                }
+            }
+        }
+        cancel
+    })
+    .inner
+}
+
+/// Shows a file in the file manager.
+fn open_location(path: &str) {
+    use std::process::Command;
+    #[cfg(windows)]
+    let opened = {
+        use std::os::windows::process::CommandExt;
+        // The one form Explorer accepts. A path on Windows cannot contain quotes.
+        let argument = format!("/select,\"{path}\"");
+        Command::new("explorer.exe").raw_arg(argument).spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let opened = Command::new("open").arg("-R").arg(path).spawn();
+    #[cfg(target_os = "linux")]
+    let opened = {
+        let folder = std::path::Path::new(path).parent();
+        Command::new("xdg-open").args(folder).spawn()
+    };
+    if let Err(error) = opened {
+        tracing::warn!("file manager not opened: {error}");
+    }
+}
+
+/// The color that is readable on a selected row, if this is one.
+fn on_selection(ui: &Ui) -> Option<Color32> {
+    ui.visuals().override_text_color
+}
+
+/// Fills the painter's area.
+fn small_chart(painter: &egui::Painter, values: &[f32], peak: f32, color: Color32) {
+    let area = painter.clip_rect().shrink(1.0);
+    let step = area.width() / (RECENT - 1) as f32;
+    let first = RECENT.saturating_sub(values.len());
+    let point = |(index, value): (usize, &f32)| {
+        let x = area.left() + step * (first + index) as f32;
+        pos2(x, area.bottom() - area.height() * (value / peak).min(1.0))
+    };
+    let line: Vec<_> = values.iter().enumerate().map(point).collect();
+    painter.add(below(&line, area.bottom(), color.gamma_multiply(0.2)));
+    painter.add(Shape::line(line, Stroke::new(1.0, color)));
+}
+
+/// A pin, filled when it is set. Returns whether it was clicked.
+fn pin(ui: &mut Ui, pinned: bool, name: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(14.0, 20.0), Sense::click());
+    let label = format!("{} {name}", if pinned { "Unpin" } else { "Pin" });
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, pinned, &label));
+    let palette = theme::palette(ui);
+    let color = if let Some(color) = on_selection(ui) {
+        color
+    } else if pinned || response.hovered() || response.has_focus() {
+        palette.accent
+    } else {
+        palette.weak
+    };
+    let line = Stroke::new(1.0, color);
+    let center = rect.center();
+    let head = Rect::from_center_size(center - vec2(0.0, 3.0), vec2(5.0, 6.0));
+    let painter = ui.painter();
+    if pinned {
+        painter.rect_filled(head, 1, color);
+    } else {
+        painter.rect_stroke(head, 1, line, egui::StrokeKind::Middle);
+    }
+    painter.hline(center.x - 5.0..=center.x + 5.0, center.y + 0.5, line);
+    painter.vline(center.x, center.y + 0.5..=center.y + 6.0, line);
+    response.on_hover_text(label).clicked()
 }
 
 fn heading(ui: &mut Ui, query: &ProcessQuery, key: SortKey, name: &str) -> bool {
     let sorted = query.sort == key;
-    let text = RichText::new(name).strong();
+    let mut text = RichText::new(name);
+    if sorted {
+        text = text.strong();
+    }
     let response = ui.add(Button::new(text).frame(false));
     if sorted {
         // Painted rather than written, because the bundled fonts have no arrows.
@@ -217,32 +1160,73 @@ fn heading(ui: &mut Ui, query: &ProcessQuery, key: SortKey, name: &str) -> bool 
     response.on_hover_text(hint).clicked()
 }
 
-/// Shows the selected process. Returns whether the selection was cleared.
-fn details(ui: &mut Ui, process: &ProcessSample, running: bool) -> bool {
-    ui.add_space(6.0);
-    ui.scope(|ui| {
-        ui.horizontal(|ui| {
-            let mut clear = false;
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                clear = ui.button("Clear selection").clicked();
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let text = if running {
-                        format!(
-                            "PID {}   CPU {}   Memory {}",
-                            process.key.pid,
-                            format::percent(process.usage.cpu),
-                            format::bytes(process.usage.memory)
-                        )
-                    } else {
-                        format!("PID {} has ended", process.key.pid)
-                    };
-                    ui.label(RichText::new(text).color(theme::palette(ui).weak));
-                    ui.add(Label::new(RichText::new(&*process.name).strong()).truncate());
-                });
-            });
-            clear
-        })
-        .inner
-    })
-    .inner
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn process(pid: u32, cpu: Option<f32>) -> ProcessSample {
+        ProcessSample {
+            key: ProcessKey { pid, started: 1 },
+            usage: Usage {
+                cpu,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn readings_are_the_mean_of_five_seconds() {
+        let mut recent = Recent::default();
+        let mut cpu = |elapsed: f64, value| {
+            let mut processes = [process(1, value)];
+            recent.smooth(&mut processes, elapsed);
+            processes[0].usage.cpu
+        };
+        assert_eq!(cpu(0.0, None), None, "missing is not zero");
+        assert_eq!(cpu(1.0, Some(4.0)), Some(4.0));
+        assert_eq!(cpu(2.0, Some(8.0)), Some(6.0));
+        assert_eq!(cpu(6.5, Some(0.0)), Some(4.0), "the first ones are too old");
+        for second in 10..200 {
+            cpu(second.into(), Some(1.0));
+        }
+        assert_eq!(recent.processes[&process(1, None).key].len(), RECENT);
+        assert_eq!(recent.times.len(), RECENT);
+
+        recent.smooth(&mut [process(2, Some(3.0))], 200.0);
+        assert_eq!(recent.processes.len(), 1, "ended processes are forgotten");
+    }
+
+    #[test]
+    fn small_charts_add_up_from_the_newest_reading() {
+        let mut recent = Recent::default();
+        recent.smooth(&mut [process(1, Some(1.0))], 0.0);
+        recent.smooth(&mut [process(1, Some(2.0)), process(2, Some(5.0))], 1.0);
+        let keys = [1, 2].map(|pid| process(pid, None).key);
+        assert_eq!(recent.cpu(keys.into_iter()), [1.0, 7.0]);
+    }
+
+    #[test]
+    fn narrow_windows_leave_out_columns_and_missing_readings_have_none() {
+        let full = Usage {
+            cpu: Some(1.0),
+            gpu: Some(1.0),
+            memory: Some(1),
+            gpu_memory: Some(1),
+            read: Some(1.0),
+            threads: Some(1),
+            handles: Some(1),
+            ..Default::default()
+        };
+        let keys = |usage: &Usage, width| -> Vec<SortKey> {
+            let columns = columns([usage].into_iter(), width);
+            columns.into_iter().map(|(key, ..)| key).collect()
+        };
+        assert_eq!(keys(&full, 1_000.0).len(), 7);
+        let narrow = keys(&full, 560.0);
+        assert!(narrow.len() < 7 && narrow.contains(&SortKey::Cpu));
+        assert_eq!(keys(&full, 0.0), [SortKey::Cpu, SortKey::Memory]);
+        let none = Usage::default();
+        assert_eq!(keys(&none, 1_000.0), [SortKey::Cpu, SortKey::Memory]);
+    }
 }

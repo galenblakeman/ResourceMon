@@ -108,6 +108,7 @@ impl ProcessReader {
                     handles: Some(record.handles),
                     ..Default::default()
                 },
+                ..Default::default()
             });
             let baseline = Baseline {
                 cpu_ticks: record.cpu_ticks,

@@ -1,0 +1,350 @@
+//! What Windows knows about a program: its file, its title and its icon, and which processes have a window.
+#![allow(unsafe_code)]
+
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::c_void,
+    mem::size_of,
+    ptr,
+    sync::Arc,
+};
+
+use resourcemon_core::{Icon, ProcessKey, Program};
+use windows::{
+    Win32::{
+        Foundation::{HANDLE, HWND, LPARAM, TRUE},
+        Graphics::{
+            Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+            Gdi::{
+                BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, GetDIBits, HBITMAP,
+                HDC, ReleaseDC,
+            },
+        },
+        Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
+        System::Threading::{
+            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            QueryFullProcessImageNameW,
+        },
+        UI::{
+            Shell::ExtractIconExW,
+            WindowsAndMessaging::{
+                EnumWindows, GW_OWNER, GetIconInfo, GetWindow, GetWindowTextLengthW,
+                GetWindowThreadProcessId, HICON, ICONINFO, IsWindowVisible,
+            },
+        },
+    },
+    core::{BOOL, HSTRING, Owned, PWSTR},
+};
+
+/// Files read in one pass. Opening each takes a moment, and there are many when the application starts.
+const READ_PER_PASS: usize = 12;
+
+/// Programs remembered after their last process ended.
+const MAX_KEPT: usize = 512;
+
+/// No program describes itself in more than this. Stops a corrupt size from exhausting memory.
+const MAX_VERSION_BYTES: u32 = 1024 * 1024;
+
+const ICON_SIZE: usize = 32;
+
+/// Finds the program behind each process, a few new ones at a time.
+#[derive(Default)]
+pub struct Programs {
+    /// `None` when Windows does not tell which file a process runs.
+    processes: HashMap<ProcessKey, Option<Arc<Program>>>,
+    files: HashMap<String, Arc<Program>>,
+}
+
+impl Programs {
+    /// Returns the program of each process, in the same order. Those that are not read yet follow in a later pass.
+    pub fn find(&mut self, keys: impl Iterator<Item = ProcessKey>) -> Vec<Option<Arc<Program>>> {
+        let mut before = std::mem::take(&mut self.processes);
+        let mut budget = READ_PER_PASS;
+        let found = keys
+            .map(|key| {
+                let known = before.remove(&key).or_else(|| {
+                    let Some(path) = path(key.pid) else {
+                        return Some(None);
+                    };
+                    if let Some(program) = self.files.get(&path) {
+                        return Some(Some(program.clone()));
+                    }
+                    budget = budget.checked_sub(1)?;
+                    let program = Arc::new(read(&path));
+                    self.files.insert(path, program.clone());
+                    Some(Some(program))
+                })?;
+                self.processes.insert(key, known.clone());
+                known
+            })
+            .collect();
+        if self.files.len() > MAX_KEPT {
+            self.files
+                .retain(|_, program| Arc::strong_count(program) > 1);
+        }
+        found
+    }
+}
+
+fn read(path: &str) -> Program {
+    let version = VersionInfo::read(path);
+    let text = |name| version.as_ref()?.text(name);
+    Program {
+        path: path.into(),
+        title: text("FileDescription"),
+        publisher: text("CompanyName"),
+        version: text("ProductVersion"),
+        icon: icon(path),
+    }
+}
+
+/// The file a process runs. Windows allows this question for almost every process.
+fn path(pid: u32) -> Option<String> {
+    // SAFETY: has no preconditions. The handle belongs to this function alone.
+    let process: Owned<HANDLE> =
+        unsafe { Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?) };
+    // The longest path that Windows has.
+    let mut buffer = vec![0_u16; 32_768];
+    let mut length = buffer.len() as u32;
+    let text = PWSTR(buffer.as_mut_ptr());
+    // SAFETY: the handle is open, and `text` points to `length` writable units.
+    unsafe { QueryFullProcessImageNameW(*process, PROCESS_NAME_WIN32, text, &mut length) }.ok()?;
+    let path = String::from_utf16(buffer.get(..length as usize)?).ok()?;
+    (!path.is_empty()).then_some(path)
+}
+
+/// The description that a program's file carries.
+struct VersionInfo {
+    data: Vec<u8>,
+    /// Language and code page, as they appear in the name of a text.
+    language: String,
+}
+
+impl VersionInfo {
+    fn read(path: &str) -> Option<Self> {
+        let path = HSTRING::from(path);
+        // SAFETY: the path outlives the call.
+        let bytes = unsafe { GetFileVersionInfoSizeW(&path, None) };
+        if bytes == 0 || bytes > MAX_VERSION_BYTES {
+            return None;
+        }
+        let mut data = vec![0_u8; bytes as usize];
+        // SAFETY: `data` has `bytes` writable bytes.
+        unsafe { GetFileVersionInfoW(&path, None, bytes, data.as_mut_ptr().cast()) }.ok()?;
+        let mut info = Self {
+            data,
+            language: "040904B0".into(),
+        };
+        if let Some(&[a, b, c, d, ..]) = info.value(r"\VarFileInfo\Translation", 1) {
+            let [language, page] = [[a, b], [c, d]].map(u16::from_le_bytes);
+            info.language = format!("{language:04X}{page:04X}");
+        }
+        Some(info)
+    }
+
+    /// The bytes of a value, whose length Windows counts in units of `unit` bytes.
+    fn value(&self, name: &str, unit: usize) -> Option<&[u8]> {
+        let mut start: *mut c_void = ptr::null_mut();
+        let mut length = 0;
+        let name = HSTRING::from(name);
+        // SAFETY: `data` was filled by `GetFileVersionInfoW`, and the results are written to live variables.
+        let found =
+            unsafe { VerQueryValueW(self.data.as_ptr().cast(), &name, &mut start, &mut length) };
+        if !found.as_bool() {
+            return None;
+        }
+        // Checked, so that a damaged file cannot make this read past its data.
+        let from = (start as usize).checked_sub(self.data.as_ptr() as usize)?;
+        let to = from.checked_add((length as usize).checked_mul(unit)?)?;
+        self.data.get(from..to)
+    }
+
+    fn text(&self, name: &str) -> Option<String> {
+        let name = format!(r"\StringFileInfo\{}\{name}", self.language);
+        let units: Vec<u16> = self
+            .value(&name, 2)?
+            .as_chunks()
+            .0
+            .iter()
+            .map(|unit| u16::from_le_bytes(*unit))
+            .take_while(|unit| *unit != 0)
+            .collect();
+        let text = String::from_utf16_lossy(&units);
+        let text = text.trim();
+        // A description is one line. Anything longer is not a name.
+        (!text.is_empty() && text.len() <= 200).then(|| text.to_owned())
+    }
+}
+
+fn icon(path: &str) -> Option<Icon> {
+    let mut handle = HICON::default();
+    // SAFETY: the path outlives the call, which writes at most one handle.
+    unsafe { ExtractIconExW(&HSTRING::from(path), 0, Some(&mut handle), None, 1) };
+    if handle.is_invalid() {
+        return None;
+    }
+    // SAFETY: Windows just made this icon for this function, which owns it.
+    let handle = unsafe { Owned::new(handle) };
+    let mut info = ICONINFO::default();
+    // SAFETY: the icon is valid and `info` outlives the call.
+    unsafe { GetIconInfo(*handle, &mut info) }.ok()?;
+    // SAFETY: `GetIconInfo` makes copies of both bitmaps, which the caller has to delete.
+    let (color, mask) = unsafe { (Owned::new(info.hbmColor), Owned::new(info.hbmMask)) };
+    if color.is_invalid() {
+        return None;
+    }
+    let mut rgba = pixels(*color)?;
+    let (pixels, _) = rgba.as_chunks_mut::<4>();
+    // Old icons have no transparency of their own but a mask, which is white where nothing is drawn.
+    if pixels.iter().all(|pixel| pixel[3] == 0) {
+        let mask = self::pixels(*mask)?;
+        for (pixel, mask) in pixels.iter_mut().zip(mask.as_chunks::<4>().0) {
+            pixel[3] = if mask[0] == 0 { 255 } else { 0 };
+        }
+    }
+    for pixel in pixels {
+        // Windows stores blue first.
+        pixel.swap(0, 2);
+    }
+    Some(Icon {
+        size: ICON_SIZE,
+        rgba: rgba.into(),
+    })
+}
+
+/// The upper left part of a bitmap as rows from the top, four bytes for each pixel.
+fn pixels(bitmap: HBITMAP) -> Option<Vec<u8>> {
+    struct Screen(HDC);
+    impl Drop for Screen {
+        fn drop(&mut self) {
+            // SAFETY: the context came from `GetDC` with the same window, and is released once.
+            unsafe { ReleaseDC(None, self.0) };
+        }
+    }
+    let mut pixels = vec![0_u8; ICON_SIZE * ICON_SIZE * 4];
+    let mut info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: ICON_SIZE as i32,
+            // Negative means that the first row is the top one.
+            biHeight: -(ICON_SIZE as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // SAFETY: no window means the whole screen, which always exists.
+    let screen = Screen(unsafe { GetDC(None) });
+    // SAFETY: the header describes exactly the size of `pixels`, and the bitmap is valid.
+    let rows = unsafe {
+        GetDIBits(
+            screen.0,
+            bitmap,
+            0,
+            ICON_SIZE as u32,
+            Some(pixels.as_mut_ptr().cast()),
+            &mut info,
+            DIB_RGB_COLORS,
+        )
+    };
+    (rows > 0).then_some(pixels)
+}
+
+/// The processes with a window that the user can see. Titles are not read, only whether there is one.
+pub fn windowed() -> HashSet<u32> {
+    unsafe extern "system" fn visit(window: HWND, found: LPARAM) -> BOOL {
+        // SAFETY: `found` is the set that `windowed` passed, which nothing else uses during the call.
+        let found = unsafe { &mut *(found.0 as *mut HashSet<u32>) };
+        let mut pid = 0;
+        let mut cloaked = 0_u32;
+        // SAFETY: these calls allow a window that has just closed, and write to live variables of the size given.
+        let shown = unsafe {
+            GetWindowThreadProcessId(window, Some(&mut pid));
+            let _ = DwmGetWindowAttribute(
+                window,
+                DWMWA_CLOAKED,
+                ptr::from_mut(&mut cloaked).cast(),
+                size_of::<u32>() as u32,
+            );
+            IsWindowVisible(window).as_bool()
+                && GetWindowTextLengthW(window) > 0
+                // Dialogs belong to another window.
+                && GetWindow(window, GW_OWNER).is_err()
+        };
+        if shown && cloaked == 0 {
+            found.insert(pid);
+        }
+        TRUE
+    }
+    let mut found = HashSet::new();
+    // SAFETY: `visit` receives the set only during this call, and does not unwind.
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM(ptr::from_mut(&mut found) as isize)) };
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notepad() -> String {
+        format!(
+            r"{}\System32\notepad.exe",
+            std::env::var("SystemRoot").unwrap()
+        )
+    }
+
+    #[test]
+    fn describes_a_program_of_windows() {
+        let program = read(&notepad());
+        assert!(program.title.is_some());
+        assert!(program.publisher.unwrap().contains("Microsoft"));
+        let icon = program.icon.unwrap();
+        assert_eq!(icon.rgba.len(), icon.size * icon.size * 4);
+        let (pixels, _) = icon.rgba.as_chunks::<4>();
+        assert!(pixels.iter().any(|pixel| pixel[3] == 255));
+        assert!(pixels.iter().any(|pixel| pixel[3] == 0));
+    }
+
+    #[test]
+    fn values_lie_inside_the_data() {
+        let info = VersionInfo::read(&notepad()).unwrap();
+        let value = info.value(r"\VarFileInfo\Translation", 1).unwrap();
+        assert!(value.len() >= 4);
+        assert!(info.value(r"\No\Such", 1).is_none());
+        // Longer than the data that Windows returned.
+        assert!(info.value(r"\VarFileInfo\Translation", 1 << 30).is_none());
+    }
+
+    #[test]
+    fn files_without_a_description_are_nameless() {
+        let program = read(r"C:\no\such\file.exe");
+        assert!(program.title.is_none() && program.icon.is_none());
+    }
+
+    #[test]
+    fn finds_this_program_and_forgets_ended_processes() {
+        let mut programs = Programs::default();
+        let own = ProcessKey {
+            pid: std::process::id(),
+            started: 1,
+        };
+        let found = programs.find([own].into_iter());
+        let path = &found[0].as_ref().unwrap().path;
+        assert_eq!(**path, *std::env::current_exe().unwrap().to_str().unwrap());
+        let again = programs.find([own].into_iter());
+        assert!(Arc::ptr_eq(
+            again[0].as_ref().unwrap(),
+            found[0].as_ref().unwrap()
+        ));
+        programs.find(std::iter::empty());
+        assert!(programs.processes.is_empty());
+    }
+
+    #[test]
+    fn lists_windows_without_failing() {
+        // A machine without a desktop has none, so only the call itself is checked.
+        assert!(!windowed().contains(&0));
+    }
+}

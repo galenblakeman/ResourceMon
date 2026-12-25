@@ -14,6 +14,8 @@ zero.
 | Process I/O | Files, networks and devices on Windows; files elsewhere | yes | own processes | own processes |
 | Process GPU use and memory | Its busiest engine, and dedicated memory | yes | no | no |
 | Process threads and handles | Number open | yes | no | no |
+| Process with a window | Has a visible window with a title, which is not read | yes | no | no |
+| Program title, publisher, version and icon | From the program's file | yes, unless protected | file path only | file path only |
 | Swap or page file | Bytes in use | yes | yes | yes |
 | Disk capacity and throughput | Per volume | yes | yes | yes |
 | Disk active time | Share of the time a volume was busy | yes | yes | no, its gauge shows throughput |
@@ -24,8 +26,15 @@ zero.
 The Linux and macOS columns describe what the `sysinfo` 0.40 source supports. Both were
 checked on real systems, except GPU readings on Linux.
 
+In the process list, CPU, GPU and I/O are means of the last five seconds, as in WinMon, because readings of one second
+jump. The small charts show single readings, all on one scale. A group adds up its processes, except for GPU use, where
+it takes the busiest one.
+
 ## Limits
 
+- **Ending a process:** on Windows it ends at once. On macOS and Linux it is asked to end and may refuse. Processes that
+  Windows depends on, ResourceMon itself and processes that need administrator rights are refused, and then none of a
+  tree or group ends.
 - **GPU, Windows:** needs a WDDM 2 driver. An integrated GPU shows only its reserved memory, not shared memory.
 - **GPU, Linux:** AMD through sysfs and NVIDIA through its management library. Intel adapters may be listed without
   use. The virtual GPU in WSL is not listed.

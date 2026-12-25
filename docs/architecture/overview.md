@@ -32,7 +32,8 @@ copy of the settings, which the app takes over on Save.
 that spikes stay visible.
 
 **Processes** are identified by PID and start time. A reused PID is therefore a new process, and a selection follows
-its process when rows move. Only visible rows are drawn.
+its process when rows move. Only visible rows are drawn. The files of new programs are read on the sampling thread, at
+most 12 in a pass, so icons can follow a moment later.
 
 **Settings** are a TOML file, written to a temporary file and then renamed. A file that cannot be read is kept as
 `settings.invalid.toml` and reported in the window, and the app starts with defaults.

@@ -28,6 +28,10 @@ The table above is from the first version, which had pages. The dashboard that r
 the same day, used 13 ms/s and 82 MB, and 134 MB on the first start after a build. Each further window of the
 application, such as Preferences, adds 5 to 9 MB.
 
+The process list with icons, small charts and more columns, measured for 25 seconds: 17.5 ms/s and 95 MB, against 15 ms/s and
+85 MB for the version before it on the same day. With 5,000 processes, sorting and drawing takes 1.1 ms a frame in groups,
+1.3 ms one by one and 2.2 ms as a tree.
+
 Memory is flat once history is full. Runs longer than ten minutes have not been made.
 
 ### Where it goes

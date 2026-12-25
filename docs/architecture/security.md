@@ -7,8 +7,9 @@ Reviewed on 24 December 2026 for version 0.1.0.
 | Privileges | None requested. Protected Windows processes are read through a call that any user may make. |
 | Network | The app opens no connection. |
 | Files | Reads and writes one settings file, at a path from the system or from `RESOURCEMON_SETTINGS`. Nothing in the window accepts a path. |
-| Private data | Process names are shown and kept in memory for the latest snapshot. Command lines, users and window titles are not read. Logs contain counter names and errors, not process names. |
-| Unsafe code | Only in `resourcemon-collectors/src/windows`, denied elsewhere by a lint. Four parts: performance counters, DXGI, the interface table and the process list. Sizes and pointers from Windows are checked against the buffer, and corrupt input is tested. |
+| Ending processes | Only after a question that lists every process. The start time is checked on the open handle, so that a reused ID cannot end another program. |
+| Private data | Process names are shown and kept in memory for the latest snapshot. Command lines, users and window titles are not read. Program paths, which can contain a user name, stay in memory and are shown only in Properties and in copied details. The names of pinned programs are saved with the settings. Logs contain counter names and errors, not process names. |
+| Unsafe code | Only in `resourcemon-collectors/src/windows`, denied elsewhere by a lint. Six parts: performance counters, DXGI, the interface table, the process list, program files with their icons and windows, and ending a process. Sizes and pointers from Windows are checked against the buffer, and corrupt input is tested. |
 | Overflow | Counter differences use checked arithmetic, and sizes from Windows have upper limits. |
 | Unlimited growth | The queue holds 16 snapshots and history 7,200. Device and process tables drop entries that disappear. Memory was flat over a ten-minute run. |
 | Races and deadlocks | One producer, one channel, no lock held while collecting or drawing. Shutdown during a long wait is tested. |

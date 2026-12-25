@@ -119,7 +119,40 @@ pub struct ProcessSample {
     /// The process that started this one. It may have ended, and its ID may have been used again since.
     pub parent: Option<u32>,
     pub name: Arc<str>,
+    /// `None` until it is read, or when the system does not tell.
+    pub program: Option<Arc<Program>>,
+    /// Whether it has a window that the user can see.
+    pub windowed: Option<bool>,
     pub usage: Usage,
+}
+
+impl ProcessSample {
+    /// The name that people know, such as "Google Chrome" for `chrome.exe`.
+    pub fn title(&self) -> &str {
+        let title = self
+            .program
+            .as_ref()
+            .and_then(|program| program.title.as_deref());
+        title.unwrap_or(&self.name)
+    }
+}
+
+/// The file that a process runs. Kept in memory only, because its path can contain a user name.
+#[derive(Debug, Default)]
+pub struct Program {
+    pub path: Arc<str>,
+    pub title: Option<String>,
+    pub publisher: Option<String>,
+    pub version: Option<String>,
+    pub icon: Option<Icon>,
+}
+
+#[derive(Debug)]
+pub struct Icon {
+    /// Its width and height.
+    pub size: usize,
+    /// Rows from the top, with transparency that is not multiplied into the colors.
+    pub rgba: Box<[u8]>,
 }
 
 /// What a process, or several together, use.

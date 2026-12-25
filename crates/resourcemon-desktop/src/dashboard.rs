@@ -9,9 +9,10 @@ use resourcemon_core::SystemSample;
 use crate::{
     app::{App, PAUSE, SEARCH},
     chart::{self, Chart, ChartKind},
+    format,
     gauges::{self, Gauge},
     resources::{Devices, Resource},
-    settings::{HISTORY_MINUTES, Settings},
+    settings::{HISTORY_MINUTES, PROCESS_TOP, Settings},
     theme,
     widgets::{collapse, icon_button, tab},
 };
@@ -243,7 +244,7 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 collapse(ui, "activity", &mut settings.activity_collapsed);
                 ui.add_space(8.0);
-                let width = (ui.available_width() - 8.0).clamp(60.0, 260.0);
+                let width = (ui.available_width() - 100.0).clamp(60.0, 260.0);
                 let search = TextEdit::singleline(self.process_page.filter())
                     .hint_text("Search")
                     .desired_width(width)
@@ -256,6 +257,20 @@ impl App {
                 if search.changed() {
                     self.process_page.invalidate();
                 }
+                let name = |top: usize| match top {
+                    0 => "All".to_owned(),
+                    top => format!("Top {top}"),
+                };
+                egui::ComboBox::from_id_salt("top")
+                    .selected_text(name(settings.process_top))
+                    .width(80.0)
+                    .show_ui(ui, |ui| {
+                        for top in PROCESS_TOP {
+                            ui.selectable_value(&mut settings.process_top, top, name(top));
+                        }
+                    })
+                    .response
+                    .accessible_name("Number of rows");
             });
         });
         if settings.activity_collapsed {
@@ -263,8 +278,19 @@ impl App {
         }
         Frame::new().inner_margin(vec2(8.0, 4.0)).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-            let processes = self.readings.processes.as_deref();
-            self.process_page.show(ui, processes);
+            let page = &mut self.process_page;
+            page.set_top(settings.process_top);
+            let selected = self.review.selected();
+            let sample = selected.and_then(|at| self.readings.history.nearest(at));
+            if let Some(sample) = sample {
+                let when = sample
+                    .time
+                    .map_or_else(|| "that moment".into(), format::time);
+                page.show_recorded(ui, sample, &when);
+                return;
+            }
+            page.show(ui, self.readings.processes.as_deref());
+            settings.pinned = page.pinned();
         });
     }
 }

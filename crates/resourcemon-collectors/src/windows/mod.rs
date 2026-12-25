@@ -1,10 +1,14 @@
 //! Native Windows readings. All unsafe code in the workspace is in this module, behind safe functions.
 
+mod end;
 mod gpu;
 mod networks;
 mod pdh;
 mod power;
 mod processes;
+mod programs;
+
+pub use end::Target;
 
 use std::collections::HashMap;
 
@@ -15,6 +19,7 @@ use crate::{DiskActivity, InterfaceCounters, PlatformSample};
 
 pub struct Platform {
     processes: processes::ProcessReader,
+    programs: programs::Programs,
     counters: Option<Counters>,
     adapters: gpu::Adapters,
     rated_mhz: Option<u32>,
@@ -58,6 +63,7 @@ impl Platform {
         }
         Self {
             processes: processes::ProcessReader::new(logical_processors),
+            programs: programs::Programs::default(),
             counters,
             adapters: gpu::Adapters::default(),
             rated_mhz: power::rated_mhz(),
@@ -70,6 +76,15 @@ impl Platform {
 
     pub fn collect(&mut self, system: &mut System, _seconds: f64) -> PlatformSample {
         let mut processes = self.processes.read();
+        if let Some(processes) = &mut processes {
+            let keys = processes.iter().map(|process| process.key);
+            let programs = self.programs.find(keys);
+            let windowed = programs::windowed();
+            for (process, program) in processes.iter_mut().zip(programs) {
+                process.program = program;
+                process.windowed = Some(windowed.contains(&process.key.pid));
+            }
+        }
         let Some(counters) = &mut self.counters else {
             return PlatformSample {
                 processes,

@@ -11,8 +11,8 @@ use std::{
 };
 
 use resourcemon_core::{
-    Apps, Collector, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessSample,
-    RateTable, Snapshot, SystemInfo, SystemSample,
+    Apps, Collector, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessKey,
+    ProcessSample, RateTable, Snapshot, SystemInfo, SystemSample,
 };
 use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, System};
 
@@ -22,6 +22,41 @@ mod platform;
 #[cfg(not(windows))]
 #[path = "unix.rs"]
 mod platform;
+
+/// Ends all of these processes, or none if one of them must not be ended. A process that ended by itself is skipped.
+///
+/// Returns why nothing was ended, with the process that caused it.
+pub fn end_processes(keys: &[ProcessKey]) -> Result<(), (ProcessKey, &'static str)> {
+    let mut targets = Vec::new();
+    for key in keys {
+        if key.pid == std::process::id() {
+            return Err((*key, "it is ResourceMon itself"));
+        }
+        match platform::Target::open(*key) {
+            Ok(target) => targets.push((*key, target)),
+            Err(ENDED) if keys.len() > 1 => {}
+            Err(reason) => return Err((*key, reason)),
+        }
+    }
+    for (key, target) in targets {
+        target.end().map_err(|reason| (key, reason))?;
+    }
+    Ok(())
+}
+
+/// When a process started.
+pub fn started(key: ProcessKey) -> Option<SystemTime> {
+    let since = if cfg!(windows) {
+        // Units of 100 nanoseconds since 1601.
+        Duration::from_secs(key.started / 10_000_000)
+            .checked_sub(Duration::from_secs(11_644_473_600))?
+    } else {
+        Duration::from_secs(key.started)
+    };
+    (key.started > 0).then(|| SystemTime::UNIX_EPOCH.checked_add(since))?
+}
+
+const ENDED: &str = "it has already ended";
 
 /// Volumes come and go and fill up slowly, so their list and capacity are read less often than their I/O.
 const DISK_LIST_INTERVAL: Duration = Duration::from_secs(10);

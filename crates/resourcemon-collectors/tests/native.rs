@@ -74,6 +74,9 @@ fn reads_this_machine() {
         .expect("this test's process");
     assert!(own.usage.memory.is_some_and(|memory| memory > 0));
     assert!(own.usage.cpu.is_some());
+    let started = resourcemon_collectors::started(own.key).expect("start time");
+    let age = started.elapsed().expect("a start in the past");
+    assert!(age.as_secs() < 3_600, "{age:?}");
     assert!(!system.apps.top.is_empty());
     if cfg!(windows) {
         assert!(own.usage.threads.is_some() && own.usage.handles.is_some());
@@ -83,4 +86,16 @@ fn reads_this_machine() {
         assert!((1.0..=100.0).contains(&committed));
     }
     assert!(!own.name.is_empty());
+}
+
+#[test]
+fn this_program_does_not_end_itself() {
+    let own = resourcemon_core::ProcessKey {
+        pid: std::process::id(),
+        started: 0,
+    };
+    assert_eq!(
+        resourcemon_collectors::end_processes(&[own]).unwrap_err().0,
+        own
+    );
 }

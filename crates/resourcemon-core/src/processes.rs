@@ -1,6 +1,10 @@
-use std::cmp::Ordering;
+use std::{
+    cmp::Ordering,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
-use crate::{ProcessSample, Usage};
+use crate::{ProcessKey, ProcessSample, Usage, group};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortKey {
@@ -31,12 +35,31 @@ impl SortKey {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    Individual,
+    /// One row for all processes with the same name.
+    Grouped,
+    /// Each process below the one that started it.
+    Tree,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessQuery {
-    /// Matches part of a name, ignoring case, or part of a process ID.
+    /// Matches part of a name or title, ignoring case, or part of a process ID.
     pub filter: String,
     pub sort: SortKey,
     pub descending: bool,
+    pub view: View,
+    /// Shows only so many rows, except in a tree and in a search, and adds up the others.
+    pub top: Option<usize>,
+    pub windowed_only: bool,
+    pub pinned_only: bool,
+    /// Names of programs that come first.
+    pub pinned: HashSet<Arc<str>>,
+    /// Processes whose branch of the tree is hidden.
+    pub closed: HashSet<ProcessKey>,
 }
 
 impl Default for ProcessQuery {
@@ -45,6 +68,12 @@ impl Default for ProcessQuery {
             filter: String::new(),
             sort: SortKey::Cpu,
             descending: true,
+            view: View::default(),
+            top: None,
+            windowed_only: false,
+            pinned_only: false,
+            pinned: HashSet::new(),
+            closed: HashSet::new(),
         }
     }
 }
@@ -60,57 +89,254 @@ impl ProcessQuery {
         };
         self.sort = key;
     }
+
+    fn filtered(&self) -> bool {
+        !self.filter.trim().is_empty() || self.windowed_only || self.pinned_only
+    }
 }
 
-/// Returns the indexes of matching processes in display order.
+/// A process, or all processes of a program.
+#[derive(Debug, Clone, Default)]
+pub struct Row {
+    /// Indexes into the process list. Never empty.
+    pub members: Vec<usize>,
+    pub usage: Usage,
+    /// How far down the tree it is.
+    pub depth: usize,
+    /// Whether its branch of the tree is open, if it has one.
+    pub open: Option<bool>,
+}
+
+/// Rows in display order, and what the ones left out add up to.
+#[derive(Debug, Default)]
+pub struct Rows {
+    pub shown: Vec<Row>,
+    pub others: Option<Row>,
+}
+
+/// Chooses and orders the rows to show.
 ///
-/// Unavailable readings come last in both directions, and equal rows keep PID order so they do not jump around.
-pub fn arrange(processes: &[ProcessSample], query: &ProcessQuery) -> Vec<usize> {
+/// Pinned programs come first. Unavailable readings come last in both directions, and equal rows keep PID order so
+/// that they do not jump around.
+pub fn arrange(processes: &[ProcessSample], query: &ProcessQuery) -> Rows {
     let filter = query.filter.trim().to_lowercase();
-    let mut rows: Vec<usize> = processes
+    let matching = processes
+        .iter()
+        .map(|process| matches(process, query, &filter));
+    let matching: Vec<bool> = matching.collect();
+    let single = |index: usize| Row {
+        members: vec![index],
+        usage: processes[index].usage.clone(),
+        ..Default::default()
+    };
+    let mut rows: Vec<Row> = match query.view {
+        View::Tree => {
+            return Rows {
+                shown: tree(processes, query, matching),
+                others: None,
+            };
+        }
+        View::Individual => {
+            let matching = matching.iter().enumerate();
+            let matching = matching.filter(|(_, matches)| **matches);
+            matching.map(|(index, _)| single(index)).collect()
+        }
+        View::Grouped => group(processes)
+            .into_iter()
+            // A program matches as a whole, so that its row always has the same total.
+            .filter(|(_, members)| members.iter().any(|member| matching[*member]))
+            .map(|(usage, members)| Row {
+                members,
+                usage,
+                ..Default::default()
+            })
+            .collect(),
+    };
+    sort(&mut rows, processes, query);
+
+    let pinned = rows.partition_point(|row| pinned(processes, query, row));
+    let mut others = None;
+    if let Some(top) = query.top
+        && filter.is_empty()
+        && rows.len() > pinned + top
+    {
+        let mut sum = Row::default();
+        for row in rows.drain(pinned + top..) {
+            sum.usage.add(&row.usage);
+            sum.members.extend(row.members);
+        }
+        others = Some(sum);
+    }
+    Rows {
+        shown: rows,
+        others,
+    }
+}
+
+fn pinned(processes: &[ProcessSample], query: &ProcessQuery, row: &Row) -> bool {
+    query.pinned.contains(&processes[row.members[0]].name)
+}
+
+fn sort(rows: &mut [Row], processes: &[ProcessSample], query: &ProcessQuery) {
+    let descending = query.descending;
+    let first = |row: &Row| &processes[row.members[0]];
+    rows.sort_unstable_by_key(|row| first(row).key.pid);
+    match query.sort {
+        SortKey::Pid if descending => rows.reverse(),
+        SortKey::Pid => {}
+        // Cached: lowercasing allocates, and a comparison sort would repeat it for each comparison.
+        SortKey::Name if descending => {
+            rows.sort_by_cached_key(|row| std::cmp::Reverse(first(row).title().to_lowercase()));
+        }
+        SortKey::Name => rows.sort_by_cached_key(|row| first(row).title().to_lowercase()),
+        key => rows.sort_by(|a, b| {
+            let [left, right] = [a, b].map(|row| key.value(&row.usage));
+            missing_last(left, right, descending)
+        }),
+    }
+    rows.sort_by_key(|row| !pinned(processes, query, row));
+}
+
+/// Every process below its parent, the busiest branches first.
+fn tree(processes: &[ProcessSample], query: &ProcessQuery, mut wanted: Vec<bool>) -> Vec<Row> {
+    let places: HashMap<u32, usize> = processes
         .iter()
         .enumerate()
-        .filter(|(_, process)| matches(process, &filter))
-        .map(|(index, _)| index)
+        .map(|(index, process)| (process.key.pid, index))
         .collect();
+    let parents: Vec<Option<usize>> = processes
+        .iter()
+        .enumerate()
+        .map(|(index, process)| {
+            let parent = *places.get(&process.parent?)?;
+            // An ID that was used again belongs to a process that started later than the child.
+            let older = processes[parent].key.started <= process.key.started;
+            (older && parent != index).then_some(parent)
+        })
+        .collect();
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); processes.len()];
+    let mut roots = Vec::new();
+    for (index, parent) in parents.iter().enumerate() {
+        match parent {
+            Some(parent) => children[*parent].push(index),
+            None => roots.push(index),
+        }
+    }
 
-    let descending = query.descending;
-    let by_pid = |a: &usize, b: &usize| processes[*a].key.pid.cmp(&processes[*b].key.pid);
-    match query.sort {
-        SortKey::Pid => rows.sort_unstable_by(|a, b| directed(by_pid(a, b), descending)),
-        SortKey::Name => {
-            rows.sort_unstable_by(by_pid);
-            // Cached: lowercasing allocates, and a comparison sort would repeat it for each comparison.
-            if descending {
-                rows.sort_by_cached_key(|row| {
-                    std::cmp::Reverse(processes[*row].name.to_lowercase())
-                });
-            } else {
-                rows.sort_by_cached_key(|row| processes[*row].name.to_lowercase());
+    // Parents before their children. Processes that started together can claim each other as parents, which would
+    // be a circle that no root leads to, so what is left over becomes a root as well.
+    let mut order = Vec::with_capacity(processes.len());
+    let mut seen = vec![false; processes.len()];
+    for start in roots.clone().into_iter().chain(0..processes.len()) {
+        if seen[start] {
+            continue;
+        }
+        if parents[start].is_some() {
+            roots.push(start);
+        }
+        seen[start] = true;
+        let mut waiting = vec![start];
+        while let Some(index) = waiting.pop() {
+            order.push(index);
+            children[index].retain(|child| !std::mem::replace(&mut seen[*child], true));
+            waiting.extend(&children[index]);
+        }
+    }
+
+    // A branch is as busy as its busiest process, and is shown if any of its processes is wanted.
+    let mut busiest: Vec<Option<f64>> = processes
+        .iter()
+        .map(|process| query.sort.value(&process.usage))
+        .collect();
+    for index in order.into_iter().rev() {
+        for child in &children[index] {
+            wanted[index] |= wanted[*child];
+            busiest[index] = match (busiest[index], busiest[*child]) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+        }
+    }
+    let arrange = |indexes: &[usize]| {
+        let mut rows: Vec<Row> = indexes
+            .iter()
+            .filter(|index| wanted[**index])
+            .map(|index| Row {
+                members: vec![*index],
+                usage: processes[*index].usage.clone(),
+                ..Default::default()
+            })
+            .collect();
+        sort(&mut rows, processes, query);
+        if !matches!(query.sort, SortKey::Name | SortKey::Pid) {
+            rows.sort_by(|a, b| {
+                let [left, right] = [a, b].map(|row| busiest[row.members[0]]);
+                missing_last(left, right, query.descending)
+            });
+        }
+        rows
+    };
+    let mut rows = Vec::new();
+    let mut waiting = arrange(&roots);
+    waiting.reverse();
+    while let Some(mut row) = waiting.pop() {
+        let index = row.members[0];
+        let mut below = arrange(&children[index]);
+        if !below.is_empty() {
+            // A search opens every branch that leads to a match.
+            let open = query.filtered() || !query.closed.contains(&processes[index].key);
+            row.open = Some(open);
+            if open {
+                below
+                    .iter_mut()
+                    .for_each(|child| child.depth = row.depth + 1);
+                waiting.extend(below.into_iter().rev());
             }
         }
-        key => rows.sort_unstable_by(|a, b| {
-            let [left, right] = [a, b].map(|row| key.value(&processes[*row].usage));
-            missing_last(left, right, descending).then_with(|| by_pid(a, b))
-        }),
+        rows.push(row);
     }
     rows
 }
 
-fn matches(process: &ProcessSample, filter: &str) -> bool {
+/// A process and everything it started, itself last.
+pub fn descendants(processes: &[ProcessSample], key: ProcessKey) -> Vec<ProcessKey> {
+    let query = ProcessQuery {
+        view: View::Tree,
+        ..Default::default()
+    };
+    let rows = arrange(processes, &query).shown;
+    let Some(start) = rows
+        .iter()
+        .position(|row| processes[row.members[0]].key == key)
+    else {
+        return Vec::new();
+    };
+    let below = rows[start + 1..].iter();
+    let below = below.take_while(|row| row.depth > rows[start].depth);
+    let mut keys: Vec<ProcessKey> = below.map(|row| processes[row.members[0]].key).collect();
+    keys.reverse();
+    keys.push(key);
+    keys
+}
+
+fn matches(process: &ProcessSample, query: &ProcessQuery, filter: &str) -> bool {
+    if query.windowed_only && process.windowed != Some(true) {
+        return false;
+    }
+    if query.pinned_only && !query.pinned.contains(&process.name) {
+        return false;
+    }
     filter.is_empty()
         || process.name.to_lowercase().contains(filter)
+        || process.title().to_lowercase().contains(filter)
         || (filter.bytes().all(|byte| byte.is_ascii_digit())
             && process.key.pid.to_string().contains(filter))
 }
 
-fn directed(order: Ordering, descending: bool) -> Ordering {
-    if descending { order.reverse() } else { order }
-}
-
 fn missing_last(a: Option<f64>, b: Option<f64>, descending: bool) -> Ordering {
     match (a, b) {
-        (Some(a), Some(b)) => directed(a.total_cmp(&b), descending),
+        (Some(a), Some(b)) if descending => b.total_cmp(&a),
+        (Some(a), Some(b)) => a.total_cmp(&b),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         (None, None) => Ordering::Equal,
@@ -150,11 +376,124 @@ mod tests {
             filter: filter.into(),
             sort,
             descending,
+            ..Default::default()
         };
-        arrange(&processes, &query)
-            .into_iter()
-            .map(|row| processes[row].key.pid)
-            .collect()
+        shown(&processes, &query)
+    }
+
+    fn shown(processes: &[ProcessSample], query: &ProcessQuery) -> Vec<u32> {
+        let rows = arrange(processes, query).shown.into_iter();
+        rows.map(|row| processes[row.members[0]].key.pid).collect()
+    }
+
+    /// 1 started 2 and 3, and 3 started 4. The parent of 5 has ended and its ID was used again by 9.
+    fn family() -> Vec<ProcessSample> {
+        let process = |pid, started, parent, cpu| ProcessSample {
+            key: ProcessKey { pid, started },
+            parent: Some(parent),
+            name: format!("p{pid}").into(),
+            usage: Usage {
+                cpu: Some(cpu),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        vec![
+            process(1, 1, 0, 0.0),
+            process(2, 2, 1, 5.0),
+            process(3, 3, 1, 1.0),
+            process(4, 4, 3, 50.0),
+            process(5, 5, 9, 20.0),
+            process(9, 9, 1, 0.5),
+        ]
+    }
+
+    #[test]
+    fn a_tree_puts_the_busiest_branches_first() {
+        let family = family();
+        let mut query = ProcessQuery {
+            view: View::Tree,
+            ..Default::default()
+        };
+        assert_eq!(shown(&family, &query), [1, 3, 4, 2, 9, 5]);
+        let rows = arrange(&family, &query).shown;
+        let depths: Vec<usize> = rows.iter().map(|row| row.depth).collect();
+        assert_eq!(depths, [0, 1, 2, 1, 1, 0]);
+        assert_eq!((rows[1].open, rows[2].open), (Some(true), None));
+
+        query.closed.insert(family[2].key);
+        assert_eq!(shown(&family, &query), [1, 3, 2, 9, 5]);
+        // A search shows the way to a match, even through a closed branch.
+        query.filter = "p4".into();
+        assert_eq!(shown(&family, &query), [1, 3, 4]);
+    }
+
+    #[test]
+    fn processes_that_claim_each_other_are_still_shown() {
+        let mut circle = family();
+        circle[0].parent = Some(2);
+        circle[1].key.started = 1;
+        let query = ProcessQuery {
+            view: View::Tree,
+            ..Default::default()
+        };
+        let mut pids = shown(&circle, &query);
+        pids.sort_unstable();
+        assert_eq!(pids, [1, 2, 3, 4, 5, 9]);
+    }
+
+    #[test]
+    fn descendants_come_before_the_process_that_started_them() {
+        let family = family();
+        let pids = |index: usize| -> Vec<u32> {
+            let keys = descendants(&family, family[index].key);
+            keys.into_iter().map(|key| key.pid).collect()
+        };
+        assert_eq!(pids(2), [4, 3]);
+        assert_eq!(pids(4), [5]);
+        assert_eq!(pids(0).last(), Some(&1));
+        assert_eq!(pids(0).len(), 5);
+        let unknown = ProcessKey { pid: 1, started: 7 };
+        assert!(descendants(&family, unknown).is_empty());
+    }
+
+    #[test]
+    fn the_top_rows_leave_a_sum_of_the_others_and_all_pinned_ones() {
+        let family = family();
+        let query = ProcessQuery {
+            top: Some(2),
+            pinned: HashSet::from(["p1".into()]),
+            ..Default::default()
+        };
+        assert_eq!(shown(&family, &query), [1, 4, 5]);
+        let others = arrange(&family, &query).others.unwrap();
+        assert_eq!(others.members.len(), 3);
+        assert_eq!(others.usage.cpu, Some(6.5));
+        let searched = ProcessQuery {
+            filter: "p".into(),
+            ..query.clone()
+        };
+        assert_eq!(shown(&family, &searched).len(), 6);
+        let pinned = ProcessQuery {
+            pinned_only: true,
+            ..query
+        };
+        assert_eq!(shown(&family, &pinned), [1]);
+    }
+
+    #[test]
+    fn a_program_keeps_all_its_processes_in_a_search() {
+        let mut processes = fixture();
+        processes[1].name = "alpha".into();
+        let query = ProcessQuery {
+            filter: "21".into(),
+            view: View::Grouped,
+            ..Default::default()
+        };
+        let rows = arrange(&processes, &query).shown;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].members, [1, 2]);
+        assert_eq!(rows[0].usage.cpu, Some(50.0));
     }
 
     #[test]
@@ -194,6 +533,6 @@ mod tests {
             process(1, "a", Some(f32::NAN), None),
             process(2, "b", Some(1.0), None),
         ];
-        assert_eq!(arrange(&processes, &ProcessQuery::default()).len(), 2);
+        assert_eq!(shown(&processes, &ProcessQuery::default()).len(), 2);
     }
 }

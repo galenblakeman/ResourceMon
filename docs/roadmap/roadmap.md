@@ -50,7 +50,7 @@ validation below is done.
 | --- | --- | --- |
 | 1. Dashboard | One window as in WinMon: menus, gauges, one chart, activity tabs. System font, disk active time, CPU clock, Preferences in a window of its own | Done on Windows, not looked at on macOS or Linux |
 | 2. Charts (done on Windows) | Overlay, small multiples, heatmap, focus, logical processors, top processes. Ranges, pause, inspect a moment | |
-| 3. Processes | GPU, I/O, threads and handles. Icons, history, Top N, pins, groups, tree, properties, end process | |
+| 3. Processes (done on Windows) | GPU, I/O, threads and handles. Icons, history, Top N, pins, groups, tree, properties, end process | |
 | 4. Window extras | Compact view, keep on top, tray, shortcut, pop-out monitors, custom palettes, background picture, high contrast | |
 | 5. History | SQLite, history window, incidents, automatic captures, alerts, CSV export | |
 | 6. Other tabs | Services, Connections, Usage, Startup, with a collector for each platform | |
@@ -59,7 +59,9 @@ validation below is done.
 A stage is done when it matches WinMon side by side in a light, a dark and a translucent theme, stays under 100 MB and 1%
 of the processor when idle, and passes CI on all six platforms.
 
-Needs a decision by the owner: showing command lines and user names in process properties, before stage 3 does so.
+Needs a decision by the owner: showing command lines and user names in process properties. They are left out so far.
+
+Left out of stage 3 for now: suspending a process, its processor affinity, efficiency mode and memory dumps.
 
 Beside the stages: the CLI and MCP server from the brief, once there is storage. Measurements on a Mac, on Linux under
 X11 and Wayland, and on a Windows laptop with an integrated GPU. A run of a full day. A look at the blurred themes on a

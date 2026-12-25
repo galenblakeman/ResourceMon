@@ -14,6 +14,9 @@ pub const INTERVALS_MS: [u32; 4] = [500, 1_000, 2_000, 5_000];
 /// How long readings can be kept, and the time a chart can cover.
 pub const HISTORY_MINUTES: [u32; 4] = [2, 10, 30, 60];
 pub const PEAK_MINUTES: [u32; 4] = [1, 2, 5, 10];
+pub const PROCESS_TOP: [usize; 5] = [0, 5, 10, 20, 50];
+/// A limit for a file edited by hand.
+const MAX_PINNED: usize = 500;
 pub const MIN_WINDOW: [f32; 2] = [600.0, 480.0];
 /// The value of `second_disk` that hides it.
 pub const NO_DISK: &str = "none";
@@ -158,6 +161,10 @@ pub struct Settings {
     pub palette: ChartPalette,
     pub gauges: Gauges,
     pub window: [f32; 2],
+    /// Rows of the process list, or zero for all.
+    pub process_top: usize,
+    /// Names of programs that come first in the process list.
+    pub pinned: Vec<String>,
     pub chart: ChartKind,
     /// Resources left out of the chart.
     pub chart_hidden: Vec<Resource>,
@@ -191,6 +198,8 @@ impl Default for Settings {
             palette: ChartPalette::Theme,
             gauges: Gauges::Bowl,
             window: [1_000.0, 860.0],
+            process_top: 0,
+            pinned: Vec::new(),
             chart: ChartKind::Overlay,
             chart_hidden: Vec::new(),
             chart_focus: Resource::Cpu,
@@ -234,6 +243,10 @@ impl Settings {
         if !PEAK_MINUTES.contains(&self.peak_minutes) {
             self.peak_minutes = defaults.peak_minutes;
         }
+        if !PROCESS_TOP.contains(&self.process_top) {
+            self.process_top = defaults.process_top;
+        }
+        self.pinned.truncate(MAX_PINNED);
         self.chart_share = if self.chart_share.is_finite() {
             self.chart_share.clamp(0.1, 0.9)
         } else {

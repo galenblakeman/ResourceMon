@@ -6,7 +6,7 @@ use std::{
 };
 
 use resourcemon_collectors::SystemCollector;
-use resourcemon_core::{Collector, ProcessQuery, arrange};
+use resourcemon_core::{Collector, ProcessQuery, Program, arrange};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let passes = std::env::args()
@@ -36,10 +36,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let processes = snapshot.processes.unwrap_or_default();
     println!("{} processes, busiest:", processes.len());
     for row in arrange(&processes, &ProcessQuery::default())
-        .into_iter()
+        .shown
+        .iter()
         .take(12)
     {
-        println!("{:?}", processes[row]);
+        let process = &processes[row.members[0]];
+        let (pid, title, windowed) = (process.key.pid, process.title(), process.windowed);
+        println!("{pid} {title}, windowed: {windowed:?}, {:?}", process.usage);
     }
+    let known = |test: fn(&Program) -> bool| {
+        let programs = processes.iter().flat_map(|process| &process.program);
+        programs.filter(|program| test(program)).count()
+    };
+    println!(
+        "programs: {} with a file, {} with a title, {} with an icon",
+        known(|_| true),
+        known(|program| program.title.is_some()),
+        known(|program| program.icon.is_some())
+    );
     Ok(())
 }

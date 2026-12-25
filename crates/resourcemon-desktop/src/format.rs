@@ -8,13 +8,35 @@ pub const MISSING: &str = "–";
 
 /// The local time of day.
 pub fn time(time: SystemTime) -> String {
+    local(time, "%H:%M:%S")
+}
+
+fn local(time: SystemTime, pattern: &str) -> String {
     Timestamp::try_from(time).map_or_else(
         |_| MISSING.into(),
         |time| {
             let local = time.to_zoned_datetime(TimeZone::system());
-            local.strftime("%H:%M:%S").to_string()
+            local.strftime(pattern).to_string()
         },
     )
+}
+
+/// A whole number with separators.
+pub fn count(value: u64) -> String {
+    let digits = value.to_string();
+    let mut text = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+/// The local date and time.
+pub fn date_and_time(time: SystemTime) -> String {
+    local(time, "%Y-%m-%d %H:%M:%S")
 }
 
 /// A text for an axis, without a decimal place that says nothing.
@@ -120,6 +142,12 @@ pub fn ago(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_have_separators() {
+        let texts = [0, 999, 1_000, 1_234_567].map(count);
+        assert_eq!(texts, ["0", "999", "1,000", "1,234,567"]);
+    }
 
     #[test]
     fn axis_texts_drop_empty_decimals() {

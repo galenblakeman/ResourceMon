@@ -311,6 +311,10 @@ fn gpu(ui: &mut Ui, readings: &Readings, sample: &SystemSample, selections: &mut
         };
         chart(ui, "gpu", &readings.history, Unit::Percent, TALL, &[series]);
     });
+    // macOS shares memory between the GPU and the system, and reports neither.
+    if gpu.memory_used.is_none() && gpu.memory_total.is_none() {
+        return;
+    }
     card(ui, |ui| {
         let detail = format!(
             "{} of {} in use",

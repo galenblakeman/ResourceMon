@@ -484,6 +484,23 @@ mod tests {
     }
 
     #[test]
+    fn gpu_memory_is_hidden_when_not_reported() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        open(&mut harness, Page::Gpu);
+        harness.get_by_label_contains("Dedicated memory");
+
+        let mut snapshot = full(0.0, vec![]);
+        snapshot.system.gpus[0].memory_total = None;
+        let mut harness = self::harness(vec![snapshot]);
+        open(&mut harness, Page::Gpu);
+        assert!(
+            harness
+                .query_by_label_contains("Dedicated memory")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn a_selected_process_stays_selected_when_rows_move_or_end() {
         let quiet = vec![process(1, "alpha", 1.0), process(2, "beta", 50.0)];
         let mut harness = harness(vec![full(0.0, quiet)]);

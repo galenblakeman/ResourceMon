@@ -83,6 +83,23 @@ administrator. Then ResourceMon also shows what each program receives and sends,
 PawnIO driver is installed. The service records trends and usage while the app is closed. "Remove the service" undoes it, and asks
 whether what it recorded should go too.
 
+## Ask AI
+
+Ask AI answers questions about this computer in a panel beside the dashboard. It is off until you turn it on in Preferences
+under "Ask AI", where you choose who answers:
+
+- Claude or OpenAI, with an API key from their site. They bill each question to that key.
+- Ollama, LM Studio, Jan, Unsloth Desktop or llama.cpp, which run on this computer. Nothing leaves it.
+
+Open the panel with Ctrl+Shift+A, "Ask AI" at the top, the menu of a process, or a chosen moment in History. With an online
+provider you see the readings and allow them before they are sent. The list below the question changes that: "Send
+readings" does not ask, and "No readings" sends none. Readings can contain names of programs, devices and network addresses, but
+never command lines or user names.
+
+The model can only read. If you ask it to watch for something, it can suggest a capture rule, which you turn on yourself.
+Answers can be wrong, so check them against the readings listed below each one. Chats stay on this computer, and "Chats"
+in the panel deletes them.
+
 ## Command line
 
 `resourcemon` alone opens a monitor in the terminal. Press ? there for its keys. `resourcemon help` lists the other

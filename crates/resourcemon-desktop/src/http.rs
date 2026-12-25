@@ -1,4 +1,4 @@
-//! Requests to servers on the internet. Only for what the user starts.
+//! Requests to servers on the internet, and to programs on this computer. Only for what the user starts.
 
 use std::time::Duration;
 
@@ -19,6 +19,16 @@ pub fn agent(limit: Duration) -> Agent {
         .max_redirects(0)
         .timeout_global(Some(limit))
         .user_agent(concat!("ResourceMon/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+}
+
+/// For addresses of this computer, which no proxy may see.
+pub fn local(limit: Duration) -> Agent {
+    Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .timeout_global(Some(limit))
         .build()
         .into()
 }

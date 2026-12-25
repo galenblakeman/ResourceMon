@@ -87,6 +87,7 @@ impl Selected {
 enum Action {
     Properties,
     Copy,
+    Ask,
     Pin,
     PopOut,
     OpenLocation,
@@ -108,6 +109,9 @@ enum Dialog {
 
 #[derive(Default)]
 pub struct ProcessPage {
+    /// Whether Ask AI can be asked, and a question for it.
+    pub can_ask: bool,
+    pub asked: Option<String>,
     query: ProcessQuery,
     /// `None` after the list or query changes, so that they are worked out only when shown.
     rows: Option<Rows>,
@@ -804,6 +808,9 @@ impl ProcessPage {
         let located = first.is_some_and(|process| process.program.is_some());
         item(ui, located, "Open file location", Action::OpenLocation);
         item(ui, first.is_some(), "Pop-out monitor", Action::PopOut);
+        if self.can_ask {
+            item(ui, true, "Ask AI…", Action::Ask);
+        }
         let name = match selected {
             Selected::Process(process) => &process.name,
             Selected::Program(name) => name,
@@ -848,6 +855,17 @@ impl ProcessPage {
             Action::Copy => {
                 self.identify(ui, &selected);
                 self.copying = Some(selected);
+            }
+            Action::Ask => {
+                let about = match &selected {
+                    Selected::Process(process) => {
+                        format!("{} (PID {})", process.name, process.key.pid)
+                    }
+                    Selected::Program(name) => name.to_string(),
+                };
+                self.asked = Some(format!(
+                    "What is {about}, and is what it uses right now normal?"
+                ));
             }
             Action::Pin => {
                 let name = match &selected {

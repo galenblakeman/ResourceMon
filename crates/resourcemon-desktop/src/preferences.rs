@@ -19,6 +19,7 @@ use resourcemon_core::{
 use resourcemon_storage::Kinds;
 
 use crate::{
+    ask::AskPage,
     background::Task,
     captures,
     chart::{Chart, ChartKind, Review},
@@ -46,6 +47,7 @@ enum Section {
     Devices,
     History,
     Captures,
+    AskAi,
     #[cfg(windows)]
     Service,
 }
@@ -57,6 +59,7 @@ impl Section {
         (Self::Devices, "Monitored devices"),
         (Self::History, "History"),
         (Self::Captures, "Automatic captures"),
+        (Self::AskAi, "Ask AI"),
         #[cfg(windows)]
         (Self::Service, "Background service"),
     ];
@@ -77,6 +80,7 @@ pub struct Preferences {
     sign_in_problem: Option<String>,
     #[cfg(windows)]
     service: crate::service::ServicePage,
+    ask: AskPage,
     section: Section,
     /// Whether Appearance shows its gauges tab.
     gauges: bool,
@@ -123,6 +127,7 @@ impl Preferences {
             sign_in_problem: None,
             #[cfg(windows)]
             service: Default::default(),
+            ask: AskPage::default(),
             section: Section::General,
             gauges: false,
             example: example(),
@@ -139,6 +144,15 @@ impl Preferences {
             metric: Metric::ProgramExit,
             problem: None,
         }
+    }
+
+    pub fn show_ask(&mut self) {
+        self.section = Section::AskAi;
+    }
+
+    /// Adds a rule that the user turned on elsewhere, which saving would otherwise remove.
+    pub fn add_rule(&mut self, rule: &Rule) {
+        self.draft.monitoring.add_rule(rule);
     }
 
     fn receive_files(&mut self, ctx: &Context) {
@@ -272,6 +286,7 @@ impl Preferences {
             Section::Devices => self.devices(ui, sample),
             Section::History => self.history(ui),
             Section::Captures => self.captures(ui, sample),
+            Section::AskAi => self.ask.show(ui, &mut self.draft.ask),
             #[cfg(windows)]
             Section::Service => self.service.show(ui),
         }

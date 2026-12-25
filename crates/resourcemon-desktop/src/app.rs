@@ -18,6 +18,7 @@ use resourcemon_storage::Storage;
 
 use crate::{
     activity::Activity,
+    ask::{self, Ask, AskPanel, Asked},
     bench::TestsWindow,
     captures::Captures,
     chart::Review,
@@ -43,6 +44,8 @@ const HISTORY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key:
 const EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
 const HARDWARE: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::I);
+const ASK: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::A);
 pub const SEARCH: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
 pub const PAUSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F8);
 
@@ -92,6 +95,7 @@ pub struct App {
     history: Option<HistoryWindow>,
     hardware: Option<HardwareWindow>,
     tests: Option<TestsWindow>,
+    ask: AskPanel,
     /// Whether the guide is open.
     guide: bool,
     pub keeper: Keeper,
@@ -135,7 +139,6 @@ impl App {
                 history: History::new(store.settings.monitoring.history()),
                 processes: None,
             },
-            store,
             sampler,
             status: SamplerStatus::Running,
             devices: Devices::default(),
@@ -147,6 +150,7 @@ impl App {
             history: None,
             hardware: None,
             tests: None,
+            ask: AskPanel::new(store.path()),
             guide: false,
             keeper,
             captures,
@@ -157,6 +161,7 @@ impl App {
             backdrop: None,
             compact_height: None,
             changing_until: 0.0,
+            store,
         }
     }
 
@@ -352,21 +357,23 @@ impl App {
                 palette.paint_header(&ui.painter().with_clip_rect(area), area);
                 self.menus(ui);
             });
-        egui::CentralPanel::default()
-            .frame(Frame::new().fill(palette.background))
-            .show(ui, |ui| {
-                let area = ui.max_rect();
-                palette.paint_grain(&ui.painter().with_clip_rect(area), area);
-                palette.paint_picture(ui.painter(), area, false);
-                self.problems(ui);
-                if self.store.settings.compact {
-                    ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    self.gauge_strip(ui);
-                    self.fit_compact(ui.ctx(), ui.cursor().top());
-                } else {
-                    self.dashboard(ui);
-                }
-            });
+        if self.show_ask(ui) {
+            egui::CentralPanel::default()
+                .frame(Frame::new().fill(palette.background))
+                .show(ui, |ui| {
+                    let area = ui.max_rect();
+                    palette.paint_grain(&ui.painter().with_clip_rect(area), area);
+                    palette.paint_picture(ui.painter(), area, false);
+                    self.problems(ui);
+                    if self.store.settings.compact {
+                        ui.spacing_mut().item_spacing = Vec2::ZERO;
+                        self.gauge_strip(ui);
+                        self.fit_compact(ui.ctx(), ui.cursor().top());
+                    } else {
+                        self.dashboard(ui);
+                    }
+                });
+        }
         self.dialogs(ui);
         self.show_export(ui.ctx());
         self.show_history(ui.ctx());
@@ -388,6 +395,9 @@ impl App {
         }
         if ui.input_mut(|input| input.consume_shortcut(&HARDWARE)) {
             self.open_hardware(ui.ctx());
+        }
+        if ui.input_mut(|input| input.consume_shortcut(&ASK)) && !self.store.settings.compact {
+            self.toggle_ask();
         }
         let export = ui.input_mut(|input| input.consume_shortcut(&EXPORT));
         if export && !self.store.settings.compact {
@@ -416,6 +426,13 @@ impl App {
                 if ui.button(name).on_hover_text(help).clicked() {
                     chosen = !compact;
                 }
+                if !compact && self.store.settings.ask.on {
+                    let button = Button::selectable(self.ask.open, "Ask AI");
+                    let hint = ui.ctx().format_shortcut(&ASK);
+                    if ui.add(button).on_hover_text(hint).clicked() {
+                        self.toggle_ask();
+                    }
+                }
             });
         });
         if chosen != compact {
@@ -424,11 +441,81 @@ impl App {
         if on_top != self.store.settings.on_top {
             self.set_on_top(ui.ctx(), on_top);
         }
-        if open_preferences && self.preferences.is_none() {
-            let path = self.store.path();
-            let status = self.tray.status();
-            self.preferences = Some(Preferences::new(&self.store.settings, path, status));
+        if open_preferences {
+            self.open_preferences();
         }
+    }
+
+    fn open_preferences(&mut self) -> &mut Preferences {
+        let (path, status) = (self.store.path(), self.tray.status());
+        let settings = &self.store.settings;
+        self.preferences
+            .get_or_insert_with(|| Preferences::new(settings, path, status))
+    }
+
+    /// Opens or closes the panel, or explains it as long as it is not set up.
+    fn toggle_ask(&mut self) {
+        if self.store.settings.ask.on {
+            self.ask.open = !self.ask.open;
+        } else {
+            self.open_preferences().show_ask();
+        }
+    }
+
+    fn can_ask(&self) -> bool {
+        self.store.settings.ask.on && !self.store.settings.compact
+    }
+
+    /// Shows Ask AI beside the dashboard. Returns whether there is room for the dashboard.
+    fn show_ask(&mut self, ui: &mut Ui) -> bool {
+        self.process_page.can_ask = self.can_ask();
+        if let Some(question) = self.process_page.asked.take() {
+            self.ask.suggest(question);
+        }
+        if !self.can_ask() || !self.ask.open {
+            return true;
+        }
+        let path = self.store.path().map(Path::to_owned);
+        let ask = &mut self.store.settings.ask;
+        let before = ask.clone();
+        let room = ui.available_width() - settings::MIN_WINDOW[0];
+        let beside = room >= ask::MIN_WIDTH;
+        let panel = Panel::right("ask").frame(Frame::new());
+        let panel = if beside {
+            let most = room.min(ask::MAX_WIDTH);
+            panel
+                .resizable(true)
+                .default_size(ask.width)
+                .size_range(ask::MIN_WIDTH..=most)
+        } else {
+            panel.resizable(false).exact_size(ui.available_width())
+        };
+        let around = ask::Around {
+            settings: path.as_deref(),
+            history: &self.readings.history,
+            devices: &self.devices,
+            ask,
+        };
+        let shown = panel.show(ui, |ui| self.ask.show(ui, around));
+        if beside {
+            self.store.settings.ask.width = shown.response.rect.width();
+        }
+        if self.store.settings.ask.data != before.data {
+            self.store.save();
+        }
+        match shown.inner {
+            Some(Asked::Preferences) => self.open_preferences().show_ask(),
+            Some(Asked::Rule(rule)) => {
+                let mut settings = self.store.settings.clone();
+                settings.monitoring.add_rule(&rule);
+                self.apply(ui.ctx(), settings);
+                if let Some(preferences) = &mut self.preferences {
+                    preferences.add_rule(&rule);
+                }
+            }
+            None => {}
+        }
+        beside
     }
 
     /// The menus. The compact view has no room for them to open.
@@ -479,6 +566,11 @@ impl App {
                 .clicked()
             {
                 self.open_hardware(ui.ctx());
+            }
+            let shortcut = ui.ctx().format_shortcut(&ASK);
+            let button = Button::new("Ask AI").shortcut_text(shortcut);
+            if ui.add(button).clicked() {
+                self.toggle_ask();
             }
             if ui.button("Performance tests").clicked() {
                 self.open_tests(ui.ctx());
@@ -551,6 +643,7 @@ impl App {
                             (HISTORY, "Open the History window"),
                             (EXPORT, "Export readings as CSV"),
                             (HARDWARE, "Show what the computer is built from"),
+                            (ASK, "Open or close Ask AI"),
                             (SEARCH, "Search the list"),
                             (ON_TOP, "Keep the window on top of others"),
                             (PAUSE, "Pause the chart, or return to live readings"),
@@ -703,11 +796,16 @@ impl App {
     }
 
     fn show_history(&mut self, ctx: &egui::Context) {
-        if let Some(mut history) = self.history.take()
-            && history.show(ctx, &self.around_history())
-        {
-            self.history = Some(history);
+        let Some(mut history) = self.history.take() else {
+            return;
+        };
+        history.can_ask = self.can_ask();
+        let open = history.show(ctx, &self.around_history());
+        if let Some(question) = history.asked.take() {
+            self.ask.suggest(question);
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
         }
+        self.history = open.then_some(history);
     }
 
     fn show_export(&mut self, ctx: &egui::Context) {
@@ -782,6 +880,12 @@ impl App {
             activity_collapsed: before.activity_collapsed,
             activity: before.activity,
             gauge_details: before.gauge_details,
+            // The panel changes these.
+            ask: Ask {
+                width: before.ask.width,
+                data: before.ask.data.clone(),
+                ..saved.ask
+            },
             ..saved
         }
         .sanitized();
@@ -1094,6 +1198,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ask_ai_is_off_until_it_is_set_up_and_then_sits_beside_the_dashboard() {
+        let mut harness = harness(vec![full(1.0, vec![process(1, "alpha", 5.0)])]);
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Ask AI").is_none());
+        harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::A);
+        harness.run_steps(3);
+        assert!(harness.state().preferences.is_some());
+        let state = harness.state_mut();
+        state.preferences = None;
+        state.store.settings.ask.on = true;
+        state.process_page.asked = Some("What is alpha?".into());
+        for (size, beside) in [([1_100.0, 900.0], true), ([700.0, 600.0], false)] {
+            harness.set_size(size.into());
+            harness.run_steps(4);
+            harness.get_by_label("New chat");
+            assert_eq!(harness.query_all_by_label("Processes").count() > 0, beside);
+        }
+        // A rule that the user turned on is watched, and stays the only one for its metric.
+        let rule = resourcemon_core::Rule::new(resourcemon_core::Metric::Cpu, 75.0, 20);
+        let monitoring = &mut harness.state_mut().store.settings.monitoring;
+        monitoring.add_rule(&rule);
+        let cpu = monitoring
+            .rules
+            .iter()
+            .filter(|other| other.metric == rule.metric);
+        let cpu: Vec<_> = cpu.collect();
+        assert!(monitoring.capture && cpu.len() == 1);
+        assert!(cpu[0].on && cpu[0].limit == 75.0);
     }
 
     #[test]

@@ -111,6 +111,7 @@ Decided by the owner on 24 December 2026:
   updates: yes. Starting and stopping services: yes. The background service of phase E: yes, also on the owner's computer.
   WinMon's incidents: only one was found, a CPU temperature capture of 1 December. ResourceMon opens it, and shows the same
   processor use at the same moment.
+- **Ask AI** ran in the real app against a stand-in for a model server, with real readings. It was not tried with a real model or key.
 - **Hardware tests** ran on one PC: the processor and graphics adapter stayed at 100%, and the app still got a reading every
   second. Results were not compared with WinMon's side by side, and the tests were not tried on a real Mac or on Linux.
 - **Not checked:** the background service while it is installed. Its pipe and its merging of history have tests; counting

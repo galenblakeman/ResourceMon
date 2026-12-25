@@ -12,7 +12,7 @@ For people and coding agents.
 | `crates/resourcemon-monitor` | What the three programs share: monitoring settings, devices, names and units, capture rules, CSV, and the JSON answers. No window code. |
 | `crates/resourcemon-desktop` | The egui application, program name `resourcemon-desktop`. |
 | `crates/resourcemon-cli` | The command line, program name `resourcemon`. |
-| `crates/resourcemon-mcp` | The MCP server, program name `resourcemon-mcp`. |
+| `crates/resourcemon-mcp` | The MCP server, program name `resourcemon-mcp`. A library too: the app runs it inside itself for Ask AI. |
 | `crates/resourcemon-service` | The optional background service for Windows, program name `resourcemon-service`. Almost empty: its native half is in `resourcemon-collectors/src/windows/background`, its recording in `resourcemon-monitor`. |
 
 ## Checks
@@ -34,7 +34,7 @@ To lint another platform's code without that machine: `rustup target add aarch64
 | --- | --- | --- |
 | Unit, with scripted collectors | beside the code | `cargo test --workspace` |
 | Interface, without a window | `resourcemon-desktop/src/app.rs` | the same |
-| The MCP server, with raw requests | `resourcemon-mcp/src/main.rs` | the same |
+| The MCP server, with raw requests | `resourcemon-mcp/src/lib.rs` | the same |
 | Real readings | `resourcemon-collectors/tests/native.rs` | the same |
 | Cost of one sampling pass, and what it read | `resourcemon-collectors/examples/measure.rs` | `cargo run --release --example measure` |
 | Cost of drawing the largest amounts | ignored test in `app.rs` | `cargo test --release -p resourcemon-desktop -- --ignored --nocapture` |

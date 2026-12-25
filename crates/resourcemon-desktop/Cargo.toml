@@ -24,6 +24,8 @@ eframe = { version = "0.38.1", default-features = false, features = [
 egui_extras = { version = "0.38.1", default-features = false }
 resourcemon-collectors.workspace = true
 resourcemon-core.workspace = true
+# Its tools answer the questions of Ask AI, inside the app.
+resourcemon-mcp.workspace = true
 resourcemon-monitor.workspace = true
 resourcemon-storage.workspace = true
 # Used by eframe too, for icons and the clipboard. JPEG is for background pictures.
@@ -32,16 +34,20 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 global-hotkey = "0.11"
 # The system's own dialogs for choosing a file.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# API keys, in the store that the system has for passwords.
+keyring = "4.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+# What the MCP SDK runs on.
+tokio = { version = "1.55", default-features = false, features = ["io-util", "rt", "time"] }
 toml = "1.2"
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "tracing-log"] }
 # `ksni` needs no GTK on Linux.
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
 # For the network test. The system encrypts, so that nothing has to be compiled for that; on Linux that is OpenSSL.
-ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
+ureq = { version = "3.6", default-features = false, features = ["json", "native-tls-no-default"] }
 
 [target.'cfg(unix)'.dependencies]
 # Files past the cache of the system, for the drive test.

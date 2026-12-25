@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     activity::Tab,
+    ask::Ask,
     chart::ChartKind,
     palettes::{CustomPalette, MAX_PALETTES},
     picture::is_stored,
@@ -217,6 +218,7 @@ pub struct Settings {
     pub custom_palette: String,
     #[serde(flatten)]
     pub monitoring: Monitoring,
+    pub ask: Ask,
     pub palettes: Vec<CustomPalette>,
 }
 
@@ -249,6 +251,7 @@ impl Default for Settings {
             picture_opacity: 20,
             custom_palette: String::new(),
             monitoring: Monitoring::default(),
+            ask: Ask::default(),
             palettes: Vec::new(),
         }
     }
@@ -274,6 +277,7 @@ impl Settings {
     pub fn sanitized(mut self) -> Self {
         let defaults = Self::default();
         self.monitoring = self.monitoring.sanitized();
+        self.ask = self.ask.sanitized();
         if !HISTORY_MINUTES.contains(&self.chart_minutes)
             || self.chart_minutes > self.monitoring.history_minutes
         {

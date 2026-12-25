@@ -3,6 +3,7 @@
 
 mod activity;
 mod app;
+mod ask;
 mod background;
 mod bench;
 mod chart;

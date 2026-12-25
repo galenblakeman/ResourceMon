@@ -71,6 +71,24 @@ impl Default for Monitoring {
 }
 
 impl Monitoring {
+    /// Turns a rule on in place of the one for the same metric and program, and captures with it.
+    pub fn add_rule(&mut self, rule: &Rule) {
+        let same = |other: &Rule| {
+            other.metric == rule.metric && other.program.eq_ignore_ascii_case(&rule.program)
+        };
+        self.rules.retain(|other| !same(other));
+        // The first ones stay when there are too many.
+        self.rules.insert(
+            0,
+            Rule {
+                on: true,
+                ..rule.clone()
+            },
+        );
+        self.rules = Rule::sanitize(&self.rules);
+        self.capture = true;
+    }
+
     /// Reads the settings of the app, or the defaults if it has none.
     pub fn load(path: &Path) -> io::Result<Self> {
         match fs::read_to_string(path) {

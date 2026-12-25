@@ -59,6 +59,9 @@ enum Done {
 }
 
 pub struct HistoryWindow {
+    /// Whether Ask AI can be asked, and a question for it.
+    pub can_ask: bool,
+    pub asked: Option<String>,
     tab: Tab,
     history: History,
     info: Arc<SystemInfo>,
@@ -88,6 +91,8 @@ struct Compared {
 impl HistoryWindow {
     pub fn new(around: &Around<'_>) -> Self {
         let mut window = Self {
+            can_ask: false,
+            asked: None,
             tab: Tab::Detailed,
             history: History::new(Duration::ZERO),
             info: Arc::default(),
@@ -468,7 +473,17 @@ impl HistoryWindow {
         };
         let time = sample.time;
         let when = time.map_or_else(|| "The chosen moment".into(), format::date_and_time);
-        ui.label(RichText::new(&when).font(theme::semibold(14.0)));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&when).font(theme::semibold(14.0)));
+            // A file can come from another computer.
+            if self.can_ask && self.file.is_none() && ui.button("Ask AI…").clicked() {
+                let name = self.devices.name(self.resource);
+                let value = self.devices.text(self.resource, sample);
+                self.asked = Some(format!(
+                    "What was happening at {when}, when {name} was at {value}?"
+                ));
+            }
+        });
         ui.horizontal_wrapped(|ui| {
             for resource in &shown {
                 let mut value = self.devices.text(*resource, sample);

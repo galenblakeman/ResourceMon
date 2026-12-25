@@ -53,4 +53,4 @@ A feature counts as finished only when all of this is true. None is yet, because
 | 10 languages, updates, installers | – | – | – | F | |
 | Import of WinMon's data | done | done | adapted | F | Incidents only. App: Open incident. CLI `import`. MCP reads them. No history |
 | Hardware tests | done | n/a | n/a | F | CPU and GPU load, memory, disk and network speed. The GPU part is for Windows only. No moving preview of the GPU's work, and Cloudflare only, not M-Lab, which publishes addresses |
-| Ask AI | – | n/a | n/a | F | Wanted |
+| Ask AI | done | n/a | n/a | F | Seven providers, as in WinMon. Tested against stand-in servers only, not with a real model |

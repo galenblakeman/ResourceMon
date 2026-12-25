@@ -2,7 +2,9 @@
 //!
 //! `None` always means "not available", never zero. Percentages are 0 to 100 and rates are bytes per second.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::SystemTime};
+
+use crate::Apps;
 
 /// Everything read in one pass.
 #[derive(Debug, Clone)]
@@ -24,11 +26,13 @@ pub struct SystemInfo {
     pub base_frequency_mhz: Option<u64>,
 }
 
-/// Machine-wide readings. History keeps these, so they hold no per-process data.
+/// Machine-wide readings. History keeps these, so of processes they hold only the busiest programs.
 #[derive(Debug, Clone, Default)]
 pub struct SystemSample {
     /// Monotonic seconds since collection started.
     pub elapsed: f64,
+    /// When this was read, for showing. The clock can be set back, so nothing is computed from it.
+    pub time: Option<SystemTime>,
     pub uptime_seconds: Option<u64>,
     pub cpu: CpuSample,
     pub memory: MemorySample,
@@ -36,12 +40,15 @@ pub struct SystemSample {
     pub networks: Vec<NetworkSample>,
     /// Empty when no GPU was found on this platform.
     pub gpus: Vec<GpuSample>,
+    pub apps: Apps,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct CpuSample {
     /// Share of the whole machine's capacity.
     pub total: Option<f32>,
+    /// The part of `total` spent in the operating system itself.
+    pub kernel: Option<f32>,
     /// One entry per logical processor, or empty when unavailable.
     pub logical: Vec<f32>,
     /// The effective speed, which rises above the rated one while boosting.
@@ -56,6 +63,9 @@ pub struct MemorySample {
     /// Zero when no swap or page file is configured.
     pub swap_total: u64,
     pub swap_used: Option<u64>,
+    /// Memory promised to programs, whether used or not, and the most that can be.
+    pub committed: Option<u64>,
+    pub commit_limit: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -70,6 +80,8 @@ pub struct DiskSample {
     pub write: Option<f64>,
     /// Share of the time the device was busy.
     pub active: Option<f32>,
+    /// The average time one request took.
+    pub response_ms: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -94,21 +106,43 @@ pub struct GpuSample {
 }
 
 /// Identifies one process lifetime. The start token stops a reused PID inheriting an earlier process's state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct ProcessKey {
     pub pid: u32,
     /// Opaque; units depend on the platform.
     pub started: u64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ProcessSample {
     pub key: ProcessKey,
+    /// The process that started this one. It may have ended, and its ID may have been used again since.
+    pub parent: Option<u32>,
     pub name: Arc<str>,
+    pub usage: Usage,
+}
+
+/// What a process, or several together, use.
+#[derive(Debug, Clone, Default)]
+pub struct Usage {
     /// Share of the whole machine's capacity, so all processes add up to at most 100.
     pub cpu: Option<f32>,
+    /// Its busiest GPU engine.
+    pub gpu: Option<f32>,
     /// Resident memory, including shared pages.
     pub memory: Option<u64>,
+    pub gpu_memory: Option<u64>,
+    /// Bytes per second from and to files, networks and devices.
+    pub read: Option<f64>,
+    pub write: Option<f64>,
+    pub threads: Option<u32>,
+    pub handles: Option<u32>,
+}
+
+impl Usage {
+    pub fn io(&self) -> Option<f64> {
+        sum([self.read, self.write])
+    }
 }
 
 impl MemorySample {
@@ -118,6 +152,10 @@ impl MemorySample {
 
     pub fn swap_percent(&self) -> Option<f32> {
         percent(self.swap_used?, self.swap_total)
+    }
+
+    pub fn committed_percent(&self) -> Option<f32> {
+        percent(self.committed?, self.commit_limit?)
     }
 }
 

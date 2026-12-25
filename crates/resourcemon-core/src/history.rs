@@ -10,6 +10,8 @@ pub const MAX_HISTORY_SAMPLES: usize = 7_200;
 pub struct History {
     samples: VecDeque<Entry>,
     span: Duration,
+    /// Samples from this moment on stay although they are older than the span.
+    held: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -24,7 +26,14 @@ impl History {
         Self {
             samples: VecDeque::new(),
             span,
+            held: None,
         }
+    }
+
+    /// Keeps samples from this moment on, such as those on a paused chart. The limit on their number still holds.
+    pub fn hold(&mut self, from: Option<f64>) {
+        self.held = from;
+        self.trim();
     }
 
     /// Adds a sample. `interval` is the longest expected time since the last one.
@@ -71,6 +80,28 @@ impl History {
     pub fn between(&self, from: f64, to: f64) -> impl DoubleEndedIterator<Item = &SystemSample> {
         let (first, end) = self.positions(from, to);
         self.samples.range(first..end).map(|entry| &entry.sample)
+    }
+
+    /// As [`Self::between`], split where readings are missing.
+    pub fn unbroken(&self, from: f64, to: f64) -> Vec<Vec<&SystemSample>> {
+        let (first, end) = self.positions(from, to);
+        let mut parts: Vec<Vec<&SystemSample>> = Vec::new();
+        for entry in self.samples.range(first..end) {
+            match parts.last_mut() {
+                Some(part) if !entry.after_gap => part.push(&entry.sample),
+                _ => parts.push(vec![&entry.sample]),
+            }
+        }
+        parts
+    }
+
+    /// The sample `steps` after the one taken closest to a moment, or before it if negative.
+    pub fn step(&self, elapsed: f64, steps: isize) -> Option<&SystemSample> {
+        let current = self.nearest(elapsed)?.elapsed;
+        let position = self.positions(current, current).0;
+        let last = self.samples.len() - 1;
+        let position = position.saturating_add_signed(steps).min(last);
+        self.samples.get(position).map(|entry| &entry.sample)
     }
 
     /// The sample taken closest to a moment.
@@ -127,7 +158,7 @@ impl History {
         let Some(newest) = self.samples.back().map(|entry| entry.sample.elapsed) else {
             return;
         };
-        let oldest = newest - self.span.as_secs_f64();
+        let oldest = (newest - self.span.as_secs_f64()).min(self.held.unwrap_or(f64::INFINITY));
         while self.samples.len() > MAX_HISTORY_SAMPLES
             || self
                 .samples
@@ -308,6 +339,37 @@ mod tests {
         assert_eq!(nearest(-5.0), Some(0.0));
         assert_eq!(nearest(99.0), Some(9.0));
         assert!(History::new(SECOND).nearest(1.0).is_none());
+    }
+
+    #[test]
+    fn held_samples_outlive_the_span_until_released() {
+        let mut history = History::new(Duration::from_secs(10));
+        for second in 0..5 {
+            history.push(sample(second.into(), None), SECOND);
+        }
+        history.hold(Some(2.0));
+        for second in 5..40 {
+            history.push(sample(second.into(), None), SECOND);
+        }
+        assert_eq!(history.samples().next().unwrap().elapsed, 2.0);
+        history.hold(None);
+        assert_eq!(history.samples().next().unwrap().elapsed, 29.0);
+    }
+
+    #[test]
+    fn steps_stop_at_both_ends_and_gaps_split_parts() {
+        let mut history = History::new(Duration::from_secs(100));
+        assert!(history.step(0.0, 1).is_none());
+        for elapsed in [0.0, 1.0, 20.0, 21.0] {
+            history.push(sample(elapsed, None), SECOND);
+        }
+        let step = |at, steps| history.step(at, steps).unwrap().elapsed;
+        assert_eq!(step(1.2, 1), 20.0);
+        assert_eq!(step(1.2, -1), 0.0);
+        assert_eq!(step(0.0, -1), 0.0);
+        assert_eq!(step(21.0, 5), 21.0);
+        let parts = history.unbroken(0.0, 100.0);
+        assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
     }
 
     #[test]

@@ -21,6 +21,11 @@ impl Unit {
         }
     }
 
+    /// A scale from zero as text.
+    pub fn scale(self, top: f64) -> String {
+        format!("0–{}", format::short(self.text(top)))
+    }
+
     /// The top of the scale for values up to `peak`.
     pub fn axis_top(self, peak: f64) -> f64 {
         match self {
@@ -32,7 +37,7 @@ impl Unit {
 }
 
 /// The next of 1, 2, 5 or 10 times a power of ten.
-fn round_up(value: f64) -> f64 {
+pub fn round_up(value: f64) -> f64 {
     let magnitude = 10_f64.powf(value.log10().floor());
     [1.0, 2.0, 5.0, 10.0]
         .into_iter()

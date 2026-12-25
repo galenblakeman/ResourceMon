@@ -3,12 +3,12 @@
 
 use std::collections::HashMap;
 
-use resourcemon_core::{GpuSample, ProcessKey, ProcessSample, RateTable};
+use resourcemon_core::{GpuSample, ProcessKey, ProcessSample, RateTable, Usage};
 use sysinfo::{
     CpuRefreshKind, Disk, Gpus, Networks, ProcessRefreshKind, ProcessesToUpdate, System,
 };
 
-use crate::{InterfaceCounters, PlatformSample, available};
+use crate::{DiskActivity, InterfaceCounters, PlatformSample, available};
 
 pub struct Platform {
     logical_processors: f32,
@@ -37,25 +37,35 @@ impl Platform {
             ProcessRefreshKind::nothing()
                 .with_cpu()
                 .with_memory()
+                .with_disk_usage()
                 .without_tasks(),
         );
         PlatformSample {
-            processes: (updated > 0).then(|| self.processes(system, first_pass)),
+            processes: (updated > 0).then(|| self.processes(system, first_pass, seconds)),
             gpus: self.gpus(),
             swap_used: Some(system.used_swap()),
             clock_mhz: clock_mhz(system),
-            disks_active: self.disks_active(seconds),
+            disks: self.disks(seconds),
+            ..Default::default()
         }
     }
 
-    fn disks_active(&mut self, seconds: f64) -> HashMap<String, f32> {
+    fn disks(&mut self, seconds: f64) -> HashMap<String, DiskActivity> {
         // Linux only: macOS does not say how long a disk was busy.
         let text = std::fs::read_to_string("/proc/diskstats").unwrap_or_default();
         self.disk_times.begin(seconds);
         busy_milliseconds(&text)
             .filter_map(|(name, busy)| {
                 let (rate, _) = self.disk_times.update(&name.into(), busy, 0);
-                Some((name.to_owned(), (rate? / 10.0).clamp(0.0, 100.0) as f32))
+                let active = Some((rate? / 10.0).clamp(0.0, 100.0) as f32);
+                let response_ms = None;
+                Some((
+                    name.to_owned(),
+                    DiskActivity {
+                        active,
+                        response_ms,
+                    },
+                ))
             })
             .collect()
     }
@@ -82,7 +92,7 @@ impl Platform {
             .collect()
     }
 
-    fn processes(&self, system: &System, first_pass: bool) -> Vec<ProcessSample> {
+    fn processes(&self, system: &System, first_pass: bool, seconds: f64) -> Vec<ProcessSample> {
         system
             .processes()
             .values()
@@ -91,15 +101,27 @@ impl Platform {
                 // Linux really has processes without resident memory: kernel threads.
                 let readable = !cfg!(target_os = "macos") || process.memory() > 0;
                 let cpu = process.cpu_usage() / self.logical_processors;
+                // Starting a program reads files, so one without any is another user's, whose use is hidden.
+                let files = process.disk_usage();
+                let counted = files.total_read_bytes > 0 || files.total_written_bytes > 0;
+                let rate = |bytes: u64| {
+                    (counted && !first_pass && seconds > 0.0).then_some(bytes as f64 / seconds)
+                };
                 ProcessSample {
                     key: ProcessKey {
                         pid: process.pid().as_u32(),
                         started: process.start_time(),
                     },
+                    parent: process.parent().map(|parent| parent.as_u32()),
                     name: process.name().to_string_lossy().into(),
-                    cpu: (readable && !first_pass && cpu.is_finite())
-                        .then(|| cpu.clamp(0.0, 100.0)),
-                    memory: readable.then(|| process.memory()),
+                    usage: Usage {
+                        cpu: (readable && !first_pass && cpu.is_finite())
+                            .then(|| cpu.clamp(0.0, 100.0)),
+                        memory: readable.then(|| process.memory()),
+                        read: rate(files.read_bytes),
+                        write: rate(files.written_bytes),
+                        ..Default::default()
+                    },
                 }
             })
             .collect()

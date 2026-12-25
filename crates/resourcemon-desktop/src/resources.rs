@@ -5,6 +5,8 @@ use std::sync::Arc;
 use eframe::egui::Color32;
 use resourcemon_core::{DiskSample, GpuSample, NetworkSample, SystemInfo, SystemSample};
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
     format,
     settings::{NO_DISK, Settings},
@@ -12,7 +14,8 @@ use crate::{
     widgets::Unit,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Resource {
     Cpu,
     Memory,
@@ -216,6 +219,7 @@ impl Devices {
                 ("Cores", number(info.physical_cores)),
                 ("Logical processors", info.logical_processors.to_string()),
                 ("Clock", format::clock(sample.cpu.clock_mhz)),
+                ("Kernel time", format::percent(sample.cpu.kernel)),
                 ("Uptime", format::uptime(sample.uptime_seconds)),
             ],
             Resource::Memory => {
@@ -225,24 +229,33 @@ impl Devices {
                     0 => "Not configured".into(),
                     total => format::part(memory.swap_used, Some(total)),
                 };
-                vec![
+                let mut details = vec![
                     ("Used", format::bytes(Some(memory.used))),
                     ("Available", format::bytes(Some(memory.available))),
                     ("Total", format::bytes(Some(memory.total))),
                     (name, swap),
-                ]
+                ];
+                if memory.committed.is_some() {
+                    let committed = format::part(memory.committed, memory.commit_limit);
+                    details.push(("Committed", committed));
+                }
+                details
             }
             Resource::Disk | Resource::SecondDisk => {
                 let Some(disk) = self.disk(resource, sample) else {
                     return missing();
                 };
-                vec![
+                let mut details = vec![
                     ("Volume", disk.name.to_string()),
                     ("Read", format::rate(disk.read)),
                     ("Write", format::rate(disk.write)),
                     ("Free", format::bytes(Some(disk.available))),
                     ("Capacity", format::bytes(Some(disk.total))),
-                ]
+                ];
+                if let Some(response) = disk.response_ms {
+                    details.push(("Response time", format!("{response:.1} ms")));
+                }
+                details
             }
             Resource::Network => {
                 let Some(network) = self.network(sample) else {
@@ -289,6 +302,7 @@ mod tests {
             read,
             write: Some(1.0),
             active,
+            response_ms: None,
         }
     }
 

@@ -15,7 +15,7 @@ use std::{
 use ntapi::ntexapi::{
     NtQuerySystemInformation, SYSTEM_PROCESS_INFORMATION, SystemProcessInformation,
 };
-use resourcemon_core::{ProcessKey, ProcessSample};
+use resourcemon_core::{ProcessKey, ProcessSample, Usage};
 
 const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
 
@@ -35,6 +35,8 @@ pub struct ProcessReader {
 
 struct Baseline {
     cpu_ticks: u64,
+    read: u64,
+    written: u64,
     name: Arc<str>,
 }
 
@@ -44,6 +46,11 @@ struct Record<'a> {
     key: ProcessKey,
     cpu_ticks: u64,
     working_set: u64,
+    read: u64,
+    written: u64,
+    parent: u32,
+    threads: u32,
+    handles: u32,
     /// UTF-16.
     name: &'a [u16],
 }
@@ -81,15 +88,34 @@ impl ProcessReader {
                 let ticks = record.cpu_ticks.checked_sub(before.cpu_ticks)?;
                 Some((100.0 * ticks as f64 / capacity?).clamp(0.0, 100.0) as f32)
             });
+            let rate = |now: u64, before: Option<u64>| {
+                let seconds = seconds.filter(|seconds| *seconds > 0.0)?;
+                Some(now.checked_sub(before?)? as f64 / seconds)
+            };
+            let read = rate(record.read, before.as_ref().map(|before| before.read));
+            let write = rate(record.written, before.as_ref().map(|before| before.written));
             let name = before.map_or_else(|| process_name(&record), |before| before.name);
             samples.push(ProcessSample {
                 key: record.key,
+                parent: Some(record.parent).filter(|pid| *pid != 0),
                 name: name.clone(),
-                cpu,
-                memory: Some(record.working_set),
+                usage: Usage {
+                    cpu,
+                    memory: Some(record.working_set),
+                    read,
+                    write,
+                    threads: Some(record.threads),
+                    handles: Some(record.handles),
+                    ..Default::default()
+                },
             });
-            let cpu_ticks = record.cpu_ticks;
-            current.insert(record.key, Baseline { cpu_ticks, name });
+            let baseline = Baseline {
+                cpu_ticks: record.cpu_ticks,
+                read: record.read,
+                written: record.written,
+                name,
+            };
+            current.insert(record.key, baseline);
         }
         self.previous = current;
         Some(samples)
@@ -186,6 +212,11 @@ impl<'a> Iterator for Records<'a> {
             },
             cpu_ticks: field!(u64, UserTime).saturating_add(field!(u64, KernelTime)),
             working_set: field!(usize, WorkingSetSize) as u64,
+            read: field!(u64, ReadTransferCount),
+            written: field!(u64, WriteTransferCount),
+            parent: field!(usize, InheritedFromUniqueProcessId) as u32,
+            threads: field!(u32, NumberOfThreads),
+            handles: field!(u32, HandleCount),
             name: self.text(name.Buffer as usize, name.Length.into()),
         })
     }
@@ -207,17 +238,25 @@ mod tests {
                 .unwrap()
         };
         let first = find(reader.read().unwrap());
-        assert_eq!(first.cpu, None);
-        assert!(first.memory.unwrap() > 0);
+        assert_eq!(first.usage.cpu, None);
+        assert_eq!(first.usage.read, None);
+        assert!(first.usage.memory.unwrap() > 0);
+        assert!(first.usage.threads.unwrap() > 0 && first.usage.handles.unwrap() > 0);
+        assert!(first.parent.is_some());
         assert!(first.name.ends_with(".exe"));
 
         let started = Instant::now();
+        let mut read = 0;
         while started.elapsed().as_millis() < 200 {
-            std::hint::spin_loop();
+            read += std::fs::read(std::env::current_exe().unwrap())
+                .unwrap()
+                .len();
         }
         let second = find(reader.read().unwrap());
         assert_eq!(second.key, first.key);
-        assert!(second.cpu.unwrap() > 0.0);
+        assert!(second.usage.cpu.unwrap() > 0.0);
+        // The pass took at least as long as the reading, and well under a minute.
+        assert!(second.usage.read.unwrap() > read as f64 / 60.0);
         assert!(Arc::ptr_eq(&first.name, &second.name));
     }
 

@@ -20,7 +20,8 @@ closing the app interrupts the wait at once. If the collector panics, the app sa
 
 **Showing.** Before each frame the app moves waiting snapshots into `History`, which is limited by time (30 minutes by
 default, 1 hour at most) and by count (7,200). This also happens while the window is minimized, when nothing is drawn.
-Only system readings have history; processes are kept for the latest snapshot. egui draws a frame when a snapshot
+Of processes, history keeps the busiest programs of each sample, at most 40, and the sum of the others. While the chart
+is paused, the samples it shows are kept beyond the time limit, but not beyond the count. egui draws a frame when a snapshot
 arrives or on input, and otherwise the app sleeps.
 
 **Windows.** The main window is WinMon's dashboard: gauges, one chart and the activity panel. `Devices` decides which

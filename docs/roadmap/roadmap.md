@@ -49,7 +49,7 @@ validation below is done.
 | Stage | Contents | State |
 | --- | --- | --- |
 | 1. Dashboard | One window as in WinMon: menus, gauges, one chart, activity tabs. System font, disk active time, CPU clock, Preferences in a window of its own | Done on Windows, not looked at on macOS or Linux |
-| 2. Charts | Overlay, small multiples, heatmap, focus, logical processors, top processes. Ranges, pause, inspect a moment | |
+| 2. Charts (done on Windows) | Overlay, small multiples, heatmap, focus, logical processors, top processes. Ranges, pause, inspect a moment | |
 | 3. Processes | GPU, I/O, threads and handles. Icons, history, Top N, pins, groups, tree, properties, end process | |
 | 4. Window extras | Compact view, keep on top, tray, shortcut, pop-out monitors, custom palettes, background picture, high contrast | |
 | 5. History | SQLite, history window, incidents, automatic captures, alerts, CSV export | |

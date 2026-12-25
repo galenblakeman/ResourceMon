@@ -1,19 +1,19 @@
 //! WinMon's main window: gauges on top, one chart below them, and the activity panel at the bottom.
 
 use eframe::egui::{
-    Align, Align2, Color32, CursorIcon, EventFilter, FontId, Frame, Key, Layout, Rect, RichText,
-    Role, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    self, Align, Align2, Color32, CursorIcon, EventFilter, FontId, Frame, Key, Layout, Rect,
+    RichText, Role, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 use resourcemon_core::SystemSample;
 
 use crate::{
-    app::{App, SEARCH},
-    chart::Chart,
+    app::{App, PAUSE, SEARCH},
+    chart::{self, Chart, ChartKind},
     gauges::{self, Gauge},
     resources::{Devices, Resource},
     settings::{HISTORY_MINUTES, Settings},
     theme,
-    widgets::{collapse, tab},
+    widgets::{collapse, icon_button, tab},
 };
 
 const HEADER: f32 = 42.0;
@@ -118,8 +118,29 @@ impl App {
     fn chart(&mut self, ui: &mut Ui) {
         let palette = theme::palette(ui);
         let settings = &mut self.store.settings;
+        let resources: Vec<Resource> = self.devices.shown().collect();
         header(ui, |ui| {
             ui.label(RichText::new("Chart").font(theme::semibold(15.0)));
+            let before = (settings.chart, settings.chart_focus);
+            egui::ComboBox::from_id_salt("chart type")
+                .selected_text(settings.chart.name())
+                .width(150.0)
+                .height(400.0)
+                .show_ui(ui, |ui| {
+                    for (kind, name, help) in ChartKind::ALL {
+                        ui.selectable_value(&mut settings.chart, kind, name)
+                            .on_hover_text(help);
+                    }
+                })
+                .response
+                .accessible_name("Chart type");
+            let options = icon_button(ui, "Chart options", gear);
+            egui::Popup::menu(&options)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| chart_options(ui, settings, &self.devices, &resources));
+            if before != (settings.chart, settings.chart_focus) {
+                settings.chart_collapsed = false;
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 collapse(ui, "chart", &mut settings.chart_collapsed);
             });
@@ -128,13 +149,44 @@ impl App {
             return;
         }
         let height = (ui.available_height() - FOOTER).max(0.0);
+        let seconds = f64::from(settings.chart_minutes) * 60.0;
+        let live = ui.input_mut(|input| {
+            // Only while nothing else could want the key, such as an open menu or a text.
+            input.key_pressed(Key::End) || input.key_pressed(Key::Escape)
+        }) && self.review.paused()
+            && !ui.ctx().text_edit_focused()
+            && !egui::Popup::is_any_open(ui.ctx());
+        let mut toggled = ui.input_mut(|input| input.consume_shortcut(&PAUSE)) || live;
+        let shown: Vec<Resource> = resources
+            .into_iter()
+            .filter(|resource| !settings.chart_hidden.contains(resource))
+            .collect();
         let chart = Chart {
             history: &self.readings.history,
             devices: &self.devices,
             palette: &palette,
-            seconds: f64::from(settings.chart_minutes) * 60.0,
+            kind: settings.chart,
+            shown: &shown,
+            focus: settings.chart_focus,
+            sort: self.process_page.sort(),
+            seconds,
         };
-        chart.overlay(ui, vec2(ui.available_width(), height));
+        let size = vec2(ui.available_width(), height);
+        let area = Rect::from_min_size(ui.cursor().min, size);
+        let chosen = chart.show(ui, size, &mut self.review);
+        let until = self.review.until().unwrap_or(0.0);
+        let selected = self.review.selected();
+        let selected = selected.and_then(|at| self.readings.history.nearest(at));
+        if let Some(sample) = selected {
+            toggled |= chart::card(ui, area, &chart, sample, until);
+        }
+        let moment = selected.map_or(until, |sample| sample.elapsed);
+        let clock = chart.clock(moment).unwrap_or_default();
+        let status = match (self.review.paused(), selected) {
+            (false, _) => String::new(),
+            (true, Some(_)) => format!("Reviewing {clock}. Collection and gauges stay live."),
+            (true, None) => format!("Paused at {clock}. Select a point to review it."),
+        };
 
         let (footer, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), FOOTER), Sense::hover());
@@ -156,7 +208,30 @@ impl App {
                     .on_hover_text(format!("Show the last {minutes} minutes"));
                 button.accessible_name(format!("Last {minutes} minutes"));
             }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let paused = self.review.paused();
+                let name = if paused { "Resume live" } else { "Pause view" };
+                let button = ui.button(RichText::new(name).small());
+                let hint = ui.ctx().format_shortcut(&PAUSE);
+                toggled |= button.on_hover_text(hint).clicked();
+                ui.add(egui::Label::new(RichText::new(status).small()).truncate());
+            });
         });
+        let history = &mut self.readings.history;
+        if toggled && self.review.paused() {
+            self.review.resume(history);
+        } else if toggled {
+            self.review.pause(history, seconds);
+        } else if let Some(at) = chosen {
+            if !self.review.paused() {
+                self.review.pause(history, seconds);
+            }
+            self.review.select(at);
+        } else if self.review.paused() {
+            // Another range may need more of the past.
+            self.review
+                .hold(history, f64::from(settings.chart_minutes) * 60.0);
+        }
     }
 
     fn activity(&mut self, ui: &mut Ui) {
@@ -191,6 +266,59 @@ impl App {
             let processes = self.readings.processes.as_deref();
             self.process_page.show(ui, processes);
         });
+    }
+}
+
+/// Which resources the chart shows, and which one Focus enlarges.
+fn chart_options(ui: &mut Ui, settings: &mut Settings, devices: &Devices, resources: &[Resource]) {
+    ui.set_min_width(170.0);
+    if settings.chart == ChartKind::Focus {
+        ui.label(RichText::new("Focus").strong());
+        for resource in resources {
+            let name = format!("Focus: {}", devices.name(*resource));
+            if ui
+                .radio_value(&mut settings.chart_focus, *resource, name)
+                .clicked()
+            {
+                settings.chart_hidden.retain(|hidden| hidden != resource);
+            }
+        }
+        ui.separator();
+    }
+    ui.label(RichText::new("Resources").strong());
+    if matches!(
+        settings.chart,
+        ChartKind::LogicalProcessors | ChartKind::TopProcesses
+    ) {
+        ui.label("This chart does not show separate resources.");
+        return;
+    }
+    let hidden = &mut settings.chart_hidden;
+    let shown = resources.iter().filter(|name| !hidden.contains(name));
+    let shown = shown.count();
+    for resource in resources {
+        let mut show = !hidden.contains(resource);
+        // At least one stays.
+        let changeable = !show || shown > 1;
+        let check = egui::Checkbox::new(&mut show, devices.name(*resource));
+        if ui.add_enabled(changeable, check).changed() {
+            if show {
+                hidden.retain(|other| other != resource);
+            } else {
+                hidden.push(*resource);
+            }
+        }
+    }
+}
+
+/// A gear wheel.
+fn gear(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+    let line = Stroke::new(1.5, color);
+    painter.circle_stroke(center, 4.5, line);
+    painter.circle_stroke(center, 1.5, Stroke::new(1.0, color));
+    for tooth in 0..8_u8 {
+        let direction = Vec2::angled(f32::from(tooth) * std::f32::consts::FRAC_PI_4);
+        painter.line_segment([center + direction * 4.5, center + direction * 7.0], line);
     }
 }
 

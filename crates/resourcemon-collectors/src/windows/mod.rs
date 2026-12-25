@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use resourcemon_core::GpuSample;
 use sysinfo::{Disk, System};
 
-use crate::{InterfaceCounters, PlatformSample};
+use crate::{DiskActivity, InterfaceCounters, PlatformSample};
 
 pub struct Platform {
     processes: processes::ProcessReader,
@@ -28,6 +28,11 @@ struct Counters {
     /// Percent of the rated speed.
     processor_performance: Option<pdh::Counter>,
     disk_idle: Option<pdh::Counter>,
+    disk_response: Option<pdh::Counter>,
+    kernel: Option<pdh::Counter>,
+    committed: Option<pdh::Counter>,
+    commit_limit: Option<pdh::Counter>,
+    process_gpu_memory: Option<pdh::Counter>,
 }
 
 impl Platform {
@@ -39,6 +44,11 @@ impl Platform {
             processor_performance: query
                 .add(r"\Processor Information(_Total)\% Processor Performance"),
             disk_idle: query.add(r"\LogicalDisk(*)\% Idle Time"),
+            disk_response: query.add(r"\LogicalDisk(*)\Avg. Disk sec/Transfer"),
+            kernel: query.add(r"\Processor Information(_Total)\% Privileged Time"),
+            committed: query.add(r"\Memory\Committed Bytes"),
+            commit_limit: query.add(r"\Memory\Commit Limit"),
+            process_gpu_memory: query.add(r"\GPU Process Memory(*)\Local Usage"),
             query,
         });
         if counters.is_none() {
@@ -59,7 +69,7 @@ impl Platform {
     }
 
     pub fn collect(&mut self, system: &mut System, _seconds: f64) -> PlatformSample {
-        let processes = self.processes.read();
+        let mut processes = self.processes.read();
         let Some(counters) = &mut self.counters else {
             return PlatformSample {
                 processes,
@@ -93,10 +103,30 @@ impl Platform {
                 .filter(|_| value > 0.0)
                 .map(|rated| f64::from(rated) * value / 100.0);
         });
-        let mut disks_active = HashMap::new();
+        let mut disks: HashMap<String, DiskActivity> = HashMap::new();
         read(&counters.disk_idle, &mut |name, value| {
-            disks_active.insert(name.to_owned(), (100.0 - value).clamp(0.0, 100.0) as f32);
+            let disk = disks.entry(name.to_owned()).or_default();
+            disk.active = Some((100.0 - value).clamp(0.0, 100.0) as f32);
         });
+        read(&counters.disk_response, &mut |name, value| {
+            let disk = disks.entry(name.to_owned()).or_default();
+            disk.response_ms = Some(value.max(0.0) * 1_000.0);
+        });
+        let mut single = |counter: &Option<pdh::Counter>| {
+            let mut only = None;
+            read(counter, &mut |_, value| only = Some(value));
+            only
+        };
+        let kernel = single(&counters.kernel).map(|value| value.clamp(0.0, 100.0) as f32);
+        let committed = single(&counters.committed).map(|value| value as u64);
+        let commit_limit = single(&counters.commit_limit).map(|value| value as u64);
+        read(&counters.process_gpu_memory, &mut |name, value| {
+            loads.add_process_memory(name, value);
+        });
+        for process in processes.iter_mut().flatten() {
+            process.usage.gpu = loads.process_usage(process.key.pid);
+            process.usage.gpu_memory = loads.process_memory(process.key.pid);
+        }
 
         let gpus: Vec<GpuSample> = self.adapters.samples(&loads);
         // The size is the same one `MemorySample::swap_total` reports.
@@ -105,7 +135,10 @@ impl Platform {
             processes,
             gpus,
             clock_mhz,
-            disks_active,
+            kernel,
+            committed,
+            commit_limit,
+            disks,
             swap_used: page_file_percent
                 .map(|percent| (system.total_swap() as f64 * percent / 100.0) as u64),
         }

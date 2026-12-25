@@ -24,6 +24,10 @@ impl ProcessPage {
         self.rows = None;
     }
 
+    pub fn sort(&self) -> SortKey {
+        self.query.sort
+    }
+
     #[cfg(test)]
     pub fn selected_key(&self) -> Option<ProcessKey> {
         self.selected.as_ref().map(|process| process.key)
@@ -165,8 +169,8 @@ fn table(
                     });
                     for text in [
                         process.key.pid.to_string(),
-                        format::percent(process.cpu),
-                        format::bytes(process.memory),
+                        format::percent(process.usage.cpu),
+                        format::bytes(process.usage.memory),
                     ] {
                         row.col(|ui| {
                             ui.with_layout(right, |ui| {
@@ -226,8 +230,8 @@ fn details(ui: &mut Ui, process: &ProcessSample, running: bool) -> bool {
                         format!(
                             "PID {}   CPU {}   Memory {}",
                             process.key.pid,
-                            format::percent(process.cpu),
-                            format::bytes(process.memory)
+                            format::percent(process.usage.cpu),
+                            format::bytes(process.usage.memory)
                         )
                     } else {
                         format!("PID {} has ended", process.key.pid)

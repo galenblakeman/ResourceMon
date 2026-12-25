@@ -7,11 +7,11 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use resourcemon_core::{
-    Collector, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessSample,
+    Apps, Collector, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessSample,
     RateTable, Snapshot, SystemInfo, SystemSample,
 };
 use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, System};
@@ -33,8 +33,17 @@ struct PlatformSample {
     gpus: Vec<GpuSample>,
     swap_used: Option<u64>,
     clock_mhz: Option<f64>,
-    /// How busy each disk was, by the name `disk_active` looks for.
-    disks_active: HashMap<String, f32>,
+    kernel: Option<f32>,
+    committed: Option<u64>,
+    commit_limit: Option<u64>,
+    /// By the name `disk_key` returns.
+    disks: HashMap<String, DiskActivity>,
+}
+
+#[derive(Default)]
+struct DiskActivity {
+    active: Option<f32>,
+    response_ms: Option<f64>,
 }
 
 /// One network interface as the platform counts it.
@@ -86,7 +95,8 @@ impl SystemCollector {
         })
     }
 
-    fn cpu(&mut self, first_pass: bool, clock_mhz: Option<f64>) -> CpuSample {
+    fn cpu(&mut self, first_pass: bool, platform: &PlatformSample) -> CpuSample {
+        let clock_mhz = platform.clock_mhz;
         self.system.refresh_cpu_usage();
         if first_pass {
             // Usage is a difference between two readings, so the first pass has none.
@@ -107,10 +117,11 @@ impl SystemCollector {
                 .map(|cpu| percent(cpu.usage()))
                 .collect(),
             clock_mhz,
+            kernel: platform.kernel,
         }
     }
 
-    fn memory(&mut self, swap_used: Option<u64>) -> MemorySample {
+    fn memory(&mut self, platform: &PlatformSample) -> MemorySample {
         self.system.refresh_memory();
         let (total, used) = (self.system.total_memory(), self.system.used_memory());
         MemorySample {
@@ -123,7 +134,9 @@ impl SystemCollector {
             },
             used,
             swap_total: self.system.total_swap(),
-            swap_used,
+            swap_used: platform.swap_used,
+            committed: platform.committed,
+            commit_limit: platform.commit_limit,
         }
     }
 
@@ -131,7 +144,7 @@ impl SystemCollector {
         &mut self,
         now: Instant,
         seconds: f64,
-        active: &HashMap<String, f32>,
+        activity: &HashMap<String, DiskActivity>,
     ) -> Vec<DiskSample> {
         let Some(disks) = &mut self.disks else {
             return Vec::new();
@@ -163,6 +176,7 @@ impl SystemCollector {
             .map(|disk| {
                 let id: Arc<str> = disk.mount_point().to_string_lossy().into();
                 let usage = disk.usage();
+                let activity = platform::disk_key(disk).and_then(|key| activity.get(&key));
                 // Mounting reads a volume, so one that never counted a byte has no counters: a network or virtual one.
                 let (read, write) = match (usage.total_read_bytes, usage.total_written_bytes) {
                     (0, 0) => (None, None),
@@ -175,9 +189,8 @@ impl SystemCollector {
                     available: disk.available_space(),
                     read,
                     write,
-                    active: platform::disk_key(disk)
-                        .and_then(|key| active.get(&key))
-                        .copied(),
+                    active: activity.and_then(|activity| activity.active),
+                    response_ms: activity.and_then(|activity| activity.response_ms),
                 }
             })
             .collect()
@@ -219,17 +232,23 @@ impl Collector for SystemCollector {
         let first_pass = self.last_pass.replace(now).is_none();
 
         let platform = self.platform.collect(&mut self.system, seconds);
-        let cpu = self.cpu(first_pass, platform.clock_mhz);
+        let cpu = self.cpu(first_pass, &platform);
         Snapshot {
             info: self.info.clone(),
             system: SystemSample {
                 elapsed: (now - self.started).as_secs_f64(),
+                time: Some(SystemTime::now()),
                 uptime_seconds: System::uptime().ok(),
                 cpu,
-                memory: self.memory(platform.swap_used),
-                disks: self.disks(now, seconds, &platform.disks_active),
+                memory: self.memory(&platform),
+                disks: self.disks(now, seconds, &platform.disks),
                 networks: self.networks(seconds),
                 gpus: platform.gpus,
+                apps: platform
+                    .processes
+                    .as_deref()
+                    .map(Apps::new)
+                    .unwrap_or_default(),
             },
             processes: platform.processes,
         }

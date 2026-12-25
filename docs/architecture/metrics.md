@@ -7,9 +7,13 @@ zero.
 | --- | --- | --- | --- | --- |
 | CPU, total and per logical processor | Share of time not idle | yes | yes | yes |
 | CPU clock | Effective speed, which rises above the rated one while boosting | yes | mean of all processors | no |
+| CPU kernel time, committed memory, disk response time | As Windows counts them | yes | no | no |
 | Process CPU | Share of the **whole machine**, as in Task Manager and WinMon | yes | yes | own processes |
 | Process memory | Working set or resident memory, including shared pages | yes | yes | own processes |
 | Memory | Total, in use, available | yes | yes | yes |
+| Process I/O | Files, networks and devices on Windows; files elsewhere | yes | own processes | own processes |
+| Process GPU use and memory | Its busiest engine, and dedicated memory | yes | no | no |
+| Process threads and handles | Number open | yes | no | no |
 | Swap or page file | Bytes in use | yes | yes | yes |
 | Disk capacity and throughput | Per volume | yes | yes | yes |
 | Disk active time | Share of the time a volume was busy | yes | yes | no, its gauge shows throughput |

@@ -72,7 +72,15 @@ fn reads_this_machine() {
         .iter()
         .find(|process| process.key.pid == std::process::id())
         .expect("this test's process");
-    assert!(own.memory.is_some_and(|memory| memory > 0));
-    assert!(own.cpu.is_some());
+    assert!(own.usage.memory.is_some_and(|memory| memory > 0));
+    assert!(own.usage.cpu.is_some());
+    assert!(!system.apps.top.is_empty());
+    if cfg!(windows) {
+        assert!(own.usage.threads.is_some() && own.usage.handles.is_some());
+        assert!(own.usage.read.is_some() && own.parent.is_some());
+        assert!(system.cpu.kernel.is_some());
+        let committed = system.memory.committed_percent().expect("committed memory");
+        assert!((1.0..=100.0).contains(&committed));
+    }
     assert!(!own.name.is_empty());
 }

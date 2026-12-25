@@ -8,6 +8,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::{chart::ChartKind, resources::Resource};
+
 pub const INTERVALS_MS: [u32; 4] = [500, 1_000, 2_000, 5_000];
 /// How long readings can be kept, and the time a chart can cover.
 pub const HISTORY_MINUTES: [u32; 4] = [2, 10, 30, 60];
@@ -156,6 +158,11 @@ pub struct Settings {
     pub palette: ChartPalette,
     pub gauges: Gauges,
     pub window: [f32; 2],
+    pub chart: ChartKind,
+    /// Resources left out of the chart.
+    pub chart_hidden: Vec<Resource>,
+    /// The large one of the Focus chart.
+    pub chart_focus: Resource,
     /// The time the chart covers. Never more than `history_minutes`.
     pub chart_minutes: u32,
     /// The time in which a gauge looks for its peak.
@@ -184,6 +191,9 @@ impl Default for Settings {
             palette: ChartPalette::Theme,
             gauges: Gauges::Bowl,
             window: [1_000.0, 860.0],
+            chart: ChartKind::Overlay,
+            chart_hidden: Vec::new(),
+            chart_focus: Resource::Cpu,
             chart_minutes: 2,
             peak_minutes: 2,
             chart_share: 1.0 / 2.25,

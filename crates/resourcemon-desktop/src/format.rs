@@ -1,6 +1,26 @@
 //! Readings as text. Missing readings are a dash, never zero.
 
+use std::time::SystemTime;
+
+use jiff::{Timestamp, tz::TimeZone};
+
 pub const MISSING: &str = "–";
+
+/// The local time of day.
+pub fn time(time: SystemTime) -> String {
+    Timestamp::try_from(time).map_or_else(
+        |_| MISSING.into(),
+        |time| {
+            let local = time.to_zoned_datetime(TimeZone::system());
+            local.strftime("%H:%M:%S").to_string()
+        },
+    )
+}
+
+/// A text for an axis, without a decimal place that says nothing.
+pub fn short(text: String) -> String {
+    text.replace(".0%", "%").replace(".0 ", " ")
+}
 
 pub fn percent(value: Option<f32>) -> String {
     value.map_or_else(|| MISSING.into(), |value| format!("{value:.1}%"))
@@ -100,6 +120,26 @@ pub fn ago(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn axis_texts_drop_empty_decimals() {
+        assert_eq!(short("25.0%".into()), "25%");
+        assert_eq!(short("2.5 MB/s".into()), "2.5 MB/s");
+        assert_eq!(short("20.0 KB/s".into()), "20 KB/s");
+    }
+
+    #[test]
+    fn times_of_day_are_local() {
+        let now = SystemTime::now();
+        // Seconds are the same in every time zone.
+        let seconds = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            % 60;
+        assert!(time(now).ends_with(&format!(":{seconds:02}")));
+        assert_eq!(time(now).len(), 8);
+    }
 
     #[test]
     fn missing_is_not_zero() {

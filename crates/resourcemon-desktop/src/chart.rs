@@ -1,31 +1,163 @@
 //! The chart, drawn as WinMon's `CpuGraph.cs` draws it.
 
-use eframe::egui::{
-    Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Response, RichText, Role, Sense, Shape,
-    Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, SystemTime},
 };
-use resourcemon_core::{History, SystemSample};
+
+use eframe::egui::{
+    self, Align2, Color32, EventFilter, FontId, Key, Mesh, Painter, Pos2, Rect, Response, RichText,
+    Role, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
+};
+use resourcemon_core::{App, DiskSample, History, SortKey, SystemSample};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     format,
     resources::{Devices, Resource},
-    theme::Palette,
-    widgets::Unit,
+    theme::{self, Palette},
+    widgets::{Unit, round_up},
 };
 
-/// Room for the labels: left, top, right and bottom.
-const MARGIN: [f32; 4] = [46.0, 14.0, 10.0, 26.0];
 const LABEL: f32 = 12.0;
+/// Programs that the Top processes chart shows on their own.
+const TOP: usize = 5;
+/// The width of one column of the heatmap and of the Top processes chart.
+const COLUMN: f32 = 2.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChartKind {
+    Overlay,
+    SmallMultiples,
+    Heatmap,
+    Focus,
+    LogicalProcessors,
+    TopProcesses,
+}
+
+impl ChartKind {
+    /// Each with its name and what it is for.
+    pub const ALL: [(Self, &str, &str); 6] = [
+        (
+            Self::Overlay,
+            "Overlay",
+            "Compare resource activity on one graph.",
+        ),
+        (
+            Self::SmallMultiples,
+            "Small multiples",
+            "Give each visible resource its own aligned graph.",
+        ),
+        (
+            Self::Heatmap,
+            "Heatmap",
+            "Spot busy periods by color intensity; stronger color means more activity.",
+        ),
+        (
+            Self::Focus,
+            "Focus",
+            "Enlarge one resource. Use the chart options to show others in smaller graphs below.",
+        ),
+        (
+            Self::LogicalProcessors,
+            "Logical processors",
+            "See a separate CPU graph for each logical processor.",
+        ),
+        (
+            Self::TopProcesses,
+            "Top processes",
+            "See the five busiest programs stacked over time, ranked by the Processes sort.",
+        ),
+    ];
+
+    pub fn name(self) -> &'static str {
+        let named = Self::ALL.iter().find(|(kind, ..)| *kind == self);
+        named.map_or("", |(_, name, _)| name)
+    }
+}
+
+/// The moment that the chart shows, if it is not the present.
+#[derive(Default)]
+pub struct Review {
+    /// The right edge while paused, in elapsed seconds.
+    until: Option<f64>,
+    selected: Option<f64>,
+    /// The program that each color of the Top processes chart stands for. It keeps it while it stays among them.
+    slots: [Option<Arc<str>>; TOP],
+}
+
+impl Review {
+    pub fn paused(&self) -> bool {
+        self.until.is_some()
+    }
+
+    pub fn until(&self) -> Option<f64> {
+        self.until
+    }
+
+    pub fn selected(&self) -> Option<f64> {
+        self.selected
+    }
+
+    pub fn select(&mut self, elapsed: f64) {
+        self.selected = Some(elapsed);
+    }
+
+    /// Stops the chart where it is now, and keeps its readings.
+    pub fn pause(&mut self, history: &mut History, seconds: f64) {
+        self.until = history.latest().map(|sample| sample.elapsed);
+        self.hold(history, seconds);
+    }
+
+    /// Keeps the readings of the time shown.
+    pub fn hold(&self, history: &mut History, seconds: f64) {
+        history.hold(self.until.map(|until| until - seconds));
+    }
+
+    pub fn resume(&mut self, history: &mut History) {
+        self.until = None;
+        self.selected = None;
+        history.hold(None);
+    }
+}
 
 /// What a chart shows and in which colors.
 pub struct Chart<'a> {
     pub history: &'a History,
     pub devices: &'a Devices,
     pub palette: &'a Palette,
+    pub kind: ChartKind,
+    pub shown: &'a [Resource],
+    pub focus: Resource,
+    /// What the Top processes chart ranks by.
+    pub sort: SortKey,
     pub seconds: f64,
 }
 
-/// The area of a plot and the time it covers.
+type Metric<'a> = Box<dyn Fn(&SystemSample) -> Option<f64> + 'a>;
+
+/// One series and where it is drawn.
+struct Trace<'a> {
+    area: Rect,
+    /// The value at the upper edge.
+    top: f64,
+    color: Color32,
+    dashed: bool,
+    /// How strongly to fill the area below the line.
+    wash: f32,
+    metric: Metric<'a>,
+}
+
+/// A row of the chart with its name on the left.
+struct Lane {
+    area: Rect,
+    name: String,
+    scale: Option<String>,
+    color: Color32,
+}
+
 struct Plot<'a> {
     painter: Painter,
     area: Rect,
@@ -34,190 +166,972 @@ struct Plot<'a> {
     palette: &'a Palette,
 }
 
-impl Chart<'_> {
-    /// Every resource in one plot. Percentages share its scale, and each rate has its own.
-    pub fn overlay(&self, ui: &mut Ui, size: Vec2) -> Response {
-        let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-        let to = self.history.latest().map_or(0.0, |sample| sample.elapsed);
-        let plot = Plot {
+/// Everything that a pointer or a selected moment has to know about a drawn chart.
+#[derive(Default)]
+struct Drawn<'a> {
+    /// The areas with a time axis of their own.
+    graphs: Vec<Rect>,
+    traces: Vec<Trace<'a>>,
+}
+
+impl<'a> Chart<'a> {
+    /// Draws the chart and lets the user choose a moment on it. Returns that moment.
+    pub fn show(&self, ui: &mut Ui, size: Vec2, review: &mut Review) -> Option<f64> {
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        let to = review
+            .until
+            .or(self.history.latest().map(|sample| sample.elapsed))
+            .unwrap_or(0.0);
+        let left = match self.kind {
+            ChartKind::Overlay => 46.0,
+            ChartKind::LogicalProcessors => 8.0,
+            _ => 88.0,
+        };
+        let above = if self.kind == ChartKind::TopProcesses {
+            28.0
+        } else {
+            14.0
+        };
+        let mut plot = Plot {
             painter: ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())),
-            area: Rect::from_min_max(
-                rect.min + vec2(MARGIN[0], MARGIN[1]),
-                rect.max - vec2(MARGIN[2], MARGIN[3]),
-            ),
+            area: Rect::from_min_max(rect.min + vec2(left, above), rect.max - vec2(10.0, 26.0)),
             from: to - self.seconds,
             to,
             palette: self.palette,
         };
+        if response.has_focus() {
+            let line = Stroke::new(1.0, self.palette.accent);
+            let inside = egui::StrokeKind::Inside;
+            plot.painter.rect_stroke(rect.shrink(1.0), 2, line, inside);
+        }
+        self.describe(&response, review);
         if !plot.area.is_positive() {
-            return response;
+            return None;
         }
-        plot.guides(self.seconds);
+        self.time_axis(&plot, review.paused());
+        let drawn = if self.kind == ChartKind::TopProcesses {
+            self.top_processes(&mut plot, rect, &mut review.slots)
+        } else if self.kind == ChartKind::LogicalProcessors {
+            self.logical_processors(&plot)
+        } else if self.shown.is_empty() {
+            plot.message("No resource is chosen in the chart options.");
+            Drawn::default()
+        } else if self.kind == ChartKind::Overlay {
+            self.overlay(&plot)
+        } else if self.kind == ChartKind::Focus {
+            self.focus(&plot)
+        } else {
+            self.lanes(&plot)
+        };
+        if let Some(sample) = review.selected.and_then(|at| self.history.nearest(at)) {
+            plot.mark(&drawn, sample, true);
+        }
+        let slots = review.slots.clone();
+        self.choose(ui, &plot, &drawn, response, review, &slots)
+    }
 
-        let shown: Vec<Resource> = self.devices.shown().collect();
-        let mut scale_label = plot.area.right_top() + vec2(-4.0, 4.0);
-        for resource in &shown {
-            let metric = |sample: &SystemSample| self.devices.value(*resource, sample);
-            let unit = self.devices.unit(*resource);
-            let samples = self.history.between(plot.from, plot.to);
-            let top = unit.axis_top(samples.filter_map(metric).fold(0.0, f64::max));
-            if unit == Unit::Rate {
-                let name = self.devices.name(*resource);
-                let text = format!("{name} scale 0–{}", format::rate(Some(top)));
-                let color = resource.color(&self.palette.readout);
-                plot.text(scale_label, Align2::RIGHT_TOP, text, color);
-                scale_label.y += LABEL + 4.0;
-            }
-            plot.line(
-                self.history,
-                &metric,
-                top,
-                resource.color(&self.palette.chart),
-                *resource == Resource::SecondDisk,
-                // More than two of them stack into a gray film.
-                shown.len() <= 2,
+    fn time_axis(&self, plot: &Plot<'_>, clock: bool) {
+        for quarter in 0..=4_u8 {
+            let part = f32::from(quarter) / 4.0;
+            let at = pos2(
+                plot.area.left() + plot.area.width() * part,
+                plot.area.bottom() + 6.0,
             );
+            // Labels at every quarter would touch in a narrow window.
+            let narrow = plot.area.width() < 320.0 && quarter % 2 == 1;
+            let align = match quarter {
+                0 => Align2::LEFT_TOP,
+                4 => Align2::RIGHT_TOP,
+                _ => Align2::CENTER_TOP,
+            };
+            if narrow || (quarter == 4 && !clock) {
+                continue;
+            }
+            let text = if clock {
+                let moment = plot.from + f64::from(part) * self.seconds;
+                self.clock(moment).unwrap_or_default()
+            } else {
+                let time = format::length(self.seconds * f64::from(1.0 - part));
+                if quarter == 0 {
+                    format!("{time} ago")
+                } else {
+                    time
+                }
+            };
+            plot.text(at, align, text, self.palette.weak);
+        }
+    }
+
+    /// The time of day at a moment on the chart.
+    pub fn clock(&self, elapsed: f64) -> Option<String> {
+        let sample = self.history.nearest(elapsed)?;
+        let away = Duration::try_from_secs_f64((elapsed - sample.elapsed).abs()).ok()?;
+        let time: SystemTime = if elapsed < sample.elapsed {
+            sample.time?.checked_sub(away)?
+        } else {
+            sample.time?.checked_add(away)?
+        };
+        Some(format::time(time))
+    }
+
+    /// The highest value on the axis of `metric`.
+    fn top(&self, plot: &Plot<'_>, unit: Unit, metric: &Metric<'_>) -> f64 {
+        let samples = self.history.between(plot.from, plot.to);
+        unit.axis_top(samples.filter_map(metric).fold(0.0, f64::max))
+    }
+
+    fn trace(&self, plot: &Plot<'_>, area: Rect, resource: Resource, wash: f32) -> Trace<'a> {
+        let devices = self.devices;
+        let metric: Metric<'a> = Box::new(move |sample| devices.value(resource, sample));
+        Trace {
+            area,
+            top: self.top(plot, devices.unit(resource), &metric),
+            color: resource.color(&self.palette.chart),
+            dashed: resource == Resource::SecondDisk,
+            wash,
+            metric,
+        }
+    }
+
+    /// Every resource in one plot. Percentages share its scale, and each rate has its own.
+    fn overlay(&self, plot: &Plot<'_>) -> Drawn<'a> {
+        plot.guides(plot.area, |part| format!("{:.0}%", 100.0 * part));
+        // More than two of them stack into a gray film.
+        let wash = if self.shown.len() <= 2 { 0.10 } else { 0.0 };
+        let mut traces = Vec::new();
+        let mut label = plot.area.right_top() + vec2(-4.0, 4.0);
+        for resource in self.shown {
+            let trace = self.trace(plot, plot.area, *resource, wash);
+            if self.devices.unit(*resource) == Unit::Rate {
+                let name = self.devices.name(*resource);
+                let text = format!("{name} scale {}", Unit::Rate.scale(trace.top));
+                let color = resource.color(&self.palette.readout);
+                plot.text(label, Align2::RIGHT_TOP, text, color);
+                label.y += LABEL + 4.0;
+            }
+            plot.line(self.history, &trace);
+            traces.push(trace);
+        }
+        Drawn {
+            graphs: vec![plot.area],
+            traces,
+        }
+    }
+
+    /// One row for each resource, as lines or as shades.
+    fn lanes(&self, plot: &Plot<'_>) -> Drawn<'a> {
+        plot.surface(plot.area);
+        let height = plot.area.height() / self.shown.len() as f32;
+        let mut traces = Vec::new();
+        for (row, resource) in self.shown.iter().enumerate() {
+            let top = plot.area.top() + height * row as f32;
+            let area = Rect::from_x_y_ranges(plot.area.x_range(), top..=top + height);
+            let trace = self.trace(plot, area.shrink2(vec2(0.0, 3.0)), *resource, 0.10);
+            self.lane(plot, area, *resource, trace.top);
+            if self.kind == ChartKind::Heatmap {
+                plot.heat(self.history, &trace);
+            } else {
+                plot.line(self.history, &trace);
+            }
+            traces.push(trace);
+        }
+        Drawn {
+            graphs: vec![plot.area],
+            traces: if self.kind == ChartKind::Heatmap {
+                Vec::new()
+            } else {
+                traces
+            },
+        }
+    }
+
+    fn lane(&self, plot: &Plot<'_>, area: Rect, resource: Resource, top: f64) {
+        plot.lane(&Lane {
+            area,
+            name: self.devices.name(resource),
+            scale: Some(self.devices.unit(resource).scale(top)),
+            color: resource.color(&self.palette.readout),
+        });
+    }
+
+    /// One large resource with what else is known about it, and the others in small rows below.
+    fn focus(&self, plot: &Plot<'_>) -> Drawn<'a> {
+        let resource = if self.shown.contains(&self.focus) {
+            self.focus
+        } else {
+            self.shown[0]
+        };
+        let others: Vec<Resource> = self
+            .shown
+            .iter()
+            .copied()
+            .filter(|other| *other != resource)
+            .collect();
+        let disk = matches!(resource, Resource::Disk | Resource::SecondDisk);
+        let mut main = plot.area;
+        if disk || !others.is_empty() {
+            main.set_height(main.height() * 0.55);
         }
 
+        let devices = self.devices;
+        let color = resource.color(&self.palette.chart);
+        let unit = devices.unit(resource);
+        let mut first = self.trace(plot, main, resource, 0.10);
+        first.dashed = false;
+        let mut traces = Vec::new();
+        let mut legend: Vec<(&str, Color32, bool)> = Vec::new();
+        let second =
+            |metric: Metric<'a>, top: f64, dashed: bool, color: Color32, wash: f32| Trace {
+                area: main,
+                top,
+                color,
+                dashed,
+                wash,
+                metric,
+            };
+        match resource {
+            Resource::Cpu => {
+                let kernel: Metric = Box::new(|sample| sample.cpu.kernel.map(f64::from));
+                traces.push(first);
+                traces.push(second(kernel, 100.0, true, color, 0.12));
+                legend = vec![("Total", color, false), ("Kernel", color, true)];
+            }
+            Resource::Memory => {
+                let committed: Metric =
+                    Box::new(|sample| sample.memory.committed_percent().map(f64::from));
+                let weak = self.palette.weak;
+                first.wash = 0.2;
+                traces.push(first);
+                traces.push(second(committed, 100.0, true, weak, 0.0));
+                legend = vec![("In use", color, false), ("Committed", weak, true)];
+            }
+            Resource::Network => {
+                let receive: Metric = Box::new(|sample| devices.network(sample)?.receive);
+                let transmit: Metric = Box::new(|sample| devices.network(sample)?.transmit);
+                traces.push(second(receive, first.top, false, color, 0.10));
+                traces.push(second(transmit, first.top, true, color, 0.0));
+                legend = vec![("↓", color, false), ("↑", color, true)];
+            }
+            Resource::Gpu => {
+                let memory: Metric =
+                    Box::new(|sample| devices.gpu(sample)?.memory_percent().map(f64::from));
+                let weak = self.palette.weak;
+                traces.push(first);
+                traces.push(second(memory, 100.0, true, weak, 0.0));
+                legend = vec![("Use", color, false), ("Memory", weak, true)];
+            }
+            Resource::Disk | Resource::SecondDisk => traces.push(first),
+        }
+        // A second line that this system has no readings for is left out of the legend too.
+        let has_readings = |trace: &Trace<'_>| {
+            let mut samples = self.history.between(plot.from, plot.to);
+            samples.any(|sample| (trace.metric)(sample).is_some())
+        };
+        if traces.len() == 2 && !has_readings(&traces[1]) {
+            traces.pop();
+            legend.clear();
+        }
+        let top = traces[0].top;
+        plot.guides(main, |part| match unit {
+            Unit::Percent => format!("{:.0}%", 100.0 * part),
+            Unit::Rate => format::short(unit.text(top * f64::from(part))),
+        });
+
+        // The rows below: details of a disk at twice the height, then the other resources.
+        let details = if disk { 2 } else { 0 };
+        let height = plot.area.height() * 0.41 / (details * 2 + others.len()).max(1) as f32;
+        let mut y = plot.area.top() + plot.area.height() * 0.59;
+        let mut row = |height: f32| {
+            let area = Rect::from_x_y_ranges(plot.area.x_range(), y..=y + height);
+            plot.surface(area);
+            y += height;
+            area
+        };
+        if disk {
+            let read: Metric<'a> = Box::new(move |sample| devices.disk(resource, sample)?.read);
+            let write: Metric<'a> = Box::new(move |sample| devices.disk(resource, sample)?.write);
+            let both: Metric<'_> = Box::new(|sample| {
+                devices
+                    .disk(resource, sample)
+                    .and_then(DiskSample::throughput)
+            });
+            let response: Metric<'a> =
+                Box::new(move |sample| devices.disk(resource, sample)?.response_ms);
+            let samples = self.history.between(plot.from, plot.to);
+            let slowest = round_up(samples.filter_map(&response).fold(1.0, f64::max));
+            let top = self.top(plot, Unit::Rate, &both);
+            for (name, scale, top, metrics) in [
+                ("I/O", Unit::Rate.scale(top), top, vec![read, write]),
+                (
+                    "Response",
+                    format!("0–{slowest} ms"),
+                    slowest,
+                    vec![response],
+                ),
+            ] {
+                let area = row(height * 2.0);
+                plot.lane(&Lane {
+                    area,
+                    name: name.into(),
+                    scale: Some(scale),
+                    color: self.palette.text,
+                });
+                for (index, metric) in metrics.into_iter().enumerate() {
+                    traces.push(Trace {
+                        area: area.shrink2(vec2(0.0, 3.0)),
+                        top,
+                        color,
+                        dashed: index == 1,
+                        wash: 0.0,
+                        metric,
+                    });
+                }
+            }
+            legend = vec![("Read", color, false), ("Write", color, true)];
+        }
+        for other in others {
+            let area = row(height);
+            plot.lane(&Lane {
+                area,
+                name: devices.name(other),
+                scale: None,
+                color: other.color(&self.palette.readout),
+            });
+            traces.push(self.trace(plot, area.shrink2(vec2(0.0, 3.0)), other, 0.0));
+        }
+        for trace in &traces {
+            plot.line(self.history, trace);
+        }
+        let name = devices.name(resource);
+        let name = plot.text(
+            main.left_top() + vec2(6.0, 4.0),
+            Align2::LEFT_TOP,
+            name,
+            resource.color(&self.palette.readout),
+        );
+        plot.legend(name.right_top() + vec2(14.0, 0.0), main.right(), &legend);
+        Drawn {
+            graphs: vec![plot.area],
+            traces,
+        }
+    }
+
+    /// A grid with a small graph for each logical processor.
+    fn logical_processors(&self, plot: &Plot<'_>) -> Drawn<'a> {
+        let samples = self.history.between(plot.from, plot.to);
+        let count = samples.map(|sample| sample.cpu.logical.len()).max();
+        let count = count.unwrap_or(0);
+        if count == 0 {
+            plot.message("This system does not report logical processors separately.");
+            return Drawn::default();
+        }
+        let color = Resource::Cpu.color(&self.palette.chart);
+        let mut drawn = Drawn::default();
+        for (index, cell) in cells(plot.area, count).into_iter().enumerate() {
+            let border = Stroke::new(1.0, self.palette.border);
+            let inside = egui::StrokeKind::Middle;
+            plot.painter
+                .rect(cell, 0, self.palette.card, border, inside);
+            let name = format!("CPU {index}");
+            let dense = cell.height() < 36.0;
+            let graph = if dense {
+                let align = Align2::LEFT_CENTER;
+                let at = cell.left_center() + vec2(4.0, 0.0);
+                plot.text(at, align, name, self.palette.text);
+                Rect::from_min_max(cell.min + vec2(52.0, 2.0), cell.max - vec2(2.0, 2.0))
+            } else {
+                let latest = self.history.between(plot.from, plot.to).next_back();
+                let value = latest.and_then(|sample| sample.cpu.logical.get(index).copied());
+                let (left, right) = (cell.left_top(), cell.right_top());
+                let text = self.palette.text;
+                plot.text(left + vec2(4.0, 2.0), Align2::LEFT_TOP, name, text);
+                let value = value.map_or(format::MISSING.into(), |value| format!("{value:.0}%"));
+                plot.text(right + vec2(-4.0, 2.0), Align2::RIGHT_TOP, value, text);
+                Rect::from_min_max(cell.min + vec2(3.0, 18.0), cell.max - vec2(3.0, 3.0))
+            };
+            // Keeps its place in the list, so that a graph's index is that of its processor.
+            drawn.graphs.push(graph);
+            if !graph.is_positive() {
+                continue;
+            }
+            if !dense {
+                plot.grid(graph, 0.4);
+            }
+            let trace = Trace {
+                area: graph,
+                top: 100.0,
+                color,
+                dashed: false,
+                wash: 0.10,
+                metric: Box::new(move |sample| {
+                    sample.cpu.logical.get(index).copied().map(Into::into)
+                }),
+            };
+            plot.line(self.history, &trace);
+        }
+        drawn
+    }
+
+    /// What the Top processes chart can rank by: thread and handle counts, names and IDs fall back to CPU.
+    fn ranked(&self) -> (SortKey, &'static str) {
+        match self.sort {
+            SortKey::Memory => (SortKey::Memory, "Memory"),
+            SortKey::GpuMemory => (SortKey::GpuMemory, "GPU memory"),
+            SortKey::Io => (SortKey::Io, "I/O"),
+            SortKey::Gpu => (SortKey::Gpu, "GPU"),
+            _ => (SortKey::Cpu, "CPU"),
+        }
+    }
+
+    /// The five programs that used most over the time shown, stacked, with all others above them.
+    fn top_processes(
+        &self,
+        plot: &mut Plot<'_>,
+        rect: Rect,
+        slots: &mut [Option<Arc<str>>; TOP],
+    ) -> Drawn<'a> {
+        let (key, title) = self.ranked();
+        let mut totals: HashMap<&Arc<str>, f64> = HashMap::new();
+        for sample in self.history.between(plot.from, plot.to) {
+            for app in &sample.apps.top {
+                if let Some(value) = app.value(key).filter(|value| *value > 0.0) {
+                    *totals.entry(&app.name).or_default() += value;
+                }
+            }
+        }
+        let mut ranking: Vec<(&Arc<str>, f64)> = totals.into_iter().collect();
+        ranking.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        ranking.truncate(TOP);
+        for slot in slots.iter_mut() {
+            let stays = |name: &Arc<str>| ranking.iter().any(|(other, _)| *other == name);
+            if !slot.as_ref().is_some_and(stays) {
+                *slot = None;
+            }
+        }
+        for (name, _) in &ranking {
+            if !slots.iter().flatten().any(|slot| slot == *name)
+                && let Some(free) = slots.iter_mut().find(|slot| slot.is_none())
+            {
+                *free = Some((*name).clone());
+            }
+        }
+
+        // The legend can take two rows.
+        let weak = self.palette.weak;
+        let mut at = rect.min + vec2(8.0, 6.0);
+        let title = plot.text(at, Align2::LEFT_TOP, title.into(), self.palette.text);
+        at.x = title.right() + 14.0;
+        let names = slots.iter().enumerate();
+        let names = names.filter_map(|(slot, name)| Some((name.clone()?, self.slot_color(slot))));
+        for (name, color) in names.chain([("Other processes".into(), weak)]) {
+            let name = shortened(&name);
+            let galley = plot.layout(name, self.palette.text);
+            if at.x + 22.0 + galley.size().x > rect.right() - 4.0 && at.y < rect.top() + 10.0 {
+                at = rect.min + vec2(8.0, 24.0);
+                plot.area.min.y += 18.0;
+            }
+            let swatch = Rect::from_min_size(at + vec2(0.0, 3.0), vec2(14.0, 10.0));
+            plot.painter
+                .rect_filled(swatch, 1, color.gamma_multiply(0.75));
+            let width = galley.size().x;
+            let place = at + vec2(18.0, 0.0);
+            plot.painter.galley(place, galley, self.palette.text);
+            at.x += width + 32.0;
+        }
+        if !plot.area.is_positive() {
+            return Drawn::default();
+        }
+
+        let parts = self.stacks(plot, key, slots);
+        let peak = parts.iter().flatten().map(|(_, stack)| stack[TOP + 1]);
+        let peak = peak.fold(0.0, f64::max);
+        let top = match key {
+            SortKey::Cpu => scale(peak).min(100.0),
+            SortKey::Gpu => scale(peak),
+            _ if peak <= 0.0 => 1e6,
+            _ => scale(peak),
+        };
+        plot.guides(plot.area, |part| {
+            format::short(usage_text(key, Some(top * f64::from(part))))
+        });
+        if ranking.is_empty() {
+            plot.message("No process activity in this range.");
+        }
+        let painter = plot.painter.with_clip_rect(plot.area);
+        let bottom = plot.area.bottom();
+        let y = |value: f64| bottom - plot.area.height() * (value / top) as f32;
+        for part in &parts {
+            for layer in 0..=TOP {
+                let color = if layer < TOP {
+                    self.slot_color(layer).gamma_multiply(0.75)
+                } else {
+                    weak.gamma_multiply(0.4)
+                };
+                let mut mesh = Mesh::default();
+                for (index, (x, stack)) in (0_u32..).zip(part) {
+                    mesh.colored_vertex(pos2(*x, y(stack[layer + 1])), color);
+                    mesh.colored_vertex(pos2(*x, y(stack[layer])), color);
+                    if index > 0 {
+                        let corner = index * 2;
+                        mesh.add_triangle(corner - 2, corner - 1, corner);
+                        mesh.add_triangle(corner - 1, corner, corner + 1);
+                    }
+                }
+                painter.add(mesh);
+            }
+        }
+        Drawn {
+            graphs: vec![plot.area],
+            traces: Vec::new(),
+        }
+    }
+
+    /// The colors of the resources, in their order.
+    fn slot_color(&self, slot: usize) -> Color32 {
+        let colors = &self.palette.chart;
+        [
+            colors.cpu,
+            colors.memory,
+            colors.disk,
+            colors.network,
+            colors.gpu,
+        ][slot]
+    }
+
+    /// For each unbroken part, columns with the mean of their samples: where each layer begins and ends.
+    fn stacks(
+        &self,
+        plot: &Plot<'_>,
+        key: SortKey,
+        slots: &[Option<Arc<str>>; TOP],
+    ) -> Vec<Vec<(f32, [f64; TOP + 2])>> {
+        let layer = |app: &App| {
+            let slot = slots
+                .iter()
+                .position(|slot| slot.as_ref() == Some(&app.name));
+            slot.unwrap_or(TOP)
+        };
+        let parts = self.history.unbroken(plot.from, plot.to).into_iter();
+        parts
+            .map(|part| {
+                let column = |sample: &&SystemSample| (plot.x(sample.elapsed) / COLUMN).floor();
+                let columns = part.chunk_by(|a, b| column(a) == column(b));
+                columns
+                    .map(|samples| {
+                        let count = samples.len();
+                        let x = samples.iter().map(|sample| plot.x(sample.elapsed));
+                        let x = x.sum::<f32>() / count as f32;
+                        let mut stack = [0.0; TOP + 2];
+                        for sample in samples {
+                            for app in sample.apps.top.iter().chain(&sample.apps.rest) {
+                                stack[layer(app) + 1] +=
+                                    app.value(key).unwrap_or(0.0) / count as f64;
+                            }
+                        }
+                        for layer in 1..stack.len() {
+                            stack[layer] += stack[layer - 1];
+                        }
+                        (x, stack)
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn describe(&self, response: &Response, review: &Review) {
         response.widget_info(|| {
-            let sample = self.history.latest();
+            let sample = match review.selected {
+                Some(at) => self.history.nearest(at),
+                None => self.history.latest(),
+            };
             let values = sample.map(|sample| {
                 let value = |resource: &Resource| {
                     let name = self.devices.name(*resource);
                     format!("{name} {}", self.devices.text(*resource, sample))
                 };
-                shown.iter().map(value).collect::<Vec<_>>().join(", ")
+                self.shown.iter().map(value).collect::<Vec<_>>().join(", ")
             });
+            let when = match review.selected {
+                Some(at) => self.clock(at).unwrap_or_else(|| "The chosen moment".into()),
+                None => "Now".into(),
+            };
             let label = format!(
-                "Chart of the last {}. Now: {}",
+                "Chart of the last {}: {}. {when}: {}",
                 format::length(self.seconds),
+                self.kind.name(),
                 values.unwrap_or_else(|| "no readings".into())
             );
             WidgetInfo::labeled(Role::Image, true, label)
         });
-        self.pointer(&plot, response, &shown)
     }
 
-    /// Marks the moment under the pointer and lists its readings.
-    fn pointer(&self, plot: &Plot<'_>, response: Response, shown: &[Resource]) -> Response {
-        let Some(pointer) = response.hover_pos().filter(|at| plot.area.contains(*at)) else {
-            return response;
-        };
-        let part = f64::from((pointer.x - plot.area.left()) / plot.area.width());
+    /// Marks the moment under the pointer, lists its readings, and returns a moment chosen by a click or a key.
+    fn choose(
+        &self,
+        ui: &Ui,
+        plot: &Plot<'_>,
+        drawn: &Drawn<'_>,
+        response: Response,
+        review: &Review,
+        slots: &[Option<Arc<str>>; TOP],
+    ) -> Option<f64> {
+        if response.has_focus() {
+            let filter = EventFilter {
+                horizontal_arrows: true,
+                ..Default::default()
+            };
+            ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
+            let steps = ui.input(|input| {
+                input.num_presses(Key::ArrowRight) as isize
+                    - input.num_presses(Key::ArrowLeft) as isize
+            });
+            if steps != 0 {
+                let current = review.selected.unwrap_or(plot.to);
+                let next = self.history.step(current, steps)?.elapsed;
+                return Some(next.clamp(plot.from, plot.to));
+            }
+        }
+        let pointer = response.hover_pos()?;
+        let (index, graph) = drawn
+            .graphs
+            .iter()
+            .enumerate()
+            .find(|(_, graph)| graph.contains(pointer))?;
+        let part = f64::from((pointer.x - graph.left()) / graph.width());
         let at = plot.from + part * (plot.to - plot.from);
         // Beyond this there are no readings, such as before the application started.
         let near = (self.seconds / 40.0).max(3.0);
-        let Some(sample) = self
+        let sample = self
             .history
             .nearest(at)
-            .filter(|sample| (sample.elapsed - at).abs() <= near)
-        else {
-            return response;
-        };
-        let line = Stroke::new(1.0, self.palette.weak);
-        plot.painter
-            .vline(plot.x(sample.elapsed), plot.area.y_range(), line);
+            .filter(|sample| (sample.elapsed - at).abs() <= near)?;
+        plot.mark(drawn, sample, false);
+        let clicked = response.clicked();
+        if clicked {
+            response.request_focus();
+        }
         response.on_hover_ui_at_pointer(|ui| {
-            ui.label(RichText::new(format::ago(sample.elapsed - plot.to)).strong());
-            for resource in shown {
+            let ago = format::ago(sample.elapsed - plot.to);
+            let clock = self.clock(sample.elapsed);
+            let when = match clock {
+                Some(clock) if review.paused() => clock,
+                Some(clock) => format!("{ago} · {clock}"),
+                None => ago,
+            };
+            ui.label(RichText::new(when).strong());
+            for (color, name, value) in self.values(sample, index, slots) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().interact_size.y = 14.0;
                     let (key, _) = ui.allocate_exact_size(vec2(10.0, 3.0), Sense::hover());
-                    let color = resource.color(&self.palette.chart);
                     ui.painter().rect_filled(key, 1, color);
-                    let name = self.devices.name(*resource);
-                    let value = self.devices.text(*resource, sample);
                     ui.label(format!("{name}  {value}"));
                 });
             }
-        })
+        });
+        clicked.then_some(sample.elapsed)
+    }
+
+    /// What the hint lists for a moment. `graph` is the one under the pointer.
+    fn values(
+        &self,
+        sample: &SystemSample,
+        graph: usize,
+        slots: &[Option<Arc<str>>; TOP],
+    ) -> Vec<(Color32, String, String)> {
+        match self.kind {
+            ChartKind::LogicalProcessors => {
+                let value = format::percent(sample.cpu.logical.get(graph).copied());
+                let color = Resource::Cpu.color(&self.palette.chart);
+                vec![(color, format!("CPU {graph}"), value)]
+            }
+            ChartKind::TopProcesses => {
+                let (key, _) = self.ranked();
+                let mut others = 0.0;
+                let mut values = [0.0; TOP];
+                for app in sample.apps.top.iter().chain(&sample.apps.rest) {
+                    let slot = slots
+                        .iter()
+                        .position(|slot| slot.as_ref() == Some(&app.name));
+                    let value = app.value(key).unwrap_or(0.0);
+                    *slot.map_or(&mut others, |slot| &mut values[slot]) += value;
+                }
+                let named = slots.iter().zip(values).enumerate();
+                let named = named.filter_map(|(slot, (name, value))| {
+                    Some((self.slot_color(slot), shortened(name.as_ref()?), value))
+                });
+                let rest = (self.palette.weak, "Other processes".into(), others);
+                named
+                    .chain([rest])
+                    .map(|(color, name, value)| (color, name, usage_text(key, Some(value))))
+                    .collect()
+            }
+            _ => self
+                .shown
+                .iter()
+                .map(|resource| {
+                    let color = resource.color(&self.palette.chart);
+                    let mut value = self.devices.text(*resource, sample);
+                    if *resource == Resource::Network {
+                        value = format!("{value}  {}", self.devices.detail(*resource, sample));
+                    }
+                    (color, self.devices.name(*resource), value)
+                })
+                .collect(),
+        }
     }
 }
 
 impl Plot<'_> {
     fn x(&self, elapsed: f64) -> f32 {
+        self.x_in(self.area, elapsed)
+    }
+
+    fn x_in(&self, area: Rect, elapsed: f64) -> f32 {
         let part = (elapsed - self.from) / (self.to - self.from);
-        self.area.left() + self.area.width() * part as f32
+        area.left() + area.width() * part as f32
     }
 
-    fn text(&self, at: Pos2, align: Align2, text: String, color: Color32) {
+    fn layout(&self, text: String, color: Color32) -> Arc<egui::Galley> {
         self.painter
-            .text(at, align, text, FontId::proportional(LABEL), color);
+            .layout_no_wrap(text, FontId::proportional(LABEL), color)
     }
 
-    /// The surface, lines at every quarter, and the labels of both axes.
-    fn guides(&self, seconds: f64) {
-        let (area, palette) = (self.area, self.palette);
-        self.painter.rect_filled(area, 0, palette.card);
+    fn text(&self, at: Pos2, align: Align2, text: String, color: Color32) -> Rect {
+        self.painter
+            .text(at, align, text, FontId::proportional(LABEL), color)
+    }
+
+    fn message(&self, text: &str) {
+        let at = self.area.center();
+        self.text(at, Align2::CENTER_CENTER, text.into(), self.palette.weak);
+    }
+
+    /// The background with lines at every quarter of the time.
+    fn surface(&self, area: Rect) {
+        self.painter.rect_filled(area, 0, self.palette.card);
+        let line = Stroke::new(1.0, self.palette.border);
         for quarter in 0..=4_u8 {
+            let x = area.left() + area.width() * f32::from(quarter) / 4.0;
+            self.painter.vline(x, area.y_range(), line);
+        }
+        self.painter.hline(area.x_range(), area.top(), line);
+        self.painter.hline(area.x_range(), area.bottom(), line);
+    }
+
+    /// Fine lines inside a small graph.
+    fn grid(&self, area: Rect, width: f32) {
+        let line = Stroke::new(width, self.palette.border);
+        for quarter in 1..4_u8 {
             let part = f32::from(quarter) / 4.0;
             let y = area.top() + area.height() * part;
-            let line = Stroke::new(1.0, palette.border);
             self.painter.hline(area.x_range(), y, line);
-            let label = pos2(area.left() - 8.0, y);
-            // A low chart has room for fewer labels.
-            let every = match area.height() {
-                ..32.0 => 4,
-                32.0..64.0 => 2,
-                _ => 1,
-            };
-            if quarter % every == 0 {
-                let text = format!("{}%", 100 - 25 * quarter);
-                self.text(label, Align2::RIGHT_CENTER, text, palette.weak);
-            }
-
-            let x = area.left() + area.width() * part;
-            self.painter.vline(x, area.y_range(), line);
-            // Labels at every quarter would touch in a narrow window.
-            let narrow = area.width() < 320.0 && quarter % 2 == 1;
-            if quarter == 4 || narrow {
-                continue;
-            }
-            let time = format::length(seconds * f64::from(1.0 - part));
-            let (align, text) = if quarter == 0 {
-                (Align2::LEFT_TOP, format!("{time} ago"))
-            } else {
-                (Align2::CENTER_TOP, time)
-            };
-            self.text(pos2(x, area.bottom() + 6.0), align, text, palette.weak);
         }
     }
 
-    fn line(
-        &self,
-        history: &History,
-        metric: &dyn Fn(&SystemSample) -> Option<f64>,
-        top: f64,
-        color: Color32,
-        dashed: bool,
-        wash: bool,
-    ) {
-        let painter = self.painter.with_clip_rect(
-            self.area
-                .expand2(vec2(0.0, 1.0))
-                .intersect(self.painter.clip_rect()),
-        );
+    /// A surface with lines at every quarter of its height, and what `text` says for that part of the scale.
+    fn guides(&self, area: Rect, text: impl Fn(f32) -> String) {
+        self.surface(area);
+        self.grid(area, 1.0);
+        // A low chart has room for fewer labels.
+        let every = match area.height() {
+            ..32.0 => 4,
+            32.0..64.0 => 2,
+            _ => 1,
+        };
+        for quarter in (0..=4_u8).step_by(every) {
+            let part = f32::from(quarter) / 4.0;
+            let at = pos2(area.left() - 8.0, area.bottom() - area.height() * part);
+            self.text(at, Align2::RIGHT_CENTER, text(part), self.palette.weak);
+        }
+    }
+
+    fn lane(&self, lane: &Lane) {
+        let line = Stroke::new(1.0, self.palette.border);
+        self.painter
+            .hline(lane.area.x_range(), lane.area.top(), line);
+        let at = lane.area.left_center() - vec2(8.0, 0.0);
+        let scale = lane.scale.as_ref().filter(|_| lane.area.height() >= 28.0);
+        let Some(scale) = scale else {
+            // Low rows get smaller names, so that these do not touch.
+            let font = FontId::proportional((lane.area.height() - 1.0).clamp(8.0, LABEL));
+            let align = Align2::RIGHT_CENTER;
+            self.painter.text(at, align, &lane.name, font, lane.color);
+            return;
+        };
+        self.text(at, Align2::RIGHT_BOTTOM, lane.name.clone(), lane.color);
+        self.text(at, Align2::RIGHT_TOP, scale.clone(), self.palette.weak);
+    }
+
+    /// Short samples of lines with their names. Leaves out those that do not fit.
+    fn legend(&self, mut at: Pos2, right: f32, items: &[(&str, Color32, bool)]) {
+        for (name, color, dashed) in items {
+            let galley = self.layout((*name).into(), self.palette.text);
+            let width = galley.size().x;
+            if at.x + 20.0 + width > right - 5.0 {
+                return;
+            }
+            let line = [at + vec2(0.0, 8.0), at + vec2(16.0, 8.0)];
+            let stroke = Stroke::new(1.5, *color);
+            if *dashed {
+                self.painter
+                    .extend(Shape::dashed_line(&line, stroke, 5.0, 3.0));
+            } else {
+                self.painter.line_segment(line, stroke);
+            }
+            self.painter
+                .galley(at + vec2(20.0, 0.0), galley, self.palette.text);
+            at.x += width + 34.0;
+        }
+    }
+
+    fn line(&self, history: &History, trace: &Trace<'_>) {
+        let area = trace.area;
+        let clip = area.expand2(vec2(0.0, 1.0));
+        let painter = self
+            .painter
+            .with_clip_rect(clip.intersect(self.painter.clip_rect()));
         // Two points for every two pixels is as much as a line can show.
-        let resolution = (self.to - self.from) / f64::from(self.area.width()) * 2.0;
-        let bottom = self.area.bottom();
-        for run in history.runs(self.from, self.to, resolution, metric) {
+        let resolution = (self.to - self.from) / f64::from(area.width()) * 2.0;
+        for run in history.runs(self.from, self.to, resolution, &trace.metric) {
             let line: Vec<Pos2> = run
                 .into_iter()
-                .map(|[at, value]| {
-                    let level = (value / top).clamp(0.0, 1.0) as f32;
-                    pos2(self.x(at), bottom - self.area.height() * level)
-                })
+                .map(|[at, value]| pos2(self.x_in(area, at), trace.y(value)))
                 .collect();
-            if wash {
-                painter.add(below(&line, bottom, color.gamma_multiply(0.10)));
+            if trace.wash > 0.0 {
+                let color = trace.color.gamma_multiply(trace.wash);
+                painter.add(below(&line, area.bottom(), color));
             }
-            let stroke = Stroke::new(1.5, color);
-            if dashed {
+            let stroke = Stroke::new(1.5, trace.color);
+            if trace.dashed {
                 painter.extend(Shape::dashed_line(&line, stroke, 5.0, 3.0));
             } else {
                 painter.add(Shape::line(line, stroke));
             }
         }
+    }
+
+    /// Shades each column by its highest reading, in twelve steps.
+    fn heat(&self, history: &History, trace: &Trace<'_>) {
+        let area = trace.area;
+        let count = (area.width() / COLUMN).ceil().max(0.0) as usize;
+        let mut levels: Vec<Option<u8>> = vec![None; count];
+        let column = |at: f64| ((self.x_in(area, at) - area.left()) / COLUMN).max(0.0) as usize;
+        for run in history.runs(self.from, self.to, 0.0, &trace.metric) {
+            let mut before = run[0][0];
+            for [at, value] in run {
+                let level = (value / trace.top * 12.0).ceil().clamp(0.0, 12.0) as u8;
+                // A reading stands for the time since the one before it.
+                let first = column(before).min(count.saturating_sub(1));
+                let last = column(at).min(count.saturating_sub(1));
+                for cell in levels.get_mut(first..=last).into_iter().flatten() {
+                    *cell = (*cell).max(Some(level));
+                }
+                before = at;
+            }
+        }
+        let mut start = 0;
+        for cells in levels.chunk_by(|a, b| a == b) {
+            let end = start + cells.len();
+            if let Some(level) = cells[0] {
+                let x = |column: usize| area.left() + column as f32 * COLUMN;
+                let right = x(end).min(area.right());
+                let cell = Rect::from_x_y_ranges(x(start)..=right, area.y_range());
+                let color = trace.color.gamma_multiply(0.08 + f32::from(level) * 0.075);
+                self.painter.rect_filled(cell, 0, color);
+            }
+            start = end;
+        }
+    }
+
+    /// A line at the time of a sample, and dots on the lines of a chosen one.
+    fn mark(&self, drawn: &Drawn<'_>, sample: &SystemSample, chosen: bool) {
+        for graph in &drawn.graphs {
+            let x = self.x_in(*graph, sample.elapsed);
+            if !graph.x_range().contains(x) {
+                continue;
+            }
+            let line = Stroke::new(1.0, self.palette.weak);
+            if chosen {
+                let ends = [pos2(x, graph.top()), pos2(x, graph.bottom())];
+                self.painter
+                    .extend(Shape::dashed_line(&ends, line, 4.0, 3.0));
+            } else {
+                self.painter.vline(x, graph.y_range(), line);
+            }
+        }
+        for trace in drawn.traces.iter().filter(|_| chosen) {
+            let x = self.x_in(trace.area, sample.elapsed);
+            if let Some(value) = (trace.metric)(sample)
+                && trace.area.x_range().contains(x)
+            {
+                let at = pos2(x, trace.y(value));
+                let line = Stroke::new(2.0, trace.color);
+                self.painter.circle(at, 3.5, self.palette.card, line);
+            }
+        }
+    }
+}
+
+impl Trace<'_> {
+    fn y(&self, value: f64) -> f32 {
+        let level = (value / self.top).clamp(0.0, 1.0) as f32;
+        self.area.bottom() - self.area.height() * level
+    }
+}
+
+/// One cell for each logical processor, in rows.
+fn cells(area: Rect, count: usize) -> Vec<Rect> {
+    let columns = match count {
+        0..=1 => 1,
+        2..=4 => 2,
+        5..=16 => 4,
+        17..=36 => 6,
+        _ => 8,
+    };
+    let rows = count.div_ceil(columns).max(1) as f32;
+    let height = (area.height() - 3.0 * (rows - 1.0)) / rows;
+    let gap = if height < 36.0 { 0.0 } else { 3.0 };
+    let size = vec2(
+        (area.width() - gap * (columns as f32 - 1.0)) / columns as f32,
+        (area.height() - gap * (rows - 1.0)) / rows,
+    );
+    (0..count)
+        .map(|index| {
+            let place = vec2((index % columns) as f32, (index / columns) as f32);
+            Rect::from_min_size(area.min + place * (size + Vec2::splat(gap)), size)
+        })
+        .collect()
+}
+
+/// The top of an axis for stacked programs. Close steps keep the chart filled, and each has four short labels.
+fn scale(peak: f64) -> f64 {
+    if peak <= 0.0 || !peak.is_finite() {
+        return 1.0;
+    }
+    let magnitude = 10_f64.powf(peak.log10().floor());
+    [1.0, 1.2, 1.6, 2.0, 2.4, 3.2, 4.0, 6.0, 8.0, 10.0]
+        .into_iter()
+        .map(|step| step * magnitude)
+        .find(|scale| *scale >= peak)
+        .unwrap_or(peak)
+}
+
+/// Long names such as "Microsoft Defender Antimalware Service" would crowd out the others.
+fn shortened(name: &str) -> String {
+    if name.chars().count() <= 28 {
+        return name.into();
+    }
+    let start: String = name.chars().take(27).collect();
+    format!("{}…", start.trim_end())
+}
+
+/// A reading of a process as text.
+pub fn usage_text(key: SortKey, value: Option<f64>) -> String {
+    match key {
+        SortKey::Cpu | SortKey::Gpu => format::percent(value.map(|value| value as f32)),
+        SortKey::Memory | SortKey::GpuMemory => format::bytes(value.map(|value| value as u64)),
+        SortKey::Io => format::rate(value),
+        _ => value.map_or(format::MISSING.into(), |value| format!("{value:.0}")),
     }
 }
 
@@ -234,4 +1148,111 @@ pub fn below(line: &[Pos2], bottom: f32, color: Color32) -> Mesh {
         }
     }
     mesh
+}
+
+/// The readings of a chosen moment, beside its line. Returns whether to go back to the present.
+pub fn card(ui: &Ui, rect: Rect, chart: &Chart<'_>, sample: &SystemSample, until: f64) -> bool {
+    let palette = chart.palette;
+    let part = (sample.elapsed - (until - chart.seconds)) / chart.seconds;
+    let x = rect.left() + rect.width() * part as f32;
+    let (pivot, x) = if part > 0.5 {
+        (Align2::RIGHT_TOP, x - 14.0)
+    } else {
+        (Align2::LEFT_TOP, x + 14.0)
+    };
+    let when = chart
+        .clock(sample.elapsed)
+        .unwrap_or_else(|| format::ago(sample.elapsed - until));
+    let resources: Vec<Resource> = chart.devices.shown().collect();
+    let area = egui::Area::new(egui::Id::unique("review"))
+        .pivot(pivot)
+        .fixed_pos(pos2(x, rect.top() + 24.0))
+        .constrain_to(rect.shrink(4.0));
+    area.show(ui.ctx(), |ui| {
+        egui::Frame::popup(ui.style())
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                let title = format!("Reviewing · {when}");
+                ui.label(RichText::new(title).font(theme::semibold(13.0)));
+                egui::Grid::new("review")
+                    .spacing([18.0, 4.0])
+                    .show(ui, |ui| {
+                        for (index, resource) in resources.iter().enumerate() {
+                            ui.vertical(|ui| {
+                                let name = chart.devices.name(*resource);
+                                ui.label(RichText::new(name).size(10.0));
+                                let color = resource.color(&palette.readout);
+                                let value = chart.devices.text(*resource, sample);
+                                let value = RichText::new(value).font(theme::semibold(15.0));
+                                ui.label(value.color(color));
+                                let detail = chart.devices.detail(*resource, sample);
+                                ui.label(RichText::new(detail).size(10.0));
+                            });
+                            if index % 3 == 2 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Copy readings").clicked() {
+                        let mut text = format!("ResourceMon, {when}\n");
+                        for resource in &resources {
+                            let name = chart.devices.name(*resource);
+                            let value = chart.devices.text(*resource, sample);
+                            let detail = chart.devices.detail(*resource, sample);
+                            text += &format!("{name}: {value} ({detail})\n");
+                        }
+                        ui.ctx().copy_text(text);
+                    }
+                    ui.button("Resume live").clicked()
+                })
+                .inner
+            })
+            .inner
+    })
+    .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cells_stay_inside_and_apart() {
+        for (width, height) in [(900.0, 260.0), (300.0, 60.0)] {
+            let area = Rect::from_min_size(pos2(10.0, 20.0), vec2(width, height));
+            for count in [1, 2, 8, 12, 32, 64, 128] {
+                let cells = cells(area, count);
+                assert_eq!(cells.len(), count);
+                for (index, cell) in cells.iter().enumerate() {
+                    assert!(area.expand(0.1).contains_rect(*cell), "{count}: {cell:?}");
+                    let others = &cells[index + 1..];
+                    assert!(
+                        others
+                            .iter()
+                            .all(|other| !cell.shrink(0.1).intersects(*other))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stacked_scales_cover_the_peak_closely() {
+        assert_eq!(scale(0.0), 1.0);
+        assert_eq!(scale(f64::NAN), 1.0);
+        for peak in [0.03, 1.0, 1.1, 5.0, 9.9, 73.0, 1.5e9] {
+            let scale = scale(peak);
+            assert!(scale >= peak && scale <= peak * 1.51, "{peak}: {scale}");
+        }
+    }
+
+    #[test]
+    fn long_names_are_cut_between_characters() {
+        assert_eq!(shortened("short"), "short");
+        let long = shortened(&"é".repeat(60));
+        assert_eq!(long.chars().count(), 28);
+    }
 }

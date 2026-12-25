@@ -1,13 +1,34 @@
 use std::cmp::Ordering;
 
-use crate::ProcessSample;
+use crate::{ProcessSample, Usage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortKey {
     Name,
     Pid,
     Cpu,
+    Gpu,
     Memory,
+    GpuMemory,
+    Io,
+    Threads,
+    Handles,
+}
+
+impl SortKey {
+    /// The reading to sort by. A name and an ID are not readings.
+    pub fn value(self, usage: &Usage) -> Option<f64> {
+        match self {
+            Self::Name | Self::Pid => None,
+            Self::Cpu => usage.cpu.map(f64::from),
+            Self::Gpu => usage.gpu.map(f64::from),
+            Self::Memory => usage.memory.map(|bytes| bytes as f64),
+            Self::GpuMemory => usage.gpu_memory.map(|bytes| bytes as f64),
+            Self::Io => usage.io(),
+            Self::Threads => usage.threads.map(f64::from),
+            Self::Handles => usage.handles.map(f64::from),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +56,7 @@ impl ProcessQuery {
             !self.descending
         } else {
             // Readings are most useful largest first, names and IDs smallest first.
-            matches!(key, SortKey::Cpu | SortKey::Memory)
+            !matches!(key, SortKey::Name | SortKey::Pid)
         };
         self.sort = key;
     }
@@ -68,13 +89,9 @@ pub fn arrange(processes: &[ProcessSample], query: &ProcessQuery) -> Vec<usize> 
                 rows.sort_by_cached_key(|row| processes[*row].name.to_lowercase());
             }
         }
-        SortKey::Cpu => rows.sort_unstable_by(|a, b| {
-            let (left, right) = (processes[*a].cpu, processes[*b].cpu);
-            missing_last(left, right, descending, f32::total_cmp).then_with(|| by_pid(a, b))
-        }),
-        SortKey::Memory => rows.sort_unstable_by(|a, b| {
-            let (left, right) = (processes[*a].memory, processes[*b].memory);
-            missing_last(left, right, descending, u64::cmp).then_with(|| by_pid(a, b))
+        key => rows.sort_unstable_by(|a, b| {
+            let [left, right] = [a, b].map(|row| key.value(&processes[*row].usage));
+            missing_last(left, right, descending).then_with(|| by_pid(a, b))
         }),
     }
     rows
@@ -91,14 +108,9 @@ fn directed(order: Ordering, descending: bool) -> Ordering {
     if descending { order.reverse() } else { order }
 }
 
-fn missing_last<T>(
-    a: Option<T>,
-    b: Option<T>,
-    descending: bool,
-    compare: impl Fn(&T, &T) -> Ordering,
-) -> Ordering {
+fn missing_last(a: Option<f64>, b: Option<f64>, descending: bool) -> Ordering {
     match (a, b) {
-        (Some(a), Some(b)) => directed(compare(&a, &b), descending),
+        (Some(a), Some(b)) => directed(a.total_cmp(&b), descending),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         (None, None) => Ordering::Equal,
@@ -114,8 +126,12 @@ mod tests {
         ProcessSample {
             key: ProcessKey { pid, started: 1 },
             name: name.into(),
-            cpu,
-            memory,
+            usage: Usage {
+                cpu,
+                memory,
+                ..Default::default()
+            },
+            ..Default::default()
         }
     }
 

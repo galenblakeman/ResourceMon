@@ -6,10 +6,10 @@ use eframe::egui::{
     self, Align, Button, CentralPanel, Context, Frame, Key, Layout, Panel, Rect, RichText,
     ScrollArea, Sense, Ui, Vec2, ViewportBuilder, ViewportId, vec2,
 };
-use resourcemon_core::{DiskSample, History, NetworkSample, SystemSample};
+use resourcemon_core::{DiskSample, History, NetworkSample, SortKey, SystemSample};
 
 use crate::{
-    chart::Chart,
+    chart::{Chart, ChartKind, Review},
     finishes::PALETTES,
     gauges::{self, Gauge},
     resources::{Devices, Resource},
@@ -206,13 +206,19 @@ impl Preferences {
             .corner_radius(4);
         frame.show(ui, |ui| {
             let devices = example_devices(&self.example);
+            let shown: Vec<Resource> = devices.shown().collect();
             let chart = Chart {
                 history: &self.example,
                 devices: &devices,
                 palette: &palette,
                 seconds: EXAMPLE_SECONDS,
+                kind: ChartKind::Overlay,
+                shown: &shown,
+                focus: Resource::Cpu,
+                sort: SortKey::Cpu,
             };
-            chart.overlay(ui, vec2(ui.available_width(), 300.0));
+            let size = vec2(ui.available_width(), 300.0);
+            chart.show(ui, size, &mut Review::default());
         });
         ui.label(RichText::new("Example readings").small().weak());
     }
@@ -404,6 +410,7 @@ fn example() -> History {
         read: Some(active * 1.2e6),
         write: Some(active * 3e5),
         active: Some(active as f32),
+        response_ms: None,
     };
     for second in 0..=120_u32 {
         let spike = (-((f64::from(second) - 92.0) / 9.0).powi(2)).exp();

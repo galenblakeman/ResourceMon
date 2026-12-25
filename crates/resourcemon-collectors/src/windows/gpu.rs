@@ -13,6 +13,9 @@ pub struct Loads {
     /// Each engine's load, summed over the processes using it.
     engines: HashMap<(Luid, u32, u32), f64>,
     memory: HashMap<Luid, f64>,
+    /// Each process's busiest engine.
+    processes: HashMap<u32, f64>,
+    process_memory: HashMap<u32, f64>,
 }
 
 impl Loads {
@@ -24,6 +27,28 @@ impl Loads {
         {
             *self.engines.entry((luid, adapter, engine)).or_default() += percent;
         }
+        if let Some(pid) = pid(instance) {
+            let busiest = self.processes.entry(pid).or_default();
+            *busiest = busiest.max(percent);
+        }
+    }
+
+    /// Adds one instance such as `pid_4_luid_0x00000000_0x0000E6F1_phys_0`.
+    pub fn add_process_memory(&mut self, instance: &str, bytes: f64) {
+        if let Some(pid) = pid(instance) {
+            *self.process_memory.entry(pid).or_default() += bytes;
+        }
+    }
+
+    /// Windows lists only processes that use a GPU, so one that is missing uses none, as long as any are listed.
+    pub fn process_usage(&self, pid: u32) -> Option<f32> {
+        let usage = self.processes.get(&pid).copied().unwrap_or(0.0);
+        (!self.processes.is_empty()).then(|| usage.clamp(0.0, 100.0) as f32)
+    }
+
+    pub fn process_memory(&self, pid: u32) -> Option<u64> {
+        let bytes = self.process_memory.get(&pid).copied().unwrap_or(0.0);
+        (!self.process_memory.is_empty()).then_some(bytes as u64)
     }
 
     /// Adds one instance such as `luid_0x00000000_0x0000E6F1_phys_0`.
@@ -58,6 +83,11 @@ fn luid(instance: &str) -> Option<Luid> {
         u32::from_str_radix(high, 16).ok()?,
         u32::from_str_radix(low, 16).ok()?,
     ))
+}
+
+fn pid(instance: &str) -> Option<u32> {
+    let (pid, _) = instance.strip_prefix("pid_")?.split_once('_')?;
+    pid.parse().ok()
 }
 
 fn number(instance: &str, label: &str) -> Option<u32> {
@@ -170,6 +200,7 @@ mod tests {
 
     #[test]
     fn usage_is_the_busiest_engine_summed_over_processes() {
+        assert_eq!(Loads::default().process_usage(4), None);
         let mut loads = Loads::default();
         loads.add_engine(
             "pid_4_luid_0x00000000_0x0000E6F1_phys_0_eng_0_engtype_3D",
@@ -188,6 +219,19 @@ mod tests {
             99.0,
         );
         assert_eq!(loads.usage(GPU), Some(55.0));
+        // A process has its own busiest engine, and one without engines is idle.
+        let process = |pid| loads.process_usage(pid);
+        assert_eq!(
+            [process(4), process(8), process(9)],
+            [30.0, 99.0, 0.0].map(Some)
+        );
+        assert_eq!(
+            loads.process_memory(4),
+            None,
+            "no memory is reported at all"
+        );
+        loads.add_process_memory("pid_4_luid_0x00000000_0x0000E6F1_phys_0", 7.0);
+        assert_eq!(loads.process_memory(4), Some(7));
     }
 
     #[test]

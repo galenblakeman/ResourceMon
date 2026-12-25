@@ -9,6 +9,7 @@ use eframe::egui::{
 use resourcemon_core::{History, ProcessSample, Sampler, SamplerStatus, SystemInfo, SystemSample};
 
 use crate::{
+    chart::Review,
     preferences::{Closed, Preferences},
     processes::ProcessPage,
     resources::Devices,
@@ -18,6 +19,7 @@ use crate::{
 
 const PREFERENCES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
 pub const SEARCH: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
+pub const PAUSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F8);
 
 /// Everything the window shows, filled from the sampler.
 pub struct Readings {
@@ -46,6 +48,7 @@ pub struct App {
     pub readings: Readings,
     pub devices: Devices,
     pub process_page: ProcessPage,
+    pub review: Review,
     dialog: Option<Dialog>,
     /// The Preferences window, while it is open.
     preferences: Option<Preferences>,
@@ -70,6 +73,7 @@ impl App {
             status: SamplerStatus::Running,
             devices: Devices::default(),
             process_page: ProcessPage::default(),
+            review: Review::default(),
             dialog: None,
             preferences: None,
             glass,
@@ -196,6 +200,7 @@ impl App {
                         for (shortcut, action) in [
                             (PREFERENCES, "Open Preferences"),
                             (SEARCH, "Search processes"),
+                            (PAUSE, "Pause the chart, or return to live readings"),
                         ] {
                             ui.label(ui.ctx().format_shortcut(&shortcut));
                             ui.label(action);
@@ -203,6 +208,12 @@ impl App {
                         }
                         ui.label("Up, Down");
                         ui.label("Choose another process");
+                        ui.end_row();
+                        ui.label("Left, Right");
+                        ui.label("Choose another moment, with the focus on the chart");
+                        ui.end_row();
+                        ui.label("Esc, End");
+                        ui.label("Return the chart to live readings");
                         ui.end_row();
                     });
                 }
@@ -243,6 +254,9 @@ impl App {
         let before = &self.store.settings;
         let after = Settings {
             window: before.window,
+            chart: before.chart,
+            chart_hidden: before.chart_hidden.clone(),
+            chart_focus: before.chart_focus,
             chart_minutes: before.chart_minutes,
             chart_share: before.chart_share,
             chart_collapsed: before.chart_collapsed,
@@ -306,14 +320,21 @@ mod tests {
     use std::{sync::mpsc, time::Duration};
 
     use eframe::egui::{Role, Vec2};
-    use egui_kittest::{Harness, kittest::Queryable};
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
     use resourcemon_core::{
-        Collector, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessKey,
-        Snapshot,
+        Apps, Collector, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessKey,
+        Snapshot, Usage,
     };
 
     use super::*;
-    use crate::settings::{ChartPalette, Gauges};
+    use crate::{
+        chart::ChartKind,
+        resources::Resource,
+        settings::{ChartPalette, Gauges},
+    };
 
     /// Replays snapshots, then repeats the last one.
     struct Script(Vec<Snapshot>);
@@ -332,8 +353,12 @@ mod tests {
         ProcessSample {
             key: ProcessKey { pid, started: 1 },
             name: name.into(),
-            cpu: Some(cpu),
-            memory: Some(1 << 20),
+            usage: Usage {
+                cpu: Some(cpu),
+                memory: Some(1 << 20),
+                ..Default::default()
+            },
+            ..Default::default()
         }
     }
 
@@ -351,6 +376,7 @@ mod tests {
                 total: Some(42.0),
                 logical: vec![40.0, 44.0],
                 clock_mhz: Some(4_300.0),
+                kernel: Some(9.0),
             },
             memory: MemorySample {
                 total: 16 << 30,
@@ -358,11 +384,13 @@ mod tests {
                 used: 4 << 30,
                 swap_total: 1 << 30,
                 swap_used: None,
+                ..Default::default()
             },
             disks: vec![DiskSample {
                 id: "C:\\".into(),
                 name: "Main (C:)".into(),
                 active: Some(6.4),
+                response_ms: Some(0.4),
                 total: 100 << 30,
                 available: 25 << 30,
                 read: Some(5e6),
@@ -383,6 +411,8 @@ mod tests {
                 memory_used: None,
                 memory_total: Some(8 << 30),
             }],
+            apps: Apps::new(&processes),
+            time: Some(std::time::SystemTime::UNIX_EPOCH),
         };
         Snapshot {
             info: Arc::new(info),
@@ -453,6 +483,112 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_chart_works_at_every_size() {
+        for snapshots in [
+            vec![empty()],
+            (0..5)
+                .map(|at| {
+                    full(
+                        at.into(),
+                        vec![process(1, "alpha", 5.0), process(2, "b", 1.0)],
+                    )
+                })
+                .collect(),
+        ] {
+            let mut harness = harness(snapshots);
+            for (kind, name, _) in ChartKind::ALL {
+                for focus in [
+                    Resource::Cpu,
+                    Resource::Memory,
+                    Resource::Disk,
+                    Resource::Network,
+                    Resource::Gpu,
+                ] {
+                    let settings = &mut harness.state_mut().store.settings;
+                    settings.chart = kind;
+                    settings.chart_focus = focus;
+                    for size in [[600.0, 480.0], [1_000.0, 860.0], [2_000.0, 300.0]] {
+                        harness.set_size(size.into());
+                        harness.run();
+                        harness.get_by_label_contains(&format!("Chart of the last 2 min: {name}"));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_moment_can_be_chosen_and_left() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        for at in 1..120 {
+            let sample = full(at.into(), vec![]).system;
+            let history = &mut harness.state_mut().readings.history;
+            history.push(sample, Duration::from_secs(1));
+        }
+        harness.run();
+        let chart = harness.get_by_label_contains("Chart of the last");
+        chart.click();
+        harness.run();
+        harness.get_by_label_contains("Reviewing · ");
+        let chosen = harness.state().review.selected().unwrap();
+        harness.key_press(Key::ArrowLeft);
+        harness.run();
+        assert_eq!(harness.state().review.selected(), Some(chosen - 1.0));
+
+        // The chosen moment stays although newer readings arrive.
+        let history = &mut harness.state_mut().readings.history;
+        for at in 120..4_000 {
+            let sample = full(at.into(), vec![]).system;
+            history.push(sample, Duration::from_secs(1));
+        }
+        assert_eq!(history.nearest(chosen).unwrap().elapsed, chosen);
+        harness.run();
+        let mut buttons = harness.query_all_by_label("Resume live");
+        buttons.next().unwrap().click();
+        drop(buttons);
+        harness.run();
+        assert!(!harness.state().review.paused());
+        assert!(
+            harness
+                .state()
+                .readings
+                .history
+                .nearest(chosen)
+                .unwrap()
+                .elapsed
+                > chosen
+        );
+
+        harness.key_press(Key::F8);
+        harness.run();
+        harness.get_by_label_contains("Paused at");
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert!(harness.query_by_label_contains("Paused at").is_none());
+    }
+
+    #[test]
+    fn a_resource_can_be_left_out_of_the_chart() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        harness.get_by_label("Chart options").click();
+        harness.run();
+        harness
+            .get_by_role_and_label(Role::CheckBox, "Memory")
+            .click();
+        harness.run();
+        let hidden = &harness.state().store.settings.chart_hidden;
+        assert_eq!(*hidden, [Resource::Memory]);
+        let chart = harness.get_by_label_contains("Chart of the last");
+        let label = chart.accesskit_node().label().unwrap_or_default();
+        assert!(
+            !label.contains("Memory") && label.contains("CPU"),
+            "{label}"
+        );
     }
 
     #[test]
@@ -595,12 +731,14 @@ mod tests {
             .map(|pid| process(pid, &format!("process-{}", pid % 700), (pid % 97) as f32))
             .collect();
         let mut harness = harness(vec![full(0.0, processes.clone())]);
+        let apps = Apps::new(&processes);
         let state = harness.state_mut();
         state.readings.history.set_span(Duration::from_secs(3_600));
         for index in 1..=7_200 {
             let mut sample = full(f64::from(index) * 0.5, vec![]).system;
             sample.cpu.total = Some((index % 100) as f32);
             sample.cpu.logical = vec![50.0; 32];
+            sample.apps = apps.clone();
             state
                 .readings
                 .history
@@ -619,6 +757,13 @@ mod tests {
                 harness.step();
             }
             println!("gauges {name}: {:.2?} a frame", started.elapsed() / 50);
+        }
+        for (kind, name, _) in ChartKind::ALL {
+            harness.state_mut().store.settings.chart = kind;
+            harness.run_steps(3);
+            let started = std::time::Instant::now();
+            harness.run_steps(30);
+            println!("chart {name}: {:.2?} a frame", started.elapsed() / 30);
         }
     }
 }

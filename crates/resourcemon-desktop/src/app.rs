@@ -22,6 +22,7 @@ use crate::{
     chart::Review,
     export::{self, Export},
     format::{self, percent},
+    guide,
     hardware::HardwareWindow,
     history::{self, HistoryWindow},
     keeper::Keeper,
@@ -34,6 +35,7 @@ use crate::{
     tray::{self, Tray},
 };
 
+const GUIDE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F1);
 const ON_TOP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F7);
 const PREFERENCES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
 const HISTORY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::H);
@@ -88,6 +90,8 @@ pub struct App {
     /// The History window, while it is open.
     history: Option<HistoryWindow>,
     hardware: Option<HardwareWindow>,
+    /// Whether the guide is open.
+    guide: bool,
     pub keeper: Keeper,
     pub captures: Captures,
     /// The Preferences window, while it is open.
@@ -140,6 +144,7 @@ impl App {
             export: None,
             history: None,
             hardware: None,
+            guide: false,
             keeper,
             captures,
             preferences: None,
@@ -363,6 +368,7 @@ impl App {
         self.show_export(ui.ctx());
         self.show_history(ui.ctx());
         self.show_hardware(ui.ctx());
+        self.guide = self.guide && guide::show(ui.ctx());
         self.process_page.show_popouts(ui.ctx());
         self.process_page.controls.show(ui.ctx());
         self.show_preferences(ui);
@@ -372,6 +378,9 @@ impl App {
         let mut open_preferences = ui.input_mut(|input| input.consume_shortcut(&PREFERENCES));
         if ui.input_mut(|input| input.consume_shortcut(&HISTORY)) {
             self.open_history(ui.ctx());
+        }
+        if ui.input_mut(|input| input.consume_shortcut(&GUIDE)) {
+            self.open_guide(ui.ctx());
         }
         if ui.input_mut(|input| input.consume_shortcut(&HARDWARE)) {
             self.open_hardware(ui.ctx());
@@ -473,6 +482,11 @@ impl App {
             }
         });
         ui.menu_button("Help", |ui| {
+            let shortcut = ui.ctx().format_shortcut(&GUIDE);
+            let button = Button::new("Guide").shortcut_text(shortcut);
+            if ui.add(button).clicked() {
+                self.open_guide(ui.ctx());
+            }
             if ui.button("Keyboard shortcuts").clicked() {
                 self.dialog = Some(Dialog::Shortcuts);
             }
@@ -525,6 +539,7 @@ impl App {
                 Dialog::Shortcuts => {
                     Grid::new("shortcuts").spacing([24.0, 6.0]).show(ui, |ui| {
                         for (shortcut, action) in [
+                            (GUIDE, "Open the guide"),
                             (PREFERENCES, "Open Preferences"),
                             (HISTORY, "Open the History window"),
                             (EXPORT, "Export readings as CSV"),
@@ -622,6 +637,13 @@ impl App {
         }
         let window = HistoryWindow::new(&self.around_history());
         self.history = Some(window);
+    }
+
+    fn open_guide(&mut self, ctx: &egui::Context) {
+        if self.guide {
+            ctx.send_viewport_cmd_to(guide::id(), ViewportCommand::Focus);
+        }
+        self.guide = true;
     }
 
     pub fn open_hardware(&mut self, ctx: &egui::Context) {
@@ -791,7 +813,8 @@ impl eframe::App for App {
                 && (self.process_page.has_popouts()
                     || self.preferences.is_some()
                     || self.history.is_some()
-                    || self.hardware.is_some())
+                    || self.hardware.is_some()
+                    || self.guide)
             {
                 ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
             }
@@ -1548,6 +1571,20 @@ mod tests {
             sample.cpu.total = Some(cpu);
             history.push(sample, Duration::from_secs(1));
         }
+    }
+
+    #[test]
+    fn the_guide_opens_with_f1_and_closes_with_escape() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        harness.key_press(Key::F1);
+        harness.run();
+        harness.get_by_label("Slow memory growth").click();
+        harness.run();
+        harness.get_by_label_contains("must see a process for 14 hours");
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert!(!harness.state().guide);
     }
 
     #[test]

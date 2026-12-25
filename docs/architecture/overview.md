@@ -41,6 +41,9 @@ used in the present hour, once a minute the new samples if the user wants histor
 for the disk. If the disk does not answer, the queue fills and new work is dropped and reported. See
 [ADR 0005](../adr/0005-saved-history.md).
 
+**Memory growth** needs the least private memory of each process and hour. The app looks once a minute, hands a finished
+hour to the storage thread and asks it which processes grew. The command line and the MCP server ask the same of the file.
+
 **Read on request.** Event logs, hardware facts and signatures take up to a second, so each is read on a thread of its own when someone
 opens its view. **Network probes** also have their own thread, which exists only while they are on.
 

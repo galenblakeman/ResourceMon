@@ -23,3 +23,4 @@ This is about command lines and user names only. Window titles are still not rea
 
 - They are not part of `ProcessSample`, so that nothing that stores or returns samples can include them by mistake.
 - Copied details can contain a secret, and the clipboard is then the user's responsibility.
+- A memory file that the user asks for holds everything the process knows, its command line too. The app says so first.

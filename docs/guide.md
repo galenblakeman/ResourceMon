@@ -1,0 +1,93 @@
+# ResourceMon guide
+
+The app shows this text under Help, Guide.
+
+## The window at a glance
+
+The gauges at the top show what is busy now. The mark on a gauge is the peak of the last two minutes. The small gear
+beside the chart type leads to the choices for the chart, and the grip below the gauges makes them larger or smaller.
+
+The chart shows the last minutes. Choose another kind of chart at its left, and a longer time below it. "Overlay" puts
+everything in one chart, and "Focus" shows one resource with its scale.
+
+The list below the chart has tabs for processes, services, connections, usage and startup apps. Choose a column to
+sort, or type in the search field.
+
+"Compact" at the top right leaves only the gauges.
+
+## When the computer is slow
+
+- Look at the gauges. Memory, the processor or a drive near 100% is the first hint.
+- Sort the processes by that column. "Grouped" adds up all processes of one program.
+- Point at a peak in the chart to see that moment, and choose it to see which programs were busy then.
+- Look at Properties of a process to learn what it is, who signed it and what started it.
+- The command line says it in words: `resourcemon diagnose`, or `resourcemon diagnose --symptom crash` after a crash.
+
+## What happened earlier
+
+View, History shows more than the chart. "Find peak" jumps to the highest moment, and "Compare periods" shows what
+changed around it. "Longer trends" has one-minute averages of seven days.
+
+Detailed readings are lost when the app closes, unless you turn on "Keep history across restarts" in Preferences. They
+name the programs that ran, so they are off at first.
+
+In Preferences, "Automatic captures" saves an incident file when a limit is exceeded for some time, or only alerts you.
+You find the files in History, under "Saved incidents".
+
+## Slow memory growth
+
+Tools, Memory growth lists running processes whose memory kept rising for hours, judged by the lowest amount of each
+hour. ResourceMon must see a process for 14 hours to tell. A program that fills a cache looks the same as one with a
+fault, so watch whether it stops. This works on Windows.
+
+## Changing a process
+
+Choose a process, then More, Control. This works on Windows, and lasts until the process ends.
+
+- Suspend makes a program stand still, and Resume lets it go on. ResourceMon reminds you before it closes.
+- Priority decides who comes first when the processor is busy.
+- Efficiency mode runs a program slowly and with less power.
+- "Choose processors" limits a program to some logical processors.
+- "Save its memory to a file" is for finding faults with a debugger. The file can contain passwords and documents.
+
+"End process" ends a program at once. Work that is not saved is lost.
+
+## What is recorded
+
+Everything stays on this computer, in the folder of the settings.
+
+- One-minute averages for 7 days. They name no programs.
+- What each program used, by the hour, for 35 days, and the lowest memory of running processes for 7 days.
+- Detailed readings and incident files, only if you turn them on.
+- Whether addresses answer, only if you enter some under "Monitored devices" in Preferences.
+
+Each of these can be turned off in Preferences, and cleared there under History. Command lines and user names are never
+saved, except inside a memory file that you ask for.
+
+## Command line
+
+`resourcemon` alone opens a monitor in the terminal. Press ? there for its keys. `resourcemon help` lists the other
+commands, and `--json` gives answers for other programs.
+
+## AI agents
+
+`resourcemon-mcp` lets an AI agent read what ResourceMon knows. The client starts it by itself. It never tells command
+lines, user names or paths, but it does tell the names of running programs, and the client passes them to its AI model.
+
+For Claude Code, with the real path to the file:
+
+`claude mcp add --scope user --transport stdio resourcemon -- "C:\Path\To\resourcemon-mcp.exe"`
+
+For Codex:
+
+`codex mcp add resourcemon -- "C:\Path\To\resourcemon-mcp.exe"`
+
+Start a new session after that, and ask why the computer is slow. Trends, history and incidents come from what the app
+saved, so the app must have run. `claude mcp remove resourcemon` or `codex mcp remove resourcemon` undoes it.
+
+## Why something is missing
+
+- A dash means that the system does not tell, or that a reading is not there yet. It never means zero.
+- Windows hides some facts about its own processes from programs without administrator rights.
+- Services, startup apps, crashes and process controls are only there on Windows, and connections on Windows and Linux.
+- Temperatures, fans and network traffic by program are not there yet.

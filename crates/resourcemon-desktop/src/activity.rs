@@ -339,12 +339,12 @@ impl Activity {
         });
         if self.growing > 0 {
             ui.label(format!(
-                "{} {} memory kept growing. See Tools, Memory growth.",
+                "The memory of {} {} kept growing. See Tools, Memory growth.",
                 self.growing,
                 if self.growing == 1 {
-                    "process whose"
+                    "process"
                 } else {
-                    "processes whose"
+                    "processes"
                 }
             ));
         }

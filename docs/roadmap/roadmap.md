@@ -53,7 +53,7 @@ Each feature ships in the app, the command line and the MCP server before the ne
 | C. Activity | Services, Connections, Usage and Startup in all three, and the owner of a port in MCP | Done on Windows, except starting and stopping services |
 | D. Live terminal and recording | CLI: interactive monitor, incident watch. MCP: record, watch and compare incidents, diagnose | Done on Windows |
 | E. Deep Windows data | Hardware info, Reliability, network probes, signatures, crashes and system events. With an optional service: network traffic by app, sensors, recording while the app is closed | Done on Windows, except what needs the service |
-| F. Replacing WinMon | Guide, 10 languages, updates. CLI install and update. MCP guides for Claude Code and Codex | |
+| F. Replacing WinMon | Memory growth, process controls. Guide, 10 languages, updates. CLI install and update. MCP guides for Claude Code and Codex | Started: what needs no decision of the owner is done on Windows |
 
 Limits: the app under 100 MB and 1% of the processor when idle, the MCP server under 25 MB. WinMon retires only after a
 run of a full day and a time of using both side by side.
@@ -99,6 +99,16 @@ Decided by the owner on 24 December 2026:
 - **Needs the optional service, and the owner's consent to install it:** traffic by app, temperatures, fans, disk health,
   and recording while the app is closed.
 - **macOS and Linux** have none of this but a short Hardware Info. It was not looked at there.
+
+## Phase F
+
+- **Done:** slow memory growth in all three programs; suspending a process, its priority, processors and efficiency mode,
+  and saving its memory; the guide, in the app and as a file, with the setup for Claude Code and Codex.
+- **Checked:** each change was made to a process of the tests and read back from Windows, and a suspended one was resumed
+  before closing. Memory growth was tested with made-up hours only, as real ones take 14 hours.
+- **Not checked:** the dialog that chooses where a memory file goes, and the server with a real MCP client.
+- **Needs the owner:** Ask AI, hardware tests, WinMon's incidents, which languages and who checks them, updates and
+  installers (which means releases), starting and stopping services, and the background service of phase E.
 
 ## The stages of phase A
 

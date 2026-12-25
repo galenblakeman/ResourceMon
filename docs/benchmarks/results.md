@@ -140,6 +140,10 @@ With phase E and 30 tools, on the same day: 2.6 MB before the first request, 11.
 was used once, 14.6 MB after 20 more requests, and 11.3 MB at rest. Reading 30 days of event logs takes 0.1 seconds, the
 hardware 0.3 seconds, and a signature from 10 milliseconds to 0.3 seconds, by the size of the file.
 
+With phase F, on 25 December 2026: the app used 13 to 17 ms of processor time per second and 88 to 93 MB of private memory.
+Saving an hour of 500 processes takes 17 ms and finding growth in 7 days of them 6 ms, once an hour, on the storage thread.
+The MCP server has 31 tools. It used 2.6 MB before the first request, at most 14.3 MB, and 9.9 MB at rest.
+
 ## Method
 
 `scripts/profile.ps1` starts its own copies with temporary settings, reads process counters once a second and closes

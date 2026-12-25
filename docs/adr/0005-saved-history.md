@@ -41,3 +41,10 @@ it, and keeps its contents. An older app then refuses the file and says why.
 
 Version 3 adds what the addresses that the user entered answered in each minute: replies, timeouts, unavailable attempts and
 times. It is off at first, is kept for 7 days, and is cleared with the trends. Addresses are saved, because the app shows them.
+
+## Addition, 25 December 2026: memory lows
+
+Version 4 of the database adds the table `lows`: the least private memory of each running process in each hour, for 7 days.
+It is on with the usage of programs. Processes that ended are forgotten at the next hour, because their memory was
+returned. The rows have no names; those come from the processes that run when someone asks. 500 processes over 7 days take
+about 1.5 MB.

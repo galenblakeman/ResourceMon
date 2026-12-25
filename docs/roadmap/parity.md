@@ -20,7 +20,7 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Process groups, tree and pins | done | adapted | n/a | B, D | In the monitor: groups, and pins until it closes. No tree |
 | Properties of a process | done | n/a | done | B | MCP `get_process_details`. Command line and user only in the app: [ADR 0006](../adr/0006-command-lines-and-users.md) |
 | End a process | done | n/a | n/a | A | |
-| Suspend, affinity, efficiency mode, memory dumps | – | n/a | n/a | F | |
+| Suspend, priority, affinity, efficiency mode, memory dumps | done | n/a | n/a | F | Windows only. In the menu More, Control |
 | Signature of a program | done | n/a | done | E | Windows only. In Properties. MCP `get_process_signature`. Without a check whether a certificate was revoked, as that would need the network |
 | Charts, gauges, themes and palettes | done | adapted | n/a | A, D | |
 | Compact view, tray, shortcut, pop-out monitors | done | n/a | n/a | A | |
@@ -41,7 +41,7 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Start, stop and restart a service | – | n/a | n/a | C | Needs a prompt for administrator rights, so it can only be tested with the owner |
 | Connections, owner of a port | done | done | done | C | Windows and Linux. On macOS `sysinfo` does not tell. MCP `get_network_connections`, `get_port_owner` |
 | Usage by app, now and over days | done | done | done | C | By whole hours. MCP `get_usage`, `get_usage_history`, which also does the job of `get_rolling_usage` |
-| Slow memory growth of a process | – | n/a | n/a | F | |
+| Slow memory growth of a process | done | done | done | F | Windows only, with WinMon's rule. WinMon has it only in the app. CLI `memory-growth`. MCP `get_memory_growth` |
 | Startup apps, start at sign-in | done | done | done | C | Windows only. MCP `get_startup_apps`. Starting at sign-in is a preference of the app |
 | Network traffic by app | – | – | – | E | Optional service. MCP `get_process_network_traffic`, `get_background_app_traffic` |
 | Temperatures, fans, disk health | – | – | – | E | Optional service. MCP `get_live_resource_health` |
@@ -49,6 +49,7 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Reliability, crashes, system events | done | done | done | E | Windows only. CLI `crashes`, `reliability`. MCP `list_crashes`, `get_system_events` |
 | Network probes | adapted | done | done | E | Windows only, off at first. In the trends of the network, not in detailed history. CLI `network-reliability`. MCP `get_network_reliability`. No capture rules for them |
 | Recording while the app is closed | – | – | – | E | Optional service |
-| Guide and tour, 10 languages, updates | – | – | – | F | |
+| Guide, setup of MCP clients | adapted | done | done | F | [One guide](../guide.md), also under Help in the app. No tour that points at the window |
+| 10 languages, updates, installers | – | – | – | F | |
 | Import of WinMon's data | – | n/a | n/a | F | Incidents only, if the owner has any worth keeping. No history |
 | Ask AI, hardware tests | – | n/a | n/a | F | Decided in phase F |

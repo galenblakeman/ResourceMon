@@ -42,6 +42,7 @@ resourcemon processes --sort memory --top 20
 resourcemon trends --metric cpu --duration 7d
 resourcemon history --metric disk --duration 1h
 resourcemon incidents
+resourcemon memory-growth      # running processes whose memory kept rising for hours
 resourcemon services --state running
 resourcemon usage-history --days 7
 resourcemon capture --metric cpu --limit 90 --hold 10 --duration 1h
@@ -59,7 +60,7 @@ An MCP client starts `resourcemon-mcp` itself and talks to it over standard inpu
 { "mcpServers": { "resourcemon": { "command": "/path/to/resourcemon-mcp" } } }
 ```
 
-It has 30 tools for current readings, processes, services, connections, startup apps, usage, hardware, history, trends,
+It has 31 tools for current readings, processes, memory growth, services, connections, startup apps, usage, hardware, history, trends,
 incidents, capture rules, crashes, system events, recorded network probes and a diagnosis. Two of them, `record_incident` and `start_incident_watch`, write incident files when asked,
 and never replace one. The others only read.
 They never return command lines, user names or paths. The client passes the answers, which name running programs, to
@@ -67,6 +68,7 @@ its AI model.
 
 ## Documentation
 
+- [Guide](docs/guide.md), also under Help in the app, with the setup for Claude Code and Codex
 - [Architecture](docs/architecture/overview.md) and [decisions](docs/adr)
 - [What each reading means, and platform limits](docs/architecture/metrics.md)
 - [Review of WinMon, MacMon and LnxMon, and feature comparison](docs/architecture/discovery.md)

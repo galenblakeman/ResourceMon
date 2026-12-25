@@ -29,6 +29,7 @@ zero.
 | Disk health | Life used, spare blocks and warnings of NVMe drives | yes | no | no |
 | CPU temperature | The warmest sensor of the processor | with the service and PawnIO, not tested | yes, not tested | yes, not tested |
 | CPU package power | The energy counter of the processor, in watts | with the service and PawnIO, not tested | no | no |
+| Fans, temperatures and voltages of the main board | The monitoring chip, a Nuvoton NCT6683, NCT6686 or NCT6687, as on most MSI boards. A fan shows up once it has turned | with the service and PawnIO. The values of one board (PRO X870E-P WIFI) were checked, the way through the service was not | no | no |
 | CPU performance limit | How fast Windows lets it run. Less than 100% is held back | yes | no | no |
 | System zones | Thermal zones of the firmware. They are not the processor, and many computers have none | yes, not seen on a real computer | no | no |
 

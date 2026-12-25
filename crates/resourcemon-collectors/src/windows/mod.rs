@@ -104,7 +104,11 @@ impl Platform {
     pub fn collect(&mut self, system: &mut System, _seconds: f64) -> PlatformSample {
         let mut processes = self.processes.read();
         let (sensors, traffic) = self.background.read();
-        let background::Sensors { temperature, power } = sensors;
+        let background::Sensors {
+            temperature,
+            power,
+            board,
+        } = sensors;
         if let Some(processes) = &mut processes {
             let keys = processes.iter().map(|process| process.key);
             let programs = self.programs.find(keys);
@@ -125,6 +129,7 @@ impl Platform {
                 processes,
                 temperature,
                 power,
+                board,
                 ..Default::default()
             };
         };
@@ -203,6 +208,7 @@ impl Platform {
             power,
             performance_limit,
             zones,
+            board,
             kernel,
             committed,
             commit_limit,

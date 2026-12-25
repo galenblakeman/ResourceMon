@@ -26,7 +26,7 @@ has three services for them. The owner wants all three things, and ResourceMon m
 - It runs as the system account, because reading the driver and the network events needs that, and gives up all special
   rights but two.
 - It works out traffic from sizes and process numbers only. Addresses and contents are not looked at.
-- The temperature and the power come from the PawnIO driver if that is installed. ResourceMon does not install it. The two signed modules
+- The temperature and the power come from the PawnIO driver if that is installed. ResourceMon does not install it. The three signed modules
   that the driver runs are part of the program; see [their note](../../crates/resourcemon-collectors/src/windows/background/modules/README.md).
 
 ## Consequences
@@ -38,5 +38,6 @@ has three services for them. The owner wants all three things, and ResourceMon m
   they do not know, so versions can differ. The first version of the pipe, which was never released, did not have this.
 - Reading every two seconds takes about 0.8% of one processor and 12 MB on the test computer, instead of 0.4% and 11 MB for a
   reading every five seconds without the detail.
-- Fans of the main board stay unavailable. They would need code for each kind of monitoring chip.
+- Sensors of the main board need code for each kind of monitoring chip. Only the kind that most MSI boards have is read, because it is
+  the only one there was a computer to try on. Other boards say so in Preferences.
 - Version 5 of the database adds received and sent bytes to the usage of programs.

@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use resourcemon_core::{DiskSample, GpuSample, NetworkSample, SortKey, SystemInfo, SystemSample};
+use resourcemon_core::{
+    BoardSensor, BoardSensorKind, DiskSample, GpuSample, NetworkSample, SortKey, SystemInfo,
+    SystemSample,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -320,6 +323,16 @@ impl Devices {
                     });
                     details.push((tr("System zones"), zones.collect::<Vec<_>>().join(", ")));
                 }
+                for (title, kind) in [
+                    (tr("Motherboard"), BoardSensorKind::Temperature),
+                    (tr("Fans"), BoardSensorKind::Fan),
+                    (tr("Voltages"), BoardSensorKind::Voltage),
+                ] {
+                    let sensors = board(sample, kind);
+                    if !sensors.is_empty() {
+                        details.push((title, sensors.join(", ")));
+                    }
+                }
                 details
             }
             Resource::Memory => {
@@ -436,6 +449,20 @@ impl Devices {
     }
 }
 
+/// The sensors of one kind on the main board, with their names.
+pub fn board(sample: &SystemSample, kind: BoardSensorKind) -> Vec<String> {
+    let sensors = sample.board.iter().filter(|sensor| sensor.kind == kind);
+    let sensors = sensors.map(|sensor: &BoardSensor| {
+        let value = match kind {
+            BoardSensorKind::Temperature => format::temperature(Some(sensor.value)),
+            BoardSensorKind::Fan => format!("{:.0} RPM", sensor.value),
+            BoardSensorKind::Voltage => format!("{:.2} V", sensor.value),
+        };
+        format!("{} {value}", sensor.name)
+    });
+    sensors.collect()
+}
+
 fn with_temperature(text: String, celsius: Option<f32>) -> String {
     match celsius {
         Some(_) => format!("{text} · {}", format::temperature(celsius)),
@@ -515,5 +542,35 @@ mod tests {
         let devices = Devices::new(&settings, &unknown);
         assert!(devices.unit(Resource::Disk) == Unit::Rate);
         assert_eq!(devices.value(Resource::Disk, &unknown), Some(2.0));
+    }
+
+    #[test]
+    fn the_main_board_shows_only_what_it_has() {
+        let sensor = |kind, name: &str, value| BoardSensor {
+            kind,
+            name: name.into(),
+            value,
+        };
+        let mut sample = sample(Vec::new());
+        let titles = |sample: &SystemSample| {
+            let devices = Devices::new(&Monitoring::default(), sample);
+            let details = devices.details(Resource::Cpu, &SystemInfo::default(), sample);
+            let last = details.into_iter().skip(6);
+            last.map(|(title, text)| format!("{title}: {text}"))
+                .collect::<Vec<_>>()
+        };
+        assert!(titles(&sample).is_empty());
+        sample.board = vec![
+            sensor(BoardSensorKind::Fan, "CPU Fan", 1_240.4),
+            sensor(BoardSensorKind::Voltage, "+12V", 12.096),
+            sensor(BoardSensorKind::Fan, "Pump Fan", 0.0),
+        ];
+        assert_eq!(
+            titles(&sample),
+            [
+                "Fans: CPU Fan 1240 RPM, Pump Fan 0 RPM",
+                "Voltages: +12V 12.10 V"
+            ]
+        );
     }
 }

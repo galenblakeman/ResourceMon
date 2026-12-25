@@ -80,4 +80,4 @@ its AI model.
 
 ## Licence
 
-[MIT](LICENSE)
+[MIT](LICENSE), except [board.rs](crates/resourcemon-collectors/src/windows/background/board.rs), which is under the Mozilla Public License 2.0.

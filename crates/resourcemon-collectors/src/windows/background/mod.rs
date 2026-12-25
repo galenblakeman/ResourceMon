@@ -3,6 +3,8 @@
 //! It takes no requests. What it knows it writes to a pipe that others can only read, and to its own history.
 #![allow(unsafe_code)]
 
+mod board;
+mod driver;
 pub mod install;
 mod pipe;
 mod processor;
@@ -34,6 +36,7 @@ use windows::{
     core::{PCWSTR, PWSTR},
 };
 
+pub use board::Board;
 pub use pipe::{Live, Publisher, Reader, Sensors, read};
 pub use processor::Processor;
 pub use traffic::Traffic;

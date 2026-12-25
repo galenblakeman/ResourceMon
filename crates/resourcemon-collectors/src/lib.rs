@@ -11,9 +11,9 @@ use std::{
 };
 
 use resourcemon_core::{
-    Apps, Collector, Connections, CpuSample, DiskHealth, DiskSample, Events, GpuSample, Hardware,
-    MemorySample, NetworkSample, ProbeOutcome, ProcessKey, ProcessSample, RateTable, Service,
-    Signature, Snapshot, Startup, SystemInfo, SystemSample, ThermalZone,
+    Apps, BoardSensor, Collector, Connections, CpuSample, DiskHealth, DiskSample, Events,
+    GpuSample, Hardware, MemorySample, NetworkSample, ProbeOutcome, ProcessKey, ProcessSample,
+    RateTable, Service, Signature, Snapshot, Startup, SystemInfo, SystemSample, ThermalZone,
 };
 use sysinfo::{
     CpuRefreshKind, DiskRefreshKind, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
@@ -171,7 +171,7 @@ pub fn service_helper() -> Option<i32> {
 #[cfg(windows)]
 pub mod background {
     pub use super::platform::background::{
-        Live, NAME, Processor, Publisher, Stop, Traffic,
+        Board, Live, NAME, Processor, Publisher, Stop, Traffic,
         install::{Change, State, ask, beside, change, history, is_user, state},
         read, run,
     };
@@ -296,6 +296,7 @@ struct PlatformSample {
     power: Option<f32>,
     performance_limit: Option<f32>,
     zones: Vec<ThermalZone>,
+    board: Vec<BoardSensor>,
     kernel: Option<f32>,
     committed: Option<u64>,
     commit_limit: Option<u64>,
@@ -572,7 +573,10 @@ impl Collector for SystemCollector {
             .map_or(0.0, |last| (now - last).as_secs_f64());
         let first_pass = self.last_pass.replace(now).is_none();
 
-        let platform = self.platform.collect(&mut self.system, seconds);
+        let mut platform = self.platform.collect(&mut self.system, seconds);
+        for sensor in &mut platform.board {
+            sensor.name = shared(&mut self.names, &sensor.name);
+        }
         let cpu = self.cpu(first_pass, &platform);
         Snapshot {
             info: self.info.clone(),
@@ -585,6 +589,7 @@ impl Collector for SystemCollector {
                 disks: self.disks(now, seconds, &platform.disks),
                 networks: self.networks(seconds),
                 gpus: platform.gpus,
+                board: platform.board,
                 apps: platform
                     .processes
                     .as_deref()

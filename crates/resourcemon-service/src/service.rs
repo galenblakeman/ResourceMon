@@ -7,7 +7,7 @@ use std::{
 
 use resourcemon_collectors::{
     SystemCollector,
-    background::{self, Live, Processor, Publisher, Stop, Traffic},
+    background::{self, Board, Live, Processor, Publisher, Stop, Traffic},
 };
 use resourcemon_core::{Collector, Sampler, Snapshot, SystemInfo, SystemSample};
 use resourcemon_monitor::{Devices, Monitoring, recorder::Recorder};
@@ -91,6 +91,9 @@ fn work(stop: &Stop) -> Result<(), String> {
     let mut processor = Processor::open()
         .map_err(|error| or_note("The processor's temperature is not read", error))
         .ok();
+    let mut board = Board::open()
+        .map_err(|error| or_note("The sensors of the main board are not read", error))
+        .ok();
     let folder = background::history().ok_or("there is no folder for history")?;
     let mut recorder = Recorder::new(Storage::open(&folder, None, || {}));
     let mut detail = Detail::default();
@@ -103,6 +106,7 @@ fn work(stop: &Stop) -> Result<(), String> {
             elapsed: began.elapsed().as_secs_f64(),
             processor: processor.as_ref().and_then(Processor::temperature),
             power: processor.as_mut().and_then(Processor::power),
+            board: board.as_mut().map(Board::read).unwrap_or_default(),
             traffic: traffic.as_ref().and_then(Traffic::read),
             notes: notes.clone(),
         };

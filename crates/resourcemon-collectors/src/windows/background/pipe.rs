@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+use resourcemon_core::{BoardSensor, BoardSensorKind};
 use windows::{
     Win32::{
         Foundation::{ERROR_PIPE_CONNECTED, HANDLE},
@@ -37,6 +38,9 @@ const PIPE: &str = r"\\.\pipe\ResourceMonBackground";
 const FIRST: &str = "resourcemon 1";
 const MAX_PROCESSES: usize = 8_192;
 const MAX_NOTES: usize = 8;
+/// Sensors of the main board, and letters in the name of one.
+const MAX_BOARD: usize = 64;
+const MAX_NAME: usize = 64;
 const MAX_VERSION: usize = 32;
 const MAX_TEXT: usize = 512 << 10;
 /// Windows and administrators do everything. One user reads.
@@ -53,6 +57,7 @@ pub struct Live {
     pub processor: Option<f32>,
     /// Watts that the processor draws.
     pub power: Option<f32>,
+    pub board: Vec<BoardSensor>,
     /// Bytes received and sent since the service started, by process ID. `None` when they cannot be counted.
     pub traffic: Option<HashMap<u32, (u64, u64)>>,
     /// Why something is missing, for people.
@@ -62,11 +67,12 @@ pub struct Live {
 /// Received and sent bytes per second, by process ID.
 pub type Rates = HashMap<u32, (f64, f64)>;
 
-/// What only the service can read about the processor.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+/// What only the service can read about the processor and the main board.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Sensors {
     pub temperature: Option<f32>,
     pub power: Option<f32>,
+    pub board: Vec<BoardSensor>,
 }
 
 /// Turns what the service publishes into rates.
@@ -108,6 +114,7 @@ impl Reader {
         let sensors = Sensors {
             temperature: last.processor,
             power: last.power,
+            board: last.board.clone(),
         };
         (sensors, self.rates.as_ref())
     }
@@ -124,6 +131,10 @@ impl Live {
         }
         if let Some(watts) = self.power {
             let _ = writeln!(text, "power {watts:.2}");
+        }
+        for sensor in self.board.iter().take(MAX_BOARD) {
+            let kind = KINDS[sensor.kind as usize];
+            let _ = writeln!(text, "{kind} {:.3} {}", sensor.value, sensor.name);
         }
         for note in self.notes.iter().take(MAX_NOTES) {
             let note = note.replace(char::is_control, " ");
@@ -158,6 +169,17 @@ impl Live {
             } else if let Some(watts) = line.strip_prefix("power ") {
                 let watts: f32 = watts.parse().ok()?;
                 live.power = (0.0..5_000.0).contains(&watts).then_some(watts);
+            } else if let Some((kind, rest)) = board(line) {
+                let (value, name) = rest.split_once(' ')?;
+                let value: f32 = value.parse().ok()?;
+                if live.board.len() == MAX_BOARD || name.len() > MAX_NAME {
+                    return None;
+                }
+                live.board.extend(kind.allows(value).then(|| BoardSensor {
+                    kind,
+                    name: name.into(),
+                    value,
+                }));
             } else if let Some(note) = line.strip_prefix("note ") {
                 if live.notes.len() == MAX_NOTES {
                     return None;
@@ -182,6 +204,14 @@ impl Live {
         }
         Some(live)
     }
+}
+
+/// How the lines about the main board begin, in the order of the kinds.
+const KINDS: [&str; 3] = ["board-temperature", "board-fan", "board-voltage"];
+
+fn board(line: &str) -> Option<(BoardSensorKind, &str)> {
+    let mut kinds = KINDS.iter().zip(BoardSensorKind::ALL);
+    kinds.find_map(|(word, kind)| Some((kind, line.strip_prefix(word)?.strip_prefix(' ')?)))
 }
 
 /// What the service published last. `None` when it does not run.
@@ -306,6 +336,11 @@ fn create(name: &str, access: &Access, first: bool) -> windows::core::Result<HAN
 mod tests {
     use super::*;
 
+    fn sensor(kind: BoardSensorKind, name: &str, value: f32) -> BoardSensor {
+        let name = name.into();
+        BoardSensor { kind, name, value }
+    }
+
     #[test]
     fn only_what_the_service_writes_is_read() {
         let live = Live {
@@ -313,6 +348,11 @@ mod tests {
             elapsed: 12.5,
             processor: Some(64.25),
             power: Some(88.5),
+            board: vec![
+                sensor(BoardSensorKind::Fan, "CPU Fan", 1_240.0),
+                sensor(BoardSensorKind::Voltage, "+12V", 12.096),
+                sensor(BoardSensorKind::Temperature, "VRM MOS", 48.5),
+            ],
             traffic: Some(HashMap::from([(4, (1, 2)), (90, (u64::MAX, 0))])),
             notes: vec!["no driver".into()],
         };
@@ -326,6 +366,8 @@ mod tests {
             "resourcemon 2\nelapsed 1\nend\n",
             "resourcemon 1\nelapsed NaN\nend\n",
             "resourcemon 1\nelapsed 1\n4 1 2\nend\n",
+            "resourcemon 1\nelapsed 1\nboard-fan 900\nend\n",
+            "resourcemon 1\nelapsed 1\nboard-fan fast CPU Fan\nend\n",
             "resourcemon 1\nelapsed 1\ntraffic\n-4 1 2\nend\n",
             "resourcemon 1\nelapsed 1\ntraffic\n4 1\nend\n",
         ] {
@@ -337,6 +379,8 @@ mod tests {
         assert_eq!(newer.traffic.unwrap()[&4], (1, 2));
         let hot = "resourcemon 1\nelapsed 1\nprocessor 900\nend\n";
         assert_eq!(Live::parse(hot).unwrap().processor, None);
+        let hot = "resourcemon 1\nelapsed 1\nboard-temperature 900 CPU\nend\n";
+        assert_eq!(Live::parse(hot).unwrap().board, []);
     }
 
     #[test]
@@ -390,6 +434,7 @@ mod tests {
                 elapsed,
                 processor: None,
                 power: None,
+                board: Vec::new(),
                 traffic: Some(traffic),
                 notes: Vec::new(),
             };

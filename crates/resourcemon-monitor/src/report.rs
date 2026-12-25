@@ -6,11 +6,11 @@
 use std::{collections::BTreeMap, time::SystemTime};
 
 use resourcemon_core::{
-    Connections, DiskSample, Endpoints, EventKind, Events, Failure, GROWTH_BYTES, GROWTH_HOURS,
-    GpuSample, Growth, History, NetworkSample, Periods, Probes, ProcessKey, ProcessQuery,
-    ProcessSample, Protocol, RUNNING, Service, ServiceGroup, Signature, SortKey, StartMode,
-    Startup, StartupApp, StartupSource, SystemInfo, SystemSample, Trend, UsageTotals, Used,
-    arrange, by_program, compare, port_owners, service_groups,
+    BoardSensorKind, Connections, DiskSample, Endpoints, EventKind, Events, Failure, GROWTH_BYTES,
+    GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods, Probes, ProcessKey,
+    ProcessQuery, ProcessSample, Protocol, RUNNING, Service, ServiceGroup, Signature, SortKey,
+    StartMode, Startup, StartupApp, StartupSource, SystemInfo, SystemSample, Trend, UsageTotals,
+    Used, arrange, by_program, compare, port_owners, service_groups,
 };
 use resourcemon_storage::{Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -99,6 +99,11 @@ pub fn snapshot(info: &SystemInfo, sample: &SystemSample, devices: &Devices) -> 
             "disks": sample.disks.iter().map(disk).collect::<Vec<_>>(),
             "networks": sample.networks.iter().map(network).collect::<Vec<_>>(),
             "gpus": sample.gpus.iter().map(gpu).collect::<Vec<_>>(),
+            "board": {
+                "temperatures": board(sample, BoardSensorKind::Temperature, "temperature_celsius"),
+                "fans": board(sample, BoardSensorKind::Fan, "rpm"),
+                "voltages": board(sample, BoardSensorKind::Voltage, "volts"),
+            },
             // What the gauges of the app show.
             "selected": {
                 "disk": selected(Resource::Disk),
@@ -137,6 +142,17 @@ fn cpu(info: &SystemInfo, sample: &SystemSample) -> Value {
         })).collect::<Vec<_>>(),
         "logical_percent": cpu.logical.iter().map(|value| number(Some(*value))).collect::<Vec<_>>(),
     })
+}
+
+fn board(sample: &SystemSample, kind: BoardSensorKind, unit: &str) -> Vec<Value> {
+    let sensors = sample.board.iter().filter(|sensor| sensor.kind == kind);
+    let sensors = sensors.map(|sensor| {
+        json!({
+            "name": name(&sensor.name),
+            unit: number(Some(sensor.value)),
+        })
+    });
+    sensors.collect()
 }
 
 fn memory(sample: &SystemSample) -> Value {

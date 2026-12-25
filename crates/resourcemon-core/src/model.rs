@@ -45,6 +45,40 @@ pub struct SystemSample {
     /// Empty when no GPU was found on this platform.
     pub gpus: Vec<GpuSample>,
     pub apps: Apps,
+    /// What the main board's monitoring chip measures. Empty when it cannot be read.
+    pub board: Vec<BoardSensor>,
+}
+
+/// One fan, temperature or voltage, under the name that the board's maker gives it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoardSensor {
+    pub kind: BoardSensorKind,
+    pub name: Arc<str>,
+    /// Degrees Celsius, turns per minute or volts.
+    pub value: f32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardSensorKind {
+    #[default]
+    Temperature,
+    Fan,
+    Voltage,
+}
+
+impl BoardSensorKind {
+    pub const ALL: [Self; 3] = [Self::Temperature, Self::Fan, Self::Voltage];
+
+    /// Whether a sensor of this kind can say `value`.
+    pub fn allows(self, value: f32) -> bool {
+        match self {
+            Self::Temperature => 0.0 < value && value < 150.0,
+            Self::Fan => (0.0..=30_000.0).contains(&value),
+            Self::Voltage => (0.0..=30.0).contains(&value),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

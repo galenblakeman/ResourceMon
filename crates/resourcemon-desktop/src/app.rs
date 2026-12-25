@@ -1060,8 +1060,8 @@ mod tests {
         kittest::{NodeT, Queryable},
     };
     use resourcemon_core::{
-        Apps, Collector, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessKey,
-        Snapshot, ThermalZone, Usage,
+        Apps, BoardSensor, BoardSensorKind, Collector, CpuSample, DiskSample, GpuSample,
+        MemorySample, NetworkSample, ProcessKey, Snapshot, ThermalZone, Usage,
     };
 
     use super::*;
@@ -1165,6 +1165,11 @@ mod tests {
                 memory_total: Some(8 << 30),
             }],
             apps: Apps::new(&processes),
+            board: vec![BoardSensor {
+                kind: BoardSensorKind::Fan,
+                name: "CPU Fan".into(),
+                value: 1_240.0,
+            }],
             time: Some(std::time::SystemTime::UNIX_EPOCH),
         };
         Snapshot {

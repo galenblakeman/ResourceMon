@@ -208,6 +208,10 @@ fn check(sample: &SystemSample) -> io::Result<()> {
         numbers.push(Some(f64::from(zone.celsius)));
         names.push(&zone.name);
     }
+    for sensor in &sample.board {
+        numbers.push(Some(f64::from(sensor.value)));
+        names.push(&sensor.name);
+    }
     numbers.extend(
         sample
             .cpu
@@ -240,6 +244,7 @@ fn check(sample: &SystemSample) -> io::Result<()> {
     let lists = [
         sample.cpu.logical.len(),
         sample.cpu.zones.len(),
+        sample.board.len(),
         sample.disks.len(),
         sample.networks.len(),
         sample.gpus.len(),
@@ -269,7 +274,9 @@ impl Names {
         let gpus = gpus.flat_map(|gpu| [&mut gpu.id, &mut gpu.name]);
         let apps = sample.apps.top.iter_mut().map(|app| &mut app.name);
         let zones = sample.cpu.zones.iter_mut().map(|zone| &mut zone.name);
-        for name in disks.chain(networks).chain(gpus).chain(apps).chain(zones) {
+        let board = sample.board.iter_mut().map(|sensor| &mut sensor.name);
+        let machine = zones.chain(board);
+        for name in disks.chain(networks).chain(gpus).chain(apps).chain(machine) {
             match self.0.get(&**name) {
                 Some(known) => *name = known.clone(),
                 None => {

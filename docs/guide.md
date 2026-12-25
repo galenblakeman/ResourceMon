@@ -81,7 +81,7 @@ Close other programs first, and compare only runs with the same choices.
 
 Windows only, and optional. Install it in Preferences under "Background service"; Windows asks for the permission of an
 administrator. Then ResourceMon also shows what each program receives and sends, and the processor's temperature and power
-if the PawnIO driver is installed. The service records trends and usage while the app is closed, and the last hour in detail, which
+and the sensors of many MSI boards, if the PawnIO driver is installed. The service records trends and usage while the app is closed, and the last hour in detail, which
 fills the chart when you open the app. After an update of the app, it offers once to update the service. "Remove the service"
 undoes it, and asks whether what it recorded should go too.
 
@@ -143,5 +143,6 @@ the MCP server are in English.
 - Windows hides some facts about its own processes from programs without administrator rights.
 - Services, startup apps, crashes and process controls are only there on Windows, and connections on Windows and Linux.
 - On Windows, network traffic by program and the processor's temperature need the background service; see below.
-- The fans, temperatures and voltages of the main board are not there.
+- The fans, temperatures and voltages of the main board need the background service, the PawnIO driver and one of many MSI boards. They are in
+  the details of the CPU gauge. A fan that has not turned since the service started is left out.
 - Temperatures can be shown in Fahrenheit: Preferences, Appearance. Files and the limits of captures stay in Celsius.

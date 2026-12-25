@@ -2,9 +2,9 @@
 
 use std::fmt::Write;
 
-use resourcemon_core::{SystemInfo, SystemSample};
+use resourcemon_core::{BoardSensorKind, SystemInfo, SystemSample};
 use resourcemon_monitor::{
-    Devices, format,
+    Devices, devices, format,
     measures::{self, MEASURES},
 };
 use serde_json::Value;
@@ -129,8 +129,20 @@ pub fn machine(info: &SystemInfo, sample: &SystemSample, devices: &Devices) -> S
             devices.detail(resource, sample),
         ]
     });
+    let mut board = String::new();
+    for (title, kind) in [
+        ("Motherboard", BoardSensorKind::Temperature),
+        ("Fans", BoardSensorKind::Fan),
+        ("Voltages", BoardSensorKind::Voltage),
+    ] {
+        let sensors = devices::board(sample, kind);
+        if !sensors.is_empty() {
+            let sensors: Vec<String> = sensors.iter().map(|sensor| clean(sensor)).collect();
+            let _ = writeln!(board, "{title:12}{}", sensors.join(", "));
+        }
+    }
     format!(
-        "{}, {}, up {}\n\n{}",
+        "{}, {}, up {}\n\n{}{board}",
         clean(&info.os),
         clean(&info.cpu_model),
         format::uptime(sample.uptime_seconds),

@@ -150,7 +150,9 @@ impl ServicePage {
             tr(
                 "Shows what each program receives and sends over the network, and saves it by the hour. It counts bytes and does not look at addresses or contents.",
             ),
-            tr("Reads the temperature of the processor, if the PawnIO driver is installed."),
+            tr(
+                "Reads the temperature and power of the processor, and the sensors of many MSI motherboards, if the PawnIO driver is installed.",
+            ),
             tr(
                 "Records resource trends and usage by program while ResourceMon is closed, and the last hour in detail.",
             ),

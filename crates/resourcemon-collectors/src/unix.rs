@@ -107,6 +107,7 @@ impl Platform {
             power: None,
             performance_limit: None,
             zones: Vec::new(),
+            board: Vec::new(),
             disks: self.disks(seconds),
             ..Default::default()
         }

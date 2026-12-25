@@ -65,4 +65,8 @@ libraries that bring them in have not switched yet:
 Licences are permissive or public domain, except one crate under MPL-2.0, which only asks that changes to its own files are shared. The
 bundled fonts use the OFL and the Ubuntu font licence. A release must include these notices.
 
-ResourceMon itself uses the MIT licence, as WinMon does.
+ResourceMon itself uses the MIT licence, as WinMon does. One file, `board.rs` of the background service, is adapted from others and
+stays under MPL-2.0: anyone who passes on a changed version of that file must share it. The three PawnIO modules are LGPL-2.1.
+
+That file reads the monitoring chip of the main board with system rights. Its only writes choose which register to read. It never sets
+a fan or anything else, takes turns with other monitoring tools, and gives up while the board's firmware is using the chip.

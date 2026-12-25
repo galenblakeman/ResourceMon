@@ -1,27 +1,12 @@
 //! The processor's temperature and power, through the PawnIO driver if someone installed it.
 //!
-//! The driver runs only modules that its author signed. The two here can read some registers of the processor.
+//! The two modules here can read some registers of the processor.
 
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
-use windows::{
-    Win32::{
-        Foundation::{HANDLE, HMODULE, WAIT_ABANDONED, WAIT_OBJECT_0},
-        System::{
-            LibraryLoader::{
-                GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
-                LoadLibraryExW,
-            },
-            Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject},
-        },
-    },
-    core::{HRESULT, Owned, PCSTR, PCWSTR, s, w},
-};
+use windows::core::{PCWSTR, s, w};
 
-use super::{install, wide};
+use super::driver::{Driver, Turns};
 
 const AMD: &[u8] = include_bytes!("modules/AMDFamily17.bin");
 const INTEL: &[u8] = include_bytes!("modules/IntelMSR.bin");
@@ -37,19 +22,6 @@ const INTEL_ENERGY: [u64; 2] = [0x606, 0x611];
 /// Other tools read the same registers of AMD in two steps, and agree on this name to take turns.
 const TURN: PCWSTR = w!(r"Global\Access_PCI");
 
-type Open = unsafe extern "system" fn(*mut HANDLE) -> HRESULT;
-type Load = unsafe extern "system" fn(HANDLE, *const u8, usize) -> HRESULT;
-type Execute = unsafe extern "system" fn(
-    HANDLE,
-    PCSTR,
-    *const u64,
-    usize,
-    *mut u64,
-    usize,
-    *mut usize,
-) -> HRESULT;
-type Close = unsafe extern "system" fn(HANDLE) -> HRESULT;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 // Windows on ARM has neither.
 #[cfg_attr(target_arch = "aarch64", expect(dead_code))]
@@ -59,96 +31,38 @@ enum Maker {
 }
 
 pub struct Processor {
-    driver: HANDLE,
-    execute: Execute,
-    close: Close,
+    driver: Driver,
     maker: Maker,
-    turn: Owned<HANDLE>,
+    turns: Turns,
     /// The energy counter, and when it was read.
     energy: Option<(u32, Instant)>,
-}
-
-impl Drop for Processor {
-    fn drop(&mut self) {
-        // SAFETY: the handle is open and closed only here.
-        let _ = unsafe { (self.close)(self.driver) };
-    }
 }
 
 impl Processor {
     /// Fails without the driver, without administrator rights, and for processors that are not known.
     pub fn open() -> Result<Self, String> {
         let maker = maker().ok_or("this processor is not known")?;
-        let folder = install::program_files().ok_or("there is no folder for programs")?;
-        let path = folder.join(r"PawnIO\PawnIOLib.dll");
-        if !path.exists() {
-            return Err("the PawnIO driver is not installed".into());
-        }
-        let text = |error: windows::core::Error| error.message();
-        let library = library(&path).map_err(text)?;
-        let find = |name| {
-            // SAFETY: the library stays loaded until the program ends.
-            unsafe { GetProcAddress(library, name) }.ok_or("the PawnIO library is not complete")
-        };
-        // SAFETY: these are the types of these functions in the header of the library.
-        let (open, load, execute, close) = unsafe {
-            (
-                std::mem::transmute::<unsafe extern "system" fn() -> isize, Open>(find(s!(
-                    "pawnio_open"
-                ))?),
-                std::mem::transmute::<unsafe extern "system" fn() -> isize, Load>(find(s!(
-                    "pawnio_load"
-                ))?),
-                std::mem::transmute::<unsafe extern "system" fn() -> isize, Execute>(find(s!(
-                    "pawnio_execute"
-                ))?),
-                std::mem::transmute::<unsafe extern "system" fn() -> isize, Close>(find(s!(
-                    "pawnio_close"
-                ))?),
-            )
-        };
-        // SAFETY: has no preconditions. The name is constant.
-        let turn = unsafe { CreateMutexW(None, false, TURN) }.map_err(text)?;
-        let mut driver = HANDLE::default();
-        // SAFETY: the handle outlives the call.
-        unsafe { open(&mut driver) }.ok().map_err(text)?;
-        let processor = Self {
-            driver,
-            execute,
-            close,
-            maker,
-            // SAFETY: the handle belongs to this value alone.
-            turn: unsafe { Owned::new(turn) },
-            energy: None,
-        };
         let module = match maker {
             Maker::Amd => AMD,
             Maker::Intel => INTEL,
         };
-        // SAFETY: the handle is open, and the module and its length outlive the call.
-        unsafe { load(processor.driver, module.as_ptr(), module.len()) }
-            .ok()
-            .map_err(text)?;
-        Ok(processor)
+        Ok(Self {
+            driver: Driver::open(module)?,
+            maker,
+            turns: Turns::new(TURN)?,
+            energy: None,
+        })
     }
 
     /// Degrees Celsius.
     pub fn temperature(&self) -> Option<f32> {
         match self.maker {
             Maker::Amd => {
-                let longest = Duration::from_millis(100).as_millis() as u32;
-                // SAFETY: the handle is open.
-                let turn = unsafe { WaitForSingleObject(*self.turn, longest) };
-                if turn != WAIT_OBJECT_0 && turn != WAIT_ABANDONED {
-                    return None;
-                }
-                let value = self.read(s!("ioctl_read_smn"), AMD_TEMPERATURE);
-                // SAFETY: this thread has the turn.
-                let _ = unsafe { ReleaseMutex(*self.turn) };
-                amd(value?)
+                let read = || self.driver.ask(s!("ioctl_read_smn"), AMD_TEMPERATURE);
+                amd(self.turns.take(100, read)??)
             }
             Maker::Intel => {
-                let read = |register| self.read(s!("ioctl_read_msr"), register);
+                let read = |register| self.driver.ask(s!("ioctl_read_msr"), register);
                 intel(read(INTEL_PACKAGE)?, read(INTEL_TARGET)?)
             }
         }
@@ -160,35 +74,11 @@ impl Processor {
             Maker::Amd => AMD_ENERGY,
             Maker::Intel => INTEL_ENERGY,
         };
-        let read = |register| self.read(s!("ioctl_read_msr"), register);
+        let read = |register| self.driver.ask(s!("ioctl_read_msr"), register);
         let (unit, now) = (read(unit)?, (read(energy)? as u32, Instant::now()));
         let (before, at) = self.energy.replace(now)?;
         watts(unit, before, now.0, now.1 - at)
     }
-
-    fn read(&self, function: PCSTR, register: u64) -> Option<u64> {
-        let (mut value, mut count) = (0, 0);
-        // SAFETY: the handle is open, and all the numbers outlive the call, one for each side.
-        let result = unsafe {
-            (self.execute)(
-                self.driver,
-                function,
-                &register,
-                1,
-                &mut value,
-                1,
-                &mut count,
-            )
-        };
-        (result.is_ok() && count == 1).then_some(value)
-    }
-}
-
-fn library(path: &Path) -> windows::core::Result<HMODULE> {
-    let path = wide(&path.to_string_lossy());
-    let places = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
-    // SAFETY: the path ends with zero and outlives the call. Only administrators can write to its folder.
-    unsafe { LoadLibraryExW(PCWSTR(path.as_ptr()), None, places) }
 }
 
 /// A step is one joule halved as often as bits 8 to 12 of `unit` say. The counter begins again after 32 bits.

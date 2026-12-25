@@ -8,15 +8,18 @@ use std::{
 
 use eframe::egui::{
     self, Align, Button, Color32, ColorImage, ComboBox, Frame, Grid, Key, Label, Layout, Modal,
-    Rect, RichText, Role, Sense, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo, pos2, vec2,
+    Rect, RichText, Role, ScrollArea, Sense, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo,
+    pos2, vec2,
 };
 use egui_extras::{Column, TableBuilder};
+use resourcemon_collectors::Identity;
 use resourcemon_core::{
     ProcessKey, ProcessQuery, ProcessSample, Program, Row, Rows, SortKey, SystemSample, Usage,
     View, arrange, descendants,
 };
 
 use crate::{
+    background::Task,
     chart::{below, usage_text},
     format,
     popout::{self, PopOut},
@@ -90,7 +93,8 @@ enum Action {
 }
 
 enum Dialog {
-    Properties(Selected),
+    /// The private part follows a moment later.
+    Properties(Selected, Option<Identity>),
     End {
         title: String,
         /// Each with its name.
@@ -107,6 +111,10 @@ pub struct ProcessPage {
     recent: Recent,
     selected: Option<Selected>,
     dialog: Option<Dialog>,
+    /// What only Properties and Copy details show.
+    identity: Task<Identity>,
+    /// What to copy once `identity` is there.
+    copying: Option<Selected>,
     popouts: Vec<PopOut>,
     icons: HashMap<Arc<str>, TextureHandle>,
 }
@@ -834,10 +842,19 @@ impl ProcessPage {
         };
         let members = members(&selected, processes);
         match action {
-            Action::Properties => self.dialog = Some(Dialog::Properties(selected)),
-            Action::Copy => ui
-                .ctx()
-                .copy_text(as_text(&properties(&selected, processes))),
+            Action::Properties => {
+                self.identify(ui, &selected);
+                self.copying = None;
+                self.dialog = Some(Dialog::Properties(selected, None));
+            }
+            Action::Copy if matches!(selected, Selected::Program(_)) => {
+                let properties = properties(&selected, processes, None);
+                ui.ctx().copy_text(as_text(&properties));
+            }
+            Action::Copy => {
+                self.identify(ui, &selected);
+                self.copying = Some(selected);
+            }
             Action::Pin => {
                 let name = match &selected {
                     Selected::Process(process) => &process.name,
@@ -878,7 +895,25 @@ impl ProcessPage {
         }
     }
 
+    /// Reads the private part of one process.
+    fn identify(&mut self, ui: &Ui, selected: &Selected) {
+        if let Selected::Process(process) = selected {
+            let key = process.key;
+            let read = move || Ok(resourcemon_collectors::identity(key));
+            self.identity.start(ui.ctx(), read);
+        }
+    }
+
     fn dialogs(&mut self, ui: &mut Ui, processes: &[ProcessSample]) {
+        if let Some(result) = self.identity.take() {
+            let identity = result.unwrap_or_default();
+            if let Some(selected) = self.copying.take() {
+                let properties = properties(&selected, processes, Some(&identity));
+                ui.ctx().copy_text(as_text(&properties));
+            } else if let Some(Dialog::Properties(_, place)) = &mut self.dialog {
+                *place = Some(identity);
+            }
+        }
         let Some(dialog) = &mut self.dialog else {
             return;
         };
@@ -886,20 +921,23 @@ impl ProcessPage {
         let modal = modal.show(ui.ctx(), |ui| {
             ui.set_width(420.0);
             match dialog {
-                Dialog::Properties(selected) => {
-                    let properties = properties(selected, processes);
+                Dialog::Properties(selected, identity) => {
+                    let properties = properties(selected, processes, identity.as_ref());
                     ui.label(RichText::new("Properties").font(theme::semibold(18.0)));
                     ui.add_space(8.0);
-                    Grid::new("properties")
-                        .num_columns(2)
-                        .spacing([18.0, 5.0])
-                        .show(ui, |ui| {
-                            for (name, value) in &properties {
-                                ui.label(RichText::new(*name).weak());
-                                ui.add(Label::new(value).wrap());
-                                ui.end_row();
-                            }
-                        });
+                    // Command lines can be very long.
+                    ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
+                        Grid::new("properties")
+                            .num_columns(2)
+                            .spacing([18.0, 5.0])
+                            .show(ui, |ui| {
+                                for (name, value) in &properties {
+                                    ui.label(RichText::new(*name).weak());
+                                    ui.add(Label::new(value).wrap());
+                                    ui.end_row();
+                                }
+                            });
+                    });
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if ui.button("Copy").clicked() {
@@ -1046,7 +1084,12 @@ fn columns<'a>(
 }
 
 /// Everything known about a process, or about all processes of a program.
-fn properties(selected: &Selected, processes: &[ProcessSample]) -> Vec<(&'static str, String)> {
+/// The private part of one process is only in the answer when it is handed over.
+fn properties(
+    selected: &Selected,
+    processes: &[ProcessSample],
+    identity: Option<&Identity>,
+) -> Vec<(&'static str, String)> {
     let members = members(selected, processes);
     let mut usage = Usage::default();
     for member in &members {
@@ -1075,6 +1118,12 @@ fn properties(selected: &Selected, processes: &[ProcessSample]) -> Vec<(&'static
                 let parent = parent.map_or("has ended", |parent| parent.title());
                 list.push(("Started by", format!("{parent} (PID {pid})")));
             }
+            let private = |value: fn(&Identity) -> &Option<String>| match identity {
+                Some(identity) => value(identity).clone().unwrap_or("Not available".into()),
+                None => "Reading…".into(),
+            };
+            list.push(("User", private(|identity| &identity.user)));
+            list.push(("Command line", private(|identity| &identity.command_line)));
             if members.is_empty() {
                 usage = process.usage.clone();
             }

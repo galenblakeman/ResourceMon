@@ -99,3 +99,20 @@ fn this_program_does_not_end_itself() {
         own
     );
 }
+
+#[test]
+fn the_identity_of_a_process_is_read_only_for_the_right_one() {
+    let mut collector = SystemCollector::new().unwrap();
+    let processes = collector.collect().processes.unwrap();
+    let mut own = processes.iter().map(|process| process.key);
+    let own = own.find(|key| key.pid == std::process::id()).unwrap();
+    let identity = resourcemon_collectors::identity(own);
+    assert!(identity.command_line.unwrap().contains("native"));
+    let user = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" });
+    if let Ok(user) = user {
+        assert_eq!(identity.user, Some(user));
+    }
+    let another = resourcemon_core::ProcessKey { started: 1, ..own };
+    let none = resourcemon_collectors::identity(another);
+    assert!(none.command_line.is_none() && none.user.is_none());
+}

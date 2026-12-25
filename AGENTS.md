@@ -9,7 +9,10 @@ For people and coding agents.
 | `crates/resourcemon-core` | Metric models, rates, bounded history, process search and sorting, trends, capture rules, sampling thread. No platform or UI code. |
 | `crates/resourcemon-collectors` | Reads the machine. Native Windows code is in `src/windows`; everything else uses `sysinfo`. |
 | `crates/resourcemon-storage` | Saved history: the SQLite database on a thread of its own, and incident files. No UI code. |
-| `crates/resourcemon-desktop` | The egui application, program name `resourcemon`. |
+| `crates/resourcemon-monitor` | What the three programs share: monitoring settings, devices, names and units, capture rules, CSV, and the JSON answers. No window code. |
+| `crates/resourcemon-desktop` | The egui application, program name `resourcemon-desktop`. |
+| `crates/resourcemon-cli` | The command line, program name `resourcemon`. |
+| `crates/resourcemon-mcp` | The MCP server, program name `resourcemon-mcp`. |
 
 ## Checks
 
@@ -30,6 +33,7 @@ To lint another platform's code without that machine: `rustup target add aarch64
 | --- | --- | --- |
 | Unit, with scripted collectors | beside the code | `cargo test --workspace` |
 | Interface, without a window | `resourcemon-desktop/src/app.rs` | the same |
+| The MCP server, with raw requests | `resourcemon-mcp/src/main.rs` | the same |
 | Real readings | `resourcemon-collectors/tests/native.rs` | the same |
 | Cost of one sampling pass, and what it read | `resourcemon-collectors/examples/measure.rs` | `cargo run --release --example measure` |
 | Cost of drawing the largest amounts | ignored test in `app.rs` | `cargo test --release -p resourcemon-desktop -- --ignored --nocapture` |
@@ -40,8 +44,10 @@ To lint another platform's code without that machine: `rustup target add aarch64
 - A missing reading is `None`, never zero. See [ADR 0004](docs/adr/0004-unavailable-is-not-zero.md).
 - Unsafe code stays in `resourcemon-collectors/src/windows`. Each block has a `SAFETY` comment and a test.
 - Everything that grows needs a limit: queues, history, buffers from the system, tables of devices.
+- A reading that the app shows belongs in `resourcemon-monitor` too, so that the command line and the MCP server give the same answer.
 - The window must not wait for a reading. Collect on the sampling thread.
 - The bundled fonts have few symbols. Draw shapes instead; a test fails on a missing glyph.
-- Do not record command lines, user names or window titles without a decision about privacy.
+- Show command lines and user names only in a process's Properties and Copy details. Never save them, log them, or
+  return them from the CLI or the MCP server. Do not read window titles. See [ADR 0006](docs/adr/0006-command-lines-and-users.md).
 - Record a decision that is hard to reverse in `docs/adr`, and progress in `docs/roadmap/roadmap.md`.
 - WinMon, MacMon and LnxMon are references. Do not change them from here.

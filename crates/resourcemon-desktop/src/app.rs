@@ -1296,6 +1296,15 @@ mod tests {
         harness.get_by_label("Properties").click();
         harness.run();
         harness.get_by_label("Running");
+        // The command line follows from another thread.
+        for _ in 0..200 {
+            if harness.query_by_label(program).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            harness.step();
+        }
+        harness.get_by_label(program);
         harness.get_by_label("Close").click();
         harness.run();
         harness.get_by_label("End process").click();

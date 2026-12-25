@@ -14,7 +14,10 @@ use resourcemon_core::{
     Apps, Collector, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessKey,
     ProcessSample, RateTable, Snapshot, SystemInfo, SystemSample,
 };
-use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, System};
+use sysinfo::{
+    CpuRefreshKind, DiskRefreshKind, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
+    UpdateKind, Users,
+};
 
 #[cfg(windows)]
 #[path = "windows/mod.rs"]
@@ -54,6 +57,56 @@ pub fn started(key: ProcessKey) -> Option<SystemTime> {
         Duration::from_secs(key.started)
     };
     (key.started > 0).then(|| SystemTime::UNIX_EPOCH.checked_add(since))?
+}
+
+/// What is private about a process. Only read when the user asks for it, and never saved, logged or passed on; see
+/// `docs/adr/0006-command-lines-and-users.md`. `None` if the system does not tell.
+#[derive(Clone, Default)]
+pub struct Identity {
+    pub command_line: Option<String>,
+    pub user: Option<String>,
+}
+
+/// Takes a moment, so it must not run where the window is drawn.
+pub fn identity(key: ProcessKey) -> Identity {
+    let Ok(mut system) = System::new() else {
+        return Identity::default();
+    };
+    let pid = Pid::from_u32(key.pid);
+    let wanted = ProcessRefreshKind::nothing()
+        .with_cmd(UpdateKind::Always)
+        .with_user(UpdateKind::Always);
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, wanted);
+    let Some(process) = system.process(pid) else {
+        return Identity::default();
+    };
+    // The ID can belong to another process by now.
+    let since = SystemTime::UNIX_EPOCH + Duration::from_secs(process.start_time());
+    let same = started(key).is_some_and(|known| {
+        let apart = known
+            .duration_since(since)
+            .unwrap_or_else(|error| error.duration());
+        apart < Duration::from_secs(2)
+    });
+    if !same {
+        return Identity::default();
+    }
+    let parts = process.cmd().iter().map(|part| {
+        let part = part.to_string_lossy();
+        if part.is_empty() || part.contains(char::is_whitespace) {
+            format!("\"{part}\"")
+        } else {
+            part.into_owned()
+        }
+    });
+    let command_line = parts.collect::<Vec<_>>().join(" ");
+    let users = Users::new_with_refreshed_list().ok();
+    let user = users.as_ref().zip(process.user_id());
+    let user = user.and_then(|(users, id)| users.get_user_by_id(id));
+    Identity {
+        command_line: (!command_line.is_empty()).then_some(command_line),
+        user: user.map(|user| user.name().to_owned()),
+    }
 }
 
 const ENDED: &str = "it has already ended";

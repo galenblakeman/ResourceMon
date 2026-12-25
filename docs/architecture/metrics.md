@@ -15,8 +15,8 @@ zero.
 | GPU use | Busiest engine | yes | AMD, NVIDIA | yes |
 | GPU memory in use | Whole adapter | yes | AMD, NVIDIA | no |
 
-The Linux and macOS columns describe what the `sysinfo` 0.40 source supports. On Linux, everything except GPU readings
-was checked on a real system. On macOS nothing was.
+The Linux and macOS columns describe what the `sysinfo` 0.40 source supports. Both were
+checked on real systems, except GPU readings on Linux.
 
 ## Limits
 
@@ -25,25 +25,32 @@ was checked on a real system. On macOS nothing was.
   use. The virtual GPU in WSL is not listed.
 - **GPU, macOS:** use only. Memory is shared with the system.
 - **Processes, macOS:** other users' processes are listed, but their readings need administrator rights.
-- **Disks:** the overview adds up volumes. On macOS several APFS volumes may report the counters of the same disk, which
-  would count activity more than once. Volumes without counters, such as network drives, show a dash.
+- **Disks:** the overview adds up volumes. On macOS the hidden volumes under `/System/Volumes` are left out, because they
+  repeat the figures of the startup disk. Other volumes that share one disk are still counted once each. Volumes without
+  counters, such as network drives or the root disk of some cloud machines, show a dash.
 - **Networks:** interfaces are not added up, because virtual switches, bridges and VPNs repeat traffic. The overview
   shows the busiest.
+- **Memory, macOS:** available means total minus in use, because `sysinfo` also counts memory in active use as available.
 - **Not tested:** more than 64 logical processors, more than one physical GPU of the same model, and battery use.
 
 ## Platforms
 
 Tested on 24 December 2026.
 
-| Platform | Compiles without warnings | Core tests | Real readings | Desktop app |
-| --- | --- | --- | --- | --- |
-| Windows x64 | yes | pass | pass, Windows 11 | runs |
-| Linux x64 | yes | pass | pass, Ubuntu 24.04 in WSL 2 | not run |
-| Windows ARM64 | yes | not run | not run | not run |
-| Linux ARM64 | yes | not run | not run | not run |
-| macOS ARM64 | yes | not run | not run | not run |
-| macOS x64 | yes | not run | not run | not run |
+| Platform | Builds, lints and tests | Real readings | Desktop app |
+| --- | --- | --- | --- |
+| Windows x64 | pass | pass, Windows 11 and CI | runs, measured |
+| Linux x64 | pass | pass, Ubuntu 24.04 in WSL 2 and CI | see below |
+| Linux ARM64 | pass | pass, CI | see below |
+| macOS ARM64 | pass | pass, M2 Pro with macOS 26.6.2 and CI | runs, not measured |
+| macOS x64 | pass | pass, CI | see below |
+| Windows ARM64 | pass | pass, CI | not run |
 
-"Compiles" means that `cargo clippy` checked every crate for that target from Windows. It does not link a program. The
-CI workflow builds, tests and takes real readings on all six, but it has not run yet because the repository has no
-remote.
+The [CI workflow](../../.github/workflows/ci.yml) builds, tests and takes real readings on a machine of each kind. Its
+machines have no screen, so it tests the pages without opening a window.
+
+On the M2 Pro all eight pages showed live data. That run found three faults, since corrected: disk activity counted twice,
+available memory too high, and an empty GPU memory card. The window has not been opened there since.
+
+The owner also ran the desktop app on Linux and reported that it looked right. The processor, desktop and graphics
+hardware are not recorded. Memory and processor time were not measured on either system.

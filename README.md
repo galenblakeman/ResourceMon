@@ -9,8 +9,9 @@ and egui can replace [WinMon](https://github.com/galenblakeman/WinMon),
 It shows CPU, memory, GPU, disk and network activity with live charts, and a searchable, sortable process list. It
 runs without administrator rights, sends nothing anywhere, and keeps readings in memory only.
 
-**Status:** version 0.1.0, not released. Tested on Windows 11 x64. The collectors are also tested on Linux x64. macOS
-and ARM64 have only been compiled; see [platforms](docs/architecture/metrics.md#platforms).
+**Status:** version 0.1.0, not released. Tests and readings pass on Windows, macOS and Linux, on x64 and
+ARM64. The window was measured on Windows 11 and tried on macOS and Linux; see
+[platforms](docs/architecture/metrics.md#platforms).
 
 ## Build and run
 

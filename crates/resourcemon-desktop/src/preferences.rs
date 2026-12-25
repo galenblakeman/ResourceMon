@@ -1065,6 +1065,7 @@ fn example() -> History {
         write: Some(active * 3e5),
         active: Some(active as f32),
         response_ms: None,
+        ..Default::default()
     };
     for second in 0..=120_u32 {
         let spike = (-((f64::from(second) - 92.0) / 9.0).powi(2)).exp();
@@ -1093,6 +1094,7 @@ fn example() -> History {
             usage: Some((10.0 + 40.0 * spike) as f32),
             memory_used: None,
             memory_total: None,
+            ..Default::default()
         }];
         history.push(sample, Duration::from_secs(1));
     }

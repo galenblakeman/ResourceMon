@@ -7,7 +7,10 @@ use std::{
 
 use resourcemon_core::{DiskSample, SystemSample};
 
-use crate::devices::{Devices, Resource, Unit};
+use crate::{
+    devices::{Devices, Resource, Unit},
+    format,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Part {
@@ -16,12 +19,13 @@ pub enum Part {
     Read,
     Write,
     Response,
+    Temperature,
     Receive,
     Send,
 }
 
 /// What is kept as one-minute averages, with the names that files use.
-pub const MEASURES: [(&str, Resource, Part); 14] = [
+pub const MEASURES: [(&str, Resource, Part); 18] = [
     ("cpu_percent", Resource::Cpu, Part::Level),
     ("memory_used_percent", Resource::Memory, Part::Level),
     (
@@ -64,6 +68,18 @@ pub const MEASURES: [(&str, Resource, Part); 14] = [
         Part::Send,
     ),
     ("gpu_percent", Resource::Gpu, Part::Level),
+    ("cpu_temperature_celsius", Resource::Cpu, Part::Temperature),
+    ("gpu_temperature_celsius", Resource::Gpu, Part::Temperature),
+    (
+        "disk_temperature_celsius",
+        Resource::Disk,
+        Part::Temperature,
+    ),
+    (
+        "secondary_disk_temperature_celsius",
+        Resource::SecondDisk,
+        Part::Temperature,
+    ),
 ];
 
 /// The place of a measure in [`MEASURES`], from its name or that of a resource.
@@ -104,7 +120,16 @@ fn read(
     part: Part,
 ) -> (Option<Arc<str>>, Option<f64>) {
     match resource {
-        Resource::Cpu => (None, sample.cpu.total.map(f64::from)),
+        Resource::Cpu => {
+            let cpu = &sample.cpu;
+            let temperature = part == Part::Temperature;
+            let value = if temperature {
+                cpu.temperature
+            } else {
+                cpu.total
+            };
+            (None, value.map(f64::from))
+        }
         Resource::Memory => {
             let memory = &sample.memory;
             let value = if part == Part::Committed {
@@ -120,6 +145,7 @@ fn read(
                 Part::Read => disk.read,
                 Part::Write => disk.write,
                 Part::Response => disk.response_ms,
+                Part::Temperature => disk.temperature.map(f64::from),
                 _ => disk.active.map(f64::from),
             });
             (disk.map(|disk| disk.id.clone()), value)
@@ -134,7 +160,11 @@ fn read(
         }
         Resource::Gpu => {
             let gpu = devices.gpu(sample);
-            let value = gpu.and_then(|gpu| gpu.usage).map(f64::from);
+            let value = gpu.and_then(|gpu| match part {
+                Part::Temperature => gpu.temperature,
+                _ => gpu.usage,
+            });
+            let value = value.map(f64::from);
             (gpu.map(|gpu| gpu.name.clone()), value)
         }
     }
@@ -152,6 +182,7 @@ pub fn name(devices: &Devices, resource: Resource, part: Part) -> String {
         Part::Read => format!("{device} read"),
         Part::Write => format!("{device} write"),
         Part::Response => format!("{device} response time"),
+        Part::Temperature => format!("{device} temperature"),
         Part::Receive => "Network receive".into(),
         Part::Send => "Network send".into(),
     }
@@ -161,6 +192,7 @@ pub fn text(part: Part, value: f64) -> String {
     match part {
         Part::Level | Part::Committed => Unit::Percent.text(value),
         Part::Response => format!("{value:.1} ms"),
+        Part::Temperature => format::temperature(Some(value as f32)),
         _ => Unit::Rate.text(value),
     }
 }

@@ -195,7 +195,11 @@ impl<R: Read> Lines<R> {
 
 /// Refuses readings that no collector makes and that calculations do not expect.
 fn check(sample: &SystemSample) -> io::Result<()> {
-    let mut numbers: Vec<Option<f64>> = vec![Some(sample.elapsed), sample.cpu.clock_mhz];
+    let mut numbers: Vec<Option<f64>> = vec![
+        Some(sample.elapsed),
+        sample.cpu.clock_mhz,
+        sample.cpu.temperature.map(f64::from),
+    ];
     let mut names: Vec<&str> = Vec::new();
     numbers.extend([sample.cpu.total, sample.cpu.kernel].map(|value| value.map(f64::from)));
     numbers.extend(
@@ -208,6 +212,7 @@ fn check(sample: &SystemSample) -> io::Result<()> {
     for disk in &sample.disks {
         numbers.extend([disk.read, disk.write, disk.response_ms]);
         numbers.push(disk.active.map(f64::from));
+        numbers.push(disk.temperature.map(f64::from));
         names.extend([&*disk.id, &*disk.name]);
     }
     for network in &sample.networks {
@@ -216,6 +221,7 @@ fn check(sample: &SystemSample) -> io::Result<()> {
     }
     for gpu in &sample.gpus {
         numbers.push(gpu.usage.map(f64::from));
+        numbers.push(gpu.temperature.map(f64::from));
         names.extend([&*gpu.id, &*gpu.name]);
     }
     names.extend(sample.apps.top.iter().map(|app| &*app.name));

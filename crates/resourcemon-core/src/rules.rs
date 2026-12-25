@@ -43,6 +43,11 @@ pub enum Metric {
     /// Free gibibytes. Holds below the limit.
     DiskSpace,
     SecondDiskSpace,
+    /// Degrees Celsius.
+    CpuTemperature,
+    GpuTemperature,
+    DiskTemperature,
+    SecondDiskTemperature,
 }
 
 impl Metric {
@@ -80,6 +85,10 @@ impl Metric {
             Self::Network => 100_000.0,
             Self::AnyProgram | Self::ProgramCpu => 25_600.0,
             Self::ProgramMemory | Self::DiskSpace | Self::SecondDiskSpace => 1_048_576.0,
+            Self::CpuTemperature
+            | Self::GpuTemperature
+            | Self::DiskTemperature
+            | Self::SecondDiskTemperature => 150.0,
             Self::NotResponding | Self::ProgramExit => 1.0,
         };
         0.1..=highest
@@ -129,6 +138,10 @@ impl Rule {
             (Metric::NotResponding, 1.0, 3),
             (Metric::DiskSpace, 10.0, 30),
             (Metric::SecondDiskSpace, 10.0, 30),
+            (Metric::CpuTemperature, 90.0, 10),
+            (Metric::GpuTemperature, 85.0, 10),
+            (Metric::DiskTemperature, 70.0, 30),
+            (Metric::SecondDiskTemperature, 70.0, 30),
         ]
         .map(|(metric, limit, seconds)| Self::new(metric, limit, seconds))
         .into();

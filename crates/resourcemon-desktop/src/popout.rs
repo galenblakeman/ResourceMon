@@ -52,6 +52,7 @@ pub fn sample(elapsed: f64, usage: &Usage, total: u64) -> SystemSample {
         write: Some(0.0),
         active: None,
         response_ms: None,
+        ..Default::default()
     };
     SystemSample {
         elapsed,
@@ -71,6 +72,7 @@ pub fn sample(elapsed: f64, usage: &Usage, total: u64) -> SystemSample {
             usage: usage.gpu,
             memory_used: usage.gpu_memory,
             memory_total: None,
+            ..Default::default()
         }],
         ..Default::default()
     }

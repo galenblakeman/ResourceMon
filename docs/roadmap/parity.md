@@ -30,8 +30,8 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Compare periods around a moment | done | done | done | B | CLI `moment`. MCP `compare_around_moment` |
 | Saved incidents: list and read | done | done | done | B | MCP `list_incident_bundles`, `read_incident_bundle`. A format of its own |
 | Compare two incidents | n/a | done | done | D | In WinMon's app only through Ask AI. CLI `compare`. MCP `compare_incident_bundles` |
-| Record an incident, watch for one | adapted | done | done | D | App: automatic captures. CLI `record`, `capture`. MCP `record_incident`, `start_`, `stop_incident_watch`, `get_incident_watch_status`. No rules for services, paging or temperature |
-| Capture rules and alerts | adapted | adapted | adapted | B | MCP `get_capture_rules`. No rules yet for temperature, services, paging or one program's network |
+| Record an incident, watch for one | adapted | done | done | D | App: automatic captures. CLI `record`, `capture`. MCP `record_incident`, `start_`, `stop_incident_watch`, `get_incident_watch_status`. No rules for services or paging |
+| Capture rules and alerts | adapted | adapted | adapted | B | MCP `get_capture_rules`. No rules yet for services, paging or one program's network |
 | Text reports of captures | dropped | n/a | dropped | | MCP `list_capture_reports`, `read_capture_report`. Incident files hold the same |
 | CSV export | done | done | n/a | B | |
 | Measure for a while, recent live history | done | done | done | D | CLI `sample`. MCP `sample_performance`, `get_performance_history` |
@@ -44,7 +44,7 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Slow memory growth of a process | done | done | done | F | Windows only, with WinMon's rule. WinMon has it only in the app. CLI `memory-growth`. MCP `get_memory_growth` |
 | Startup apps, start at sign-in | done | done | done | C | Windows only. MCP `get_startup_apps`. Starting at sign-in is a preference of the app |
 | Network traffic by app | – | – | – | E | Optional service. MCP `get_process_network_traffic`, `get_background_app_traffic` |
-| Temperatures, fans, disk health | – | – | – | E | Optional service. MCP `get_live_resource_health` |
+| Temperatures, fans, disk health | adapted | adapted | adapted | E | GPU, disks and disk health on Windows without a service. CPU temperature needs one there. No fans of the main board. MCP `get_live_resource_health` |
 | Hardware info | done | done | done | E | Windows; elsewhere only what the readings have. CLI `hardware`, and `H` in the monitor. MCP `get_hardware_info`. No serial numbers and no temperatures |
 | Reliability, crashes, system events | done | done | done | E | Windows only. CLI `crashes`, `reliability`. MCP `list_crashes`, `get_system_events` |
 | Network probes | adapted | done | done | E | Windows only, off at first. In the trends of the network, not in detailed history. CLI `network-reliability`. MCP `get_network_reliability`. No capture rules for them |

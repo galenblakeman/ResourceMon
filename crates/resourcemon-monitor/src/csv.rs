@@ -61,7 +61,8 @@ pub fn resources(history: &History, devices: &Devices, from: f64, to: f64) -> St
         secondary_disk_name,secondary_disk_active_percent,\
         secondary_disk_read_bytes_per_second,secondary_disk_write_bytes_per_second,\
         secondary_disk_response_milliseconds,network_name,network_receive_bytes_per_second,\
-        network_send_bytes_per_second";
+        network_send_bytes_per_second,cpu_temperature_celsius,gpu_temperature_celsius,\
+        disk_temperature_celsius,secondary_disk_temperature_celsius";
     let width = columns.split(',').count();
     let mut table = Table::new(columns);
     let mut last: Option<f64> = None;
@@ -116,7 +117,13 @@ fn resource_row(sample: &SystemSample, devices: &Devices, since: Option<String>)
         network.map_or_else(String::new, |network| safe(&network.id)),
         number(network.and_then(|network| network.receive)),
         number(network.and_then(|network| network.transmit)),
+        number(cpu.temperature),
+        number(gpu.and_then(|gpu| gpu.temperature)),
     ]);
+    for resource in [Resource::Disk, Resource::SecondDisk] {
+        let disk = devices.disk(resource, sample);
+        row.push(number(disk.and_then(|disk| disk.temperature)));
+    }
     row
 }
 

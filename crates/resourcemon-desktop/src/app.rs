@@ -925,6 +925,7 @@ mod tests {
             elapsed,
             uptime_seconds: Some(90),
             cpu: CpuSample {
+                temperature: Some(64.4),
                 total: Some(42.0),
                 logical: vec![40.0, 44.0],
                 clock_mhz: Some(4_300.0),
@@ -939,6 +940,12 @@ mod tests {
                 ..Default::default()
             },
             disks: vec![DiskSample {
+                temperature: Some(45.0),
+                health: Some(resourcemon_core::DiskHealth {
+                    used_percent: 12,
+                    spare_percent: 100,
+                    warning: false,
+                }),
                 id: "C:\\".into(),
                 name: "Main (C:)".into(),
                 active: Some(6.4),
@@ -957,6 +964,8 @@ mod tests {
                 link_bits_per_second: Some(1_000_000_000),
             }],
             gpus: vec![GpuSample {
+                temperature: Some(35.7),
+                fan_rpm: Some(1_200),
                 id: "0".into(),
                 name: "Test GPU".into(),
                 usage: None,

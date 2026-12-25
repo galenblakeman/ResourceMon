@@ -58,6 +58,8 @@ pub struct CpuSample {
     pub logical: Vec<f32>,
     /// The effective speed, which rises above the rated one while boosting.
     pub clock_mhz: Option<f64>,
+    /// Degrees Celsius, as the other temperatures.
+    pub temperature: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -89,6 +91,19 @@ pub struct DiskSample {
     pub active: Option<f32>,
     /// The average time one request took.
     pub response_ms: Option<f64>,
+    pub temperature: Option<f32>,
+    pub health: Option<DiskHealth>,
+}
+
+/// What an NVMe drive says about itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiskHealth {
+    /// How much of its expected life is used. Can pass 100.
+    pub used_percent: u8,
+    pub spare_percent: u8,
+    /// Whether it reports a problem, such as too few spare blocks.
+    pub warning: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -112,6 +127,9 @@ pub struct GpuSample {
     pub usage: Option<f32>,
     pub memory_used: Option<u64>,
     pub memory_total: Option<u64>,
+    pub temperature: Option<f32>,
+    /// `None` without a fan of its own.
+    pub fan_rpm: Option<u32>,
 }
 
 /// Identifies one process lifetime. The start token stops a reused PID inheriting an earlier process's state.
@@ -294,6 +312,7 @@ mod tests {
             usage,
             memory_used: None,
             memory_total: None,
+            ..Default::default()
         }
     }
 

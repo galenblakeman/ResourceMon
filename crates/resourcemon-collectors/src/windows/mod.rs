@@ -3,6 +3,7 @@
 pub mod connections;
 pub mod contrast;
 pub mod control;
+mod drives;
 mod end;
 pub mod events;
 pub mod focus;
@@ -34,6 +35,7 @@ pub struct Platform {
     programs: programs::Programs,
     counters: Option<Counters>,
     adapters: gpu::Adapters,
+    drives: drives::Drives,
     rated_mhz: Option<u32>,
 }
 
@@ -78,6 +80,7 @@ impl Platform {
             programs: programs::Programs::default(),
             counters,
             adapters: gpu::Adapters::default(),
+            drives: drives::Drives::default(),
             rated_mhz: power::rated_mhz(),
         }
     }
@@ -141,6 +144,10 @@ impl Platform {
             let disk = disks.entry(name.to_owned()).or_default();
             disk.response_ms = Some(value.max(0.0) * 1_000.0);
         });
+        for (volume, drive) in self.drives.read() {
+            let disk = disks.entry(volume).or_default();
+            (disk.temperature, disk.health) = (drive.temperature, drive.health);
+        }
         let mut single = |counter: &Option<pdh::Counter>| {
             let mut only = None;
             read(counter, &mut |_, value| only = Some(value));
@@ -164,6 +171,7 @@ impl Platform {
             processes,
             gpus,
             clock_mhz,
+            temperature: None,
             kernel,
             committed,
             commit_limit,

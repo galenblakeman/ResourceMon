@@ -168,6 +168,10 @@ pub fn part(used: Option<u64>, total: Option<u64>) -> String {
     format!("{used:.1} / {whole}")
 }
 
+pub fn temperature(celsius: Option<f32>) -> String {
+    celsius.map_or(MISSING.into(), |celsius| format!("{celsius:.0} °C"))
+}
+
 pub fn clock(mhz: Option<f64>) -> String {
     mhz.map_or_else(|| MISSING.into(), |mhz| format!("{:.2} GHz", mhz / 1_000.0))
 }

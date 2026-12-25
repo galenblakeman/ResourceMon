@@ -11,9 +11,9 @@ use std::{
 };
 
 use resourcemon_core::{
-    Apps, Collector, Connections, CpuSample, DiskSample, Events, GpuSample, Hardware, MemorySample,
-    NetworkSample, ProbeOutcome, ProcessKey, ProcessSample, RateTable, Service, Signature,
-    Snapshot, Startup, SystemInfo, SystemSample,
+    Apps, Collector, Connections, CpuSample, DiskHealth, DiskSample, Events, GpuSample, Hardware,
+    MemorySample, NetworkSample, ProbeOutcome, ProcessKey, ProcessSample, RateTable, Service,
+    Signature, Snapshot, Startup, SystemInfo, SystemSample,
 };
 use sysinfo::{
     CpuRefreshKind, DiskRefreshKind, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
@@ -282,6 +282,7 @@ struct PlatformSample {
     gpus: Vec<GpuSample>,
     swap_used: Option<u64>,
     clock_mhz: Option<f64>,
+    temperature: Option<f32>,
     kernel: Option<f32>,
     committed: Option<u64>,
     commit_limit: Option<u64>,
@@ -293,6 +294,8 @@ struct PlatformSample {
 struct DiskActivity {
     active: Option<f32>,
     response_ms: Option<f64>,
+    temperature: Option<f32>,
+    health: Option<DiskHealth>,
 }
 
 /// One network interface as the platform counts it.
@@ -397,6 +400,7 @@ impl SystemCollector {
                 .map(|cpu| percent(cpu.usage()))
                 .collect(),
             clock_mhz,
+            temperature: platform.temperature,
             kernel: platform.kernel,
         }
     }
@@ -472,6 +476,8 @@ impl SystemCollector {
                     write,
                     active: activity.and_then(|activity| activity.active),
                     response_ms: activity.and_then(|activity| activity.response_ms),
+                    temperature: activity.and_then(|activity| activity.temperature),
+                    health: activity.and_then(|activity| activity.health),
                 }
             })
             .collect()

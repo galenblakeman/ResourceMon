@@ -7,8 +7,8 @@ use std::{collections::HashMap, sync::Arc};
 use resourcemon_core::{Connection, Connections, Protocol};
 use resourcemon_core::{GpuSample, ProcessKey, ProcessSample, Program, RateTable, Usage};
 use sysinfo::{
-    CpuRefreshKind, Disk, Gpus, Networks, Pid, ProcessRefreshKind, ProcessesToUpdate, Signal,
-    System, UpdateKind,
+    Components, CpuRefreshKind, Disk, Gpus, Networks, Pid, ProcessRefreshKind, ProcessesToUpdate,
+    Signal, System, UpdateKind,
 };
 
 use crate::{DiskActivity, InterfaceCounters, PlatformSample, available};
@@ -17,6 +17,7 @@ pub struct Platform {
     logical_processors: f32,
     gpus: Option<Gpus>,
     networks: Option<Networks>,
+    sensors: Option<Components>,
     disk_times: RateTable,
     programs: HashMap<ProcessKey, Arc<Program>>,
     first_pass: bool,
@@ -78,6 +79,7 @@ impl Platform {
             logical_processors: logical_processors as f32,
             gpus: available("GPUs", Gpus::new()),
             networks: available("network interfaces", Networks::new()),
+            sensors: available("temperatures", Components::new_with_refreshed_list()),
             disk_times: RateTable::default(),
             programs: HashMap::new(),
             first_pass: true,
@@ -101,9 +103,22 @@ impl Platform {
             gpus: self.gpus(),
             swap_used: Some(system.used_swap()),
             clock_mhz: clock_mhz(system),
+            temperature: self.temperature(),
             disks: self.disks(seconds),
             ..Default::default()
         }
+    }
+
+    /// The warmest place of the processor.
+    fn temperature(&mut self) -> Option<f32> {
+        let sensors = self.sensors.iter_mut().flat_map(|list| list.iter_mut());
+        let sensors = sensors.filter(|sensor| is_processor(sensor.label()));
+        let readings = sensors.filter_map(|sensor| {
+            sensor.refresh();
+            sensor.temperature()
+        });
+        let real = |celsius: &f32| 0.0 < *celsius && *celsius < 150.0;
+        readings.filter(real).reduce(f32::max)
     }
 
     fn disks(&mut self, seconds: f64) -> HashMap<String, DiskActivity> {
@@ -114,12 +129,11 @@ impl Platform {
             .filter_map(|(name, busy)| {
                 let (rate, _) = self.disk_times.update(&name.into(), busy, 0);
                 let active = Some((rate? / 10.0).clamp(0.0, 100.0) as f32);
-                let response_ms = None;
                 Some((
                     name.to_owned(),
                     DiskActivity {
                         active,
-                        response_ms,
+                        ..Default::default()
                     },
                 ))
             })
@@ -211,12 +225,27 @@ impl Platform {
                     .map(|usage| usage.clamp(0.0, 100.0)),
                 memory_used: gpu.used_memory(),
                 memory_total: gpu.total_memory().filter(|total| *total > 0),
+                ..Default::default()
             })
             .collect()
     }
 }
 
 /// The mean current speed. macOS only knows a fixed one, which says nothing about now.
+/// Names that Linux drivers for AMD, Intel and ARM give the sensor of the whole processor, and those of Macs.
+fn is_processor(label: &str) -> bool {
+    let label = label.to_lowercase();
+    let known = [
+        "tctl",
+        "package id",
+        "cpu_thermal",
+        "cpu-thermal",
+        "cpu die",
+        "pmu tdie",
+    ];
+    known.iter().any(|name| label.contains(name))
+}
+
 fn clock_mhz(system: &mut System) -> Option<f64> {
     if !cfg!(target_os = "linux") {
         return None;

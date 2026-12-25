@@ -238,7 +238,9 @@ impl Devices {
     /// The line below the value.
     pub fn detail(&self, resource: Resource, sample: &SystemSample) -> String {
         match resource {
-            Resource::Cpu => format::clock(sample.cpu.clock_mhz),
+            Resource::Cpu => {
+                with_temperature(format::clock(sample.cpu.clock_mhz), sample.cpu.temperature)
+            }
             Resource::Memory => format::part(Some(sample.memory.used), Some(sample.memory.total)),
             Resource::Disk | Resource::SecondDisk => {
                 let disk = self.disk(resource, sample);
@@ -250,10 +252,11 @@ impl Devices {
             }
             Resource::Gpu => {
                 let gpu = self.gpu(sample);
-                format::part(
+                let memory = format::part(
                     gpu.and_then(|gpu| gpu.memory_used),
                     gpu.and_then(|gpu| gpu.memory_total),
-                )
+                );
+                with_temperature(memory, gpu.and_then(|gpu| gpu.temperature))
             }
         }
     }
@@ -281,14 +284,20 @@ impl Devices {
         let number = |value: Option<usize>| value.map_or(format::MISSING.into(), |n| n.to_string());
         let missing = || vec![("Device", "Not connected".into())];
         match resource {
-            Resource::Cpu => vec![
-                ("Model", info.cpu_model.clone()),
-                ("Cores", number(info.physical_cores)),
-                ("Logical processors", info.logical_processors.to_string()),
-                ("Clock", format::clock(sample.cpu.clock_mhz)),
-                ("Kernel time", format::percent(sample.cpu.kernel)),
-                ("Uptime", format::uptime(sample.uptime_seconds)),
-            ],
+            Resource::Cpu => {
+                let mut details = vec![
+                    ("Model", info.cpu_model.clone()),
+                    ("Cores", number(info.physical_cores)),
+                    ("Logical processors", info.logical_processors.to_string()),
+                    ("Clock", format::clock(sample.cpu.clock_mhz)),
+                    ("Kernel time", format::percent(sample.cpu.kernel)),
+                    ("Uptime", format::uptime(sample.uptime_seconds)),
+                ];
+                if sample.cpu.temperature.is_some() {
+                    details.push(("Temperature", format::temperature(sample.cpu.temperature)));
+                }
+                details
+            }
             Resource::Memory => {
                 let memory = sample.memory;
                 let name = if cfg!(windows) { "Page file" } else { "Swap" };
@@ -322,6 +331,19 @@ impl Devices {
                 if let Some(response) = disk.response_ms {
                     details.push(("Response time", format!("{response:.1} ms")));
                 }
+                if disk.temperature.is_some() {
+                    details.push(("Temperature", format::temperature(disk.temperature)));
+                }
+                if let Some(health) = disk.health {
+                    let state = if health.warning {
+                        "Reports a problem"
+                    } else {
+                        "Good"
+                    };
+                    details.push(("Health", state.into()));
+                    details.push(("Life used", format!("{}%", health.used_percent)));
+                    details.push(("Spare blocks", format!("{}%", health.spare_percent)));
+                }
                 details
             }
             Resource::Network => {
@@ -350,9 +372,22 @@ impl Devices {
                     let memory = format::part(gpu.memory_used, gpu.memory_total);
                     details.push(("Memory", memory));
                 }
+                if gpu.temperature.is_some() {
+                    details.push(("Temperature", format::temperature(gpu.temperature)));
+                }
+                if let Some(fan) = gpu.fan_rpm {
+                    details.push(("Fan", format!("{fan} RPM")));
+                }
                 details
             }
         }
+    }
+}
+
+fn with_temperature(text: String, celsius: Option<f32>) -> String {
+    match celsius {
+        Some(_) => format!("{text} · {}", format::temperature(celsius)),
+        None => text,
     }
 }
 
@@ -370,6 +405,7 @@ mod tests {
             write: Some(1.0),
             active,
             response_ms: None,
+            ..Default::default()
         }
     }
 

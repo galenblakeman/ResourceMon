@@ -72,10 +72,12 @@ pub mod tests {
     /// A harmless process of this test, which waits for input that never comes.
     pub fn child() -> (Child, ProcessKey) {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        // Otherwise it would have the priority of the tests, which is lower on some build machines.
+        const NORMAL_PRIORITY: u32 = 0x20;
         let child = Command::new("sort.exe")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
+            .creation_flags(CREATE_NO_WINDOW | NORMAL_PRIORITY)
             .spawn()
             .unwrap();
         let mut reader = super::super::processes::ProcessReader::new(1);

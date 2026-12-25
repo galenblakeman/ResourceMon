@@ -100,6 +100,7 @@ struct Adapter {
     id: Arc<str>,
     name: Arc<str>,
     memory: Option<u64>,
+    sensors: Option<sensors::Sensors>,
 }
 
 /// The hardware adapters, listed again when Windows says they changed.
@@ -116,14 +117,98 @@ impl Adapters {
         }
         self.adapters
             .iter()
-            .map(|adapter| GpuSample {
-                id: adapter.id.clone(),
-                name: adapter.name.clone(),
-                usage: loads.usage(adapter.luid),
-                memory_used: loads.memory.get(&adapter.luid).map(|bytes| *bytes as u64),
-                memory_total: adapter.memory,
+            .map(|adapter| {
+                let sensors = adapter.sensors.as_ref();
+                let (temperature, fan_rpm) = sensors.map(|one| one.read()).unwrap_or_default();
+                GpuSample {
+                    id: adapter.id.clone(),
+                    name: adapter.name.clone(),
+                    usage: loads.usage(adapter.luid),
+                    memory_used: loads.memory.get(&adapter.luid).map(|bytes| *bytes as u64),
+                    memory_total: adapter.memory,
+                    temperature,
+                    fan_rpm,
+                }
             })
             .collect()
+    }
+}
+
+/// What Task Manager shows about an adapter's hardware. Needs a driver for Windows 10 1809 or later.
+#[allow(unsafe_code)]
+mod sensors {
+    use windows::{
+        Wdk::Graphics::Direct3D::{
+            D3DKMT_ADAPTER_PERFDATA, D3DKMT_ADAPTER_PERFDATACAPS, D3DKMT_CLOSEADAPTER,
+            D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO, D3DKMTCloseAdapter,
+            D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERPERFDATA,
+            KMTQAITYPE_ADAPTERPERFDATA_CAPS, KMTQUERYADAPTERINFOTYPE,
+        },
+        Win32::Foundation::LUID,
+    };
+
+    pub struct Sensors {
+        adapter: u32,
+        has_fan: bool,
+    }
+
+    impl Drop for Sensors {
+        fn drop(&mut self) {
+            let close = D3DKMT_CLOSEADAPTER {
+                hAdapter: self.adapter,
+            };
+            // SAFETY: the handle came from `open` and is closed only here.
+            let _ = unsafe { D3DKMTCloseAdapter(&close) };
+        }
+    }
+
+    impl Sensors {
+        pub fn open(luid: LUID) -> Option<Self> {
+            let mut open = D3DKMT_OPENADAPTERFROMLUID {
+                AdapterLuid: luid,
+                hAdapter: 0,
+            };
+            // SAFETY: the structure outlives the call.
+            unsafe { D3DKMTOpenAdapterFromLuid(&mut open) }.ok().ok()?;
+            let mut sensors = Self {
+                adapter: open.hAdapter,
+                has_fan: false,
+            };
+            let mut limits = D3DKMT_ADAPTER_PERFDATACAPS::default();
+            // SAFETY: this is the structure for this question.
+            let known = unsafe { sensors.ask(KMTQAITYPE_ADAPTERPERFDATA_CAPS, &mut limits) };
+            sensors.has_fan = known && limits.MaxFanRPM > 0;
+            Some(sensors)
+        }
+
+        /// The temperature, and the speed of the fan.
+        pub fn read(&self) -> (Option<f32>, Option<u32>) {
+            let mut data = D3DKMT_ADAPTER_PERFDATA::default();
+            // SAFETY: this is the structure for this question.
+            if !unsafe { self.ask(KMTQAITYPE_ADAPTERPERFDATA, &mut data) } {
+                return (None, None);
+            }
+            // Tenths of a degree. Adapters without a sensor say zero.
+            let temperature = data.Temperature as f32 / 10.0;
+            let real = 0.0 < temperature && temperature < 150.0;
+            (
+                real.then_some(temperature),
+                self.has_fan.then_some(data.FanRPM),
+            )
+        }
+
+        /// # Safety
+        /// `T` must be the structure that Windows fills for this question.
+        unsafe fn ask<T>(&self, question: KMTQUERYADAPTERINFOTYPE, answer: &mut T) -> bool {
+            let mut query = D3DKMT_QUERYADAPTERINFO {
+                hAdapter: self.adapter,
+                Type: question,
+                pPrivateDriverData: (&raw mut *answer).cast(),
+                PrivateDriverDataSize: size_of::<T>() as u32,
+            };
+            // SAFETY: the pointer and the size describe `answer`, which outlives the call and fits the question.
+            unsafe { D3DKMTQueryAdapterInfo(&mut query) }.is_ok()
+        }
     }
 }
 
@@ -168,6 +253,7 @@ mod dxgi {
                         luid,
                         id: format!("{:08x}-{:08x}", luid.0, luid.1).into(),
                         name: name.trim_end_matches('\0').trim().into(),
+                        sensors: super::sensors::Sensors::open(adapter.AdapterLuid),
                         memory: Some(adapter.DedicatedVideoMemory as u64)
                             .filter(|bytes| *bytes > 0),
                     }

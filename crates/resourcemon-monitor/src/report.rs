@@ -127,6 +127,7 @@ fn cpu(info: &SystemInfo, sample: &SystemSample) -> Value {
         "percent": number(cpu.total),
         "kernel_percent": number(cpu.kernel),
         "clock_mhz": number(cpu.clock_mhz),
+        "temperature_celsius": number(cpu.temperature),
         "logical_percent": cpu.logical.iter().map(|value| number(Some(*value))).collect::<Vec<_>>(),
     })
 }
@@ -159,6 +160,12 @@ fn disk(disk: &DiskSample) -> Value {
         "read_bytes_per_second": number(disk.read),
         "write_bytes_per_second": number(disk.write),
         "response_milliseconds": number(disk.response_ms),
+        "temperature_celsius": number(disk.temperature),
+        "health": disk.health.map(|health| json!({
+            "life_used_percent": health.used_percent,
+            "spare_percent": health.spare_percent,
+            "warning": health.warning,
+        })),
     })
 }
 
@@ -179,6 +186,8 @@ fn gpu(gpu: &GpuSample) -> Value {
         "percent": number(gpu.usage),
         "memory_used_bytes": gpu.memory_used,
         "memory_total_bytes": gpu.memory_total,
+        "temperature_celsius": number(gpu.temperature),
+        "fan_rpm": gpu.fan_rpm,
     })
 }
 

@@ -22,6 +22,10 @@ zero.
 | Network throughput | Per interface; totals since the interface started | yes | yes | yes |
 | GPU use | Busiest engine | yes | AMD, NVIDIA | yes |
 | GPU memory in use | Whole adapter | yes | AMD, NVIDIA | no |
+| GPU temperature and fan | What the driver reports, as in Task Manager | yes | no | no |
+| Disk temperature | The sensor of the whole drive, every 30 seconds | yes | no | no |
+| Disk health | Life used, spare blocks and warnings of NVMe drives | yes | no | no |
+| CPU temperature | The warmest sensor of the processor | no | yes, not tested | yes, not tested |
 
 The Linux and macOS columns describe what the `sysinfo` 0.40 source supports. Both were
 checked on real systems, except GPU readings on Linux.

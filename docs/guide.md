@@ -90,4 +90,4 @@ saved, so the app must have run. `claude mcp remove resourcemon` or `codex mcp r
 - A dash means that the system does not tell, or that a reading is not there yet. It never means zero.
 - Windows hides some facts about its own processes from programs without administrator rights.
 - Services, startup apps, crashes and process controls are only there on Windows, and connections on Windows and Linux.
-- Temperatures, fans and network traffic by program are not there yet.
+- The processor's temperature, the fans of the main board and network traffic by program are not there yet on Windows.

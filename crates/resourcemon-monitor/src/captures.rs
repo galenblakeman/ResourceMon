@@ -313,12 +313,15 @@ pub fn review(recording: Recording) -> (Header, History, Devices) {
 fn resource(metric: Metric) -> Resource {
     match metric {
         Metric::Memory | Metric::Committed | Metric::ProgramMemory => Resource::Memory,
-        Metric::Disk | Metric::DiskResponse | Metric::DiskSpace => Resource::Disk,
-        Metric::SecondDisk | Metric::SecondDiskResponse | Metric::SecondDiskSpace => {
-            Resource::SecondDisk
+        Metric::Disk | Metric::DiskResponse | Metric::DiskSpace | Metric::DiskTemperature => {
+            Resource::Disk
         }
+        Metric::SecondDisk
+        | Metric::SecondDiskResponse
+        | Metric::SecondDiskSpace
+        | Metric::SecondDiskTemperature => Resource::SecondDisk,
         Metric::Network => Resource::Network,
-        Metric::Gpu => Resource::Gpu,
+        Metric::Gpu | Metric::GpuTemperature => Resource::Gpu,
         _ => Resource::Cpu,
     }
 }
@@ -341,6 +344,9 @@ pub fn value(metric: Metric, devices: &Devices, sample: &SystemSample) -> Option
             Some(network.receive?.max(network.transmit?) * 8.0 / 1e6)
         }
         Metric::Gpu => devices.gpu(sample)?.usage.map(f64::from),
+        Metric::CpuTemperature => sample.cpu.temperature.map(f64::from),
+        Metric::GpuTemperature => devices.gpu(sample)?.temperature.map(f64::from),
+        Metric::DiskTemperature | Metric::SecondDiskTemperature => disk?.temperature.map(f64::from),
         _ => None,
     }
 }
@@ -372,6 +378,12 @@ pub fn name(metric: Metric, devices: &Devices) -> String {
         Metric::DiskSpace | Metric::SecondDiskSpace => {
             format!("{} free space", disk(metric == Metric::SecondDiskSpace))
         }
+        Metric::CpuTemperature => "CPU temperature".into(),
+        Metric::GpuTemperature => "GPU temperature".into(),
+        Metric::DiskTemperature | Metric::SecondDiskTemperature => {
+            let second = metric == Metric::SecondDiskTemperature;
+            format!("{} temperature", disk(second))
+        }
         Metric::Network => "Network, busier direction".into(),
         Metric::Gpu => "GPU".into(),
         Metric::AnyProgram => "Any one program, CPU".into(),
@@ -390,6 +402,10 @@ pub fn unit(metric: Metric) -> &'static str {
         Metric::AnyProgram | Metric::ProgramCpu => "% of one processor",
         Metric::ProgramMemory => " MiB",
         Metric::DiskSpace | Metric::SecondDiskSpace => " GiB",
+        Metric::CpuTemperature
+        | Metric::GpuTemperature
+        | Metric::DiskTemperature
+        | Metric::SecondDiskTemperature => " °C",
         Metric::NotResponding | Metric::ProgramExit => "",
         _ => "%",
     }

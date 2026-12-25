@@ -1,0 +1,23 @@
+[package]
+name = "resourcemon-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Already used by `image` for PNG.
+flate2 = "1"
+resourcemon-core.workspace = true
+# Builds SQLite itself, so that every platform has the same version of it.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

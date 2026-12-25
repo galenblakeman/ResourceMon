@@ -1,6 +1,6 @@
 # 0001: Validate the framework with three crates
 
-Status: accepted, 24 December 2026
+Status: accepted, 24 December 2026. [ADR 0005](0005-saved-history.md) adds the storage crate
 
 ## Context
 

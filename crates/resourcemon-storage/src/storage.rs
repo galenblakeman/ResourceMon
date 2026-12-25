@@ -1,0 +1,407 @@
+//! The thread that owns the database. The window hands work over and never waits for the disk.
+
+use std::{
+    fs::{self, File, TryLockError},
+    path::Path,
+    sync::{
+        Arc, Mutex, PoisonError,
+        mpsc::{self, Receiver, SyncSender},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, SystemTime},
+};
+
+use resourcemon_core::{SystemSample, Trend, milliseconds};
+
+use crate::{Header, Recording, database::Database, recording::Names};
+
+/// How long one-minute trends are kept.
+pub const KEPT_DAYS: u32 = 7;
+/// How long samples are kept, which is the longest history that can be chosen.
+const KEPT_SAMPLES: Duration = Duration::from_secs(3_600);
+/// Work that may wait. There is a little each minute, so more means that the disk does not answer.
+const QUEUE: usize = 32;
+const ELSEWHERE: &str = "another ResourceMon that is running saves it";
+
+enum Work {
+    Record(Box<Header>, Vec<SystemSample>),
+    Trends(Vec<(&'static str, Trend)>),
+    Restore {
+        since: SystemTime,
+        started: SystemTime,
+        reply: SyncSender<Recording>,
+    },
+    ReadTrends {
+        measure: &'static str,
+        from: i64,
+        reply: SyncSender<Vec<Trend>>,
+    },
+    Clear {
+        recordings: bool,
+        trends: bool,
+    },
+}
+
+#[derive(Default)]
+struct Problems {
+    /// Stays, because history was lost or is not saved in this run.
+    opening: Option<String>,
+    /// Goes away once work succeeds again.
+    working: Option<String>,
+    /// Another ResourceMon saves history, so none is lost.
+    elsewhere: bool,
+}
+
+type Shared = Arc<Mutex<Problems>>;
+
+/// Saves readings in the background, and reads them back.
+pub struct Storage {
+    sender: Option<SyncSender<Work>>,
+    thread: Option<JoinHandle<()>>,
+    problems: Shared,
+}
+
+impl Storage {
+    /// Keeps its files in `folder`. `wake` is called after each piece of work that was asked for.
+    pub fn open(folder: &Path, wake: impl Fn() + Send + 'static) -> Self {
+        let (sender, work) = mpsc::sync_channel(QUEUE);
+        let problems = Shared::default();
+        let (folder, shared) = (folder.to_owned(), problems.clone());
+        let thread = thread::Builder::new()
+            .name("storage".into())
+            .spawn(move || run(&folder, &work, &shared, &wake));
+        if let Err(error) = &thread {
+            let problem = format!("History is not saved: {error}");
+            set(&problems, |problems| problems.opening = Some(problem));
+        }
+        Self {
+            sender: Some(sender),
+            thread: thread.ok(),
+            problems,
+        }
+    }
+
+    /// What the user should know at once, because history is lost.
+    pub fn problem(&self) -> Option<String> {
+        self.text(false)
+    }
+
+    /// Also what is only worth knowing when looking for history.
+    pub fn notice(&self) -> Option<String> {
+        self.text(true)
+    }
+
+    fn text(&self, all: bool) -> Option<String> {
+        let problems = self.problems.lock().unwrap_or_else(PoisonError::into_inner);
+        let opening = problems.opening.clone();
+        let opening = opening.filter(|_| all || !problems.elsewhere);
+        problems.working.clone().or(opening)
+    }
+
+    /// Keeps samples for the next start. Those older than an hour are deleted.
+    pub fn record(&self, header: Header, samples: Vec<SystemSample>) {
+        self.send(Work::Record(Box::new(header), samples));
+    }
+
+    /// Adds finished minutes. Those older than [`KEPT_DAYS`] are deleted.
+    pub fn save_trends(&self, trends: Vec<(&'static str, Trend)>) {
+        if !trends.is_empty() {
+            self.send(Work::Trends(trends));
+        }
+    }
+
+    /// The samples taken after `since` by earlier runs. Their elapsed seconds count from `started`, so they are
+    /// negative.
+    pub fn restore(&self, since: SystemTime, started: SystemTime) -> Receiver<Recording> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(Work::Restore {
+            since,
+            started,
+            reply,
+        });
+        receiver
+    }
+
+    /// The minutes of one measure from minute `from` on. The answer never comes if they cannot be read.
+    pub fn trends(&self, measure: &'static str, from: i64) -> Receiver<Vec<Trend>> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(Work::ReadTrends {
+            measure,
+            from,
+            reply,
+        });
+        receiver
+    }
+
+    /// Deletes everything of a kind.
+    pub fn clear(&self, recordings: bool, trends: bool) {
+        self.send(Work::Clear { recordings, trends });
+    }
+
+    fn send(&self, work: Work) {
+        let Some(sender) = &self.sender else { return };
+        if let Err(mpsc::TrySendError::Full(_)) = sender.try_send(work) {
+            let problem = "Some history was not saved, because the disk did not answer in time.";
+            set(&self.problems, |problems| {
+                problems.working = Some(problem.into());
+            });
+        }
+    }
+}
+
+impl Drop for Storage {
+    /// Finishes the waiting work.
+    fn drop(&mut self) {
+        self.sender = None;
+        if let Some(thread) = self.thread.take() {
+            // It only fails if the thread panicked, and then nothing is left to finish.
+            let _ = thread.join();
+        }
+    }
+}
+
+fn set(problems: &Shared, change: impl FnOnce(&mut Problems)) {
+    change(&mut problems.lock().unwrap_or_else(PoisonError::into_inner));
+}
+
+fn run(folder: &Path, work: &Receiver<Work>, problems: &Shared, wake: &dyn Fn()) {
+    let mut opened = match open(folder) {
+        Ok((opened, aside)) => {
+            if let Some(aside) = aside {
+                let problem = format!(
+                    "Saved history was damaged. A new one was started, and the old file is now {aside}."
+                );
+                tracing::warn!("{problem}");
+                set(problems, |problems| problems.opening = Some(problem));
+            }
+            Some(opened)
+        }
+        Err(error) => {
+            tracing::warn!("history is not saved: {error}");
+            let problem = format!("History is not saved: {error}.");
+            set(problems, |problems| {
+                problems.elsewhere = error == ELSEWHERE;
+                problems.opening = Some(problem);
+            });
+            None
+        }
+    };
+    wake();
+    while let Ok(work) = work.recv() {
+        // Without a database, dropping the work also ends the wait for its reply.
+        let Some((database, _)) = &mut opened else {
+            wake();
+            continue;
+        };
+        let result = perform(database, work);
+        if let Err(error) = &result {
+            tracing::warn!("history: {error}");
+        }
+        let problem = result.err();
+        set(problems, |problems| {
+            problems.working =
+                problem.map(|error| format!("History could not be saved or read: {error}."));
+        });
+        wake();
+    }
+}
+
+/// The database, and the lock that keeps a second ResourceMon from adding the same minutes again.
+fn open(folder: &Path) -> Result<((Database, File), Option<String>), String> {
+    let text = |error: std::io::Error| error.to_string();
+    fs::create_dir_all(folder).map_err(text)?;
+    let lock = File::create(folder.join("history.lock")).map_err(text)?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => {
+            return Err(ELSEWHERE.into());
+        }
+        // Some network folders have no locks. History matters more there.
+        Err(TryLockError::Error(error)) => tracing::warn!("no lock for history: {error}"),
+    }
+    let (database, aside) = Database::open(&folder.join("history.db"))?;
+    let aside = aside.map(|path| path.display().to_string());
+    Ok(((database, lock), aside))
+}
+
+fn perform(database: &mut Database, work: Work) -> Result<(), String> {
+    let text = |error: rusqlite::Error| error.to_string();
+    let now = milliseconds(SystemTime::now());
+    let clean = |database: &Database| {
+        let oldest = now - KEPT_SAMPLES.as_millis() as i64;
+        let minutes = now / 60_000 - i64::from(KEPT_DAYS) * 24 * 60;
+        database.clean(now, oldest, minutes)
+    };
+    match work {
+        Work::Record(header, samples) => {
+            let Some(last) = samples.iter().filter_map(|sample| sample.time).max() else {
+                return Ok(());
+            };
+            let mut data = Vec::new();
+            header
+                .write(&mut data, &samples)
+                .map_err(|error| error.to_string())?;
+            database
+                .save_recording(milliseconds(last), &data)
+                .and_then(|()| clean(database))
+                .map_err(text)
+        }
+        Work::Trends(trends) => database
+            .save_trends(&trends)
+            .and_then(|()| clean(database))
+            .map_err(text),
+        Work::Restore {
+            since,
+            started,
+            reply,
+        } => {
+            let restored = restore(database, since, started).map_err(text)?;
+            // Fails only when nobody waits any more.
+            let _ = reply.try_send(restored);
+            Ok(())
+        }
+        Work::ReadTrends {
+            measure,
+            from,
+            reply,
+        } => {
+            let _ = reply.try_send(database.trends(measure, from).map_err(text)?);
+            Ok(())
+        }
+        Work::Clear { recordings, trends } => database.clear(recordings, trends).map_err(text),
+    }
+}
+
+fn restore(
+    database: &Database,
+    since: SystemTime,
+    started: SystemTime,
+) -> rusqlite::Result<Recording> {
+    let mut whole = Recording::default();
+    let mut names = Names::default();
+    database.recordings(milliseconds(since), |data| {
+        let part = match Recording::read(data) {
+            Ok(part) => part,
+            Err(error) => {
+                tracing::warn!("a part of the history is left out: {error}");
+                return;
+            }
+        };
+        let interval = whole.header.interval_ms.max(part.header.interval_ms);
+        whole.header = part.header;
+        whole.header.interval_ms = interval;
+        for mut sample in part.samples {
+            // Only the clock orders the samples of different runs. Without it, or after it was set back, there is no
+            // telling where they belong.
+            let Some(time) = sample.time.filter(|time| *time >= since) else {
+                continue;
+            };
+            let Ok(before) = started.duration_since(time) else {
+                continue;
+            };
+            sample.elapsed = -before.as_secs_f64();
+            let last = whole.samples.last().map(|last| last.elapsed);
+            if last.is_none_or(|last| sample.elapsed > last) {
+                names.share(&mut sample);
+                whole.samples.push(sample);
+            }
+        }
+    })?;
+    Ok(whole)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SOON: Duration = Duration::from_secs(20);
+
+    fn sample(elapsed: f64, time: SystemTime) -> SystemSample {
+        SystemSample {
+            elapsed,
+            time: Some(time),
+            ..Default::default()
+        }
+    }
+
+    fn header() -> Header {
+        Header {
+            interval_ms: 1_000,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn samples_come_back_after_a_restart_in_order() {
+        let folder = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let ago = |seconds: u64| now - Duration::from_secs(seconds);
+        let storage = Storage::open(folder.path(), || {});
+        storage.record(header(), vec![sample(1.0, ago(90)), sample(2.0, ago(89))]);
+        // Closing finishes the work.
+        drop(storage);
+        let storage = Storage::open(folder.path(), || {});
+        // The clock was set back between these two.
+        storage.record(header(), vec![sample(0.0, ago(60)), sample(1.0, ago(95))]);
+        let restored = storage.restore(ago(300), now).recv_timeout(SOON).unwrap();
+        let times: Vec<f64> = restored.samples.iter().map(|s| s.elapsed.round()).collect();
+        assert_eq!(times, [-90.0, -89.0, -60.0]);
+        assert_eq!(restored.header.interval_ms, 1_000);
+        let recent = storage.restore(ago(70), now).recv_timeout(SOON).unwrap();
+        assert_eq!(recent.samples.len(), 1);
+        storage.clear(true, false);
+        let none = storage.restore(ago(300), now).recv_timeout(SOON).unwrap();
+        assert!(none.samples.is_empty());
+        assert_eq!(storage.problem(), None);
+    }
+
+    #[test]
+    fn old_samples_and_trends_are_deleted() {
+        let folder = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let hours = |hours: u64| now - Duration::from_secs(hours * 3_600);
+        let storage = Storage::open(folder.path(), || {});
+        storage.record(header(), vec![sample(1.0, hours(2))]);
+        let minute = milliseconds(now) / 60_000;
+        let trend = |minute| {
+            let trend = Trend {
+                minute,
+                device: "".into(),
+                average: 1.0,
+                least: 1.0,
+                most: 1.0,
+                peak: 0,
+                seconds: 1.0,
+            };
+            ("cpu", trend)
+        };
+        storage.save_trends(vec![trend(minute), trend(minute - 8 * 24 * 60)]);
+        let restored = storage.restore(hours(9), now).recv_timeout(SOON).unwrap();
+        assert!(restored.samples.is_empty());
+        let trends = storage.trends("cpu", 0).recv_timeout(SOON).unwrap();
+        assert_eq!(trends.len(), 1);
+    }
+
+    #[test]
+    fn a_second_instance_saves_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let first = Storage::open(folder.path(), || {});
+        first.trends("cpu", 0).recv_timeout(SOON).unwrap();
+        let second = Storage::open(folder.path(), || {});
+        // The wait ends without an answer.
+        assert!(second.trends("cpu", 0).recv_timeout(SOON).is_err());
+        assert!(second.notice().unwrap().contains("another ResourceMon"));
+        assert_eq!(second.problem(), None);
+        assert_eq!(first.problem(), None);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_used_is_reported() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("file");
+        fs::write(&file, "").unwrap();
+        let storage = Storage::open(&file, || {});
+        assert!(storage.trends("cpu", 0).recv_timeout(SOON).is_err());
+        assert!(storage.problem().unwrap().contains("not saved"));
+    }
+}

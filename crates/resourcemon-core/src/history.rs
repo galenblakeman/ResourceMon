@@ -6,7 +6,7 @@ use crate::SystemSample;
 pub const MAX_HISTORY_SAMPLES: usize = 7_200;
 
 /// Recent machine-wide samples, bounded by age and count.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct History {
     samples: VecDeque<Entry>,
     span: Duration,
@@ -14,7 +14,7 @@ pub struct History {
     held: Option<f64>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Entry {
     sample: SystemSample,
     /// Readings are missing before this sample, so a chart must not join it to the one before.
@@ -42,6 +42,23 @@ impl History {
             sample.elapsed - last.sample.elapsed > interval.as_secs_f64() * 2.5
         });
         self.samples.push_back(Entry { sample, after_gap });
+        self.trim();
+    }
+
+    /// Puts samples from before the first one in front of it, such as those of an earlier run. They are oldest first.
+    pub fn restore(&mut self, samples: Vec<SystemSample>, interval: Duration) {
+        let first = self.samples.front().map(|entry| entry.sample.elapsed);
+        let recent = std::mem::take(&mut self.samples);
+        for sample in samples {
+            if first.is_none_or(|first| sample.elapsed < first) {
+                self.push(sample, interval);
+            }
+        }
+        let mut recent = recent.into_iter();
+        if let Some(entry) = recent.next() {
+            self.push(entry.sample, interval);
+        }
+        self.samples.extend(recent);
         self.trim();
     }
 
@@ -370,6 +387,22 @@ mod tests {
         assert_eq!(step(21.0, 5), 21.0);
         let parts = history.unbroken(0.0, 100.0);
         assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
+    }
+
+    #[test]
+    fn restored_samples_come_first_and_after_a_gap() {
+        let mut history = History::new(Duration::from_secs(100));
+        history.push(sample(1.0, Some(3.0)), SECOND);
+        history.push(sample(2.0, Some(4.0)), SECOND);
+        let earlier = [-200.0, -9.0, -8.0, 5.0].map(|at| sample(at, Some(1.0)));
+        history.restore(earlier.into(), SECOND);
+        let times: Vec<f64> = history.samples().map(|sample| sample.elapsed).collect();
+        assert_eq!(times, [-9.0, -8.0, 1.0, 2.0]);
+        let parts = history.unbroken(-100.0, 100.0);
+        assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
+        let mut empty = History::new(Duration::from_secs(100));
+        empty.restore(vec![sample(-1.0, None)], SECOND);
+        assert_eq!(empty.len(), 1);
     }
 
     #[test]

@@ -91,6 +91,8 @@ struct InterfaceCounters {
 
 #[cfg(windows)]
 pub use platform::focus::bring_to_front;
+#[cfg(windows)]
+pub use platform::notify::notify;
 
 /// The colors a person chose for the high-contrast mode of Windows, as red, green and blue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

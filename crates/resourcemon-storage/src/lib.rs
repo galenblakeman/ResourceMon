@@ -1,0 +1,10 @@
+//! Readings on disk: a database with recent samples and one-minute trends, and files with incidents.
+//!
+//! All of it is optional. When it fails, the application goes on with the readings in memory.
+
+mod database;
+mod recording;
+mod storage;
+
+pub use recording::{Header, Recording};
+pub use storage::{KEPT_DAYS, Storage};

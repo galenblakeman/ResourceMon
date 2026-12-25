@@ -5,6 +5,7 @@ mod end;
 pub mod focus;
 mod gpu;
 mod networks;
+pub mod notify;
 mod pdh;
 mod power;
 mod processes;
@@ -84,7 +85,9 @@ impl Platform {
             let windowed = programs::windowed();
             for (process, program) in processes.iter_mut().zip(programs) {
                 process.program = program;
-                process.windowed = Some(windowed.contains(&process.key.pid));
+                let window = windowed.get(&process.key.pid);
+                process.windowed = Some(window.is_some());
+                process.hung = Some(window == Some(&true));
             }
         }
         let Some(counters) = &mut self.counters else {

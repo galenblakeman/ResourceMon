@@ -4,6 +4,8 @@
 
 use std::{sync::Arc, time::SystemTime};
 
+use serde::{Deserialize, Serialize};
+
 use crate::Apps;
 
 /// Everything read in one pass.
@@ -16,7 +18,8 @@ pub struct Snapshot {
 }
 
 /// Facts that do not change while the application runs.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SystemInfo {
     pub os: String,
     pub architecture: String,
@@ -27,7 +30,8 @@ pub struct SystemInfo {
 }
 
 /// Machine-wide readings. History keeps these, so of processes they hold only the busiest programs.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SystemSample {
     /// Monotonic seconds since collection started.
     pub elapsed: f64,
@@ -43,7 +47,8 @@ pub struct SystemSample {
     pub apps: Apps,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CpuSample {
     /// Share of the whole machine's capacity.
     pub total: Option<f32>,
@@ -55,7 +60,8 @@ pub struct CpuSample {
     pub clock_mhz: Option<f64>,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MemorySample {
     pub total: u64,
     pub available: u64,
@@ -68,7 +74,8 @@ pub struct MemorySample {
     pub commit_limit: Option<u64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DiskSample {
     /// Mount point; unique within a sample.
     pub id: Arc<str>,
@@ -84,7 +91,8 @@ pub struct DiskSample {
     pub response_ms: Option<f64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NetworkSample {
     /// Interface name; unique within a sample.
     pub id: Arc<str>,
@@ -95,7 +103,8 @@ pub struct NetworkSample {
     pub link_bits_per_second: Option<u64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GpuSample {
     /// Stable adapter identity; two adapters can share a name.
     pub id: Arc<str>,
@@ -123,6 +132,8 @@ pub struct ProcessSample {
     pub program: Option<Arc<Program>>,
     /// Whether it has a window that the user can see.
     pub windowed: Option<bool>,
+    /// Whether one of its windows has stopped answering.
+    pub hung: Option<bool>,
     pub usage: Usage,
 }
 

@@ -1,0 +1,31 @@
+# 0005: Save history in SQLite, and incidents as files
+
+Status: accepted, 24 December 2026
+
+## Context
+
+Stage 5 brings WinMon's history: longer trends, history that survives a restart, and incidents that can be saved, opened
+again and passed on. Readings name programs, so what is saved is also a question of privacy.
+
+## Decision
+
+`resourcemon-storage` holds both formats and has no UI code, so that a CLI and MCP server can use it.
+
+| Data | Where | Kept | Default |
+| --- | --- | --- | --- |
+| One-minute averages with peaks, no program names | table `trends` in `history.db` | 7 days | on |
+| Detailed samples with the busiest programs | table `recordings`, one packed block a minute | 1 hour | off |
+| Incidents | `.rmincident` files, packed JSON lines | the newest 200 automatic ones, all saved by hand | captures off |
+
+- One thread owns the connection. Work reaches it through a queue of 32. Write-ahead logging lets others read meanwhile.
+- A lock file lets only one copy of the program save. Another one says so in its History window.
+- Samples are stored in blocks, not as rows. They are only ever read back whole, and packed blocks are smaller.
+- The database cannot grow beyond 256 MiB. A damaged one is renamed and reported, not deleted.
+- SQLite is compiled in, so that every platform has the same version. This needs a C compiler to build.
+
+## Consequences
+
+- The program is 3 MB larger.
+- A crash loses at most a minute of history.
+- A new field in a sample needs a default, so that older files still open.
+- Incident files are ResourceMon's own. WinMon's cannot be opened, nor the other way round.

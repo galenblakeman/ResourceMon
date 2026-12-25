@@ -1,13 +1,7 @@
 //! What Windows knows about a program: its file, its title and its icon, and which processes have a window.
 #![allow(unsafe_code)]
 
-use std::{
-    collections::{HashMap, HashSet},
-    ffi::c_void,
-    mem::size_of,
-    ptr,
-    sync::Arc,
-};
+use std::{collections::HashMap, ffi::c_void, mem::size_of, ptr, sync::Arc};
 
 use resourcemon_core::{Icon, ProcessKey, Program};
 use windows::{
@@ -29,7 +23,7 @@ use windows::{
             Shell::ExtractIconExW,
             WindowsAndMessaging::{
                 EnumWindows, GW_OWNER, GetIconInfo, GetWindow, GetWindowTextLengthW,
-                GetWindowThreadProcessId, HICON, ICONINFO, IsWindowVisible,
+                GetWindowThreadProcessId, HICON, ICONINFO, IsHungAppWindow, IsWindowVisible,
             },
         },
     },
@@ -252,11 +246,12 @@ fn pixels(bitmap: HBITMAP) -> Option<Vec<u8>> {
     (rows > 0).then_some(pixels)
 }
 
-/// The processes with a window that the user can see. Titles are not read, only whether there is one.
-pub fn windowed() -> HashSet<u32> {
+/// The processes with a window that the user can see. Titles are not read, only whether there is one, and whether it has
+/// stopped answering.
+pub fn windowed() -> HashMap<u32, bool> {
     unsafe extern "system" fn visit(window: HWND, found: LPARAM) -> BOOL {
-        // SAFETY: `found` is the set that `windowed` passed, which nothing else uses during the call.
-        let found = unsafe { &mut *(found.0 as *mut HashSet<u32>) };
+        // SAFETY: `found` is the map that `windowed` passed, which nothing else uses during the call.
+        let found = unsafe { &mut *(found.0 as *mut HashMap<u32, bool>) };
         let mut pid = 0;
         let mut cloaked = 0_u32;
         // SAFETY: these calls allow a window that has just closed, and write to live variables of the size given.
@@ -274,12 +269,14 @@ pub fn windowed() -> HashSet<u32> {
                 && GetWindow(window, GW_OWNER).is_err()
         };
         if shown && cloaked == 0 {
-            found.insert(pid);
+            // SAFETY: as above.
+            let hung = unsafe { IsHungAppWindow(window) }.as_bool();
+            *found.entry(pid).or_default() |= hung;
         }
         TRUE
     }
-    let mut found = HashSet::new();
-    // SAFETY: `visit` receives the set only during this call, and does not unwind.
+    let mut found = HashMap::new();
+    // SAFETY: `visit` receives the map only during this call, and does not unwind.
     let _ = unsafe { EnumWindows(Some(visit), LPARAM(ptr::from_mut(&mut found) as isize)) };
     found
 }
@@ -345,6 +342,6 @@ mod tests {
     #[test]
     fn lists_windows_without_failing() {
         // A machine without a desktop has none, so only the call itself is checked.
-        assert!(!windowed().contains(&0));
+        assert!(!windowed().contains_key(&0));
     }
 }

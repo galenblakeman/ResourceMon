@@ -2,6 +2,8 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
 use crate::{ProcessSample, SortKey, Usage};
 
 /// How many programs a sample keeps for each reading. The rest are added up.
@@ -17,19 +19,40 @@ const KEYS: [SortKey; 5] = [
 ];
 
 /// One program in one sample. Small, because history keeps thousands of them.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct App {
     pub name: Arc<str>,
     pub processes: u32,
     /// In the order of [`KEYS`]. Not a number means unavailable.
+    #[serde(with = "values")]
     values: [f32; KEYS.len()],
 }
 
 /// The busiest programs of one sample, and what all others add up to.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Apps {
     pub top: Box<[App]>,
     pub rest: Option<App>,
+}
+
+/// JSON has no "not a number", so unavailable readings are null there.
+mod values {
+    use super::{Deserialize, Deserializer, KEYS, Serialize, Serializer};
+
+    type Values = [f32; KEYS.len()];
+
+    pub fn serialize<S: Serializer>(values: &Values, to: S) -> Result<S::Ok, S::Error> {
+        values
+            .map(|value| value.is_finite().then_some(value))
+            .serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Values, D::Error> {
+        let values = <[Option<f32>; KEYS.len()]>::deserialize(from)?;
+        Ok(values.map(|value| value.unwrap_or(f32::NAN)))
+    }
 }
 
 impl App {

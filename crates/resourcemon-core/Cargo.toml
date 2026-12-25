@@ -7,6 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# `rc` for shared names.
+serde = { version = "1", features = ["derive", "rc"] }
 tracing.workspace = true
 
 [lints]

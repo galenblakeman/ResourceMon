@@ -3,13 +3,17 @@
 //! This crate makes no operating system calls beyond threads and clocks, and knows nothing about any UI.
 
 mod apps;
+mod compare;
 mod history;
 mod model;
 mod processes;
 mod rates;
+mod rules;
 mod sampler;
+mod trends;
 
 pub use apps::{App, Apps, group};
+pub use compare::{Mean, Periods, compare};
 pub use history::{History, MAX_HISTORY_SAMPLES};
 pub use model::{
     CpuSample, DiskSample, GpuSample, Icon, MemorySample, NetworkSample, ProcessKey, ProcessSample,
@@ -17,4 +21,6 @@ pub use model::{
 };
 pub use processes::{ProcessQuery, Row, Rows, SortKey, View, arrange, descendants};
 pub use rates::RateTable;
+pub use rules::{Fired, MAX_PROGRAMS, Metric, Reading, Rule, Rules};
 pub use sampler::{Collector, Sampler, SamplerStatus};
+pub use trends::{Trend, Trends, milliseconds};

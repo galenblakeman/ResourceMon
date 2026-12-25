@@ -1,0 +1,377 @@
+//! Samples as compressed JSON: a header line, and then one line for each sample.
+//!
+//! The database keeps recent samples this way, and an incident file is one recording. People exchange those files, so
+//! reading one trusts nothing in it.
+
+use std::{
+    collections::HashSet,
+    fs::File,
+    io::{self, BufRead, BufReader, BufWriter, Error, ErrorKind, Read, Write},
+    path::Path,
+    sync::Arc,
+    time::SystemTime,
+};
+
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use resourcemon_core::{MAX_HISTORY_SAMPLES, SystemInfo, SystemSample};
+use serde::{Deserialize, Serialize};
+
+const FORMAT: &str = "resourcemon-recording";
+const VERSION: u32 = 1;
+const MAX_FILE: u64 = 64 << 20;
+const MAX_CONTENT: u64 = 256 << 20;
+const MAX_LINE: u64 = 1 << 20;
+/// Entries of one list in a sample, such as its volumes.
+const MAX_ENTRIES: usize = 4_096;
+const MAX_NAME: usize = 1_024;
+
+/// What a recording is about.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Header {
+    pub saved: Option<SystemTime>,
+    /// Why it was saved, such as the rule that fired.
+    pub reason: String,
+    /// The resource and the moment to show first, in the elapsed seconds of its samples.
+    pub resource: String,
+    pub moment: Option<f64>,
+    /// The time between two samples, in milliseconds.
+    pub interval_ms: u32,
+    pub info: SystemInfo,
+}
+
+/// The first line.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct First {
+    format: String,
+    version: u32,
+    header: Header,
+}
+
+#[derive(Debug, Default)]
+pub struct Recording {
+    pub header: Header,
+    /// In order of their elapsed seconds, which are all different.
+    pub samples: Vec<SystemSample>,
+}
+
+fn invalid(text: &str) -> Error {
+    Error::new(ErrorKind::InvalidData, text)
+}
+
+impl Header {
+    /// Writes a recording with this header.
+    pub fn write<'a>(
+        &self,
+        to: impl Write,
+        samples: impl IntoIterator<Item = &'a SystemSample>,
+    ) -> io::Result<()> {
+        let mut to = GzEncoder::new(to, Compression::default());
+        let first = First {
+            format: FORMAT.into(),
+            version: VERSION,
+            header: self.clone(),
+        };
+        serde_json::to_writer(&mut to, &first)?;
+        to.write_all(b"\n")?;
+        for sample in samples {
+            serde_json::to_writer(&mut to, sample)?;
+            to.write_all(b"\n")?;
+        }
+        to.finish()?.flush()
+    }
+
+    /// Saves an incident. The file at `path` is replaced only once the new one is complete.
+    pub fn save(&self, path: &Path, samples: &[SystemSample]) -> io::Result<()> {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let mut name = path.file_name().unwrap_or_default().to_owned();
+        name.push(".tmp");
+        let temporary = path.with_file_name(name);
+        let written = File::create(&temporary)
+            .and_then(|file| self.write(BufWriter::new(file), samples))
+            .and_then(|()| std::fs::rename(&temporary, path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        written
+    }
+
+    /// Reads only what an incident file is about.
+    pub fn open(path: &Path) -> io::Result<Self> {
+        Lines::new(open(path)?).header()
+    }
+}
+
+impl Recording {
+    /// Opens an incident file.
+    pub fn open(path: &Path) -> io::Result<Self> {
+        Self::read(open(path)?)
+    }
+
+    pub fn read(from: impl Read) -> io::Result<Self> {
+        let mut lines = Lines::new(from);
+        let header = lines.header()?;
+        let mut names = Names::default();
+        let mut samples: Vec<SystemSample> = Vec::new();
+        while let Some(line) = lines.next()? {
+            if samples.len() == MAX_HISTORY_SAMPLES {
+                return Err(invalid("the recording has too many readings"));
+            }
+            let mut sample: SystemSample = serde_json::from_slice(line)?;
+            check(&sample)?;
+            let last = samples
+                .last()
+                .map_or(f64::NEG_INFINITY, |last| last.elapsed);
+            if sample.elapsed <= last {
+                return Err(invalid("the readings are not in order"));
+            }
+            names.share(&mut sample);
+            samples.push(sample);
+        }
+        Ok(Self { header, samples })
+    }
+}
+
+fn open(path: &Path) -> io::Result<File> {
+    let file = File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > MAX_FILE {
+        return Err(invalid("the file is too large"));
+    }
+    Ok(file)
+}
+
+/// The lines of a compressed text, none of them longer than it may be.
+struct Lines<R: Read> {
+    from: BufReader<io::Take<GzDecoder<BufReader<io::Take<R>>>>>,
+    line: Vec<u8>,
+}
+
+impl<R: Read> Lines<R> {
+    fn new(from: R) -> Self {
+        let content = GzDecoder::new(BufReader::new(from.take(MAX_FILE)));
+        Self {
+            from: BufReader::new(content.take(MAX_CONTENT)),
+            line: Vec::new(),
+        }
+    }
+
+    fn next(&mut self) -> io::Result<Option<&[u8]>> {
+        self.line.clear();
+        let read = (&mut self.from)
+            .take(MAX_LINE)
+            .read_until(b'\n', &mut self.line)?;
+        match self.line.last() {
+            None => Ok(None),
+            Some(b'\n') => Ok(Some(&self.line[..read - 1])),
+            Some(_) => Err(invalid("the recording is too large or incomplete")),
+        }
+    }
+
+    fn header(&mut self) -> io::Result<Header> {
+        let foreign = || invalid("this is not a ResourceMon recording");
+        let line = self.next().map_err(|_| foreign())?.ok_or_else(foreign)?;
+        let first: First = serde_json::from_slice(line).map_err(|_| foreign())?;
+        if first.format != FORMAT {
+            return Err(foreign());
+        }
+        if first.version != VERSION {
+            return Err(invalid(
+                "a newer version of ResourceMon made this recording",
+            ));
+        }
+        let mut header = first.header;
+        header.moment = header.moment.filter(|moment| moment.is_finite());
+        header.interval_ms = header.interval_ms.clamp(100, 60_000);
+        for text in [&mut header.reason, &mut header.resource] {
+            *text = text.chars().take(MAX_NAME).collect();
+        }
+        Ok(header)
+    }
+}
+
+/// Refuses readings that no collector makes and that calculations do not expect.
+fn check(sample: &SystemSample) -> io::Result<()> {
+    let mut numbers: Vec<Option<f64>> = vec![Some(sample.elapsed), sample.cpu.clock_mhz];
+    let mut names: Vec<&str> = Vec::new();
+    numbers.extend([sample.cpu.total, sample.cpu.kernel].map(|value| value.map(f64::from)));
+    numbers.extend(
+        sample
+            .cpu
+            .logical
+            .iter()
+            .map(|value| Some(f64::from(*value))),
+    );
+    for disk in &sample.disks {
+        numbers.extend([disk.read, disk.write, disk.response_ms]);
+        numbers.push(disk.active.map(f64::from));
+        names.extend([&*disk.id, &*disk.name]);
+    }
+    for network in &sample.networks {
+        numbers.extend([network.receive, network.transmit]);
+        names.push(&network.id);
+    }
+    for gpu in &sample.gpus {
+        numbers.push(gpu.usage.map(f64::from));
+        names.extend([&*gpu.id, &*gpu.name]);
+    }
+    names.extend(sample.apps.top.iter().map(|app| &*app.name));
+    let lists = [
+        sample.cpu.logical.len(),
+        sample.disks.len(),
+        sample.networks.len(),
+        sample.gpus.len(),
+        sample.apps.top.len(),
+    ];
+    // Earlier runs have negative elapsed seconds, but never by more than some years.
+    let sane = numbers
+        .into_iter()
+        .flatten()
+        .all(|number| number.is_finite() && number.abs() < 1e15)
+        && names.iter().all(|name| name.len() <= MAX_NAME)
+        && lists.iter().all(|entries| *entries <= MAX_ENTRIES);
+    sane.then_some(())
+        .ok_or_else(|| invalid("the recording has impossible readings"))
+}
+
+/// Lets thousands of samples share the names that they all repeat.
+#[derive(Default)]
+pub struct Names(HashSet<Arc<str>>);
+
+impl Names {
+    pub fn share(&mut self, sample: &mut SystemSample) {
+        let disks = sample.disks.iter_mut();
+        let disks = disks.flat_map(|disk| [&mut disk.id, &mut disk.name]);
+        let networks = sample.networks.iter_mut().map(|network| &mut network.id);
+        let gpus = sample.gpus.iter_mut();
+        let gpus = gpus.flat_map(|gpu| [&mut gpu.id, &mut gpu.name]);
+        let apps = sample.apps.top.iter_mut().map(|app| &mut app.name);
+        for name in disks.chain(networks).chain(gpus).chain(apps) {
+            match self.0.get(&**name) {
+                Some(known) => *name = known.clone(),
+                None => {
+                    self.0.insert(name.clone());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::time::Duration;
+
+    use resourcemon_core::{Apps, DiskSample, ProcessSample, Usage};
+
+    use super::*;
+
+    pub fn sample(elapsed: f64) -> SystemSample {
+        let mut sample = SystemSample {
+            elapsed,
+            time: Some(SystemTime::UNIX_EPOCH + Duration::from_secs_f64(1e6 + elapsed)),
+            disks: vec![DiskSample {
+                id: "C:\\".into(),
+                read: Some(5.0),
+                ..Default::default()
+            }],
+            apps: Apps::new(&[ProcessSample {
+                name: "chrome.exe".into(),
+                usage: Usage {
+                    cpu: Some(3.5),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        sample.cpu.total = Some(12.5);
+        sample
+    }
+
+    fn written(samples: &[SystemSample]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        Header::default().write(&mut bytes, samples).unwrap();
+        bytes
+    }
+
+    fn problem(bytes: &[u8]) -> String {
+        Recording::read(bytes).unwrap_err().to_string()
+    }
+
+    fn compressed(text: &str) -> Vec<u8> {
+        let mut to = GzEncoder::new(Vec::new(), Compression::fast());
+        to.write_all(text.as_bytes()).unwrap();
+        to.finish().unwrap()
+    }
+
+    #[test]
+    fn an_incident_comes_back_as_it_was_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("captures").join("a.rmincident");
+        let header = Header {
+            reason: "CPU above 90%".into(),
+            moment: Some(2.0),
+            interval_ms: 1_000,
+            ..Default::default()
+        };
+        let samples = [sample(1.0), sample(2.0)];
+        header.save(&path, &samples).unwrap();
+        assert_eq!(Header::open(&path).unwrap().reason, "CPU above 90%");
+        let read = Recording::open(&path).unwrap();
+        assert_eq!(read.header.moment, Some(2.0));
+        // Unavailable readings are not equal to themselves, so compare the texts.
+        assert_eq!(format!("{:?}", read.samples), format!("{samples:?}"));
+        let names = [0, 1].map(|index| &read.samples[index].apps.top[0].name);
+        assert!(Arc::ptr_eq(names[0], names[1]));
+        assert_eq!(
+            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            1
+        );
+    }
+
+    #[test]
+    fn other_files_are_refused() {
+        assert!(problem(b"").contains("not a ResourceMon"));
+        assert!(problem(b"hello").contains("not a ResourceMon"));
+        assert!(problem(&compressed("{}\n")).contains("not a ResourceMon"));
+        let newer = "{\"format\":\"resourcemon-recording\",\"version\":2}\n";
+        assert!(problem(&compressed(newer)).contains("newer version"));
+    }
+
+    #[test]
+    fn damaged_and_impossible_recordings_are_refused() {
+        let whole = written(&[sample(1.0), sample(2.0)]);
+        assert!(Recording::read(&whole[..whole.len() - 20]).is_err());
+        assert!(problem(&written(&[sample(2.0), sample(1.0)])).contains("order"));
+        let mut huge = sample(1.0);
+        huge.disks[0].read = Some(1e300);
+        assert!(problem(&written(&[huge])).contains("impossible"));
+        let mut long = sample(1.0);
+        long.disks[0].id = "x".repeat(5_000).into();
+        assert!(problem(&written(&[long])).contains("impossible"));
+    }
+
+    #[test]
+    fn a_small_file_cannot_become_a_large_text() {
+        let header = "{\"format\":\"resourcemon-recording\",\"version\":1}\n";
+        let bomb = compressed(&(header.to_owned() + &" ".repeat(4 << 20)));
+        assert!(bomb.len() < 1 << 16);
+        assert!(problem(&bomb).contains("too large"));
+    }
+
+    #[test]
+    fn the_number_of_readings_is_limited() {
+        let samples: Vec<_> = (0..=MAX_HISTORY_SAMPLES)
+            .map(|second| SystemSample {
+                elapsed: second as f64,
+                ..Default::default()
+            })
+            .collect();
+        assert!(problem(&written(&samples)).contains("too many"));
+        let read = Recording::read(&written(&samples[1..])[..]).unwrap();
+        assert_eq!(read.samples.len(), MAX_HISTORY_SAMPLES);
+    }
+}

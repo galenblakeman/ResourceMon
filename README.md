@@ -11,7 +11,7 @@ has a History window with longer trends, saved incidents, alerts and CSV export.
 sends nothing anywhere, unless you turn on the network probes, which ping up to three addresses that you enter. One-minute averages are kept for 7 days on your computer. Detailed readings, which name programs,
 are only saved if you turn that on.
 
-**Status:** version 0.1.0, not released. Tests and readings pass on Windows, macOS and Linux, on x64 and
+**Status:** version 7.1.0, not released. Tests and readings pass on Windows, macOS and Linux, on x64 and
 ARM64. The window was measured on Windows 11 and tried on macOS and Linux; see
 [platforms](docs/architecture/metrics.md#platforms).
 

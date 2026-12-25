@@ -1,0 +1,36 @@
+# ResourceMon
+
+A small, fast system monitor for Windows, macOS and Linux, written in Rust. It is a prototype that tests whether Rust
+and egui can replace [WinMon](https://github.com/galenblakeman/WinMon),
+[MacMon](https://github.com/galenblakeman/MacMon) and [LnxMon](https://github.com/galenblakeman/LnxMon).
+
+![Overview page with live charts for CPU, memory, GPU, disk and network](docs/images/overview.png)
+
+It shows CPU, memory, GPU, disk and network activity with live charts, and a searchable, sortable process list. It
+runs without administrator rights, sends nothing anywhere, and keeps readings in memory only.
+
+**Status:** version 0.1.0, not released. Tested on Windows 11 x64. The collectors are also tested on Linux x64. macOS
+and ARM64 have only been compiled; see [platforms](docs/architecture/metrics.md#platforms).
+
+## Build and run
+
+Install [Rust](https://rustup.rs) 1.95 or later. Windows also needs the Visual Studio Build Tools with the C++
+workload, and macOS the Xcode command line tools.
+
+```sh
+cargo run --release
+```
+
+The program is `target/release/resourcemon`. Settings are saved in `ResourceMon/settings.toml` in your configuration
+folder: `%APPDATA%`, `~/Library/Application Support` or `~/.config`. Set `RESOURCEMON_SETTINGS` to use another file, and
+`RUST_LOG=debug` to log details to standard error.
+
+## Documentation
+
+- [Architecture](docs/architecture/overview.md) and [decisions](docs/adr)
+- [What each reading means, and platform limits](docs/architecture/metrics.md)
+- [Review of WinMon, MacMon and LnxMon, and feature comparison](docs/architecture/discovery.md)
+- [Measurements](docs/benchmarks/results.md)
+- [Security and dependencies](docs/architecture/security.md)
+- [Progress, roadmap and recommendation](docs/roadmap/roadmap.md)
+- [Working on the code](AGENTS.md)

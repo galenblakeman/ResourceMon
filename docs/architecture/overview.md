@@ -1,0 +1,38 @@
+# Architecture
+
+```mermaid
+flowchart LR
+    OS[Operating system] --> C[SystemCollector<br>resourcemon-collectors]
+    C -->|Snapshot| S[Sampler thread<br>resourcemon-core]
+    S -->|queue of 16| A[App<br>resourcemon-desktop]
+    S -.->|repaint request| A
+    A --> H[History<br>bounded]
+    A --> P[Pages]
+```
+
+**Collecting.** `Collector::collect` returns a `Snapshot`: system readings, processes and fixed facts about the
+machine. `SystemCollector` is the real one; tests use scripted ones. It is created on the sampling thread, because
+opening counters takes about 0.3 s and must not delay the window.
+
+**Sampling.** `Sampler` owns one thread. It collects, puts the snapshot in a queue of 16, asks for a repaint and waits.
+If the reader stops reading, new snapshots are dropped and counted, so memory cannot grow. Changing the interval or
+closing the app interrupts the wait at once. If the collector panics, the app says that collection stopped.
+
+**Showing.** Before each frame the app moves waiting snapshots into `History`, which is limited by time (5 minutes by
+default, 1 hour at most) and by count (7,200). This also happens while the window is minimized, when nothing is drawn.
+Only system readings have history; processes are kept for the latest snapshot. egui draws a frame when a snapshot
+arrives or on input, and otherwise the app sleeps.
+
+**Charts** reduce long histories to about the number of pixels, keeping the lowest and highest value of each step so
+that spikes stay visible.
+
+**Processes** are identified by PID and start time. A reused PID is therefore a new process, and a selection follows
+its process when rows move. Only visible rows are drawn.
+
+**Settings** are a TOML file, written to a temporary file and then renamed. A file that cannot be read is kept as
+`settings.invalid.toml` and reported in the window, and the app starts with defaults.
+
+## Adding a client
+
+The CLI, MCP server and storage will depend on `resourcemon-core` and `resourcemon-collectors`, not on the desktop. A
+one-off reading calls `collect` twice, because rates need two passes. A long-running client uses `Sampler`.

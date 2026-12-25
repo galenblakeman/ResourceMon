@@ -1,0 +1,70 @@
+# Measurements
+
+24 December 2026, version 0.1.0, release build. Windows 11 Pro 26300, Ryzen 9 9950X3D (32 logical processors), 128 GB,
+RTX 5080 (driver 610.88) and an integrated AMD GPU, about 550 processes, 5 volumes. One machine, in normal use.
+
+## Desktop
+
+| Target | Result | Met |
+| --- | --- | --- |
+| Idle memory under 100 MB | 82–92 MB private, 86–96 MB working set | yes |
+| The same, on the first start after a build or driver change | about 128 MB private | **no** |
+| Average CPU under 1% | 0.04–0.06% of the machine, or 1.3–1.8% of one processor | yes, as a share of the machine |
+| Start under 2 s | first frame 0.22 s, first readings 0.51 s | yes |
+| Frame rate follows activity | 2 frames a second for one snapshot a second, none when minimized | yes |
+
+Start times are the median of five. The program had run before, so its files were cached; a start straight after
+booting was not measured.
+
+Ten minutes, 1-second sampling, 5-minute history, three copies side by side:
+
+| Window | CPU ms/s | Working set MB | Private MB | Change in last 5 min | Frames/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Overview | 15.4 | 95.6 | 92.1 | -1.5 MB | 2.0 |
+| Processes | 17.6 | 92.9 | 87.7 | +0.9 MB | 2.0 |
+| Minimized | 12.9 | 86.3 | 82.1 | +0.4 MB | 0 |
+
+Memory is flat once history is full. Runs longer than ten minutes have not been made.
+
+### Where it goes
+
+- **Processor time** is almost all sampling: the minimized window uses 12.9 ms/s. Listing processes takes 8–11 ms of a
+  pass, about 15 ms in total.
+- **Drawing** is cheap. With the largest history (7,200 samples) and 5,000 processes, preparing a frame took 0.43 ms for
+  the overview and 0.35 ms for the process table. This excludes the graphics driver.
+- **Memory** is mostly the graphics driver and fonts. When NVIDIA's driver has no cached shaders for the program it
+  compiles them and keeps about 50 MB until the program ends. Three fresh copies of the program each used 128–129 MB on
+  the first start and 74–76 MB on the next three.
+
+### What was changed because of measurements
+
+- Interfaces are read natively: about 14 ms less in each pass. See
+  [ADR 0003](../adr/0003-native-windows-collectors.md).
+- Volume lists and capacity are read every 10 seconds, activity in every pass.
+
+## Compared with WinMon
+
+WinMon 7.1.0 was already running, with its window open, for 24 minutes. Its counters were read for 60 seconds during
+the ten-minute run above.
+
+| | ResourceMon overview | WinMon window |
+| --- | ---: | ---: |
+| CPU ms/s | 15.4 | 41.4 |
+| Private memory MB | 92 | 476 |
+| Working set MB | 96 | 626 |
+
+The method and machine are the same, but the work is not. WinMon also keeps long history, per-app network traffic,
+sensors and incident capture, and its settings were left as the owner has them. WinMon's own records list 53–415 MB
+private for different builds and workloads. The numbers show that ResourceMon starts from a low base. They do not show
+that it would stay there with the same features.
+
+## Collectors on Linux
+
+Ubuntu 24.04 in WSL 2, 24 processes: open 20 ms, one pass 2.1 ms (median of 5). During a disk write test the last
+reading was 261 MB/s, and the kernel's own counter averaged 236 MB/s over the run.
+
+## Method
+
+`scripts/profile.ps1` starts its own copies with temporary settings, reads process counters once a second and closes
+them. Startup and frame counts come from trace events in the program. AGENTS.md lists the other commands. Close other
+programs first, and compare only results from the same machine.

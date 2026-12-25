@@ -13,6 +13,7 @@ use resourcemon_monitor::measures;
 use resourcemon_storage::{Header, Kinds, Recording, Storage};
 
 use crate::{
+    probe::Prober,
     resources::Devices,
     settings::{Monitoring, Store},
 };
@@ -31,6 +32,7 @@ pub struct Keeper {
     hour: i64,
     /// Samples up to this moment are saved. Those of earlier runs are negative.
     saved: Option<f64>,
+    prober: Option<Prober>,
     restored: Option<Receiver<Recording>>,
 }
 
@@ -50,6 +52,7 @@ impl Keeper {
         Self {
             storage,
             restored,
+            prober: Prober::new(settings.probed().to_vec()),
             ..Default::default()
         }
     }
@@ -70,11 +73,19 @@ impl Keeper {
         }
     }
 
+    #[cfg(all(test, windows))]
+    pub fn asks(&self) -> bool {
+        self.prober.is_some()
+    }
+
     /// Takes one new sample into the averages of its minute.
     pub fn observe(&mut self, sample: &SystemSample, devices: &Devices, settings: &Monitoring) {
         let (Some(storage), Some(time)) = (&self.storage, sample.time) else {
             return;
         };
+        if let Some(prober) = &mut self.prober {
+            storage.save_probes(prober.take(time));
+        }
         if settings.keep_trends {
             let readings = measures::readings(devices, sample);
             let interval = settings.interval();
@@ -145,6 +156,12 @@ impl Keeper {
             });
             self.saved = None;
         }
+        if before.probed() != after.probed() {
+            if let Some(prober) = &mut self.prober {
+                storage.save_probes(prober.finish());
+            }
+            self.prober = Prober::new(after.probed().to_vec());
+        }
         if before.keep_trends && !after.keep_trends {
             storage.save_trends(self.trends.finish());
         }
@@ -155,6 +172,9 @@ impl Keeper {
         self.save(history, info, settings, true);
         self.save_usage();
         if let Some(storage) = self.storage.take() {
+            if let Some(prober) = &mut self.prober {
+                storage.save_probes(prober.finish());
+            }
             storage.save_trends(self.trends.finish());
         }
     }

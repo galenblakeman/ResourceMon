@@ -8,10 +8,10 @@ use std::{
 };
 
 use eframe::egui::{
-    Align2, Button, EventFilter, FontId, Key, Pos2, Rect, RichText, Role, Sense, Shape, Stroke, Ui,
-    WidgetInfo, pos2, vec2,
+    Align2, Button, EventFilter, FontId, Key, Label, Pos2, Rect, RichText, Role, Sense, Shape,
+    Stroke, Ui, WidgetInfo, pos2, vec2,
 };
-use resourcemon_core::{Trend, milliseconds};
+use resourcemon_core::{Probes, Trend, milliseconds};
 use resourcemon_monitor::{
     csv,
     measures::{MEASURES, Part, name, text, time},
@@ -21,11 +21,13 @@ use resourcemon_storage::Storage;
 use crate::{
     background::Task,
     export, format,
-    resources::Devices,
+    resources::{Devices, Resource},
     theme,
     widgets::{Unit, round_up, select},
 };
 
+/// Addresses listed below the graph. There are more only after someone changed them.
+const ADDRESSES: usize = 4;
 /// The width of one column of the graph.
 const COLUMN: f32 = 2.0;
 
@@ -47,6 +49,9 @@ pub struct TrendView {
     /// The right edge, in minutes since 1970.
     until: i64,
     waiting: Option<Receiver<Vec<Trend>>>,
+    /// What chosen addresses answered in the same time, if the measure is about the network.
+    probes: Vec<Probes>,
+    waiting_probes: Option<Receiver<Vec<Probes>>>,
     selected: Option<usize>,
     export: Task<Option<PathBuf>>,
     message: Option<String>,
@@ -61,6 +66,8 @@ impl Default for TrendView {
             shown: None,
             until: 0,
             waiting: None,
+            probes: Vec::new(),
+            waiting_probes: None,
             selected: None,
             export: Task::default(),
             message: None,
@@ -120,10 +127,11 @@ impl TrendView {
             };
             ui.add_space(24.0);
             ui.label(text);
+            self.answers(ui);
             return None;
         }
         let (_, _, part) = MEASURES[self.measure];
-        let height = (ui.available_height() - 96.0).max(120.0);
+        let height = (ui.available_height() - 96.0 - self.answers_height()).max(120.0);
         self.graph(ui, height, part);
         let mut open = None;
         ui.horizontal(|ui| {
@@ -156,6 +164,7 @@ impl TrendView {
             None => "Select a minute to see its readings.".into(),
         };
         ui.label(line);
+        self.answers(ui);
         if let Some(message) = &self.message {
             ui.label(RichText::new(message).weak());
         }
@@ -171,6 +180,9 @@ impl TrendView {
             self.trends.clear();
             let from = self.until - self.days * 24 * 60;
             self.waiting = Some(storage.trends(MEASURES[self.measure].0, from));
+            self.probes.clear();
+            let network = MEASURES[self.measure].1 == Resource::Network;
+            self.waiting_probes = network.then(|| storage.probes(from));
         }
         if let Some(waiting) = &self.waiting {
             match waiting.try_recv() {
@@ -184,10 +196,53 @@ impl TrendView {
                 Err(TryRecvError::Empty) => {}
             }
         }
+        if let Some(waiting) = &self.waiting_probes {
+            match waiting.try_recv() {
+                Ok(mut probes) => {
+                    probes.retain(|one| one.minute <= self.until);
+                    self.probes = probes;
+                    self.waiting_probes = None;
+                }
+                Err(TryRecvError::Disconnected) => self.waiting_probes = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         match self.export.take() {
             Some(Ok(Some(path))) => self.message = Some(format!("Saved {}.", path.display())),
             Some(Err(error)) => self.message = Some(format!("Not exported: {error}")),
             Some(Ok(None)) | None => {}
+        }
+    }
+
+    fn answers_height(&self) -> f32 {
+        let addresses = Probes::sum(&self.probes, &[]).len();
+        if addresses == 0 {
+            0.0
+        } else {
+            20.0 * (addresses.min(ADDRESSES) + 1) as f32
+        }
+    }
+
+    /// What each address answered in the selected minute, or in the whole range.
+    fn answers(&self, ui: &mut Ui) {
+        if self.probes.is_empty() {
+            return;
+        }
+        let minute = self.selected.and_then(|index| self.trends.get(index));
+        let minute = minute.map(|trend| trend.minute);
+        let probes = self.probes.iter();
+        let probes = probes.filter(|one| minute.is_none_or(|minute| one.minute == minute));
+        let sums = Probes::sum(probes, &[]);
+        let head = match (minute, sums.is_empty()) {
+            (Some(_), true) => "No address was asked in this minute.",
+            (Some(_), false) => "Network latency in this minute:",
+            (None, _) => {
+                "Network latency in the whole range. Marks at the bottom are minutes with a timeout:"
+            }
+        };
+        ui.label(RichText::new(head).weak());
+        for sum in sums.iter().take(ADDRESSES) {
+            ui.add(Label::new(answer(sum)).truncate());
         }
     }
 
@@ -289,6 +344,11 @@ impl TrendView {
             let mark = Rect::from_center_size(pos2(point.x, y(peak)), vec2(1.5, 2.0));
             painter.rect_filled(mark, 0, color.gamma_multiply(0.6));
         }
+        for one in self.probes.iter().filter(|one| one.timeouts > 0) {
+            let at = pos2(x(one.minute), area.bottom());
+            let mark = Rect::from_min_max(at - vec2(0.75, 7.0), at + vec2(0.75, 0.0));
+            painter.rect_filled(mark, 0, palette.critical);
+        }
         if let Some(trend) = selected {
             let x = x(trend.minute);
             let ends = [pos2(x, area.top()), pos2(x, area.bottom())];
@@ -352,6 +412,22 @@ fn columns(
         groups.push((range, joined));
     }
     groups
+}
+
+fn answer(sum: &Probes) -> String {
+    let time = |value: Option<f64>| match value {
+        Some(value) => format!("{value:.0} ms"),
+        None => format::MISSING.into(),
+    };
+    format!(
+        "{}: average {}, slowest {} · {} replies, {} timeouts, {} unavailable",
+        sum.target,
+        time(sum.average()),
+        time(sum.slowest),
+        sum.replies,
+        sum.timeouts,
+        sum.unavailable
+    )
 }
 
 fn describe(trend: &Trend, part: Part) -> String {

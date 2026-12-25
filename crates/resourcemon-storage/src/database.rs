@@ -6,11 +6,11 @@ use std::{
     time::Duration,
 };
 
-use resourcemon_core::{Trend, UsageTotals, Used};
+use resourcemon_core::{Probes, Trend, UsageTotals, Used};
 use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 
 /// What each version added. A file gets the steps that it does not have yet.
-const STEPS: [&str; 2] = [
+const STEPS: [&str; 3] = [
     "CREATE TABLE recordings (
         id INTEGER PRIMARY KEY,
         last INTEGER NOT NULL,
@@ -44,12 +44,25 @@ const STEPS: [&str; 2] = [
         last INTEGER,
         PRIMARY KEY (hour, program)
     ) WITHOUT ROWID;",
+    // Whether addresses answered, by whole minutes since 1970.
+    "CREATE TABLE probes (
+        minute INTEGER NOT NULL,
+        target TEXT NOT NULL,
+        replies INTEGER NOT NULL,
+        timeouts INTEGER NOT NULL,
+        unavailable INTEGER NOT NULL,
+        total REAL NOT NULL,
+        slowest REAL,
+        PRIMARY KEY (minute, target)
+    ) WITHOUT ROWID;",
 ];
 const VERSION: usize = STEPS.len();
 /// The file never grows beyond this many pages of 4 KiB, which is 256 MiB.
 const MAX_PAGES: u32 = 65_536;
 /// Minutes that one query returns: seven days.
 pub const MAX_TRENDS: u32 = 7 * 24 * 60;
+/// Minutes of addresses that one query returns, enough for the three addresses and a change of them.
+const MAX_PROBES: u32 = 4 * MAX_TRENDS;
 /// Programs that one query returns.
 const MAX_USED: u32 = 10_000;
 
@@ -314,6 +327,59 @@ impl Database {
         Ok(totals)
     }
 
+    /// Adds minutes, all or none.
+    pub fn save_probes(&mut self, minutes: &[Probes]) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO probes VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT DO UPDATE SET
+                    replies = replies + excluded.replies,
+                    timeouts = timeouts + excluded.timeouts,
+                    unavailable = unavailable + excluded.unavailable,
+                    total = total + excluded.total,
+                    slowest = coalesce(max(slowest, excluded.slowest), slowest, excluded.slowest)",
+            )?;
+            for one in minutes {
+                insert.execute(params![
+                    one.minute,
+                    one.target,
+                    one.replies,
+                    one.timeouts,
+                    one.unavailable,
+                    one.total,
+                    one.slowest
+                ])?;
+            }
+        }
+        transaction.commit()
+    }
+
+    /// What addresses answered from one minute until another, the last one not included. The oldest are left out if
+    /// there are too many.
+    pub fn probes(&self, from: i64, to: i64) -> Result<Vec<Probes>> {
+        if !self.connection.table_exists(None, "probes")? {
+            return Ok(Vec::new());
+        }
+        let mut query = self.connection.prepare(
+            "SELECT * FROM probes WHERE minute >= ?1 AND minute < ?2
+            ORDER BY minute DESC, target DESC LIMIT ?3",
+        )?;
+        let rows = query.query_map(params![from, to, MAX_PROBES], |row| {
+            Ok(Probes {
+                minute: row.get(0)?,
+                target: row.get(1)?,
+                replies: row.get(2)?,
+                timeouts: row.get(3)?,
+                unavailable: row.get(4)?,
+                total: row.get(5)?,
+                slowest: row.get(6)?,
+            })
+        })?;
+        let mut minutes: Vec<Probes> = rows.collect::<Result<_>>()?;
+        minutes.reverse();
+        Ok(minutes)
+    }
+
     /// Deletes recordings that ended before `recordings`, minutes before `trends` and hours before `usage`. Those from a future that a
     /// wrong clock made up go too.
     pub fn clean(&self, now: i64, recordings: i64, trends: i64, usage: i64) -> Result<()> {
@@ -321,8 +387,11 @@ impl Database {
         let sql = "DELETE FROM recordings WHERE last < ?1 OR last > ?2";
         self.connection
             .execute(sql, [recordings, now + day * 60_000])?;
-        let sql = "DELETE FROM trends WHERE minute < ?1 OR minute > ?2";
-        self.connection.execute(sql, [trends, now / 60_000 + day])?;
+        for table in ["trends", "probes"] {
+            let sql = format!("DELETE FROM {table} WHERE minute < ?1 OR minute > ?2");
+            self.connection
+                .execute(&sql, [trends, now / 60_000 + day])?;
+        }
         for table in ["hours", "usage"] {
             let sql = format!("DELETE FROM {table} WHERE hour < ?1 OR hour > ?2");
             self.connection
@@ -336,6 +405,7 @@ impl Database {
         let tables = [
             (kinds.recordings, "recordings"),
             (kinds.trends, "trends"),
+            (kinds.trends, "probes"),
             (kinds.usage, "hours"),
             (kinds.usage, "usage"),
         ];
@@ -529,6 +599,40 @@ mod tests {
     }
 
     #[test]
+    fn answers_of_addresses_are_added_up_and_forgotten() {
+        let (_folder, _path, mut database) = database();
+        let one = |minute, target: &str, slowest: Option<f64>| Probes {
+            minute,
+            target: target.into(),
+            replies: u32::from(slowest.is_some()),
+            timeouts: u32::from(slowest.is_none()),
+            total: slowest.unwrap_or(0.0),
+            slowest,
+            ..Default::default()
+        };
+        database
+            .save_probes(&[one(1, "a", None), one(1, "b", None)])
+            .unwrap();
+        database
+            .save_probes(&[one(1, "a", Some(9.0)), one(2, "a", Some(3.0))])
+            .unwrap();
+        database.save_probes(&[one(1, "a", None)]).unwrap();
+        let minutes = database.probes(1, 2).unwrap();
+        assert_eq!(minutes.len(), 2);
+        assert_eq!((minutes[0].replies, minutes[0].timeouts), (1, 2));
+        assert_eq!((minutes[0].total, minutes[0].slowest), (9.0, Some(9.0)));
+        assert_eq!(minutes[1].slowest, None);
+        database.clean(3 * 60_000, 0, 2, 0).unwrap();
+        assert_eq!(database.probes(0, 9).unwrap().len(), 1);
+        let trends = Kinds {
+            trends: true,
+            ..Default::default()
+        };
+        database.clear(trends).unwrap();
+        assert!(database.probes(0, 9).unwrap().is_empty());
+    }
+
+    #[test]
     fn a_file_of_the_first_version_keeps_its_contents() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("history.db");
@@ -539,6 +643,7 @@ mod tests {
         // Read before the app upgrades it.
         let old = Database::open_to_read(&path).unwrap();
         assert_eq!(old.usage(0, 9).unwrap(), UsageTotals::default());
+        assert!(old.probes(0, 9).unwrap().is_empty());
         old.connection.close().unwrap();
 
         let connection = Connection::open(&path).unwrap();

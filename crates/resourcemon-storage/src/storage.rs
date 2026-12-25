@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use resourcemon_core::{SystemSample, Trend, UsageTotals, milliseconds};
+use resourcemon_core::{Probes, SystemSample, Trend, UsageTotals, milliseconds};
 
 use crate::{
     Header, Recording,
@@ -33,6 +33,7 @@ enum Work {
     Record(Box<Header>, Vec<SystemSample>),
     Trends(Vec<(&'static str, Trend)>),
     Usage(i64, UsageTotals),
+    Probes(Vec<Probes>),
     Restore {
         since: SystemTime,
         started: SystemTime,
@@ -43,6 +44,7 @@ enum Work {
         from: i64,
         reply: SyncSender<Vec<Trend>>,
     },
+    ReadProbes(i64, SyncSender<Vec<Probes>>),
     Clear(Kinds),
 }
 
@@ -121,6 +123,13 @@ impl Storage {
         }
     }
 
+    /// Adds finished minutes of addresses. Those older than [`KEPT_DAYS`] are deleted.
+    pub fn save_probes(&self, minutes: Vec<Probes>) {
+        if !minutes.is_empty() {
+            self.send(Work::Probes(minutes));
+        }
+    }
+
     /// The samples taken after `since` by earlier runs. Their elapsed seconds count from `started`, so they are
     /// negative.
     pub fn restore(&self, since: SystemTime, started: SystemTime) -> Receiver<Recording> {
@@ -141,6 +150,13 @@ impl Storage {
             from,
             reply,
         });
+        receiver
+    }
+
+    /// What addresses answered from minute `from` on, as [`Storage::trends`].
+    pub fn probes(&self, from: i64) -> Receiver<Vec<Probes>> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(Work::ReadProbes(from, reply));
         receiver
     }
 
@@ -189,6 +205,11 @@ impl Reader {
     /// What programs used from one hour until another, counted since 1970. The last one is not included.
     pub fn usage(&self, from: i64, to: i64) -> Result<UsageTotals, String> {
         self.0.usage(from, to).map_err(|error| error.to_string())
+    }
+
+    /// What addresses answered from one minute until another. The last one is not included.
+    pub fn probes(&self, from: i64, to: i64) -> Result<Vec<Probes>, String> {
+        self.0.probes(from, to).map_err(|error| error.to_string())
     }
 
     pub fn bounds(&self) -> Result<Bounds, String> {
@@ -314,6 +335,14 @@ fn perform(database: &mut Database, work: Work) -> Result<(), String> {
             reply,
         } => {
             let _ = reply.try_send(database.trends(measure, from).map_err(text)?);
+            Ok(())
+        }
+        Work::Probes(minutes) => database
+            .save_probes(&minutes)
+            .and_then(|()| clean(database))
+            .map_err(text),
+        Work::ReadProbes(from, reply) => {
+            let _ = reply.try_send(database.probes(from, i64::MAX).map_err(text)?);
             Ok(())
         }
         Work::Usage(hour, totals) => database

@@ -250,6 +250,16 @@ struct TrendSummary {
 #[derive(Deserialize, JsonSchema)]
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
+struct NetworkReliability {
+    /// 1 to 168, default 24
+    hours: Option<i64>,
+    /// The end of those hours. Default: now
+    end_utc: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "schemars")]
+#[serde(deny_unknown_fields)]
 struct ListIncidents {
     /// An absolute path to a local folder. Default: the folder of the app
     folder: Option<String>,
@@ -918,6 +928,17 @@ where
         Ok(report::now(json!({ "metrics": metrics })))
     }
 
+    fn network_reliability(&self, asked: &NetworkReliability) -> Result<Value, String> {
+        let range = hours(asked.hours, asked.end_utc.as_deref())?;
+        let saved = self.saved()?;
+        let answers = saved.reader()?.probes(range.0, range.1)?;
+        Ok(report::network_reliability(
+            &answers,
+            &saved.settings,
+            range,
+        ))
+    }
+
     fn incidents(&self, asked: &ListIncidents) -> Result<Value, String> {
         let limit = within("limit", asked.limit, 30, 1..=200)?;
         let folder = match &asked.folder {
@@ -1166,6 +1187,17 @@ where
         reply(self.summary(&asked.0))
     }
 
+    /// Whether the addresses that the user chose answered in the last hours, up to seven days: replies, timeouts and
+    /// how long replies took. Only reads what the app recorded, and sends nothing. Addresses are numbered. A missing
+    /// reply does not prove an outage.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn get_network_reliability(
+        &self,
+        asked: Parameters<NetworkReliability>,
+    ) -> CallToolResult {
+        reply(self.network_reliability(&asked.0))
+    }
+
     /// Whether the app saves history, and which times it covers.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_recorder_status(&self) -> CallToolResult {
@@ -1247,7 +1279,7 @@ async fn main() -> ExitCode {
 mod tests {
     use std::sync::Arc;
 
-    use resourcemon_core::{Program, SystemInfo, Trend};
+    use resourcemon_core::{Probes, Program, SystemInfo, Trend};
     use resourcemon_storage::{Header, Storage};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
@@ -1365,7 +1397,7 @@ mod tests {
         let mut client = Client::new(folder.path()).await;
         let answer = client.ask("tools/list", json!({})).await;
         let tools = answer["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 29);
+        assert_eq!(tools.len(), 30);
         let writing = [
             "record_incident",
             "start_incident_watch",
@@ -1436,6 +1468,7 @@ mod tests {
                 "get_system_events",
                 json!({ "start_utc": "2026-01-01T00:00:00Z", "end_utc": "2026-03-01T00:00:00Z" }),
             ),
+            ("get_network_reliability", json!({ "hours": 169 })),
             ("get_usage", json!({ "sort": "name" })),
             ("get_usage_history", json!({})),
             ("get_usage_history", json!({ "hours": 841 })),
@@ -1672,6 +1705,15 @@ mod tests {
             seconds: 60.0,
         };
         storage.save_trends(vec![("cpu_percent", trend)]);
+        storage.save_probes(vec![Probes {
+            minute: milliseconds(now) / 60_000,
+            target: "gateway.example".into(),
+            replies: 3,
+            timeouts: 1,
+            total: 30.0,
+            slowest: Some(20.0),
+            ..Default::default()
+        }]);
         // The answer comes after both are saved.
         let saved = storage.trends("cpu_percent", 0);
         saved.recv_timeout(Duration::from_secs(20)).unwrap();
@@ -1695,6 +1737,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(both["metrics"][1]["average"], Value::Null);
+        let network = client
+            .call("get_network_reliability", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(network["targets"][0]["average_milliseconds"], 10.0);
+        assert_eq!(network["targets"][0]["timeouts"], 1);
+        assert_eq!(network["is_recording_on"], false);
+        assert!(
+            !network.to_string().contains("gateway"),
+            "addresses stay in the app"
+        );
         let status = client.call("get_recorder_status", json!({})).await.unwrap();
         assert_eq!(status["has_recent_observations"], true);
 

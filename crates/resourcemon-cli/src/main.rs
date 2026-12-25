@@ -137,6 +137,12 @@ enum Command {
         #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u32).range(1..=90))]
         days: u32,
     },
+    /// Whether the addresses in the app's preferences answered, if it records that
+    NetworkReliability {
+        /// How far back, such as 1h or 7d
+        #[arg(long, default_value = "24h", value_parser = duration)]
+        duration: Duration,
+    },
     /// Which program uses a port of this computer
     Port {
         #[arg(value_parser = clap::value_parser!(u16).range(1..))]
@@ -468,6 +474,13 @@ fn run(cli: &Cli) -> Result<String, String> {
             report::reliability(&events(*days)?, first(0)),
             text::reliability,
         ),
+        Command::NetworkReliability { duration } => {
+            let (from, to) = minutes(*duration, now);
+            let saved = Saved::open()?;
+            let answers = saved.reader()?.probes(from, to)?;
+            let value = report::network_reliability(&answers, &saved.settings, (from, to));
+            (value, text::network_reliability)
+        }
         Command::Port { port } => (
             report::port(&connections()?, &running()?, *port),
             text::port,

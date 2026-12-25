@@ -7,9 +7,10 @@ use std::{collections::BTreeMap, time::SystemTime};
 
 use resourcemon_core::{
     Connections, DiskSample, Endpoints, EventKind, Events, Failure, GpuSample, History,
-    NetworkSample, Periods, ProcessQuery, ProcessSample, Protocol, RUNNING, Service, ServiceGroup,
-    Signature, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo, SystemSample,
-    Trend, UsageTotals, Used, arrange, by_program, compare, port_owners, service_groups,
+    NetworkSample, Periods, Probes, ProcessQuery, ProcessSample, Protocol, RUNNING, Service,
+    ServiceGroup, Signature, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo,
+    SystemSample, Trend, UsageTotals, Used, arrange, by_program, compare, port_owners,
+    service_groups,
 };
 use resourcemon_storage::{Bounds, Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -759,6 +760,39 @@ pub fn trend_summary(measure: usize, trends: &[Trend], (from, to): (i64, i64)) -
     value["from_utc"] = minute(from);
     value["to_utc"] = minute(to);
     value
+}
+
+/// What the addresses in the settings answered from one minute until another. They have numbers in the order of the
+/// settings here, because an address can tell where someone works.
+pub fn network_reliability(
+    minutes: &[Probes],
+    settings: &Monitoring,
+    (from, to): (i64, i64),
+) -> Value {
+    const SHOWN: usize = 12;
+    let mut observed: Vec<i64> = minutes.iter().map(|one| one.minute).collect();
+    observed.dedup();
+    let sums = Probes::sum(minutes, &settings.probe_targets);
+    let targets = sums.iter().take(SHOWN).enumerate().map(|(index, sum)| {
+        json!({
+            "target": index + 1,
+            "replies": sum.replies,
+            "timeouts": sum.timeouts,
+            "unavailable": sum.unavailable,
+            "average_milliseconds": number(sum.average()),
+            "slowest_milliseconds": number(sum.slowest),
+        })
+    });
+    now(json!({
+        "from_utc": minute(from),
+        "to_utc": minute(to),
+        "is_recording_on": !settings.probed().is_empty(),
+        "observed_minutes": observed.len(),
+        "first_minute_utc": observed.first().map(|first| minute(*first)),
+        "last_minute_utc": observed.last().map(|last| minute(*last)),
+        "target_count": sums.len(),
+        "targets": targets.collect::<Vec<_>>(),
+    }))
 }
 
 pub fn incidents(incidents: &[Incident], limit: usize) -> Value {

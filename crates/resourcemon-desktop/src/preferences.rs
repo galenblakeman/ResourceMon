@@ -12,7 +12,8 @@ use eframe::egui::{
     ViewportId, vec2,
 };
 use resourcemon_core::{
-    DiskSample, History, MAX_PROGRAMS, Metric, NetworkSample, Rule, SortKey, SystemSample,
+    DiskSample, History, MAX_PROGRAMS, MAX_TARGETS, Metric, NetworkSample, Rule, SortKey,
+    SystemSample, is_target,
 };
 
 use resourcemon_storage::Kinds;
@@ -26,7 +27,7 @@ use crate::{
     palettes::{self, Colors, CustomPalette, MAX_PALETTES},
     picture,
     resources::{Devices, Resource},
-    settings::{self, ChartPalette, Gauges, NO_DISK, Settings, StartView, Theme},
+    settings::{self, ChartPalette, Gauges, Monitoring, NO_DISK, Settings, StartView, Theme},
     theme::{self, Palette},
     tray,
     widgets::{select, tab},
@@ -710,6 +711,9 @@ impl Preferences {
             &gpus,
             &mut draft.monitoring.gpu,
         );
+        if cfg!(windows) {
+            probes(ui, &mut draft.monitoring);
+        }
         ui.add_space(8.0);
         let note =
             "A device that is not connected stays chosen and has no readings until it returns.";
@@ -934,6 +938,40 @@ fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
 
 /// An ID and a name.
 type Device<'a> = (&'a str, &'a str);
+
+/// Which addresses are asked for an answer.
+fn probes(ui: &mut Ui, monitoring: &mut Monitoring) {
+    let note = "Asks one of these addresses every five seconds, and keeps for 7 days whether it answered and how \
+        fast. Shown in History under Longer trends, for the network.";
+    toggle(ui, "Record network latency", note, &mut monitoring.probe);
+    if !monitoring.probe {
+        return;
+    }
+    let targets = &mut monitoring.probe_targets;
+    for index in 0..MAX_TARGETS {
+        let mut target = targets.get(index).cloned().unwrap_or_default();
+        let label = format!("Address {}", index + 1);
+        let wrong = !target.trim().is_empty() && !is_target(target.trim());
+        let note = if wrong {
+            "Not a host name or an IP address, so it will not be kept."
+        } else {
+            ""
+        };
+        choice(ui, &label, note, |ui| {
+            let edit = TextEdit::singleline(&mut target)
+                .hint_text("Host name or IP address")
+                .char_limit(253)
+                .desired_width(220.0);
+            if ui.add(edit).accessible_name(&label).changed() {
+                targets.resize(targets.len().max(index + 1), String::new());
+                targets[index] = target;
+                while targets.last().is_some_and(String::is_empty) {
+                    targets.pop();
+                }
+            }
+        });
+    }
+}
 
 fn device(
     ui: &mut Ui,

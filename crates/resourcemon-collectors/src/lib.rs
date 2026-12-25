@@ -12,8 +12,8 @@ use std::{
 
 use resourcemon_core::{
     Apps, Collector, Connections, CpuSample, DiskSample, Events, GpuSample, Hardware, MemorySample,
-    NetworkSample, ProcessKey, ProcessSample, RateTable, Service, Signature, Snapshot, Startup,
-    SystemInfo, SystemSample,
+    NetworkSample, ProbeOutcome, ProcessKey, ProcessSample, RateTable, Service, Signature,
+    Snapshot, Startup, SystemInfo, SystemSample,
 };
 use sysinfo::{
     CpuRefreshKind, DiskRefreshKind, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
@@ -108,6 +108,18 @@ pub fn hardware() -> Hardware {
     return platform::hardware::read();
     #[cfg(not(windows))]
     Hardware::default()
+}
+
+/// Asks an address for one echo, and waits up to a second for it. A name is looked up first, which can take longer. Other
+/// systems than Windows do not allow it everywhere.
+pub fn probe(target: &str) -> ProbeOutcome {
+    #[cfg(windows)]
+    return platform::probe::ask(target);
+    #[cfg(not(windows))]
+    {
+        let _ = target;
+        ProbeOutcome::Unavailable
+    }
 }
 
 /// Who signed the program that a process runs. Reads the whole file, so it takes a moment. Not known on systems other

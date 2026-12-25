@@ -1141,6 +1141,38 @@ mod tests {
         assert_eq!(palette, ChartPalette::HighContrast);
     }
 
+    /// Asks only this computer.
+    #[test]
+    #[cfg(windows)]
+    fn addresses_are_asked_once_the_user_chose_them() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(Some(folder.path().join("settings.toml")));
+        let mut harness = harness_in(store, vec![full(0.0, vec![])]);
+        harness.get_by_label("File").click();
+        harness.run();
+        harness.get_by_label_contains("Preferences…").click();
+        harness.run();
+        harness.get_by_label("Monitored devices").click();
+        harness.run();
+        assert!(harness.query_by_label("Address 1").is_none());
+        harness
+            .get_by_role_and_label(Role::CheckBox, "Record network latency")
+            .click();
+        harness.run();
+        for (field, text) in [("Address 1", "127.0.0.1"), ("Address 3", "no address")] {
+            let field = harness.get_by_role_and_label(Role::TextInput, field);
+            field.focus();
+            field.type_text(text);
+            harness.run();
+        }
+        harness.get_by_label_contains("Not a host name");
+        harness.get_by_label("Save").click();
+        harness.run();
+        let monitoring = &harness.state().store.settings.monitoring;
+        assert_eq!(monitoring.probed(), ["127.0.0.1"]);
+        assert!(harness.state().keeper.asks());
+    }
+
     #[test]
     fn a_shortcut_can_be_recorded() {
         let mut harness = harness(vec![full(0.0, vec![])]);
@@ -1483,6 +1515,14 @@ mod tests {
             let settings = &app.store.settings.monitoring;
             app.keeper.observe(&sample, &app.devices, settings);
         }
+        let asked = resourcemon_core::Probes {
+            minute: resourcemon_core::milliseconds(SystemTime::now()) / 60_000 - 2,
+            target: "gateway.example".into(),
+            timeouts: 7,
+            ..Default::default()
+        };
+        let storage = app.keeper.storage.as_ref().unwrap();
+        storage.save_probes(vec![asked]);
         app.keeper
             .close(&app.readings.history, &info, &app.store.settings.monitoring);
         let incidents = app.captures.folder.clone().unwrap();
@@ -1513,6 +1553,17 @@ mod tests {
         // The graph and the line below it.
         let minute = second.query_all_by_label_contains("1 s observed");
         assert_eq!(minute.count(), 2);
+        second
+            .get_by_role_and_label(Role::ComboBox, "Measure")
+            .click();
+        second.run();
+        // It is further down in the list.
+        second.get_by_label("Network receive").click_accesskit();
+        wait(&mut second, |app| {
+            app.query_by_label_contains("gateway.example: average")
+                .is_some()
+        });
+        second.get_by_label_contains("7 timeouts");
         second.get_by_label("Saved incidents").click();
         wait(&mut second, |app| {
             app.query_by_label_contains("Test reason").is_some()

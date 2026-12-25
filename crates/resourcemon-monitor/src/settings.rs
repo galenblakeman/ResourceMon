@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use resourcemon_core::Rule;
+use resourcemon_core::{MAX_TARGETS, Rule, is_target};
 use serde::{Deserialize, Serialize};
 
 pub const INTERVALS_MS: [u32; 4] = [500, 1_000, 2_000, 5_000];
@@ -28,6 +28,9 @@ pub struct Monitoring {
     pub keep_trends: bool,
     /// Whether it is kept for 35 days what each program used.
     pub keep_usage: bool,
+    /// Whether the addresses in `probe_targets` are asked in turn if they answer.
+    pub probe: bool,
+    pub probe_targets: Vec<String>,
     /// Whether any of `rules` is watched.
     pub capture: bool,
     /// How long a rule waits after it fired.
@@ -53,6 +56,8 @@ impl Default for Monitoring {
             keep_history: false,
             keep_trends: true,
             keep_usage: true,
+            probe: false,
+            probe_targets: Vec::new(),
             capture: false,
             cooldown_minutes: 5,
             notify: false,
@@ -94,6 +99,11 @@ impl Monitoring {
         Duration::from_secs(u64::from(self.history_minutes) * 60)
     }
 
+    /// The addresses to ask now.
+    pub fn probed(&self) -> &[String] {
+        if self.probe { &self.probe_targets } else { &[] }
+    }
+
     /// Replaces values that do not fit, such as after a hand edit.
     pub fn sanitized(mut self) -> Self {
         let defaults = Self::default();
@@ -103,6 +113,14 @@ impl Monitoring {
         if !HISTORY_MINUTES.contains(&self.history_minutes) {
             self.history_minutes = defaults.history_minutes;
         }
+        let mut targets: Vec<String> = Vec::new();
+        for target in &self.probe_targets {
+            let target = target.trim().to_ascii_lowercase();
+            if is_target(&target) && !targets.contains(&target) && targets.len() < MAX_TARGETS {
+                targets.push(target);
+            }
+        }
+        self.probe_targets = targets;
         self.rules = Rule::sanitize(&self.rules);
         self.cooldown_minutes = self
             .cooldown_minutes
@@ -142,6 +160,20 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_three_different_addresses_are_kept() {
+        let targets = [" Router ", "a b", "router", "1.1.1.1", "::1", "8.8.8.8"];
+        let mut settings = Monitoring {
+            probe_targets: targets.map(String::from).into(),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(settings.probe_targets, ["router", "1.1.1.1", "::1"]);
+        assert!(settings.probed().is_empty(), "it is off at first");
+        settings.probe = true;
+        assert_eq!(settings.probed().len(), 3);
+    }
 
     #[test]
     fn settings_of_the_app_are_read_without_its_own_parts() {

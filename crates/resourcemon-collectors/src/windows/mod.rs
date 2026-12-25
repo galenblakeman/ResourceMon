@@ -11,6 +11,7 @@ mod networks;
 pub mod notify;
 mod pdh;
 mod power;
+pub mod probe;
 mod processes;
 pub mod programs;
 pub mod services;

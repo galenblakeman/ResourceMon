@@ -8,6 +8,7 @@ mod connections;
 mod hardware;
 mod history;
 mod model;
+mod probe;
 mod processes;
 mod rates;
 mod reliability;
@@ -27,6 +28,7 @@ pub use model::{
     CpuSample, DiskSample, GpuSample, Icon, MemorySample, NetworkSample, ProcessKey, ProcessSample,
     Program, Signature, Snapshot, SystemInfo, SystemSample, Usage,
 };
+pub use probe::{MAX_TARGETS, ProbeOutcome, Probes, is_target};
 pub use processes::{ProcessQuery, Row, Rows, SortKey, View, arrange, descendants};
 pub use rates::RateTable;
 pub use reliability::{Event, EventKind, Events, Failure, LogState, Recurring};

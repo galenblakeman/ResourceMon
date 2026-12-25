@@ -479,6 +479,47 @@ pub fn crashes(answer: &Value) -> String {
     table(4, &head, rows) + &coverage(answer)
 }
 
+pub fn network_reliability(answer: &Value) -> String {
+    let limit = |value: &Value| match value.as_f64() {
+        Some(value) => format!("{value:.0} ms"),
+        None => format::MISSING.into(),
+    };
+    let rows = items(&answer["targets"]).map(|target| {
+        vec![
+            format!("Address {}", count(&target["target"])),
+            count(&target["replies"]),
+            count(&target["timeouts"]),
+            count(&target["unavailable"]),
+            limit(&target["average_milliseconds"]),
+            limit(&target["slowest_milliseconds"]),
+        ]
+    });
+    let rows: Vec<Vec<String>> = rows.collect();
+    let mut text = String::new();
+    if rows.is_empty() {
+        text += "No answers were recorded in this time.\n";
+    } else {
+        let head = [
+            "",
+            "Replies",
+            "Timeouts",
+            "Unavailable",
+            "Average",
+            "Slowest",
+        ];
+        text += &table(1, &head, rows);
+        text += &format!(
+            "\nObserved minutes: {}, the last at {}. A missing reply does not prove an outage.\n",
+            count(&answer["observed_minutes"]),
+            local(&answer["last_minute_utc"])
+        );
+    }
+    if answer["is_recording_on"] == false {
+        text += "Recording is off. Turn it on in the app, in Preferences under Devices.\n";
+    }
+    text
+}
+
 pub fn reliability(answer: &Value) -> String {
     let mut text = String::new();
     let rows = items(&answer["problems"]).map(|problem| {

@@ -7,7 +7,7 @@ flowchart LR
     S -->|queue of 16| A[App<br>resourcemon-desktop]
     S -.->|repaint request| A
     A --> H[History<br>bounded]
-    A --> P[Pages]
+    A --> D[Dashboard and Preferences]
 ```
 
 **Collecting.** `Collector::collect` returns a `Snapshot`: system readings, processes and fixed facts about the
@@ -18,12 +18,16 @@ opening counters takes about 0.3 s and must not delay the window.
 If the reader stops reading, new snapshots are dropped and counted, so memory cannot grow. Changing the interval or
 closing the app interrupts the wait at once. If the collector panics, the app says that collection stopped.
 
-**Showing.** Before each frame the app moves waiting snapshots into `History`, which is limited by time (5 minutes by
+**Showing.** Before each frame the app moves waiting snapshots into `History`, which is limited by time (30 minutes by
 default, 1 hour at most) and by count (7,200). This also happens while the window is minimized, when nothing is drawn.
 Only system readings have history; processes are kept for the latest snapshot. egui draws a frame when a snapshot
 arrives or on input, and otherwise the app sleeps.
 
-**Charts** reduce long histories to about the number of pixels, keeping the lowest and highest value of each step so
+**Windows.** The main window is WinMon's dashboard: gauges, one chart and the activity panel. `Devices` decides which
+disk, network interface and GPU stand for each resource. Preferences is a second window in the same process; it edits a
+copy of the settings, which the app takes over on Save.
+
+**Charts** are drawn directly, without a chart library, so that they can look like WinMon's. They reduce long histories to about the number of pixels, keeping the lowest and highest value of each step so
 that spikes stay visible.
 
 **Processes** are identified by PID and start time. A reused PID is therefore a new process, and a selection follows

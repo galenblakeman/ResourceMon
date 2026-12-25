@@ -1,0 +1,319 @@
+//! WinMon's main window: gauges on top, one chart below them, and the activity panel at the bottom.
+
+use eframe::egui::{
+    Align, Align2, Color32, CursorIcon, EventFilter, FontId, Frame, Key, Layout, Rect, RichText,
+    Role, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+};
+use resourcemon_core::SystemSample;
+
+use crate::{
+    app::{App, SEARCH},
+    chart::Chart,
+    gauges::{self, Gauge},
+    resources::{Devices, Resource},
+    settings::{HISTORY_MINUTES, Settings},
+    theme,
+    widgets::{collapse, tab},
+};
+
+const HEADER: f32 = 42.0;
+const FOOTER: f32 = 36.0;
+const SPLITTER: f32 = 10.0;
+/// The least height of the chart and of the activity panel, headers included.
+const LEAST: [f32; 2] = [190.0, 200.0];
+
+impl App {
+    pub fn dashboard(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        self.gauge_strip(ui);
+        let area = ui.available_rect_before_wrap();
+        let settings = &mut self.store.settings;
+        let heights = split(area.height(), settings);
+        if !settings.chart_collapsed && !settings.activity_collapsed {
+            let handle = Rect::from_min_size(
+                area.min + vec2(0.0, heights[0]),
+                vec2(area.width(), SPLITTER),
+            );
+            splitter(ui, handle, area.height(), &mut settings.chart_share);
+        }
+        let chart = Rect::from_min_size(area.min, vec2(area.width(), heights[0]));
+        let activity = Rect::from_min_max(pos2(area.left(), area.bottom() - heights[1]), area.max);
+        ui.scope_builder(UiBuilder::new().max_rect(chart), |ui| self.chart(ui));
+        ui.scope_builder(UiBuilder::new().max_rect(activity), |ui| self.activity(ui));
+    }
+
+    fn gauge_strip(&mut self, ui: &mut Ui) {
+        let palette = theme::palette(ui);
+        let settings = &mut self.store.settings;
+        let empty = SystemSample::default();
+        let sample = self.readings.latest().unwrap_or(&empty);
+        let devices = &self.devices;
+        let shown: Vec<Resource> = devices.shown().collect();
+        let seconds = f64::from(settings.peak_minutes) * 60.0;
+        ui.columns(shown.len(), |columns| {
+            for (column, resource) in columns.iter_mut().zip(&shown) {
+                let gauge = Gauge {
+                    name: devices.name(*resource),
+                    color: resource.color(&palette.readout),
+                    unit: devices.unit(*resource),
+                    metric: &|sample| devices.value(*resource, sample),
+                    text: devices.text(*resource, sample),
+                    detail: devices.detail(*resource, sample),
+                    peak_text: &|sample| devices.peak_text(*resource, sample),
+                };
+                Frame::new()
+                    .inner_margin(vec2(9.0, 4.0))
+                    .show(column, |ui| {
+                        let info = &self.readings.info;
+                        let details = || devices.details(*resource, info, sample);
+                        let tile = ui.scope(|ui| {
+                            gauges::show(
+                                ui,
+                                &self.readings.history,
+                                settings.gauges,
+                                seconds,
+                                &gauge,
+                            );
+                        });
+                        if settings.gauge_details {
+                            ui.add_space(4.0);
+                            for (name, value) in details() {
+                                detail(ui, name, &value);
+                            }
+                        } else {
+                            tile.response.on_hover_ui(|ui| {
+                                for (name, value) in details() {
+                                    ui.label(format!("{name}: {value}"));
+                                }
+                            });
+                        }
+                    });
+            }
+            let height = columns
+                .iter()
+                .map(|column| column.min_rect().bottom())
+                .fold(0.0, f32::max);
+            for column in &columns[1..] {
+                let top = column.min_rect().left_top();
+                let line = Stroke::new(1.0, palette.border);
+                column.painter().vline(top.x, top.y..=height, line);
+            }
+        });
+        let (handle, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), SPLITTER), Sense::click());
+        let label = if settings.gauge_details {
+            "Hide details of the gauges"
+        } else {
+            "Show details of the gauges"
+        };
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+        grip(ui, handle, response.hovered() || response.has_focus());
+        let line = Stroke::new(1.0, palette.border);
+        ui.painter().hline(handle.x_range(), handle.bottom(), line);
+        if response.on_hover_text(label).clicked() {
+            settings.gauge_details = !settings.gauge_details;
+        }
+    }
+
+    fn chart(&mut self, ui: &mut Ui) {
+        let palette = theme::palette(ui);
+        let settings = &mut self.store.settings;
+        header(ui, |ui| {
+            ui.label(RichText::new("Chart").font(theme::semibold(15.0)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                collapse(ui, "chart", &mut settings.chart_collapsed);
+            });
+        });
+        if settings.chart_collapsed {
+            return;
+        }
+        let height = (ui.available_height() - FOOTER).max(0.0);
+        let chart = Chart {
+            history: &self.readings.history,
+            devices: &self.devices,
+            palette: &palette,
+            seconds: f64::from(settings.chart_minutes) * 60.0,
+        };
+        chart.overlay(ui, vec2(ui.available_width(), height));
+
+        let (footer, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), FOOTER), Sense::hover());
+        let line = Stroke::new(1.0, palette.border);
+        ui.painter().hline(footer.x_range(), footer.top(), line);
+        let layout = Layout::right_to_left(Align::Center);
+        let builder = UiBuilder::new()
+            .max_rect(footer.shrink2(vec2(8.0, 4.0)))
+            .layout(layout);
+        ui.scope_builder(builder, |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.spacing_mut().interact_size.y = 22.0;
+            ui.spacing_mut().button_padding = vec2(8.0, 2.0);
+            let ranges = HISTORY_MINUTES.into_iter().rev();
+            for minutes in ranges.filter(|minutes| *minutes <= settings.history_minutes) {
+                let text = RichText::new(format!("{minutes}m")).small();
+                let button = ui
+                    .selectable_value(&mut settings.chart_minutes, minutes, text)
+                    .on_hover_text(format!("Show the last {minutes} minutes"));
+                button.accessible_name(format!("Last {minutes} minutes"));
+            }
+        });
+    }
+
+    fn activity(&mut self, ui: &mut Ui) {
+        let settings = &mut self.store.settings;
+        header(ui, |ui| {
+            if tab(ui, "Processes", true, 14.0).clicked() {
+                settings.activity_collapsed = false;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                collapse(ui, "activity", &mut settings.activity_collapsed);
+                ui.add_space(8.0);
+                let width = (ui.available_width() - 8.0).clamp(60.0, 260.0);
+                let search = TextEdit::singleline(self.process_page.filter())
+                    .hint_text("Search")
+                    .desired_width(width)
+                    .margin(vec2(8.0, 5.0));
+                let search = ui.add(search);
+                let search = search.accessible_name("Search processes");
+                if ui.input_mut(|input| input.consume_shortcut(&SEARCH)) {
+                    search.request_focus();
+                }
+                if search.changed() {
+                    self.process_page.invalidate();
+                }
+            });
+        });
+        if settings.activity_collapsed {
+            return;
+        }
+        Frame::new().inner_margin(vec2(8.0, 4.0)).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            let processes = self.readings.processes.as_deref();
+            self.process_page.show(ui, processes);
+        });
+    }
+}
+
+/// The heights of the chart and of the activity panel.
+fn split(height: f32, settings: &Settings) -> [f32; 2] {
+    match (settings.chart_collapsed, settings.activity_collapsed) {
+        (true, true) => [HEADER, (height - HEADER).max(HEADER)],
+        (true, false) => [HEADER, height - HEADER],
+        (false, true) => [height - HEADER, HEADER],
+        (false, false) => {
+            let height = (height - SPLITTER).max(0.0);
+            // In a window too small for both, each keeps its part of the least heights.
+            let scale = (height / (LEAST[0] + LEAST[1])).min(1.0);
+            let [least, below] = LEAST.map(|least| least * scale);
+            let chart = (height * settings.chart_share).clamp(least, (height - below).max(least));
+            [chart, height - chart]
+        }
+    }
+}
+
+/// Lets the chart and the activity panel share their space differently, with the pointer or the arrow keys.
+fn splitter(ui: &mut Ui, handle: Rect, height: f32, share: &mut f32) {
+    let id = ui.scope_id().with("splitter");
+    let response = ui
+        .interact(handle, id, Sense::drag())
+        .on_hover_and_drag_cursor(CursorIcon::ResizeVertical);
+    let label = "Resize the chart and the activity panel";
+    response.widget_info(|| WidgetInfo::labeled(Role::Slider, true, label));
+    let mut moved = response.drag_delta().y;
+    if response.has_focus() {
+        let filter = EventFilter {
+            vertical_arrows: true,
+            ..Default::default()
+        };
+        ui.memory_mut(|memory| memory.set_focus_lock_filter(id, filter));
+        ui.input(|input| {
+            moved += 10.0 * input.num_presses(Key::ArrowDown) as f32;
+            moved -= 10.0 * input.num_presses(Key::ArrowUp) as f32;
+        });
+    }
+    if moved != 0.0 && height > SPLITTER {
+        // From where it is, not from a share that the least heights did not allow.
+        let current = handle.top() - ui.available_rect_before_wrap().top();
+        *share = ((current + moved) / (height - SPLITTER)).clamp(0.1, 0.9);
+    }
+    let active = response.hovered() || response.dragged() || response.has_focus();
+    grip(ui, handle, active);
+}
+
+/// The short bar in the middle of a handle.
+fn grip(ui: &Ui, handle: Rect, active: bool) {
+    let palette = theme::palette(ui);
+    let bar = Align2::CENTER_CENTER.align_size_within_rect(vec2(32.0, 3.0), handle);
+    let color = if active { palette.accent } else { palette.weak };
+    ui.painter().rect_filled(bar, 1.5, color);
+}
+
+/// The bar above a section.
+fn header(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    let palette = theme::palette(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER), Sense::hover());
+    palette.paint_header(&ui.painter().with_clip_rect(rect), rect);
+    let line = Stroke::new(1.0, palette.border);
+    ui.painter().hline(rect.x_range(), rect.bottom(), line);
+    let builder = UiBuilder::new()
+        .max_rect(rect.shrink2(vec2(8.0, 0.0)))
+        .layout(Layout::left_to_right(Align::Center));
+    ui.scope_builder(builder, |ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+        contents(ui);
+    });
+}
+
+/// A name on the left and a value on the right, cut to the width of a gauge.
+fn detail(ui: &mut Ui, name: &str, value: &str) {
+    let palette = theme::palette(ui);
+    let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 17.0), Sense::hover());
+    let layout = |text: &str, color: Color32, width: f32| {
+        ui.painter()
+            .layout(text.into(), FontId::proportional(11.0), color, width)
+    };
+    let name_text = layout(name, palette.weak, f32::INFINITY);
+    let value_text = layout(value, palette.text, f32::INFINITY);
+    let room = row.width() - name_text.size().x - 8.0;
+    let x = (row.right() - value_text.size().x).max(row.right() - room);
+    let painter = ui.painter().with_clip_rect(row);
+    painter.galley(row.left_top(), name_text, palette.weak);
+    painter.galley(pos2(x, row.top()), value_text, palette.text);
+    let text = format!("{name}: {value}");
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+    response.on_hover_text(&text);
+}
+
+impl App {
+    /// Works out the devices again, after a reading or a change of settings.
+    pub fn choose_devices(&mut self) {
+        if let Some(sample) = self.readings.latest() {
+            self.devices = Devices::new(&self.store.settings, sample);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_panels_fit_at_any_height() {
+        let mut settings = Settings::default();
+        for share in [0.1, 0.44, 0.9] {
+            settings.chart_share = share;
+            for height in [0.0, 5.0, 120.0, 360.0, 600.0, 2_000.0] {
+                let [chart, activity] = split(height, &settings);
+                assert!(chart >= 0.0 && activity >= 0.0, "{height}");
+                assert!(chart + activity <= height, "{height}");
+                if height >= 400.0 {
+                    assert!(chart >= LEAST[0] && activity >= LEAST[1], "{height}");
+                }
+            }
+        }
+        settings.chart_collapsed = true;
+        assert_eq!(split(500.0, &settings), [HEADER, 500.0 - HEADER]);
+        settings.activity_collapsed = true;
+        assert_eq!(split(500.0, &settings)[0], HEADER);
+    }
+}

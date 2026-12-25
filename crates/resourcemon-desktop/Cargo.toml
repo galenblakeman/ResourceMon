@@ -23,7 +23,6 @@ eframe = { version = "0.38.1", default-features = false, features = [
     "x11",
 ] }
 egui_extras = { version = "0.38.1", default-features = false }
-egui_plot = "0.39"
 resourcemon-collectors.workspace = true
 resourcemon-core.workspace = true
 serde = { version = "1", features = ["derive"] }

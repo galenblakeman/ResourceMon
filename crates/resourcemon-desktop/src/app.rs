@@ -1,60 +1,25 @@
-//! Application state, navigation and the settings page.
+//! Application state, menus and dialogs.
 
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align, Button, ComboBox, Frame, Layout, Margin, Panel, Rect, RichText, ScrollArea, Sense,
-    Stroke, Ui, Vec2,
+    self, Button, Frame, Grid, Key, KeyboardShortcut, MenuBar, Modal, Modifiers, Panel, RichText,
+    Stroke, Ui, ViewportCommand, vec2,
 };
 use resourcemon_core::{History, ProcessSample, Sampler, SamplerStatus, SystemInfo, SystemSample};
 
 use crate::{
-    finishes::PALETTES,
-    pages,
+    preferences::{Closed, Preferences},
     processes::ProcessPage,
-    settings::{self, ChartPalette, Gauges, Store, Theme},
-    theme, widgets,
+    resources::Devices,
+    settings::{self, Settings, Store, Theme},
+    theme,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Page {
-    Overview,
-    Processes,
-    Cpu,
-    Memory,
-    Gpu,
-    Disk,
-    Network,
-    Settings,
-}
+const PREFERENCES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
+pub const SEARCH: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
 
-impl Page {
-    pub const ALL: [Self; 8] = [
-        Self::Overview,
-        Self::Processes,
-        Self::Cpu,
-        Self::Memory,
-        Self::Gpu,
-        Self::Disk,
-        Self::Network,
-        Self::Settings,
-    ];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Overview => "Overview",
-            Self::Processes => "Processes",
-            Self::Cpu => "CPU",
-            Self::Memory => "Memory",
-            Self::Gpu => "GPU",
-            Self::Disk => "Disk",
-            Self::Network => "Network",
-            Self::Settings => "Settings",
-        }
-    }
-}
-
-/// Everything the pages show, filled from the sampler.
+/// Everything the window shows, filled from the sampler.
 pub struct Readings {
     pub info: Arc<SystemInfo>,
     pub history: History,
@@ -68,22 +33,22 @@ impl Readings {
     }
 }
 
-/// Devices chosen on their pages, by ID. `None` follows the busiest or first one.
-#[derive(Default)]
-pub struct Selections {
-    pub gpu: Option<Arc<str>>,
-    pub disk: Option<Arc<str>>,
-    pub network: Option<Arc<str>>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Dialog {
+    Shortcuts,
+    About,
 }
 
 pub struct App {
-    store: Store,
+    pub store: Store,
     sampler: Sampler,
     status: SamplerStatus,
-    readings: Readings,
-    page: Page,
-    selections: Selections,
-    process_page: ProcessPage,
+    pub readings: Readings,
+    pub devices: Devices,
+    pub process_page: ProcessPage,
+    dialog: Option<Dialog>,
+    /// The Preferences window, while it is open.
+    preferences: Option<Preferences>,
     /// Whether the window can be translucent.
     glass: bool,
     /// The theme the native window was last told about, and whether it was dark.
@@ -92,6 +57,7 @@ pub struct App {
 
 impl App {
     pub fn new(ctx: &egui::Context, store: Store, sampler: Sampler, glass: bool) -> Self {
+        theme::install_fonts(ctx);
         theme::select(ctx, store.settings.theme, store.settings.palette, glass);
         Self {
             readings: Readings {
@@ -102,9 +68,10 @@ impl App {
             store,
             sampler,
             status: SamplerStatus::Running,
-            page: Page::Overview,
-            selections: Selections::default(),
+            devices: Devices::default(),
             process_page: ProcessPage::default(),
+            dialog: None,
+            preferences: None,
             glass,
             backdrop: None,
         }
@@ -114,13 +81,18 @@ impl App {
     fn receive(&mut self) {
         let interval = self.store.settings.interval();
         let (readings, process_page) = (&mut self.readings, &mut self.process_page);
+        let mut received = false;
         self.status = self.sampler.drain(|snapshot| {
             tracing::trace!("reading");
+            received = true;
             readings.info = snapshot.info;
             readings.history.push(snapshot.system, interval);
             readings.processes = snapshot.processes;
             process_page.invalidate();
         });
+        if received {
+            self.choose_devices();
+        }
     }
 
     fn set_backdrop(&mut self, dark: bool, _frame: &eframe::Frame) {
@@ -139,78 +111,51 @@ impl App {
 
     fn show(&mut self, ui: &mut Ui) {
         let palette = theme::palette(ui);
-        Panel::left("navigation")
-            .exact_size(208.0)
+        Panel::top("menus")
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().inner_margin(Margin::symmetric(10, 16)))
+            .frame(Frame::new().inner_margin(vec2(4.0, 2.0)))
             .show(ui, |ui| {
-                let area = ui.max_rect().expand2(Vec2::new(10.0, 16.0));
+                let area = ui.max_rect().expand2(vec2(4.0, 2.0));
                 palette.paint_header(&ui.painter().with_clip_rect(area), area);
-                self.navigation(ui);
+                self.menus(ui);
             });
-
         egui::CentralPanel::default()
-            .frame(
-                Frame::new()
-                    .fill(palette.background)
-                    .inner_margin(Margin::symmetric(20, 16)),
-            )
+            .frame(Frame::new().fill(palette.background))
             .show(ui, |ui| {
-                let area = ui.max_rect().expand2(Vec2::new(20.0, 16.0));
+                let area = ui.max_rect();
                 palette.paint_grain(&ui.painter().with_clip_rect(area), area);
-                ui.heading(self.page.title());
-                ui.add_space(4.0);
                 self.problems(ui);
-                if self.page == Page::Processes {
-                    // The table scrolls by itself, so that only visible rows are drawn.
-                    self.process_page
-                        .show(ui, self.readings.processes.as_deref());
-                    return;
-                }
-                ScrollArea::vertical()
-                    .id_salt(self.page.title())
-                    .auto_shrink(false)
-                    .show(ui, |ui| {
-                        // Keeps cards clear of the scroll bar.
-                        ui.set_max_width(ui.available_width() - 6.0);
-                        if self.page == Page::Settings {
-                            self.settings(ui);
-                        } else {
-                            let gauges = self.store.settings.gauges;
-                            pages::show(
-                                ui,
-                                self.page,
-                                &self.readings,
-                                &mut self.selections,
-                                gauges,
-                            );
-                        }
-                    });
+                self.dashboard(ui);
             });
+        self.dialogs(ui);
+        self.show_preferences(ui);
     }
 
-    fn navigation(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            ui.label(RichText::new("ResourceMon").strong().size(17.0));
+    fn menus(&mut self, ui: &mut Ui) {
+        let mut open_preferences = ui.input_mut(|input| input.consume_shortcut(&PREFERENCES));
+        MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                let shortcut = ui.ctx().format_shortcut(&PREFERENCES);
+                let button = Button::new("Preferences…").shortcut_text(shortcut);
+                open_preferences |= ui.add(button).clicked();
+                ui.separator();
+                if ui.button("Exit").clicked() {
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                }
+            });
+            ui.menu_button("Help", |ui| {
+                if ui.button("Keyboard shortcuts").clicked() {
+                    self.dialog = Some(Dialog::Shortcuts);
+                }
+                if ui.button("About ResourceMon").clicked() {
+                    self.dialog = Some(Dialog::About);
+                }
+            });
         });
-        ui.add_space(10.0);
-        ui.spacing_mut().item_spacing.y = 4.0;
-        for page in Page::ALL {
-            let value = self
-                .readings
-                .latest()
-                .map_or_else(String::new, |sample| pages::headline(page, sample));
-            let selected = self.page == page;
-            let mut button = Button::selectable(selected, page.title())
-                .min_size(Vec2::new(ui.available_width(), 34.0));
-            if !value.is_empty() {
-                button = button.right_text(RichText::new(value).small());
-            }
-            if ui.add(button).clicked() {
-                self.page = page;
-            }
+        if open_preferences && self.preferences.is_none() {
+            let path = self.store.path().map(|path| path.display().to_string());
+            self.preferences = Some(Preferences::new(&self.store.settings, path));
         }
     }
 
@@ -219,10 +164,10 @@ impl App {
         let problem = |ui: &mut Ui, text: &str| {
             Frame::new()
                 .stroke(Stroke::new(1.5, color))
-                .corner_radius(8)
-                .inner_margin(10)
+                .corner_radius(4)
+                .inner_margin(8)
+                .outer_margin(8)
                 .show(ui, |ui| ui.label(text));
-            ui.add_space(4.0);
         };
         if self.status == SamplerStatus::Stopped {
             problem(
@@ -235,104 +180,88 @@ impl App {
         }
     }
 
-    fn settings(&mut self, ui: &mut Ui) {
-        let before = self.store.settings.clone();
-        let settings = &mut self.store.settings;
-        widgets::card(ui, |ui| {
-            choice(ui, "Theme", "", |ui| {
-                select(ui, "Theme", format!("{:?}", settings.theme), |ui| {
-                    for theme in Theme::ALL {
-                        ui.selectable_value(&mut settings.theme, theme, format!("{theme:?}"));
-                    }
-                });
-            });
-            ui.separator();
-            let note = "Colors of the resources in gauges and charts.";
-            choice(ui, "Chart palette", note, |ui| {
-                let theme = settings.theme;
-                select(
-                    ui,
-                    "Chart palette",
-                    palette_name(settings.palette).into(),
-                    |ui| {
-                        for palette in ChartPalette::ALL {
-                            ui.horizontal(|ui| {
-                                let name = Button::selectable(
-                                    settings.palette == palette,
-                                    palette_name(palette),
-                                );
-                                if ui.add(name.min_size(Vec2::new(130.0, 0.0))).clicked() {
-                                    settings.palette = palette;
-                                    ui.close();
-                                }
-                                swatches(ui, theme, palette);
-                            });
+    fn dialogs(&mut self, ui: &mut Ui) {
+        let Some(dialog) = self.dialog else { return };
+        let modal = Modal::new(egui::Id::unique("dialog")).show(ui.ctx(), |ui| {
+            ui.set_width(340.0);
+            let title = match dialog {
+                Dialog::Shortcuts => "Keyboard shortcuts",
+                Dialog::About => "ResourceMon",
+            };
+            ui.label(RichText::new(title).font(theme::semibold(18.0)));
+            ui.add_space(8.0);
+            match dialog {
+                Dialog::Shortcuts => {
+                    Grid::new("shortcuts").spacing([24.0, 6.0]).show(ui, |ui| {
+                        for (shortcut, action) in [
+                            (PREFERENCES, "Open Preferences"),
+                            (SEARCH, "Search processes"),
+                        ] {
+                            ui.label(ui.ctx().format_shortcut(&shortcut));
+                            ui.label(action);
+                            ui.end_row();
                         }
-                    },
-                );
-                swatches(ui, theme, settings.palette);
-            });
-            ui.separator();
-            let note = "Current values above the charts on the overview.";
-            choice(ui, "Gauges", note, |ui| {
-                select(ui, "Gauges", settings.gauges.name().into(), |ui| {
-                    for (gauges, name) in Gauges::ALL {
-                        ui.selectable_value(&mut settings.gauges, gauges, name);
+                        ui.label("Up, Down");
+                        ui.label("Choose another process");
+                        ui.end_row();
+                    });
+                }
+                Dialog::About => {
+                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    ui.label("Released under the MIT license.");
+                    let dropped = self.sampler.dropped();
+                    if dropped > 0 {
+                        ui.label(format!(
+                            "{dropped} readings were skipped because the window was not responding."
+                        ));
                     }
-                });
-            });
-            ui.separator();
-            let note = "Shorter intervals use more processor time.";
-            choice(ui, "Sampling interval", note, |ui| {
-                let name = |ms: u32| format!("{} s", f64::from(ms) / 1_000.0);
-                let selected = name(settings.interval_ms);
-                select(ui, "Sampling interval", selected, |ui| {
-                    for ms in settings::INTERVALS_MS {
-                        ui.selectable_value(&mut settings.interval_ms, ms, name(ms));
-                    }
-                });
-            });
-            ui.separator();
-            let note =
-                "Also how long readings are kept. They are held in memory and cleared on exit.";
-            choice(ui, "Chart history", note, |ui| {
-                let name = |minutes: u32| format!("{minutes} min");
-                let selected = name(settings.history_minutes);
-                select(ui, "Chart history", selected, |ui| {
-                    for minutes in settings::HISTORY_MINUTES {
-                        ui.selectable_value(&mut settings.history_minutes, minutes, name(minutes));
-                    }
-                });
-            });
+                }
+            }
+            ui.add_space(8.0);
+            ui.vertical_centered(|ui| ui.button("Close").clicked())
+                .inner
         });
-        if let Some(path) = self.store.path() {
-            let text = format!("Saved in {}", path.display());
-            ui.label(RichText::new(text).small().weak());
+        if modal.inner || modal.should_close() {
+            self.dialog = None;
         }
-        if self.sampler.dropped() > 0 {
-            let text = format!(
-                "{} samples were skipped because the window was not responding.",
-                self.sampler.dropped()
-            );
-            ui.label(RichText::new(text).small().weak());
-        }
-        ui.label(
-            RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
-                .small()
-                .weak(),
-        );
+    }
 
-        let after = &self.store.settings;
-        if *after != before {
-            if (after.theme, after.palette) != (before.theme, before.palette) {
-                theme::select(ui.ctx(), after.theme, after.palette, self.glass);
-            }
-            if after.interval_ms != before.interval_ms {
-                self.sampler.set_interval(after.interval());
-            }
-            self.readings.history.set_span(after.history());
-            self.store.save();
+    fn show_preferences(&mut self, ui: &mut Ui) {
+        let Some(preferences) = &mut self.preferences else {
+            return;
+        };
+        match preferences.show(ui.ctx(), self.readings.history.latest()) {
+            None => return,
+            Some(Closed::Cancelled) => {}
+            Some(Closed::Saved(settings)) => self.apply(ui.ctx(), settings),
         }
+        self.preferences = None;
+    }
+
+    /// Takes over the settings from Preferences, except those that the main window changes itself.
+    fn apply(&mut self, ctx: &egui::Context, saved: Settings) {
+        let before = &self.store.settings;
+        let after = Settings {
+            window: before.window,
+            chart_minutes: before.chart_minutes,
+            chart_share: before.chart_share,
+            chart_collapsed: before.chart_collapsed,
+            activity_collapsed: before.activity_collapsed,
+            gauge_details: before.gauge_details,
+            ..saved
+        }
+        .sanitized();
+        if (after.theme, after.palette) != (before.theme, before.palette) {
+            theme::select(ctx, after.theme, after.palette, self.glass);
+        }
+        if after.interval_ms != before.interval_ms {
+            self.sampler.set_interval(after.interval());
+        }
+        self.readings.history.set_span(after.history());
+        self.store.settings = after;
+        self.choose_devices();
+        self.store.save();
+        ctx.request_repaint();
     }
 }
 
@@ -372,55 +301,11 @@ impl eframe::App for App {
     }
 }
 
-fn palette_name(palette: ChartPalette) -> &'static str {
-    PALETTES
-        .iter()
-        .find(|colors| colors.palette == palette)
-        .map_or("Match theme", |colors| colors.name)
-}
-
-/// A palette's colors as small squares.
-fn swatches(ui: &mut Ui, theme: Theme, palette: ChartPalette) {
-    const SIZE: f32 = 12.0;
-    let colors = theme::swatches(ui, theme, palette);
-    let (area, _) = ui.allocate_exact_size(Vec2::new(6.0 * 16.0, SIZE), Sense::hover());
-    for (index, color) in (0_u8..).zip(colors) {
-        let corner = area.min + Vec2::new(f32::from(index) * 16.0, 0.0);
-        ui.painter()
-            .rect_filled(Rect::from_min_size(corner, Vec2::splat(SIZE)), 3, color);
-    }
-}
-
-/// One setting. Its controls are added from right to left.
-fn choice(ui: &mut Ui, label: &str, note: &str, control: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.set_min_height(40.0);
-        ui.vertical(|ui| {
-            ui.label(label);
-            if !note.is_empty() {
-                ui.label(RichText::new(note).small().weak());
-            }
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            control(ui);
-        });
-    });
-}
-
-/// A drop-down list. Screen readers read its name.
-pub fn select(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&mut Ui)) {
-    ComboBox::from_id_salt(name)
-        .selected_text(selected)
-        .width(160.0)
-        .show_ui(ui, options)
-        .response
-        .accessible_name(name);
-}
-
 #[cfg(test)]
 mod tests {
     use std::{sync::mpsc, time::Duration};
 
+    use eframe::egui::{Role, Vec2};
     use egui_kittest::{Harness, kittest::Queryable};
     use resourcemon_core::{
         Collector, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessKey,
@@ -428,6 +313,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::settings::{ChartPalette, Gauges};
 
     /// Replays snapshots, then repeats the last one.
     struct Script(Vec<Snapshot>);
@@ -464,6 +350,7 @@ mod tests {
             cpu: CpuSample {
                 total: Some(42.0),
                 logical: vec![40.0, 44.0],
+                clock_mhz: Some(4_300.0),
             },
             memory: MemorySample {
                 total: 16 << 30,
@@ -473,8 +360,9 @@ mod tests {
                 swap_used: None,
             },
             disks: vec![DiskSample {
-                id: "c".into(),
+                id: "C:\\".into(),
                 name: "Main (C:)".into(),
+                active: Some(6.4),
                 total: 100 << 30,
                 available: 25 << 30,
                 read: Some(5e6),
@@ -537,6 +425,7 @@ mod tests {
                 move |ui, app: &mut App| {
                     // A style applies from the next frame, so this one cannot draw with it yet.
                     if !std::mem::replace(&mut themed, true) {
+                        theme::install_fonts(ui.ctx());
                         theme::select(ui.ctx(), Theme::Dark, ChartPalette::Theme, false);
                         return;
                     }
@@ -547,93 +436,96 @@ mod tests {
             )
     }
 
-    fn open(harness: &mut Harness<'_, App>, page: Page) {
-        harness.state_mut().page = page;
-        harness.run_steps(3);
-    }
-
     #[test]
-    fn every_page_works_with_and_without_readings() {
-        for snapshots in [vec![empty()], vec![full(0.0, vec![]), full(1.0, vec![])]] {
-            let mut harness = harness(snapshots);
-            for page in Page::ALL {
-                open(&mut harness, page);
-            }
-        }
-    }
-
-    #[test]
-    fn every_page_works_with_glass_and_gauges() {
+    fn the_dashboard_works_at_every_size_and_with_every_gauge() {
         for snapshots in [vec![empty()], vec![full(0.0, vec![]), full(1.0, vec![])]] {
             let mut harness = harness(snapshots);
             theme::select(&harness.ctx, Theme::Copper, ChartPalette::Neon, true);
-            for page in Page::ALL {
-                open(&mut harness, page);
-            }
-            open(&mut harness, Page::Overview);
             for (gauges, name) in Gauges::ALL {
                 harness.state_mut().store.settings.gauges = gauges;
-                for width in [640.0, 1_100.0, 2_000.0] {
-                    harness.set_size(Vec2::new(width, 900.0));
+                for size in [[600.0, 480.0], [1_000.0, 860.0], [2_000.0, 300.0]] {
+                    harness.set_size(size.into());
                     harness.run();
-                    let cpu = harness.query_all_by_label("CPU").count();
-                    // The titles of the card and the gauge.
-                    assert_eq!(cpu, if gauges == Gauges::None { 1 } else { 2 }, "{name}");
+                    let labels = harness.query_all_by_label("CPU");
+                    // The other one is a column of the process table.
+                    let gauges = labels.filter(|label| label.rect().top() < 60.0);
+                    assert_eq!(gauges.count(), 1, "{name}");
                 }
             }
         }
     }
 
     #[test]
-    fn a_theme_and_a_palette_can_be_chosen_from_their_lists() {
-        let mut harness = harness(vec![full(0.0, vec![])]);
-        open(&mut harness, Page::Settings);
-        for (shown, choice) in [("System", "Copper"), ("Match theme", "High contrast")] {
-            harness.get_by_value(shown).click();
+    fn both_panels_collapse_and_return() {
+        let mut harness = harness(vec![full(0.0, vec![process(1, "alpha", 1.0)])]);
+        harness.run_steps(2);
+        for (name, contents) in [("chart", "Chart of the last 2 min"), ("activity", "alpha")] {
+            assert!(harness.query_by_label_contains(contents).is_some());
+            harness.get_by_label(&format!("Hide {name}")).click();
             harness.run();
-            harness.get_by_label(choice).click();
+            assert!(harness.query_by_label_contains(contents).is_none());
+            harness.get_by_label(&format!("Show {name}")).click();
             harness.run();
-            assert!(harness.query_by_value(choice).is_some(), "{choice}");
+            assert!(harness.query_by_label_contains(contents).is_some());
         }
-        let settings = &harness.state().store.settings;
-        assert_eq!(settings.theme, Theme::Copper);
-        assert_eq!(settings.palette, ChartPalette::HighContrast);
+    }
+
+    #[test]
+    fn preferences_apply_when_saved_and_not_when_cancelled() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        for (button, theme) in [("Cancel", Theme::System), ("Save", Theme::Copper)] {
+            harness.get_by_label("File").click();
+            harness.run();
+            harness.get_by_label_contains("Preferences…").click();
+            harness.run();
+            harness.get_by_label("Appearance").click();
+            harness.run();
+            for (list, choice) in [("Theme", "Copper"), ("Chart palette", "High contrast")] {
+                harness.get_by_role_and_label(Role::ComboBox, list).click();
+                harness.run();
+                harness.get_by_label(choice).click();
+                harness.run();
+            }
+            harness.get_by_label(button).click();
+            harness.run();
+            assert!(harness.query_by_label("Appearance").is_none(), "{button}");
+            assert_eq!(harness.state().store.settings.theme, theme, "{button}");
+        }
+        let palette = harness.state().store.settings.palette;
+        assert_eq!(palette, ChartPalette::HighContrast);
     }
 
     #[test]
     fn unsupported_readings_are_not_shown_as_zero() {
         let mut harness = harness(vec![full(0.0, vec![])]);
-        open(&mut harness, Page::Gpu);
-        harness.get_by_label_contains("does not report");
-        assert!(harness.query_by_label("0%").is_none());
+        harness.state_mut().store.settings.gauge_details = true;
+        harness.run();
+        harness.get_by_label("Utilization: Not reported");
+        harness.get_by_label("Memory: –");
+        assert!(harness.query_by_label("0.0%").is_none());
 
         let mut harness = self::harness(vec![empty()]);
-        open(&mut harness, Page::Gpu);
-        harness.get_by_label_contains("No supported GPU");
+        harness.state_mut().store.settings.gauge_details = true;
+        harness.run();
+        harness.get_by_label("Adapter: No supported GPU found");
     }
 
     #[test]
     fn gpu_memory_is_hidden_when_not_reported() {
-        let mut harness = harness(vec![full(0.0, vec![])]);
-        open(&mut harness, Page::Gpu);
-        harness.get_by_label_contains("Dedicated memory");
-
         let mut snapshot = full(0.0, vec![]);
         snapshot.system.gpus[0].memory_total = None;
-        let mut harness = self::harness(vec![snapshot]);
-        open(&mut harness, Page::Gpu);
-        assert!(
-            harness
-                .query_by_label_contains("Dedicated memory")
-                .is_none()
-        );
+        let mut harness = harness(vec![snapshot]);
+        harness.state_mut().store.settings.gauge_details = true;
+        harness.run();
+        harness.get_by_label("Adapter: Test GPU");
+        assert!(harness.query_by_label("Memory: –").is_none());
     }
 
     #[test]
     fn a_selected_process_stays_selected_when_rows_move_or_end() {
         let quiet = vec![process(1, "alpha", 1.0), process(2, "beta", 50.0)];
         let mut harness = harness(vec![full(0.0, quiet)]);
-        open(&mut harness, Page::Processes);
+        harness.run_steps(3);
         harness.get_by_label("alpha").click();
         harness.run_steps(2);
         let selected = |harness: &Harness<'_, App>| harness.state().process_page.selected_key();
@@ -662,9 +554,11 @@ mod tests {
     fn search_limits_the_rows() {
         let processes = vec![process(1, "alpha", 1.0), process(2, "beta", 50.0)];
         let mut harness = harness(vec![full(0.0, processes)]);
-        open(&mut harness, Page::Processes);
+        harness.run_steps(3);
         assert!(harness.query_by_label("beta").is_some());
-        harness.state_mut().process_page.search("ALP");
+        let page = &mut harness.state_mut().process_page;
+        page.filter().push_str("ALP");
+        page.invalidate();
         harness.run_steps(2);
         assert!(harness.query_by_label("alpha").is_some());
         assert!(harness.query_by_label("beta").is_none());
@@ -712,22 +606,19 @@ mod tests {
                 .history
                 .push(sample, Duration::from_millis(500));
         }
-        let pages = Page::ALL.map(|page| (page, Gauges::None));
-        let gauges = Gauges::ALL.map(|(gauges, _)| (Page::Overview, gauges));
-        for (page, gauges) in pages.into_iter().chain(gauges) {
+        harness.state_mut().store.settings.history_minutes = 60;
+        harness.state_mut().store.settings.chart_minutes = 60;
+        harness.state_mut().choose_devices();
+        for (gauges, name) in Gauges::ALL {
             harness.state_mut().store.settings.gauges = gauges;
-            open(&mut harness, page);
+            harness.run_steps(3);
             let started = std::time::Instant::now();
             for _ in 0..50 {
                 // As when a new snapshot arrives, which also sorts the processes again.
                 harness.state_mut().process_page.invalidate();
                 harness.step();
             }
-            let (page, gauges) = (page.title(), gauges.name());
-            println!(
-                "{page}, gauges {gauges}: {:.2?} a frame",
-                started.elapsed() / 50
-            );
+            println!("gauges {name}: {:.2?} a frame", started.elapsed() / 50);
         }
     }
 }

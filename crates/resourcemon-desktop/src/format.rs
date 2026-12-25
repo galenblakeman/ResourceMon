@@ -3,11 +3,6 @@
 pub const MISSING: &str = "–";
 
 pub fn percent(value: Option<f32>) -> String {
-    value.map_or_else(|| MISSING.into(), |value| format!("{value:.0}%"))
-}
-
-/// One decimal, for tables, where small differences matter.
-pub fn percent_exact(value: Option<f32>) -> String {
     value.map_or_else(|| MISSING.into(), |value| format!("{value:.1}%"))
 }
 
@@ -62,6 +57,35 @@ pub fn uptime(seconds: Option<u64>) -> String {
     }
 }
 
+/// A length of time on the axis of a chart.
+pub fn length(seconds: f64) -> String {
+    if seconds < 120.0 {
+        format!("{seconds:.0} s")
+    } else {
+        format!("{} min", (seconds / 6.0).round() / 10.0)
+    }
+}
+
+/// The used part of a whole, in the unit of the whole.
+pub fn part(used: Option<u64>, total: Option<u64>) -> String {
+    let (Some(used), Some(total)) = (used, total) else {
+        return bytes(used);
+    };
+    let whole = bytes(Some(total));
+    // The same factor that `bytes` divided by.
+    let shown: f64 = whole
+        .split(' ')
+        .next()
+        .and_then(|number| number.parse().ok())
+        .unwrap_or(0.0);
+    let used = shown * used as f64 / total.max(1) as f64;
+    format!("{used:.1} / {whole}")
+}
+
+pub fn clock(mhz: Option<f64>) -> String {
+    mhz.map_or_else(|| MISSING.into(), |mhz| format!("{:.2} GHz", mhz / 1_000.0))
+}
+
 /// A time before now on a chart, given as negative seconds.
 pub fn ago(seconds: f64) -> String {
     let seconds = seconds.abs().round() as u64;
@@ -80,10 +104,18 @@ mod tests {
     #[test]
     fn missing_is_not_zero() {
         assert_eq!(percent(None), MISSING);
-        assert_eq!(percent(Some(0.0)), "0%");
+        assert_eq!(percent(Some(0.0)), "0.0%");
         assert_eq!(rate(None), MISSING);
         assert_eq!(rate(Some(0.0)), "0 B/s");
         assert_eq!(bytes(None), MISSING);
+    }
+
+    #[test]
+    fn a_part_has_the_unit_of_its_whole() {
+        assert_eq!(part(Some(1 << 29), Some(2 << 30)), "0.5 / 2.0 GiB");
+        assert_eq!(part(Some(0), Some(0)), "0.0 / 0 B");
+        assert_eq!(part(None, Some(1)), MISSING);
+        assert_eq!(part(Some(1024), None), "1.0 KiB");
     }
 
     #[test]
@@ -101,6 +133,8 @@ mod tests {
         assert_eq!(uptime(Some(59)), "0 min");
         assert_eq!(uptime(Some(3_660)), "1 h 1 min");
         assert_eq!(uptime(Some(180_000)), "2 d 2 h 0 min");
+        assert_eq!(length(90.0), "90 s");
+        assert_eq!(length(450.0), "7.5 min");
         assert_eq!(ago(-0.2), "now");
         assert_eq!(ago(-45.0), "45 s ago");
         assert_eq!(ago(-150.0), "2 min 30 s ago");

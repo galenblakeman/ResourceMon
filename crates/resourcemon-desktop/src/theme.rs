@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, ColorImage, CornerRadius, FontFamily, FontId, Id, Mesh, Painter, Pos2, Rect,
-    Rgba, Shadow, Stroke, Style, TextStyle, TextureHandle, TextureOptions, TextureWrapMode, Theme,
-    Vec2, Visuals, pos2,
+    self, Color32, ColorImage, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id,
+    Mesh, Painter, Pos2, Rect, Rgba, Shadow, Stroke, Style, TextStyle, TextureHandle,
+    TextureOptions, TextureWrapMode, Theme, Vec2, Visuals, pos2,
 };
 
 use crate::{
@@ -19,6 +19,7 @@ pub struct Resources {
     pub cpu: Color32,
     pub memory: Color32,
     pub disk: Color32,
+    pub second_disk: Color32,
     pub network: Color32,
     pub gpu: Color32,
 }
@@ -51,7 +52,7 @@ pub struct Palette {
 }
 
 impl Palette {
-    fn new(finish: &Finish, palette: ChartPalette, glass: bool) -> Self {
+    pub fn new(finish: &Finish, palette: ChartPalette, glass: bool) -> Self {
         let light = finish.light;
         let glass = finish.glass.as_ref().filter(|_| glass);
         let see_through = |color, opacity: Option<u8>| match opacity {
@@ -62,12 +63,13 @@ impl Palette {
         let colors = colors(finish, palette);
         let colors = if light { colors.light } else { colors.dark };
         let resources = |surfaces: &[(Color32, f32)]| {
-            let [cpu, memory, disk, network, gpu, _] =
+            let [cpu, memory, disk, network, gpu, second_disk] =
                 colors.map(|color| readable(color, surfaces, light));
             Resources {
                 cpu,
                 memory,
                 disk,
+                second_disk,
                 network,
                 gpu,
             }
@@ -96,7 +98,7 @@ impl Palette {
         }
     }
 
-    /// Fills the area behind the navigation the way WinMon fills its section headers.
+    /// Fills an area the way WinMon fills its section headers.
     pub fn paint_header(&self, painter: &Painter, area: Rect) {
         let Some(sheen) = self.sheen else {
             painter.rect_filled(area, 0, self.header);
@@ -306,9 +308,43 @@ pub fn set_backdrop(window: &winit::window::Window, finish: &Finish) {
     window.set_title_text_color(native(finish.text));
 }
 
-/// The largest number on a page or card.
-pub fn figure() -> TextStyle {
-    TextStyle::Name("figure".into())
+const SEMIBOLD: &str = "semibold";
+
+/// For titles.
+pub fn semibold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
+}
+
+/// The system's own font as a regular and a semibold file. Linux has no fixed one, so it keeps the bundled font.
+const SYSTEM_FONTS: [&str; 2] = if cfg!(windows) {
+    [
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\seguisb.ttf",
+    ]
+} else if cfg!(target_os = "macos") {
+    // One file with every weight. Only its regular weight is used.
+    ["/System/Library/Fonts/SFNS.ttf"; 2]
+} else {
+    [""; 2]
+};
+
+/// Loads fonts. Call it once, before the first text is drawn.
+pub fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+    let mut bundled = fonts.families[&FontFamily::Proportional].clone();
+    // It has the arrows that the others lack.
+    bundled.extend(fonts.families[&FontFamily::Monospace].first().cloned());
+    let families = [FontFamily::Proportional, FontFamily::Name(SEMIBOLD.into())];
+    for (family, path) in families.into_iter().zip(SYSTEM_FONTS) {
+        let mut names = bundled.clone();
+        if let Ok(file) = std::fs::read(path) {
+            names.insert(0, path.into());
+            let font = FontData::from_owned(file);
+            fonts.font_data.insert(path.into(), font.into());
+        }
+        fonts.families.insert(family, names);
+    }
+    ctx.set_fonts(fonts);
 }
 
 pub fn select(ctx: &egui::Context, theme: settings::Theme, palette: ChartPalette, glass: bool) {
@@ -347,7 +383,6 @@ fn apply(style: &mut Style, palette: &Palette, mut visuals: Visuals) {
         (TextStyle::Body, font(14.0)),
         (TextStyle::Button, font(14.0)),
         (TextStyle::Heading, font(22.0)),
-        (figure(), font(26.0)),
         (
             TextStyle::Monospace,
             FontId::new(13.0, FontFamily::Monospace),
@@ -458,7 +493,17 @@ mod tests {
             for colors in &PALETTES {
                 let palette = Palette::new(finish, colors.palette, false);
                 let name = format!("{:?} with {}", finish.theme, colors.name);
-                let all = |set: Resources| [set.cpu, set.memory, set.disk, set.network, set.gpu];
+                let all = |set: Resources| {
+                    let disks = [set.disk, set.second_disk];
+                    [
+                        set.cpu,
+                        set.memory,
+                        disks[0],
+                        disks[1],
+                        set.network,
+                        set.gpu,
+                    ]
+                };
                 for color in all(palette.readout) {
                     check(&name, color, palette.background, 4.7, &mut problems);
                     check(&name, color, palette.card, 3.45, &mut problems);

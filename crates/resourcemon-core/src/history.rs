@@ -67,18 +67,50 @@ impl History {
         self.samples.iter().map(|entry| &entry.sample)
     }
 
-    /// Splits one metric into unbroken runs of `[elapsed, value]`, broken where readings are missing.
+    /// The samples taken from `from` to `to`, in elapsed seconds.
+    pub fn between(&self, from: f64, to: f64) -> impl DoubleEndedIterator<Item = &SystemSample> {
+        let (first, end) = self.positions(from, to);
+        self.samples.range(first..end).map(|entry| &entry.sample)
+    }
+
+    /// The sample taken closest to a moment.
+    pub fn nearest(&self, elapsed: f64) -> Option<&SystemSample> {
+        let after = self.positions(elapsed, elapsed).0;
+        let around = after.saturating_sub(1)..(after + 1).min(self.samples.len());
+        let samples = self.samples.range(around).map(|entry| &entry.sample);
+        samples.min_by(|a, b| {
+            let distance = |sample: &SystemSample| (sample.elapsed - elapsed).abs();
+            distance(a).total_cmp(&distance(b))
+        })
+    }
+
+    fn positions(&self, from: f64, to: f64) -> (usize, usize) {
+        let first = self
+            .samples
+            .partition_point(|entry| entry.sample.elapsed < from);
+        let end = self
+            .samples
+            .partition_point(|entry| entry.sample.elapsed <= to);
+        (first, end.max(first))
+    }
+
+    /// Splits one metric into unbroken runs of `[elapsed, value]`, broken where readings are missing. They include
+    /// one sample on each side of the time from `from` to `to`, so that a line reaches both edges of its chart.
     ///
     /// Samples closer together than `resolution` seconds are thinned to their lowest and highest, so a short spike
     /// stays visible on a long chart. Zero keeps every sample.
     pub fn runs(
         &self,
+        from: f64,
+        to: f64,
         resolution: f64,
         metric: impl Fn(&SystemSample) -> Option<f64>,
     ) -> Vec<Vec<[f64; 2]>> {
         let mut runs = Vec::new();
         let mut run = Thinned::new(resolution);
-        for entry in &self.samples {
+        let (first, end) = self.positions(from, to);
+        let range = first.saturating_sub(1)..(end + 1).min(self.samples.len());
+        for entry in self.samples.range(range) {
             let value = metric(&entry.sample).filter(|value| value.is_finite());
             if entry.after_gap || value.is_none() {
                 runs.extend(run.take());
@@ -195,7 +227,7 @@ mod tests {
             history.push(sample(second.into(), Some(1.0)), SECOND);
         }
         assert_eq!(history.len(), 11);
-        assert_eq!(history.runs(0.0, cpu)[0][0][0], 89.0);
+        assert_eq!(history.runs(0.0, 1e9, 0.0, cpu)[0][0][0], 89.0);
     }
 
     #[test]
@@ -232,7 +264,7 @@ mod tests {
             history.push(sample(elapsed, value), SECOND);
         }
         assert_eq!(
-            history.runs(0.0, cpu),
+            history.runs(0.0, 1e9, 0.0, cpu),
             vec![
                 vec![[0.0, 1.0], [1.0, 2.0]],
                 vec![[3.0, 3.0]],
@@ -248,7 +280,7 @@ mod tests {
             let value = if second == 333 { 99.0 } else { 5.0 };
             history.push(sample(second.into(), Some(value)), SECOND);
         }
-        let runs = history.runs(10.0, cpu);
+        let runs = history.runs(0.0, 1e9, 10.0, cpu);
         assert_eq!(runs.len(), 1);
         assert!(runs[0].len() <= 120);
         assert!(runs[0].contains(&[333.0, 99.0]));
@@ -256,7 +288,30 @@ mod tests {
     }
 
     #[test]
+    fn a_part_of_the_history_reaches_one_sample_past_its_edges() {
+        let mut history = History::new(Duration::from_secs(100));
+        for second in 0..10 {
+            history.push(sample(second.into(), Some(1.0)), SECOND);
+        }
+        let times = |from, to| -> Vec<f64> {
+            let samples = history.between(from, to);
+            samples.map(|sample| sample.elapsed).collect()
+        };
+        assert_eq!(times(3.0, 5.0), [3.0, 4.0, 5.0]);
+        assert_eq!(times(5.0, 3.0), [0.0; 0]);
+        let runs = history.runs(3.5, 5.5, 0.0, cpu);
+        let drawn: Vec<f64> = runs[0].iter().map(|point| point[0]).collect();
+        assert_eq!(drawn, [3.0, 4.0, 5.0, 6.0]);
+        let nearest = |at| history.nearest(at).map(|sample| sample.elapsed);
+        assert_eq!(nearest(4.4), Some(4.0));
+        assert_eq!(nearest(4.6), Some(5.0));
+        assert_eq!(nearest(-5.0), Some(0.0));
+        assert_eq!(nearest(99.0), Some(9.0));
+        assert!(History::new(SECOND).nearest(1.0).is_none());
+    }
+
+    #[test]
     fn empty_history_has_no_runs() {
-        assert!(History::new(SECOND).runs(0.0, cpu).is_empty());
+        assert!(History::new(SECOND).runs(0.0, 1e9, 0.0, cpu).is_empty());
     }
 }

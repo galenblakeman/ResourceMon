@@ -9,8 +9,12 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 pub const INTERVALS_MS: [u32; 4] = [500, 1_000, 2_000, 5_000];
-pub const HISTORY_MINUTES: [u32; 5] = [1, 5, 15, 30, 60];
-pub const MIN_WINDOW: [f32; 2] = [760.0, 520.0];
+/// How long readings can be kept, and the time a chart can cover.
+pub const HISTORY_MINUTES: [u32; 4] = [2, 10, 30, 60];
+pub const PEAK_MINUTES: [u32; 4] = [1, 2, 5, 10];
+pub const MIN_WINDOW: [f32; 2] = [600.0, 480.0];
+/// The value of `second_disk` that hides it.
+pub const NO_DISK: &str = "none";
 const MAX_WINDOW: f32 = 16_384.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,11 +109,10 @@ impl ChartPalette {
     ];
 }
 
-/// How the overview shows current values above its charts.
+/// How current values are drawn above the chart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Gauges {
-    None,
     Bowl,
     Needle,
     SegmentedArc,
@@ -119,13 +122,13 @@ pub enum Gauges {
     HistoryLine,
     HistoryBars,
     HistoryBackdrop,
-    /// Text without a drawing.
-    Values,
+    /// Numbers without a drawing.
+    #[serde(alias = "values")]
+    None,
 }
 
 impl Gauges {
-    pub const ALL: [(Self, &str); 11] = [
-        (Self::None, "None"),
+    pub const ALL: [(Self, &str); 10] = [
         (Self::Bowl, "Bowl"),
         (Self::Needle, "Needle"),
         (Self::SegmentedArc, "Segmented arc"),
@@ -135,7 +138,7 @@ impl Gauges {
         (Self::HistoryLine, "History line"),
         (Self::HistoryBars, "History bars"),
         (Self::HistoryBackdrop, "History backdrop"),
-        (Self::Values, "Numbers only"),
+        (Self::None, "None"),
     ];
 
     pub fn name(self) -> &'static str {
@@ -153,17 +156,44 @@ pub struct Settings {
     pub palette: ChartPalette,
     pub gauges: Gauges,
     pub window: [f32; 2],
+    /// The time the chart covers. Never more than `history_minutes`.
+    pub chart_minutes: u32,
+    /// The time in which a gauge looks for its peak.
+    pub peak_minutes: u32,
+    /// The part of the space below the gauges that the chart takes.
+    pub chart_share: f32,
+    pub chart_collapsed: bool,
+    pub activity_collapsed: bool,
+    pub gauge_details: bool,
+    /// The volume of the first disk gauge, or empty for the first one.
+    pub disk: String,
+    /// The volume of the second disk gauge, empty for the next one, or [`NO_DISK`].
+    pub second_disk: String,
+    /// Empty follows the busiest interface.
+    pub network: String,
+    /// Empty follows the busiest GPU.
+    pub gpu: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             interval_ms: 1_000,
-            history_minutes: 5,
+            history_minutes: 30,
             theme: Theme::System,
             palette: ChartPalette::Theme,
-            gauges: Gauges::None,
-            window: [1_120.0, 760.0],
+            gauges: Gauges::Bowl,
+            window: [1_000.0, 860.0],
+            chart_minutes: 2,
+            peak_minutes: 2,
+            chart_share: 1.0 / 2.25,
+            chart_collapsed: false,
+            activity_collapsed: false,
+            gauge_details: false,
+            disk: String::new(),
+            second_disk: String::new(),
+            network: String::new(),
+            gpu: String::new(),
         }
     }
 }
@@ -177,8 +207,8 @@ impl Settings {
         Duration::from_secs(u64::from(self.history_minutes) * 60)
     }
 
-    /// Replaces values the settings page could not have written, such as after a hand edit.
-    fn sanitized(mut self) -> Self {
+    /// Replaces values that do not fit, such as after a hand edit or when less history is kept.
+    pub fn sanitized(mut self) -> Self {
         let defaults = Self::default();
         if !INTERVALS_MS.contains(&self.interval_ms) {
             self.interval_ms = defaults.interval_ms;
@@ -186,6 +216,19 @@ impl Settings {
         if !HISTORY_MINUTES.contains(&self.history_minutes) {
             self.history_minutes = defaults.history_minutes;
         }
+        if !HISTORY_MINUTES.contains(&self.chart_minutes)
+            || self.chart_minutes > self.history_minutes
+        {
+            self.chart_minutes = defaults.chart_minutes;
+        }
+        if !PEAK_MINUTES.contains(&self.peak_minutes) {
+            self.peak_minutes = defaults.peak_minutes;
+        }
+        self.chart_share = if self.chart_share.is_finite() {
+            self.chart_share.clamp(0.1, 0.9)
+        } else {
+            defaults.chart_share
+        };
         for (size, (least, default)) in self
             .window
             .iter_mut()
@@ -341,7 +384,7 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
             &path,
-            "theme = 'light'\ninterval_ms = 0\nhistory_minutes = 4000000000\nwindow = [nan, 5.0]\nunknown = 1",
+            "theme = 'light'\ninterval_ms = 0\nhistory_minutes = 4000000000\nchart_minutes = 60\nchart_share = nan\nwindow = [nan, 5.0]\nunknown = 1",
         )
         .unwrap();
         let store = Store::open(Some(path));
@@ -350,7 +393,7 @@ mod tests {
             store.settings,
             Settings {
                 theme: Theme::Light,
-                window: [1_120.0, 520.0],
+                window: [1_000.0, 480.0],
                 ..Default::default()
             }
         );

@@ -6,11 +6,13 @@ zero.
 | Reading | Meaning | Windows | Linux | macOS |
 | --- | --- | --- | --- | --- |
 | CPU, total and per logical processor | Share of time not idle | yes | yes | yes |
+| CPU clock | Effective speed, which rises above the rated one while boosting | yes | mean of all processors | no |
 | Process CPU | Share of the **whole machine**, as in Task Manager and WinMon | yes | yes | own processes |
 | Process memory | Working set or resident memory, including shared pages | yes | yes | own processes |
 | Memory | Total, in use, available | yes | yes | yes |
 | Swap or page file | Bytes in use | yes | yes | yes |
 | Disk capacity and throughput | Per volume | yes | yes | yes |
+| Disk active time | Share of the time a volume was busy | yes | yes | no, its gauge shows throughput |
 | Network throughput | Per interface; totals since the interface started | yes | yes | yes |
 | GPU use | Busiest engine | yes | AMD, NVIDIA | yes |
 | GPU memory in use | Whole adapter | yes | AMD, NVIDIA | no |
@@ -25,11 +27,11 @@ checked on real systems, except GPU readings on Linux.
   use. The virtual GPU in WSL is not listed.
 - **GPU, macOS:** use only. Memory is shared with the system.
 - **Processes, macOS:** other users' processes are listed, but their readings need administrator rights.
-- **Disks:** the overview adds up volumes. On macOS the hidden volumes under `/System/Volumes` are left out, because they
-  repeat the figures of the startup disk. Other volumes that share one disk are still counted once each. Volumes without
+- **Disks:** the dashboard shows two volumes, chosen in Preferences. On macOS the hidden volumes under `/System/Volumes` are left out, because they
+  repeat the figures of the startup disk. Volumes without
   counters, such as network drives or the root disk of some cloud machines, show a dash.
-- **Networks:** interfaces are not added up, because virtual switches, bridges and VPNs repeat traffic. The overview
-  shows the busiest.
+- **Networks:** interfaces are not added up, because virtual switches, bridges and VPNs repeat traffic. The dashboard
+  shows the busiest, or the one chosen in Preferences.
 - **Memory, macOS:** available means total minus in use, because `sysinfo` also counts memory in active use as available.
 - **Not tested:** more than 64 logical processors, more than one physical GPU of the same model, and battery use.
 
@@ -47,9 +49,9 @@ Tested on 24 December 2026.
 | Windows ARM64 | pass | pass, CI | not run |
 
 The [CI workflow](../../.github/workflows/ci.yml) builds, tests and takes real readings on a machine of each kind. Its
-machines have no screen, so it tests the pages without opening a window.
+machines have no screen, so it tests the interface without opening a window.
 
-On the M2 Pro all eight pages showed live data. That run found three faults, since corrected: disk activity counted twice,
+On the M2 Pro the first version, which had pages instead of the dashboard, showed live data. That run found three faults, since corrected: disk activity counted twice,
 available memory too high, and an empty GPU memory card. The window has not been opened there since.
 
 The owner also ran the desktop app on Linux and reported that it looked right. The processor, desktop and graphics

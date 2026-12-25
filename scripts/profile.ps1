@@ -7,22 +7,22 @@ cargo build --release; pwsh scripts/profile.ps1
 #>
 param(
     [string]$Exe = "$PSScriptRoot/../target/release/resourcemon.exe",
-    # Pages to profile. "Minimized" shows the overview in a minimized window.
-    [string[]]$Pages = @('Overview', 'Processes', 'Minimized'),
+    # Views to profile, each with its settings. "Minimized" also minimizes the window.
+    [hashtable]$Views = @{ Dashboard = ''; 'Table only' = 'chart_collapsed = true'; Minimized = '' },
     [int]$Seconds = 40,
     [int]$Warmup = 10,
     [int]$Starts = 5
 )
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -Namespace Native -Name User32 -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr a, IntPtr b);'
 $Exe = (Resolve-Path $Exe).Path
 $work = Join-Path ([IO.Path]::GetTempPath()) "resourcemon-profile-$PID"
 [void](New-Item -ItemType Directory $work)
 
-function Start-App([string]$Name, [string]$Log) {
+function Start-App([string]$Name, [string]$Log, [string]$Settings = '') {
     $env:RESOURCEMON_SETTINGS = Join-Path $work "$Name.toml"
+    Set-Content $env:RESOURCEMON_SETTINGS $Settings
     $env:RUST_LOG = $Log
     Start-Process $Exe -PassThru -RedirectStandardError (Join-Path $work "$Name.log")
 }
@@ -58,19 +58,14 @@ try {
     'Startup, median of {0}: first frame {1:n0} ms, first reading {2:n0} ms (slowest {3:n0} ms)' -f $Starts,
         (Get-Median $timings.Frame), (Get-Median $timings.Reading), ($timings.Reading | Measure-Object -Maximum).Maximum
 
-    # One copy per page, together, so that every page sees the same machine activity.
-    $apps = foreach ($page in $Pages) { @{ Page = $page; Process = Start-App $page 'resourcemon=trace' } }
+    # One copy per view, together, so that every view sees the same machine activity.
+    $apps = foreach ($view in $Views.Keys) { @{ View = $view; Process = Start-App $view 'resourcemon=trace' $Views[$view] } }
     Start-Sleep $Warmup
     foreach ($app in $apps) {
         $app.Process.Refresh()
         $window = $app.Process.MainWindowHandle
         $app.Window = $window
-        if ($app.Page -eq 'Minimized') { [void][Native.User32]::ShowWindow($window, 6); continue }
-        $isButton = [Windows.Automation.PropertyCondition]::new(
-            [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
-        $button = [Windows.Automation.AutomationElement]::FromHandle($window).FindAll('Descendants', $isButton) |
-            Where-Object { $_.Current.Name -match "^$($app.Page)\b" } | Select-Object -First 1
-        $button.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        if ($app.View -eq 'Minimized') { [void][Native.User32]::ShowWindow($window, 6) }
     }
     Start-Sleep 5
     foreach ($app in $apps) {
@@ -90,7 +85,7 @@ try {
         $peak = $app.Process.PeakWorkingSet64
         Stop-App $app.Process $app.Window
         [pscustomobject]@{
-            Page = $app.Page
+            View = $app.View
             'CPU ms/s' = [math]::Round($ms, 1)
             'CPU % of machine' = [math]::Round($ms / 10 / [Environment]::ProcessorCount, 3)
             'Working set MB' = [math]::Round((Get-Median ($app.Memory | ForEach-Object { $_[0] })) / 1MB, 1)
@@ -98,7 +93,7 @@ try {
             # From the middle on, when a long run has filled its history.
             'Late growth MB' = [math]::Round(($app.Memory[-1][1] - $app.Memory[[math]::Floor($Seconds / 2)][1]) / 1MB, 1)
             'Peak set MB' = [math]::Round($peak / 1MB, 1)
-            'Frames/s' = [math]::Round(@(Get-Times $app.Page 'frame' | Where-Object { $_ -ge $from -and $_ -le $to }).Count / ($to - $from).TotalSeconds, 2)
+            'Frames/s' = [math]::Round(@(Get-Times $app.View 'frame' | Where-Object { $_ -ge $from -and $_ -le $to }).Count / ($to - $from).TotalSeconds, 2)
             Threads = $threads
         }
     }

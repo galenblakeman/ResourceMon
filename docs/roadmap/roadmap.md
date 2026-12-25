@@ -43,21 +43,27 @@ Do not retire any current app on this evidence. Decide again after step 1 below.
 
 ## Next
 
-In order. Each step starts only when the one before it holds.
+The owner set this order on 24 December 2026: match WinMon's interface stage by stage, then retire nothing until the
+validation below is done.
 
-1. **Finish validating the framework.** Measure startup, memory and processor time on a Mac and on Linux, under both X11
-   and Wayland, and on a Windows laptop with an integrated GPU. Run it for a full day.
-2. **Confirm WinMon's look on screen.** The [trial](#trial-of-winmons-look) works except for one check: nobody has seen the
-   blurred content area on a lit display yet.
-3. **Storage.** SQLite with batched writes, retention and time-range queries. It needs one decision first: which process
-   writes when several clients run. One shared collector is better than one per client, as the current products have.
-4. **CLI.** `status`, `cpu`, `memory`, `processes`, `disk`, `network` and `history`, as text and JSON.
-5. **MCP server.** The nine read-only tools from the brief, with limits on time ranges and result sizes.
-6. **Process depth.** GPU, disk and thread columns, then grouping by program.
-7. **Incidents and alerts,** built on storage.
-8. **Per-app network data, services, sensors.** Each differs on every platform and may need more rights.
-9. **Appearance.** Custom chart palettes with import and export, compact view, background picture and pop-out
-   windows. Use the system's font, the most visible difference left.
+| Stage | Contents | State |
+| --- | --- | --- |
+| 1. Dashboard | One window as in WinMon: menus, gauges, one chart, activity tabs. System font, disk active time, CPU clock, Preferences in a window of its own | Done on Windows, not looked at on macOS or Linux |
+| 2. Charts | Overlay, small multiples, heatmap, focus, logical processors, top processes. Ranges, pause, inspect a moment | |
+| 3. Processes | GPU, I/O, threads and handles. Icons, history, Top N, pins, groups, tree, properties, end process | |
+| 4. Window extras | Compact view, keep on top, tray, shortcut, pop-out monitors, custom palettes, background picture, high contrast | |
+| 5. History | SQLite, history window, incidents, automatic captures, alerts, CSV export | |
+| 6. Other tabs | Services, Connections, Usage, Startup, with a collector for each platform | |
+| 7. The rest | Hardware info, sensors, guide and tour, languages, updates. Ask AI and performance tests only if the owner wants them | |
+
+A stage is done when it matches WinMon side by side in a light, a dark and a translucent theme, stays under 100 MB and 1%
+of the processor when idle, and passes CI on all six platforms.
+
+Needs a decision by the owner: showing command lines and user names in process properties, before stage 3 does so.
+
+Beside the stages: the CLI and MCP server from the brief, once there is storage. Measurements on a Mac, on Linux under
+X11 and Wayland, and on a Windows laptop with an integrated GPU. A run of a full day. A look at the blurred themes on a
+lit display.
 
 Small items: an application icon, a memory comparison of the `wgpu` renderer, and a table view of chart data for
 screen readers.
@@ -65,21 +71,21 @@ screen readers.
 ## WinMon's look
 
 Done on 24 December 2026: a trial with the Slate theme and Bowl gauge, then all 12 of WinMon's named themes, its Light and
-Dark, its 19 chart palettes and its 10 gauge styles. Choose them under Settings.
+Dark, its 19 chart palettes and its 10 gauge styles. Choose them in Preferences.
 "Match theme" picks the palette that belongs to the theme.
 
 | Part | Result |
 | --- | --- |
 | Colors | WinMon's own values, in `finishes.rs`. Colors that are hard to see on a theme become lighter or darker by WinMon's rule. Tests check the contrast of text and of every palette in every theme. |
 | Blurred window | Crystal and Prism use Mica; Frost, Sapphire and Slate use Acrylic. Windows draws it from one safe call in `winit`, so no unsafe code was needed. The blur was captured in title bars. The content is drawn with WinMon's opacities but was captured only from the app itself, because the display was off. |
-| Metal and glass headers | Copper and Gunmetal have fine lines, Crystal and Prism a reflection. The reflection is weaker than WinMon's in Copper and Crystal, because page names cross it here. |
-| Gauges | All styles have WinMon's shapes, peak marks and layout, and one height. Numbers shrink to fit a narrow window. WinMon's "None" is "Numbers only" here, because "None" hides the gauges. |
+| Metal and glass headers | Copper and Gunmetal have fine lines, Crystal and Prism a reflection. The reflection is weaker than WinMon's in Copper and Crystal, to keep text on it readable. |
+| Gauges | All styles have WinMon's shapes, peak marks and layout, and one height. Numbers shrink to fit a narrow window. |
 | Directions | Read and receive are solid lines, write and transmit dashed, in the color of the resource. |
 | Cost | None measurable: 13 to 15 ms of processor time per second and 88 to 89 MB with the bowl and history gauges, against 14 ms and 87 MB without. Themes make no difference either. Measured with the display off, so the cost of blending in Windows itself is not included. |
 | macOS, Linux, Windows before 11 22H2 | The same colors without transparency. Compiled, not looked at. |
 
-Differences left: the font, and disk gauges that show throughput because active time is not collected yet. The high-contrast
-mode of Windows is not followed.
+Differences left: the menus have a row of their own instead of sharing the title bar, which keeps the system's own title
+bar with its snap layouts and accessibility. The high-contrast mode of Windows is not followed.
 
 ## Distribution
 

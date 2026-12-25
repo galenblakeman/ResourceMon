@@ -4,6 +4,8 @@ Status: accepted, 24 December 2026
 
 ## Context
 
+(Later: egui_plot was dropped on 24 December 2026, because WinMon's charts are simpler to draw directly.)
+
 The brief preferred egui, eframe, egui_plot and egui_extras, unless something better supported existed. The current
 applications use WPF on Windows and Avalonia on macOS and Linux.
 

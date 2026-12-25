@@ -1,13 +1,12 @@
 //! The process table.
 
 use eframe::egui::{
-    self, Align, Button, Key, Label, Layout, RichText, Sense, Shape, Stroke, TextEdit, Ui, Vec2,
-    pos2,
+    self, Align, Button, Key, Label, Layout, RichText, Sense, Shape, Stroke, Ui, Vec2, pos2,
 };
 use egui_extras::{Column, TableBuilder};
 use resourcemon_core::{ProcessKey, ProcessQuery, ProcessSample, SortKey, arrange};
 
-use crate::{format, theme, widgets};
+use crate::{format, theme};
 
 const ROW: f32 = 28.0;
 
@@ -30,10 +29,9 @@ impl ProcessPage {
         self.selected.as_ref().map(|process| process.key)
     }
 
-    #[cfg(test)]
-    pub fn search(&mut self, filter: &str) {
-        self.query.filter = filter.into();
-        self.invalidate();
+    /// What to search for. Call [`Self::invalidate`] after changing it.
+    pub fn filter(&mut self) -> &mut String {
+        &mut self.query.filter
     }
 
     pub fn show(&mut self, ui: &mut Ui, processes: Option<&[ProcessSample]>) {
@@ -41,15 +39,6 @@ impl ProcessPage {
             ui.label("The process list is not available right now.");
             return;
         };
-        ui.horizontal(|ui| {
-            let search = TextEdit::singleline(&mut self.query.filter)
-                .hint_text("Search by name or process ID")
-                .desired_width(280.0)
-                .margin(egui::Margin::symmetric(10, 7));
-            if ui.add(search).changed() {
-                self.rows = None;
-            }
-        });
         let query = &self.query;
         let rows = self.rows.get_or_insert_with(|| arrange(processes, query));
         let count = if rows.len() == processes.len() {
@@ -126,7 +115,7 @@ fn table(
     scroll_to: Option<usize>,
 ) -> Option<SortKey> {
     let mut sort = None;
-    widgets::card(ui, |ui| {
+    {
         let right = Layout::right_to_left(Align::Center);
         let mut table = TableBuilder::new(ui)
             .id_salt("processes")
@@ -176,7 +165,7 @@ fn table(
                     });
                     for text in [
                         process.key.pid.to_string(),
-                        format::percent_exact(process.cpu),
+                        format::percent(process.cpu),
                         format::bytes(process.memory),
                     ] {
                         row.col(|ui| {
@@ -190,7 +179,7 @@ fn table(
                     }
                 });
             });
-    });
+    }
     sort
 }
 
@@ -226,8 +215,8 @@ fn heading(ui: &mut Ui, query: &ProcessQuery, key: SortKey, name: &str) -> bool 
 
 /// Shows the selected process. Returns whether the selection was cleared.
 fn details(ui: &mut Ui, process: &ProcessSample, running: bool) -> bool {
-    ui.add_space(widgets::GAP);
-    widgets::card(ui, |ui| {
+    ui.add_space(6.0);
+    ui.scope(|ui| {
         ui.horizontal(|ui| {
             let mut clear = false;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -237,7 +226,7 @@ fn details(ui: &mut Ui, process: &ProcessSample, running: bool) -> bool {
                         format!(
                             "PID {}   CPU {}   Memory {}",
                             process.key.pid,
-                            format::percent_exact(process.cpu),
+                            format::percent(process.cpu),
                             format::bytes(process.memory)
                         )
                     } else {
@@ -251,4 +240,5 @@ fn details(ui: &mut Ui, process: &ProcessSample, running: bool) -> bool {
         })
         .inner
     })
+    .inner
 }

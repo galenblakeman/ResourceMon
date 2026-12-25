@@ -1,8 +1,12 @@
 //! Processes, GPUs and swap from `sysinfo`, which reads procfs, sysfs and NVML on Linux and the kernel and
 //! IOKit on macOS.
 
-use resourcemon_core::{GpuSample, ProcessKey, ProcessSample};
-use sysinfo::{Gpus, Networks, ProcessRefreshKind, ProcessesToUpdate, System};
+use std::collections::HashMap;
+
+use resourcemon_core::{GpuSample, ProcessKey, ProcessSample, RateTable};
+use sysinfo::{
+    CpuRefreshKind, Disk, Gpus, Networks, ProcessRefreshKind, ProcessesToUpdate, System,
+};
 
 use crate::{InterfaceCounters, PlatformSample, available};
 
@@ -10,6 +14,7 @@ pub struct Platform {
     logical_processors: f32,
     gpus: Option<Gpus>,
     networks: Option<Networks>,
+    disk_times: RateTable,
     first_pass: bool,
 }
 
@@ -19,11 +24,12 @@ impl Platform {
             logical_processors: logical_processors as f32,
             gpus: available("GPUs", Gpus::new()),
             networks: available("network interfaces", Networks::new()),
+            disk_times: RateTable::default(),
             first_pass: true,
         }
     }
 
-    pub fn collect(&mut self, system: &mut System) -> PlatformSample {
+    pub fn collect(&mut self, system: &mut System, seconds: f64) -> PlatformSample {
         let first_pass = std::mem::take(&mut self.first_pass);
         let updated = system.refresh_processes_specifics(
             ProcessesToUpdate::All,
@@ -37,7 +43,21 @@ impl Platform {
             processes: (updated > 0).then(|| self.processes(system, first_pass)),
             gpus: self.gpus(),
             swap_used: Some(system.used_swap()),
+            clock_mhz: clock_mhz(system),
+            disks_active: self.disks_active(seconds),
         }
+    }
+
+    fn disks_active(&mut self, seconds: f64) -> HashMap<String, f32> {
+        // Linux only: macOS does not say how long a disk was busy.
+        let text = std::fs::read_to_string("/proc/diskstats").unwrap_or_default();
+        self.disk_times.begin(seconds);
+        busy_milliseconds(&text)
+            .filter_map(|(name, busy)| {
+                let (rate, _) = self.disk_times.update(&name.into(), busy, 0);
+                Some((name.to_owned(), (rate? / 10.0).clamp(0.0, 100.0) as f32))
+            })
+            .collect()
     }
 
     pub fn networks(&mut self) -> Vec<InterfaceCounters> {
@@ -102,5 +122,48 @@ impl Platform {
                 memory_total: gpu.total_memory().filter(|total| *total > 0),
             })
             .collect()
+    }
+}
+
+/// The mean current speed. macOS only knows a fixed one, which says nothing about now.
+fn clock_mhz(system: &mut System) -> Option<f64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_frequency());
+    let speeds = || system.cpus().iter().map(|cpu| cpu.frequency());
+    let running = speeds().filter(|mhz| *mhz > 0).count();
+    (running > 0).then(|| speeds().sum::<u64>() as f64 / running as f64)
+}
+
+/// The kernel's name of a volume's device, such as `nvme0n1p2` or `dm-0`.
+pub fn disk_key(disk: &Disk) -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    // Mapped devices are links to the kernel's name.
+    let device = std::fs::canonicalize(disk.name()).ok()?;
+    Some(device.file_name()?.to_str()?.to_owned())
+}
+
+/// Each device and how long it has been busy since the start, from `/proc/diskstats`.
+fn busy_milliseconds(diskstats: &str) -> impl Iterator<Item = (&str, u64)> {
+    diskstats.lines().filter_map(|line| {
+        let mut fields = line.split_ascii_whitespace();
+        let name = fields.nth(2)?;
+        // The tenth counter after the name.
+        Some((name, fields.nth(9)?.parse().ok()?))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_busy_time_and_skips_short_lines() {
+        let text = " 259 0 nvme0n1 1 2 3 4 5 6 7 8 9 1234 11 0 0\n   7 0 loop0 1 2\nbroken";
+        let found: Vec<_> = busy_milliseconds(text).collect();
+        assert_eq!(found, [("nvme0n1", 1234)]);
     }
 }

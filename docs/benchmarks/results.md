@@ -24,6 +24,10 @@ Ten minutes, 1-second sampling, 5-minute history, three copies side by side:
 | Processes | 17.6 | 92.9 | 87.7 | +0.9 MB | 2.0 |
 | Minimized | 12.9 | 86.3 | 82.1 | +0.4 MB | 0 |
 
+The table above is from the first version, which had pages. The dashboard that replaced them, measured for 15 seconds on
+the same day, used 13 ms/s and 82 MB, and 134 MB on the first start after a build. Each further window of the
+application, such as Preferences, adds 5 to 9 MB.
+
 Memory is flat once history is full. Runs longer than ten minutes have not been made.
 
 ### Where it goes

@@ -2,11 +2,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod chart;
+mod dashboard;
 mod finishes;
 mod format;
 mod gauges;
-mod pages;
+mod preferences;
 mod processes;
+mod resources;
 mod settings;
 mod theme;
 mod widgets;

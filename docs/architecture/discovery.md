@@ -49,7 +49,7 @@ were read only.
 
 | Criterion | Target | Result |
 | --- | --- | --- |
-| All eight pages show real readings | required | met on Windows |
+| Every resource shows real readings | required | met on Windows |
 | Unsupported readings differ from zero | required | met, tested |
 | Selection survives refresh, sorting and PID reuse | required | met, tested |
 | Runs without administrator rights | required | met on Windows and Linux |

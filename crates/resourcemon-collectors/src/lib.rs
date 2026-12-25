@@ -4,7 +4,7 @@
 //! network interfaces and page-file use, which need native calls on Windows; see `docs/adr/0003-native-windows-collectors.md`.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::OsStr,
     sync::Arc,
     time::{Duration, Instant},
@@ -32,6 +32,9 @@ struct PlatformSample {
     processes: Option<Vec<ProcessSample>>,
     gpus: Vec<GpuSample>,
     swap_used: Option<u64>,
+    clock_mhz: Option<f64>,
+    /// How busy each disk was, by the name `disk_active` looks for.
+    disks_active: HashMap<String, f32>,
 }
 
 /// One network interface as the platform counts it.
@@ -83,11 +86,14 @@ impl SystemCollector {
         })
     }
 
-    fn cpu(&mut self, first_pass: bool) -> CpuSample {
+    fn cpu(&mut self, first_pass: bool, clock_mhz: Option<f64>) -> CpuSample {
         self.system.refresh_cpu_usage();
         if first_pass {
             // Usage is a difference between two readings, so the first pass has none.
-            return CpuSample::default();
+            return CpuSample {
+                clock_mhz,
+                ..Default::default()
+            };
         }
         let percent = |value: f32| value.clamp(0.0, 100.0);
         CpuSample {
@@ -100,6 +106,7 @@ impl SystemCollector {
                 .iter()
                 .map(|cpu| percent(cpu.usage()))
                 .collect(),
+            clock_mhz,
         }
     }
 
@@ -120,7 +127,12 @@ impl SystemCollector {
         }
     }
 
-    fn disks(&mut self, now: Instant, seconds: f64) -> Vec<DiskSample> {
+    fn disks(
+        &mut self,
+        now: Instant,
+        seconds: f64,
+        active: &HashMap<String, f32>,
+    ) -> Vec<DiskSample> {
         let Some(disks) = &mut self.disks else {
             return Vec::new();
         };
@@ -163,6 +175,9 @@ impl SystemCollector {
                     available: disk.available_space(),
                     read,
                     write,
+                    active: platform::disk_key(disk)
+                        .and_then(|key| active.get(&key))
+                        .copied(),
                 }
             })
             .collect()
@@ -203,8 +218,8 @@ impl Collector for SystemCollector {
             .map_or(0.0, |last| (now - last).as_secs_f64());
         let first_pass = self.last_pass.replace(now).is_none();
 
-        let cpu = self.cpu(first_pass);
-        let platform = self.platform.collect(&mut self.system);
+        let platform = self.platform.collect(&mut self.system, seconds);
+        let cpu = self.cpu(first_pass, platform.clock_mhz);
         Snapshot {
             info: self.info.clone(),
             system: SystemSample {
@@ -212,7 +227,7 @@ impl Collector for SystemCollector {
                 uptime_seconds: System::uptime().ok(),
                 cpu,
                 memory: self.memory(platform.swap_used),
-                disks: self.disks(now, seconds),
+                disks: self.disks(now, seconds, &platform.disks_active),
                 networks: self.networks(seconds),
                 gpus: platform.gpus,
             },

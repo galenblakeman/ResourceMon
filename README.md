@@ -4,7 +4,7 @@ A small, fast system monitor for Windows, macOS and Linux, written in Rust. It i
 and egui can replace [WinMon](https://github.com/galenblakeman/WinMon),
 [MacMon](https://github.com/galenblakeman/MacMon) and [LnxMon](https://github.com/galenblakeman/LnxMon).
 
-![Overview page with live charts for CPU, memory, GPU, disk and network](docs/images/overview.png)
+![Dashboard with six gauges and a chart of the last two minutes](docs/images/dashboard.png)
 
 It shows CPU, memory, GPU, disk and network activity with live charts, and a searchable, sortable process list. It
 runs without administrator rights, sends nothing anywhere, and keeps readings in memory only.

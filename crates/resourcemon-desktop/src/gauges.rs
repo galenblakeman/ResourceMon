@@ -4,12 +4,12 @@
 use std::f32::consts::PI;
 
 use eframe::egui::{
-    Align, Align2, Color32, FontId, Label, Layout, Mesh, Painter, Pos2, Rect, RichText, Sense,
-    Shape, Stroke, TextFormat, Ui, UiBuilder, Vec2, pos2, text::LayoutJob, vec2,
+    Align, Align2, Color32, FontId, Label, Layout, Painter, Pos2, Rect, RichText, Sense, Shape,
+    Stroke, TextFormat, Ui, UiBuilder, Vec2, pos2, text::LayoutJob, vec2,
 };
 use resourcemon_core::{History, SystemSample};
 
-use crate::{format, settings::Gauges, theme, widgets::Unit};
+use crate::{chart, settings::Gauges, theme, widgets::Unit};
 
 /// Every style has this height, so that a change of style does not move the charts below.
 const HEIGHT: f32 = 98.0;
@@ -18,25 +18,36 @@ const SEGMENTS: u8 = 10;
 const HISTORY_TOP: f32 = 3.0;
 
 pub struct Gauge<'a> {
-    pub name: &'a str,
+    pub name: String,
     pub color: Color32,
     pub unit: Unit,
     pub metric: &'a dyn Fn(&SystemSample) -> Option<f64>,
+    /// The current value.
+    pub text: String,
     pub detail: String,
+    /// What to write beside the peak mark, for the sample with the peak.
+    pub peak_text: &'a dyn Fn(&SystemSample) -> String,
 }
 
-/// Draws one gauge in the width that is available.
-/// Rates have no natural maximum, so they use the same scale as their chart.
-pub fn show(ui: &mut Ui, history: &History, style: Gauges, gauge: &Gauge<'_>) {
+/// Draws one gauge in the width that is available. Its peak and history cover the last `seconds`.
+/// Rates have no natural maximum, so their peak decides the scale.
+pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: &Gauge<'_>) {
     let palette = theme::palette(ui);
     let metric = |sample: &SystemSample| (gauge.metric)(sample).filter(|value| value.is_finite());
     let value = history.latest().and_then(metric);
-    let peak = history.samples().filter_map(metric).reduce(f64::max);
+    let now = history.latest().map_or(0.0, |sample| sample.elapsed);
+    let highest = history
+        .between(now - seconds, now)
+        .filter_map(|sample| Some((metric(sample)?, sample)))
+        // The latest of equal ones.
+        .max_by(|(a, _), (b, _)| a.total_cmp(b));
+    let peak = highest.map(|(value, _)| value);
     let top = gauge.unit.axis_top(peak.unwrap_or(0.0));
     let level = |value: f64| (value / top).clamp(0.0, 1.0) as f32;
     let marks = Marks {
         painter: ui.painter().clone(),
         fill: gauge.color,
+        seconds,
         track: palette.track,
         mark: palette.text,
         value: value.map(level),
@@ -53,11 +64,10 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, gauge: &Gauge<'_>) {
     };
     let left = Layout::left_to_right(Align::Center);
     let centered = Layout::centered_and_justified(eframe::egui::Direction::LeftToRight);
-    let name = RichText::new(gauge.name).color(gauge.color);
+    let name = RichText::new(&gauge.name).color(gauge.color);
     let detail = |size: f32| RichText::new(&gauge.detail).size(size);
     let number = |ui: &Ui, width: f32, size: [f32; 2], color: Color32| {
-        let text = value.map_or(format::MISSING.into(), |value| gauge.unit.text(value));
-        fitted(ui, &text, gauge.unit, width, size, color)
+        fitted(ui, &gauge.text, gauge.unit, width, size, color)
     };
     // The name, value and detail in rows, as the styles without an arc or a history have them.
     let labels = |ui: &mut Ui, indent: f32, color: Color32| {
@@ -72,8 +82,8 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, gauge: &Gauge<'_>) {
     };
     let header_with_peak = |ui: &mut Ui| {
         header(ui, 0.0);
-        if let Some(peak) = peak.filter(|_| tile.width() >= 130.0) {
-            let text = RichText::new(gauge.unit.text(peak)).small().weak();
+        if let Some((_, sample)) = highest.filter(|_| tile.width() >= 130.0) {
+            let text = RichText::new((gauge.peak_text)(sample)).small().weak();
             let right = Layout::right_to_left(Align::Center);
             let place = put(ui, row(0.0, 18.0), right, text);
             // The same mark as on the gauge.
@@ -83,8 +93,7 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, gauge: &Gauge<'_>) {
     };
 
     match style {
-        Gauges::None => {}
-        Gauges::Values => {
+        Gauges::None => {
             header(ui, 0.0);
             labels(ui, 0.0, gauge.color);
         }
@@ -202,7 +211,7 @@ fn fitted(
     };
     let widest = match unit {
         Unit::Percent => "100.0%",
-        Unit::Rate => "888.8 MB/s",
+        Unit::Rate => "↓888.8 MB/s",
     };
     let widest = ui.painter().layout_job(job(widest, size)).size().x;
     let scale = (width / widest).min(1.0);
@@ -257,6 +266,8 @@ struct Marks {
     mark: Color32,
     value: Option<f32>,
     peak: Option<f32>,
+    /// The time a history covers.
+    seconds: f64,
 }
 
 impl Marks {
@@ -360,7 +371,10 @@ impl Marks {
         let Some(now) = history.latest().map(|sample| sample.elapsed) else {
             return;
         };
-        let span = history.span().as_secs_f64();
+        let span = self.seconds;
+        let painter = self
+            .painter
+            .with_clip_rect(area.intersect(self.painter.clip_rect()));
         let bottom = area.bottom() - 1.0;
         // The dot at the end stays inside.
         let width = (area.width() - 3.0).max(1.0);
@@ -373,26 +387,17 @@ impl Marks {
         };
         let mut peak: Option<Pos2> = None;
         // Two points for every two pixels is as much as a line can show.
-        for run in history.runs(span / f64::from(width) * 2.0, metric) {
+        for run in history.runs(now - span, now, span / f64::from(width) * 2.0, metric) {
             let line: Vec<Pos2> = run.into_iter().map(place).collect();
-            let mut below = Mesh::default();
-            for (index, point) in (0_u32..).zip(&line) {
-                let shade = self.fill.gamma_multiply(0.24);
-                below.colored_vertex(*point, shade);
-                below.colored_vertex(pos2(point.x, bottom), shade);
-                if index > 0 {
-                    let corner = index * 2;
-                    below.add_triangle(corner - 2, corner - 1, corner);
-                    below.add_triangle(corner - 1, corner, corner + 1);
-                }
+            for point in line.iter().filter(|point| point.x >= area.left()) {
                 // The latest of equal peaks. A higher level has a smaller y.
                 if peak.is_none_or(|peak| point.y <= peak.y) {
                     peak = Some(*point);
                 }
             }
-            self.painter.add(below);
+            painter.add(chart::below(&line, bottom, self.fill.gamma_multiply(0.24)));
             let color = self.fill.gamma_multiply(opacity);
-            self.painter.add(Shape::line(line, Stroke::new(1.5, color)));
+            painter.add(Shape::line(line, Stroke::new(1.5, color)));
         }
         if let Some(peak) = peak {
             let top = (peak.y - 3.0).max(area.top());
@@ -407,7 +412,7 @@ impl Marks {
 
     fn history_bars(&self, area: Rect, history: &History, metric: Metric<'_>, top: f64) {
         let intervals = if area.width() < 92.0 { 12 } else { 24 };
-        let (bars, peak) = bars(history, metric, intervals);
+        let (bars, peak) = bars(history, self.seconds, metric, intervals);
         let bottom = area.bottom() - 1.0;
         let pitch = area.width() / bars.len() as f32;
         for (index, value) in bars.iter().enumerate() {
@@ -438,17 +443,17 @@ impl Marks {
 /// part of the history while the newest one fills.
 fn bars(
     history: &History,
+    seconds: f64,
     metric: Metric<'_>,
     intervals: usize,
 ) -> (Vec<Option<f64>>, Option<usize>) {
     let mut bars = vec![None; intervals + 1];
     let mut peak: Option<(usize, f64)> = None;
-    let seconds = history.span().as_secs_f64() / intervals as f64;
-    let newest = history
-        .latest()
-        .map_or(0.0, |sample| (sample.elapsed / seconds).floor());
-    for sample in history.samples() {
-        let age = (newest - (sample.elapsed / seconds).floor()) as usize;
+    let width = seconds / intervals as f64;
+    let now = history.latest().map_or(0.0, |sample| sample.elapsed);
+    let newest = (now / width).floor();
+    for sample in history.between(now - seconds - width, now) {
+        let age = (newest - (sample.elapsed / width).floor()) as usize;
         let (Some(value), Some(bar)) = (metric(sample), intervals.checked_sub(age)) else {
             continue;
         };
@@ -484,11 +489,11 @@ mod tests {
             history.push(sample, Duration::from_secs(20));
         }
         let metric = |sample: &SystemSample| sample.cpu.total.map(f64::from);
-        let (values, peak) = bars(&history, &metric, 4);
+        let (values, peak) = bars(&history, 40.0, &metric, 4);
         assert_eq!(values, [None, Some(90.0), None, Some(90.0), Some(20.0)]);
         assert_eq!(peak, Some(3));
         let empty = History::new(Duration::from_secs(40));
-        assert_eq!(bars(&empty, &metric, 4), (vec![None; 5], None));
+        assert_eq!(bars(&empty, 40.0, &metric, 4), (vec![None; 5], None));
     }
 
     #[test]

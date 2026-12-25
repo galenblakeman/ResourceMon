@@ -44,6 +44,8 @@ pub struct CpuSample {
     pub total: Option<f32>,
     /// One entry per logical processor, or empty when unavailable.
     pub logical: Vec<f32>,
+    /// The effective speed, which rises above the rated one while boosting.
+    pub clock_mhz: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -66,6 +68,8 @@ pub struct DiskSample {
     pub available: u64,
     pub read: Option<f64>,
     pub write: Option<f64>,
+    /// Share of the time the device was busy.
+    pub active: Option<f32>,
 }
 
 #[derive(Debug, Clone)]

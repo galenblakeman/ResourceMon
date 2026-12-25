@@ -1,0 +1,350 @@
+//! The six resources on the dashboard, and the devices behind them.
+
+use std::sync::Arc;
+
+use eframe::egui::Color32;
+use resourcemon_core::{DiskSample, GpuSample, NetworkSample, SystemInfo, SystemSample};
+
+use crate::{
+    format,
+    settings::{NO_DISK, Settings},
+    theme::Resources,
+    widgets::Unit,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resource {
+    Cpu,
+    Memory,
+    Disk,
+    SecondDisk,
+    Network,
+    Gpu,
+}
+
+impl Resource {
+    pub fn color(self, colors: &Resources) -> Color32 {
+        match self {
+            Self::Cpu => colors.cpu,
+            Self::Memory => colors.memory,
+            Self::Disk => colors.disk,
+            Self::SecondDisk => colors.second_disk,
+            Self::Network => colors.network,
+            Self::Gpu => colors.gpu,
+        }
+    }
+}
+
+/// The devices to show, from the settings and what is connected.
+#[derive(Debug, Default, PartialEq)]
+pub struct Devices {
+    disk: Option<Arc<str>>,
+    second_disk: Option<Arc<str>>,
+    /// `None` follows the busiest one.
+    network: Option<Arc<str>>,
+    /// `None` follows the busiest one.
+    gpu: Option<Arc<str>>,
+    /// Whether this system says how busy a disk is. Otherwise its throughput is shown.
+    disk_activity: bool,
+}
+
+impl Devices {
+    /// A chosen device stays chosen while it is disconnected, and then has no readings.
+    pub fn new(settings: &Settings, sample: &SystemSample) -> Self {
+        let chosen = |id: &str| (!id.is_empty()).then(|| Arc::from(id));
+        let volumes = || sample.disks.iter().map(|disk| &disk.id);
+        let disk = chosen(&settings.disk).or_else(|| volumes().next().cloned());
+        let second_disk = match settings.second_disk.as_str() {
+            NO_DISK => None,
+            id => chosen(id).or_else(|| volumes().find(|id| Some(*id) != disk.as_ref()).cloned()),
+        };
+        Self {
+            second_disk: second_disk.filter(|id| Some(id) != disk.as_ref()),
+            disk,
+            network: chosen(&settings.network),
+            gpu: chosen(&settings.gpu),
+            disk_activity: sample.disks.iter().any(|disk| disk.active.is_some())
+                || sample.disks.iter().all(|disk| disk.read.is_none()),
+        }
+    }
+
+    pub fn shown(&self) -> impl Iterator<Item = Resource> {
+        let all = [
+            Resource::Cpu,
+            Resource::Memory,
+            Resource::Disk,
+            Resource::SecondDisk,
+            Resource::Network,
+            Resource::Gpu,
+        ];
+        let second = self.second_disk.is_some();
+        all.into_iter()
+            .filter(move |resource| second || *resource != Resource::SecondDisk)
+    }
+
+    pub fn name(&self, resource: Resource) -> String {
+        let disk = |id: &Option<Arc<str>>| match id {
+            Some(id) => format!("Disk ({})", id.trim_end_matches('\\')),
+            None => "Disk".into(),
+        };
+        match resource {
+            Resource::Cpu => "CPU".into(),
+            Resource::Memory => "Memory".into(),
+            Resource::Disk => disk(&self.disk),
+            Resource::SecondDisk => disk(&self.second_disk),
+            Resource::Network => "Network".into(),
+            Resource::Gpu => "GPU".into(),
+        }
+    }
+
+    pub fn unit(&self, resource: Resource) -> Unit {
+        match resource {
+            Resource::Network => Unit::Rate,
+            Resource::Disk | Resource::SecondDisk if !self.disk_activity => Unit::Rate,
+            _ => Unit::Percent,
+        }
+    }
+
+    pub fn disk<'a>(&self, resource: Resource, sample: &'a SystemSample) -> Option<&'a DiskSample> {
+        let id = if resource == Resource::SecondDisk {
+            &self.second_disk
+        } else {
+            &self.disk
+        };
+        let id = id.as_ref()?;
+        sample.disks.iter().find(|disk| disk.id == *id)
+    }
+
+    pub fn network<'a>(&self, sample: &'a SystemSample) -> Option<&'a NetworkSample> {
+        match &self.network {
+            Some(id) => sample.networks.iter().find(|network| network.id == *id),
+            None => sample.busiest_network(),
+        }
+    }
+
+    pub fn gpu<'a>(&self, sample: &'a SystemSample) -> Option<&'a GpuSample> {
+        match &self.gpu {
+            Some(id) => sample.gpus.iter().find(|gpu| gpu.id == *id),
+            None => sample.busiest_gpu(),
+        }
+    }
+
+    /// The level to draw. A network has the busier of its two directions.
+    pub fn value(&self, resource: Resource, sample: &SystemSample) -> Option<f64> {
+        match resource {
+            Resource::Cpu => sample.cpu.total.map(f64::from),
+            Resource::Memory => sample.memory.used_percent().map(f64::from),
+            Resource::Disk | Resource::SecondDisk => {
+                let disk = self.disk(resource, sample)?;
+                if self.disk_activity {
+                    disk.active.map(f64::from)
+                } else {
+                    disk.throughput()
+                }
+            }
+            Resource::Network => {
+                let network = self.network(sample)?;
+                match (network.receive, network.transmit) {
+                    (Some(receive), Some(transmit)) => Some(receive.max(transmit)),
+                    (receive, transmit) => receive.or(transmit),
+                }
+            }
+            Resource::Gpu => self.gpu(sample)?.usage.map(f64::from),
+        }
+    }
+
+    /// The current value as text.
+    pub fn text(&self, resource: Resource, sample: &SystemSample) -> String {
+        if resource == Resource::Network {
+            let receive = self.network(sample).and_then(|network| network.receive);
+            return format!("↓{}", format::rate(receive));
+        }
+        let value = self.value(resource, sample);
+        value.map_or(format::MISSING.into(), |value| {
+            self.unit(resource).text(value)
+        })
+    }
+
+    /// The line below the value.
+    pub fn detail(&self, resource: Resource, sample: &SystemSample) -> String {
+        match resource {
+            Resource::Cpu => format::clock(sample.cpu.clock_mhz),
+            Resource::Memory => format::part(Some(sample.memory.used), Some(sample.memory.total)),
+            Resource::Disk | Resource::SecondDisk => {
+                let disk = self.disk(resource, sample);
+                format::rate(disk.and_then(DiskSample::throughput))
+            }
+            Resource::Network => {
+                let transmit = self.network(sample).and_then(|network| network.transmit);
+                format!("↑{}", format::rate(transmit))
+            }
+            Resource::Gpu => {
+                let gpu = self.gpu(sample);
+                format::part(
+                    gpu.and_then(|gpu| gpu.memory_used),
+                    gpu.and_then(|gpu| gpu.memory_total),
+                )
+            }
+        }
+    }
+
+    /// What a gauge's peak mark says: the amount rather than the share, where there is one.
+    pub fn peak_text(&self, resource: Resource, sample: &SystemSample) -> String {
+        match resource {
+            Resource::Memory => format::bytes(Some(sample.memory.used)),
+            Resource::Disk | Resource::SecondDisk => self.detail(resource, sample),
+            _ => self
+                .value(resource, sample)
+                .map_or(format::MISSING.into(), |value| {
+                    self.unit(resource).text(value)
+                }),
+        }
+    }
+
+    /// Everything known about a resource.
+    pub fn details(
+        &self,
+        resource: Resource,
+        info: &SystemInfo,
+        sample: &SystemSample,
+    ) -> Vec<(&'static str, String)> {
+        let number = |value: Option<usize>| value.map_or(format::MISSING.into(), |n| n.to_string());
+        let missing = || vec![("Device", "Not connected".into())];
+        match resource {
+            Resource::Cpu => vec![
+                ("Model", info.cpu_model.clone()),
+                ("Cores", number(info.physical_cores)),
+                ("Logical processors", info.logical_processors.to_string()),
+                ("Clock", format::clock(sample.cpu.clock_mhz)),
+                ("Uptime", format::uptime(sample.uptime_seconds)),
+            ],
+            Resource::Memory => {
+                let memory = sample.memory;
+                let name = if cfg!(windows) { "Page file" } else { "Swap" };
+                let swap = match memory.swap_total {
+                    0 => "Not configured".into(),
+                    total => format::part(memory.swap_used, Some(total)),
+                };
+                vec![
+                    ("Used", format::bytes(Some(memory.used))),
+                    ("Available", format::bytes(Some(memory.available))),
+                    ("Total", format::bytes(Some(memory.total))),
+                    (name, swap),
+                ]
+            }
+            Resource::Disk | Resource::SecondDisk => {
+                let Some(disk) = self.disk(resource, sample) else {
+                    return missing();
+                };
+                vec![
+                    ("Volume", disk.name.to_string()),
+                    ("Read", format::rate(disk.read)),
+                    ("Write", format::rate(disk.write)),
+                    ("Free", format::bytes(Some(disk.available))),
+                    ("Capacity", format::bytes(Some(disk.total))),
+                ]
+            }
+            Resource::Network => {
+                let Some(network) = self.network(sample) else {
+                    return missing();
+                };
+                vec![
+                    ("Adapter", network.id.to_string()),
+                    ("Receive", format::rate(network.receive)),
+                    ("Send", format::rate(network.transmit)),
+                    ("Link", format::link_speed(network.link_bits_per_second)),
+                    ("Received", format::bytes(Some(network.total_received))),
+                    ("Sent", format::bytes(Some(network.total_transmitted))),
+                ]
+            }
+            Resource::Gpu => {
+                let Some(gpu) = self.gpu(sample) else {
+                    return vec![("Adapter", "No supported GPU found".into())];
+                };
+                let mut details = vec![("Adapter", gpu.name.to_string())];
+                if gpu.usage.is_none() {
+                    details.push(("Utilization", "Not reported".into()));
+                }
+                // macOS shares memory between the GPU and the system, and reports neither.
+                if gpu.memory_used.is_some() || gpu.memory_total.is_some() {
+                    let memory = format::part(gpu.memory_used, gpu.memory_total);
+                    details.push(("Memory", memory));
+                }
+                details
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn disk(id: &str, active: Option<f32>, read: Option<f64>) -> DiskSample {
+        DiskSample {
+            id: id.into(),
+            name: id.into(),
+            total: 1,
+            available: 1,
+            read,
+            write: Some(1.0),
+            active,
+        }
+    }
+
+    fn sample(disks: Vec<DiskSample>) -> SystemSample {
+        SystemSample {
+            disks,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn disks_are_chosen_or_the_first_two() {
+        let sample = sample(vec![
+            disk("C:\\", Some(5.0), Some(1.0)),
+            disk("D:\\", Some(6.0), Some(1.0)),
+        ]);
+        let mut settings = Settings::default();
+        let names = |settings: &Settings| {
+            let devices = Devices::new(settings, &sample);
+            [Resource::Disk, Resource::SecondDisk].map(|disk| {
+                devices
+                    .shown()
+                    .any(|r| r == disk)
+                    .then(|| devices.name(disk))
+            })
+        };
+        assert_eq!(
+            names(&settings),
+            [Some("Disk (C:)".into()), Some("Disk (D:)".into())]
+        );
+        settings.disk = "D:\\".into();
+        assert_eq!(
+            names(&settings),
+            [Some("Disk (D:)".into()), Some("Disk (C:)".into())]
+        );
+        settings.second_disk = "D:\\".into();
+        assert_eq!(names(&settings)[1], None, "one volume is not shown twice");
+        settings.second_disk = NO_DISK.into();
+        assert_eq!(names(&settings)[1], None);
+        settings.disk = "E:\\".into();
+        let devices = Devices::new(&settings, &sample);
+        assert_eq!(devices.name(Resource::Disk), "Disk (E:)");
+        assert_eq!(devices.value(Resource::Disk, &sample), None);
+    }
+
+    #[test]
+    fn disks_without_activity_show_their_throughput() {
+        let settings = Settings::default();
+        let known = sample(vec![disk("/", Some(5.0), Some(1.0))]);
+        let devices = Devices::new(&settings, &known);
+        assert!(devices.unit(Resource::Disk) == Unit::Percent);
+        assert_eq!(devices.value(Resource::Disk, &known), Some(5.0));
+
+        let unknown = sample(vec![disk("/", None, Some(1.0))]);
+        let devices = Devices::new(&settings, &unknown);
+        assert!(devices.unit(Resource::Disk) == Unit::Rate);
+        assert_eq!(devices.value(Resource::Disk, &unknown), Some(2.0));
+    }
+}

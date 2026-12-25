@@ -45,6 +45,16 @@ fn reads_this_machine() {
     );
 
     assert!(system.disks.iter().all(|disk| disk.available <= disk.total));
+    assert!(system.disks.iter().all(|disk| {
+        disk.active
+            .is_none_or(|active| (0.0..=100.0).contains(&active))
+    }));
+    assert!(
+        system
+            .cpu
+            .clock_mhz
+            .is_none_or(|mhz| (50.0..20_000.0).contains(&mhz))
+    );
     assert!(system.networks.iter().all(|network| {
         network.link_bits_per_second != Some(0)
             && network.receive.is_none_or(|rate| rate >= 0.0)

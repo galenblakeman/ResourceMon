@@ -14,26 +14,26 @@ A feature counts as finished only when all of this is true. None is yet, because
 
 | Feature | App | CLI | MCP | Phase | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Live CPU, memory, GPU, disk and network readings | done | – | – | B | MCP `get_system_snapshot` |
-| Paging and commit pressure | adapted | – | – | B | Committed memory only, no paging reads |
-| Process list: sort, filter, limit | done | – | – | B | MCP `list_processes` |
+| Live CPU, memory, GPU, disk and network readings | done | done | done | B | CLI `status`, `cpu`, `memory`, `gpu`, `disk`, `network`. MCP `get_system_snapshot` |
+| Paging and commit pressure | adapted | adapted | adapted | B | Committed memory only, no paging reads |
+| Process list: sort, filter, limit | done | done | done | B | CLI `processes`. MCP `list_processes` |
 | Process groups, tree and pins | done | – | n/a | B, D | |
-| Properties of a process | adapted | n/a | – | B | MCP `get_process_details`. Command line and user only in the app: [ADR 0006](../adr/0006-command-lines-and-users.md) |
+| Properties of a process | done | n/a | done | B | MCP `get_process_details`. Command line and user only in the app: [ADR 0006](../adr/0006-command-lines-and-users.md) |
 | End a process | done | n/a | n/a | A | |
 | Suspend, affinity, efficiency mode, memory dumps | – | n/a | n/a | F | |
 | Signature of a program | – | n/a | – | E | MCP `get_process_signature` |
 | Charts, gauges, themes and palettes | done | – | n/a | A, D | |
 | Compact view, tray, shortcut, pop-out monitors | done | n/a | n/a | A | |
-| Detailed history, across restarts | done | – | – | B | MCP `get_detailed_history` |
-| Longer trends | done | – | – | B | MCP `get_resource_trends`, `get_resource_trend_summary` |
-| State of the recording | done | – | – | B | MCP `get_recorder_status` |
-| Compare periods around a moment | done | – | – | B | |
-| Saved incidents: list and read | done | – | – | B | MCP `list_incident_bundles`, `read_incident_bundle`. A format of its own |
+| Detailed history, across restarts | done | done | done | B | MCP `get_detailed_history` |
+| Longer trends | done | done | done | B | MCP `get_resource_trends`, `get_resource_trend_summary` |
+| State of the recording | done | done | done | B | MCP `get_recorder_status` |
+| Compare periods around a moment | done | done | done | B | CLI `moment`. MCP `compare_around_moment` |
+| Saved incidents: list and read | done | done | done | B | MCP `list_incident_bundles`, `read_incident_bundle`. A format of its own |
 | Compare two incidents | – | – | – | D | MCP `compare_incident_bundles` |
 | Record an incident, watch for one | adapted | – | – | D | App: automatic captures. MCP `record_incident`, `start_`, `stop_incident_watch`, `get_incident_watch_status` |
-| Capture rules and alerts | adapted | – | – | B | MCP `get_capture_rules`. No rules yet for temperature, services, paging or one program's network |
+| Capture rules and alerts | adapted | adapted | adapted | B | MCP `get_capture_rules`. No rules yet for temperature, services, paging or one program's network |
 | Text reports of captures | dropped | n/a | dropped | | MCP `list_capture_reports`, `read_capture_report`. Incident files hold the same |
-| CSV export | done | – | n/a | B | |
+| CSV export | done | done | n/a | B | |
 | Measure for a while, recent live history | done | – | – | D | MCP `sample_performance`, `get_performance_history` |
 | Interactive terminal monitor | n/a | – | n/a | D | |
 | Diagnosis of a symptom | n/a | n/a | – | D | MCP `diagnose_system` |

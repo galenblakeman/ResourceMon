@@ -6,7 +6,7 @@ Starts its own copies with temporary settings and closes them again. Leave the m
 cargo build --release; pwsh scripts/profile.ps1
 #>
 param(
-    [string]$Exe = "$PSScriptRoot/../target/release/resourcemon.exe",
+    [string]$Exe = "$PSScriptRoot/../target/release/resourcemon-desktop.exe",
     # Views to profile, each with its settings. "Minimized" also minimizes the window.
     [hashtable]$Views = @{ Dashboard = ''; 'Table only' = 'chart_collapsed = true'; Minimized = '' },
     [int]$Seconds = 40,
@@ -36,7 +36,7 @@ function Stop-App($Process, [IntPtr]$Window = $Process.MainWindowHandle) {
 }
 
 function Get-Times([string]$Name, [string]$Event) {
-    # Lines look like "2026-01-01T00:00:00.000000Z TRACE resourcemon::app: frame".
+    # Lines look like "2026-01-01T00:00:00.000000Z TRACE resourcemon_desktop::app: frame".
     Get-Content (Join-Path $work "$Name.log") | Where-Object { $_ -match ": $Event$" } |
         ForEach-Object { ([datetimeoffset]($_ -split '\s+')[0]).UtcDateTime }
 }
@@ -45,7 +45,7 @@ function Get-Median($Values) { ($Values | Sort-Object)[[math]::Floor($Values.Cou
 
 try {
     $timings = foreach ($i in 1..$Starts) {
-        $p = Start-App "start$i" 'resourcemon=trace'
+        $p = Start-App "start$i" 'resourcemon_desktop=trace'
         Start-Sleep 3
         $began = $p.StartTime.ToUniversalTime()
         $p.Refresh()
@@ -59,7 +59,7 @@ try {
         (Get-Median $timings.Frame), (Get-Median $timings.Reading), ($timings.Reading | Measure-Object -Maximum).Maximum
 
     # One copy per view, together, so that every view sees the same machine activity.
-    $apps = foreach ($view in $Views.Keys) { @{ View = $view; Process = Start-App $view 'resourcemon=trace' $Views[$view] } }
+    $apps = foreach ($view in $Views.Keys) { @{ View = $view; Process = Start-App $view 'resourcemon_desktop=trace' $Views[$view] } }
     Start-Sleep $Warmup
     foreach ($app in $apps) {
         $app.Process.Refresh()

@@ -66,6 +66,26 @@ pub const MEASURES: [(&str, Resource, Part); 14] = [
     ("gpu_percent", Resource::Gpu, Part::Level),
 ];
 
+/// The place of a measure in [`MEASURES`], from its name or that of a resource.
+pub fn find(name: &str) -> Result<usize, String> {
+    let name = name.trim();
+    let mut measures = MEASURES.iter();
+    let found = measures.position(|(key, resource, _)| *key == name || resource.key() == name);
+    found.ok_or_else(|| {
+        let names: Vec<&str> = MEASURES.iter().map(|(key, _, _)| *key).collect();
+        format!(
+            "There is no such metric. Use cpu, memory, disk, second-disk, network, gpu, {}.",
+            names.join(", ")
+        )
+    })
+}
+
+/// The reading of one measure in a sample.
+pub fn value(devices: &Devices, sample: &SystemSample, measure: usize) -> Option<f64> {
+    let (_, resource, part) = MEASURES[measure];
+    read(devices, sample, resource, part).1
+}
+
 /// The readings of one sample to average, with their devices.
 pub fn readings<'a>(
     devices: &'a Devices,

@@ -13,7 +13,11 @@ use std::{
 
 use resourcemon_core::{SystemSample, Trend, milliseconds};
 
-use crate::{Header, Recording, database::Database, recording::Names};
+use crate::{
+    Header, Recording,
+    database::{Bounds, Database},
+    recording::Names,
+};
 
 /// How long one-minute trends are kept.
 pub const KEPT_DAYS: u32 = 7;
@@ -146,6 +150,37 @@ impl Storage {
                 problems.working = Some(problem.into());
             });
         }
+    }
+}
+
+/// Reads saved history while the app may be writing it.
+pub struct Reader(Database);
+
+impl Reader {
+    /// `None` if nothing was ever saved in this folder.
+    pub fn open(folder: &Path) -> Result<Option<Self>, String> {
+        let path = folder.join("history.db");
+        if !path.exists() {
+            return Ok(None);
+        }
+        let database = Database::open_to_read(&path);
+        let database = database.map_err(|error| format!("History could not be read: {error}."))?;
+        Ok(Some(Self(database)))
+    }
+
+    /// As [`Storage::restore`].
+    pub fn restore(&self, since: SystemTime, started: SystemTime) -> Result<Recording, String> {
+        restore(&self.0, since, started).map_err(|error| error.to_string())
+    }
+
+    /// As [`Storage::trends`].
+    pub fn trends(&self, measure: &str, from: i64) -> Result<Vec<Trend>, String> {
+        let trends = self.0.trends(measure, from);
+        trends.map_err(|error| error.to_string())
+    }
+
+    pub fn bounds(&self) -> Result<Bounds, String> {
+        self.0.bounds().map_err(|error| error.to_string())
     }
 }
 
@@ -380,6 +415,22 @@ mod tests {
         assert!(restored.samples.is_empty());
         let trends = storage.trends("cpu", 0).recv_timeout(SOON).unwrap();
         assert_eq!(trends.len(), 1);
+    }
+
+    #[test]
+    fn others_can_read_while_the_app_writes() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(Reader::open(folder.path()).unwrap().is_none());
+        let now = SystemTime::now();
+        let storage = Storage::open(folder.path(), || {});
+        storage.record(header(), vec![sample(1.0, now)]);
+        // The answer comes after the recording is saved.
+        let since = now - Duration::from_secs(60);
+        storage.restore(since, now).recv_timeout(SOON).unwrap();
+        let reader = Reader::open(folder.path()).unwrap().unwrap();
+        assert_eq!(reader.restore(since, now).unwrap().samples.len(), 1);
+        assert_eq!(reader.bounds().unwrap().newest, Some(milliseconds(now)));
+        assert!(reader.0.clear(true, true).is_err(), "it cannot write");
     }
 
     #[test]

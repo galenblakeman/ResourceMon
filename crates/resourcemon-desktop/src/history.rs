@@ -23,7 +23,7 @@ use crate::{
     format,
     processes::recorded,
     resources::{Devices, Resource},
-    settings::{Monitoring, Settings},
+    settings::Settings,
     theme,
     trends::TrendView,
     widgets::{select, tab},
@@ -251,18 +251,9 @@ impl HistoryWindow {
     }
 
     fn load(&mut self, path: PathBuf, recording: Recording) {
-        let header = recording.header;
-        let length = match (recording.samples.first(), recording.samples.last()) {
-            (Some(first), Some(last)) => last.elapsed - first.elapsed,
-            _ => 0.0,
-        };
-        // A little more, so that rounding does not drop the first one.
-        let span = Duration::try_from_secs_f64(length + 1.0).unwrap_or(Duration::MAX);
-        self.history = History::new(span);
-        let interval = Duration::from_millis(header.interval_ms.into());
-        self.history.restore(recording.samples, interval);
-        let last = self.history.latest().cloned().unwrap_or_default();
-        self.devices = Devices::new(&Monitoring::default(), &last);
+        let (header, history, devices) = captures::review(recording);
+        self.history = history;
+        self.devices = devices;
         self.info = Arc::new(header.info);
         self.interval_ms = header.interval_ms;
         let known = Resource::ALL.into_iter();
@@ -482,7 +473,7 @@ impl HistoryWindow {
                 self.compare = false;
             }
         });
-        let key = sort_key(self.resource);
+        let key = self.resource.sort_key();
         if self.compare {
             let at = sample.elapsed;
             let current = |(moment, resource, _): &(f64, Resource, Compared)| {
@@ -669,14 +660,4 @@ fn open(path: PathBuf) -> Result<Done, String> {
         return Err(format!("{} has no readings.", path.display()));
     }
     Ok(Done::Opened(path, Box::new(recording)))
-}
-
-/// What ranks programs by their use of a resource.
-fn sort_key(resource: Resource) -> SortKey {
-    match resource {
-        Resource::Cpu => SortKey::Cpu,
-        Resource::Memory => SortKey::Memory,
-        Resource::Disk | Resource::SecondDisk | Resource::Network => SortKey::Io,
-        Resource::Gpu => SortKey::Gpu,
-    }
 }

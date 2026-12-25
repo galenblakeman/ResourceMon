@@ -1,0 +1,27 @@
+[package]
+name = "resourcemon-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+resourcemon-collectors.workspace = true
+resourcemon-core.workspace = true
+resourcemon-monitor.workspace = true
+resourcemon-storage.workspace = true
+# Without its default features, which bring in `chrono`.
+rmcp = { version = "3.17", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Only what the SDK runs on. Collecting has its own thread.
+tokio = { version = "1.55", default-features = false, features = ["macros", "rt", "sync", "time"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "tracing-log"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1.55", default-features = false, features = ["io-util", "test-util"] }
+
+[lints]
+workspace = true

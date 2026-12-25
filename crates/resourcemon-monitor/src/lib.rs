@@ -6,6 +6,8 @@ pub mod csv;
 pub mod devices;
 pub mod format;
 pub mod measures;
+pub mod report;
+pub mod saved;
 pub mod settings;
 
 pub use devices::{Devices, Resource, Unit, round_up};

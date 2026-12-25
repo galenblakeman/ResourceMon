@@ -1,0 +1,457 @@
+//! ResourceMon on the command line: the same readings as in the app, as text or JSON.
+
+mod text;
+
+use std::{
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process::ExitCode,
+    thread,
+    time::{Duration, SystemTime},
+};
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use resourcemon_collectors::SystemCollector;
+use resourcemon_core::{
+    Collector, History, ProcessQuery, ProcessSample, Snapshot, SortKey, milliseconds,
+};
+use resourcemon_monitor::{
+    Devices, Monitoring, captures, csv, format,
+    measures::{self, MEASURES},
+    report::{self, Page},
+    saved::{MAX_DETAIL, Saved},
+    settings,
+};
+use resourcemon_storage::{KEPT_DAYS, Recording};
+use serde_json::Value;
+use tracing_subscriber::EnvFilter;
+
+/// Shows what this computer is doing, now and in the history that the ResourceMon app saved.
+#[derive(Parser)]
+#[command(name = "resourcemon", version)]
+struct Cli {
+    /// Print JSON for other programs. Amounts are in base units, and null means unavailable
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// All resources and the busiest processes
+    Status(Processes),
+    /// Processor use, for each logical processor too
+    Cpu,
+    /// Physical memory, committed memory and the page file or swap
+    Memory,
+    /// Graphics adapters
+    Gpu,
+    /// Volumes with their space and activity
+    Disk,
+    /// Network adapters
+    Network,
+    /// Processes, busiest first
+    Processes(Processes),
+    /// Detailed history of the last hour, if the app saves it
+    History {
+        #[command(flatten)]
+        metric: Metric,
+        /// How far back, such as 90s, 10m or 1h
+        #[arg(long, default_value = "1h", value_parser = duration)]
+        duration: Duration,
+    },
+    /// What changed around a moment of the last hour
+    Moment(Moment),
+    /// One-minute averages of the last days
+    Trends {
+        #[command(flatten)]
+        metric: Metric,
+        /// How far back, such as 6h or 7d
+        #[arg(long, default_value = "1d", value_parser = duration)]
+        duration: Duration,
+    },
+    /// Saved incidents, newest first
+    Incidents {
+        /// Another folder than that of the app
+        folder: Option<PathBuf>,
+    },
+    /// What happened in one saved incident
+    Incident {
+        file: PathBuf,
+        /// Another metric than the one the incident is about
+        #[arg(long, value_parser = metric)]
+        metric: Option<usize>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// The app's rules for captures and alerts
+    Rules,
+    /// Whether the app saves history, and how recent it is
+    Recorder,
+    /// Write readings to a CSV file
+    Export {
+        #[arg(long, value_enum)]
+        kind: Kind,
+        /// How far back, such as 10m, 1h or 7d. Does not matter for processes
+        #[arg(long, default_value = "1h", value_parser = duration)]
+        duration: Duration,
+        #[arg(long, short)]
+        output: PathBuf,
+        /// Replace the file if there is one
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Args)]
+struct Processes {
+    #[arg(long, default_value = "cpu", value_parser = report::sort_key)]
+    sort: SortKey,
+    /// Only processes with this in their name or ID
+    #[arg(long, default_value = "")]
+    filter: String,
+    /// How many to show. 0 shows all
+    #[arg(long, default_value_t = 10)]
+    top: usize,
+}
+
+#[derive(Args)]
+struct Metric {
+    /// cpu, memory, disk, second-disk, network, gpu, or a name from the CSV files
+    #[arg(long, default_value = "cpu", value_parser = metric)]
+    metric: usize,
+}
+
+#[derive(Args)]
+struct Moment {
+    #[command(flatten)]
+    metric: Metric,
+    #[command(flatten)]
+    at: At,
+}
+
+#[derive(Args)]
+struct At {
+    /// The moment in universal time, such as 2026-01-31T08:30:00Z. Otherwise the peak, or what an incident is about
+    #[arg(long, value_parser = format::from_utc)]
+    at: Option<SystemTime>,
+    /// How many programs to compare
+    #[arg(long, default_value_t = 5)]
+    top: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum Kind {
+    /// All resources, one row for each sample
+    Resources,
+    /// The busiest programs of each sample
+    Programs,
+    /// Processes that run now
+    Processes,
+    /// One-minute averages
+    Trends,
+}
+
+fn metric(text: &str) -> Result<usize, String> {
+    measures::find(text)
+}
+
+/// Such as `90s`, `10m`, `1h` or `7d`.
+fn duration(text: &str) -> Result<Duration, String> {
+    let wrong = || format!("Use a time up to {KEPT_DAYS}d, such as 90s, 10m, 1h or 7d.");
+    let text = text.trim();
+    let (number, unit) = text
+        .split_at_checked(text.len().saturating_sub(1))
+        .ok_or_else(wrong)?;
+    let unit: u64 = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3_600,
+        "d" => 86_400,
+        _ => return Err(wrong()),
+    };
+    let number: u64 = number.parse().map_err(|_| wrong())?;
+    let seconds = number.checked_mul(unit).ok_or_else(wrong)?;
+    let most = u64::from(KEPT_DAYS) * 86_400;
+    if (1..=most).contains(&seconds) {
+        Ok(Duration::from_secs(seconds))
+    } else {
+        Err(wrong())
+    }
+}
+
+fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "error".into()))
+        .with_writer(io::stderr)
+        .init();
+    let cli = Cli::parse();
+    let printed = run(&cli).and_then(|text| match io::stdout().write_all(text.as_bytes()) {
+        // Whoever read the output, such as `head`, has enough.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        written => written.map_err(|error| error.to_string()),
+    });
+    match printed {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: &Cli) -> Result<String, String> {
+    let now = SystemTime::now();
+    let (value, text): (Value, fn(&Value) -> String) = match &cli.command {
+        Command::Status(chosen) => return status(chosen, cli.json),
+        Command::Cpu => (section("cpu")?, text::cpu),
+        Command::Memory => (section("memory")?, text::memory),
+        Command::Gpu => (section("gpus")?, text::gpus),
+        Command::Disk => (section("disks")?, text::disks),
+        Command::Network => (section("networks")?, text::networks),
+        Command::Processes(chosen) => (processes(&live()?, chosen), text::processes),
+        Command::History { metric, duration } => {
+            let (history, devices) = detail(*duration, now)?;
+            let all = Page {
+                offset: 0,
+                limit: usize::MAX,
+                top: 0,
+            };
+            let range = (-duration.as_secs_f64(), 0.0);
+            let value = report::history(&history, &devices, metric.metric, range, all);
+            (report::now(value), text::history)
+        }
+        Command::Moment(chosen) => {
+            let (history, devices) = detail(MAX_DETAIL, now)?;
+            let at = chosen.at.at.map(|at| seconds_since(at, now));
+            let measure = chosen.metric.metric;
+            let moment = report::moment(&history, &devices, measure, at, chosen.at.top);
+            let moment = moment.ok_or("Nothing was recorded at that time.")?;
+            (report::now(moment), text::moment)
+        }
+        Command::Trends { metric, duration } => {
+            let (from, to) = minutes(*duration, now);
+            let measure = metric.metric;
+            let trends = Saved::open()?.reader()?.trends(MEASURES[measure].0, from)?;
+            let value = report::trends(measure, &trends, (from, to), to, usize::MAX);
+            (report::now(value), text::trends)
+        }
+        Command::Incidents { folder } => {
+            let folder = match folder {
+                Some(folder) if !folder.is_dir() => {
+                    return Err(format!("There is no folder {}.", folder.display()));
+                }
+                Some(folder) => folder.clone(),
+                None => Saved::open()?.captures(),
+            };
+            let value = report::incidents(&captures::list(&folder)?, usize::MAX);
+            (report::now(value), text::incidents)
+        }
+        Command::Incident { file, metric, at } => (incident(file, *metric, at)?, text::incident),
+        Command::Rules => {
+            let rules = report::rules(&Saved::open()?.settings);
+            (report::now(rules), text::rules)
+        }
+        Command::Recorder => (report::recorder(&Saved::open()?, now)?, text::recorder),
+        Command::Export {
+            kind,
+            duration,
+            output,
+            force,
+        } => return export(*kind, *duration, output, *force, now),
+    };
+    Ok(if cli.json { json(&value) } else { text(&value) })
+}
+
+fn json(value: &Value) -> String {
+    format!("{value:#}\n")
+}
+
+/// Seconds from `now` until a time, so negative before.
+fn seconds_since(time: SystemTime, now: SystemTime) -> f64 {
+    (milliseconds(time) - milliseconds(now)) as f64 / 1_000.0
+}
+
+/// Whole minutes since 1970, up to and with the present one.
+fn minutes(duration: Duration, now: SystemTime) -> (i64, i64) {
+    let to = milliseconds(now) / 60_000 + 1;
+    (to - (duration.as_secs().div_ceil(60)) as i64, to)
+}
+
+/// Readings of the last second. Rates need two passes.
+fn live() -> Result<Snapshot, String> {
+    let mut collector = SystemCollector::new().map_err(|error| error.to_string())?;
+    collector.collect();
+    thread::sleep(Duration::from_secs(1));
+    Ok(collector.collect())
+}
+
+/// The devices that the app shows, or its defaults when its settings cannot be read.
+fn devices(live: &Snapshot) -> Devices {
+    let settings = Saved::open().map_or_else(
+        |error| {
+            eprintln!("{error}");
+            Monitoring::default()
+        },
+        |saved| saved.settings,
+    );
+    Devices::new(&settings, &live.system)
+}
+
+fn section(part: &str) -> Result<Value, String> {
+    let live = live()?;
+    let snapshot = report::snapshot(&live.info, &live.system, &devices(&live));
+    Ok(report::section(snapshot, part))
+}
+
+fn list(live: &Snapshot) -> &[ProcessSample] {
+    live.processes.as_deref().unwrap_or_default()
+}
+
+fn processes(live: &Snapshot, chosen: &Processes) -> Value {
+    let query = ProcessQuery {
+        filter: chosen.filter.clone(),
+        sort: chosen.sort,
+        descending: !matches!(chosen.sort, SortKey::Name | SortKey::Pid),
+        ..Default::default()
+    };
+    let page = Page {
+        offset: 0,
+        limit: if chosen.top == 0 {
+            usize::MAX
+        } else {
+            chosen.top
+        },
+        top: 0,
+    };
+    report::processes(live.system.time, list(live), &query, page)
+}
+
+fn status(chosen: &Processes, as_json: bool) -> Result<String, String> {
+    let live = live()?;
+    let devices = devices(&live);
+    let processes = processes(&live, chosen);
+    if as_json {
+        let mut value = report::snapshot(&live.info, &live.system, &devices);
+        for key in ["running", "matching", "processes"] {
+            value[key] = processes[key].clone();
+        }
+        return Ok(json(&value));
+    }
+    let machine = text::machine(&live.info, &live.system, &devices);
+    Ok(format!("{machine}\n{}", text::processes(&processes)))
+}
+
+fn detail(duration: Duration, now: SystemTime) -> Result<(History, Devices), String> {
+    if duration > MAX_DETAIL {
+        return Err("Detailed history covers at most one hour. Use trends for more.".into());
+    }
+    let since = now.checked_sub(duration).unwrap_or(SystemTime::UNIX_EPOCH);
+    let (history, devices) = Saved::open()?.detail(since, now)?;
+    if history.is_empty() {
+        return Err("The app saved no detailed history in this time.".into());
+    }
+    Ok((history, devices))
+}
+
+fn incident(file: &Path, metric: Option<usize>, chosen: &At) -> Result<Value, String> {
+    let recording = Recording::open(file)
+        .map_err(|error| format!("{} could not be opened: {error}.", file.display()))?;
+    let (header, history, devices) = captures::review(recording);
+    let (subject, moment) = report::subject(&header);
+    let measure = metric.unwrap_or(subject);
+    let at = match (chosen.at, history.latest()) {
+        (Some(at), Some(last)) => {
+            let time = last.time.ok_or("This incident has no times.")?;
+            Some(last.elapsed + seconds_since(at, time))
+        }
+        // The moment belongs to the metric it was saved for.
+        _ => moment.filter(|_| measure == subject),
+    };
+    let moment = report::moment(&history, &devices, measure, at, chosen.top);
+    let mut value = report::incident(&header);
+    value["moment"] = moment.ok_or("The incident has no reading then.")?;
+    Ok(report::now(value))
+}
+
+fn export(
+    kind: Kind,
+    duration: Duration,
+    output: &Path,
+    force: bool,
+    now: SystemTime,
+) -> Result<String, String> {
+    if output.exists() && !force {
+        return Err(format!(
+            "{} exists. Add --force to replace it.",
+            output.display()
+        ));
+    }
+    let range = (-duration.as_secs_f64(), 0.0);
+    let text = match kind {
+        Kind::Resources => {
+            let (history, devices) = detail(duration, now)?;
+            csv::resources(&history, &devices, range.0, range.1)
+        }
+        Kind::Programs => csv::programs(&detail(duration, now)?.0, range.0, range.1),
+        Kind::Processes => {
+            let live = live()?;
+            csv::processes(list(&live), live.system.time)
+        }
+        Kind::Trends => {
+            let reader = Saved::open()?.reader()?;
+            let from = minutes(duration, now).0;
+            let all = MEASURES
+                .iter()
+                .map(|(key, _, _)| Ok((*key, reader.trends(key, from)?)));
+            csv::trends(&all.collect::<Result<Vec<_>, String>>()?)
+        }
+    };
+    settings::replace(output, text.as_bytes())
+        .map_err(|error| format!("{} could not be written: {error}.", output.display()))?;
+    Ok(format!("Saved {}.\n", output.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn the_arguments_are_consistent() {
+        Cli::command().debug_assert();
+        let parse = |line: &str| Cli::try_parse_from(line.split(' '));
+        assert!(parse("resourcemon history --metric cpu --duration 1h --json").is_ok());
+        assert!(parse("resourcemon --json processes --sort gpu-memory --top 0").is_ok());
+        assert!(parse("resourcemon history --metric temperature").is_err());
+        assert!(parse("resourcemon moment --at yesterday").is_err());
+        assert!(parse("resourcemon processes --sort size").is_err());
+        assert!(parse("resourcemon").is_err());
+    }
+
+    #[test]
+    fn durations_have_a_unit_and_a_limit() {
+        assert_eq!(duration("90s"), Ok(Duration::from_secs(90)));
+        assert_eq!(duration("7d"), Ok(Duration::from_secs(604_800)));
+        for wrong in [
+            "",
+            "5",
+            "0m",
+            "-1h",
+            "8d",
+            "1w",
+            "é",
+            "99999999999999999999d",
+        ] {
+            assert!(duration(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn minutes_end_with_the_present_one() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(600);
+        assert_eq!(minutes(Duration::from_secs(120), now), (9, 11));
+    }
+}

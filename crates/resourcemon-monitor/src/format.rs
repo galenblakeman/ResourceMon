@@ -41,6 +41,13 @@ pub fn utc(time: SystemTime) -> String {
     Timestamp::try_from(time).map_or_else(|_| String::new(), |time| format!("{time:.3}"))
 }
 
+/// A time as other programs write it, such as `2026-01-31T08:30:00Z`.
+pub fn from_utc(text: &str) -> Result<SystemTime, String> {
+    let time = text.trim().parse::<Timestamp>();
+    let time = time.map_err(|_| "Times look like 2026-01-31T08:30:00Z.".to_owned())?;
+    Ok(crate::measures::time(time.as_millisecond()))
+}
+
 /// A whole number with separators.
 pub fn count(value: u64) -> String {
     let digits = value.to_string();

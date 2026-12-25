@@ -14,7 +14,7 @@ Reviewed on 24 December 2026 for version 0.1.0.
 | Formulas in CSV files | A name that starts with `=`, `+`, `-` or `@` gets an apostrophe in front, so that a spreadsheet does not run it. |
 | Damaged database | It is renamed to `history.invalid.db`, reported, and a new one starts. A second copy of the program does not write to it. |
 | Ending processes | Only after a question that lists every process. The start time is checked on the open handle, so that a reused ID cannot end another program. |
-| Private data | Process names are shown and kept in memory for the latest snapshot. Command lines, users and window titles are not read. Program paths, which can contain a user name, stay in memory and are shown only in Properties and in copied details. The names of pinned programs are saved with the settings. Logs contain counter names and errors, not process names. |
+| Private data | Process names are shown and kept in memory for the latest snapshot. Window titles are not read. The command line and user of one process are read when someone opens its Properties or copies its details, and are never saved, logged or returned by the other programs. Program paths, which can contain a user name, stay in memory and are shown only in Properties and in copied details. The names of pinned programs are saved with the settings. Logs contain counter names and errors, not process names. |
 | Unsafe code | Only in `resourcemon-collectors/src/windows`, denied elsewhere by a lint. Ten parts: performance counters, DXGI, the interface table, the process list, the processor's rated speed, program files with their icons and windows, ending a process, high contrast, notifications, and bringing the window to the front. Sizes and pointers from Windows are checked against the buffer, and corrupt input is tested. |
 | Overflow | Counter differences use checked arithmetic, and sizes from Windows have upper limits. |
 | Unlimited growth | The queue holds 16 snapshots and history 7,200. The database holds at most 256 MiB, and 200 automatic captures are kept. Device and process tables drop entries that disappear. Memory was flat over a ten-minute run. |
@@ -22,12 +22,21 @@ Reviewed on 24 December 2026 for version 0.1.0.
 | Invalid values | Not-a-number and infinite values are dropped or sorted last; percentages are limited to 0–100. |
 | Bad settings file | Values are checked, and an unreadable file is kept and reported. |
 
-Malformed MCP requests do not apply until that part exists.
+Beside the app:
+
+| Risk | What is done |
+| --- | --- |
+| Malformed MCP requests | Unknown fields, wrong types and values out of range are refused, and tested with raw requests. A line is at most 1 MiB. The server goes on after each. |
+| Large answers | Every list has a limit, and an answer is at most 256 KiB. |
+| Paths from an MCP client | Only incident files, by name in the app's folder or by an absolute path on a local drive. Network and device paths are refused, because Windows would sign in to that computer. |
+| Text that instructs an AI agent | Names of processes and programs come from other software. The server tells clients to treat them as data. |
+| Private data | Answers have no command lines, users or program paths. They do name running programs, and an MCP client passes them to its model. |
+| Changes | All MCP tools only read. The command line writes only the file that `export` names, and replaces an existing one only with `--force`. |
 
 ## Dependencies
 
-`cargo audit` found no known vulnerability among 441 crates in `Cargo.lock`, which covers all platforms and tests. The
-Windows program uses 178.
+`cargo audit` found no known vulnerability among 476 crates in `Cargo.lock`, which covers all platforms and tests. The
+Windows app uses 179.
 
 Four crates are marked unmaintained, all on Linux only. None has a known vulnerability. Each has a replacement, but the
 libraries that bring them in have not switched yet:

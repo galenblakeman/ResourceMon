@@ -6,13 +6,13 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
     thread::{self, JoinHandle},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use resourcemon_core::{
     Fired, History, Metric, ProcessSample, Reading, Rules, SystemInfo, SystemSample,
 };
-use resourcemon_storage::Header;
+use resourcemon_storage::{Header, Recording};
 
 use crate::{
     devices::{Devices, Resource},
@@ -262,6 +262,24 @@ pub fn list(folder: &Path) -> Result<Vec<Incident>, String> {
     Ok(incidents)
 }
 
+/// What an incident is about, its readings, and the devices to show.
+pub fn review(recording: Recording) -> (Header, History, Devices) {
+    let (header, samples) = (recording.header, recording.samples);
+    let length = match (samples.first(), samples.last()) {
+        (Some(first), Some(last)) => last.elapsed - first.elapsed,
+        _ => 0.0,
+    };
+    // A little more, so that rounding does not drop the first one.
+    let span = Duration::try_from_secs_f64(length + 1.0).unwrap_or(Duration::MAX);
+    let mut history = History::new(span);
+    history.restore(samples, Duration::from_millis(header.interval_ms.into()));
+    let devices = match history.latest() {
+        Some(last) => Devices::new(&Monitoring::default(), last),
+        None => Devices::default(),
+    };
+    (header, history, devices)
+}
+
 /// The resource to show first for what a rule noticed.
 fn resource(metric: Metric) -> Resource {
     match metric {
@@ -381,10 +399,7 @@ fn describe(fired: &Fired, devices: &Devices) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use resourcemon_core::Rule;
-    use resourcemon_storage::Recording;
 
     use super::*;
 

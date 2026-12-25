@@ -49,7 +49,7 @@ Each feature ships in the app, the command line and the MCP server before the ne
 | Phase | Contents | State |
 | --- | --- | --- |
 | A. History | Stages 1 to 5 below | Done on Windows |
-| B. CLI and MCP foundation | Shared logic moves out of the window code. CLI: snapshots, processes, history, trends, incidents, export, as text and JSON. MCP: the same and capture rules, read-only | In progress |
+| B. CLI and MCP foundation | Shared logic moves out of the window code. CLI: snapshots, processes, history, trends, incidents, export, as text and JSON. MCP: the same and capture rules, read-only | Done on Windows |
 | C. Activity | Services, Connections, Usage and Startup in all three, and the owner of a port in MCP | |
 | D. Live terminal and recording | CLI: interactive monitor, incident watch. MCP: record, watch and compare incidents, diagnose | |
 | E. Deep Windows data | Network traffic by app, sensors, hardware info and Reliability in all three. MCP: crashes, system events, signatures | |

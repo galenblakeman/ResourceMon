@@ -6,5 +6,6 @@ mod database;
 mod recording;
 mod storage;
 
+pub use database::Bounds;
 pub use recording::{Header, Recording};
-pub use storage::{KEPT_DAYS, Storage};
+pub use storage::{KEPT_DAYS, Reader, Storage};

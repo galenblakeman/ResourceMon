@@ -1,7 +1,6 @@
 # ResourceMon
 
-A small, fast system monitor for Windows, macOS and Linux, written in Rust. It is a prototype that tests whether Rust
-and egui can replace [WinMon](https://github.com/galenblakeman/WinMon),
+A small, fast system monitor for Windows, macOS and Linux, written in Rust. It is meant to replace [WinMon](https://github.com/galenblakeman/WinMon),
 [MacMon](https://github.com/galenblakeman/MacMon) and [LnxMon](https://github.com/galenblakeman/LnxMon).
 
 ![Dashboard with six gauges and a chart of the last two minutes](docs/images/dashboard.png)
@@ -22,12 +21,39 @@ Install [Rust](https://rustup.rs) 1.95 or later. Windows also needs the Visual S
 workload, and macOS the Xcode command line tools.
 
 ```sh
-cargo run --release
+cargo run --release -p resourcemon-desktop
 ```
 
-The program is `target/release/resourcemon`. Settings are saved in `ResourceMon/settings.toml` in your configuration
+`cargo build --release` builds three programs in `target/release`: `resourcemon-desktop` is the app, `resourcemon` the
+command line, and `resourcemon-mcp` the server for AI agents. Settings are saved in `ResourceMon/settings.toml` in your configuration
 folder: `%APPDATA%`, `~/Library/Application Support` or `~/.config`. Set `RESOURCEMON_SETTINGS` to use another file, and
 `RUST_LOG=debug` to log details to standard error. Saved history and incidents are in the same folder as the settings.
+
+## Command line
+
+```sh
+resourcemon status
+resourcemon processes --sort memory --top 20
+resourcemon trends --metric cpu --duration 7d
+resourcemon history --metric disk --duration 1h
+resourcemon incidents
+resourcemon export --kind trends --duration 7d --output trends.csv
+```
+
+`resourcemon help` lists everything. `--json` prints JSON for other programs. Trends and history come from what the app
+saved, so it must have run. The exit code is 0, 1 after a failure and 2 for wrong arguments.
+
+## MCP server
+
+An MCP client starts `resourcemon-mcp` itself and talks to it over standard input and output:
+
+```json
+{ "mcpServers": { "resourcemon": { "command": "/path/to/resourcemon-mcp" } } }
+```
+
+It has eleven tools for current readings, processes, history, trends, incidents and capture rules. All of them only read.
+They never return command lines, user names or paths. The client passes the answers, which name running programs, to
+its AI model.
 
 ## Documentation
 

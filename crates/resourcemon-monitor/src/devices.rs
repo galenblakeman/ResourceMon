@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use resourcemon_core::{DiskSample, GpuSample, NetworkSample, SystemInfo, SystemSample};
+use resourcemon_core::{DiskSample, GpuSample, NetworkSample, SortKey, SystemInfo, SystemSample};
 
 use serde::{Deserialize, Serialize};
 
@@ -83,6 +83,16 @@ impl Resource {
             Self::SecondDisk => "second-disk",
             Self::Network => "network",
             Self::Gpu => "gpu",
+        }
+    }
+
+    /// What ranks programs by their use of it.
+    pub fn sort_key(self) -> SortKey {
+        match self {
+            Self::Cpu => SortKey::Cpu,
+            Self::Memory => SortKey::Memory,
+            Self::Disk | Self::SecondDisk | Self::Network => SortKey::Io,
+            Self::Gpu => SortKey::Gpu,
         }
     }
 }

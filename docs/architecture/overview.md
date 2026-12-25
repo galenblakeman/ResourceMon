@@ -57,8 +57,14 @@ most 12 in a pass, so icons can follow a moment later.
 **Settings** are a TOML file, written to a temporary file and then renamed. A file that cannot be read is kept as
 `settings.invalid.toml` and reported in the window, and the app starts with defaults.
 
-## Adding a client
+## The other programs
 
-The CLI and MCP server will depend on `resourcemon-core`, `resourcemon-collectors` and `resourcemon-storage`, not on the
-desktop. A
-one-off reading calls `collect` twice, because rates need two passes. A long-running client uses `Sampler`.
+`resourcemon-monitor` holds what the three programs share. Its `report` makes every JSON answer; see
+[ADR 0007](../adr/0007-command-line-and-mcp-server.md).
+
+**The command line** calls `collect` twice for a reading of now, a second apart, because rates need two passes. For the past it
+opens the database read-only. Text output is made from the same answer that `--json` prints. Control characters in names
+are replaced, so that a program's name cannot change the terminal.
+
+**The MCP server** starts one `Sampler` with the first request about now, and stops it after 30 idle seconds. Requests are
+handled on one thread. A request is at most 1 MiB and an answer 256 KiB.

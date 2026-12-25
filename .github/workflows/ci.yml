@@ -64,12 +64,16 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo build --release --workspace --locked
       - run: cargo run --release --locked --example measure -- 5
+      - run: target/release/resourcemon status
+      - run: target/release/resourcemon status --json
       # For testing only. Nothing is signed or published.
       - uses: actions/upload-artifact@v7
         with:
           name: resourcemon-${{ matrix.target }}
           path: |
             target/release/resourcemon
-            target/release/resourcemon.exe
+            target/release/resourcemon-desktop
+            target/release/resourcemon-mcp
+            target/release/*.exe
           if-no-files-found: error
           retention-days: 14

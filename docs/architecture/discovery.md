@@ -30,7 +30,7 @@ were read only.
 | Process GPU, disk and thread columns | yes | yes | yes | yes | Keep |
 | Process grouping, tree, pinning, actions | yes | yes | yes, tree not checked | yes | Keep |
 | History after closing | yes | yes | yes | yes | Keep |
-| CLI and MCP server | yes | yes | yes | no | Deferred |
+| CLI and MCP server | yes | yes | yes | yes | See the [parity checklist](../roadmap/parity.md) |
 | Incidents and capture rules | yes | yes | yes | yes, without rules for temperature, services and paging | Keep |
 | Alerts | yes | yes | not checked | yes | Keep |
 | Connections and traffic per app | yes | yes | yes | no | Deferred: differs on every platform |

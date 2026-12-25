@@ -1,0 +1,711 @@
+//! Answers as JSON, the same from the command line and the MCP server.
+//!
+//! Amounts are plain numbers in the unit that their name ends with, times are universal, and `null` means that a
+//! reading is unavailable. Command lines, user names and paths are never part of an answer.
+
+use std::time::SystemTime;
+
+use resourcemon_core::{
+    DiskSample, GpuSample, History, NetworkSample, Periods, ProcessQuery, ProcessSample, SortKey,
+    SystemInfo, SystemSample, Trend, arrange, compare,
+};
+use resourcemon_storage::{Bounds, Header, Reader};
+use serde_json::{Map, Value, json};
+
+use crate::{
+    captures::{self, Incident},
+    devices::{Devices, Resource},
+    format,
+    measures::{self, MEASURES, time},
+    saved::Saved,
+    settings::Monitoring,
+};
+
+/// Goes up when the meaning of a field changes or one goes away.
+pub const SCHEMA: u32 = 1;
+/// Names come from other programs and from files, so they have a limit.
+const MAX_NAME: usize = 256;
+
+/// What processes can be sorted by.
+pub const SORTS: [(&str, SortKey); 9] = [
+    ("cpu", SortKey::Cpu),
+    ("memory", SortKey::Memory),
+    ("gpu", SortKey::Gpu),
+    ("io", SortKey::Io),
+    ("threads", SortKey::Threads),
+    ("handles", SortKey::Handles),
+    ("gpu-memory", SortKey::GpuMemory),
+    ("name", SortKey::Name),
+    ("pid", SortKey::Pid),
+];
+
+pub fn sort_key(name: &str) -> Result<SortKey, String> {
+    let found = SORTS.iter().find(|(key, _)| *key == name.trim());
+    found.map(|(_, key)| *key).ok_or_else(|| {
+        let names = SORTS.map(|(key, _)| key).join(", ");
+        format!("Processes cannot be sorted by that. Use {names}.")
+    })
+}
+
+/// Part of a longer list.
+#[derive(Debug, Clone, Copy)]
+pub struct Page {
+    pub offset: usize,
+    pub limit: usize,
+    /// How many programs to name for each moment.
+    pub top: usize,
+}
+
+/// Three decimals are more than any reading is worth.
+fn number(value: Option<impl Into<f64>>) -> Value {
+    let value = value.map(Into::into).filter(|value| value.is_finite());
+    value.map_or(Value::Null, |value| {
+        json!((value * 1_000.0).round() / 1_000.0)
+    })
+}
+
+fn name(text: &str) -> String {
+    text.chars().take(MAX_NAME).collect()
+}
+
+fn utc(time: Option<SystemTime>) -> Value {
+    time.map_or(Value::Null, |time| json!(format::utc(time)))
+}
+
+/// Adds what every answer has.
+fn answer(when: Option<SystemTime>, mut value: Value) -> Value {
+    value["schema_version"] = json!(SCHEMA);
+    value["timestamp_utc"] = utc(when);
+    value
+}
+
+/// Everything about the machine in one sample.
+pub fn snapshot(info: &SystemInfo, sample: &SystemSample, devices: &Devices) -> Value {
+    let selected = |resource| devices.disk(resource, sample).map(|disk| name(&disk.id));
+    answer(
+        sample.time,
+        json!({
+            "system": {
+                "os": info.os,
+                "architecture": info.architecture,
+                "uptime_seconds": sample.uptime_seconds,
+            },
+            "cpu": cpu(info, sample),
+            "memory": memory(sample),
+            "disks": sample.disks.iter().map(disk).collect::<Vec<_>>(),
+            "networks": sample.networks.iter().map(network).collect::<Vec<_>>(),
+            "gpus": sample.gpus.iter().map(gpu).collect::<Vec<_>>(),
+            // What the gauges of the app show.
+            "selected": {
+                "disk": selected(Resource::Disk),
+                "second_disk": selected(Resource::SecondDisk),
+                "network": devices.network(sample).map(|network| name(&network.id)),
+                "gpu": devices.gpu(sample).map(|gpu| name(&gpu.name)),
+            },
+        }),
+    )
+}
+
+/// One part of a [`snapshot`].
+pub fn section(mut snapshot: Value, part: &str) -> Value {
+    let mut value = json!({});
+    for key in ["schema_version", "timestamp_utc", part] {
+        value[key] = snapshot[key].take();
+    }
+    value
+}
+
+fn cpu(info: &SystemInfo, sample: &SystemSample) -> Value {
+    let cpu = &sample.cpu;
+    json!({
+        "model": info.cpu_model,
+        "physical_cores": info.physical_cores,
+        "logical_processors": info.logical_processors,
+        "percent": number(cpu.total),
+        "kernel_percent": number(cpu.kernel),
+        "clock_mhz": number(cpu.clock_mhz),
+        "logical_percent": cpu.logical.iter().map(|value| number(Some(*value))).collect::<Vec<_>>(),
+    })
+}
+
+fn memory(sample: &SystemSample) -> Value {
+    let memory = &sample.memory;
+    if memory.total == 0 {
+        return Value::Null;
+    }
+    json!({
+        "total_bytes": memory.total,
+        "used_bytes": memory.used,
+        "available_bytes": memory.available,
+        "used_percent": number(memory.used_percent()),
+        "swap_total_bytes": memory.swap_total,
+        "swap_used_bytes": memory.swap_used,
+        "committed_bytes": memory.committed,
+        "commit_limit_bytes": memory.commit_limit,
+        "committed_percent": number(memory.committed_percent()),
+    })
+}
+
+fn disk(disk: &DiskSample) -> Value {
+    json!({
+        "id": name(&disk.id),
+        "name": name(&disk.name),
+        "total_bytes": disk.total,
+        "available_bytes": disk.available,
+        "active_percent": number(disk.active),
+        "read_bytes_per_second": number(disk.read),
+        "write_bytes_per_second": number(disk.write),
+        "response_milliseconds": number(disk.response_ms),
+    })
+}
+
+fn network(network: &NetworkSample) -> Value {
+    json!({
+        "name": name(&network.id),
+        "receive_bytes_per_second": number(network.receive),
+        "send_bytes_per_second": number(network.transmit),
+        "received_bytes": network.total_received,
+        "sent_bytes": network.total_transmitted,
+        "link_bits_per_second": network.link_bits_per_second,
+    })
+}
+
+fn gpu(gpu: &GpuSample) -> Value {
+    json!({
+        "name": name(&gpu.name),
+        "percent": number(gpu.usage),
+        "memory_used_bytes": gpu.memory_used,
+        "memory_total_bytes": gpu.memory_total,
+    })
+}
+
+/// A page of the processes that a query finds.
+pub fn processes(
+    when: Option<SystemTime>,
+    processes: &[ProcessSample],
+    query: &ProcessQuery,
+    page: Page,
+) -> Value {
+    let rows = arrange(processes, query).shown;
+    let shown = rows.iter().skip(page.offset).take(page.limit);
+    let shown: Vec<Value> = shown
+        .flat_map(|row| &row.members)
+        .map(|index| process(&processes[*index]))
+        .collect();
+    answer(
+        when,
+        json!({
+            "running": processes.len(),
+            "matching": rows.len(),
+            "next_offset": next(page, rows.len()),
+            "processes": shown,
+        }),
+    )
+}
+
+fn next(page: Page, count: usize) -> Option<usize> {
+    Some(page.offset.saturating_add(page.limit)).filter(|next| *next < count)
+}
+
+fn process(process: &ProcessSample) -> Value {
+    let usage = &process.usage;
+    json!({
+        "pid": process.key.pid,
+        // As text, because many programs read numbers in JSON with too few digits for it.
+        "start_token": process.key.started.to_string(),
+        "name": name(&process.name),
+        "title": name(process.title()),
+        "responding": process.hung.map(|hung| !hung),
+        "cpu_percent": number(usage.cpu),
+        "gpu_percent": number(usage.gpu),
+        "memory_bytes": usage.memory,
+        "gpu_memory_bytes": usage.gpu_memory,
+        "read_bytes_per_second": number(usage.read),
+        "write_bytes_per_second": number(usage.write),
+        "threads": usage.threads,
+        "handles": usage.handles,
+    })
+}
+
+/// One process with what started it. `token` makes sure that the ID was not given to another process since.
+pub fn details(
+    when: Option<SystemTime>,
+    processes: &[ProcessSample],
+    pid: u32,
+    token: Option<&str>,
+) -> Result<Value, String> {
+    let mut all = processes.iter();
+    let found = all.find(|process| process.key.pid == pid);
+    let found = found.ok_or("No process has this ID now.")?;
+    if token.is_some_and(|token| token != found.key.started.to_string()) {
+        return Err("The process ended, and another one has its ID now.".into());
+    }
+    let parent = processes.iter().find(|parent| {
+        // A parent that started later only has the ID of the real one, which ended.
+        Some(parent.key.pid) == found.parent && parent.key.started <= found.key.started
+    });
+    let mut value = process(found);
+    let program = found.program.as_deref();
+    value["parent_pid"] = json!(found.parent);
+    value["parent_name"] = json!(parent.map(|parent| name(&parent.name)));
+    value["publisher"] = json!(program.and_then(|p| p.publisher.as_deref()).map(name));
+    value["version"] = json!(program.and_then(|p| p.version.as_deref()).map(name));
+    let children = processes.iter().filter(|child| {
+        child.parent == Some(pid)
+            && child.key != found.key
+            && child.key.started >= found.key.started
+    });
+    value["children"] = json!(children.count());
+    Ok(answer(when, json!({ "process": value })))
+}
+
+/// What a kind of ranking measures, for lists of programs.
+fn ranked_by(key: SortKey) -> &'static str {
+    match key {
+        SortKey::Memory => "memory_bytes",
+        SortKey::Io => "io_bytes_per_second",
+        SortKey::Gpu => "gpu_percent",
+        _ => "cpu_percent",
+    }
+}
+
+/// The sample with the highest reading of a measure, the newest if there are several.
+fn peak<'a>(
+    samples: impl Iterator<Item = &'a SystemSample>,
+    devices: &Devices,
+    measure: usize,
+) -> Option<(&'a SystemSample, f64)> {
+    samples
+        .filter_map(|sample| Some((sample, measures::value(devices, sample, measure)?)))
+        .filter(|(_, value)| value.is_finite())
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// Every sample of one measure between two moments, a page at a time.
+pub fn history(
+    history: &History,
+    devices: &Devices,
+    measure: usize,
+    (from, to): (f64, f64),
+    page: Page,
+) -> Value {
+    let (metric, resource, part) = MEASURES[measure];
+    let key = resource.sort_key();
+    let reading = |sample: &SystemSample| measures::value(devices, sample, measure);
+    let parts = history.unbroken(from, to);
+    let samples = || parts.iter().flatten().copied();
+    let count = samples().count();
+    let values: Vec<f64> = samples().filter_map(reading).collect();
+    let average = values.iter().sum::<f64>() / values.len() as f64;
+    let peak = peak(samples(), devices, measure);
+    let points = parts.iter().enumerate().flat_map(|(part, samples)| {
+        let samples = samples.iter().enumerate();
+        samples.map(move |(index, sample)| (part > 0 && index == 0, *sample))
+    });
+    let points = points.skip(page.offset).take(page.limit);
+    let points = points.map(|(after_gap, sample)| {
+        let mut point = json!({
+            "timestamp_utc": utc(sample.time),
+            "value": number(reading(sample)),
+            "after_gap": after_gap,
+        });
+        if page.top > 0 {
+            let mut apps: Vec<_> = sample.apps.top.iter().collect();
+            let value = |app: &&resourcemon_core::App| app.value(key).unwrap_or(-1.0);
+            apps.sort_by(|a, b| value(b).total_cmp(&value(a)));
+            let apps = apps.into_iter().filter(|app| app.value(key).is_some());
+            let programs = apps.take(page.top).map(|app| {
+                json!({
+                    "name": name(&app.name),
+                    "processes": app.processes,
+                    "value": number(app.value(key)),
+                })
+            });
+            point["programs"] = programs.collect();
+        }
+        point
+    });
+    json!({
+        "metric": metric,
+        "label": measures::name(devices, resource, part),
+        "programs_ranked_by": ranked_by(key),
+        "first_utc": utc(samples().next().and_then(|sample| sample.time)),
+        "last_utc": utc(samples().last().and_then(|sample| sample.time)),
+        "average": number(Some(average)),
+        "peak": number(peak.map(|(_, value)| value)),
+        "peak_utc": utc(peak.and_then(|(sample, _)| sample.time)),
+        "observations": count,
+        "next_offset": next(page, count),
+        "points": points.collect::<Vec<_>>(),
+    })
+}
+
+fn periods(periods: &Periods) -> Value {
+    let mean = |index: usize| {
+        periods.0[index].map_or(
+            Value::Null,
+            |mean| json!({ "average": number(Some(mean.value)), "samples": mean.samples }),
+        )
+    };
+    json!({
+        "before": mean(0),
+        "during": mean(1),
+        "after": mean(2),
+        "change": number(periods.change()),
+    })
+}
+
+/// The ten seconds around a moment beside those before and after, for the machine and for the programs that changed
+/// most. Without a moment, the peak. `None` if nothing was recorded then.
+pub fn moment(
+    history: &History,
+    devices: &Devices,
+    measure: usize,
+    at: Option<f64>,
+    top: usize,
+) -> Option<Value> {
+    let (metric, resource, part) = MEASURES[measure];
+    let sample = match at {
+        // Samples are at most five seconds apart.
+        Some(at) => history
+            .nearest(at)
+            .filter(|sample| (sample.elapsed - at).abs() <= 3.0)?,
+        None => peak(history.samples(), devices, measure)?.0,
+    };
+    let at = sample.elapsed;
+    let key = resource.sort_key();
+    let mut value = periods(&Periods::new(history, at, |sample| {
+        measures::value(devices, sample, measure)
+    }));
+    let programs = compare(history, at, key, top);
+    let programs = programs.iter().map(|(program, changes)| {
+        let mut value = periods(changes);
+        value["name"] = json!(name(program));
+        value
+    });
+    value["programs"] = programs.collect();
+    value["metric"] = json!(metric);
+    value["label"] = json!(measures::name(devices, resource, part));
+    value["programs_ranked_by"] = json!(ranked_by(key));
+    value["at_utc"] = utc(sample.time);
+    value["value"] = number(measures::value(devices, sample, measure));
+    Some(value)
+}
+
+/// What minutes add up to. `minutes` is how many there could be.
+fn summary(trends: &[Trend], minutes: i64) -> Map<String, Value> {
+    let seconds: f64 = trends.iter().map(|trend| trend.seconds).sum();
+    let sum: f64 = trends
+        .iter()
+        .map(|trend| trend.average * trend.seconds)
+        .sum();
+    let peak = trends.iter().max_by(|a, b| a.most.total_cmp(&b.most));
+    let mut summary = Map::new();
+    let coverage = 100.0 * seconds / (minutes.max(1) * 60) as f64;
+    summary.insert("observed_seconds".into(), number(Some(seconds)));
+    summary.insert("coverage_percent".into(), number(Some(coverage.min(100.0))));
+    summary.insert(
+        "average".into(),
+        number((seconds > 0.0).then_some(sum / seconds)),
+    );
+    summary.insert("peak".into(), number(peak.map(|trend| trend.most)));
+    summary.insert("peak_utc".into(), utc(peak.map(|trend| time(trend.peak))));
+    let device = peak.map(|trend| name(&trend.device));
+    summary.insert("peak_device".into(), json!(device));
+    summary
+}
+
+fn minute(minute: i64) -> Value {
+    utc(Some(time(minute.saturating_mul(60_000))))
+}
+
+/// The one-minute averages of a measure from one minute until before another. `trends` are in order and can go beyond
+/// them. The points are the newest `limit` minutes before the minute `before`, with where to go on for older ones.
+pub fn trends(
+    measure: usize,
+    trends: &[Trend],
+    (from, to): (i64, i64),
+    before: i64,
+    limit: usize,
+) -> Value {
+    let within = |trend: &&Trend| (from..to).contains(&trend.minute);
+    let all: Vec<Trend> = trends.iter().filter(within).cloned().collect();
+    let older = &all[..all.partition_point(|trend| trend.minute < before)];
+    let page = &older[older.len().saturating_sub(limit)..];
+    let points = page.iter().map(|trend| {
+        json!({
+            "minute_utc": minute(trend.minute),
+            "device": name(&trend.device),
+            "average": number(Some(trend.average)),
+            "least": number(Some(trend.least)),
+            "most": number(Some(trend.most)),
+            "peak_utc": utc(Some(time(trend.peak))),
+            "observed_seconds": number(Some(trend.seconds)),
+        })
+    });
+    let mut value = trend_summary(measure, &all, (from, to));
+    value["points"] = points.collect();
+    let more = page.first().filter(|_| page.len() < older.len());
+    value["next_before_utc"] = more.map_or(Value::Null, |first| minute(first.minute));
+    value
+}
+
+/// As [`trends`], without the minutes.
+pub fn trend_summary(measure: usize, trends: &[Trend], (from, to): (i64, i64)) -> Value {
+    let within = |trend: &&Trend| (from..to).contains(&trend.minute);
+    let all: Vec<Trend> = trends.iter().filter(within).cloned().collect();
+    let mut value = Value::Object(summary(&all, to - from));
+    value["metric"] = json!(MEASURES[measure].0);
+    value["from_utc"] = minute(from);
+    value["to_utc"] = minute(to);
+    value
+}
+
+pub fn incidents(incidents: &[Incident], limit: usize) -> Value {
+    let shown = incidents.iter().take(limit).map(|incident| {
+        let file = incident.path.file_name().unwrap_or_default();
+        json!({
+            "file": file.to_string_lossy(),
+            "saved_utc": utc(Some(incident.time)),
+            "reason": name(&incident.reason),
+        })
+    });
+    json!({ "incidents": shown.collect::<Vec<_>>(), "more": incidents.len() > limit })
+}
+
+/// The measure and the moment that an incident is about.
+pub fn subject(header: &Header) -> (usize, Option<f64>) {
+    (measures::find(&header.resource).unwrap_or(0), header.moment)
+}
+
+pub fn incident(header: &Header) -> Value {
+    json!({
+        "saved_utc": utc(header.saved),
+        "reason": name(&header.reason),
+        "interval_milliseconds": header.interval_ms,
+        "os": name(&header.info.os),
+        "cpu_model": name(&header.info.cpu_model),
+    })
+}
+
+/// The rules of the app for captures and alerts.
+pub fn rules(settings: &Monitoring) -> Value {
+    let devices = Devices::new(settings, &SystemSample::default());
+    let rules = settings.rules.iter().map(|rule| {
+        let limited = rule.metric.has_limit();
+        json!({
+            "metric": rule.metric,
+            "label": captures::name(rule.metric, &devices),
+            "program": (!rule.program.is_empty()).then(|| name(&rule.program)),
+            "on": rule.on,
+            "limit": limited.then_some(rule.limit),
+            "unit": limited.then(|| captures::unit(rule.metric).trim()),
+            "seconds": rule.seconds,
+            "only_notifies": rule.alert_only,
+        })
+    });
+    json!({
+        "watching": settings.capture,
+        "cooldown_minutes": settings.cooldown_minutes,
+        "announces_captures": settings.notify,
+        "rules": rules.collect::<Vec<_>>(),
+    })
+}
+
+/// Whether the app saves readings, and how recent they are.
+pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
+    let bounds = match Reader::open(&saved.folder)? {
+        Some(reader) => reader.bounds()?,
+        None => Bounds::default(),
+    };
+    let newest = bounds.newest.map(time);
+    let last = bounds
+        .minutes
+        .map(|(_, last)| time(last.saturating_add(1).saturating_mul(60_000)));
+    // Both are saved once a minute, about finished minutes.
+    let recent = [newest, last].into_iter().flatten().any(|time| {
+        now.duration_since(time)
+            .is_ok_and(|age| age.as_secs() <= 150)
+    });
+    let settings = &saved.settings;
+    Ok(answer(
+        Some(now),
+        json!({
+            "saves_detailed_history": settings.keep_history,
+            "saves_trends": settings.keep_trends,
+            "interval_milliseconds": settings.interval_ms,
+            "newest_detail_utc": utc(newest),
+            "first_trend_utc": bounds.minutes.map(|(first, _)| minute(first)),
+            "last_trend_utc": bounds.minutes.map(|(_, last)| minute(last)),
+            // Says nothing about whether the app still runs.
+            "has_recent_observations": recent,
+        }),
+    ))
+}
+
+/// Adds the version and the present time to an answer about the past.
+pub fn now(value: Value) -> Value {
+    answer(Some(SystemTime::now()), value)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::Arc, time::Duration};
+
+    use resourcemon_core::{Program, Usage};
+
+    use super::*;
+
+    fn sample(second: u64, cpu: Option<f32>) -> SystemSample {
+        let mut sample = SystemSample {
+            elapsed: second as f64,
+            time: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(second)),
+            ..Default::default()
+        };
+        sample.cpu.total = cpu;
+        sample
+    }
+
+    fn page(offset: usize, limit: usize) -> Page {
+        Page {
+            offset,
+            limit,
+            top: 0,
+        }
+    }
+
+    #[test]
+    fn unavailable_is_null_and_not_zero() {
+        let mut sample = sample(0, None);
+        sample.disks.push(DiskSample::default());
+        let info = SystemInfo::default();
+        let value = snapshot(&info, &sample, &Devices::default());
+        assert_eq!(value["cpu"]["percent"], Value::Null);
+        assert_eq!(value["memory"], Value::Null);
+        assert_eq!(value["disks"][0]["read_bytes_per_second"], Value::Null);
+        assert_eq!(value["timestamp_utc"], "1970-01-01T00:00:00.000Z");
+        let cpu = section(value, "cpu");
+        assert_eq!(cpu["schema_version"], SCHEMA);
+        assert!(cpu["cpu"].is_object() && cpu["disks"].is_null());
+        assert_eq!(number(Some(f64::NAN)), Value::Null);
+    }
+
+    fn started(pid: u32, parent: Option<u32>, started: u64) -> ProcessSample {
+        ProcessSample {
+            key: resourcemon_core::ProcessKey { pid, started },
+            parent,
+            name: format!("p{pid}").into(),
+            program: Some(Arc::new(Program {
+                path: "C:\\Users\\somebody\\secret.exe".into(),
+                ..Default::default()
+            })),
+            usage: Usage {
+                cpu: Some(pid as f32),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn processes_come_in_pages_without_paths() {
+        let all = [
+            started(1, None, 5),
+            started(2, Some(1), 9),
+            started(3, Some(2), 4),
+        ];
+        let query = ProcessQuery::default();
+        let value = processes(None, &all, &query, page(0, 2));
+        assert_eq!(value["processes"][0]["pid"], 3);
+        assert_eq!(
+            (&value["matching"], &value["next_offset"]),
+            (&json!(3), &json!(2))
+        );
+        let rest = processes(None, &all, &query, page(2, 2));
+        assert_eq!(rest["processes"].as_array().unwrap().len(), 1);
+        assert_eq!(rest["next_offset"], Value::Null);
+        assert!(!value.to_string().contains("somebody"));
+
+        let two = details(None, &all, 2, Some("9")).unwrap();
+        assert_eq!(two["process"]["parent_name"], "p1");
+        assert_eq!(
+            two["process"]["children"], 0,
+            "the third one started before it"
+        );
+        assert!(!two.to_string().contains("somebody"));
+        let three = details(None, &all, 3, None).unwrap();
+        assert_eq!(three["process"]["parent_name"], Value::Null);
+        assert!(details(None, &all, 2, Some("8")).is_err());
+        assert!(details(None, &all, 4, None).is_err());
+    }
+
+    #[test]
+    fn history_tells_gaps_peaks_and_what_changed() {
+        let mut kept = History::new(Duration::from_secs(600));
+        for second in (0..40).chain(60..100) {
+            let cpu = if (75..80).contains(&second) {
+                90.0
+            } else {
+                10.0
+            };
+            let cpu = (second != 3).then_some(cpu);
+            kept.push(sample(second, cpu), Duration::from_secs(1));
+        }
+        let devices = Devices::default();
+        let value = history(&kept, &devices, 0, (0.0, 99.0), page(39, 2));
+        assert_eq!(value["observations"], 80);
+        assert_eq!(value["peak"], 90.0);
+        assert_eq!(value["points"][0]["after_gap"], false);
+        assert_eq!(value["points"][1]["after_gap"], true);
+        assert_eq!(value["next_offset"], 41);
+        let none = history(&kept, &devices, 0, (45.0, 50.0), page(0, 5));
+        assert_eq!(
+            (&none["average"], &none["peak"]),
+            (&Value::Null, &Value::Null)
+        );
+
+        let at = moment(&kept, &devices, 0, Some(77.0), 3).unwrap();
+        assert_eq!(at["before"]["average"], 10.0);
+        assert!(at["change"].as_f64().unwrap() > 30.0);
+        assert!(moment(&kept, &devices, 0, Some(50.0), 3).is_none());
+        let highest = moment(&kept, &devices, 0, None, 3).unwrap();
+        assert_eq!(highest["value"], 90.0);
+    }
+
+    #[test]
+    fn trends_are_weighted_by_what_was_observed() {
+        let trend = |minute, average, seconds| Trend {
+            minute,
+            device: "".into(),
+            average,
+            least: average,
+            most: average,
+            peak: minute * 60_000,
+            seconds,
+        };
+        let all = [
+            trend(1, 100.0, 60.0),
+            trend(2, 10.0, 60.0),
+            trend(3, 40.0, 30.0),
+        ];
+        let value = trends(0, &all, (2, 5), 5, 1);
+        assert_eq!(value["average"], 20.0);
+        assert_eq!(value["coverage_percent"], 50.0);
+        assert_eq!(value["points"].as_array().unwrap().len(), 1);
+        assert_eq!(value["next_before_utc"], "1970-01-01T00:03:00.000Z");
+        let older = trends(0, &all, (2, 5), 3, 1);
+        assert_eq!(older["points"][0]["average"], 10.0);
+        assert_eq!(older["average"], 20.0, "of the whole time");
+        assert_eq!(older["next_before_utc"], Value::Null);
+        let empty = trends(0, &[], (0, 5), 5, 9);
+        assert_eq!(empty["average"], Value::Null);
+    }
+
+    #[test]
+    fn rules_are_listed_with_their_units() {
+        let value = rules(&Monitoring::default());
+        assert_eq!(value["watching"], false);
+        assert_eq!(value["rules"][0]["metric"], "cpu");
+        assert_eq!(value["rules"][0]["unit"], "%");
+    }
+}

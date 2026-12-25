@@ -1,0 +1,478 @@
+//! Answers as text for people. Everything here comes from the same answers that `--json` prints.
+
+use std::fmt::Write;
+
+use resourcemon_core::{SystemInfo, SystemSample};
+use resourcemon_monitor::{
+    Devices, format,
+    measures::{self, MEASURES},
+};
+use serde_json::Value;
+
+/// Lines that a long time is shown in.
+const LINES: usize = 20;
+/// Longer names are cut.
+const WIDTH: usize = 40;
+/// Reasons are sentences.
+const SENTENCE: usize = 100;
+
+/// Names come from other programs. Control characters in them could change the terminal.
+fn clean(text: &str) -> String {
+    cut(text, WIDTH)
+}
+
+fn cut(text: &str, width: usize) -> String {
+    let mut shown: String = text
+        .chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .take(width)
+        .collect();
+    if text.chars().nth(width).is_some() {
+        shown.pop();
+        shown.push('…');
+    }
+    shown
+}
+
+/// Columns side by side, the first `left` of them starting at the left.
+fn table(left: usize, head: &[&str], rows: Vec<Vec<String>>) -> String {
+    let head = head.iter().map(|cell| (*cell).to_owned()).collect();
+    let rows: Vec<Vec<String>> = std::iter::once(head).chain(rows).collect();
+    let count = |cell: &String| cell.chars().count();
+    let columns = rows[0].len();
+    let widths: Vec<usize> = (0..columns)
+        .map(|column| {
+            rows.iter()
+                .map(|row| count(&row[column]))
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let mut text = String::new();
+    for row in rows {
+        let mut line = String::new();
+        for (column, (cell, width)) in row.iter().zip(&widths).enumerate() {
+            let space = " ".repeat(width - count(cell));
+            let gap = if column > 0 { "  " } else { "" };
+            if column < left {
+                line += &format!("{gap}{cell}{space}");
+            } else {
+                line += &format!("{gap}{space}{cell}");
+            }
+        }
+        text += line.trim_end();
+        text.push('\n');
+    }
+    text
+}
+
+fn pairs(pairs: &[(&str, String)]) -> String {
+    let width = pairs.iter().map(|(name, _)| name.chars().count()).max();
+    let width = width.unwrap_or(0) + 2;
+    let mut text = String::new();
+    for (name, value) in pairs {
+        // Writing to a string cannot fail.
+        let _ = writeln!(text, "{name:width$}{value}");
+    }
+    text
+}
+
+fn name(value: &Value) -> String {
+    value.as_str().map_or(format::MISSING.into(), clean)
+}
+
+fn sentence(value: &Value) -> String {
+    cut(value.as_str().unwrap_or_default(), SENTENCE)
+}
+
+fn percent(value: &Value) -> String {
+    format::percent(value.as_f64().map(|value| value as f32))
+}
+
+fn bytes(value: &Value) -> String {
+    format::bytes(value.as_u64())
+}
+
+fn rate(value: &Value) -> String {
+    format::rate(value.as_f64())
+}
+
+fn count(value: &Value) -> String {
+    value.as_u64().map_or(format::MISSING.into(), format::count)
+}
+
+fn items(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+
+/// A universal time from an answer as local time.
+fn local(value: &Value) -> String {
+    let time = value.as_str().and_then(|text| format::from_utc(text).ok());
+    time.map_or(format::MISSING.into(), format::date_and_time)
+}
+
+/// A reading of the measure that an answer names.
+fn reading(answer: &Value, value: &Value) -> String {
+    let measure = answer["metric"].as_str();
+    let part = measure.and_then(|key| MEASURES.iter().find(|(known, _, _)| *known == key));
+    match (part, value.as_f64()) {
+        (Some((_, _, part)), Some(value)) => measures::text(*part, value),
+        _ => format::MISSING.into(),
+    }
+}
+
+pub fn machine(info: &SystemInfo, sample: &SystemSample, devices: &Devices) -> String {
+    let rows = devices.shown().map(|resource| {
+        vec![
+            clean(&devices.name(resource)),
+            devices.text(resource, sample),
+            devices.detail(resource, sample),
+        ]
+    });
+    format!(
+        "{}, {}, up {}\n\n{}",
+        clean(&info.os),
+        clean(&info.cpu_model),
+        format::uptime(sample.uptime_seconds),
+        table(1, &["Resource", "Now", ""], rows.collect())
+    )
+}
+
+pub fn cpu(answer: &Value) -> String {
+    let cpu = &answer["cpu"];
+    let mut text = pairs(&[
+        ("Processor", name(&cpu["model"])),
+        ("Use", percent(&cpu["percent"])),
+        ("Kernel time", percent(&cpu["kernel_percent"])),
+        ("Clock", format::clock(cpu["clock_mhz"].as_f64())),
+        ("Cores", count(&cpu["physical_cores"])),
+        ("Logical processors", count(&cpu["logical_processors"])),
+    ]);
+    let logical: Vec<String> = items(&cpu["logical_percent"]).map(percent).collect();
+    for (line, values) in logical.chunks(8).enumerate() {
+        let title = if line == 0 { "Each" } else { "" };
+        let values: String = values.iter().map(|value| format!("{value:>7}")).collect();
+        let _ = writeln!(text, "{title:20}{}", values.trim_start());
+    }
+    text
+}
+
+pub fn memory(answer: &Value) -> String {
+    let memory = &answer["memory"];
+    let part =
+        |used: &str, total: &str| format::part(memory[used].as_u64(), memory[total].as_u64());
+    let used = percent(&memory["used_percent"]);
+    pairs(&[
+        (
+            "Used",
+            format!("{} ({used})", part("used_bytes", "total_bytes")),
+        ),
+        ("Available", bytes(&memory["available_bytes"])),
+        ("Committed", part("committed_bytes", "commit_limit_bytes")),
+        (
+            if cfg!(windows) { "Page file" } else { "Swap" },
+            part("swap_used_bytes", "swap_total_bytes"),
+        ),
+    ])
+}
+
+pub fn disks(answer: &Value) -> String {
+    let rows = items(&answer["disks"]).map(|disk| {
+        let response = disk["response_milliseconds"].as_f64();
+        vec![
+            name(&disk["id"]),
+            name(&disk["name"]),
+            bytes(&disk["available_bytes"]),
+            bytes(&disk["total_bytes"]),
+            percent(&disk["active_percent"]),
+            rate(&disk["read_bytes_per_second"]),
+            rate(&disk["write_bytes_per_second"]),
+            response.map_or(format::MISSING.into(), |ms| format!("{ms:.1} ms")),
+        ]
+    });
+    let head = [
+        "Volume", "Name", "Free", "Size", "Active", "Read", "Write", "Response",
+    ];
+    table(2, &head, rows.collect())
+}
+
+pub fn networks(answer: &Value) -> String {
+    let rows = items(&answer["networks"]).map(|network| {
+        vec![
+            name(&network["name"]),
+            rate(&network["receive_bytes_per_second"]),
+            rate(&network["send_bytes_per_second"]),
+            bytes(&network["received_bytes"]),
+            bytes(&network["sent_bytes"]),
+            format::link_speed(network["link_bits_per_second"].as_u64()),
+        ]
+    });
+    let head = ["Adapter", "Receive", "Send", "Received", "Sent", "Link"];
+    table(1, &head, rows.collect())
+}
+
+pub fn gpus(answer: &Value) -> String {
+    let rows: Vec<Vec<String>> = items(&answer["gpus"])
+        .map(|gpu| {
+            vec![
+                name(&gpu["name"]),
+                percent(&gpu["percent"]),
+                bytes(&gpu["memory_used_bytes"]),
+                bytes(&gpu["memory_total_bytes"]),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        return "No supported GPU found.\n".into();
+    }
+    table(1, &["Adapter", "Use", "Memory used", "Memory"], rows)
+}
+
+pub fn processes(answer: &Value) -> String {
+    let rows: Vec<Vec<String>> = items(&answer["processes"])
+        .map(|process| {
+            let sum = |a: &Value, b: &Value| match (a.as_f64(), b.as_f64()) {
+                (None, None) => None,
+                (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
+            };
+            let io = sum(
+                &process["read_bytes_per_second"],
+                &process["write_bytes_per_second"],
+            );
+            vec![
+                process["pid"].to_string(),
+                name(&process["name"]),
+                percent(&process["cpu_percent"]),
+                bytes(&process["memory_bytes"]),
+                percent(&process["gpu_percent"]),
+                format::rate(io),
+                count(&process["threads"]),
+                count(&process["handles"]),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        return "No process matches.\n".into();
+    }
+    let shown = rows.len();
+    let head = [
+        "PID", "Name", "CPU", "Memory", "GPU", "I/O", "Threads", "Handles",
+    ];
+    let mut text = table(2, &head, rows);
+    let _ = writeln!(text, "{shown} of {} processes", count(&answer["running"]));
+    text
+}
+
+fn summary(answer: &Value) -> String {
+    format!(
+        "average {}, peak {} at {}",
+        reading(answer, &answer["average"]),
+        reading(answer, &answer["peak"]),
+        local(&answer["peak_utc"])
+    )
+}
+
+/// A row for each of some equal parts of many points: when it began, its average and its peak.
+fn parts(answer: &Value, average: &str, most: &str, time: &str) -> String {
+    let points: Vec<&Value> = items(&answer["points"]).collect();
+    let rows = points
+        .chunks(points.len().div_ceil(LINES).max(1))
+        .map(|part| {
+            let values = |key: &str| {
+                let values = part.iter().filter_map(|point| point[key].as_f64());
+                values.collect::<Vec<f64>>()
+            };
+            let averages = values(average);
+            let mean = averages.iter().sum::<f64>() / averages.len() as f64;
+            let peak = values(most).into_iter().reduce(f64::max);
+            vec![
+                local(&part[0][time]),
+                // No reading gives no number, which JSON turns into null.
+                reading(answer, &mean.into()),
+                reading(answer, &peak.into()),
+            ]
+        });
+    table(1, &["From", "Average", "Peak"], rows.collect())
+}
+
+pub fn history(answer: &Value) -> String {
+    format!(
+        "{}: {}, {} readings\n\n{}",
+        name(&answer["label"]),
+        summary(answer),
+        count(&answer["observations"]),
+        parts(answer, "value", "value", "timestamp_utc")
+    )
+}
+
+pub fn trends(answer: &Value) -> String {
+    if answer["points"].as_array().is_none_or(Vec::is_empty) {
+        return "The app saved nothing for this metric in this time.\n".into();
+    }
+    format!(
+        "{}: {}, observed {} of the time\n\n{}",
+        name(&answer["metric"]),
+        summary(answer),
+        percent(&answer["coverage_percent"]),
+        parts(answer, "average", "most", "minute_utc")
+    )
+}
+
+pub fn moment(answer: &Value) -> String {
+    let program = |value: &Value| match answer["programs_ranked_by"].as_str() {
+        Some("memory_bytes") => format::bytes(value.as_f64().map(|value| value as u64)),
+        Some("io_bytes_per_second") => rate(value),
+        _ => percent(value),
+    };
+    let row = |title: String, of: &Value, text: &dyn Fn(&Value) -> String| {
+        let change = match of["change"].as_f64() {
+            Some(change) if change < 0.0 => format!("-{}", text(&(-change).into())),
+            Some(_) => format!("+{}", text(&of["change"])),
+            None => format::MISSING.into(),
+        };
+        let mean = |period: &str| text(&of[period]["average"]);
+        vec![title, mean("before"), mean("during"), mean("after"), change]
+    };
+    let mut rows = vec![row(name(&answer["label"]), answer, &|value| {
+        reading(answer, value)
+    })];
+    let programs = items(&answer["programs"]);
+    rows.extend(programs.map(|of| row(name(&of["name"]), of, &program)));
+    let head = ["", "Before", "During", "After", "Change"];
+    format!(
+        "{} {} at {}\n\n{}",
+        name(&answer["label"]),
+        reading(answer, &answer["value"]),
+        local(&answer["at_utc"]),
+        table(1, &head, rows)
+    )
+}
+
+pub fn incidents(answer: &Value) -> String {
+    let rows: Vec<Vec<String>> = items(&answer["incidents"])
+        .map(|incident| {
+            // Whole, because it is needed to open the file.
+            let file = incident["file"].as_str().unwrap_or_default();
+            let file = file.replace(|c: char| c.is_control(), "?");
+            vec![
+                local(&incident["saved_utc"]),
+                file,
+                sentence(&incident["reason"]),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        return "There are no saved incidents.\n".into();
+    }
+    table(3, &["Saved", "File", "Reason"], rows)
+}
+
+pub fn incident(answer: &Value) -> String {
+    let about = pairs(&[
+        ("Reason", sentence(&answer["reason"])),
+        ("Saved", local(&answer["saved_utc"])),
+        ("System", name(&answer["os"])),
+        ("Processor", name(&answer["cpu_model"])),
+    ]);
+    format!("{about}\n{}", moment(&answer["moment"]))
+}
+
+pub fn rules(answer: &Value) -> String {
+    let rows = items(&answer["rules"]).map(|rule| {
+        let limit = match (rule["limit"].as_f64(), rule["unit"].as_str()) {
+            (Some(limit), Some(unit)) if unit.starts_with('%') => format!("{limit}{unit}"),
+            (Some(limit), Some(unit)) => format!("{limit} {unit}"),
+            _ => String::new(),
+        };
+        let label = match rule["program"].as_str() {
+            Some(program) => format!("{}: {}", clean(program), name(&rule["label"])),
+            None => name(&rule["label"]),
+        };
+        let yes =
+            |value: &Value, yes: &str, no: &str| if value == true { yes } else { no }.to_owned();
+        vec![
+            yes(&rule["on"], "on", "off"),
+            label,
+            limit,
+            format!("{} s", rule["seconds"]),
+            yes(&rule["only_notifies"], "notifies", "captures"),
+        ]
+    });
+    let watching = if answer["watching"] == true {
+        "The app watches the rules that are on"
+    } else {
+        "Automatic captures are off, so no rule is watched"
+    };
+    format!(
+        "{watching}. A rule waits {} min after it fired.\n\n{}",
+        answer["cooldown_minutes"],
+        table(2, &["", "Watches", "Limit", "For", "Then"], rows.collect())
+    )
+}
+
+pub fn recorder(answer: &Value) -> String {
+    let on = |key: &str| {
+        if answer[key] == true {
+            "saved"
+        } else {
+            "not saved"
+        }
+        .to_owned()
+    };
+    pairs(&[
+        ("Detailed history", on("saves_detailed_history")),
+        ("Newest reading", local(&answer["newest_detail_utc"])),
+        ("One-minute trends", on("saves_trends")),
+        ("First minute", local(&answer["first_trend_utc"])),
+        ("Last minute", local(&answer["last_trend_utc"])),
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn columns_line_up_and_names_cannot_control_the_terminal() {
+        let rows = vec![
+            vec![clean("a\u{1b}[31m"), "1".into()],
+            vec!["längst".into(), "100".into()],
+        ];
+        assert_eq!(
+            table(1, &["N", "V"], rows),
+            "N         V\na?[31m    1\nlängst  100\n"
+        );
+        assert_eq!(clean(&"x".repeat(50)).chars().count(), WIDTH);
+    }
+
+    #[test]
+    fn long_times_are_summed_up_and_missing_readings_are_a_dash() {
+        let point =
+            |value: Value| json!({ "timestamp_utc": "2026-01-01T00:00:00Z", "value": value });
+        let mut points = vec![point(Value::Null)];
+        points.extend((0..99).map(|_| point(json!(50.0))));
+        let answer = json!({ "metric": "cpu_percent", "label": "CPU", "points": points });
+        let text = history(&answer);
+        assert_eq!(text.lines().count(), 3 + LINES);
+        assert!(text.contains("average –"));
+        let empty = json!({ "metric": "cpu_percent", "points": [point(Value::Null)] });
+        assert!(history(&empty).lines().last().unwrap().ends_with("–"));
+    }
+
+    #[test]
+    fn changes_have_a_sign() {
+        let answer = json!({
+            "metric": "cpu_percent",
+            "label": "CPU",
+            "programs_ranked_by": "memory_bytes",
+            "value": 90.0,
+            "change": 80.0,
+            "programs": [{ "name": "a", "during": { "average": 1024.0 }, "change": -1024.0 }],
+        });
+        let text = moment(&answer);
+        assert!(text.contains("+80.0%"), "{text}");
+        assert!(text.contains("-1.0 KiB"), "{text}");
+    }
+}

@@ -21,6 +21,15 @@ pub struct Database {
     connection: Connection,
 }
 
+/// What there is in a database.
+#[derive(Debug, Default, PartialEq)]
+pub struct Bounds {
+    /// The time of the newest sample, in milliseconds since 1970.
+    pub newest: Option<i64>,
+    /// The first and the last minute with averages.
+    pub minutes: Option<(i64, i64)>,
+}
+
 /// Why a database cannot be used.
 #[derive(Debug)]
 pub enum Unusable {
@@ -106,6 +115,33 @@ impl Database {
             return Err(Unusable::Damaged);
         }
         Ok(Self { connection })
+    }
+
+    /// Opens the database beside the program that writes it, without changing it.
+    pub fn open_to_read(path: &Path) -> std::result::Result<Self, String> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let open = || -> Result<(Self, i32)> {
+            let connection = Connection::open_with_flags(path, flags)?;
+            connection.busy_timeout(Duration::from_secs(5))?;
+            connection.pragma_update(None, "cache_size", -512)?;
+            let version = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            Ok((Self { connection }, version))
+        };
+        match open().map_err(|error| error.to_string())? {
+            (database, VERSION) => Ok(database),
+            (_, version) => Err(format!("it has version {version}, not {VERSION}")),
+        }
+    }
+
+    pub fn bounds(&self) -> Result<Bounds> {
+        let newest = "SELECT max(last) FROM recordings";
+        let newest = self.connection.query_row(newest, [], |row| row.get(0))?;
+        let minutes = "SELECT min(minute), max(minute) FROM trends";
+        let minutes = self.connection.query_row(minutes, [], |row| {
+            let (first, last): (Option<i64>, Option<i64>) = (row.get(0)?, row.get(1)?);
+            Ok(first.zip(last))
+        })?;
+        Ok(Bounds { newest, minutes })
     }
 
     /// Keeps a compressed recording whose newest sample was taken at `last`, in milliseconds.

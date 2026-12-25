@@ -95,6 +95,27 @@ that it would stay there with the same features.
 Ubuntu 24.04 in WSL 2, 24 processes: open 20 ms, one pass 2.1 ms (median of 5). During a disk write test the last
 reading was 261 MB/s, and the kernel's own counter averaged 236 MB/s over the run.
 
+## Command line and MCP server
+
+Measured on the same Windows PC with release builds, on 24 December 2026.
+
+| MCP server | Private MB | Working set MB |
+| --- | --- | --- |
+| Started, nothing asked yet | 1.9 | 10.3 |
+| While it samples for a client | 11.8 | 27.2 |
+| After the last request, sampler stopped | 8.2 | 24.3 |
+
+The target is 25 MB when idle, which it meets by both counts. It is ready 23 ms after the start. The first live answer
+takes 1.4 s, because rates need two readings, and others 0 to 4 ms. The first request reads about 460 processes.
+
+Readings were compared with WinMon 7 on the same PC, two to three seconds apart. Memory in use was the same to 0.01%, the
+GPU memory to 0.05%, and the six largest processes had the same order, with memory, threads and handles equal or nearly
+so. Processor and disk use differed as much as they change in that time. WinMon chose the virtual switch as the network
+adapter where ResourceMon chose the Ethernet port behind it; both carry the same traffic.
+
+Moving code into a shared crate did not change the app: 89 MB private for the build before and after, started alone and
+in turn. The first start of the new file used 142 MB, as every new build does.
+
 ## Method
 
 `scripts/profile.ps1` starts its own copies with temporary settings, reads process counters once a second and closes

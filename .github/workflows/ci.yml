@@ -60,6 +60,9 @@ jobs:
       # Each runner must be the processor it stands for; a cross build would not test it.
       - run: |
           rustc -vV | grep -x 'host: ${{ matrix.target }}'
+      # The network test uses the encryption of the system. The images have this already, but do not promise it.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy libssl-dev pkg-config
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --release --workspace --locked

@@ -28,7 +28,7 @@ cargo deny check
 
 To lint another platform's code without that machine: `rustup target add aarch64-apple-darwin`, then
 `cargo clippy --workspace --all-targets --target aarch64-apple-darwin -- -D warnings`. Set `SQLITE3_LIB_DIR=/none` and
-`LIBSQLITE3_SYS_USE_PKG_CONFIG=1` for it, because SQLite would otherwise need a C compiler for that platform.
+`LIBSQLITE3_SYS_USE_PKG_CONFIG=1` for it, because SQLite would otherwise need a C compiler for that platform. Linux needs the headers of OpenSSL too, so lint it there or in CI.
 
 | Kind of test | Where | Run |
 | --- | --- | --- |
@@ -38,6 +38,7 @@ To lint another platform's code without that machine: `rustup target add aarch64
 | Real readings | `resourcemon-collectors/tests/native.rs` | the same |
 | Cost of one sampling pass, and what it read | `resourcemon-collectors/examples/measure.rs` | `cargo run --release --example measure` |
 | Cost of drawing the largest amounts | ignored test in `app.rs` | `cargo test --release -p resourcemon-desktop -- --ignored --nocapture` |
+| The performance tests, on real hardware for half a minute | ignored test in `resourcemon-desktop/src/bench/mod.rs` | `cargo test --release -p resourcemon-desktop -- --ignored --nocapture all_tests` |
 | Startup, processor time, memory, frames | `scripts/profile.ps1`, Windows | `cargo build --release; pwsh scripts/profile.ps1` |
 
 ## Rules

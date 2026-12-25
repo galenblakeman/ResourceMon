@@ -64,6 +64,18 @@ Everything stays on this computer, in the folder of the settings.
 Each of these can be turned off in Preferences, and cleared there under History. Command lines and user names are never
 saved, except inside a memory file that you ask for.
 
+## Performance tests
+
+Tools > Performance tests has four. One runs at a time, and F5 starts or stops it.
+
+- CPU and GPU: full load on every logical processor and one graphics adapter, for 10 seconds to 30 minutes. It can stop by
+  itself at a temperature. The GPU part is for Windows only.
+- Memory: reading, writing, copying and latency, with 256 MiB.
+- Disk: writing and reading a temporary file, which is deleted afterwards.
+- Network: latency, download and upload with Cloudflare's speed test servers, which see your internet address.
+
+Close other programs first, and compare only runs with the same choices.
+
 ## Background service
 
 Windows only, and optional. Install it in Preferences under "Background service"; Windows asks for the permission of an

@@ -52,4 +52,5 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Guide, setup of MCP clients | adapted | done | done | F | [One guide](../guide.md), also under Help in the app. No tour that points at the window |
 | 10 languages, updates, installers | – | – | – | F | |
 | Import of WinMon's data | done | done | adapted | F | Incidents only. App: Open incident. CLI `import`. MCP reads them. No history |
-| Ask AI, hardware tests | – | n/a | n/a | F | Decided in phase F |
+| Hardware tests | done | n/a | n/a | F | CPU and GPU load, memory, disk and network speed. The GPU part is for Windows only. No moving preview of the GPU's work, and Cloudflare only, not M-Lab, which publishes addresses |
+| Ask AI | – | n/a | n/a | F | Wanted |

@@ -7,6 +7,11 @@ use resourcemon_core::GpuSample;
 /// Identifies an adapter until restart.
 type Luid = (u32, u32);
 
+/// How samples name an adapter.
+pub fn id(luid: windows::Win32::Foundation::LUID) -> String {
+    format!("{:08x}-{:08x}", luid.HighPart as u32, luid.LowPart)
+}
+
 /// Counter values for one pass, added up per adapter.
 #[derive(Default)]
 pub struct Loads {
@@ -218,7 +223,7 @@ mod dxgi {
         CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
     };
 
-    use super::Adapter;
+    use super::{Adapter, id};
 
     #[derive(Default)]
     pub struct Factory(Option<IDXGIFactory1>);
@@ -251,7 +256,7 @@ mod dxgi {
                     let name = String::from_utf16_lossy(&adapter.Description);
                     Adapter {
                         luid,
-                        id: format!("{:08x}-{:08x}", luid.0, luid.1).into(),
+                        id: id(adapter.AdapterLuid).into(),
                         name: name.trim_end_matches('\0').trim().into(),
                         sensors: super::sensors::Sensors::open(adapter.AdapterLuid),
                         memory: Some(adapter.DedicatedVideoMemory as u64)

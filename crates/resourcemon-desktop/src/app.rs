@@ -18,6 +18,7 @@ use resourcemon_storage::Storage;
 
 use crate::{
     activity::Activity,
+    bench::TestsWindow,
     captures::Captures,
     chart::Review,
     export::{self, Export},
@@ -90,6 +91,7 @@ pub struct App {
     /// The History window, while it is open.
     history: Option<HistoryWindow>,
     hardware: Option<HardwareWindow>,
+    tests: Option<TestsWindow>,
     /// Whether the guide is open.
     guide: bool,
     pub keeper: Keeper,
@@ -144,6 +146,7 @@ impl App {
             export: None,
             history: None,
             hardware: None,
+            tests: None,
             guide: false,
             keeper,
             captures,
@@ -368,6 +371,7 @@ impl App {
         self.show_export(ui.ctx());
         self.show_history(ui.ctx());
         self.show_hardware(ui.ctx());
+        self.show_tests(ui.ctx());
         self.guide = self.guide && guide::show(ui.ctx());
         self.process_page.show_popouts(ui.ctx());
         self.process_page.controls.show(ui.ctx());
@@ -475,6 +479,9 @@ impl App {
                 .clicked()
             {
                 self.open_hardware(ui.ctx());
+            }
+            if ui.button("Performance tests").clicked() {
+                self.open_tests(ui.ctx());
             }
             // Only Windows tells how much memory belongs to a process alone.
             if cfg!(windows) && ui.button("Memory growth").clicked() {
@@ -653,6 +660,22 @@ impl App {
         self.hardware.get_or_insert_default();
     }
 
+    pub fn open_tests(&mut self, ctx: &egui::Context) {
+        if self.tests.is_some() {
+            ctx.send_viewport_cmd_to(TestsWindow::id(), ViewportCommand::Focus);
+        }
+        self.tests.get_or_insert_default();
+    }
+
+    fn show_tests(&mut self, ctx: &egui::Context) {
+        let interval = self.store.settings.monitoring.interval();
+        if let Some(window) = &mut self.tests
+            && !window.show(ctx, self.readings.latest(), interval)
+        {
+            self.tests = None;
+        }
+    }
+
     fn show_hardware(&mut self, ctx: &egui::Context) {
         if let Some(window) = &mut self.hardware
             && !window.show(ctx, &self.readings.info, self.readings.latest())
@@ -808,12 +831,16 @@ impl eframe::App for App {
             let usage = self.readings.history.latest();
             let usage = percent(usage.and_then(|sample| sample.cpu.total));
             self.tray.describe(format!("ResourceMon - CPU {usage}"));
+            if let (Some(tests), Some(sample)) = (&self.tests, self.readings.latest()) {
+                tests.observe(sample);
+            }
             // These windows are drawn with this one, and stay on the screen when it is hidden.
             if self.presence == Presence::Hidden
                 && (self.process_page.has_popouts()
                     || self.preferences.is_some()
                     || self.history.is_some()
                     || self.hardware.is_some()
+                    || self.tests.is_some()
                     || self.guide)
             {
                 ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
@@ -1616,6 +1643,35 @@ mod tests {
     }
 
     #[test]
+    fn the_tests_window_runs_one_test_at_a_time() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let ctx = harness.ctx.clone();
+        harness.state_mut().open_tests(&ctx);
+        harness.run_steps(3);
+        harness.get_by_label_contains("Stop when the CPU reaches");
+        // The other pages would use the real drive and connection.
+        if cfg!(windows) {
+            harness.get_by_role_and_label(Role::CheckBox, "GPU").click();
+            harness.run_steps(2);
+        }
+        harness.get_by_label("Start test").click();
+        harness.run_steps(3);
+        harness.get_by_label("CPU and GPU (running)");
+        harness.get_by_label("Stop test").click();
+        for _ in 0..100 {
+            harness.step();
+            if harness.query_by_label_contains("Stopped.").is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        harness.get_by_label_contains("Stopped.");
+        harness.get_by_label("Start test");
+        assert!(harness.state().tests.is_some());
+    }
+
+    #[test]
     fn the_history_window_finds_peaks_and_compares_periods() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.run();
@@ -1798,7 +1854,9 @@ mod tests {
     #[test]
     #[cfg(any(windows, target_os = "linux"))]
     fn connections_are_listed_by_program() {
-        let _listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // Other tests in this process listen too.
+        let address = listener.local_addr().unwrap().to_string();
         let own = process(std::process::id(), "own.exe", 1.0);
         let others = process(1, "other.exe", 1.0);
         let mut harness = harness(vec![full(1.0, vec![own, others])]);
@@ -1810,7 +1868,7 @@ mod tests {
         harness.run();
         harness.get_by_label("Properties").click();
         harness.run();
-        assert!(harness.query_by_label_contains("127.0.0.1:").is_some());
+        assert!(harness.query_all_by_label_contains(&address).count() > 0);
         harness.get_by_label("Close").click();
         harness.run();
         harness.get_by_label("More").click();

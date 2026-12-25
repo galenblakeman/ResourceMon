@@ -316,10 +316,46 @@ struct InterfaceCounters {
     link_bits_per_second: Option<u64>,
 }
 
+/// What a graphics adapter is made to do in a test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphicsWork {
+    Arithmetic,
+    Geometry,
+    Textures,
+}
+
+impl GraphicsWork {
+    pub const ALL: [Self; 3] = [Self::Arithmetic, Self::Geometry, Self::Textures];
+}
+
 #[cfg(windows)]
 pub use platform::focus::bring_to_front;
 #[cfg(windows)]
+pub use platform::graphics_load::GraphicsLoad;
+
+/// Only Windows has one.
+#[cfg(not(windows))]
+pub struct GraphicsLoad(());
+
+#[cfg(not(windows))]
+impl GraphicsLoad {
+    pub fn new(_id: &str) -> Result<Self, String> {
+        Err("Graphics can only be tested on Windows.".into())
+    }
+
+    pub fn draw(
+        &mut self,
+        _work: GraphicsWork,
+        _seconds: f32,
+    ) -> Result<Option<(GraphicsWork, u64)>, String> {
+        Ok(None)
+    }
+}
+
+#[cfg(windows)]
 pub use platform::notify::notify;
+#[cfg(windows)]
+pub use platform::power::{Awake, go_last};
 #[cfg(windows)]
 pub use platform::startup::{start_itself, starts_itself};
 

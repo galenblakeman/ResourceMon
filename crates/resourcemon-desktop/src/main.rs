@@ -4,6 +4,7 @@
 mod activity;
 mod app;
 mod background;
+mod bench;
 mod chart;
 mod control;
 mod dashboard;
@@ -13,6 +14,7 @@ mod gauges;
 mod guide;
 mod hardware;
 mod history;
+mod http;
 mod keeper;
 mod palettes;
 mod picture;

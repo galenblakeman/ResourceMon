@@ -13,8 +13,8 @@ use eframe::egui::{
 use egui_extras::{Column, TableBuilder};
 use resourcemon_collectors::Identity;
 use resourcemon_core::{
-    ProcessKey, ProcessQuery, ProcessSample, Row, Rows, SortKey, SystemSample, Usage, View,
-    arrange, descendants,
+    ProcessKey, ProcessQuery, ProcessSample, Row, Rows, Signature, SortKey, SystemSample, Usage,
+    View, arrange, descendants,
 };
 
 use crate::{
@@ -93,7 +93,7 @@ enum Action {
 
 enum Dialog {
     /// The private part follows a moment later.
-    Properties(Selected, Option<Identity>),
+    Properties(Selected, Option<Facts>),
     End {
         title: String,
         /// Each with its name.
@@ -111,7 +111,7 @@ pub struct ProcessPage {
     selected: Option<Selected>,
     dialog: Option<Dialog>,
     /// What only Properties and Copy details show.
-    identity: Task<Identity>,
+    identity: Task<Facts>,
     /// What to copy once `identity` is there.
     copying: Option<Selected>,
     popouts: Vec<PopOut>,
@@ -882,19 +882,24 @@ impl ProcessPage {
     fn identify(&mut self, ui: &Ui, selected: &Selected) {
         if let Selected::Process(process) = selected {
             let key = process.key;
-            let read = move || Ok(resourcemon_collectors::identity(key));
+            let read = move || {
+                Ok(Facts {
+                    identity: resourcemon_collectors::identity(key),
+                    signature: Some(resourcemon_collectors::signature(key)),
+                })
+            };
             self.identity.start(ui.ctx(), read);
         }
     }
 
     fn dialogs(&mut self, ui: &mut Ui, processes: &[ProcessSample]) {
         if let Some(result) = self.identity.take() {
-            let identity = result.unwrap_or_default();
+            let facts = result.unwrap_or_default();
             if let Some(selected) = self.copying.take() {
-                let properties = properties(&selected, processes, Some(&identity));
+                let properties = properties(&selected, processes, Some(&facts));
                 ui.ctx().copy_text(as_text(&properties));
             } else if let Some(Dialog::Properties(_, place)) = &mut self.dialog {
-                *place = Some(identity);
+                *place = Some(facts);
             }
         }
         let Some(dialog) = &mut self.dialog else {
@@ -1068,10 +1073,18 @@ fn columns<'a>(
 
 /// Everything known about a process, or about all processes of a program.
 /// The private part of one process is only in the answer when it is handed over.
+/// What is only read for the process that someone looks at.
+#[derive(Default)]
+struct Facts {
+    identity: Identity,
+    /// `None` if nothing could be read.
+    signature: Option<Signature>,
+}
+
 fn properties(
     selected: &Selected,
     processes: &[ProcessSample],
-    identity: Option<&Identity>,
+    facts: Option<&Facts>,
 ) -> Vec<(&'static str, String)> {
     let members = members(selected, processes);
     let mut usage = Usage::default();
@@ -1101,8 +1114,10 @@ fn properties(
                 let parent = parent.map_or("has ended", |parent| parent.title());
                 list.push(("Started by", format!("{parent} (PID {pid})")));
             }
-            let private = |value: fn(&Identity) -> &Option<String>| match identity {
-                Some(identity) => value(identity).clone().unwrap_or("Not available".into()),
+            let private = |value: fn(&Identity) -> &Option<String>| match facts {
+                Some(facts) => value(&facts.identity)
+                    .clone()
+                    .unwrap_or("Not available".into()),
                 None => "Reading…".into(),
             };
             list.push(("User", private(|identity| &identity.user)));
@@ -1128,6 +1143,16 @@ fn properties(
         ];
         let known = texts.into_iter();
         list.extend(known.filter_map(|(name, text)| Some((name, text?))));
+        if let Some(signature) = facts.and_then(|facts| facts.signature.as_ref()) {
+            let text = match signature {
+                Signature::Valid(Some(signer)) => format!("Valid, by {signer}"),
+                Signature::Valid(None) => "Valid".into(),
+                Signature::Missing => "Not signed".into(),
+                Signature::Invalid => "Not valid: changed, or signed by someone unknown".into(),
+                Signature::Unknown => "Not available".into(),
+            };
+            list.push(("Signature", text));
+        }
     }
     for (key, name, _) in COLUMNS {
         if let Some(value) = key.value(&usage) {

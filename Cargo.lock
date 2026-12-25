@@ -3272,6 +3272,7 @@ dependencies = [
  "resourcemon-core",
  "roxmltree",
  "sysinfo",
+ "tempfile",
  "tracing",
  "windows",
  "windows-registry",

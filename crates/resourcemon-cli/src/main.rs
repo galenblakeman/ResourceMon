@@ -18,7 +18,7 @@ use resourcemon_core::{
     milliseconds,
 };
 use resourcemon_monitor::{
-    Devices, Monitoring, captures, csv, dates, diagnosis, format,
+    Devices, Monitoring, captures, csv, dates, diagnosis, format, hardware,
     measures::{self, MEASURES},
     recent::{self, Recent, Watch},
     report::{self, Page, UsageAsked},
@@ -122,6 +122,8 @@ enum Command {
         #[arg(long)]
         windows_tasks: bool,
     },
+    /// What this computer is built from
+    Hardware,
     /// Apps that crashed or stopped responding, the most frequent first
     Crashes {
         #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=90))]
@@ -449,6 +451,14 @@ fn run(cli: &Cli) -> Result<String, String> {
             let startup = startup.ok_or("ResourceMon can list these only on Windows yet.")?;
             let value = report::startup(&startup, filter, *windows_tasks, first(0));
             (value, text::startup)
+        }
+        Command::Hardware => {
+            let live = live()?;
+            let found = resourcemon_collectors::hardware();
+            let value = hardware::answer(&found, &live.info, &live.system);
+            (value, |answer| {
+                hardware::as_text(&hardware::sections(answer))
+            })
         }
         Command::Crashes { days, filter } => {
             let value = report::crashes(&events(*days)?, filter, first(0));

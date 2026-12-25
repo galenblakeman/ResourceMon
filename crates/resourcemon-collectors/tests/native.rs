@@ -113,6 +113,15 @@ fn the_identity_of_a_process_is_read_only_for_the_right_one() {
         assert_eq!(identity.user, Some(user));
     }
     let another = resourcemon_core::ProcessKey { started: 1, ..own };
+    #[cfg(windows)]
+    {
+        use resourcemon_core::Signature;
+        assert_eq!(resourcemon_collectors::signature(own), Signature::Missing);
+        assert_eq!(
+            resourcemon_collectors::signature(another),
+            Signature::Unknown
+        );
+    }
     let none = resourcemon_collectors::identity(another);
     assert!(none.command_line.is_none() && none.user.is_none());
 }

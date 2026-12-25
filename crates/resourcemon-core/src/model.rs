@@ -158,6 +158,18 @@ pub struct Program {
     pub icon: Option<Icon>,
 }
 
+/// Who vouches for a program's file. A valid signature does not say that a program is harmless, and a missing one does not
+/// say that it is harmful.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Signature {
+    /// Signed by someone whom the system trusts, with the name in their certificate, and not changed since.
+    Valid(Option<String>),
+    Missing,
+    /// The file was changed, or the system does not trust who signed it.
+    Invalid,
+    Unknown,
+}
+
 #[derive(Debug)]
 pub struct Icon {
     /// Its width and height.

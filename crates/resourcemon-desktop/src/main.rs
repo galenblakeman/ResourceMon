@@ -9,6 +9,7 @@ mod dashboard;
 mod export;
 mod finishes;
 mod gauges;
+mod hardware;
 mod history;
 mod keeper;
 mod palettes;

@@ -18,11 +18,11 @@ use ratatui::{
 };
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{
-    Connections, ProcessQuery, RUNNING, STOPPED, Sampler, SamplerStatus, Service, Snapshot,
-    SortKey, SystemSample, UsageMeter, View, arrange,
+    Connections, Hardware, ProcessQuery, RUNNING, STOPPED, Sampler, SamplerStatus, Service,
+    Snapshot, SortKey, SystemSample, UsageMeter, View, arrange,
 };
 use resourcemon_monitor::{
-    Devices, Monitoring, Resource, format,
+    Devices, Monitoring, Resource, format, hardware,
     recent::Recent,
     report::{self, Page, SERVICE_SORTS, SORTS, USAGE_SORTS, UsageAsked},
     saved::Saved,
@@ -61,6 +61,7 @@ P, N             Pin the program of the row for now, and show only pinned ones
 S                Services: all, running or stopped
 W                Services: with or without the processes they started
 R                Usage: start again from zero
+H                What this computer is built from
 Q                Quit
 
 Nothing here changes the computer. Lists other than processes are not kept for the past.";
@@ -130,6 +131,7 @@ struct List {
 struct Sources {
     services: fn() -> Option<Vec<Service>>,
     connections: fn() -> Option<Connections>,
+    hardware: fn() -> Hardware,
 }
 
 /// What stands still.
@@ -181,6 +183,7 @@ pub fn run(chosen: &Watch) -> Result<String, String> {
     let sources = Sources {
         services: resourcemon_collectors::services,
         connections: resourcemon_collectors::connections,
+        hardware: resourcemon_collectors::hardware,
     };
     let mut monitor = Monitor::new(chosen, settings, sources)?;
     let create = || SystemCollector::new().expect("this operating system is not supported");
@@ -664,9 +667,20 @@ impl Monitor {
         true
     }
 
+    /// shortcut: the list stands still for the second that this takes. Read it on a thread if that ever matters.
+    fn hardware(&mut self) {
+        if let Some(latest) = &self.latest {
+            let found = (self.sources.hardware)();
+            let answer = hardware::answer(&found, &latest.info, &latest.system);
+            let text = hardware::as_text(&hardware::sections(&answer));
+            self.page = Some(("Hardware".into(), text, 0));
+        }
+    }
+
     fn letter(&mut self, c: char) {
         match (c, self.tab) {
             ('?', _) => self.page = Some(("Keys".into(), HELP.into(), 0)),
+            ('h', _) => self.hardware(),
             ('/', _) => self.editing = true,
             (' ', _) => {
                 if self.paused.take().is_none() {
@@ -1169,6 +1183,7 @@ mod tests {
         let sources = Sources {
             services,
             connections: || None,
+            hardware: Hardware::default,
         };
         let mut monitor = Monitor::new(chosen, Monitoring::default(), sources).unwrap();
         monitor.services = Some(vec![service("on", Some(1)), service("off", None)]);
@@ -1214,6 +1229,19 @@ mod tests {
         assert_eq!(monitor.selected.as_deref(), Some("1 1"));
         monitor.observe(snapshot(4, Vec::new()));
         assert_eq!(monitor.selected, None);
+    }
+
+    #[test]
+    fn hardware_is_a_page_over_the_lists() {
+        let mut monitor = monitor(&Watch::default());
+        press(&mut monitor, "h");
+        assert!(monitor.page.is_none(), "nothing was read yet");
+        monitor.observe(snapshot(1, Vec::new()));
+        press(&mut monitor, "h");
+        let screen = screen(&mut monitor, 100, 30);
+        assert!(screen.contains("Motherboard: not available on this system"));
+        press(&mut monitor, "q");
+        assert!(monitor.page.is_none());
     }
 
     #[test]

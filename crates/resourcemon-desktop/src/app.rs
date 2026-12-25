@@ -18,6 +18,7 @@ use crate::{
     chart::Review,
     export::{self, Export},
     format::percent,
+    hardware::HardwareWindow,
     history::{self, HistoryWindow},
     keeper::Keeper,
     picture,
@@ -33,6 +34,8 @@ const ON_TOP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F7)
 const PREFERENCES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
 const HISTORY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::H);
 const EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
+const HARDWARE: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::I);
 pub const SEARCH: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
 pub const PAUSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F8);
 
@@ -79,6 +82,7 @@ pub struct App {
     export: Option<Export>,
     /// The History window, while it is open.
     history: Option<HistoryWindow>,
+    hardware: Option<HardwareWindow>,
     pub keeper: Keeper,
     pub captures: Captures,
     /// The Preferences window, while it is open.
@@ -130,6 +134,7 @@ impl App {
             dialog: None,
             export: None,
             history: None,
+            hardware: None,
             keeper,
             captures,
             preferences: None,
@@ -341,6 +346,7 @@ impl App {
         self.dialogs(ui);
         self.show_export(ui.ctx());
         self.show_history(ui.ctx());
+        self.show_hardware(ui.ctx());
         self.process_page.show_popouts(ui.ctx());
         self.show_preferences(ui);
     }
@@ -349,6 +355,9 @@ impl App {
         let mut open_preferences = ui.input_mut(|input| input.consume_shortcut(&PREFERENCES));
         if ui.input_mut(|input| input.consume_shortcut(&HISTORY)) {
             self.open_history(ui.ctx());
+        }
+        if ui.input_mut(|input| input.consume_shortcut(&HARDWARE)) {
+            self.open_hardware(ui.ctx());
         }
         let export = ui.input_mut(|input| input.consume_shortcut(&EXPORT));
         if export && !self.store.settings.compact {
@@ -433,6 +442,15 @@ impl App {
                 self.open_history(ui.ctx());
             }
         });
+        ui.menu_button("Tools", |ui| {
+            let shortcut = ui.ctx().format_shortcut(&HARDWARE);
+            if ui
+                .add(Button::new("Hardware Info").shortcut_text(shortcut))
+                .clicked()
+            {
+                self.open_hardware(ui.ctx());
+            }
+        });
         ui.menu_button("Help", |ui| {
             if ui.button("Keyboard shortcuts").clicked() {
                 self.dialog = Some(Dialog::Shortcuts);
@@ -484,6 +502,7 @@ impl App {
                             (PREFERENCES, "Open Preferences"),
                             (HISTORY, "Open the History window"),
                             (EXPORT, "Export readings as CSV"),
+                            (HARDWARE, "Show what the computer is built from"),
                             (SEARCH, "Search the list"),
                             (ON_TOP, "Keep the window on top of others"),
                             (PAUSE, "Pause the chart, or return to live readings"),
@@ -541,6 +560,21 @@ impl App {
         }
         let window = HistoryWindow::new(&self.around_history());
         self.history = Some(window);
+    }
+
+    pub fn open_hardware(&mut self, ctx: &egui::Context) {
+        if self.hardware.is_some() {
+            ctx.send_viewport_cmd_to(HardwareWindow::id(), ViewportCommand::Focus);
+        }
+        self.hardware.get_or_insert_default();
+    }
+
+    fn show_hardware(&mut self, ctx: &egui::Context) {
+        if let Some(window) = &mut self.hardware
+            && !window.show(ctx, &self.readings.info, self.readings.latest())
+        {
+            self.hardware = None;
+        }
     }
 
     fn around_history(&self) -> history::Around<'_> {
@@ -691,7 +725,8 @@ impl eframe::App for App {
             if self.presence == Presence::Hidden
                 && (self.process_page.has_popouts()
                     || self.preferences.is_some()
-                    || self.history.is_some())
+                    || self.history.is_some()
+                    || self.hardware.is_some())
             {
                 ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
             }
@@ -1347,6 +1382,26 @@ mod tests {
             sample.cpu.total = Some(cpu);
             history.push(sample, Duration::from_secs(1));
         }
+    }
+
+    #[test]
+    fn the_hardware_window_reads_beside_the_app() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        harness.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::I);
+        harness.run_steps(2);
+        harness.get_by_label("Reading…");
+        for _ in 0..100 {
+            harness.step();
+            if harness.query_by_label("Reading…").is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        harness.get_by_label_contains("Motherboard: ");
+        harness.get_by_label("Close").click();
+        harness.run_steps(2);
+        assert!(harness.state().hardware.is_none());
     }
 
     #[test]

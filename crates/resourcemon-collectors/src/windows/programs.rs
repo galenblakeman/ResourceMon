@@ -6,7 +6,7 @@ use std::{collections::HashMap, ffi::c_void, mem::size_of, ptr, sync::Arc};
 use resourcemon_core::{Icon, ProcessKey, Program};
 use windows::{
     Win32::{
-        Foundation::{HANDLE, HWND, LPARAM, TRUE},
+        Foundation::{FILETIME, HANDLE, HWND, LPARAM, TRUE},
         Graphics::{
             Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
             Gdi::{
@@ -16,7 +16,7 @@ use windows::{
         },
         Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
         System::Threading::{
-            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
             QueryFullProcessImageNameW,
         },
         UI::{
@@ -97,12 +97,28 @@ fn path(pid: u32) -> Option<String> {
     // SAFETY: has no preconditions. The handle belongs to this function alone.
     let process: Owned<HANDLE> =
         unsafe { Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?) };
+    image(&process)
+}
+
+/// The same for one certain process, not another one that has its ID by now.
+pub fn file(key: ProcessKey) -> Option<String> {
+    // SAFETY: has no preconditions. The handle belongs to this function alone.
+    let process: Owned<HANDLE> =
+        unsafe { Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, key.pid).ok()?) };
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: the handle is open and all four times outlive the call.
+    unsafe { GetProcessTimes(*process, &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
+    let created = u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime);
+    (created == key.started).then(|| image(&process))?
+}
+
+fn image(process: &Owned<HANDLE>) -> Option<String> {
     // The longest path that Windows has.
     let mut buffer = vec![0_u16; 32_768];
     let mut length = buffer.len() as u32;
     let text = PWSTR(buffer.as_mut_ptr());
     // SAFETY: the handle is open, and `text` points to `length` writable units.
-    unsafe { QueryFullProcessImageNameW(*process, PROCESS_NAME_WIN32, text, &mut length) }.ok()?;
+    unsafe { QueryFullProcessImageNameW(**process, PROCESS_NAME_WIN32, text, &mut length) }.ok()?;
     let path = String::from_utf16(buffer.get(..length as usize)?).ok()?;
     (!path.is_empty()).then_some(path)
 }

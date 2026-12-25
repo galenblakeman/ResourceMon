@@ -11,9 +11,9 @@ use std::{
 };
 
 use resourcemon_core::{
-    Apps, Collector, Connections, CpuSample, DiskSample, Events, GpuSample, MemorySample,
-    NetworkSample, ProcessKey, ProcessSample, RateTable, Service, Snapshot, Startup, SystemInfo,
-    SystemSample,
+    Apps, Collector, Connections, CpuSample, DiskSample, Events, GpuSample, Hardware, MemorySample,
+    NetworkSample, ProcessKey, ProcessSample, RateTable, Service, Signature, Snapshot, Startup,
+    SystemInfo, SystemSample,
 };
 use sysinfo::{
     CpuRefreshKind, DiskRefreshKind, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
@@ -99,6 +99,27 @@ pub fn events(since: Duration, until: Duration) -> Option<Events> {
     {
         let _ = (since, until);
         None
+    }
+}
+
+/// What the computer is built from. Takes about a second. Nothing is known on systems other than Windows.
+pub fn hardware() -> Hardware {
+    #[cfg(windows)]
+    return platform::hardware::read();
+    #[cfg(not(windows))]
+    Hardware::default()
+}
+
+/// Who signed the program that a process runs. Reads the whole file, so it takes a moment. Not known on systems other
+/// than Windows.
+pub fn signature(key: ProcessKey) -> Signature {
+    #[cfg(windows)]
+    return platform::programs::file(key)
+        .map_or(Signature::Unknown, |path| platform::signature::read(&path));
+    #[cfg(not(windows))]
+    {
+        let _ = key;
+        Signature::Unknown
     }
 }
 

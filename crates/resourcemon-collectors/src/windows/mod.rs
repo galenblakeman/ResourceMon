@@ -6,13 +6,15 @@ mod end;
 pub mod events;
 pub mod focus;
 mod gpu;
+pub mod hardware;
 mod networks;
 pub mod notify;
 mod pdh;
 mod power;
 mod processes;
-mod programs;
+pub mod programs;
 pub mod services;
+pub mod signature;
 pub mod startup;
 
 pub use end::Target;

@@ -5,6 +5,7 @@
 mod apps;
 mod compare;
 mod connections;
+mod hardware;
 mod history;
 mod model;
 mod processes;
@@ -20,10 +21,11 @@ mod usage;
 pub use apps::{App, Apps, group};
 pub use compare::{Mean, Periods, compare};
 pub use connections::{Connection, Connections, Endpoints, Protocol, by_program, port_owners};
+pub use hardware::{Adapter, Board, Drive, Hardware, MemoryModule, Processor};
 pub use history::{History, MAX_HISTORY_SAMPLES};
 pub use model::{
     CpuSample, DiskSample, GpuSample, Icon, MemorySample, NetworkSample, ProcessKey, ProcessSample,
-    Program, Snapshot, SystemInfo, SystemSample, Usage,
+    Program, Signature, Snapshot, SystemInfo, SystemSample, Usage,
 };
 pub use processes::{ProcessQuery, Row, Rows, SortKey, View, arrange, descendants};
 pub use rates::RateTable;

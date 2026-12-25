@@ -7,6 +7,7 @@ pub mod dates;
 pub mod devices;
 pub mod diagnosis;
 pub mod format;
+pub mod hardware;
 pub mod measures;
 pub mod recent;
 pub mod report;

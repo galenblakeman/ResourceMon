@@ -8,8 +8,8 @@ use std::{collections::BTreeMap, time::SystemTime};
 use resourcemon_core::{
     Connections, DiskSample, Endpoints, EventKind, Events, Failure, GpuSample, History,
     NetworkSample, Periods, ProcessQuery, ProcessSample, Protocol, RUNNING, Service, ServiceGroup,
-    SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo, SystemSample, Trend,
-    UsageTotals, Used, arrange, by_program, compare, port_owners, service_groups,
+    Signature, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo, SystemSample,
+    Trend, UsageTotals, Used, arrange, by_program, compare, port_owners, service_groups,
 };
 use resourcemon_storage::{Bounds, Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -229,6 +229,37 @@ fn process(process: &ProcessSample) -> Value {
     })
 }
 
+/// A process by its ID, and by its start token if someone wants to be sure that it is still the same.
+pub fn lifetime<'a>(
+    processes: &'a [ProcessSample],
+    pid: u32,
+    token: Option<&str>,
+) -> Result<&'a ProcessSample, String> {
+    let found = processes.iter().find(|process| process.key.pid == pid);
+    let found = found.ok_or("No process has this ID now.")?;
+    if token.is_some_and(|token| token != found.key.started.to_string()) {
+        return Err("The process ended, and another one has its ID now.".into());
+    }
+    Ok(found)
+}
+
+/// Who signed the program of a process. Its path is not told, because it can contain a user name.
+pub fn signature(process: &ProcessSample, signature: &Signature) -> Value {
+    let (status, signer) = match signature {
+        Signature::Valid(signer) => ("valid", signer.as_deref()),
+        Signature::Missing => ("not_signed", None),
+        Signature::Invalid => ("invalid", None),
+        Signature::Unknown => ("unavailable", None),
+    };
+    now(json!({
+        "pid": process.key.pid,
+        "start_token": process.key.started.to_string(),
+        "name": name(&process.name),
+        "signature": status,
+        "signer": signer.map(name),
+    }))
+}
+
 /// One process with what started it. `token` makes sure that the ID was not given to another process since.
 pub fn details(
     when: Option<SystemTime>,
@@ -236,12 +267,7 @@ pub fn details(
     pid: u32,
     token: Option<&str>,
 ) -> Result<Value, String> {
-    let mut all = processes.iter();
-    let found = all.find(|process| process.key.pid == pid);
-    let found = found.ok_or("No process has this ID now.")?;
-    if token.is_some_and(|token| token != found.key.started.to_string()) {
-        return Err("The process ended, and another one has its ID now.".into());
-    }
+    let found = lifetime(processes, pid, token)?;
     let parent = processes.iter().find(|parent| {
         // A parent that started later only has the ID of the real one, which ended.
         Some(parent.key.pid) == found.parent && parent.key.started <= found.key.started

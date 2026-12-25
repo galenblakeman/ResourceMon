@@ -1,6 +1,7 @@
 //! ResourceMon on the command line: the same readings as in the app, as text or JSON.
 
 mod text;
+mod watch;
 
 use std::{
     io::{self, Write},
@@ -39,11 +40,13 @@ struct Cli {
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// The interactive monitor, which also starts without any command. Press ? there for its keys
+    Watch(watch::Watch),
     /// All resources and the busiest processes
     Status(Processes),
     /// Processor use, for each logical processor too
@@ -359,7 +362,16 @@ fn main() -> ExitCode {
 
 fn run(cli: &Cli) -> Result<String, String> {
     let now = SystemTime::now();
-    let (value, text): (Value, fn(&Value) -> String) = match &cli.command {
+    let monitor = Command::Watch(watch::Watch::default());
+    let (value, text): (Value, fn(&Value) -> String) = match cli
+        .command
+        .as_ref()
+        .unwrap_or(&monitor)
+    {
+        Command::Watch(_) if cli.json => {
+            return Err("The monitor has no JSON. Use `resourcemon status --json`.".into());
+        }
+        Command::Watch(chosen) => return watch::run(chosen),
         Command::Status(chosen) => return status(chosen, cli.json),
         Command::Cpu => (section("cpu")?, text::cpu),
         Command::Memory => (section("memory")?, text::memory),
@@ -807,7 +819,8 @@ mod tests {
             parse("resourcemon diagnose --at 2026-01-31T08:30:00Z --file a.rmincident").is_err()
         );
         assert!(parse("resourcemon record --seconds 301").is_err());
-        assert!(parse("resourcemon").is_err());
+        assert!(parse("resourcemon").is_ok_and(|cli| cli.command.is_none()));
+        assert!(parse("resourcemon watch --tab usage --sort io").is_ok());
     }
 
     #[test]

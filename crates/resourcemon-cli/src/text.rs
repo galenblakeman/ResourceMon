@@ -17,7 +17,7 @@ const WIDTH: usize = 40;
 const SENTENCE: usize = 100;
 
 /// Names come from other programs. Control characters in them could change the terminal.
-fn clean(text: &str) -> String {
+pub fn clean(text: &str) -> String {
     cut(text, WIDTH)
 }
 
@@ -243,13 +243,9 @@ fn owner(value: &Value) -> String {
     value.as_str().map_or("(not known)".into(), clean)
 }
 
-pub fn connections(answer: &Value) -> String {
-    let programs: Vec<&Value> = items(&answer["programs"]).collect();
-    let mut text = gaps(answer);
-    if programs.is_empty() {
-        return text + "No program matches.\n";
-    }
-    let rows = programs.iter().map(|program| {
+/// Program, processes, TCP and UDP.
+pub fn connection_rows(answer: &Value) -> Vec<Vec<String>> {
+    let rows = items(&answer["programs"]).map(|program| {
         let pids: Vec<String> = items(&program["pids"]).map(Value::to_string).collect();
         vec![
             owner(&program["name"]),
@@ -258,7 +254,38 @@ pub fn connections(answer: &Value) -> String {
             count(&program["udp"]),
         ]
     });
-    text += &table(2, &["Program", "PID", "TCP", "UDP"], rows.collect());
+    rows.collect()
+}
+
+/// The connections of one program, by its name in [`connection_rows`].
+pub fn endpoint_lines(answer: &Value, program: &str) -> Vec<String> {
+    let mut programs = items(&answer["programs"]);
+    let found = programs.find(|one| owner(&one["name"]) == program);
+    let text = found.map_or("It has no connections now.".into(), endpoints);
+    text.lines().map(str::to_owned).collect()
+}
+
+fn endpoints(program: &Value) -> String {
+    let rows = items(&program["endpoints"]).map(|one| {
+        let part = |key: &str| one[key].as_str().unwrap_or_default().to_owned();
+        let parts = ["protocol", "local", "remote", "state"];
+        parts.into_iter().map(part).collect()
+    });
+    let mut text = table(4, &["Kind", "Local", "Remote", "State"], rows.collect());
+    if program["endpoints_complete"] == false {
+        text += "There are more.\n";
+    }
+    text
+}
+
+pub fn connections(answer: &Value) -> String {
+    let programs: Vec<&Value> = items(&answer["programs"]).collect();
+    let mut text = gaps(answer);
+    if programs.is_empty() {
+        return text + "No program matches.\n";
+    }
+    let head = ["Program", "PID", "TCP", "UDP"];
+    text += &table(2, &head, connection_rows(answer));
     let _ = writeln!(
         text,
         "{} of {} programs, {} TCP and {} UDP in all",
@@ -268,24 +295,16 @@ pub fn connections(answer: &Value) -> String {
         count(&answer["udp"]),
     );
     for program in programs {
-        let rows = items(&program["endpoints"]).map(|one| {
-            let part = |key: &str| one[key].as_str().unwrap_or_default().to_owned();
-            let parts = ["protocol", "local", "remote", "state"];
-            parts.into_iter().map(part).collect()
-        });
-        let rows: Vec<Vec<String>> = rows.collect();
-        if !rows.is_empty() {
+        if items(&program["endpoints"]).next().is_some() {
             let _ = writeln!(text, "\n{}", owner(&program["name"]));
-            text += &table(4, &["Kind", "Local", "Remote", "State"], rows);
-            if program["endpoints_complete"] == false {
-                text += "There are more.\n";
-            }
+            text += &endpoints(program);
         }
     }
     text
 }
 
-pub fn services(answer: &Value) -> String {
+/// Title, name, state, start, process, CPU, memory and I/O.
+pub fn service_rows(answer: &Value) -> Vec<Vec<String>> {
     let rows = items(&answer["groups"]).map(|group| {
         let services: Vec<&Value> = items(&group["services"]).collect();
         let first = services[0];
@@ -313,7 +332,11 @@ pub fn services(answer: &Value) -> String {
             )),
         ]
     });
-    let rows: Vec<Vec<String>> = rows.collect();
+    rows.collect()
+}
+
+pub fn services(answer: &Value) -> String {
+    let rows = service_rows(answer);
     if rows.is_empty() {
         return "No service matches.\n".into();
     }
@@ -332,7 +355,8 @@ pub fn services(answer: &Value) -> String {
     text
 }
 
-pub fn usage(answer: &Value) -> String {
+/// Program, processor time and its share, I/O, GPU time, processes and last activity.
+pub fn usage_rows(answer: &Value) -> Vec<Vec<String>> {
     let spent = |value: &Value| format::spent(value.as_f64());
     let rows = items(&answer["programs"]).map(|program| {
         vec![
@@ -345,7 +369,12 @@ pub fn usage(answer: &Value) -> String {
             local(&program["last_active_utc"]),
         ]
     });
-    let rows: Vec<Vec<String>> = rows.collect();
+    rows.collect()
+}
+
+pub fn usage(answer: &Value) -> String {
+    let spent = |value: &Value| format::spent(value.as_f64());
+    let rows = usage_rows(answer);
     let mut text = String::new();
     if !rows.is_empty() {
         let head = [
@@ -460,6 +489,34 @@ pub fn processes(answer: &Value) -> String {
     let mut text = table(2, &head, rows);
     let _ = writeln!(text, "{shown} of {} processes", count(&answer["running"]));
     text
+}
+
+/// What `details` tells about a process beyond its readings.
+pub fn process_lines(process: &Value) -> Vec<String> {
+    let number = |value: &Value| {
+        value
+            .as_u64()
+            .map_or(format::MISSING.into(), |pid| pid.to_string())
+    };
+    let responds = match process["responding"].as_bool() {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => format::MISSING,
+    };
+    let parent = format!(
+        "{} ({})",
+        name(&process["parent_name"]),
+        number(&process["parent_pid"])
+    );
+    let text = pairs(&[
+        ("Title", name(&process["title"])),
+        ("Publisher", name(&process["publisher"])),
+        ("Version", name(&process["version"])),
+        ("Started by", parent),
+        ("Children", count(&process["children"])),
+        ("Responds", responds.into()),
+    ]);
+    text.lines().map(str::to_owned).collect()
 }
 
 fn summary(answer: &Value) -> String {

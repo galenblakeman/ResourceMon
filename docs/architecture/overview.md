@@ -32,8 +32,12 @@ copy of the settings, which the app takes over on Save. Each pop-out monitor is 
 history of one process or program. When the main window hides in the notification area, readings go on and nothing is
 drawn, unless one of the other windows is open.
 
-**Saving.** `Keeper` hands two things to the storage thread: finished one-minute averages, and once a minute the new
-samples if the user wants history to survive a restart. The thread owns the SQLite connection, so the window never waits
+**The lists beside the processes** (services, connections, startup apps) are read on a thread of their own, and only while someone
+looks at them. They are not part of a snapshot or of history. Usage is different: `UsageMeter` adds up every sample, also
+while its list is hidden.
+
+**Saving.** `Keeper` hands three things to the storage thread: finished one-minute averages, once a minute what each program
+used in the present hour, and once a minute the new samples if the user wants history to survive a restart. The thread owns the SQLite connection, so the window never waits
 for the disk. If the disk does not answer, the queue fills and new work is dropped and reported. See
 [ADR 0005](../adr/0005-saved-history.md).
 

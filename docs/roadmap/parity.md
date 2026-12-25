@@ -37,10 +37,12 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Measure for a while, recent live history | done | – | – | D | MCP `sample_performance`, `get_performance_history` |
 | Interactive terminal monitor | n/a | – | n/a | D | |
 | Diagnosis of a symptom | n/a | n/a | – | D | MCP `diagnose_system` |
-| Services | – | – | – | C | MCP `list_services` |
-| Connections, owner of a port | – | – | – | C | MCP `get_network_connections`, `get_port_owner` |
-| Usage by app, now and over days | – | – | – | C | MCP `get_usage`, `get_usage_history`, `get_rolling_usage` |
-| Startup apps, start at sign-in | – | – | – | C | MCP `get_startup_apps` |
+| Services | done | done | done | C | Windows only. MCP `list_services`. Memory is the working set, WinMon shows private bytes |
+| Start, stop and restart a service | – | n/a | n/a | C | Needs a prompt for administrator rights, so it can only be tested with the owner |
+| Connections, owner of a port | done | done | done | C | Windows and Linux. On macOS `sysinfo` does not tell. MCP `get_network_connections`, `get_port_owner` |
+| Usage by app, now and over days | done | done | done | C | By whole hours. MCP `get_usage`, `get_usage_history`, which also does the job of `get_rolling_usage` |
+| Slow memory growth of a process | – | n/a | n/a | F | |
+| Startup apps, start at sign-in | done | done | done | C | Windows only. MCP `get_startup_apps`. Starting at sign-in is a preference of the app |
 | Network traffic by app | – | – | – | E | Optional service. MCP `get_process_network_traffic`, `get_background_app_traffic` |
 | Temperatures, fans, disk health | – | – | – | E | Optional service. MCP `get_live_resource_health` |
 | Hardware info | – | – | – | E | MCP `get_hardware_info` |

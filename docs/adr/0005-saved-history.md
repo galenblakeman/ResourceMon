@@ -14,6 +14,7 @@ again and passed on. Readings name programs, so what is saved is also a question
 | Data | Where | Kept | Default |
 | --- | --- | --- | --- |
 | One-minute averages with peaks, no program names | table `trends` in `history.db` | 7 days | on |
+| What each program used by the hour, with their names | tables `hours` and `usage` in `history.db` | 35 days | on |
 | Detailed samples with the busiest programs | table `recordings`, one packed block a minute | 1 hour | off |
 | Incidents | `.rmincident` files, packed JSON lines | the newest 200 automatic ones, all saved by hand | captures off |
 
@@ -29,3 +30,9 @@ again and passed on. Readings name programs, so what is saved is also a question
 - A crash loses at most a minute of history.
 - A new field in a sample needs a default, so that older files still open.
 - Incident files are ResourceMon's own. WinMon's cannot be opened, nor the other way round.
+
+## Addition, 24 December 2026: usage
+
+Version 2 of the database adds what each program used in each hour, for 35 days. Hours, not days, because they answer both
+"the last 12 hours" and "yesterday", and because the time zone can change. A file of version 1 is upgraded when the app opens
+it, and keeps its contents. An older app then refuses the file and says why.

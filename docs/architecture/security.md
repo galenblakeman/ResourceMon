@@ -8,14 +8,17 @@ Reviewed on 24 December 2026 for version 0.1.0.
 | Network | The app opens no connection. |
 | Files | Reads and writes one settings file, at a path from the system or from `RESOURCEMON_SETTINGS`. Beside it are the history database and the folder of captures. Other files are only those chosen in the system's own dialogs: a palette file of at most 1 MiB, CSV and incident files, and a picture of at most 100 MiB and 20,000 pixels a side. The picture is stored again as a new JPEG beside the settings, without its metadata. Only names made by the app are loaded or deleted there. |
 | Shortcut | One combination of at least two modifier keys and one other key, asked from the system. The app does not see other keys pressed elsewhere. |
-| Saved history | On by default: averages for each minute, without program names, for 7 days. Off by default: detailed samples of the last hour, and automatic captures. Both name the busiest programs. Turning the first off deletes it, and both kinds can be cleared in Preferences. Deleted data is also removed from the free parts of the database. Incident files are not encrypted; the menu that saves them says that they name programs. |
+| Saved history | On by default: averages for each minute, without program names, for 7 days, and what each program used, for 35 days. Off by default: detailed samples of the last hour, and automatic captures. Both name the busiest programs. Turning the first off deletes it, and both kinds can be cleared in Preferences. Deleted data is also removed from the free parts of the database. Incident files are not encrypted; the menu that saves them says that they name programs. |
+| Changes to Windows | The app changes two things, each on request: it ends processes, and it adds itself to or removes itself from what starts for this user at sign-in. |
 | Untrusted incident files | At most 64 MiB packed, 256 MiB unpacked, 1 MiB for each line and 7,200 samples. Damaged and cut files are tested. |
 | SQL injection | All values are bound parameters. No text from a program or file becomes part of a statement. |
 | Formulas in CSV files | A name that starts with `=`, `+`, `-` or `@` gets an apostrophe in front, so that a spreadsheet does not run it. |
 | Damaged database | It is renamed to `history.invalid.db`, reported, and a new one starts. A second copy of the program does not write to it. |
 | Ending processes | Only after a question that lists every process. The start time is checked on the open handle, so that a reused ID cannot end another program. |
 | Private data | Process names are shown and kept in memory for the latest snapshot. Window titles are not read. The command line and user of one process are read when someone opens its Properties or copies its details, and are never saved, logged or returned by the other programs. Program paths, which can contain a user name, stay in memory and are shown only in Properties and in copied details. The names of pinned programs are saved with the settings. Logs contain counter names and errors, not process names. |
-| Unsafe code | Only in `resourcemon-collectors/src/windows`, denied elsewhere by a lint. Ten parts: performance counters, DXGI, the interface table, the process list, the processor's rated speed, program files with their icons and windows, ending a process, high contrast, notifications, and bringing the window to the front. Sizes and pointers from Windows are checked against the buffer, and corrupt input is tested. |
+| Connections and startup apps | Addresses are part of an answer only when a client asks for them. Commands of startup apps stay in the window, because they can hold private paths. |
+| Saved usage | The names of programs with their totals by the hour, for 35 days, on this computer only. On by default as in WinMon; a preference turns it off, and another deletes it. |
+| Unsafe code | Only in `resourcemon-collectors/src/windows`, denied elsewhere by a lint. Thirteen parts: performance counters, DXGI, the interface table, the connection tables, the service list, the Task Scheduler, the process list, the processor's rated speed, program files with their icons and windows, ending a process, high contrast, notifications, and bringing the window to the front. Sizes and pointers from Windows are checked against the buffer, and corrupt input is tested. |
 | Overflow | Counter differences use checked arithmetic, and sizes from Windows have upper limits. |
 | Unlimited growth | The queue holds 16 snapshots and history 7,200. The database holds at most 256 MiB, and 200 automatic captures are kept. Device and process tables drop entries that disappear. Memory was flat over a ten-minute run. |
 | Races and deadlocks | One producer, one channel, no lock held while collecting or drawing. Shutdown during a long wait is tested. |
@@ -35,8 +38,8 @@ Beside the app:
 
 ## Dependencies
 
-`cargo audit` found no known vulnerability among 476 crates in `Cargo.lock`, which covers all platforms and tests. The
-Windows app uses 179.
+`cargo audit` found no known vulnerability among 477 crates in `Cargo.lock`, which covers all platforms and tests. The
+Windows app uses 181.
 
 Four crates are marked unmaintained, all on Linux only. None has a known vulnerability. Each has a replacement, but the
 libraries that bring them in have not switched yet:

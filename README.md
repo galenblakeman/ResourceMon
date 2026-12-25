@@ -51,7 +51,8 @@ An MCP client starts `resourcemon-mcp` itself and talks to it over standard inpu
 { "mcpServers": { "resourcemon": { "command": "/path/to/resourcemon-mcp" } } }
 ```
 
-It has eleven tools for current readings, processes, history, trends, incidents and capture rules. All of them only read.
+It has 17 tools for current readings, processes, services, connections, startup apps, usage, history, trends, incidents
+and capture rules. All of them only read.
 They never return command lines, user names or paths. The client passes the answers, which name running programs, to
 its AI model.
 

@@ -33,7 +33,7 @@ were read only.
 | CLI and MCP server | yes | yes | yes | yes | See the [parity checklist](../roadmap/parity.md) |
 | Incidents and capture rules | yes | yes | yes | yes, without rules for temperature, services and paging | Keep |
 | Alerts | yes | yes | not checked | yes | Keep |
-| Connections and traffic per app | yes | yes | yes | no | Deferred: differs on every platform |
+| Connections and traffic per app | yes | yes | yes | Connections | Traffic is deferred: it differs on every platform |
 | Services or jobs, startup apps | yes | yes | yes | no | Deferred: differs on every platform |
 | Temperatures and fans | yes | yes | some processors and GPUs | no | Deferred: needs drivers or more rights |
 | Background collection | yes | yes | yes | no | Redesign: one collector shared by all clients |

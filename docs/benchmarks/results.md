@@ -116,6 +116,22 @@ adapter where ResourceMon chose the Ethernet port behind it; both carry the same
 Moving code into a shared crate did not change the app: 89 MB private for the build before and after, started alone and
 in turn. The first start of the new file used 142 MB, as every new build does.
 
+## Lists beside the processes
+
+On Windows, 24 December 2026, with 332 services and 79 startup entries.
+
+| Reading | Time | How often while the list is open |
+| --- | --- | --- |
+| Connections | 0.6 ms | each sample |
+| Services | 90 ms at first, then 2 ms | each sample; how they start is read again after a minute |
+| Startup apps | 290 ms | every 30 seconds |
+
+With one of these lists open the app used 11 to 20 ms of processor time per second and 90 to 95 MB, the same as with the
+processes. The first run of a new program file with the startup apps used 148 MB, as noted for other first runs above; two
+more runs did not.
+
+The MCP server with all 17 tools: 2.1 MB private memory before the first request, 14.2 MB while sampling, 9.6 MB after it stops.
+
 ## Method
 
 `scripts/profile.ps1` starts its own copies with temporary settings, reads process counters once a second and closes

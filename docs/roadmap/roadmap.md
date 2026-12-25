@@ -50,7 +50,7 @@ Each feature ships in the app, the command line and the MCP server before the ne
 | --- | --- | --- |
 | A. History | Stages 1 to 5 below | Done on Windows |
 | B. CLI and MCP foundation | Shared logic moves out of the window code. CLI: snapshots, processes, history, trends, incidents, export, as text and JSON. MCP: the same and capture rules, read-only | Done on Windows |
-| C. Activity | Services, Connections, Usage and Startup in all three, and the owner of a port in MCP | |
+| C. Activity | Services, Connections, Usage and Startup in all three, and the owner of a port in MCP | Done on Windows, except starting and stopping services |
 | D. Live terminal and recording | CLI: interactive monitor, incident watch. MCP: record, watch and compare incidents, diagnose | |
 | E. Deep Windows data | Network traffic by app, sensors, hardware info and Reliability in all three. MCP: crashes, system events, signatures | |
 | F. Replacing WinMon | Guide, 10 languages, updates. CLI install and update. MCP guides for Claude Code and Codex | |
@@ -67,6 +67,16 @@ Decided by the owner on 24 December 2026:
 - **WinMon's data:** history is not imported. Saved incidents are, if there are any worth keeping when phase F starts.
 - **Ask AI and hardware tests:** neither dropped nor promised. Decided in phase F, after some use of the MCP server.
 
+## Phase C
+
+- **Checked against Windows and WinMon on one PC:** the numbers of services, of TCP and UDP endpoints and of startup apps
+  were equal. Processor time added up over 20 seconds was within 5% of Windows' own counters for the programs it tells about.
+- **Left out:** starting, stopping and restarting services; CSV files of these lists; pins in them; looking at them at a
+  moment of the past.
+- **Saved usage** is kept by the hour, so that days follow the local calendar. Where a time zone is not a whole hour
+  from universal time, a day begins up to 45 minutes off.
+- **macOS** has only Usage of these four lists, Linux also Connections. Neither was looked at there.
+
 ## The stages of phase A
 
 | Stage | Contents | State |
@@ -82,7 +92,7 @@ of the processor when idle, and passes CI on all six platforms.
 
 Left out of stage 3 for now: suspending a process, its processor affinity, efficiency mode and memory dumps.
 
-Left out of stage 4 for now: starting at sign-in, which belongs to the Startup tab of phase C. The shortcut is
+The shortcut is
 Ctrl+Alt+Shift+M and not WinMon's Ctrl+Shift+M, so that both programs can run. Change it when WinMon retires. It does
 not work under Wayland. High contrast was checked with made-up colors, not by turning on that mode in Windows, and
 keeps the colors of resources where WinMon uses only the text color.

@@ -89,6 +89,9 @@ struct InterfaceCounters {
     link_bits_per_second: Option<u64>,
 }
 
+#[cfg(windows)]
+pub use platform::focus::bring_to_front;
+
 /// The colors a person chose for the high-contrast mode of Windows, as red, green and blue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContrastColors {

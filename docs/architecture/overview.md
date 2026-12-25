@@ -26,7 +26,13 @@ arrives or on input, and otherwise the app sleeps.
 
 **Windows.** The main window is WinMon's dashboard: gauges, one chart and the activity panel. `Devices` decides which
 disk, network interface and GPU stand for each resource. Preferences is a second window in the same process; it edits a
-copy of the settings, which the app takes over on Save.
+copy of the settings, which the app takes over on Save. Each pop-out monitor is a window too, at most eight, with its own
+history of one process or program. When the main window hides in the notification area, readings go on and nothing is
+drawn, unless one of the other windows is open.
+
+**Outside the window.** `Tray` has the icon and the shortcut that works everywhere. Their events come through a channel
+and are handled before the next frame. File dialogs run on a thread of their own, except on macOS, which only allows
+them on the main thread.
 
 **Charts** are drawn directly, without a chart library, so that they can look like WinMon's. They reduce long histories to about the number of pixels, keeping the lowest and highest value of each step so
 that spikes stay visible.

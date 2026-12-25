@@ -15,6 +15,7 @@ mod processes;
 mod resources;
 mod settings;
 mod theme;
+mod tray;
 mod widgets;
 
 use eframe::egui;
@@ -64,10 +65,12 @@ fn main() -> eframe::Result {
                 || SystemCollector::new().expect("this operating system is not supported"),
                 move || ctx.request_repaint(),
             )?;
+            let tray = tray::Tray::new(&creation.egui_ctx, &store.settings.shortcut);
             Ok(Box::new(app::App::new(
                 &creation.egui_ctx,
                 store,
                 sampler,
+                tray,
                 glass,
             )))
         }),

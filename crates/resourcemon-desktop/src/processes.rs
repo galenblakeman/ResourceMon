@@ -236,6 +236,10 @@ impl ProcessPage {
     }
 
     /// Shows the windows that follow one process or program each.
+    pub fn has_popouts(&self) -> bool {
+        !self.popouts.is_empty()
+    }
+
     pub fn show_popouts(&mut self, ctx: &egui::Context) {
         self.popouts.retain_mut(|popout| popout.show(ctx));
     }

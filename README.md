@@ -6,7 +6,8 @@ and egui can replace [WinMon](https://github.com/galenblakeman/WinMon),
 
 ![Dashboard with six gauges and a chart of the last two minutes](docs/images/dashboard.png)
 
-It shows CPU, memory, GPU, disk and network activity with live charts, and a searchable, sortable process list. It
+It shows CPU, memory, GPU, disk and network activity with live charts, and a searchable, sortable process list. It has
+WinMon's themes, chart palettes and gauges, a compact view, and small windows that follow one program. It
 runs without administrator rights, sends nothing anywhere, and keeps readings in memory only.
 
 **Status:** version 0.1.0, not released. Tests and readings pass on Windows, macOS and Linux, on x64 and

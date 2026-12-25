@@ -37,6 +37,8 @@ allow = [
     "OFL-1.1",
     "Ubuntu-font-1.0",
 ]
+# Public domain. Draws the icon in the notification area of Linux.
+exceptions = [{ allow = ["Unlicense"], crate = "ksni" }]
 
 [bans]
 multiple-versions = "allow"

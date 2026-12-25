@@ -13,6 +13,7 @@ use crate::{
     palettes::{CustomPalette, MAX_PALETTES},
     picture::is_stored,
     resources::Resource,
+    tray,
 };
 
 pub const INTERVALS_MS: [u32; 4] = [500, 1_000, 2_000, 5_000];
@@ -215,6 +216,10 @@ pub struct Settings {
     pub network: String,
     /// Empty follows the busiest GPU.
     pub gpu: String,
+    /// Whether minimizing hides the window, so that only the icon in the notification area is left.
+    pub to_tray: bool,
+    /// Shows or hides the window from anywhere, as [`tray::text`] writes it, or [`tray::OFF`].
+    pub shortcut: String,
     /// The name of the stored background picture, or empty.
     pub picture: String,
     /// In percent, on charts. Other surfaces show the picture fainter.
@@ -252,6 +257,8 @@ impl Default for Settings {
             second_disk: String::new(),
             network: String::new(),
             gpu: String::new(),
+            to_tray: false,
+            shortcut: tray::DEFAULT.into(),
             picture: String::new(),
             picture_opacity: 20,
             custom_palette: String::new(),
@@ -308,6 +315,9 @@ impl Settings {
         self.palettes.truncate(MAX_PALETTES);
         if self.custom().is_none() {
             self.custom_palette.clear();
+        }
+        if self.shortcut != tray::OFF && tray::parse(&self.shortcut).is_none() {
+            self.shortcut = tray::DEFAULT.into();
         }
         if !is_stored(&self.picture) {
             self.picture.clear();

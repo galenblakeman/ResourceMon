@@ -2,6 +2,9 @@
 
 use std::{path::Path, sync::Arc};
 
+#[cfg(windows)]
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
 use eframe::egui::{
     self, Align, Button, Frame, Grid, Key, KeyboardShortcut, Layout, MenuBar, Modal, Modifiers,
     Panel, RichText, Stroke, Ui, Vec2, ViewportCommand, vec2,
@@ -10,18 +13,29 @@ use resourcemon_core::{History, ProcessSample, Sampler, SamplerStatus, SystemInf
 
 use crate::{
     chart::Review,
+    format::percent,
     picture,
     preferences::{Closed, Preferences},
     processes::ProcessPage,
     resources::Devices,
     settings::{self, Settings, Store, Theme},
     theme::{self, Surroundings},
+    tray::{self, Tray},
 };
 
 const ON_TOP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F7);
 const PREFERENCES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
 pub const SEARCH: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
 pub const PAUSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F8);
+
+/// Where the window is, as far as the notification area decides it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Presence {
+    Shown,
+    Hidden,
+    /// Asked to come back, but possibly still minimized.
+    Returning,
+}
 
 /// Everything the window shows, filled from the sampler.
 pub struct Readings {
@@ -55,6 +69,8 @@ pub struct App {
     /// The Preferences window, while it is open.
     preferences: Option<Preferences>,
     around: Surroundings,
+    tray: Tray,
+    presence: Presence,
     /// The height that the compact window was last given.
     compact_height: Option<f32>,
     /// Until when sizes of the window are its old ones, after changing the view.
@@ -64,7 +80,13 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, store: Store, sampler: Sampler, glass: bool) -> Self {
+    pub fn new(
+        ctx: &egui::Context,
+        store: Store,
+        sampler: Sampler,
+        tray: Tray,
+        glass: bool,
+    ) -> Self {
         theme::install_fonts(ctx);
         let around = Surroundings {
             glass,
@@ -89,6 +111,8 @@ impl App {
             dialog: None,
             preferences: None,
             around,
+            tray,
+            presence: Presence::Shown,
             backdrop: None,
             compact_height: None,
             changing_until: 0.0,
@@ -136,6 +160,56 @@ impl App {
             egui::WindowLevel::Normal
         }));
         self.store.save();
+    }
+
+    /// Does what was asked for in the notification area, and hides a minimized window if settings say so.
+    fn follow_tray(&mut self, ctx: &egui::Context, _frame: &eframe::Frame) {
+        let (minimized, focused) = ctx.input(|input| {
+            let viewport = input.viewport();
+            (
+                viewport.minimized == Some(true),
+                viewport.focused == Some(true),
+            )
+        });
+        let mut show = false;
+        for event in self.tray.events() {
+            match event {
+                tray::Event::Show => show = true,
+                tray::Event::Toggle
+                    if self.presence == Presence::Shown && !minimized && focused =>
+                {
+                    ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                }
+                tray::Event::Toggle => show = true,
+                tray::Event::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
+            }
+        }
+        if show {
+            self.presence = Presence::Returning;
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            if !cfg!(windows) {
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            }
+            ctx.request_repaint();
+        } else if self.presence == Presence::Returning && !minimized {
+            self.presence = Presence::Shown;
+            // For the focus command, winit presses Alt to be allowed to the front. That works only the first time.
+            #[cfg(windows)]
+            if let Some(window) = _frame.winit_window()
+                && let Ok(handle) = window.window_handle()
+                && let RawWindowHandle::Win32(handle) = handle.as_raw()
+            {
+                resourcemon_collectors::bring_to_front(handle.hwnd.get());
+            }
+        } else if self.presence == Presence::Shown
+            && minimized
+            && self.store.settings.to_tray
+            && self.tray.has_icon()
+        {
+            self.presence = Presence::Hidden;
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        }
     }
 
     /// Takes in waiting snapshots. Also runs while the window is hidden, so history has no hole afterwards.
@@ -245,7 +319,8 @@ impl App {
         }
         if open_preferences && self.preferences.is_none() {
             let path = self.store.path();
-            self.preferences = Some(Preferences::new(&self.store.settings, path));
+            let status = self.tray.status();
+            self.preferences = Some(Preferences::new(&self.store.settings, path, status));
         }
     }
 
@@ -326,6 +401,15 @@ impl App {
                             ui.label(action);
                             ui.end_row();
                         }
+                        let state = match self.tray.status() {
+                            tray::Status::Unavailable => " (unavailable)",
+                            tray::Status::Off | tray::Status::Ready => "",
+                        };
+                        let shortcut = &self.store.settings.shortcut;
+                        let off = shortcut == tray::OFF;
+                        ui.label(if off { "Off" } else { shortcut });
+                        ui.label(format!("Show or hide the window from anywhere{state}"));
+                        ui.end_row();
                         ui.label("Up, Down");
                         ui.label("Choose another process");
                         ui.end_row();
@@ -361,7 +445,10 @@ impl App {
         let Some(preferences) = &mut self.preferences else {
             return;
         };
-        let Some(closed) = preferences.show(ui.ctx(), self.readings.history.latest()) else {
+        let closed = preferences.show(ui.ctx(), self.readings.history.latest());
+        // The present shortcut must reach the window while another is recorded.
+        self.tray.pause(preferences.recording && closed.is_none());
+        let Some(closed) = closed else {
             return;
         };
         let mut unused = std::mem::take(&mut preferences.pictures);
@@ -400,6 +487,9 @@ impl App {
         }
         .sanitized();
         let other_picture = after.picture != before.picture;
+        if after.shortcut != before.shortcut {
+            self.tray.set_shortcut(&after.shortcut);
+        }
         if after.interval_ms != before.interval_ms {
             self.sampler.set_interval(after.interval());
         }
@@ -427,12 +517,22 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.receive() {
+            let usage = self.readings.history.latest();
+            let usage = percent(usage.and_then(|sample| sample.cpu.total));
+            self.tray.describe(format!("ResourceMon - CPU {usage}"));
+            // These windows are drawn with this one, and stay on the screen when it is hidden.
+            if self.presence == Presence::Hidden
+                && (self.process_page.has_popouts() || self.preferences.is_some())
+            {
+                ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+            }
             let contrast = resourcemon_collectors::high_contrast();
             if contrast != self.around.contrast {
                 self.around.contrast = contrast;
                 self.restyle(ctx);
             }
         }
+        self.follow_tray(ctx, _frame);
         ctx.input(|input| {
             if input.time < self.changing_until {
                 return;
@@ -619,7 +719,13 @@ mod tests {
                     app.receive();
                     app.show(ui);
                 },
-                App::new(&egui::Context::default(), store, sampler, false),
+                App::new(
+                    &egui::Context::default(),
+                    store,
+                    sampler,
+                    Tray::default(),
+                    false,
+                ),
             )
     }
 
@@ -818,6 +924,37 @@ mod tests {
         }
         let palette = harness.state().store.settings.palette;
         assert_eq!(palette, ChartPalette::HighContrast);
+    }
+
+    #[test]
+    fn a_shortcut_can_be_recorded() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.get_by_label("File").click();
+        harness.run();
+        harness.get_by_label_contains("Preferences…").click();
+        harness.run();
+        harness.get_by_label("Shortcut").click();
+        harness.run();
+        // One modifier is not enough, so the recording goes on.
+        harness.key_press_modifiers(Modifiers::CTRL, Key::K);
+        harness.run();
+        harness.get_by_label_contains("at least two");
+        harness.key_press_modifiers(Modifiers::CTRL | Modifiers::ALT, Key::K);
+        harness.run();
+        harness.get_by_label("Save").click();
+        harness.run();
+        assert_eq!(harness.state().store.settings.shortcut, "Ctrl+Alt+K");
+
+        // Escape ends a recording and leaves Preferences open.
+        harness.get_by_label("File").click();
+        harness.run();
+        harness.get_by_label_contains("Preferences…").click();
+        harness.run();
+        harness.get_by_label("Shortcut").click();
+        harness.run();
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert!(!harness.state().preferences.as_ref().unwrap().recording);
     }
 
     #[test]

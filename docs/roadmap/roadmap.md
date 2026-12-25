@@ -51,7 +51,7 @@ validation below is done.
 | 1. Dashboard | One window as in WinMon: menus, gauges, one chart, activity tabs. System font, disk active time, CPU clock, Preferences in a window of its own | Done on Windows, not looked at on macOS or Linux |
 | 2. Charts (done on Windows) | Overlay, small multiples, heatmap, focus, logical processors, top processes. Ranges, pause, inspect a moment | |
 | 3. Processes (done on Windows) | GPU, I/O, threads and handles. Icons, history, Top N, pins, groups, tree, properties, end process | |
-| 4. Window extras | Compact view, keep on top, tray, shortcut, pop-out monitors, custom palettes, background picture, high contrast | |
+| 4. Window extras (done on Windows) | Compact view, keep on top, tray, shortcut, pop-out monitors, custom palettes, background picture, high contrast | |
 | 5. History | SQLite, history window, incidents, automatic captures, alerts, CSV export | |
 | 6. Other tabs | Services, Connections, Usage, Startup, with a collector for each platform | |
 | 7. The rest | Hardware info, sensors, guide and tour, languages, updates. Ask AI and performance tests only if the owner wants them | |
@@ -63,11 +63,16 @@ Needs a decision by the owner: showing command lines and user names in process p
 
 Left out of stage 3 for now: suspending a process, its processor affinity, efficiency mode and memory dumps.
 
+Left out of stage 4 for now: starting at sign-in, which belongs to the Startup tab of stage 6. The shortcut is
+Ctrl+Alt+Shift+M and not WinMon's Ctrl+Shift+M, so that both programs can run. Change it when WinMon retires. It does
+not work under Wayland. High contrast was checked with made-up colors, not by turning on that mode in Windows, and
+keeps the colors of resources where WinMon uses only the text color.
+
 Beside the stages: the CLI and MCP server from the brief, once there is storage. Measurements on a Mac, on Linux under
 X11 and Wayland, and on a Windows laptop with an integrated GPU. A run of a full day. A look at the blurred themes on a
 lit display.
 
-Small items: an application icon, a memory comparison of the `wgpu` renderer, and a table view of chart data for
+Small items: a memory comparison of the `wgpu` renderer, and a table view of chart data for
 screen readers.
 
 ## WinMon's look
@@ -87,7 +92,7 @@ Dark, its 19 chart palettes and its 10 gauge styles. Choose them in Preferences.
 | macOS, Linux, Windows before 11 22H2 | The same colors without transparency. Compiled, not looked at. |
 
 Differences left: the menus have a row of their own instead of sharing the title bar, which keeps the system's own title
-bar with its snap layouts and accessibility. The high-contrast mode of Windows is not followed.
+bar with its snap layouts and accessibility.
 
 ## Distribution
 

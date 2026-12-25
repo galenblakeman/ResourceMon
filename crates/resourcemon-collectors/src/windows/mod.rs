@@ -2,6 +2,7 @@
 
 pub mod contrast;
 mod end;
+pub mod focus;
 mod gpu;
 mod networks;
 mod pdh;

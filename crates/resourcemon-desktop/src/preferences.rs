@@ -24,6 +24,7 @@ use crate::{
     resources::{Devices, Resource},
     settings::{self, ChartPalette, Gauges, NO_DISK, Settings, StartView, Theme},
     theme::{self, Palette},
+    tray,
     widgets::{select, tab},
 };
 
@@ -63,6 +64,10 @@ pub struct Preferences {
     path: Option<PathBuf>,
     /// The copies of pictures made since the window opened, one of which may be in use.
     pub pictures: Vec<String>,
+    /// Whether the next keys pressed are the new shortcut.
+    pub recording: bool,
+    /// The shortcut in use and whether it works.
+    shortcut: (String, tray::Status),
     /// The chosen picture, for the preview.
     picture: Option<TextureHandle>,
     /// A file dialog, while it is open.
@@ -78,7 +83,7 @@ enum Done {
 }
 
 impl Preferences {
-    pub fn new(settings: &Settings, path: Option<&Path>) -> Self {
+    pub fn new(settings: &Settings, path: Option<&Path>, shortcut: tray::Status) -> Self {
         Self {
             draft: settings.clone(),
             section: Section::General,
@@ -86,6 +91,8 @@ impl Preferences {
             example: example(),
             path: path.map(Into::into),
             pictures: Vec::new(),
+            recording: false,
+            shortcut: (settings.shortcut.clone(), shortcut),
             picture: None,
             files: None,
             problem: None,
@@ -160,7 +167,7 @@ impl Preferences {
             let mut closed = None;
             // A list that is open takes the key first.
             let open = egui::Popup::is_any_open(ui.ctx());
-            let escape = ui.input(|input| input.key_pressed(Key::Escape));
+            let escape = !self.recording && ui.input(|input| input.key_pressed(Key::Escape));
             if (escape && !open) || ui.input(|input| input.viewport().close_requested()) {
                 closed = Some(Closed::Cancelled);
             }
@@ -203,6 +210,8 @@ impl Preferences {
                 Button::selectable(selected, name).min_size(vec2(ui.available_width(), 36.0));
             if ui.add(button).clicked() {
                 self.section = section;
+                self.recording = false;
+                self.problem = None;
             }
         }
     }
@@ -243,10 +252,93 @@ impl Preferences {
                 }
             });
         });
+        choice(ui, "Minimize to the notification area", "", |ui| {
+            ui.checkbox(&mut self.draft.to_tray, "")
+                .accessible_name("Minimize to the notification area");
+        });
+        self.show_shortcut(ui);
         if let Some(path) = &self.path {
             ui.add_space(8.0);
             let text = format!("Saved in {}", path.display());
             ui.label(RichText::new(text).small().weak());
+        }
+    }
+
+    fn show_shortcut(&mut self, ui: &mut Ui) {
+        if self.recording {
+            self.record(ui);
+        }
+        let shortcut = &mut self.draft.shortcut;
+        let unavailable = self.shortcut == (shortcut.clone(), tray::Status::Unavailable);
+        let problem = self.problem.clone();
+        let note = match &problem {
+            Some(problem) => problem,
+            None if unavailable => "Not available now. Another program may use it.",
+            None => "Works while another program has the focus.",
+        };
+        choice(ui, "Show or hide ResourceMon", note, |ui| {
+            if ui.button("Reset").clicked() {
+                *shortcut = tray::DEFAULT.into();
+                self.recording = false;
+            }
+            if ui.button("Off").clicked() {
+                *shortcut = tray::OFF.into();
+                self.recording = false;
+            }
+            let text = match shortcut.as_str() {
+                _ if self.recording => "Press the keys…",
+                tray::OFF => "Off",
+                shortcut => shortcut,
+            };
+            let button = Button::selectable(self.recording, text).min_size(vec2(150.0, 28.0));
+            let button = ui.add(button.stroke(ui.visuals().window_stroke));
+            let button = button.on_hover_text("Click, then press the new shortcut");
+            if button.accessible_name("Shortcut").clicked() {
+                self.recording = !self.recording;
+                self.problem = None;
+            }
+        });
+    }
+
+    /// Takes the next keys as the shortcut. Escape keeps the old one.
+    fn record(&mut self, ui: &Ui) {
+        let pressed = ui.input_mut(|input| {
+            let place = input.events.iter().position(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
+                )
+            })?;
+            match input.events.remove(place) {
+                egui::Event::Key { key, modifiers, .. } => Some((key, modifiers)),
+                _ => None,
+            }
+        });
+        let Some((key, modifiers)) = pressed else {
+            return;
+        };
+        if key == egui::Key::Escape {
+            self.recording = false;
+            return;
+        }
+        let egui::Modifiers {
+            ctrl, alt, shift, ..
+        } = modifiers;
+        let modifiers = egui::Modifiers {
+            ctrl,
+            alt,
+            shift,
+            ..Default::default()
+        };
+        let shortcut = egui::KeyboardShortcut::new(modifiers, key);
+        self.problem = tray::problem(shortcut).map(Into::into);
+        if self.problem.is_none() {
+            self.draft.shortcut = tray::text(shortcut);
+            self.recording = false;
         }
     }
 

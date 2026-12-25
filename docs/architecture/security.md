@@ -22,9 +22,15 @@ SQL injection and malformed MCP requests do not apply until those parts exist.
 `cargo audit` found no known vulnerability among 413 crates in `Cargo.lock`, which covers all platforms and tests. The
 Windows program uses 157.
 
-Four crates are marked unmaintained, all on Linux only and without a replacement yet: `zvariant`, `zvariant_derive` and
-`zbus_names` (screen reader support) and `ttf-parser` (GNOME window title). `deny.toml` lists them with reasons, so
-any new one fails CI.
+Four crates are marked unmaintained, all on Linux only. None has a known vulnerability. Each has a replacement, but the
+libraries that bring them in have not switched yet:
+
+| Crate | Used for | Replacement | Waiting for |
+| --- | --- | --- | --- |
+| `zvariant`, `zvariant_derive`, `zbus_names` | Screen reader support | `zbus` 6, which absorbed them | `accesskit_unix`, still on `zbus` 5 |
+| `ttf-parser` | Window title on GNOME with Wayland | `skrifa` | `winit`, whose 0.30 version uses an older `sctk-adwaita` |
+
+`deny.toml` lists them with reasons, so any new one fails CI. Remove an entry when its library has switched.
 
 Licences are permissive, except one crate under MPL-2.0, which only asks that changes to its own files are shared. The
 bundled fonts use the OFL and the Ubuntu font licence. A release must include these notices.

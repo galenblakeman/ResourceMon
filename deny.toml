@@ -12,7 +12,8 @@ targets = [
 
 [advisories]
 unmaintained = "all"
-# All four are Linux only and have no replacement upstream yet. Remove each one when its parent moves on.
+# All four are Linux only. Replacements exist, but the crates that bring them in have not switched yet.
+# Remove each entry when they do: accesskit_unix to zbus 6, and winit to a sctk-adwaita that uses skrifa.
 ignore = [
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser: draws the GNOME title bar text, through sctk-adwaita" },
     { id = "RUSTSEC-2026-0370", reason = "zvariant: screen reader support, through accesskit_unix" },

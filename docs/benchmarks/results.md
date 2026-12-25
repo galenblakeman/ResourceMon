@@ -7,7 +7,7 @@ RTX 5080 (driver 610.88) and an integrated AMD GPU, about 550 processes, 5 volum
 
 | Target | Result | Met |
 | --- | --- | --- |
-| Idle memory under 100 MB | 82–92 MB private, 86–96 MB working set | yes |
+| Idle memory under 100 MB | first version: 82–92 MB private, 86–96 MB working set. After stage 5: 98 MB with a short history, 100.5 MB after ten minutes with the default one | **barely missed** |
 | The same, on the first start after a build or driver change | about 128 MB private | **no** |
 | Average CPU under 1% | 0.04–0.06% of the machine, or 1.3–1.8% of one processor | yes, as a share of the machine |
 | Start under 2 s | first frame 0.22 s, first readings 0.51 s | yes |
@@ -36,7 +36,27 @@ With the window extras, over nine minutes with 30 minutes of history: 94 MB afte
 further growth. That is close to the target. The program's own data is under 9 MB of it. A background picture adds
 about 36 MB, so with one the target is missed. Hidden in the notification area, the window draws no frames.
 
-Memory is flat once history is full. Runs longer than ten minutes have not been made.
+With saved history, trends and capture rules (stage 5), ten minutes each:
+
+| Copy | After 1 min | After 9–10 min | CPU ms/s |
+| --- | ---: | ---: | ---: |
+| 2 minutes of history, default settings | 95.6 MB | 98.1 MB | 15–17 |
+| 2 minutes of history, history saved and one rule on | 96.1 MB | 98.2 MB | 16–19 |
+| 30 minutes of history, trends off | 96.6 MB | **100.5 MB** | not recorded |
+| 30 minutes of history, history saved and one rule on | 96.0 MB | **100.6 MB** | not recorded |
+
+Saving and rules cost nothing measurable, and neither does the new build beside the one before it (15–18 against 17–19 ms/s).
+With a short history memory levels off after about seven minutes. With the default 30 minutes it passes the
+target slightly after nine minutes, and was still rising by about 0.3 MB a minute because the history was not full
+yet. A run until it is full has not been made.
+
+When several copies start within seconds of each other, the third and later ones used about 50 MB more, whatever their
+settings. Started one at a time, the same settings used 88–93 MB. The likely cause is the graphics driver, as below.
+
+The History window, with the largest recording (7,200 samples with 40 programs each): it opens in 5 ms, draws a frame in 2.3 ms, and compares
+the periods around another moment in 7 ms. Ten minutes of saved history and trends took 0.5 MB on disk.
+
+Runs longer than ten minutes have not been made.
 
 ### Where it goes
 

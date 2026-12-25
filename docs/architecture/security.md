@@ -26,8 +26,8 @@ Malformed MCP requests do not apply until that part exists.
 
 ## Dependencies
 
-`cargo audit` found no known vulnerability among 435 crates in `Cargo.lock`, which covers all platforms and tests. The
-Windows program uses 173.
+`cargo audit` found no known vulnerability among 441 crates in `Cargo.lock`, which covers all platforms and tests. The
+Windows program uses 178.
 
 Four crates are marked unmaintained, all on Linux only. None has a known vulnerability. Each has a replacement, but the
 libraries that bring them in have not switched yet:

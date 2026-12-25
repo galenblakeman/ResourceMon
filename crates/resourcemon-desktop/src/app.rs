@@ -1561,5 +1561,17 @@ mod tests {
             harness.run_steps(30);
             println!("chart {name}: {:.2?} a frame", started.elapsed() / 30);
         }
+        let started = std::time::Instant::now();
+        let ctx = harness.ctx.clone();
+        harness.state_mut().open_history(&ctx);
+        println!("history opens: {:.2?}", started.elapsed());
+        harness.run_steps(3);
+        let started = std::time::Instant::now();
+        harness.run_steps(30);
+        println!("history: {:.2?} a frame", started.elapsed() / 30);
+        let started = std::time::Instant::now();
+        harness.get_by_label("Next").click();
+        harness.step();
+        println!("history, another moment: {:.2?}", started.elapsed());
     }
 }

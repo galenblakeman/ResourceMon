@@ -72,6 +72,8 @@ keeps the colors of resources where WinMon uses only the text color.
 Left out of stage 5 for now: the Reliability tab with the Windows event log, network probes, disk tracing, and rules for
 paging and for one program's network traffic. Rules for temperatures and services come with stages 6 and 7. Notifications
 use the icon in the notification area on Windows. Elsewhere the program asks for attention in the Dock or task bar.
+Memory passes the 100 MB target by about 0.5 MB after ten minutes with the default 30 minutes of history. See the
+[measurements](../benchmarks/results.md).
 
 Beside the stages: the CLI and MCP server from the brief. Measurements on a Mac, on Linux under
 X11 and Wayland, and on a Windows laptop with an integrated GPU. A run of a full day. A look at the blurred themes on a

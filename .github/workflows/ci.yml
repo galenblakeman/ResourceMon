@@ -58,7 +58,8 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       # Each runner must be the processor it stands for; a cross build would not test it.
-      - run: rustc -vV | grep -x 'host: ${{ matrix.target }}'
+      - run: |
+          rustc -vV | grep -x 'host: ${{ matrix.target }}'
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --release --workspace --locked

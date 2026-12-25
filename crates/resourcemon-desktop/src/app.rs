@@ -108,6 +108,7 @@ impl App {
         let interval = self.store.settings.interval();
         let (readings, process_page) = (&mut self.readings, &mut self.process_page);
         self.status = self.sampler.drain(|snapshot| {
+            tracing::trace!("reading");
             readings.info = snapshot.info;
             readings.history.push(snapshot.system, interval);
             readings.processes = snapshot.processes;
@@ -292,6 +293,8 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        // With `RUST_LOG=resourcemon=trace`, the profiling script times startup and counts frames.
+        tracing::trace!("frame");
         self.show(ui);
     }
 
@@ -543,5 +546,35 @@ mod tests {
         harness.state_mut().sampler = sampler;
         harness.run_steps(2);
         harness.get_by_label_contains("Collection stopped");
+    }
+    /// `cargo test --release -p resourcemon-desktop -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement, only meaningful in a release build on a quiet machine"]
+    fn cost_of_drawing_the_largest_amounts() {
+        let processes: Vec<_> = (0..5_000)
+            .map(|pid| process(pid, &format!("process-{}", pid % 700), (pid % 97) as f32))
+            .collect();
+        let mut harness = harness(vec![full(0.0, processes.clone())]);
+        let state = harness.state_mut();
+        state.readings.history.set_span(Duration::from_secs(3_600));
+        for index in 1..=7_200 {
+            let mut sample = full(f64::from(index) * 0.5, vec![]).system;
+            sample.cpu.total = Some((index % 100) as f32);
+            sample.cpu.logical = vec![50.0; 32];
+            state
+                .readings
+                .history
+                .push(sample, Duration::from_millis(500));
+        }
+        for page in Page::ALL {
+            open(&mut harness, page);
+            let started = std::time::Instant::now();
+            for _ in 0..50 {
+                // As when a new snapshot arrives, which also sorts the processes again.
+                harness.state_mut().process_page.invalidate();
+                harness.step();
+            }
+            println!("{}: {:.2?} a frame", page.title(), started.elapsed() / 50);
+        }
     }
 }

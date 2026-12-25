@@ -134,9 +134,11 @@ impl SystemCollector {
             .map(|disk| {
                 let id: Arc<str> = disk.mount_point().to_string_lossy().into();
                 let usage = disk.usage();
-                let (read, write) =
-                    self.disk_rates
-                        .update(&id, usage.total_read_bytes, usage.total_written_bytes);
+                // Mounting reads a volume, so one that never counted a byte has no counters: a network or virtual one.
+                let (read, write) = match (usage.total_read_bytes, usage.total_written_bytes) {
+                    (0, 0) => (None, None),
+                    (read, written) => self.disk_rates.update(&id, read, written),
+                };
                 DiskSample {
                     name: disk_name(disk.name(), &id),
                     id,

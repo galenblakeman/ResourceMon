@@ -1,4 +1,4 @@
-//! The list of services, as the Services console of Windows shows it. Only reads.
+//! The list of services, as the Services console of Windows shows it.
 #![allow(unsafe_code)]
 
 use std::{
@@ -15,7 +15,7 @@ use windows::{
             CloseServiceHandle, ENUM_SERVICE_STATUS_PROCESSW, EnumServicesStatusExW,
             OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW, QueryServiceConfig2W,
             QueryServiceConfigW, SC_ENUM_PROCESS_INFO, SC_HANDLE, SC_MANAGER_CONNECT,
-            SC_MANAGER_ENUMERATE_SERVICE, SERVICE_AUTO_START, SERVICE_CONFIG,
+            SC_MANAGER_ENUMERATE_SERVICE, SERVICE_ACCEPT_STOP, SERVICE_AUTO_START, SERVICE_CONFIG,
             SERVICE_CONFIG_DELAYED_AUTO_START_INFO, SERVICE_CONFIG_TRIGGER_INFO,
             SERVICE_CONTINUE_PENDING, SERVICE_DEMAND_START, SERVICE_DISABLED,
             SERVICE_PAUSE_PENDING, SERVICE_PAUSED, SERVICE_QUERY_CONFIG, SERVICE_RUNNING,
@@ -42,7 +42,7 @@ type Start = Option<(StartMode, bool)>;
 /// Since when they are kept, and those of each service by its name.
 static KNOWN: Mutex<Option<(Instant, HashMap<String, Start>)>> = Mutex::new(None);
 
-struct Handle(SC_HANDLE);
+pub struct Handle(pub SC_HANDLE);
 
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -113,6 +113,7 @@ pub fn read() -> Option<Vec<Service>> {
                 pid: Some(status.dwProcessId).filter(|pid| *pid != 0),
                 start: None,
                 triggered: false,
+                stoppable: status.dwControlsAccepted & SERVICE_ACCEPT_STOP != 0,
             }
         }));
         if !more || count == 0 {

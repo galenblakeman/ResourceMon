@@ -134,6 +134,39 @@ pub fn services() -> Option<Vec<Service>> {
     None
 }
 
+/// What to do with a service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceAction {
+    Start,
+    Stop,
+    Restart,
+}
+
+/// Starts or stops a service, and waits up to a minute for it. Windows asks the user for permission if it needs that.
+/// `host` is the process that runs the service now, so that nothing else is stopped if that changed. The program that
+/// calls this must call [`service_helper`] first when it starts.
+pub fn change_service(
+    name: &str,
+    action: ServiceAction,
+    host: Option<ProcessKey>,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    return platform::service_control::ask(name, action, host);
+    #[cfg(not(windows))]
+    {
+        let _ = (name, action, host);
+        Err("ResourceMon can do this only on Windows".into())
+    }
+}
+
+/// Does the work of [`change_service`] if this program was started for that, and returns its exit code.
+pub fn service_helper() -> Option<i32> {
+    #[cfg(windows)]
+    return platform::service_control::helper(std::env::args().skip(1));
+    #[cfg(not(windows))]
+    None
+}
+
 /// What starts when someone signs in. Reads files, so it can take a second. `None` on systems other than Windows.
 pub fn startup() -> Option<Startup> {
     #[cfg(windows)]

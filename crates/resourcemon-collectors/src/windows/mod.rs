@@ -15,6 +15,7 @@ mod power;
 pub mod probe;
 mod processes;
 pub mod programs;
+pub mod service_control;
 pub mod services;
 pub mod signature;
 pub mod startup;

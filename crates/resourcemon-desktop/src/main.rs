@@ -34,6 +34,9 @@ use resourcemon_monitor::{captures, devices as resources, format};
 use tracing_subscriber::EnvFilter;
 
 fn main() -> eframe::Result {
+    if let Some(code) = resourcemon_collectors::service_helper() {
+        std::process::exit(code);
+    }
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
         .with_writer(std::io::stderr)

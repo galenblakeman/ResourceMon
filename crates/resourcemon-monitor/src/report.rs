@@ -1368,6 +1368,7 @@ mod tests {
             pid,
             start: Some(StartMode::Delayed),
             triggered: true,
+            stoppable: true,
         };
         let all = [
             service("b", None),

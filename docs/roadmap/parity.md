@@ -38,7 +38,7 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Interactive terminal monitor | n/a | adapted | n/a | D | CLI `watch`: four tabs and 30 minutes of history. It does not remember its settings, and pins end with it |
 | Diagnosis of a symptom | n/a | done | done | D, E | CLI `diagnose`. MCP `diagnose_system`. Slow, freeze and crash; the last two on Windows only. It does not look at network probes |
 | Services | done | done | done | C | Windows only. MCP `list_services`. Memory is the working set, WinMon shows private bytes |
-| Start, stop and restart a service | – | n/a | n/a | C | Needs a prompt for administrator rights, so it can only be tested with the owner |
+| Start, stop and restart a service | done | n/a | n/a | C | Windows only, in the menu More of a service. Asks for administrator rights only when Windows needs them |
 | Connections, owner of a port | done | done | done | C | Windows and Linux. On macOS `sysinfo` does not tell. MCP `get_network_connections`, `get_port_owner` |
 | Usage by app, now and over days | done | done | done | C | By whole hours. MCP `get_usage`, `get_usage_history`, which also does the job of `get_rolling_usage` |
 | Slow memory growth of a process | done | done | done | F | Windows only, with WinMon's rule. WinMon has it only in the app. CLI `memory-growth`. MCP `get_memory_growth` |

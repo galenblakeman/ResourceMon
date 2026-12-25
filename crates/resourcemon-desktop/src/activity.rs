@@ -12,10 +12,11 @@ use eframe::egui::{
     vec2,
 };
 use egui_extras::{Column, TableBuilder};
+use resourcemon_collectors::ServiceAction;
 use resourcemon_core::{
-    Connections, Endpoints, ProcessSample, Program, Protocol, RUNNING, STOPPED, Service,
-    ServiceGroup, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo, SystemSample,
-    UsageMeter, UsageTotals, Used, by_program, service_groups,
+    Connections, Endpoints, ProcessKey, ProcessSample, Program, Protocol, RUNNING, STOPPED,
+    Service, ServiceGroup, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo,
+    SystemSample, UsageMeter, UsageTotals, Used, by_program, service_groups,
 };
 use resourcemon_monitor::{dates, measures};
 use resourcemon_storage::{Reader, USAGE_DAYS};
@@ -150,6 +151,11 @@ pub struct Activity {
     windows_tasks: bool,
     /// Since the start, or since it was reset.
     meter: UsageMeter,
+    /// What to do with a service, once the user agrees, and the process that runs it.
+    asked: Option<(Service, ServiceAction, Option<ProcessKey>)>,
+    acting: Task<()>,
+    /// Why the last action failed.
+    problem: Option<String>,
     /// How many programs keep taking more memory.
     pub growing: usize,
     period: Period,
@@ -168,6 +174,9 @@ impl Default for Activity {
             workers: true,
             windows_tasks: false,
             meter: UsageMeter::default(),
+            asked: None,
+            acting: Task::default(),
+            problem: None,
             growing: 0,
             period: Period::Session,
             ending: dates::today(),
@@ -251,7 +260,81 @@ impl Activity {
                 })
             });
         }
-        list.page.show(ui, &list.items, top, icons, &list.note)
+        let event = list.page.show(ui, &list.items, top, icons, &list.note);
+        let event = match event {
+            Some(Event::Service(service, action)) => {
+                let host = service.pid.and_then(|pid| {
+                    let host = processes.iter().find(|process| process.key.pid == pid);
+                    host.map(|process| process.key)
+                });
+                self.asked = Some((service, action, host));
+                None
+            }
+            event => event,
+        };
+        self.change_service(ui);
+        event
+    }
+
+    /// Asks before a service stops, changes it, and says so if that failed.
+    fn change_service(&mut self, ui: &mut Ui) {
+        if let Some(done) = self.acting.take() {
+            self.services.read_at = None;
+            self.problem = done.err();
+        }
+        if self.acting.running() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Progress);
+        } else if let Some((service, action, host)) = self.asked.take() {
+            let question = match action {
+                ServiceAction::Start => None,
+                ServiceAction::Stop => Some(("Stop", "Programs that need it can fail.")),
+                ServiceAction::Restart => {
+                    Some(("Restart", "Programs that need it can fail meanwhile."))
+                }
+            };
+            let mut go = question.is_none();
+            let mut stay = false;
+            if let Some((verb, risk)) = question {
+                let modal = Modal::new(egui::Id::unique("service question")).show(ui.ctx(), |ui| {
+                    ui.set_width(420.0);
+                    let title = format!("{verb} {}?", service.title);
+                    ui.label(RichText::new(title).font(theme::semibold(18.0)));
+                    ui.add_space(8.0);
+                    ui.label(format!("{risk} Windows may ask for permission."));
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        stay = !ui.button("Cancel").clicked();
+                        go = ui.button(format!("{verb} service")).clicked();
+                    });
+                });
+                stay &= !modal.should_close();
+            }
+            if go {
+                self.acting.start(ui.ctx(), move || {
+                    let title = &service.title;
+                    let verb = match action {
+                        ServiceAction::Start => "started",
+                        ServiceAction::Stop => "stopped",
+                        ServiceAction::Restart => "restarted",
+                    };
+                    resourcemon_collectors::change_service(&service.name, action, host)
+                        .map_err(|reason| format!("{title} was not {verb}: {reason}."))
+                });
+            } else if stay {
+                self.asked = Some((service, action, host));
+            }
+        }
+        if let Some(problem) = &self.problem {
+            let modal = Modal::new(egui::Id::unique("service problem")).show(ui.ctx(), |ui| {
+                ui.set_width(420.0);
+                ui.label(problem);
+                ui.add_space(10.0);
+                ui.button("Close").clicked()
+            });
+            if modal.inner || modal.should_close() {
+                self.problem = None;
+            }
+        }
     }
 
     fn show_usage(
@@ -414,12 +497,31 @@ pub struct Item {
     pub process: Option<Arc<str>>,
     /// One for each column.
     pub cells: Vec<Cell>,
+    /// Those that can be started or stopped here.
+    pub services: Vec<Service>,
     pub properties: Vec<(String, String)>,
 }
 
 /// What the page cannot do itself.
 pub enum Event {
     ShowInProcesses(Arc<str>),
+    Service(Service, ServiceAction),
+}
+
+fn service_menu(ui: &mut Ui, service: &Service) -> Option<Event> {
+    let (stopped, running) = (service.state == STOPPED, service.stoppable);
+    let mut event = None;
+    for (name, enabled, action) in [
+        ("Start service", stopped, ServiceAction::Start),
+        ("Stop service…", running, ServiceAction::Stop),
+        ("Restart service…", running, ServiceAction::Restart),
+    ] {
+        if ui.add_enabled(enabled, egui::Button::new(name)).clicked() {
+            event = Some(Event::Service(service.clone(), action));
+            ui.close();
+        }
+    }
+    event
 }
 
 pub struct ListPage {
@@ -634,6 +736,18 @@ impl ListPage {
             event = Some(Event::ShowInProcesses(name.clone()));
             ui.close();
         }
+        if !item.services.is_empty() {
+            ui.separator();
+        }
+        for service in &item.services {
+            if item.services.len() == 1 {
+                event = service_menu(ui, service).or(event);
+            } else {
+                ui.menu_button(&service.title, |ui| {
+                    event = service_menu(ui, service).or(event.take());
+                });
+            }
+        }
         event
     }
 
@@ -786,6 +900,7 @@ fn connections(connections: &Connections, processes: &[ProcessSample]) -> (Vec<I
             program: member.and_then(|member| member.program.clone()),
             process: program.name,
             cells: cells.into(),
+            services: Vec::new(),
             properties,
         }
     };
@@ -886,6 +1001,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample]) -> Item {
         detail,
         program: host.and_then(|host| host.program.clone()),
         process: host.map(|host| host.name.clone()),
+        services: group.services.clone(),
         cells,
         properties,
     }
@@ -960,6 +1076,7 @@ fn used_by(
         program: running.and_then(|(_, one)| one.program.clone()),
         process: running.map(|_| name.clone()),
         cells: values.map(|(text, order)| Cell { text, order }).into(),
+        services: Vec::new(),
         properties,
     }
 }
@@ -1010,6 +1127,7 @@ fn startup_app(app: &StartupApp) -> Item {
         order,
     };
     Item {
+        services: Vec::new(),
         key: format!("{} {} {}", app.source.name(), app.name, app.command),
         name: app.name.clone(),
         detail: publisher.unwrap_or_default().to_owned(),
@@ -1042,6 +1160,51 @@ fn text_or_unknown(text: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
+
+    /// A service that does not exist, so that no mistake here can change a real one.
+    #[test]
+    fn a_service_stops_only_after_a_question() {
+        let service = Service {
+            name: "ResourceMonNoSuchService".into(),
+            title: "Example".into(),
+            state: RUNNING,
+            pid: Some(1),
+            start: None,
+            triggered: false,
+            stoppable: true,
+        };
+        let mut harness = Harness::new_ui_state(
+            |ui, (activity, service): &mut (Activity, Service)| {
+                if ui.ctx().cumulative_pass_nr() == 0 {
+                    theme::install_fonts(ui.ctx());
+                    return;
+                }
+                if let Some(Event::Service(service, action)) = service_menu(ui, service) {
+                    activity.asked = Some((service, action, None));
+                }
+                activity.change_service(ui);
+            },
+            (Activity::default(), service),
+        );
+        let start = harness.get_by_label("Start service");
+        assert!(start.accesskit_node().is_disabled(), "it runs already");
+        harness.get_by_label("Restart service…").click();
+        harness.run();
+        harness.get_by_label("Restart Example?");
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        assert!(harness.query_by_label("Restart Example?").is_none());
+        assert!(!harness.state().0.acting.running());
+        harness.state_mut().0.problem = Some("Example was not stopped.".into());
+        harness.run();
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(harness.state().0.problem.is_none());
+    }
 
     fn item(name: &str, order: f64) -> Item {
         Item {
@@ -1065,6 +1228,7 @@ mod tests {
             pid,
             start: Some(StartMode::Automatic),
             triggered: true,
+            stoppable: true,
         };
         let all = [make("a", Some(5)), make("b", Some(5)), make("c", None)];
         let (items, note) = services(&all, &[], None, true);

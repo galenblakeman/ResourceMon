@@ -38,6 +38,8 @@ pub struct Service {
     pub start: Option<StartMode>,
     /// Whether an event in Windows starts it too.
     pub triggered: bool,
+    /// Whether it can be stopped now.
+    pub stoppable: bool,
 }
 
 /// The services of one process, which cannot be measured apart, or one service without a process.
@@ -137,6 +139,7 @@ mod tests {
             pid,
             start: None,
             triggered: false,
+            stoppable: false,
         }
     }
 

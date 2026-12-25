@@ -1175,6 +1175,7 @@ mod tests {
             pid,
             start: None,
             triggered: false,
+            stoppable: true,
         };
         // Functions, so that nothing of this machine is read.
         fn services() -> Option<Vec<Service>> {

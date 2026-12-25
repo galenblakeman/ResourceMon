@@ -1454,7 +1454,7 @@ mod tests {
         harness.get_by_label("waiting").click();
         harness.run();
         harness.get_by_label("Properties").click();
-        harness.run();
+        harness.run_steps(2);
         harness.get_by_label("Running");
         // The command line follows from another thread.
         for _ in 0..200 {

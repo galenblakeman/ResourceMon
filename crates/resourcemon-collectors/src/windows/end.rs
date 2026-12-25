@@ -40,12 +40,7 @@ pub fn open(key: ProcessKey, access: PROCESS_ACCESS_RIGHTS) -> Result<Owned<HAND
         }
         Err(_) => return Err(crate::ENDED),
     };
-    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
-    // SAFETY: the handle is open and all four times outlive the call.
-    unsafe { GetProcessTimes(*process, &mut created, &mut exited, &mut kernel, &mut user) }
-        .map_err(|_| "its start could not be checked")?;
-    let created = u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime);
-    if created != key.started {
+    if created(*process).map_err(|_| "its start could not be checked")? != key.started {
         return Err(crate::ENDED);
     }
     let mut critical = BOOL::default();
@@ -55,6 +50,14 @@ pub fn open(key: ProcessKey, access: PROCESS_ACCESS_RIGHTS) -> Result<Owned<HAND
         return Err("Windows depends on it");
     }
     Ok(process)
+}
+
+/// When a process started, as in its key.
+pub fn created(process: HANDLE) -> windows::core::Result<u64> {
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: the handle is open and all four times outlive the call.
+    unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) }?;
+    Ok(u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime))
 }
 
 #[cfg(test)]

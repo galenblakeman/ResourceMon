@@ -1,9 +1,9 @@
 # Progress, roadmap and recommendation
 
-**Long-term goal, set by the owner on 24 December 2026:** full parity with WinMon, including its themes and
-chart palettes.
+**Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
+longer a prototype. The [parity checklist](parity.md) shows each feature.
 
-## Progress
+## The first prototype
 
 | Milestone | State on 24 December 2026 |
 | --- | --- |
@@ -16,7 +16,7 @@ chart palettes.
 | Security and dependency review | Done |
 | CI | Runs on all six platforms for each push |
 | SQLite history | Done with stage 5 below |
-| CLI, MCP server | Deferred by the owner until the framework is validated |
+| CLI, MCP server | Deferred at first; now phase B |
 
 ## Recommendation
 
@@ -42,10 +42,32 @@ Against it, or unknown:
 
 Do not retire any current app on this evidence. Decide again after step 1 below.
 
-## Next
+## Plan
 
-The owner set this order on 24 December 2026: match WinMon's interface stage by stage, then retire nothing until the
-validation below is done.
+Each feature ships in the app, the command line and the MCP server before the next one starts.
+
+| Phase | Contents | State |
+| --- | --- | --- |
+| A. History | Stages 1 to 5 below | Done on Windows |
+| B. CLI and MCP foundation | Shared logic moves out of the window code. CLI: snapshots, processes, history, trends, incidents, export, as text and JSON. MCP: the same and capture rules, read-only | In progress |
+| C. Activity | Services, Connections, Usage and Startup in all three, and the owner of a port in MCP | |
+| D. Live terminal and recording | CLI: interactive monitor, incident watch. MCP: record, watch and compare incidents, diagnose | |
+| E. Deep Windows data | Network traffic by app, sensors, hardware info and Reliability in all three. MCP: crashes, system events, signatures | |
+| F. Replacing WinMon | Guide, 10 languages, updates. CLI install and update. MCP guides for Claude Code and Codex | |
+
+Limits: the app under 100 MB and 1% of the processor when idle, the MCP server under 25 MB. WinMon retires only after a
+run of a full day and a time of using both side by side.
+
+Decided by the owner on 24 December 2026:
+
+- **Command lines and user names** as in WinMon: only in Properties and Copy details, never saved, never returned by the
+  CLI or MCP server. See [ADR 0006](../adr/0006-command-lines-and-users.md).
+- **Background services** in phase E are optional: for network traffic by app, for temperatures and fans, and for recording while
+  the app is closed. Everything else works without them and without administrator rights.
+- **WinMon's data:** history is not imported. Saved incidents are, if there are any worth keeping when phase F starts.
+- **Ask AI and hardware tests:** neither dropped nor promised. Decided in phase F, after some use of the MCP server.
+
+## The stages of phase A
 
 | Stage | Contents | State |
 | --- | --- | --- |
@@ -54,28 +76,24 @@ validation below is done.
 | 3. Processes (done on Windows) | GPU, I/O, threads and handles. Icons, history, Top N, pins, groups, tree, properties, end process | |
 | 4. Window extras (done on Windows) | Compact view, keep on top, tray, shortcut, pop-out monitors, custom palettes, background picture, high contrast | |
 | 5. History (done on Windows) | SQLite, History window with comparisons and longer trends, incidents, automatic captures, alerts, CSV export | |
-| 6. Other tabs | Services, Connections, Usage, Startup, with a collector for each platform | |
-| 7. The rest | Hardware info, sensors, guide and tour, languages, updates. Ask AI and performance tests only if the owner wants them | |
 
 A stage is done when it matches WinMon side by side in a light, a dark and a translucent theme, stays under 100 MB and 1%
 of the processor when idle, and passes CI on all six platforms.
 
-Needs a decision by the owner: showing command lines and user names in process properties. They are left out so far.
-
 Left out of stage 3 for now: suspending a process, its processor affinity, efficiency mode and memory dumps.
 
-Left out of stage 4 for now: starting at sign-in, which belongs to the Startup tab of stage 6. The shortcut is
+Left out of stage 4 for now: starting at sign-in, which belongs to the Startup tab of phase C. The shortcut is
 Ctrl+Alt+Shift+M and not WinMon's Ctrl+Shift+M, so that both programs can run. Change it when WinMon retires. It does
 not work under Wayland. High contrast was checked with made-up colors, not by turning on that mode in Windows, and
 keeps the colors of resources where WinMon uses only the text color.
 
 Left out of stage 5 for now: the Reliability tab with the Windows event log, network probes, disk tracing, and rules for
-paging and for one program's network traffic. Rules for temperatures and services come with stages 6 and 7. Notifications
+paging and for one program's network traffic. Rules for temperatures and services come with phases C and E. Notifications
 use the icon in the notification area on Windows. Elsewhere the program asks for attention in the Dock or task bar.
 Memory passes the 100 MB target by about 0.5 MB after ten minutes with the default 30 minutes of history. See the
 [measurements](../benchmarks/results.md).
 
-Beside the stages: the CLI and MCP server from the brief. Measurements on a Mac, on Linux under
+Beside the phases: measurements on a Mac, on Linux under
 X11 and Wayland, and on a Windows laptop with an integrated GPU. A run of a full day. A look at the blurred themes on a
 lit display.
 

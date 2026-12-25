@@ -19,7 +19,8 @@ Packages are made by `packaging` and `.github/workflows/release.yml`. See [Makin
 
 ## Checks
 
-Run these before each commit. CI runs the same on every platform.
+Run these before each commit. CI runs the same on Windows and Linux after each push, and on Macs too when it is started
+by hand: `gh workflow run ci.yml`. Do that after changes that matter there, and before a release.
 
 ```sh
 cargo fmt --all -- --check

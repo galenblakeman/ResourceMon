@@ -72,8 +72,8 @@ Tested on 24 December 2026.
 | macOS x64 | pass | pass, CI | see below |
 | Windows ARM64 | pass | pass, CI | not run |
 
-The [CI workflow](../../.github/workflows/ci.yml) builds, tests and takes real readings on a machine of each kind. Its
-machines have no screen, so it tests the interface without opening a window.
+The [CI workflow](../../.github/workflows/ci.yml) builds, tests and takes real readings on a machine of each kind, on
+Macs only when it is started by hand. Its machines have no screen, so it tests the interface without opening a window.
 
 On the M2 Pro the first version, which had pages instead of the dashboard, showed live data. That run found three faults, since corrected: disk activity counted twice,
 available memory too high, and an empty GPU memory card. The window has not been opened there since.

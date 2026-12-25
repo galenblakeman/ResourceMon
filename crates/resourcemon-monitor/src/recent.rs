@@ -6,8 +6,8 @@ use std::{
 };
 
 use resourcemon_core::{
-    History, Metric, ProcessSample, Rule, Snapshot, SystemInfo, SystemSample, UsageMeter,
-    milliseconds,
+    History, Metric, ProbeReading, ProcessSample, Rule, Snapshot, SystemInfo, SystemSample,
+    UsageMeter, milliseconds,
 };
 use resourcemon_storage::Header;
 use serde_json::{Value, json};
@@ -17,6 +17,7 @@ use crate::{
     devices::Devices,
     format,
     measures::MEASURES,
+    probe::{self, Ask, Prober},
     settings::Monitoring,
 };
 
@@ -62,6 +63,7 @@ impl Recent {
         }
         system.elapsed += self.shift;
         if let Some(watch) = &mut self.watch {
+            system.probe = watch.hear();
             watch.observe(&system, processes, info, self.interval);
         }
         self.history.push(system, self.interval);
@@ -90,7 +92,7 @@ impl Recent {
             && !watch.is_done()
         {
             watch.captures.cancel();
-            watch.ended = Some(reason);
+            watch.end(reason);
         }
     }
 
@@ -102,7 +104,8 @@ impl Recent {
             let (state, file) = match &note.outcome {
                 Outcome::Saved(path) => ("saved", path.file_name()),
                 Outcome::Failed(_) => ("failed", None),
-                Outcome::Waiting | Outcome::Alert => ("recording", None),
+                Outcome::Waiting => ("recording", None),
+                Outcome::Alert => ("noticed", None),
             };
             json!({
                 "reason": note.text.chars().take(256).collect::<String>(),
@@ -112,6 +115,8 @@ impl Recent {
             })
         });
         let rule = &watch.rule;
+        let named = Some(&rule.program).filter(|program| !program.is_empty());
+        let limited = rule.metric.has_limit();
         let state = match watch.ended {
             None => "watching",
             Some(_) if !watch.is_done() => "finishing",
@@ -120,14 +125,27 @@ impl Recent {
         json!({
             "state": state,
             "metric": rule.metric,
-            "limit": rule.limit,
-            "unit": captures::unit(rule.metric).trim(),
+            "limit": limited.then_some(rule.limit),
+            "unit": limited.then(|| captures::unit(rule.metric).trim()),
             "hold_seconds": rule.seconds,
-            "program": Some(&rule.program).filter(|program| !program.is_empty()),
+            "program": named.filter(|_| !rule.metric.is_probe()),
+            // Only its number, as everywhere outside the app.
+            "address": captures::address(rule, &watch.settings),
+            "saves_incidents": !rule.alert_only,
+            "noticed": watch.captures.count(),
             "saved": watch.captures.saved,
             "captures": captures.collect::<Vec<_>>(),
         })
     }
+}
+
+/// How a watch learns what is not among the readings.
+#[derive(Clone, Copy)]
+pub struct Sources {
+    /// Lists services, for rules about them.
+    pub services: ReadServices,
+    /// Asks an address, for rules about its answers.
+    pub ask: Ask,
 }
 
 /// Captures incidents while a condition holds, for a limited time and number.
@@ -135,6 +153,8 @@ pub struct Watch {
     rule: Rule,
     settings: Monitoring,
     captures: Captures,
+    /// Asks the address that the rule is about.
+    prober: Option<Prober>,
     length: f64,
     most: u64,
     until: Option<f64>,
@@ -142,15 +162,14 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// Incidents go to the folder of the app. `settings` decide which devices are watched, and `services` lists services
-    /// for rules about them.
+    /// Incidents go to the folder of the app. `settings` decide which devices are watched.
     pub fn new(
         folder: PathBuf,
         settings: &Monitoring,
         rule: Rule,
         length: Duration,
         most: u32,
-        services: ReadServices,
+        sources: Sources,
     ) -> Result<Self, String> {
         new_path(&folder)?;
         let settings = Monitoring {
@@ -165,9 +184,13 @@ impl Watch {
         let mut captures = Captures::default();
         captures.folder = Some(folder);
         captures.on_request = true;
-        captures.read_services = Some(services);
+        captures.read_services = Some(sources.services);
         captures.set_rules(&settings);
+        let address = vec![rule.program.clone()];
+        let prober = rule.metric.is_probe();
+        let prober = prober.then(|| Prober::start(address, probe::EVERY, sources.ask));
         Ok(Self {
+            prober: prober.flatten(),
             rule,
             settings,
             captures,
@@ -176,6 +199,20 @@ impl Watch {
             until: None,
             ended: None,
         })
+    }
+
+    /// Takes what the address answered since the last sample.
+    fn hear(&mut self) -> Option<ProbeReading> {
+        let prober = self.prober.as_mut()?;
+        // Whole minutes are for the app, which saves them.
+        prober.take(SystemTime::now());
+        self.captures.answers.append(&mut prober.heard);
+        probe::reading(&self.captures.answers, &self.settings.probe_targets)
+    }
+
+    fn end(&mut self, reason: &'static str) {
+        self.ended = Some(reason);
+        self.prober = None;
     }
 
     fn observe(
@@ -194,9 +231,9 @@ impl Watch {
         self.captures
             .observe(system, processes, info, &devices, &self.settings);
         if self.captures.count() >= self.most {
-            self.ended = Some("reached the number of captures");
+            self.end("reached the number of captures");
         } else if system.elapsed >= until {
-            self.ended = Some("reached the time");
+            self.end("reached the time");
         }
     }
 
@@ -205,19 +242,29 @@ impl Watch {
     }
 }
 
-/// A rule as someone asks for it. The metric has the name that settings use, such as `disk-response`.
-pub fn rule(metric: &str, limit: Option<f64>, seconds: u32, program: &str) -> Result<Rule, String> {
+/// A rule as someone asks for it. The metric has the name that settings use, such as `disk-response`. `addresses` are
+/// those that the user lets ResourceMon ask. A rule can name one of them, also by its number.
+pub fn rule(
+    metric: &str,
+    limit: Option<f64>,
+    seconds: u32,
+    program: &str,
+    addresses: &[String],
+) -> Result<Rule, String> {
     let kind: Metric = serde_json::from_value(json!(metric.trim())).map_err(|_| {
         let mut names: Vec<_> = Rule::defaults().iter().map(|rule| rule.metric).collect();
         names.extend([
             Metric::ProgramCpu,
             Metric::ProgramMemory,
             Metric::ProgramNetwork,
+            Metric::ProgramExit,
             Metric::ServiceCpu,
             Metric::ServiceMemory,
             Metric::ServiceNetwork,
+            Metric::ServiceStop,
+            Metric::ProbeSlow,
+            Metric::ProbeTimeout,
         ]);
-        names.retain(|metric| !metric.only_alerts());
         let names = names
             .iter()
             .filter_map(|metric| serde_json::to_value(metric).ok());
@@ -226,16 +273,7 @@ pub fn rule(metric: &str, limit: Option<f64>, seconds: u32, program: &str) -> Re
             .collect();
         format!("That cannot be watched. Use {}.", names.join(", "))
     })?;
-    if kind.only_alerts() {
-        return Err(
-            "That metric only alerts in the app, because readings do not show what led to it."
-                .into(),
-        );
-    }
-    if kind.is_probe() {
-        return Err("Only the app asks addresses. Add this rule in its Preferences.".into());
-    }
-    let program = program.trim();
+    let mut program = program.trim();
     if kind.is_named() == program.is_empty() {
         let text = if program.is_empty() {
             "needs"
@@ -243,8 +281,22 @@ pub fn rule(metric: &str, limit: Option<f64>, seconds: u32, program: &str) -> Re
             "does not take"
         };
         return Err(format!(
-            "This metric {text} the name of a program or service."
+            "This metric {text} the name of a program or service, or the number of an address."
         ));
+    }
+    if kind.is_probe() {
+        if !cfg!(windows) {
+            return Err("ResourceMon can ask addresses only on Windows.".into());
+        }
+        let number = program.parse::<usize>().ok();
+        let numbered = number.and_then(|number| addresses.get(number.checked_sub(1)?));
+        let mut known = addresses.iter();
+        program = numbered
+            .or_else(|| known.find(|address| address.eq_ignore_ascii_case(program)))
+            .ok_or(
+                "Only an address that the app records can be watched. Add it in its Preferences, under Monitored devices, \
+                 and then use its number.",
+            )?;
     }
     if !(1..=300).contains(&seconds) {
         return Err("The condition must hold for 1 to 300 seconds.".into());
@@ -348,11 +400,16 @@ pub fn save(
 
 #[cfg(test)]
 mod tests {
+    use resourcemon_core::ProbeOutcome;
     use resourcemon_storage::Recording;
 
     use super::*;
 
     const SECOND: Duration = Duration::from_secs(1);
+    const NOTHING: Sources = Sources {
+        services: || None,
+        ask: |_| ProbeOutcome::Unavailable,
+    };
 
     fn snapshot(second: u32, cpu: f32) -> Snapshot {
         let mut snapshot = Snapshot {
@@ -374,7 +431,7 @@ mod tests {
         let mut recent = Recent::new(SECOND);
         assert_eq!(recent.watch_status()["state"], "never started");
         let start = |most| {
-            let rule = rule("cpu", Some(80.0), 3, "").unwrap();
+            let rule = rule("cpu", Some(80.0), 3, "", &[]).unwrap();
             let settings = Monitoring::default();
             Watch::new(
                 folder.path().into(),
@@ -382,7 +439,7 @@ mod tests {
                 rule,
                 60 * SECOND,
                 most,
-                || None,
+                NOTHING,
             )
             .unwrap()
         };
@@ -446,9 +503,9 @@ mod tests {
     #[test]
     fn a_watch_ends_after_its_time() {
         let mut recent = Recent::new(SECOND);
-        let rule = rule("not-responding", None, 3, "").unwrap();
+        let rule = rule("not-responding", None, 3, "", &[]).unwrap();
         let settings = Monitoring::default();
-        let watch = Watch::new("nowhere".into(), &settings, rule, 5 * SECOND, 1, || None).unwrap();
+        let watch = Watch::new("nowhere".into(), &settings, rule, 5 * SECOND, 1, NOTHING).unwrap();
         recent.start_watch(watch).unwrap();
         for second in 0..5 {
             recent.observe(&snapshot(second, 5.0));
@@ -459,10 +516,80 @@ mod tests {
     }
 
     #[test]
+    fn an_address_without_an_answer_is_captured_under_its_number() {
+        let folder = tempfile::tempdir().unwrap();
+        let settings = Monitoring {
+            probe_targets: vec!["one.example.com".into(), "two.example.com".into()],
+            ..Default::default()
+        };
+        let mut rule = Rule::new(Metric::ProbeTimeout, 1.0, 1);
+        rule.program = "two.example.com".into();
+        let sources = Sources {
+            ask: |_| ProbeOutcome::Timeout,
+            ..NOTHING
+        };
+        let folder = folder.path().into();
+        let watch = Watch::new(folder, &settings, rule, 900 * SECOND, 1, sources).unwrap();
+        let mut recent = Recent::new(SECOND);
+        recent.start_watch(watch).unwrap();
+        for second in 0..500 {
+            recent.observe(&snapshot(second, 5.0));
+            if recent.watch_status()["noticed"] == 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let status = recent.watch_status();
+        assert_eq!(
+            (&status["noticed"], &status["address"]),
+            (&json!(1), &json!(2))
+        );
+        assert!(!status.to_string().contains("example"), "{status}");
+        let heard = recent.history.latest().unwrap().probe.unwrap();
+        assert_eq!((heard.target, heard.outcome), (2, ProbeOutcome::Timeout));
+        recent.stop_watch("stopped");
+    }
+
+    #[test]
+    fn a_program_that_ends_is_noticed_without_a_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let rule = rule("program-exit", None, 2, "a.exe", &[]).unwrap();
+        let settings = Monitoring::default();
+        let place = folder.path().into();
+        let watch = Watch::new(place, &settings, rule, 60 * SECOND, 1, NOTHING).unwrap();
+        let mut recent = Recent::new(SECOND);
+        recent.start_watch(watch).unwrap();
+        for second in 0..12 {
+            let mut snapshot = snapshot(second, 5.0);
+            if second < 5 {
+                snapshot.processes = Some(vec![ProcessSample {
+                    name: "a.exe".into(),
+                    ..Default::default()
+                }]);
+            }
+            recent.observe(&snapshot);
+        }
+        let status = recent.watch_status();
+        assert_eq!(status["captures"][0]["state"], "noticed", "{status}");
+        assert_eq!(status["limit"], Value::Null);
+        assert!(!recent.is_watching());
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+    }
+
+    #[test]
     fn rules_are_checked() {
+        let addresses = ["one.example.com".to_owned(), "192.0.2.1".to_owned()];
+        let rule =
+            |metric, limit, seconds, program| rule(metric, limit, seconds, program, &addresses);
         assert!(rule("program-cpu", Some(90.0), 5, "a.exe").is_ok());
         assert!(rule("service-memory", Some(90.0), 5, "Spooler").is_ok());
+        assert!(rule("service-stop", None, 5, "Spooler").unwrap().alert_only);
+        assert!(rule("disk-space", Some(50.0), 5, "").unwrap().alert_only);
         assert!(rule("paging", Some(500.0), 5, "").is_ok());
+        for known in ["2", "192.0.2.1"].iter().filter(|_| cfg!(windows)) {
+            let rule = rule("probe-timeout", None, 5, known).unwrap();
+            assert_eq!(rule.program, "192.0.2.1");
+        }
         for (metric, limit, seconds, program) in [
             ("cpu", None, 5, ""),
             ("cpu", Some(101.0), 5, ""),
@@ -470,9 +597,11 @@ mod tests {
             ("cpu", Some(50.0), 0, ""),
             ("cpu", Some(50.0), 5, "a.exe"),
             ("program-cpu", Some(50.0), 5, " "),
-            ("disk-space", Some(50.0), 5, ""),
-            ("service-stop", None, 5, "Spooler"),
+            ("service-stop", None, 5, ""),
             ("probe-timeout", None, 5, "1.1.1.1"),
+            ("probe-timeout", None, 5, "3"),
+            ("probe-timeout", None, 5, "0"),
+            ("probe-slow", Some(2_000.0), 5, "1"),
             ("speed", Some(50.0), 5, ""),
         ] {
             assert!(

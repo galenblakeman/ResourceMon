@@ -47,6 +47,9 @@ pub struct SystemSample {
     pub apps: Apps,
     /// What the main board's monitoring chip measures. Empty when it cannot be read.
     pub board: Vec<BoardSensor>,
+    /// What a chosen address answered since the last sample.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probe: Option<crate::ProbeReading>,
 }
 
 /// One fan, temperature or voltage, under the name that the board's maker gives it.

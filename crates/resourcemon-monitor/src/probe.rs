@@ -6,12 +6,25 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use resourcemon_core::{ProbeOutcome, Probes, milliseconds};
+use resourcemon_core::{ProbeOutcome, ProbeReading, Probes, milliseconds};
 
 /// Between two questions, no matter how many addresses there are.
-const EVERY: Duration = Duration::from_secs(5);
+pub const EVERY: Duration = Duration::from_secs(5);
 /// Answers that wait for the window, which takes them with each reading.
 const QUEUE: usize = 16;
+
+/// Asks one address and waits for its answer.
+pub type Ask = fn(&str) -> ProbeOutcome;
+
+/// The newest answer for history, with the number of its address in `targets`.
+pub fn reading(heard: &[(String, ProbeOutcome)], targets: &[String]) -> Option<ProbeReading> {
+    let (address, outcome) = heard.last()?;
+    let place = targets.iter().position(|target| target == address)?;
+    Some(ProbeReading {
+        target: u8::try_from(place + 1).ok()?,
+        outcome: *outcome,
+    })
+}
 
 /// Stops when it is dropped. That does not wait for an answer that is still due.
 pub struct Prober {
@@ -61,11 +74,11 @@ impl Prober {
     }
 
     /// Only on Windows, because other systems do not allow it everywhere.
-    pub fn new(targets: Vec<String>) -> Option<Self> {
+    pub fn new(targets: Vec<String>, ask: Ask) -> Option<Self> {
         if !cfg!(windows) {
             return None;
         }
-        Self::start(targets, EVERY, resourcemon_collectors::probe)
+        Self::start(targets, EVERY, ask)
     }
 
     /// Counts what was answered, and returns a minute once it is over.

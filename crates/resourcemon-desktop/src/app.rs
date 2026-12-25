@@ -13,7 +13,7 @@ use resourcemon_core::{
     GROWTH_BYTES, GROWTH_HOURS, History, ProcessSample, Sampler, SamplerStatus, SystemInfo,
     SystemSample,
 };
-use resourcemon_monitor::report;
+use resourcemon_monitor::{probe, report};
 use resourcemon_storage::Storage;
 
 use crate::{
@@ -299,11 +299,12 @@ impl App {
         self.status = self.sampler.drain(|mut snapshot| {
             tracing::trace!("reading");
             received = true;
-            let system = snapshot.system;
+            let mut system = snapshot.system;
             readings.info = snapshot.info;
             process_page.observe(snapshot.processes.as_mut(), &system, interval);
             *devices = Devices::new(&settings.monitoring, &system);
             captures.answers = keeper.observe(&system, devices, &settings.monitoring);
+            system.probe = probe::reading(&captures.answers, &settings.monitoring.probe_targets);
             let processes = snapshot.processes.as_deref();
             let info = &readings.info;
             let monitoring = &settings.monitoring;
@@ -1187,6 +1188,7 @@ mod tests {
                 value: 1_240.0,
             }],
             time: Some(std::time::SystemTime::UNIX_EPOCH),
+            probe: None,
         };
         Snapshot {
             info: Arc::new(info),
@@ -1944,6 +1946,16 @@ mod tests {
         harness.run();
         harness.get_by_label_contains("· 121 readings");
         assert_eq!(selected(&harness), Some(61.0));
+        let mut sample = full(131.0, vec![]).system;
+        sample.probe = Some(resourcemon_core::ProbeReading {
+            target: 2,
+            outcome: resourcemon_core::ProbeOutcome::Timeout,
+        });
+        assert!(harness.query_by_label_contains("Address 2").is_none());
+        let window = harness.state_mut().history.as_mut().unwrap();
+        window.show_network(sample);
+        harness.run();
+        harness.get_by_label_contains("Address 2 did not answer at");
         for (tab, text) in [
             ("Longer trends", "There is no folder to keep trends in."),
             (

@@ -305,7 +305,8 @@ impl Thread {
         let seconds = arguments["seconds"].as_u64().unwrap_or(10);
         let seconds = u32::try_from(seconds).unwrap_or(u32::MAX);
         let limit = arguments["limit"].as_f64();
-        let rule = recent::rule(text("metric"), limit, seconds, text("program"))?;
+        // Which addresses there are is not told to the model.
+        let rule = recent::rule(text("metric"), limit, seconds, text("program"), &[])?;
         self.tell(Event::Proposed(Box::new(rule)));
         Ok("The user now sees this rule with a button to turn it on. It is not on yet.".into())
     }

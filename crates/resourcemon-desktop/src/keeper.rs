@@ -8,11 +8,10 @@ use std::{
 
 use eframe::egui::Context;
 use resourcemon_core::{History, ProbeOutcome, ProcessSample, SystemInfo, SystemSample};
-use resourcemon_monitor::recorder::Recorder;
+use resourcemon_monitor::{probe::Prober, recorder::Recorder};
 use resourcemon_storage::{Growing, Header, Kinds, Recording, Storage};
 
 use crate::{
-    probe::Prober,
     resources::Devices,
     settings::{Monitoring, Store},
 };
@@ -70,7 +69,7 @@ impl Keeper {
             unsettled: since
                 .filter(|_| beside().is_some_and(|folder| folder.exists()))
                 .map(|since| [since, now]),
-            prober: Prober::new(settings.probed().to_vec()),
+            prober: Prober::new(settings.probed().to_vec(), resourcemon_collectors::probe),
             finding: storage
                 .as_ref()
                 .filter(|_| settings.keep_usage)
@@ -197,7 +196,7 @@ impl Keeper {
             if let Some(prober) = &mut self.prober {
                 recorder.storage.save_probes(prober.finish());
             }
-            self.prober = Prober::new(after.probed().to_vec());
+            self.prober = Prober::new(after.probed().to_vec(), resourcemon_collectors::probe);
         }
         if before.keep_trends && !after.keep_trends {
             recorder.stop_trends();

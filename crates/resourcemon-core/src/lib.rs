@@ -33,7 +33,7 @@ pub use model::{
     SystemSample, ThermalZone, Usage,
 };
 pub use moments::{Moment, Moments};
-pub use probe::{MAX_TARGETS, ProbeOutcome, Probes, is_target};
+pub use probe::{MAX_TARGETS, ProbeOutcome, ProbeReading, Probes, is_target};
 pub use processes::{ProcessQuery, Row, Rows, SortKey, View, arrange, descendants};
 pub use rates::RateTable;
 pub use reliability::{Event, EventKind, Events, Failure, LogState, Recurring};

@@ -1,6 +1,7 @@
-//! The interactive monitor in the terminal: the resources above, one of four lists below, and keys for everything.
+//! The interactive monitor in the terminal: the resources above, one of five lists below, and keys for everything.
 
 use std::{
+    borrow::Cow,
     collections::HashSet,
     fs,
     io::{self, IsTerminal},
@@ -20,8 +21,9 @@ use ratatui::{
 };
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{
-    Connections, Hardware, ProcessQuery, ProcessSample, RUNNING, STOPPED, Sampler, SamplerStatus,
-    Service, Snapshot, SortKey, SystemSample, UsageMeter, View, arrange,
+    Connections, Hardware, Moment, Moments, ProcessQuery, ProcessSample, RUNNING, STOPPED, Sampler,
+    SamplerStatus, Service, Snapshot, SortKey, SystemSample, UsageMeter, UsageTotals, View,
+    arrange,
 };
 use resourcemon_monitor::{
     Devices, Monitoring, Resource, format, hardware,
@@ -44,6 +46,12 @@ const HISTORY: Duration = Duration::from_secs(30 * 60);
 const WIDE: (u16, u16) = (120, 24);
 const SMALLEST: (u16, u16) = (60, 14);
 const MAX_FILTER: usize = 256;
+/// More pins than anyone sets, so that a broken file cannot fill the memory.
+const MAX_PINS: usize = 200;
+/// How many rows M shows, one after the other. Zero is all.
+const TOPS: [usize; 6] = [0, 5, 10, 15, 20, 50];
+/// For how many seconds before a past moment usage is added up.
+const PERIODS: [u32; 3] = [60, 300, 1_800];
 
 const RESOURCES: [(Resource, &str, Color); 5] = [
     (Resource::Cpu, "CPU", Color::Indexed(208)),
@@ -55,7 +63,7 @@ const RESOURCES: [(Resource, &str, Color); 5] = [
 const ACCENT: Color = Color::Indexed(44);
 
 const HELP: &str = "\
-F1 to F4, Tab    Processes, Services, Connections, Usage
+F1 to F5, Tab    Processes, Services, Connections, Usage, Hardware
 1 to 9           Sort by the column with that number. Again: the other way round, for processes
 /                Search. Enter keeps the text, Esc clears it
 Up, Down, Page Up, Page Down, Home, End
@@ -67,15 +75,17 @@ G                Processes: one row for each program
 T                Processes: each below the one that started it
 Left, Right      Processes, in the tree: close or open the branch of the row
 A                Processes: only those with a window
-P, N             Pin the program of the row for now, and show only pinned ones
+P, N             Pin the program or service of the row, and show only pinned ones
+M                How many rows: all, 5, 10, 15, 20 or 50. Pinned ones come on top of that
 S                Services: all, running or stopped
 W                Services: with or without the processes they started
-R                Usage: start again from zero
-H                What this computer is built from
+R                Usage: start again from zero. Hardware: read it again
+U                Usage of a past moment: of the minute, 5 or 30 minutes before
 Q                Quit
 
-Nothing here changes the computer. Lists other than processes are not kept for the past.
-The list, its order and what it shows are remembered when you quit, but not searches and pins.";
+Nothing here changes the computer. Services and connections are kept for two minutes, usage and the
+busiest processes for 30. The list, its order, its pins and what it shows are remembered when you
+quit, but not searches.";
 
 /// What is not given is as it was the last time.
 #[derive(Args, Default)]
@@ -98,6 +108,15 @@ pub struct Watch {
     /// Only processes with a window
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     apps_only: Option<bool>,
+    /// How many rows to show. 0 shows all
+    #[arg(long, value_parser = clap::value_parser!(u16).range(..=1_000))]
+    top: Option<u16>,
+    /// Do not remember what is changed this time
+    #[arg(long)]
+    no_save: bool,
+    /// Forget pins and everything else that was remembered
+    #[arg(long)]
+    reset: bool,
     /// Without colors, as with the variable NO_COLOR
     #[arg(long)]
     no_color: bool,
@@ -110,21 +129,23 @@ enum Tab {
     Services,
     Connections,
     Usage,
+    Hardware,
 }
 
 impl Tab {
-    const ALL: [(Self, &str); 4] = [
+    const ALL: [(Self, &str); 5] = [
         (Self::Processes, "Processes"),
         (Self::Services, "Services"),
         (Self::Connections, "Connections"),
         (Self::Usage, "Usage"),
+        (Self::Hardware, "Hardware"),
     ];
 }
 
 /// A row, and what stays the same about it while its readings change.
 struct Entry {
     id: String,
-    /// The program, for pins.
+    /// The program or service, for pins.
     program: Option<Arc<str>>,
     cells: Vec<String>,
 }
@@ -155,6 +176,13 @@ struct Paused {
     meter: UsageMeter,
 }
 
+/// What the lists are made from, now or at a past moment.
+struct Lists<'a> {
+    services: Option<&'a [Service]>,
+    connections: Option<&'a Connections>,
+    processes: Cow<'a, [ProcessSample]>,
+}
+
 struct Monitor {
     settings: Monitoring,
     sources: Sources,
@@ -166,11 +194,20 @@ struct Monitor {
     waiting: Option<Snapshot>,
     services: Option<Vec<Service>>,
     connections: Option<Connections>,
+    moments: Moments,
+    hardware: Vec<hardware::Section>,
     paused: Option<Paused>,
     tab: Tab,
     query: ProcessQuery,
     /// The searches of the other tabs.
-    filters: [String; 4],
+    filters: [String; 5],
+    /// How many rows each tab shows. Zero is all.
+    tops: [usize; 5],
+    /// Tabs that show only what is pinned.
+    pinned_only: [bool; 5],
+    pinned_services: HashSet<Arc<str>>,
+    /// A place in [`PERIODS`].
+    period: usize,
     service_sort: usize,
     usage_sort: usize,
     state: Option<&'static str>,
@@ -196,6 +233,9 @@ pub fn run(chosen: &Watch) -> Result<String, String> {
     }
     let saved = Saved::open().ok();
     let file = saved.as_ref().map(|saved| saved.folder.join(REMEMBERED));
+    if let Some(file) = file.as_deref().filter(|file| chosen.reset && file.exists()) {
+        fs::remove_file(file).map_err(|error| format!("Nothing was forgotten: {error}."))?;
+    }
     let remembered = file.as_deref().map(read).unwrap_or_default();
     let settings = saved.map(|saved| saved.settings).unwrap_or_default();
     let sources = Sources {
@@ -211,7 +251,7 @@ pub fn run(chosen: &Watch) -> Result<String, String> {
     let mut terminal = ratatui::try_init().map_err(|error| error.to_string())?;
     let ended = monitor.run(&mut terminal, &sampler);
     ratatui::restore();
-    if let Some(file) = &file
+    if let Some(file) = file.as_deref().filter(|_| !chosen.no_save)
         && let Err(error) = remember(file, &before, &monitor.choices())
     {
         eprintln!("What the monitor shows could not be remembered: {error}.");
@@ -254,6 +294,11 @@ impl Monitor {
     ) -> Result<Self, String> {
         let text = |key: &str| remembered[key].as_str().unwrap_or_default();
         let is = |key: &str| remembered[key].as_bool();
+        let pins = |key: &str| -> HashSet<Arc<str>> {
+            let names = remembered[key].as_array().into_iter().flatten();
+            let names = names.filter_map(Value::as_str);
+            names.take(MAX_PINS).map(Arc::from).collect()
+        };
         let place = |names: &[&str], key: &str| {
             let found = names.iter().position(|name| *name == text(key));
             found.unwrap_or(0)
@@ -278,6 +323,8 @@ impl Monitor {
             waiting: None,
             services: None,
             connections: None,
+            moments: Moments::default(),
+            hardware: Vec::new(),
             paused: None,
             tab: chosen.tab.unwrap_or(tab),
             query: ProcessQuery {
@@ -285,9 +332,17 @@ impl Monitor {
                 sort,
                 descending: is("descending").unwrap_or(true),
                 windowed_only: chosen.apps_only.or(is("apps_only")).unwrap_or(false),
+                pinned: pins("pinned_programs"),
                 ..Default::default()
             },
             filters: Default::default(),
+            tops: std::array::from_fn(|tab| {
+                let top = remembered["rows"][tab].as_u64().unwrap_or(0);
+                top.min(1_000) as usize
+            }),
+            pinned_only: std::array::from_fn(|tab| remembered["pinned_only"][tab] == true),
+            pinned_services: pins("pinned_services"),
+            period: 0,
             service_sort: place(&SERVICE_SORTS, "service_sort"),
             usage_sort: place(&USAGE_SORTS, "usage_sort"),
             state: [RUNNING, STOPPED]
@@ -302,6 +357,9 @@ impl Monitor {
             height: 1,
         };
         *monitor.filter() = chosen.filter.chars().take(MAX_FILTER).collect();
+        if let Some(top) = chosen.top {
+            monitor.tops[monitor.tab as usize] = top.into();
+        }
         if let Some(sort) = &chosen.sort {
             let place = |names: &[&str]| {
                 let found = names.iter().position(|name| name == sort);
@@ -321,13 +379,19 @@ impl Monitor {
                 Tab::Services => monitor.service_sort = place(&SERVICE_SORTS)?,
                 Tab::Usage => monitor.usage_sort = place(&USAGE_SORTS)?,
                 Tab::Connections => return Err("Connections have only one order.".into()),
+                Tab::Hardware => return Err("Hardware has only one order.".into()),
             }
         }
         Ok(monitor)
     }
 
-    /// What is remembered. A name of a program is not among it.
+    /// What is remembered. Of programs and services only the names of those that are pinned.
     fn choices(&self) -> Value {
+        let pins = |names: &HashSet<Arc<str>>| {
+            let mut names: Vec<_> = names.iter().map(|name| name.to_string()).collect();
+            names.sort();
+            names
+        };
         let tab = self.tab.to_possible_value();
         let sort = SORTS.iter().find(|(_, key)| *key == self.query.sort);
         json!({
@@ -344,6 +408,10 @@ impl Monitor {
             "service_state": self.state,
             "service_workers": self.workers,
             "usage_sort": USAGE_SORTS[self.usage_sort],
+            "rows": self.tops,
+            "pinned_only": self.pinned_only,
+            "pinned_programs": pins(&self.query.pinned),
+            "pinned_services": pins(&self.pinned_services),
         })
     }
 
@@ -384,6 +452,15 @@ impl Monitor {
     fn observe(&mut self, snapshot: Snapshot) {
         self.recent.observe(&snapshot);
         if self.paused.is_none() {
+            // Not during a pause, so that what is looked at stays.
+            if self.moments.due(snapshot.system.elapsed) {
+                let system = &snapshot.system;
+                let processes = snapshot.processes.as_deref().unwrap_or_default();
+                let mut moment = Moment::new(system.elapsed, system.time, processes);
+                moment.services = (self.sources.services)().map(Into::into);
+                moment.connections = (self.sources.connections)();
+                self.moments.push(moment);
+            }
             self.latest = Some(snapshot);
             self.read();
             self.refresh();
@@ -397,8 +474,70 @@ impl Monitor {
         match self.tab {
             Tab::Services => self.services = (self.sources.services)(),
             Tab::Connections => self.connections = (self.sources.connections)(),
+            Tab::Hardware if self.hardware.is_empty() => self.read_hardware(),
             _ => {}
         }
+    }
+
+    /// shortcut: the lists stand still for the second that this takes. Read it on a thread if that ever matters.
+    fn read_hardware(&mut self) {
+        if let Some(latest) = &self.latest {
+            let found = (self.sources.hardware)();
+            let answer = hardware::answer(&found, &latest.info, &latest.system);
+            self.hardware = hardware::sections(&answer);
+        }
+    }
+
+    /// What was kept of the shown moment.
+    fn lists(&self) -> Result<Lists<'_>, String> {
+        if !self.is_past() {
+            let latest = self.latest.as_ref();
+            let processes = latest.and_then(|latest| latest.processes.as_deref());
+            return Ok(Lists {
+                services: self.services.as_deref(),
+                connections: self.connections.as_ref(),
+                processes: processes.unwrap_or_default().into(),
+            });
+        }
+        let moment = self
+            .shown()
+            .and_then(|sample| self.moments.nearest(sample.elapsed));
+        let moment = moment
+            .ok_or("This list was not kept for that moment. It is kept for about two minutes.")?;
+        Ok(Lists {
+            services: moment.services.as_deref(),
+            connections: moment.connections.as_ref(),
+            processes: moment.processes().into(),
+        })
+    }
+
+    /// Puts pinned rows first and leaves out what is not to be shown. Processes do that themselves.
+    fn cut(&self, list: &mut List) {
+        let tab = self.tab as usize;
+        let pins = match self.tab {
+            Tab::Services => &self.pinned_services,
+            Tab::Connections => &self.query.pinned,
+            Tab::Processes | Tab::Usage | Tab::Hardware => &HashSet::new(),
+        };
+        let pinned = |row: &Entry| row.program.as_ref().is_some_and(|name| pins.contains(name));
+        let all = list.rows.len();
+        let (mut rows, mut others): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut list.rows).into_iter().partition(pinned);
+        for row in &mut rows {
+            row.cells[0].insert_str(0, "* ");
+        }
+        if matches!(self.tab, Tab::Services | Tab::Connections) && self.pinned_only[tab] {
+            others.clear();
+            list.note += ", only pinned";
+        }
+        if self.tops[tab] > 0 && self.filters[tab].is_empty() {
+            others.truncate(self.tops[tab]);
+        }
+        rows.append(&mut others);
+        if rows.len() < all {
+            list.note += &format!(", {} of {all} rows", rows.len());
+        }
+        list.rows = rows;
     }
 
     fn filter(&mut self) -> &mut String {
@@ -423,19 +562,21 @@ impl Monitor {
     fn refresh(&mut self) {
         let list = match self.tab {
             Tab::Processes if self.is_past() => self.past(),
-            _ if self.is_past() => Ok(List {
-                note: "This list is not kept for the past. Space goes back to now.".into(),
-                ..Default::default()
-            }),
             Tab::Processes => Ok(self.processes()),
             Tab::Services => self.services(),
             Tab::Connections => self.connections(),
             Tab::Usage => self.usage(),
+            Tab::Hardware => Ok(self.hardware()),
         };
         self.list = list.unwrap_or_else(|note| List {
             note,
             ..Default::default()
         });
+        if !matches!(self.tab, Tab::Processes | Tab::Hardware) {
+            let mut list = std::mem::take(&mut self.list);
+            self.cut(&mut list);
+            self.list = list;
+        }
         let rows = &self.list.rows;
         let place = |id: &String| rows.iter().position(|row| row.id == *id);
         let place = self.selected.as_ref().and_then(place);
@@ -463,6 +604,8 @@ impl Monitor {
         query
             .filter
             .clone_from(&self.filters[Tab::Processes as usize]);
+        query.pinned_only = self.pinned_only[Tab::Processes as usize];
+        query.top = Some(self.tops[Tab::Processes as usize]).filter(|top| *top > 0);
         let rows = arrange(processes, &query).shown;
         let grouped = query.view == View::Grouped;
         let rows = rows.iter().map(|row| {
@@ -577,22 +720,21 @@ impl Monitor {
     }
 
     fn services(&self) -> Result<List, String> {
-        let services = self.services.as_ref();
-        let services = services.ok_or("This system has no Windows services.")?;
-        let latest = self.latest.as_ref();
-        let processes = latest.and_then(|latest| latest.processes.as_deref());
+        let lists = self.lists()?;
+        let services = lists
+            .services
+            .ok_or("This system has no Windows services.")?;
         let asked = report::Services {
             sort: SERVICE_SORTS[self.service_sort],
             filter: &self.filters[Tab::Services as usize],
             state: self.state,
             workers: self.workers,
         };
-        let processes = processes.unwrap_or_default();
-        let answer = report::services(None, services, processes, &asked, Self::all())?;
+        let answer = report::services(None, services, &lists.processes, &asked, Self::all())?;
         let rows = text::service_rows(&answer).into_iter().map(|cells| Entry {
             // The name of the first service.
             id: cells[1].clone(),
-            program: None,
+            program: Some(cells[1].as_str().into()),
             cells,
         });
         let head = [
@@ -626,18 +768,17 @@ impl Monitor {
     }
 
     fn connections(&self) -> Result<List, String> {
-        let connections = self.connections.as_ref();
-        let connections = connections.ok_or("Connections cannot be read on this system yet.")?;
+        let lists = self.lists()?;
+        let connections = lists
+            .connections
+            .ok_or("Connections cannot be read on this system yet.")?;
         let filter = &self.filters[Tab::Connections as usize];
-        let latest = self.latest.as_ref();
-        let processes = latest.and_then(|latest| latest.processes.as_deref());
-        let processes = processes.unwrap_or_default();
-        let answer = report::connections(connections, processes, filter, Self::all(), false);
+        let answer = report::connections(connections, &lists.processes, filter, Self::all(), false);
         let rows = text::connection_rows(&answer)
             .into_iter()
             .map(|cells| Entry {
                 id: cells[0].clone(),
-                program: None,
+                program: Some(cells[0].as_str().into()),
                 cells,
             });
         Ok(List {
@@ -660,8 +801,20 @@ impl Monitor {
             page: Self::all(),
         };
         let latest = self.latest.as_ref();
-        let processes = latest.and_then(|latest| latest.processes.as_deref());
-        let answer = report::usage(&meter.totals, processes, &asked)?;
+        let mut processes = latest.and_then(|latest| latest.processes.as_deref());
+        let mut totals = Cow::Borrowed(&meter.totals);
+        let past = self.shown().filter(|_| self.is_past());
+        if let Some(sample) = past {
+            processes = None;
+            let range = (
+                sample.elapsed - f64::from(PERIODS[self.period]),
+                sample.elapsed,
+            );
+            let processors = latest.map_or(1, |latest| latest.info.logical_processors);
+            let history = &self.recent.history;
+            totals = Cow::Owned(UsageTotals::recorded(history, range, processors, INTERVAL));
+        }
+        let answer = report::usage(&totals, processes, &asked)?;
         let rows = text::usage_rows(&answer).into_iter().map(|cells| Entry {
             id: cells[0].clone(),
             program: None,
@@ -683,8 +836,35 @@ impl Monitor {
             left: 1,
             sorted: Some([1, 3, 4, 5, 6, 7][self.usage_sort]),
             rows: rows.collect(),
-            note: format!("Added up for {}", format::spent(seconds)),
+            note: if past.is_some() {
+                format!(
+                    "Added up for the {} until then. Only the busiest programs were kept",
+                    format::spent(seconds)
+                )
+            } else {
+                format!("Added up for {}", format::spent(seconds))
+            },
         })
+    }
+
+    fn hardware(&self) -> List {
+        let filter = self.filters[Tab::Hardware as usize].trim().to_lowercase();
+        let sections = self.hardware.iter().filter(|section| {
+            let text = format!("{} {}", section.title, section.summary);
+            text.to_lowercase().contains(&filter)
+        });
+        let rows = sections.map(|section| Entry {
+            id: section.title.into(),
+            program: None,
+            cells: vec![section.title.into(), text::clean(&section.summary)],
+        });
+        List {
+            head: ["Part", "What it is"].map(String::from).into(),
+            left: 2,
+            rows: rows.collect(),
+            note: "As it is now, without serial numbers".into(),
+            ..Default::default()
+        }
     }
 
     /// Handles a key. Returns false to quit.
@@ -748,9 +928,9 @@ impl Monitor {
         let place = self.table.selected().unwrap_or(0);
         match key {
             KeyCode::Char('q' | 'Q') => return false,
-            KeyCode::F(number @ 1..=4) => self.open(Tab::ALL[usize::from(number) - 1].0),
-            KeyCode::Tab => self.open(Tab::ALL[(self.tab as usize + 1) % 4].0),
-            KeyCode::BackTab => self.open(Tab::ALL[(self.tab as usize + 3) % 4].0),
+            KeyCode::F(number @ 1..=5) => self.open(Tab::ALL[usize::from(number) - 1].0),
+            KeyCode::Tab => self.open(Tab::ALL[(self.tab as usize + 1) % 5].0),
+            KeyCode::BackTab => self.open(Tab::ALL[(self.tab as usize + 4) % 5].0),
             KeyCode::Up => self.select(place.saturating_sub(1)),
             KeyCode::Down => self.select(place + 1),
             KeyCode::PageUp => self.select(place.saturating_sub(self.height)),
@@ -794,20 +974,9 @@ impl Monitor {
         self.refresh();
     }
 
-    /// shortcut: the list stands still for the second that this takes. Read it on a thread if that ever matters.
-    fn hardware(&mut self) {
-        if let Some(latest) = &self.latest {
-            let found = (self.sources.hardware)();
-            let answer = hardware::answer(&found, &latest.info, &latest.system);
-            let text = hardware::as_text(&hardware::sections(&answer));
-            self.page = Some(("Hardware".into(), text, 0));
-        }
-    }
-
     fn letter(&mut self, c: char) {
         match (c, self.tab) {
             ('?', _) => self.page = Some(("Keys".into(), HELP.into(), 0)),
-            ('h', _) => self.hardware(),
             ('/', _) => self.editing = true,
             (' ', _) => {
                 if self.paused.take().is_none() {
@@ -840,15 +1009,28 @@ impl Monitor {
                 };
             }
             ('a', Tab::Processes) => self.query.windowed_only ^= true,
-            ('n', Tab::Processes) => self.query.pinned_only ^= true,
-            ('p', Tab::Processes) => {
+            ('n', Tab::Processes | Tab::Services | Tab::Connections) => {
+                self.pinned_only[self.tab as usize] ^= true;
+            }
+            ('m', Tab::Processes | Tab::Services | Tab::Connections | Tab::Usage) => {
+                let top = &mut self.tops[self.tab as usize];
+                let place = TOPS.iter().position(|known| known == top);
+                *top = TOPS[place.map_or(0, |place| place + 1) % TOPS.len()];
+            }
+            ('u', Tab::Usage) => self.period = (self.period + 1) % PERIODS.len(),
+            ('r', Tab::Hardware) => self.read_hardware(),
+            ('p', Tab::Processes | Tab::Services | Tab::Connections) => {
                 let row = self
                     .table
                     .selected()
                     .and_then(|place| self.list.rows.get(place));
-                let pinned: &mut HashSet<Arc<str>> = &mut self.query.pinned;
+                let pinned: &mut HashSet<Arc<str>> = match self.tab {
+                    Tab::Services => &mut self.pinned_services,
+                    _ => &mut self.query.pinned,
+                };
                 if let Some(program) = row.and_then(|row| row.program.clone())
                     && !pinned.remove(&program)
+                    && pinned.len() < MAX_PINS
                 {
                     pinned.insert(program);
                 }
@@ -903,9 +1085,12 @@ impl Monitor {
         let Some(row) = place.and_then(|place| self.list.rows.get(place)) else {
             return;
         };
-        let latest = self.latest.as_ref();
-        let processes = latest.and_then(|latest| latest.processes.as_deref());
-        let processes = processes.unwrap_or_default();
+        let lists = self.lists().unwrap_or(Lists {
+            services: None,
+            connections: None,
+            processes: Cow::default(),
+        });
+        let processes = &*lists.processes;
         let mut lines: Vec<String> = self
             .list
             .head
@@ -914,7 +1099,7 @@ impl Monitor {
             .map(|(head, cell)| format!("{:14}{cell}", without_number(head)))
             .collect();
         match self.tab {
-            _ if self.is_past() => {}
+            Tab::Processes if self.is_past() => {}
             Tab::Processes if self.query.view == View::Grouped => {
                 let same = processes
                     .iter()
@@ -931,18 +1116,11 @@ impl Monitor {
                 }
             }
             Tab::Services => {
-                if let Some(service) = self
-                    .services
-                    .iter()
-                    .flatten()
-                    .find(|one| text::clean(&one.name) == row.id)
+                let services = lists.services.unwrap_or_default();
+                if let Some(service) = services.iter().find(|one| text::clean(&one.name) == row.id)
                     && let Some(pid) = service.pid
                 {
-                    let same = self
-                        .services
-                        .iter()
-                        .flatten()
-                        .filter(|one| one.pid == Some(pid));
+                    let same = services.iter().filter(|one| one.pid == Some(pid));
                     lines.push(String::new());
                     lines.push("Services in this process:".into());
                     lines.extend(same.map(|one| {
@@ -951,13 +1129,23 @@ impl Monitor {
                 }
             }
             Tab::Connections => {
-                if let Some(connections) = &self.connections {
+                if let Some(connections) = lists.connections {
                     let answer = report::connections(connections, processes, "", Self::all(), true);
                     lines.push(String::new());
                     lines.extend(text::endpoint_lines(&answer, &row.id));
                 }
             }
             Tab::Usage => {}
+            Tab::Hardware => {
+                let section = self.hardware.iter().find(|one| one.title == row.id);
+                lines = section.map_or(Vec::new(), |section| {
+                    let lines = section.lines.iter();
+                    let lines = lines.map(|(name, line)| format!("{}  {line}", text::clean(name)));
+                    std::iter::once(section.summary.clone())
+                        .chain(lines)
+                        .collect()
+                });
+            }
         }
         self.page = Some((row.cells[0].clone(), lines.join("\n"), 0));
     }
@@ -1010,10 +1198,11 @@ impl Monitor {
                 "? Keys  / Search  Enter Details  Space Pause  [ ] Step  G Group  A Apps  P Pin  Q Quit"
             }
             (_, Tab::Services) => {
-                "? Keys  / Search  Enter Details  Space Pause  S Status  W Workers  Q Quit"
+                "? Keys  / Search  Enter Details  Space Pause  S Status  W Workers  P Pin  Q Quit"
             }
             (_, Tab::Usage) => "? Keys  / Search  Enter Details  Space Pause  R Reset  Q Quit",
-            _ => "? Keys  / Search  Enter Details  Space Pause  Q Quit",
+            (_, Tab::Connections) => "? Keys  / Search  Enter Details  Space Pause  P Pin  Q Quit",
+            (_, Tab::Hardware) => "? Keys  / Search  Enter Details  R Read again  Q Quit",
         };
         frame.render_widget(Paragraph::new(hints).style(self.style(ACCENT)), keys);
         self.draw_page(frame, area);
@@ -1369,16 +1558,17 @@ mod tests {
     }
 
     #[test]
-    fn hardware_is_a_page_over_the_lists() {
+    fn hardware_is_a_list_with_details() {
         let mut monitor = monitor(&Watch::default());
-        press(&mut monitor, "h");
-        assert!(monitor.page.is_none(), "nothing was read yet");
+        monitor.key(KeyEvent::from(KeyCode::F(5)));
+        assert!(monitor.list.rows.is_empty(), "nothing was read yet");
         monitor.observe(snapshot(1, Vec::new()));
-        press(&mut monitor, "h");
-        let screen = screen(&mut monitor, 100, 30);
-        assert!(screen.contains("Motherboard: not available on this system"));
-        press(&mut monitor, "q");
-        assert!(monitor.page.is_none());
+        let text = screen(&mut monitor, 100, 30);
+        assert!(text.contains("Motherboard") && text.contains("not available on this system"));
+        press(&mut monitor, "\n");
+        assert!(monitor.page.is_some());
+        press(&mut monitor, "q/mother");
+        assert_eq!(monitor.list.rows.len(), 1);
     }
 
     #[test]
@@ -1416,7 +1606,13 @@ mod tests {
         assert_eq!(monitor.list.rows[0].cells[0], "p3");
         assert!(screen(&mut monitor, 100, 30).contains("PAUSED"));
         monitor.key(KeyEvent::from(KeyCode::F(2)));
-        assert!(monitor.list.rows.is_empty() && monitor.list.note.contains("not kept"));
+        assert!(
+            monitor.list.note.contains("no Windows services"),
+            "none were kept"
+        );
+        monitor.key(KeyEvent::from(KeyCode::F(4)));
+        let names: Vec<_> = monitor.list.rows.iter().map(|row| &row.cells[0]).collect();
+        assert_eq!(names, ["p1", "p2", "p3"], "until then");
         monitor.key(KeyEvent::from(KeyCode::F(1)));
         press(&mut monitor, " ");
         assert_eq!(monitor.list.rows[0].cells[0], "p6");
@@ -1439,6 +1635,45 @@ mod tests {
         assert_eq!(monitor.list.rows.len(), 2, "both that are named b");
         press(&mut monitor, "na");
         assert_eq!(monitor.list.rows.len(), 1);
+    }
+
+    #[test]
+    fn past_services_come_back_and_pinned_ones_come_first() {
+        let mut monitor = monitor(&Watch {
+            tab: Some(Tab::Services),
+            ..Default::default()
+        });
+        fn services() -> Option<Vec<Service>> {
+            let names = ["one", "two", "three"].into_iter().zip(1..);
+            let services = names.map(|(name, pid)| Service {
+                name: name.into(),
+                title: name.into(),
+                state: RUNNING,
+                pid: Some(pid),
+                start: None,
+                triggered: false,
+                stoppable: false,
+            });
+            Some(services.collect())
+        }
+        monitor.sources.services = services;
+        monitor.observe(snapshot(1, vec![process(1, "old", 5.0)]));
+        monitor.observe(snapshot(2, vec![process(1, "new", 50.0)]));
+        let first = |monitor: &Monitor| monitor.list.rows[0].cells.clone();
+        assert_eq!(first(&monitor)[5], "50.0%");
+        press(&mut monitor, " [");
+        assert_eq!(first(&monitor)[5], "5.0%");
+        press(&mut monitor, " ");
+        monitor.select(2);
+        let last = monitor.selected.clone().unwrap();
+        press(&mut monitor, "p");
+        assert_eq!(first(&monitor)[0], format!("* {last}"));
+        monitor.tops[Tab::Services as usize] = 1;
+        monitor.refresh();
+        assert_eq!(monitor.list.rows.len(), 2, "one beside the pinned one");
+        press(&mut monitor, "n");
+        assert_eq!(monitor.list.rows.len(), 1);
+        assert_eq!(monitor.choices()["pinned_services"], json!([last]));
     }
 
     #[test]
@@ -1481,15 +1716,20 @@ mod tests {
         remember(&file, &before, &first.choices()).unwrap();
         assert!(!file.exists(), "nothing was changed");
         first.observe(snapshot(1, vec![process(1, "secret", 1.0)]));
-        press(&mut first, "tap/secret\n");
+        press(&mut first, "ta/secret\n");
         assert!(first.key(KeyEvent::from(KeyCode::F(2))));
         press(&mut first, "4sw");
         remember(&file, &before, &first.choices()).unwrap();
         assert!(!fs::read_to_string(&file).unwrap().contains("secret"));
+        first.key(KeyEvent::from(KeyCode::F(1)));
+        press(&mut first, "pm");
+        remember(&file, &before, &first.choices()).unwrap();
 
         let second = start(&Watch::default());
         assert!(second.tab == Tab::Services && second.query.view == View::Tree);
         assert!(second.query.windowed_only && !second.workers);
+        assert!(second.query.pinned.contains("secret"), "a pin stays");
+        assert_eq!(second.tops, [5, 0, 0, 0, 0]);
         assert_eq!((second.service_sort, second.state), (3, Some(RUNNING)));
         assert_eq!(second.query.sort, SortKey::Cpu, "that was only an option");
         let other = start(&Watch {
@@ -1509,7 +1749,7 @@ mod tests {
 
     #[test]
     fn every_size_and_tab_can_be_drawn() {
-        for tab in [Tab::Processes, Tab::Services, Tab::Connections, Tab::Usage] {
+        for (tab, _) in Tab::ALL {
             let mut monitor = monitor(&Watch {
                 tab: Some(tab),
                 ..Default::default()
@@ -1521,6 +1761,7 @@ mod tests {
             monitor
                 .recent
                 .observe(&snapshot(1, vec![process(1, "a", 5.0)]));
+            monitor.read();
             monitor.refresh();
             for (width, height) in [(1, 1), (60, 14), (80, 24), (120, 24), (250, 70)] {
                 screen(&mut monitor, width, height);

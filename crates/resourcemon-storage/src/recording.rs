@@ -13,7 +13,7 @@ use std::{
 };
 
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
-use resourcemon_core::{MAX_HISTORY_SAMPLES, SystemInfo, SystemSample};
+use resourcemon_core::{MAX_HISTORY_SAMPLES, ProbeOutcome, SystemInfo, SystemSample};
 use serde::{Deserialize, Serialize};
 
 const FORMAT: &str = "resourcemon-recording";
@@ -240,6 +240,9 @@ fn check(sample: &SystemSample) -> io::Result<()> {
         numbers.extend(all.map(|value| value.map(f64::from)));
         names.extend([&*gpu.id, &*gpu.name]);
     }
+    if let Some(ProbeOutcome::Reply(milliseconds)) = sample.probe.map(|probe| probe.outcome) {
+        numbers.push(Some(milliseconds));
+    }
     names.extend(sample.apps.top.iter().map(|app| &*app.name));
     let lists = [
         sample.cpu.logical.len(),
@@ -332,6 +335,21 @@ pub mod tests {
         let mut to = GzEncoder::new(Vec::new(), Compression::fast());
         to.write_all(text.as_bytes()).unwrap();
         to.finish().unwrap()
+    }
+
+    #[test]
+    fn answers_of_addresses_are_kept_and_checked() {
+        let with = |milliseconds| {
+            let mut sample = sample(1.0);
+            sample.probe = Some(resourcemon_core::ProbeReading {
+                target: 2,
+                outcome: ProbeOutcome::Reply(milliseconds),
+            });
+            sample
+        };
+        let read = Recording::read(&*written(&[with(12.5)])).unwrap();
+        assert_eq!(read.samples[0].probe, with(12.5).probe);
+        assert!(problem(&written(&[with(1e300)])).contains("impossible"));
     }
 
     #[test]

@@ -169,7 +169,7 @@ mod tests {
     use resourcemon_core::{SystemInfo, SystemSample};
     use resourcemon_monitor::{
         Monitoring,
-        recent::{self, Watch},
+        recent::{self, Sources, Watch},
     };
 
     use super::*;
@@ -224,7 +224,7 @@ mod tests {
         let mut live = Live::new(move || Counted(0, count.clone()));
         live.idle = Duration::from_millis(1_500);
         live.snapshot().await.unwrap();
-        let rule = recent::rule("cpu", Some(90.0), 1, "").unwrap();
+        let rule = recent::rule("cpu", Some(90.0), 1, "", &[]).unwrap();
         let folder = std::env::temp_dir().join("resourcemon-no-such-folder");
         let watch = Watch::new(
             folder,
@@ -232,7 +232,10 @@ mod tests {
             rule,
             INTERVAL * 60,
             1,
-            || None,
+            Sources {
+                services: || None,
+                ask: |_| resourcemon_core::ProbeOutcome::Unavailable,
+            },
         )
         .unwrap();
         live.recent(|recent| recent.start_watch(watch)).unwrap();

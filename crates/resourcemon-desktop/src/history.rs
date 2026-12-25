@@ -11,7 +11,9 @@ use eframe::egui::{
     ViewportBuilder, ViewportId, vec2,
 };
 use egui_extras::{Column, TableBuilder};
-use resourcemon_core::{History, Periods, SortKey, SystemInfo, SystemSample, compare};
+use resourcemon_core::{
+    History, Periods, ProbeOutcome, ProbeReading, SortKey, SystemInfo, SystemSample, compare,
+};
 use resourcemon_monitor::measures;
 use resourcemon_storage::{Header, Recording, Storage};
 
@@ -33,6 +35,8 @@ use crate::{lang::tr, tf};
 
 /// Programs in the comparison.
 const COMPARED: usize = 10;
+/// How many seconds an answer of an address may be older than the chosen moment.
+const NEARBY: f64 = 30.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -460,6 +464,14 @@ impl HistoryWindow {
             return;
         }
         let shown: Vec<Resource> = self.devices.shown().collect();
+        let network = self.resource == Resource::Network;
+        let unanswered = self.history.samples().filter(|_| network);
+        let unanswered = unanswered.filter_map(|sample| {
+            let probe = sample.probe?;
+            (probe.outcome == ProbeOutcome::Timeout)
+                .then(|| (sample.elapsed, answer(sample, probe)))
+        });
+        let unanswered: Vec<(f64, String)> = unanswered.collect();
         let chart = Chart {
             history: &self.history,
             devices: &self.devices,
@@ -469,7 +481,7 @@ impl HistoryWindow {
             focus: self.resource,
             sort: SortKey::Cpu,
             seconds: self.seconds(),
-            marks: &[],
+            marks: &unanswered,
         };
         let height = (ui.available_height() * 0.38).clamp(110.0, 260.0);
         let size = vec2(ui.available_width(), height);
@@ -506,6 +518,13 @@ impl HistoryWindow {
                 ui.label(RichText::new(text).color(palette.readout.of(*resource)));
             }
         });
+        let before = self
+            .history
+            .between(sample.elapsed - NEARBY, sample.elapsed);
+        let mut heard = before.rev().filter(|_| network);
+        if let Some(text) = heard.find_map(|sample| Some(answer(sample, sample.probe?))) {
+            ui.label(text);
+        }
         ui.horizontal(|ui| {
             if tab(ui, tr("Compare periods"), self.compare, 13.0).clicked() {
                 self.compare = true;
@@ -694,8 +713,34 @@ impl HistoryWindow {
     }
 
     #[cfg(test)]
+    pub fn show_network(&mut self, sample: SystemSample) {
+        let at = sample.elapsed;
+        self.history.push(sample, Duration::from_secs(1));
+        self.resource = Resource::Network;
+        self.review.select(at);
+    }
+
+    #[cfg(test)]
     pub fn selected(&self) -> Option<f64> {
         self.review.selected()
+    }
+}
+
+/// What an address said when a sample was taken.
+fn answer(sample: &SystemSample, probe: ProbeReading) -> String {
+    let address = tf!("Address {number}", number = probe.target);
+    let when = sample.time.map(format::time).unwrap_or_default();
+    match probe.outcome {
+        ProbeOutcome::Reply(milliseconds) => tf!(
+            "{address} answered after {time} ms at {when}",
+            address,
+            time = format!("{milliseconds:.0}"),
+            when
+        ),
+        ProbeOutcome::Timeout => tf!("{address} did not answer at {when}", address, when),
+        ProbeOutcome::Unavailable => {
+            tf!("{address} could not be reached at {when}", address, when)
+        }
     }
 }
 

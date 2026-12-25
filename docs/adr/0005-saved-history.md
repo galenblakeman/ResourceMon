@@ -41,6 +41,7 @@ it, and keeps its contents. An older app then refuses the file and says why.
 
 Version 3 adds what the addresses that the user entered answered in each minute: replies, timeouts, unavailable attempts and
 times. It is off at first, is kept for 7 days, and is cleared with the trends. Addresses are saved, because the app shows them.
+Detailed readings and incident files have the answers too, but only with the number of the address.
 
 ## Addition, 25 December 2026: memory lows
 

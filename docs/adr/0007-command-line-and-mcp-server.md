@@ -32,6 +32,8 @@ The owner wants parity with WinMon's app, command line and MCP server. The three
   what was busy, not why.
 - For crashes and freezes it adds what the logs of Windows say, and what else happened within five minutes. Network addresses
   that the user chose are numbered in answers.
+- A watch can ping an address, but only one that the user entered in the app. An agent can so never choose where something
+  is sent, and learns only the number of the address.
 
 ## Consequences
 

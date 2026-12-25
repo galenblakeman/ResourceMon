@@ -20,7 +20,7 @@ use resourcemon_core::{
 use resourcemon_monitor::{
     Devices, Monitoring, captures, csv, dates, diagnosis, format, hardware,
     measures::{self, MEASURES, time},
-    recent::{self, Recent, Watch},
+    recent::{self, Recent, Sources, Watch},
     report::{self, Page, UsageAsked},
     saved::{MAX_DETAIL, Saved},
     settings, update,
@@ -317,17 +317,19 @@ struct At {
 #[derive(Args)]
 struct Capture {
     /// cpu, memory, committed, paging, disk, second-disk, disk-response, second-disk-response, network, gpu,
-    /// any-program, not-responding, or program-cpu, program-memory, program-network and the same with service-
+    /// any-program, not-responding, disk-space, a temperature such as cpu-temperature, cpu-limited, gpu-hot, or
+    /// program-cpu, program-memory, program-network and the same with service-. Without a file, only noticed:
+    /// program-exit, service-stop, disk-space. For addresses that the app records: probe-slow, probe-timeout
     #[arg(long)]
     metric: String,
     /// In percent, or in ms for response times, Mbit/s for network, reads a second for paging and MiB for the memory of
     /// a program or service. Their processor use counts in percent of one logical processor
     #[arg(long)]
     limit: Option<f64>,
-    /// How many seconds the reading must stay there
+    /// How many seconds the reading must stay there. For an address, how many answers in a row, one every 5 seconds
     #[arg(long, default_value_t = 10)]
     hold: u32,
-    /// The program, or the Windows service, that the metric is about
+    /// The program, the Windows service or the address that the metric is about. An address can also be its number
     #[arg(long, default_value = "")]
     program: String,
     /// How long to wait, such as 10m or 1d. An incident that is not complete then is still finished
@@ -724,7 +726,9 @@ fn sample(seconds: u32, pid: Option<u32>) -> Result<Value, String> {
 }
 
 fn capture(chosen: &Capture) -> Result<Value, String> {
-    let rule = recent::rule(&chosen.metric, chosen.limit, chosen.hold, &chosen.program)?;
+    let settings = Saved::open().map_or_else(|_| Monitoring::default(), |saved| saved.settings);
+    let (metric, program, addresses) = (&chosen.metric, &chosen.program, settings.probed());
+    let rule = recent::rule(metric, chosen.limit, chosen.hold, program, addresses)?;
     let folder = match &chosen.folder {
         Some(folder) if !folder.is_dir() => {
             return Err(format!("There is no folder {}.", folder.display()));
@@ -732,17 +736,19 @@ fn capture(chosen: &Capture) -> Result<Value, String> {
         Some(folder) => folder.clone(),
         None => Saved::open()?.captures(),
     };
-    let settings = Saved::open().map_or_else(|_| Monitoring::default(), |saved| saved.settings);
     let watch = Watch::new(
         folder.clone(),
         &settings,
         rule,
         chosen.duration,
         chosen.most,
-        resourcemon_collectors::services,
+        Sources {
+            services: resourcemon_collectors::services,
+            ask: resourcemon_collectors::probe,
+        },
     )?;
     let mut watch = Some(watch);
-    let mut told = 0;
+    let (mut told, mut noticed) = (0, 0);
     eprintln!(
         "Watching. Incidents go to {}. Ctrl+C stops.",
         folder.display()
@@ -752,6 +758,12 @@ fn capture(chosen: &Capture) -> Result<Value, String> {
             return recent.start_watch(watch).is_ok();
         }
         let status = recent.watch_status();
+        let seen = status["noticed"].as_u64().unwrap_or(0);
+        if seen > noticed {
+            noticed = seen;
+            let reason = status["captures"][0]["reason"].as_str();
+            eprintln!("{}", text::clean(reason.unwrap_or("Noticed")));
+        }
         let saved = status["saved"].as_u64().unwrap_or(0);
         if saved > told {
             told = saved;

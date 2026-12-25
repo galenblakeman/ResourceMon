@@ -592,6 +592,7 @@ impl Collector for SystemCollector {
                 networks: self.networks(seconds),
                 gpus: platform.gpus,
                 board: platform.board,
+                probe: None,
                 apps: platform
                     .processes
                     .as_deref()

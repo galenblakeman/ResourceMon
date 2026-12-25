@@ -535,12 +535,12 @@ pub fn memory_growth(answer: &Value) -> String {
     text
 }
 
-pub fn network_reliability(answer: &Value) -> String {
+fn answers(targets: &Value) -> Option<String> {
     let limit = |value: &Value| match value.as_f64() {
         Some(value) => format!("{value:.0} ms"),
         None => format::MISSING.into(),
     };
-    let rows = items(&answer["targets"]).map(|target| {
+    let rows = items(targets).map(|target| {
         vec![
             format!("Address {}", count(&target["target"])),
             count(&target["replies"]),
@@ -551,24 +551,29 @@ pub fn network_reliability(answer: &Value) -> String {
         ]
     });
     let rows: Vec<Vec<String>> = rows.collect();
+    let head = [
+        "",
+        "Replies",
+        "Timeouts",
+        "Unavailable",
+        "Average",
+        "Slowest",
+    ];
+    (!rows.is_empty()).then(|| table(1, &head, rows))
+}
+
+pub fn network_reliability(answer: &Value) -> String {
     let mut text = String::new();
-    if rows.is_empty() {
-        text += "No answers were recorded in this time.\n";
-    } else {
-        let head = [
-            "",
-            "Replies",
-            "Timeouts",
-            "Unavailable",
-            "Average",
-            "Slowest",
-        ];
-        text += &table(1, &head, rows);
-        text += &format!(
-            "\nObserved minutes: {}, the last at {}. A missing reply does not prove an outage.\n",
-            count(&answer["observed_minutes"]),
-            local(&answer["last_minute_utc"])
-        );
+    match answers(&answer["targets"]) {
+        None => text += "No answers were recorded in this time.\n",
+        Some(table) => {
+            text += &table;
+            text += &format!(
+                "\nObserved minutes: {}, the last at {}. A missing reply does not prove an outage.\n",
+                count(&answer["observed_minutes"]),
+                local(&answer["last_minute_utc"])
+            );
+        }
     }
     if answer["is_recording_on"] == false {
         text += "Recording is off. Turn it on in the app, in Preferences under Devices.\n";
@@ -735,8 +740,10 @@ fn parts(answer: &Value, average: &str, most: &str, time: &str) -> String {
 }
 
 pub fn history(answer: &Value) -> String {
+    let answers = answers(&answer["address_answers"]);
+    let answers = answers.map_or(String::new(), |table| format!("\n{table}"));
     format!(
-        "{}: {}, {} readings\n\n{}",
+        "{}: {}, {} readings\n\n{}{answers}",
         name(&answer["label"]),
         summary(answer),
         count(&answer["observations"]),

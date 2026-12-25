@@ -17,7 +17,7 @@ use resourcemon_core::{
 use resourcemon_monitor::{
     Devices, Monitoring, captures, dates, diagnosis, format, hardware,
     measures::{self, MEASURES},
-    recent::{self, REMEMBERED, Watch},
+    recent::{self, REMEMBERED, Sources, Watch},
     report::{self, Page, UsageAsked},
     saved::Saved,
 };
@@ -333,15 +333,20 @@ struct RecordIncident {
 #[serde(deny_unknown_fields)]
 struct StartWatch {
     /// cpu, memory, committed, paging, disk, second-disk, disk-response, second-disk-response, network, gpu,
-    /// any-program, not-responding, or program-cpu, program-memory, program-network and the same with service-
+    /// any-program, not-responding, disk-space, cpu-temperature, gpu-temperature, disk-temperature, cpu-limited, gpu-hot,
+    /// or program-cpu, program-memory, program-network and the same with service-. program-exit, service-stop and
+    /// disk-space are only noticed, without a file. probe-slow and probe-timeout ask an address that the user chose in
+    /// the app, once every 5 seconds
     metric: String,
     /// In percent; for response times in ms, for network in Mbit/s of the busier direction, for paging in reads a second,
-    /// for the CPU of a program or service in percent of one logical processor, for its memory in MiB. Only
-    /// not-responding has none
+    /// for the CPU of a program or service in percent of one logical processor, for its memory in MiB. Not
+    /// for not-responding, program-exit, service-stop, probe-timeout, cpu-limited and gpu-hot
     limit: Option<f64>,
-    /// How long the reading must stay at or above the limit, 1 to 300 seconds, default 10
+    /// How long the reading must stay at or above the limit, 1 to 300 seconds, default 10. For an address: how many
+    /// answers in a row
     hold_seconds: Option<u32>,
-    /// The name of a program or a Windows service, only for metrics that begin with program- or service-
+    /// The name of a program or a Windows service, only for metrics that begin with program- or service-. For probe-, the
+    /// number of the address as in get_network_reliability, such as 1
     program: Option<String>,
     /// 1 to 3600, default 600
     maximum_seconds: Option<u32>,
@@ -744,11 +749,13 @@ where
 
     async fn start_watch(&self, asked: StartWatch) -> Result<Value, String> {
         let hold = asked.hold_seconds.unwrap_or(10);
+        let settings = self.monitoring();
         let rule = recent::rule(
             &asked.metric,
             asked.limit,
             hold,
             asked.program.as_deref().unwrap_or(""),
+            settings.probed(),
         )?;
         let seconds = within("maximum_seconds", asked.maximum_seconds, 600, 1..=3_600)?;
         let most = within("max_captures", asked.max_captures, 5, 1..=20)?;
@@ -767,11 +774,14 @@ where
         let length = Duration::from_secs(seconds.into());
         let watch = Watch::new(
             folder,
-            &self.monitoring(),
+            &settings,
             rule,
             length,
             most,
-            resourcemon_collectors::services,
+            Sources {
+                services: resourcemon_collectors::services,
+                ask: resourcemon_collectors::probe,
+            },
         )?;
         self.live.recent(|recent| {
             recent.start_watch(watch)?;
@@ -1179,11 +1189,11 @@ where
 
     /// Watches one reading in the background, and saves an incident each time it stays at its limit: 30 seconds before
     /// and 15 seconds after. Ends by itself, or with this server. The files name running programs, so ask the user
-    /// first.
+    /// first. The metrics that begin with probe- ping an address that the user chose in the app.
     #[tool(annotations(
         read_only_hint = false,
         destructive_hint = false,
-        open_world_hint = false
+        open_world_hint = true
     ))]
     async fn start_incident_watch(&self, asked: Parameters<StartWatch>) -> CallToolResult {
         reply(self.start_watch(asked.0).await)

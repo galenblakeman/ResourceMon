@@ -11,6 +11,7 @@ pub mod hardware;
 pub mod http;
 pub mod lang;
 pub mod measures;
+pub mod probe;
 pub mod recent;
 pub mod recorder;
 pub mod report;

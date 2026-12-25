@@ -2,16 +2,27 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 /// Addresses that are asked in turn.
 pub const MAX_TARGETS: usize = 3;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ProbeOutcome {
     /// After so many milliseconds.
     Reply(f64),
     Timeout,
     /// The name is not known, or there is no way to the address.
     Unavailable,
+}
+
+/// What one address answered, as history keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ProbeReading {
+    /// Its place in the settings, from 1. The address itself is not among the readings.
+    pub target: u8,
+    pub outcome: ProbeOutcome,
 }
 
 /// What one address answered during a minute since 1970, or in total.

@@ -7,10 +7,10 @@ use std::{collections::BTreeMap, time::SystemTime};
 
 use resourcemon_core::{
     BoardSensorKind, Connections, DiskSample, Endpoints, EventKind, Events, Failure, GROWTH_BYTES,
-    GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods, Probes, ProcessKey,
-    ProcessQuery, ProcessSample, Protocol, RUNNING, Service, ServiceGroup, Signature, SortKey,
-    StartMode, Startup, StartupApp, StartupSource, SystemInfo, SystemSample, Trend, UsageTotals,
-    Used, arrange, by_program, compare, port_owners, service_groups,
+    GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods, ProbeOutcome, Probes,
+    ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service, ServiceGroup, Signature,
+    SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo, SystemSample, Trend,
+    UsageTotals, Used, arrange, by_program, compare, port_owners, service_groups,
 };
 use resourcemon_storage::{Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -653,12 +653,25 @@ pub fn history(
         samples.map(move |(index, sample)| (part > 0 && index == 0, *sample))
     });
     let points = points.skip(page.offset).take(page.limit);
+    let network = resource == Resource::Network;
     let points = points.map(|(after_gap, sample)| {
         let mut point = json!({
             "timestamp_utc": utc(sample.time),
             "value": number(reading(sample)),
             "after_gap": after_gap,
         });
+        if let Some(probe) = sample.probe.filter(|_| network) {
+            let (outcome, milliseconds) = match probe.outcome {
+                ProbeOutcome::Reply(milliseconds) => ("reply", Some(milliseconds)),
+                ProbeOutcome::Timeout => ("timeout", None),
+                ProbeOutcome::Unavailable => ("unavailable", None),
+            };
+            point["address_answer"] = json!({
+                "target": probe.target,
+                "outcome": outcome,
+                "milliseconds": number(milliseconds),
+            });
+        }
         if page.top > 0 {
             let mut apps: Vec<_> = sample.apps.top.iter().collect();
             let value = |app: &&resourcemon_core::App| app.value(key).unwrap_or(-1.0);
@@ -675,7 +688,7 @@ pub fn history(
         }
         point
     });
-    json!({
+    let mut answer = json!({
         "metric": metric,
         "label": measures::name(devices, resource, part),
         "programs_ranked_by": ranked_by(key),
@@ -687,6 +700,33 @@ pub fn history(
         "observations": count,
         "next_offset": next(page, count),
         "points": points.collect::<Vec<_>>(),
+    });
+    if network {
+        answer["address_answers"] = address_answers(samples());
+    }
+    answer
+}
+
+/// What each address answered, under its number.
+fn address_answers<'a>(samples: impl Iterator<Item = &'a SystemSample>) -> Value {
+    let mut all: BTreeMap<u8, Probes> = BTreeMap::new();
+    for probe in samples.filter_map(|sample| sample.probe) {
+        all.entry(probe.target).or_default().count(probe.outcome);
+    }
+    let all = all
+        .iter()
+        .map(|(target, sum)| target_answers((*target).into(), sum));
+    all.collect()
+}
+
+fn target_answers(number_of: usize, sum: &Probes) -> Value {
+    json!({
+        "target": number_of,
+        "replies": sum.replies,
+        "timeouts": sum.timeouts,
+        "unavailable": sum.unavailable,
+        "average_milliseconds": number(sum.average()),
+        "slowest_milliseconds": number(sum.slowest),
     })
 }
 
@@ -865,16 +905,8 @@ pub fn network_reliability(
     let mut observed: Vec<i64> = minutes.iter().map(|one| one.minute).collect();
     observed.dedup();
     let sums = Probes::sum(minutes, &settings.probe_targets);
-    let targets = sums.iter().take(SHOWN).enumerate().map(|(index, sum)| {
-        json!({
-            "target": index + 1,
-            "replies": sum.replies,
-            "timeouts": sum.timeouts,
-            "unavailable": sum.unavailable,
-            "average_milliseconds": number(sum.average()),
-            "slowest_milliseconds": number(sum.slowest),
-        })
-    });
+    let targets = sums.iter().take(SHOWN).enumerate();
+    let targets = targets.map(|(index, sum)| target_answers(index + 1, sum));
     now(json!({
         "from_utc": minute(from),
         "to_utc": minute(to),
@@ -1211,7 +1243,7 @@ pub fn now(value: Value) -> Value {
 mod tests {
     use std::{sync::Arc, time::Duration};
 
-    use resourcemon_core::{Connection, ProcessKey, Program, Usage};
+    use resourcemon_core::{Connection, ProbeReading, ProcessKey, Program, Usage};
 
     use super::*;
 
@@ -1321,6 +1353,21 @@ mod tests {
         assert_eq!(
             (&none["average"], &none["peak"]),
             (&Value::Null, &Value::Null)
+        );
+
+        let mut answered = sample(100, Some(1.0));
+        answered.probe = Some(ProbeReading {
+            target: 1,
+            outcome: ProbeOutcome::Reply(8.0),
+        });
+        kept.push(answered, Duration::from_secs(1));
+        let receive = measures::find("network_receive_bytes_per_second").unwrap();
+        let network = history(&kept, &devices, receive, (99.0, 100.0), page(0, 5));
+        assert_eq!(network["address_answers"][0]["average_milliseconds"], 8.0);
+        assert_eq!(network["points"][1]["address_answer"]["outcome"], "reply");
+        assert!(
+            value.get("address_answers").is_none(),
+            "only for the network"
         );
 
         let at = moment(&kept, &devices, 0, Some(77.0), 3).unwrap();

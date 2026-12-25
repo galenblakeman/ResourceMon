@@ -112,9 +112,12 @@ in the panel deletes them.
 
 ## Command line
 
-`resourcemon` alone opens a monitor in the terminal. Press ? there for its keys, such as T for a tree of processes. When
-you quit, it remembers what you changed with a key, but not searches and pins. `resourcemon help` lists the other
-commands, and `--json` gives answers for other programs.
+`resourcemon` alone opens a monitor in the terminal. Press ? there for its keys, such as T for a tree of processes, and
+F1 to F5 for its tabs. When you quit, it remembers your pins and what you changed with a key, but not searches. `resourcemon
+watch --reset` forgets them. `resourcemon help` lists the other commands, and `--json` gives answers for other programs.
+
+`resourcemon capture` watches for one thing, such as high CPU usage or the end of a program, and saves an incident file.
+It only asks addresses that you entered in Preferences.
 
 ## AI agents
 

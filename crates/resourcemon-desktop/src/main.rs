@@ -20,7 +20,6 @@ mod palettes;
 mod picture;
 mod popout;
 mod preferences;
-mod probe;
 mod processes;
 mod reliability;
 #[cfg(windows)]

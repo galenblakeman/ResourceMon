@@ -96,7 +96,8 @@ Decided by the owner on 24 December 2026:
   error. ResourceMon counts that number only from drivers of drives.
 - **Network probes** ran for 24 seconds in the real app, against this computer and an address that never answers. Both were
   recorded as they should be.
-- **Left out:** probes in detailed history; whether a certificate was revoked.
+- **Added later:** what an address answered is in detailed history and incident files, under its number.
+- **Left out:** whether a certificate was revoked.
 - **Needs the optional service, and the owner's consent to install it:** traffic by app, temperatures, fans, disk health,
   and recording while the app is closed.
 - **macOS and Linux** have none of this but a short Hardware Info. It was not looked at there.

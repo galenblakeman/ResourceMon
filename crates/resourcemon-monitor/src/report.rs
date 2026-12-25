@@ -7,8 +7,9 @@ use std::time::SystemTime;
 
 use resourcemon_core::{
     Connections, DiskSample, Endpoints, GpuSample, History, NetworkSample, Periods, ProcessQuery,
-    ProcessSample, Protocol, RUNNING, Service, ServiceGroup, SortKey, StartMode, SystemInfo,
-    SystemSample, Trend, arrange, by_program, compare, port_owners, service_groups,
+    ProcessSample, Protocol, RUNNING, Service, ServiceGroup, SortKey, StartMode, Startup,
+    StartupApp, StartupSource, SystemInfo, SystemSample, Trend, arrange, by_program, compare,
+    port_owners, service_groups,
 };
 use resourcemon_storage::{Bounds, Header, Reader};
 use serde_json::{Map, Value, json};
@@ -334,6 +335,36 @@ pub struct Services<'a> {
     pub state: Option<&'a str>,
     /// Whether to count the processes that a service started.
     pub workers: bool,
+}
+
+/// What starts when someone signs in. Their commands stay out, because they can contain private paths.
+pub fn startup(startup: &Startup, filter: &str, windows_tasks: bool, page: Page) -> Value {
+    let filter = filter.trim().to_lowercase();
+    let mut apps: Vec<&StartupApp> = startup.apps.iter().collect();
+    apps.retain(|app| {
+        (windows_tasks || app.source != StartupSource::WindowsTask)
+            && (filter.is_empty() || app.name.to_lowercase().contains(&filter))
+    });
+    let count = |state| apps.iter().filter(|app| app.enabled == state).count();
+    let shown = apps.iter().skip(page.offset).take(page.limit).map(|app| {
+        let program = app.program.as_deref();
+        json!({
+            "name": name(&app.name),
+            "source": app.source.name(),
+            "enabled": app.enabled,
+            "publisher": program.and_then(|one| one.publisher.as_deref()).map(name),
+        })
+    });
+    let incomplete = startup.incomplete.iter().map(|source| source.name());
+    now(json!({
+        "matching": apps.len(),
+        "enabled": count(Some(true)),
+        "disabled": count(Some(false)),
+        "unknown": count(None),
+        "incomplete_sources": incomplete.collect::<Vec<_>>(),
+        "next_offset": next(page, apps.len()),
+        "apps": shown.collect::<Vec<_>>(),
+    }))
 }
 
 /// How many connections of one program are listed.
@@ -970,5 +1001,38 @@ mod tests {
         assert_eq!(ask(&asked).unwrap()["matching"], 1);
         asked.sort = "pid";
         assert!(ask(&asked).is_err());
+    }
+
+    #[test]
+    fn startup_apps_are_listed_without_their_commands() {
+        let app = |name: &str, source, enabled| StartupApp {
+            name: name.into(),
+            source,
+            enabled,
+            command: "C:\\Users\\somebody\\a.exe".into(),
+            program: None,
+        };
+        let all = Startup {
+            apps: vec![
+                app("One", StartupSource::UserRun, Some(true)),
+                app("two", StartupSource::Packaged, None),
+                app("three", StartupSource::WindowsTask, Some(false)),
+            ],
+            incomplete: vec![StartupSource::Task],
+        };
+        let page = Page {
+            offset: 0,
+            limit: 1,
+            top: 0,
+        };
+        let value = startup(&all, "", false, page);
+        assert!(!value.to_string().contains("somebody"));
+        assert_eq!(
+            (&value["matching"], &value["unknown"]),
+            (&json!(2), &json!(1))
+        );
+        assert_eq!(value["next_offset"], 1);
+        assert_eq!(value["incomplete_sources"][0], "scheduled task");
+        assert_eq!(startup(&all, "T", true, page)["matching"], 2);
     }
 }

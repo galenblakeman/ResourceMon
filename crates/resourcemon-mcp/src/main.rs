@@ -120,6 +120,20 @@ struct ListServices {
 #[derive(Deserialize, JsonSchema)]
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
+struct StartupApps {
+    /// Part of a name, at most 256 characters
+    filter: Option<String>,
+    /// Also list the scheduled tasks that belong to Windows. Default false
+    include_windows_tasks: Option<bool>,
+    /// Where to go on, from next_offset
+    offset: Option<usize>,
+    /// 1 to 200, default 50
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "schemars")]
+#[serde(deny_unknown_fields)]
 struct DetailedHistory {
     /// cpu, memory, disk, second-disk, network, gpu, or a metric name such as disk_response_milliseconds
     metric: String,
@@ -376,6 +390,21 @@ where
         report::services(live.system.time, &services, list(&live), &asked, page)
     }
 
+    async fn startup(asked: StartupApps) -> Result<Value, String> {
+        let filter = filter(asked.filter)?;
+        let page = Page {
+            offset: asked.offset.unwrap_or(0),
+            limit: within("limit", asked.limit, 50, 1..=200)?,
+            top: 0,
+        };
+        let windows_tasks = asked.include_windows_tasks.unwrap_or(false);
+        // Reads many files, and other requests must not wait for them.
+        let startup = tokio::task::spawn_blocking(resourcemon_collectors::startup).await;
+        let startup = startup.map_err(|error| error.to_string())?;
+        let startup = startup.ok_or("ResourceMon can list these only on Windows yet.")?;
+        Ok(report::startup(&startup, &filter, windows_tasks, page))
+    }
+
     fn history(&self, asked: &DetailedHistory) -> Result<Value, String> {
         let measure = measures::find(&asked.metric)?;
         let page = Page {
@@ -546,6 +575,12 @@ where
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn list_services(&self, asked: Parameters<ListServices>) -> CallToolResult {
         reply(self.services(asked.0).await)
+    }
+
+    /// What Windows starts when someone signs in, and whether it is switched on. How long each takes is not measured.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn get_startup_apps(&self, asked: Parameters<StartupApps>) -> CallToolResult {
+        reply(Self::startup(asked.0).await)
     }
 
     /// Every saved sample of one metric within the last hour, with the busiest programs of each. Needs an option in the
@@ -770,7 +805,7 @@ mod tests {
         let mut client = Client::new(folder.path()).await;
         let answer = client.ask("tools/list", json!({})).await;
         let tools = answer["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 14);
+        assert_eq!(tools.len(), 15);
         for tool in tools {
             assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");
             assert!(tool["description"].as_str().unwrap().len() > 20);
@@ -809,6 +844,7 @@ mod tests {
             ("list_processes", json!({ "limit": 0 })),
             ("list_services", json!({ "sort": "pid" })),
             ("list_services", json!({ "limit": 0 })),
+            ("get_startup_apps", json!({ "limit": 0 })),
             ("get_port_owner", json!({ "port": 0 })),
             ("get_port_owner", json!({ "port": 65_536 })),
             ("get_port_owner", json!({})),

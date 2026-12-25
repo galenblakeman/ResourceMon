@@ -32,6 +32,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{passes} passes: median {median:.1?}, range {first:.1?} to {last:.1?}");
     }
 
+    let time = |name: &str, read: &dyn Fn() -> bool| {
+        let started = Instant::now();
+        let mut available = false;
+        for _ in 0..5 {
+            available = read();
+        }
+        let each = started.elapsed() / 5;
+        println!("{name}: {each:.1?} each, available: {available}");
+    };
+    time("connections", &|| {
+        resourcemon_collectors::connections().is_some()
+    });
+    time("services", &|| resourcemon_collectors::services().is_some());
+    time("startup apps", &|| {
+        resourcemon_collectors::startup().is_some()
+    });
+
     println!("{:#?}\n{:#?}", snapshot.info, snapshot.system);
     let processes = snapshot.processes.unwrap_or_default();
     println!("{} processes, busiest:", processes.len());

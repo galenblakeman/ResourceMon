@@ -12,19 +12,24 @@ use eframe::egui::{
 use egui_extras::{Column, TableBuilder};
 use resourcemon_core::{
     Connections, Endpoints, ProcessSample, Program, Protocol, RUNNING, STOPPED, Service,
-    ServiceGroup, SortKey, StartMode, by_program, service_groups,
+    ServiceGroup, SortKey, StartMode, Startup, StartupApp, StartupSource, by_program,
+    service_groups,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
     background::Task,
     chart::usage_text,
-    format, theme,
+    format,
+    processes::open_location,
+    theme,
     widgets::{Icons, sort_heading},
 };
 
 const ROW: f32 = 36.0;
 const NAME: f32 = 190.0;
+/// The least time between two readings of what starts with Windows.
+const STARTUP_INTERVAL: Duration = Duration::from_secs(30);
 /// More would make the dialog slow, and nobody reads them.
 const MAX_LISTED: usize = 500;
 
@@ -34,20 +39,22 @@ pub enum Tab {
     Processes,
     Services,
     Connections,
+    Startup,
 }
 
 impl Tab {
-    const ALL: [(Self, &str); 3] = [
+    const ALL: [(Self, &str); 4] = [
         (Self::Processes, "Processes"),
         (Self::Services, "Services"),
         (Self::Connections, "Connections"),
+        (Self::Startup, "Startup apps"),
     ];
 
     /// Those that this system can fill, with their names.
     pub fn available() -> impl Iterator<Item = (Self, &'static str)> {
         Self::ALL.into_iter().filter(|(tab, _)| match tab {
             Self::Processes => true,
-            Self::Services => cfg!(windows),
+            Self::Services | Self::Startup => cfg!(windows),
             Self::Connections => cfg!(any(windows, target_os = "linux")),
         })
     }
@@ -57,6 +64,7 @@ impl Tab {
 enum Found {
     Services(Option<Vec<Service>>),
     Connections(Option<Connections>),
+    Startup(Option<Startup>),
 }
 
 /// One list and what it shows.
@@ -86,10 +94,13 @@ impl List {
 pub struct Activity {
     services: List,
     connections: List,
+    startup: List,
     /// Only services in this state.
     state: Option<&'static str>,
     /// Whether services count the processes that they started.
     workers: bool,
+    /// Whether the tasks of Windows itself are listed.
+    windows_tasks: bool,
 }
 
 impl Default for Activity {
@@ -97,8 +108,10 @@ impl Default for Activity {
         Self {
             services: List::new(ListPage::new("Service", &SERVICE_COLUMNS, 1)),
             connections: List::new(ListPage::new("Program", &CONNECTION_COLUMNS, 0)),
+            startup: List::new(ListPage::new("Name", &STARTUP_COLUMNS, 0)),
             state: None,
             workers: true,
+            windows_tasks: false,
         }
     }
 }
@@ -109,6 +122,7 @@ impl Activity {
             Tab::Processes => None,
             Tab::Services => Some(&mut self.services),
             Tab::Connections => Some(&mut self.connections),
+            Tab::Startup => Some(&mut self.startup),
         }
     }
 
@@ -127,8 +141,17 @@ impl Activity {
         interval: Duration,
         icons: &mut Icons,
     ) -> Option<Event> {
-        let changed = tab == Tab::Services && self.service_options(ui);
-        let (state, workers) = (self.state, self.workers);
+        let changed = match tab {
+            Tab::Services => self.service_options(ui),
+            Tab::Startup => self.startup_options(ui),
+            _ => false,
+        };
+        let interval = match tab {
+            // It rarely changes, and reading it opens hundreds of files.
+            Tab::Startup => interval.max(STARTUP_INTERVAL),
+            _ => interval,
+        };
+        let (state, workers, windows_tasks) = (self.state, self.workers, self.windows_tasks);
         let list = self.list(tab)?;
         let found = list.task.take();
         if found.is_some() || changed {
@@ -138,6 +161,7 @@ impl Activity {
             (list.items, list.note) = match &list.found {
                 Some(Found::Services(Some(found))) => services(found, processes, state, workers),
                 Some(Found::Connections(Some(found))) => connections(found, processes),
+                Some(Found::Startup(Some(found))) => startup(found, windows_tasks),
                 _ => (Vec::new(), "This list is not available right now.".into()),
             };
         }
@@ -146,11 +170,34 @@ impl Activity {
             list.task.start(ui.ctx(), move || {
                 Ok(match tab {
                     Tab::Services => Found::Services(resourcemon_collectors::services()),
+                    Tab::Startup => Found::Startup(resourcemon_collectors::startup()),
                     _ => Found::Connections(resourcemon_collectors::connections()),
                 })
             });
         }
         list.page.show(ui, &list.items, top, icons, &list.note)
+    }
+
+    /// Returns whether they changed.
+    fn startup_options(&mut self, ui: &mut Ui) -> bool {
+        // Someone may come back from the settings of Windows.
+        let back = |event: &egui::Event| matches!(event, egui::Event::WindowFocused(true));
+        if ui.input(|input| input.events.iter().any(back)) {
+            self.startup.read_at = None;
+        }
+        let changed = ui.horizontal(|ui| {
+            let changed = ui.checkbox(&mut self.windows_tasks, "Include tasks of Windows");
+            #[cfg(windows)]
+            if ui
+                .button("Change in Windows")
+                .on_hover_text("Opens the settings where startup apps are switched on and off")
+                .clicked()
+            {
+                crate::processes::open_startup_settings();
+            }
+            changed.changed()
+        });
+        changed.inner
     }
 
     /// Returns whether they changed.
@@ -397,6 +444,12 @@ impl ListPage {
         }
         if ui.button("Copy details").clicked() {
             ui.ctx().copy_text(as_text(item));
+            ui.close();
+        }
+        if let Some(program) = &item.program
+            && ui.button("Open file location").clicked()
+        {
+            open_location(&program.path);
             ui.close();
         }
         if let Some(name) = &item.process
@@ -662,6 +715,68 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample]) -> Item {
     }
 }
 
+const STARTUP_COLUMNS: [(&str, f32); 2] = [("State", 80.0), ("Starts from", 190.0)];
+
+fn startup(startup: &Startup, windows_tasks: bool) -> (Vec<Item>, String) {
+    let shown = startup.apps.iter();
+    let shown = shown.filter(|app| windows_tasks || app.source != StartupSource::WindowsTask);
+    let apps: Vec<&StartupApp> = shown.collect();
+    let count = |state| {
+        let some = apps.iter().filter(|app| app.enabled == state).count();
+        format::count(some as u64)
+    };
+    let mut note = format!(
+        "Enabled {}  ·  Disabled {}",
+        count(Some(true)),
+        count(Some(false))
+    );
+    for source in &startup.incomplete {
+        note += &format!("  ·  {} could not be read completely", source.name());
+    }
+    (apps.into_iter().map(startup_app).collect(), note)
+}
+
+fn startup_app(app: &StartupApp) -> Item {
+    let (state, order) = match app.enabled {
+        Some(true) => ("enabled", 2.0),
+        None => ("not known", 1.0),
+        Some(false) => ("disabled", 0.0),
+    };
+    let program = app.program.as_deref();
+    let publisher = program.and_then(|program| program.publisher.as_deref());
+    let version = program.and_then(|program| program.version.as_deref());
+    let properties = [
+        ("State", state.to_owned()),
+        ("Starts from", app.source.name().to_owned()),
+        ("Publisher", text_or_unknown(publisher)),
+        ("Version", text_or_unknown(version)),
+        (
+            "File",
+            text_or_unknown(program.map(|program| &*program.path)),
+        ),
+        ("Command", text_or_unknown(Some(&app.command))),
+    ];
+    let cell = |text: &str, order| Cell {
+        text: text.to_owned(),
+        order,
+    };
+    Item {
+        key: format!("{} {} {}", app.source.name(), app.name, app.command),
+        name: app.name.clone(),
+        detail: publisher.unwrap_or_default().to_owned(),
+        program: app.program.clone(),
+        process: None,
+        cells: vec![
+            cell(state, order),
+            // In the order in which the places are declared.
+            cell(app.source.name(), f64::from(app.source as u8)),
+        ],
+        properties: properties
+            .map(|(name, value)| (name.to_owned(), value))
+            .into(),
+    }
+}
+
 fn key_name(key: SortKey) -> &'static str {
     match key {
         SortKey::Cpu => "CPU",
@@ -709,6 +824,36 @@ mod tests {
         assert_eq!(items[1].detail, "c · starts automatic, or by an event");
         assert!(note.contains("Running 2"), "{note}");
         assert_eq!(services(&all, &[], Some(STOPPED), true).0.len(), 1);
+    }
+
+    #[test]
+    fn tasks_of_windows_are_listed_only_when_asked() {
+        let app = |name: &str, source, enabled| StartupApp {
+            name: name.into(),
+            source,
+            enabled,
+            command: "a.exe -x".into(),
+            program: None,
+        };
+        let found = Startup {
+            apps: vec![
+                app("a", StartupSource::UserRun, None),
+                app("b", StartupSource::WindowsTask, Some(false)),
+            ],
+            incomplete: vec![StartupSource::Task],
+        };
+        let (items, note) = startup(&found, false);
+        assert_eq!((items.len(), &*items[0].cells[0].text), (1, "not known"));
+        assert!(
+            note.contains("Disabled 0") && note.contains("scheduled task could"),
+            "{note}"
+        );
+        assert!(
+            items[0]
+                .properties
+                .contains(&("Command".into(), "a.exe -x".into()))
+        );
+        assert_eq!(startup(&found, true).0.len(), 2);
     }
 
     #[test]

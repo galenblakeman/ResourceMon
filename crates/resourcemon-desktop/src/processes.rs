@@ -1203,8 +1203,17 @@ fn end_dialog(
     .inner
 }
 
+/// Shows the page of the Windows settings about startup apps.
+#[cfg(windows)]
+pub fn open_startup_settings() {
+    let mut explorer = std::process::Command::new("explorer.exe");
+    if let Err(error) = explorer.arg("ms-settings:startupapps").spawn() {
+        tracing::warn!("settings not opened: {error}");
+    }
+}
+
 /// Shows a file in the file manager.
-fn open_location(path: &str) {
+pub fn open_location(path: &str) {
     use std::process::Command;
     #[cfg(windows)]
     let opened = {

@@ -332,6 +332,35 @@ pub fn services(answer: &Value) -> String {
     text
 }
 
+pub fn startup(answer: &Value) -> String {
+    let rows = items(&answer["apps"]).map(|app| {
+        let state = match app["enabled"].as_bool() {
+            Some(true) => "enabled",
+            Some(false) => "disabled",
+            None => "not known",
+        };
+        vec![
+            name(&app["name"]),
+            state.to_owned(),
+            sentence(&app["source"]),
+            name(&app["publisher"]),
+        ]
+    });
+    let head = ["Name", "State", "Starts from", "Publisher"];
+    let mut text = table(4, &head, rows.collect());
+    let _ = writeln!(
+        text,
+        "{} in all, {} enabled, {} disabled",
+        count(&answer["matching"]),
+        count(&answer["enabled"]),
+        count(&answer["disabled"]),
+    );
+    for source in items(&answer["incomplete_sources"]) {
+        let _ = writeln!(text, "Could not be read completely: {}.", sentence(source));
+    }
+    text
+}
+
 pub fn port(answer: &Value) -> String {
     let text = gaps(answer);
     let rows = items(&answer["owners"]).map(|owner| {

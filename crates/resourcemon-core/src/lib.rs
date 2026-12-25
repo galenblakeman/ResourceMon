@@ -12,6 +12,7 @@ mod rates;
 mod rules;
 mod sampler;
 mod services;
+mod startup;
 mod trends;
 
 pub use apps::{App, Apps, group};
@@ -27,4 +28,5 @@ pub use rates::RateTable;
 pub use rules::{Fired, MAX_PROGRAMS, Metric, Reading, Rule, Rules};
 pub use sampler::{Collector, Sampler, SamplerStatus};
 pub use services::{RUNNING, STOPPED, Service, ServiceGroup, StartMode, service_groups};
+pub use startup::{Startup, StartupApp, StartupSource};
 pub use trends::{Trend, Trends, milliseconds};

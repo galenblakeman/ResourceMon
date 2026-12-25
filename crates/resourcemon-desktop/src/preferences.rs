@@ -32,6 +32,10 @@ use crate::{
 
 const SIZE: Vec2 = vec2(780.0, 720.0);
 
+/// Under which Windows lists what starts at sign-in.
+#[cfg(windows)]
+const NAME: &str = "ResourceMon";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
     General,
@@ -65,6 +69,11 @@ pub enum Clear {
 
 pub struct Preferences {
     draft: Settings,
+    /// Whether Windows starts ResourceMon at sign-in, before and now. Windows keeps this, not the settings file.
+    #[cfg(windows)]
+    sign_in: [bool; 2],
+    #[cfg(windows)]
+    sign_in_problem: Option<String>,
     section: Section,
     /// Whether Appearance shows its gauges tab.
     gauges: bool,
@@ -105,6 +114,10 @@ impl Preferences {
     pub fn new(settings: &Settings, path: Option<&Path>, shortcut: tray::Status) -> Self {
         Self {
             draft: settings.clone(),
+            #[cfg(windows)]
+            sign_in: [resourcemon_collectors::starts_itself(NAME); 2],
+            #[cfg(windows)]
+            sign_in_problem: None,
             section: Section::General,
             gauges: false,
             example: example(),
@@ -186,7 +199,9 @@ impl Preferences {
                 .show(ui, |ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let size = vec2(96.0, 30.0);
-                        if ui.add(Button::new("Save").min_size(size)).clicked() {
+                        if ui.add(Button::new("Save").min_size(size)).clicked()
+                            && self.save_sign_in()
+                        {
                             closed = Some(Closed::Saved(Box::new(self.draft.clone().sanitized())));
                         }
                         if ui.add(Button::new("Cancel").min_size(size)).clicked() {
@@ -203,6 +218,26 @@ impl Preferences {
             });
             closed
         })
+    }
+
+    /// Returns false, and says why, if Windows does not allow it.
+    #[cfg(windows)]
+    fn save_sign_in(&mut self) -> bool {
+        let [before, now] = self.sign_in;
+        if before != now
+            && let Err(error) = resourcemon_collectors::start_itself(NAME, now)
+        {
+            self.section = Section::General;
+            self.sign_in = [before; 2];
+            self.sign_in_problem = Some(format!("Windows did not allow this: {error}"));
+            return false;
+        }
+        true
+    }
+
+    #[cfg(not(windows))]
+    fn save_sign_in(&mut self) -> bool {
+        true
     }
 
     fn sections(&mut self, ui: &mut Ui) {
@@ -256,6 +291,17 @@ impl Preferences {
                 }
             });
         });
+        #[cfg(windows)]
+        {
+            let note = self.sign_in_problem.as_deref();
+            let note = note.unwrap_or("Only for you, and visible in the settings of Windows.");
+            toggle(
+                ui,
+                "Start when I sign in to Windows",
+                note,
+                &mut self.sign_in[1],
+            );
+        }
         toggle(
             ui,
             "Minimize to the notification area",

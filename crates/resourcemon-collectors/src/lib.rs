@@ -12,7 +12,7 @@ use std::{
 
 use resourcemon_core::{
     Apps, Collector, Connections, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample,
-    ProcessKey, ProcessSample, RateTable, Service, Snapshot, SystemInfo, SystemSample,
+    ProcessKey, ProcessSample, RateTable, Service, Snapshot, Startup, SystemInfo, SystemSample,
 };
 use sysinfo::{
     CpuRefreshKind, DiskRefreshKind, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
@@ -77,6 +77,14 @@ pub fn connections() -> Option<Connections> {
 pub fn services() -> Option<Vec<Service>> {
     #[cfg(windows)]
     return platform::services::read();
+    #[cfg(not(windows))]
+    None
+}
+
+/// What starts when someone signs in. Reads files, so it can take a second. `None` on systems other than Windows.
+pub fn startup() -> Option<Startup> {
+    #[cfg(windows)]
+    return Some(platform::startup::read());
     #[cfg(not(windows))]
     None
 }
@@ -168,6 +176,8 @@ struct InterfaceCounters {
 pub use platform::focus::bring_to_front;
 #[cfg(windows)]
 pub use platform::notify::notify;
+#[cfg(windows)]
+pub use platform::startup::{start_itself, starts_itself};
 
 /// The colors a person chose for the high-contrast mode of Windows, as red, green and blue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -12,6 +12,7 @@ mod power;
 mod processes;
 mod programs;
 pub mod services;
+pub mod startup;
 
 pub use end::Target;
 

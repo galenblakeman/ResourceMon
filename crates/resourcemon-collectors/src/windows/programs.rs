@@ -80,7 +80,7 @@ impl Programs {
     }
 }
 
-fn read(path: &str) -> Program {
+pub fn read(path: &str) -> Program {
     let version = VersionInfo::read(path);
     let text = |name| version.as_ref()?.text(name);
     Program {

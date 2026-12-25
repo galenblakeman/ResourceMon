@@ -15,6 +15,8 @@ chooses Copy details.
 They are never saved: not in history, incidents, captures, CSV files or logs. The command line program and the MCP
 server never return them.
 
+The command of a startup app is treated the same: Properties and Copy details show it, and nothing else does.
+
 This is about command lines and user names only. Window titles are still not read.
 
 ## Consequences

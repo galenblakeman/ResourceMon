@@ -83,6 +83,15 @@ enum Command {
         #[arg(long)]
         without_workers: bool,
     },
+    /// What Windows starts when someone signs in
+    Startup {
+        /// Only those with this in their name
+        #[arg(long, default_value = "")]
+        filter: String,
+        /// Also list the scheduled tasks that belong to Windows
+        #[arg(long)]
+        windows_tasks: bool,
+    },
     /// Which program uses a port of this computer
     Port {
         #[arg(value_parser = clap::value_parser!(u16).range(1..))]
@@ -276,6 +285,15 @@ fn run(cli: &Cli) -> Result<String, String> {
             let page = first(*top);
             let value = report::services(live.system.time, &services, processes, &asked, page)?;
             (value, text::services)
+        }
+        Command::Startup {
+            filter,
+            windows_tasks,
+        } => {
+            let startup = resourcemon_collectors::startup();
+            let startup = startup.ok_or("ResourceMon can list these only on Windows yet.")?;
+            let value = report::startup(&startup, filter, *windows_tasks, first(0));
+            (value, text::startup)
         }
         Command::Port { port } => (
             report::port(&connections()?, &running()?, *port),

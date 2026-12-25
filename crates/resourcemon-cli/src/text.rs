@@ -187,6 +187,13 @@ pub fn memory(answer: &Value) -> String {
                 .as_f64()
                 .map_or_else(|| format::MISSING.into(), |reads| format!("{reads:.0}/s")),
         ),
+        ("Standby", bytes(&memory["standby_bytes"])),
+        ("Modified", bytes(&memory["modified_bytes"])),
+        ("Free and zero", bytes(&memory["free_bytes"])),
+        (
+            "Compression store",
+            bytes(&memory["compression_store_bytes"]),
+        ),
         (
             if cfg!(windows) { "Page file" } else { "Swap" },
             part("swap_used_bytes", "swap_total_bytes"),

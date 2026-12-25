@@ -141,14 +141,12 @@ Decided by the owner on 24 December 2026:
 A stage is done when it matches WinMon side by side in a light, a dark and a translucent theme, stays under 100 MB and 1%
 of the processor when idle, and passes CI on all six platforms.
 
-Left out of stage 3 for now: suspending a process, its processor affinity, efficiency mode and memory dumps.
-
 The shortcut is
 Ctrl+Alt+Shift+M and not WinMon's Ctrl+Shift+M, so that both programs can run. Change it when WinMon retires. It does
 not work under Wayland. High contrast was checked with made-up colors, not by turning on that mode in Windows, and
 keeps the colors of resources where WinMon uses only the text color.
 
-Left out of stage 5 for now: disk tracing. Notifications
+Left out of stage 5: disk tracing, see [parity](parity.md). Notifications
 use the icon in the notification area on Windows. Elsewhere the program asks for attention in the Dock or task bar.
 Memory passes the 100 MB target by about 0.5 MB after ten minutes with the default 30 minutes of history. See the
 [measurements](../benchmarks/results.md).
@@ -186,7 +184,7 @@ sign the programs.
 | Channel | Needs |
 | --- | --- |
 | GitHub releases | CI artifacts, checksums, build provenance |
-| WinGet | A signed installer or portable package at a stable address |
-| Homebrew | A signed and notarized app, in the owner's existing tap |
+| WinGet | A signed installer at a stable address. `packaging/manifests.sh` writes the files |
+| Homebrew | A signed and notarized app, in the owner's existing tap. The same script writes the cask |
 | Linux | A Debian package first, as LnxMon has; then Flatpak, which must be tested because its sandbox hides processes |
 | crates.io | Probably not. The crates serve this app and have no stable interface. |

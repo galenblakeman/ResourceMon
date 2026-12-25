@@ -1,6 +1,6 @@
 //! Crashes, unexpected shutdowns and disk errors that Windows wrote down. Read when asked for, and never saved.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use eframe::egui::{Align, Label, Layout, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
@@ -74,7 +74,8 @@ impl ReliabilityView {
         let Some((events, days)) = &self.found else {
             return;
         };
-        ui.label(RichText::new(coverage(events, *days)).weak());
+        let start = SystemTime::now().checked_sub(*days * DAY);
+        ui.label(RichText::new(coverage(events, start)).weak());
         ui.add_space(6.0);
         if events.list.is_empty() {
             ui.add_space(24.0);
@@ -115,7 +116,7 @@ impl ReliabilityView {
     }
 }
 
-fn details(event: &Event) -> String {
+pub fn details(event: &Event) -> String {
     let Some(failure) = &event.failure else {
         return String::new();
     };
@@ -134,8 +135,7 @@ fn details(event: &Event) -> String {
 }
 
 /// An empty list must not look like good news when the logs do not reach that far.
-fn coverage(events: &Events, days: u32) -> String {
-    let start = std::time::SystemTime::now().checked_sub(days * DAY);
+pub fn coverage(events: &Events, start: Option<SystemTime>) -> String {
     let mut text = String::from(tr(
         "From the event logs of Windows. An unexpected shutdown has the time of the next start.",
     ));
@@ -156,8 +156,6 @@ fn coverage(events: &Events, days: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::time::SystemTime;
-
     use resourcemon_core::{EventKind, Failure, LogState};
 
     use super::*;
@@ -170,13 +168,14 @@ mod tests {
             limited: false,
             oldest: Some(oldest),
         };
+        let start = SystemTime::now().checked_sub(7 * DAY);
         let mut events = Events {
             logs: vec![log(SystemTime::UNIX_EPOCH, true)],
             ..Default::default()
         };
-        assert!(!coverage(&events, 7).contains("System log"));
+        assert!(!coverage(&events, start).contains("System log"));
         events.logs = vec![log(SystemTime::now() - DAY, false)];
-        let text = coverage(&events, 7);
+        let text = coverage(&events, start);
         assert!(text.contains("starts on") && text.contains("not be read completely"));
     }
 

@@ -27,6 +27,7 @@ mod service;
 mod settings;
 mod theme;
 mod title;
+mod tour;
 mod tray;
 mod trends;
 mod updates;

@@ -10,7 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use resourcemon_collectors::{GraphicsLoad, GraphicsWork};
+use eframe::egui::ColorImage;
+use resourcemon_collectors::{GraphicsLoad, GraphicsWork, PREVIEW};
 use resourcemon_core::SystemSample;
 use resourcemon_monitor::format;
 
@@ -357,7 +358,13 @@ fn draw(
         {
             counts.pixels[work as usize].fetch_add(pixels, Ordering::Relaxed);
         }
+        if let Some(pixels) = load.picture() {
+            let size = PREVIEW.map(|side| side as usize);
+            let picture = Arc::new(ColorImage::from_rgba_unmultiplied(size, &pixels));
+            progress.update(|findings| findings.picture = Some(picture));
+        }
     }
+    progress.update(|findings| findings.picture = None);
     Ok(())
 }
 

@@ -7,9 +7,10 @@ use std::{
 };
 
 use eframe::egui::{
-    Align, Align2, Button, CentralPanel, Checkbox, Color32, ComboBox, Context, FontId, Frame, Grid,
-    Key, Label, Layout, Panel, ProgressBar, Rect, RichText, Role, ScrollArea, Sense, Shape, Slider,
-    Stroke, Ui, ViewportBuilder, ViewportCommand, ViewportId, WidgetInfo, pos2, vec2,
+    Align, Align2, Button, CentralPanel, Checkbox, Color32, ColorImage, ComboBox, Context, FontId,
+    Frame, Grid, Image, Key, Label, Layout, Panel, ProgressBar, Rect, RichText, Role, ScrollArea,
+    Sense, Shape, Slider, Stroke, TextureHandle, TextureOptions, Ui, ViewportBuilder,
+    ViewportCommand, ViewportId, WidgetInfo, pos2, vec2,
 };
 use resourcemon_collectors::GraphicsWork;
 use resourcemon_core::SystemSample;
@@ -91,6 +92,8 @@ pub struct TestsWindow {
     drive: Option<Arc<str>>,
     size: usize,
     passes: usize,
+    /// What the graphics adapter draws, and the same for the window.
+    picture: Option<(Arc<ColorImage>, TextureHandle)>,
 }
 
 impl Default for TestsWindow {
@@ -111,6 +114,7 @@ impl Default for TestsWindow {
             drive: None,
             size: 1_024,
             passes: 3,
+            picture: None,
         }
     }
 }
@@ -206,6 +210,7 @@ impl TestsWindow {
             problem,
         });
         self.run = None;
+        self.picture = None;
     }
 
     fn footer(&mut self, ui: &mut Ui, sample: Option<&SystemSample>, interval: Duration) -> bool {
@@ -361,7 +366,22 @@ impl TestsWindow {
                 let part = run.started.elapsed().as_secs_f32() / self.seconds as f32;
                 ui.add(ProgressBar::new(part.min(1.0)).desired_height(6.0));
             }
-            show(ui, &run.progress.findings());
+            let findings = run.progress.findings();
+            let shown = self.picture.as_ref().map(|(image, _)| image);
+            if findings.picture.as_ref().map(Arc::as_ptr) != shown.map(Arc::as_ptr) {
+                self.picture = findings.picture.clone().map(|image| {
+                    let options = TextureOptions::LINEAR;
+                    let texture = ui.ctx().load_texture("work", image.clone(), options);
+                    (image, texture)
+                });
+            }
+            if let Some((_, texture)) = &self.picture {
+                ui.add_space(8.0);
+                let name = tr("What the graphics adapter draws now");
+                ui.add(Image::new(texture).corner_radius(4).alt_text(name));
+                ui.add_space(8.0);
+            }
+            show(ui, &findings);
         } else if let Some(outcome) = &self.outcomes[self.page as usize] {
             if let Some(problem) = &outcome.problem {
                 ui.label(RichText::new(problem).color(theme::palette(ui).critical));

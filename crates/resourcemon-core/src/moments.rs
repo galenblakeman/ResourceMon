@@ -120,6 +120,11 @@ impl Moments {
         }
     }
 
+    pub fn between(&self, from: f64, to: f64) -> impl Iterator<Item = &Moment> {
+        let all = self.0.iter();
+        all.filter(move |moment| (from..=to).contains(&moment.elapsed))
+    }
+
     /// The one closest to a time, unless it is too far away to speak for it.
     pub fn nearest(&self, elapsed: f64) -> Option<&Moment> {
         let away = |moment: &Moment| (moment.elapsed - elapsed).abs();

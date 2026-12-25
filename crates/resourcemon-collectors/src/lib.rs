@@ -301,6 +301,10 @@ struct PlatformSample {
     committed: Option<u64>,
     commit_limit: Option<u64>,
     paging: Option<f64>,
+    standby: Option<u64>,
+    modified: Option<u64>,
+    free: Option<u64>,
+    compressed: Option<u64>,
     /// By the name `disk_key` returns.
     disks: HashMap<String, DiskActivity>,
 }
@@ -333,6 +337,9 @@ impl GraphicsWork {
     pub const ALL: [Self; 3] = [Self::Arithmetic, Self::Geometry, Self::Textures];
 }
 
+/// Width and height of the small picture that shows what a test of graphics draws.
+pub const PREVIEW: [u32; 2] = [256, 144];
+
 #[cfg(windows)]
 pub use platform::focus::bring_to_front;
 #[cfg(windows)]
@@ -354,6 +361,10 @@ impl GraphicsLoad {
         _seconds: f32,
     ) -> Result<Option<(GraphicsWork, u64)>, String> {
         Ok(None)
+    }
+
+    pub fn picture(&mut self) -> Option<Vec<u8>> {
+        None
     }
 }
 
@@ -478,6 +489,10 @@ impl SystemCollector {
             committed: platform.committed,
             commit_limit: platform.commit_limit,
             paging: platform.paging,
+            standby: platform.standby,
+            modified: platform.modified,
+            free: platform.free,
+            compressed: platform.compressed,
         }
     }
 

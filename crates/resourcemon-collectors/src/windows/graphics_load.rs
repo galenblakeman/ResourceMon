@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::GraphicsWork;
+use crate::{GraphicsWork, PREVIEW};
 use windows::{
     Win32::Graphics::{
         Direct3D::{
@@ -30,6 +30,8 @@ const HUNG: Duration = Duration::from_secs(5);
 /// The side of the picture that the texture phase reads: 64 MiB.
 const TEXTURE: u32 = 4_096;
 const TRIANGLES: u32 = 256 * 144 * 2;
+/// Between two small pictures that show what it draws.
+const PREVIEW_EVERY: Duration = Duration::from_millis(100);
 
 const SHADERS: &str = "
 cbuffer Scene : register(b0) { float seconds; };
@@ -82,10 +84,23 @@ struct Batch {
     work: GraphicsWork,
     draws: u32,
     since: Instant,
+    /// Whether it also drew the small picture.
+    preview: bool,
+}
+
+/// A small picture of the work, and a copy that the processor can read.
+struct Preview {
+    target: ID3D11Texture2D,
+    view: ID3D11RenderTargetView,
+    copy: ID3D11Texture2D,
+    since: Instant,
+    pixels: Option<Vec<u8>>,
 }
 
 pub struct GraphicsLoad {
     context: ID3D11DeviceContext,
+    view: ID3D11RenderTargetView,
+    preview: Preview,
     scene: ID3D11Buffer,
     shaders: [(ID3D11VertexShader, ID3D11PixelShader); 3],
     /// Not in use, oldest first.
@@ -144,6 +159,7 @@ impl GraphicsLoad {
             ..Default::default()
         };
         let (mut target, mut view) = (None, None);
+        let (mut small, mut small_view, mut copy) = (None, None, None);
         let (mut texture, mut reads) = (None, None);
         let mut scene = None;
         let constants = D3D11_BUFFER_DESC {
@@ -167,7 +183,16 @@ impl GraphicsLoad {
                 Some(&mut view),
             )?;
             device.CreateBuffer(&constants, None, Some(&mut scene))?;
+            [picture.Width, picture.Height] = PREVIEW;
+            device.CreateTexture2D(&picture, None, Some(&mut small))?;
+            let target = small.as_ref().ok_or_else(Error::empty)?;
+            device.CreateRenderTargetView(target, None, Some(&mut small_view))?;
+            picture.Usage = D3D11_USAGE_STAGING;
+            picture.BindFlags = 0;
+            picture.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            device.CreateTexture2D(&picture, None, Some(&mut copy))?;
             (picture.Width, picture.Height) = (TEXTURE, TEXTURE);
+            picture.CPUAccessFlags = 0;
             picture.Usage = D3D11_USAGE_IMMUTABLE;
             picture.BindFlags = D3D11_BIND_SHADER_RESOURCE.0 as u32;
             device.CreateTexture2D(&picture, Some(&first), Some(&mut texture))?;
@@ -206,29 +231,83 @@ impl GraphicsLoad {
             unsafe { device.CreateQuery(&event, Some(&mut query)) }?;
             free.extend(query);
         }
-        let area = D3D11_VIEWPORT {
-            Width: WIDTH as f32,
-            Height: HEIGHT as f32,
-            MaxDepth: 1.0,
-            ..Default::default()
-        };
+        let view: ID3D11RenderTargetView = view.ok_or_else(Error::empty)?;
         // SAFETY: all objects belong to this device, which keeps those that it uses.
         unsafe {
-            context.OMSetRenderTargets(Some(&[view]), None);
-            context.RSSetViewports(Some(&[area]));
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context.VSSetConstantBuffers(0, Some(&[scene.clone()]));
             context.PSSetConstantBuffers(0, Some(&[scene.clone()]));
             context.PSSetShaderResources(0, Some(&[reads]));
         }
-        Ok(Self {
+        let load = Self {
             context,
+            view,
+            preview: Preview {
+                target: small.ok_or_else(Error::empty)?,
+                view: small_view.ok_or_else(Error::empty)?,
+                copy: copy.ok_or_else(Error::empty)?,
+                since: Instant::now(),
+                pixels: None,
+            },
             scene: scene.ok_or_else(Error::empty)?,
             shaders,
             free,
             queue: Default::default(),
             draws: 1,
-        })
+        };
+        load.draw_into(&load.view, [WIDTH, HEIGHT]);
+        Ok(load)
+    }
+
+    fn draw_into(&self, view: &ID3D11RenderTargetView, [width, height]: [u32; 2]) {
+        let area = D3D11_VIEWPORT {
+            Width: width as f32,
+            Height: height as f32,
+            MaxDepth: 1.0,
+            ..Default::default()
+        };
+        // SAFETY: the view belongs to the device of the context, which keeps it. The area outlives the call.
+        unsafe {
+            self.context
+                .OMSetRenderTargets(Some(&[Some(view.clone())]), None);
+            self.context.RSSetViewports(Some(&[area]));
+        }
+    }
+
+    /// The newest small picture of what it draws, once: [`PREVIEW`] pixels with red, green, blue and alpha.
+    pub fn picture(&mut self) -> Option<Vec<u8>> {
+        self.preview.pixels.take()
+    }
+
+    /// Reads the small picture, after the work that drew it is finished.
+    fn read_preview(&mut self) {
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        let copy = &self.preview.copy;
+        // SAFETY: the texture can be read by the processor, and the result outlives the call.
+        let ready = unsafe {
+            self.context
+                .Map(copy, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+        };
+        // Without it the test goes on, and only shows no picture.
+        if ready.is_err() {
+            return;
+        }
+        let [width, height] = PREVIEW.map(|side| side as usize);
+        let mut pixels = Vec::with_capacity(width * height * 4);
+        for row in 0..height {
+            // SAFETY: the texture has this many rows, each `RowPitch` bytes after the last one and with four bytes a
+            // pixel. It stays mapped until all are copied.
+            pixels.extend_from_slice(unsafe {
+                let start = mapped
+                    .pData
+                    .cast::<u8>()
+                    .add(row * mapped.RowPitch as usize);
+                std::slice::from_raw_parts(start, width * 4)
+            });
+        }
+        // SAFETY: it was mapped above, and nothing points into it any more.
+        unsafe { self.context.Unmap(copy, 0) };
+        self.preview.pixels = Some(pixels);
     }
 
     /// Hands the adapter more work, and waits while it has enough. Returns the pixels of finished work.
@@ -251,8 +330,14 @@ impl GraphicsLoad {
                     _ => {}
                 }
             }
+            if batch.preview {
+                self.read_preview();
+            }
             self.free.push(batch.query);
         }
+        // One at a time, because there is only one copy.
+        let preview = self.preview.since.elapsed() >= PREVIEW_EVERY
+            && !self.queue.iter().any(|batch| batch.preview);
         let Some(query) = self.free.pop() else {
             return Err("The graphics adapter takes no work.".into());
         };
@@ -273,10 +358,21 @@ impl GraphicsLoad {
             for _ in 0..self.draws {
                 self.context.Draw(vertices, 0);
             }
+            if preview {
+                self.draw_into(&self.preview.view, PREVIEW);
+                self.context.Draw(vertices, 0);
+                self.context
+                    .CopyResource(&self.preview.copy, &self.preview.target);
+                self.draw_into(&self.view, [WIDTH, HEIGHT]);
+            }
             self.context.End(&query);
             self.context.Flush();
         }
+        if preview {
+            self.preview.since = Instant::now();
+        }
         self.queue.push_back(Batch {
+            preview,
             query,
             work,
             draws: self.draws,
@@ -378,12 +474,17 @@ mod tests {
         let mut load = unsafe { GraphicsLoad::on(&adapter) }.unwrap();
         for work in GraphicsWork::ALL {
             let mut pixels = 0;
+            load.preview.since = Instant::now() - PREVIEW_EVERY;
             for _ in 0..=2 * QUEUE {
                 let finished = load.draw(work, 1.0).unwrap();
                 pixels += finished.map_or(0, |(_, pixels)| pixels);
             }
             assert!(pixels > 0, "{work:?}");
             assert_eq!(load.queue.len(), QUEUE);
+            let picture = load.picture().unwrap();
+            assert_eq!(picture.len() as u32, PREVIEW[0] * PREVIEW[1] * 4);
+            assert!(picture.chunks(4).all(|pixel| pixel[3] == 255));
+            assert!(picture.chunks(4).any(|pixel| pixel[..3] != picture[..3]));
         }
     }
 

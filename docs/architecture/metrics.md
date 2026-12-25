@@ -10,6 +10,7 @@ zero.
 | CPU kernel time, committed memory, disk response time | As Windows counts them | yes | no | no |
 | Paging reads | How often in a second the disk was read to bring memory back. Files that programs map into memory count too | yes | no | no |
 | Process CPU | Share of the **whole machine**, as in Task Manager and WinMon | yes | yes | own processes |
+| Standby, modified, free memory and the compression store | As Windows counts them. The store is the memory that holds compressed pages, not their size before | yes | no | no |
 | Process memory | Working set or resident memory, including shared pages | yes | yes | own processes |
 | Memory | Total, in use, available | yes | yes | yes |
 | Process I/O | Files, networks and devices on Windows; files elsewhere | yes | own processes | own processes |

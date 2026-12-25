@@ -1,6 +1,6 @@
 # ResourceMon guide
 
-The app shows this text under Help, Guide.
+The app shows this text under Help, Guide. "Guided tour" in the same menu points at the parts of the window.
 
 ## The window at a glance
 
@@ -12,7 +12,8 @@ everything in one chart, "Focus" shows one resource with its scale, and "Tempera
 
 The list below the chart has tabs for processes, services, connections, usage and startup apps. Choose a column to
 sort, or type in the search field. The pin before a process, service or program with connections keeps it at the top. "Export
-CSV" in the File menu saves what a list shows; the file of the connections contains their addresses.
+CSV" in the File menu saves what a list shows; the file of the connections contains their addresses. Services
+and connections can be saved as they are now or as kept for the last two minutes, and usage for the chart's time range too.
 
 After you choose a moment in the chart, the lists show that moment: services and connections for the last two minutes, and
 usage for as long as the chart is. History keeps only the busiest programs of each moment, so usage adds up the rest as
@@ -32,7 +33,8 @@ between them. On Linux you can turn that on under "Appearance" in Preferences.
 ## What happened earlier
 
 View, History shows more than the chart. "Find peak" jumps to the highest moment, and "Compare periods" shows what
-changed around it. "Longer trends" has one-minute averages of seven days.
+changed around it. "Windows events" lists the crashes, errors, updates and shutdowns that Windows wrote down in that time, and
+marks them in the chart. "Longer trends" has one-minute averages of seven days.
 
 Detailed readings are lost when the app closes, unless you turn on "Keep history across restarts" in Preferences. They
 name the programs that ran, so they are off at first.

@@ -7,11 +7,11 @@ mod stress;
 mod window;
 
 use std::sync::{
-    Mutex, MutexGuard, PoisonError,
+    Arc, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
 
-use eframe::egui::Context;
+use eframe::egui::{ColorImage, Context};
 
 pub use window::TestsWindow;
 
@@ -74,6 +74,8 @@ pub struct Findings {
     pub step: String,
     pub lines: Vec<(String, String)>,
     pub plots: Vec<Plot>,
+    /// What the graphics adapter draws now.
+    pub picture: Option<Arc<ColorImage>>,
 }
 
 /// What a running test and the window share.

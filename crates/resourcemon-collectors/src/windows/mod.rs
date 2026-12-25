@@ -61,6 +61,10 @@ struct Counters {
     committed: Option<pdh::Counter>,
     commit_limit: Option<pdh::Counter>,
     paging: Option<pdh::Counter>,
+    /// Three priorities, which add up.
+    standby: [Option<pdh::Counter>; 3],
+    modified: Option<pdh::Counter>,
+    free: Option<pdh::Counter>,
     process_gpu_memory: Option<pdh::Counter>,
 }
 
@@ -80,6 +84,14 @@ impl Platform {
             committed: query.add(r"\Memory\Committed Bytes"),
             commit_limit: query.add(r"\Memory\Commit Limit"),
             paging: query.add(r"\Memory\Page Reads/sec"),
+            standby: [
+                r"\Memory\Standby Cache Core Bytes",
+                r"\Memory\Standby Cache Normal Priority Bytes",
+                r"\Memory\Standby Cache Reserve Bytes",
+            ]
+            .map(|path| query.add(path)),
+            modified: query.add(r"\Memory\Modified Page List Bytes"),
+            free: query.add(r"\Memory\Free & Zero Page List Bytes"),
             process_gpu_memory: query.add(r"\GPU Process Memory(*)\Local Usage"),
             query,
         });
@@ -184,6 +196,13 @@ impl Platform {
         let committed = single(&counters.committed).map(|value| value as u64);
         let commit_limit = single(&counters.commit_limit).map(|value| value as u64);
         let paging = single(&counters.paging).map(|value| value.max(0.0));
+        let standby = counters.standby.each_ref().map(&mut single);
+        let standby = standby.into_iter().sum::<Option<f64>>();
+        let modified = single(&counters.modified).map(|value| value as u64);
+        let free = single(&counters.free).map(|value| value as u64);
+        let mut all = processes.iter().flatten();
+        let compressed = all.find(|process| &*process.name == "Memory Compression");
+        let compressed = compressed.and_then(|process| process.usage.memory);
         // Nothing real is at zero percent.
         let performance_limit = single(&counters.performance_limit)
             .filter(|percent| *percent > 0.0)
@@ -216,6 +235,10 @@ impl Platform {
             committed,
             commit_limit,
             paging,
+            standby: standby.map(|value| value as u64),
+            modified,
+            free,
+            compressed,
             disks,
             swap_used: page_file_percent
                 .map(|percent| (system.total_swap() as f64 * percent / 100.0) as u64),

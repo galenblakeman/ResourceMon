@@ -186,7 +186,7 @@ pub struct Activity {
     period: Period,
     /// The last day of a period of days.
     ending: dates::Date,
-    moments: Moments,
+    pub moments: Moments,
     /// The moment whose lists are still being read.
     waiting: Option<Moment>,
     reading: Task<Lists>,
@@ -346,7 +346,7 @@ impl Activity {
         let clock = |time: Option<SystemTime>| time.map(format::time).unwrap_or_default();
         if tab == Tab::Usage {
             let range = (sample.elapsed - seconds, sample.elapsed);
-            let totals = UsageTotals::recorded(history, range, self.processors, around.interval);
+            let totals = self.recorded_usage(history, range, around.interval);
             let first = history.between(range.0, range.1).next()?;
             let about = tf!(
                 "Recorded from {from} to {to}",
@@ -367,6 +367,16 @@ impl Activity {
         };
         let when = tf!("Recorded at {when}", when = clock(moment.time));
         Some((items, format!("{when}  ·  {note}")))
+    }
+
+    /// What programs used in a part of the history.
+    pub fn recorded_usage(
+        &self,
+        history: &History,
+        range: (f64, f64),
+        interval: Duration,
+    ) -> UsageTotals {
+        UsageTotals::recorded(history, range, self.processors, interval)
     }
 
     /// Reads again when the last reading is older than `interval`, so nothing is read for a list that is not shown.
@@ -627,7 +637,7 @@ impl Activity {
                 ))
                 .clicked()
             {
-                crate::processes::open_startup_settings();
+                crate::processes::open("ms-settings:startupapps");
             }
             changed.changed()
         });

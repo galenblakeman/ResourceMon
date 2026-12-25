@@ -359,6 +359,16 @@ impl Devices {
                 if let Some(reads) = memory.paging {
                     details.push((tr("Paging reads"), format!("{reads:.0}/s")));
                 }
+                for (name, bytes) in [
+                    (tr("Standby"), memory.standby),
+                    (tr("Modified"), memory.modified),
+                    (tr("Free and zero"), memory.free),
+                    (tr("Compression store"), memory.compressed),
+                ] {
+                    if bytes.is_some() {
+                        details.push((name, format::bytes(bytes)));
+                    }
+                }
                 details
             }
             Resource::Disk | Resource::SecondDisk => {

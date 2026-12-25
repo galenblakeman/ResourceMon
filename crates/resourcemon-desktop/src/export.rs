@@ -2,14 +2,20 @@
 
 use std::{
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use eframe::egui::{Button, Context, Id, Modal, RichText, Ui, vec2};
-use resourcemon_core::{History, ProcessSample, UsageMeter};
+use resourcemon_core::{History, ProcessSample};
 use resourcemon_monitor::csv;
 
-use crate::{activity::Tab, background::Task, format, resources::Devices, settings, theme};
+use crate::{
+    activity::{Activity, Tab},
+    background::Task,
+    format,
+    resources::Devices,
+    settings, theme,
+};
 use crate::{
     lang::{self, tr},
     tf,
@@ -23,11 +29,18 @@ enum Data {
     List(Tab),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Range {
+    /// Only for lists. For others it is the same as all.
+    Now,
+    All,
+    Chart,
+}
+
 /// The dialog that asks what to export.
 pub struct Export {
     data: Data,
-    /// Only what the chart shows, instead of everything in memory.
-    chart: bool,
+    range: Range,
     task: Task<Option<PathBuf>>,
     message: Option<String>,
 }
@@ -40,7 +53,7 @@ impl Export {
                 Tab::Startup => Tab::Processes,
                 shown => shown,
             }),
-            chart: false,
+            range: Range::Now,
             task: Task::default(),
             message: None,
         }
@@ -52,7 +65,9 @@ pub struct Source<'a> {
     pub history: &'a History,
     pub devices: &'a Devices,
     pub processes: Option<&'a [ProcessSample]>,
-    pub usage: &'a UsageMeter,
+    pub activity: &'a Activity,
+    /// Time between two readings.
+    pub interval: Duration,
     pub chart: (f64, f64),
 }
 
@@ -78,9 +93,9 @@ impl Export {
         for (tab, _) in Tab::available() {
             let name = match tab {
                 Tab::Processes => tr("Processes now"),
-                Tab::Services => tr("Services now"),
-                Tab::Connections => tr("Connections now"),
-                Tab::Usage => tr("Usage in this session"),
+                Tab::Services => tr("Services"),
+                Tab::Connections => tr("Connections"),
+                Tab::Usage => tr("Usage"),
                 Tab::Startup => continue,
             };
             ui.radio_value(&mut self.data, Data::List(tab), name);
@@ -92,11 +107,29 @@ impl Export {
             ui.radio_value(&mut self.data, data, name);
         }
         ui.add_space(8.0);
-        ui.add_enabled_ui(!matches!(self.data, Data::List(_)), |ui| {
-            ui.label(RichText::new(tr("Range")).strong());
-            ui.radio_value(&mut self.chart, false, tr("Everything in memory"));
-            ui.radio_value(&mut self.chart, true, tr("What the chart shows"));
+        let now = match self.data {
+            Data::List(Tab::Usage) => Some(tr("This session")),
+            Data::List(_) => Some(tr("Now")),
+            _ => None,
+        };
+        if now.is_none() && self.range == Range::Now {
+            self.range = Range::All;
+        }
+        if self.data == Data::List(Tab::Processes) {
+            self.range = Range::Now;
+        }
+        ui.label(RichText::new(tr("Range")).strong());
+        if let Some(now) = now {
+            ui.radio_value(&mut self.range, Range::Now, now);
+        }
+        ui.add_enabled_ui(self.data != Data::List(Tab::Processes), |ui| {
+            ui.radio_value(&mut self.range, Range::All, tr("Everything in memory"));
+            ui.radio_value(&mut self.range, Range::Chart, tr("What the chart shows"));
         });
+        if matches!(self.data, Data::List(Tab::Services | Tab::Connections)) {
+            let kept = tr("Services and connections stay in memory for two minutes.");
+            ui.label(RichText::new(kept).small().weak());
+        }
         ui.add_space(8.0);
         let note = match self.data {
             Data::Resources => None,
@@ -125,11 +158,13 @@ impl Export {
     }
 
     fn start(&mut self, ctx: &Context, source: &Source<'_>) {
-        let (from, to) = if self.chart {
+        let (from, to) = if self.range == Range::Chart {
             source.chart
         } else {
             (f64::NEG_INFINITY, f64::INFINITY)
         };
+        let past = self.range != Range::Now;
+        let moments = || source.activity.moments.between(from, to);
         let latest = source.history.latest().and_then(|sample| sample.time);
         let processes = source.processes.unwrap_or_default();
         // The file is for other programs, whatever the language of the window is.
@@ -142,8 +177,27 @@ impl Export {
                 let text = csv::programs(source.history, from, to);
                 (Some(text), "ResourceMon programs")
             }
+            Data::List(Tab::Usage) if past => {
+                let totals =
+                    source
+                        .activity
+                        .recorded_usage(source.history, (from, to), source.interval);
+                let mut samples = source.history.between(from, to);
+                let first = samples.next().and_then(|sample| sample.time);
+                let last = samples.next_back().and_then(|sample| sample.time);
+                let text = csv::usage(&totals, first, last.or(first));
+                (Some(text), "ResourceMon usage")
+            }
+            Data::List(Tab::Services) if past => {
+                (Some(csv::past_services(moments())), "ResourceMon services")
+            }
+            Data::List(Tab::Connections) if past => (
+                Some(csv::past_connections(moments())),
+                "ResourceMon connections",
+            ),
             Data::List(Tab::Usage) => {
-                let text = csv::usage(&source.usage.totals, source.usage.since, latest);
+                let usage = &source.activity.meter;
+                let text = csv::usage(&usage.totals, usage.since, latest);
                 (Some(text), "ResourceMon usage")
             }
             // Reading these takes a while, so the window does not wait for it.

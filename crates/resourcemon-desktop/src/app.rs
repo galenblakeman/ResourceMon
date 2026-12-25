@@ -1,6 +1,9 @@
 //! Application state, menus and dialogs.
 
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[cfg(windows)]
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -30,11 +33,12 @@ use crate::{
     keeper::Keeper,
     picture,
     preferences::{Closed, Preferences},
-    processes::ProcessPage,
+    processes::{self, ProcessPage},
     resources::Devices,
     settings::{self, Settings, Store, Theme},
     theme::{self, Surroundings},
     title::{self, Title},
+    tour::{self, Tour},
     tray::{self, Tray},
     updates::Updates,
 };
@@ -101,8 +105,11 @@ pub struct App {
     ask: AskPanel,
     /// Whether the guide is open.
     guide: bool,
+    tour: Option<Tour>,
     pub keeper: Keeper,
     updates: Updates,
+    /// The file that a package has about the libraries inside. A build from source has none.
+    licenses: Option<PathBuf>,
     pub captures: Captures,
     /// The Preferences window, while it is open.
     preferences: Option<Preferences>,
@@ -165,8 +172,10 @@ impl App {
             tests: None,
             ask: AskPanel::new(store.path()),
             guide: false,
+            tour: None,
             keeper,
             updates: Updates::default(),
+            licenses: licenses(),
             captures,
             preferences: None,
             around,
@@ -401,6 +410,7 @@ impl App {
                     }
                 });
         }
+        self.show_tour(ui);
         self.dialogs(ui);
         self.show_export(ui.ctx());
         self.show_history(ui.ctx());
@@ -410,6 +420,18 @@ impl App {
         self.process_page.show_popouts(ui.ctx());
         self.process_page.controls.show(ui.ctx());
         self.show_preferences(ui);
+    }
+
+    fn show_tour(&mut self, ui: &Ui) {
+        let ctx = ui.ctx();
+        let Some(tour) = &mut self.tour else { return };
+        let free = self.dialog.is_none() && !egui::Popup::is_any_open(ctx);
+        let escape = free && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+        if self.store.settings.compact || escape || !tour.show(ui) {
+            let tour = self.tour.take();
+            tour.into_iter()
+                .for_each(|tour| tour.end(&mut self.store.settings));
+        }
     }
 
     /// Returns where the row is free, from left to right.
@@ -441,6 +463,7 @@ impl App {
             self.title.show_icon(ui);
             if !compact {
                 self.menu_lists(ui, &mut open_preferences, &mut chosen, &mut on_top);
+                tour::place(ui.ctx(), tour::Place::Menus, ui.min_rect());
             }
             free[0] = ui.cursor().left();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -626,6 +649,9 @@ impl App {
             if ui.add(button).clicked() {
                 self.open_guide(ui.ctx());
             }
+            if ui.button(tr("Guided tour")).clicked() && self.tour.is_none() {
+                self.tour = Some(Tour::new(&mut self.store.settings));
+            }
             if ui.button(tr("Keyboard shortcuts")).clicked() {
                 self.dialog = Some(Dialog::Shortcuts);
             }
@@ -724,6 +750,11 @@ impl App {
                 Dialog::About => {
                     ui.label(tf!("Version {version}", version = env!("CARGO_PKG_VERSION")));
                     ui.label(tr("Released under the MIT license."));
+                    if let Some(file) = &self.licenses
+                        && ui.button(tr("Third-party licenses")).clicked()
+                    {
+                        processes::open(file);
+                    }
                     self.updates.show(ui);
                     let dropped = self.sampler.dropped();
                     if dropped > 0 {
@@ -870,7 +901,8 @@ impl App {
             history: &self.readings.history,
             devices: &self.devices,
             processes: self.readings.processes.as_deref(),
-            usage: &self.activity.meter,
+            activity: &self.activity,
+            interval: self.store.settings.monitoring.interval(),
             chart: (to - seconds, to),
         };
         if !export.show(ctx, &source) {
@@ -975,6 +1007,19 @@ impl App {
         self.choose_devices();
         self.store.save();
     }
+}
+
+/// Where the packages put it: beside the program, in the resources of a Mac app, or with the documents of Linux.
+fn licenses() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    let folder = program.parent()?;
+    let places = [
+        folder.to_owned(),
+        folder.join("../Resources"),
+        "/usr/share/doc/resourcemon".into(),
+    ];
+    let mut files = places.iter().map(|place| place.join("THIRD-PARTY.html"));
+    files.find(|file| file.is_file())
 }
 
 fn load_picture(ctx: &egui::Context, store: &Store) -> Option<egui::TextureHandle> {
@@ -1860,6 +1905,9 @@ mod tests {
         harness.run();
         harness.key_press(Key::F1);
         harness.run();
+        // Far down in the guide, so it is out of sight at first.
+        harness.get_by_label("Slow memory growth").scroll_to_me();
+        harness.run();
         harness.get_by_label("Slow memory growth").click();
         harness.run();
         harness.get_by_label_contains("must see a process for 14 hours");
@@ -2167,7 +2215,12 @@ mod tests {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.key_press_modifiers(Modifiers::COMMAND, Key::E);
         harness.run();
-        harness.get_by_label("Usage in this session");
+        harness.get_by_label("Now");
+        // The first is the tab behind the dialog.
+        let usage = harness.query_all_by_role_and_label(Role::RadioButton, "Usage");
+        usage.last().unwrap().click();
+        harness.run();
+        harness.get_by_label("This session");
         harness.get_by_label("Resource history").click();
         harness.run();
         harness.get_by_label("What the chart shows");
@@ -2175,6 +2228,27 @@ mod tests {
         harness.get_by_label("Cancel").click();
         harness.run();
         assert!(harness.state().export.is_none());
+    }
+
+    #[test]
+    fn the_tour_points_at_every_part_and_ends() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.state_mut().store.settings.chart_collapsed = true;
+        harness.run();
+        harness.get_by_label("Help").click();
+        harness.run();
+        harness.get_by_label("Guided tour").click();
+        harness.run();
+        harness.get_by_label("1 of 7");
+        for step in 2..=7 {
+            harness.get_by_label("Next").click();
+            harness.run();
+            harness.get_by_label(&format!("{step} of 7"));
+        }
+        harness.get_by_label("Finish").click();
+        harness.run();
+        assert!(harness.state().tour.is_none());
+        assert!(harness.state().store.settings.chart_collapsed);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use std::{collections::HashMap, fmt::Write, time::SystemTime};
 
 use resourcemon_core::{
-    Connections, History, ProcessSample, Service, SortKey, StartMode, SystemSample, Trend,
+    Connections, History, Moment, ProcessSample, Service, SortKey, StartMode, SystemSample, Trend,
     UsageTotals, service_groups,
 };
 
@@ -194,11 +194,36 @@ pub fn services(
     processes: &[ProcessSample],
     when: Option<SystemTime>,
 ) -> String {
-    let mut table = Table::new(
+    let mut table = service_table();
+    add_services(&mut table, services, processes, when);
+    table.0
+}
+
+/// The same for each of several moments.
+pub fn past_services<'a>(moments: impl Iterator<Item = &'a Moment>) -> String {
+    let mut table = service_table();
+    for moment in moments {
+        if let Some(services) = &moment.services {
+            add_services(&mut table, services, &moment.processes(), moment.time);
+        }
+    }
+    table.0
+}
+
+fn service_table() -> Table {
+    Table::new(
         "timestamp_utc,service,title,state,start,started_by_events,pid,shared_process,process,\
         process_cpu_percent,process_private_memory_bytes,process_read_bytes_per_second,\
         process_write_bytes_per_second",
-    );
+    )
+}
+
+fn add_services(
+    table: &mut Table,
+    services: &[Service],
+    processes: &[ProcessSample],
+    when: Option<SystemTime>,
+) {
     for group in service_groups(services, processes, false) {
         let host = group.processes.first().map(|at| &processes[*at]);
         for service in &group.services {
@@ -223,7 +248,6 @@ pub fn services(
             ]);
         }
     }
-    table.0
 }
 
 /// One row for each connection, or one without a connection if there is none, which tells what could be read.
@@ -232,10 +256,35 @@ pub fn connections(
     processes: &[ProcessSample],
     when: Option<SystemTime>,
 ) -> String {
-    let mut table = Table::new(
+    let mut table = connection_table();
+    add_connections(&mut table, connections, processes, when);
+    table.0
+}
+
+/// The same for each of several moments.
+pub fn past_connections<'a>(moments: impl Iterator<Item = &'a Moment>) -> String {
+    let mut table = connection_table();
+    for moment in moments {
+        if let Some(connections) = &moment.connections {
+            add_connections(&mut table, connections, &moment.processes(), moment.time);
+        }
+    }
+    table.0
+}
+
+fn connection_table() -> Table {
+    Table::new(
         "timestamp_utc,ipv4_available,ipv6_available,pid,process,protocol,local_address,local_port,\
         remote_address,remote_port,tcp_state",
-    );
+    )
+}
+
+fn add_connections(
+    table: &mut Table,
+    connections: &Connections,
+    processes: &[ProcessSample],
+    when: Option<SystemTime>,
+) {
     let names: HashMap<u32, &str> = processes
         .iter()
         .map(|process| (process.key.pid, &*process.name))
@@ -262,7 +311,6 @@ pub fn connections(
         let nothing = std::iter::repeat_n(String::new(), 8);
         table.row(known.into_iter().chain(nothing));
     }
-    table.0
 }
 
 /// One row for each program, those with the most processor time first, and one for the time that belongs to none.
@@ -388,6 +436,26 @@ mod tests {
         let text = processes(&[process("=cmd()"), process(" @x")], None);
         assert!(text.contains(",7,,'=cmd(),1.5,,4096"), "{text}");
         assert!(text.contains(",' @x,"), "{text}");
+    }
+
+    #[test]
+    fn past_lists_have_the_rows_of_every_moment_under_one_head() {
+        let mut moments: Vec<Moment> = [0, 5]
+            .map(|second| {
+                let time = SystemTime::UNIX_EPOCH + Duration::from_secs(second);
+                Moment::new(second as f64, Some(time), &[process("a.exe")])
+            })
+            .into();
+        // A moment whose services could not be read has no rows, but its connections do.
+        moments[1].services = Some([].into());
+        for moment in &mut moments {
+            moment.connections = Some(Connections::default());
+        }
+        assert_eq!(cells(&past_services(moments.iter())).len(), 1);
+        let text = past_connections(moments.iter());
+        let rows = cells(&text);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[2][0], "1970-01-01T00:00:05.000Z");
     }
 
     #[test]

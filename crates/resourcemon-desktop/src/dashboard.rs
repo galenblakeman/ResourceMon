@@ -20,6 +20,7 @@ use crate::{
     resources::{Devices, Resource},
     settings::{HISTORY_MINUTES, PROCESS_TOP, Settings},
     theme,
+    tour::{self, Place},
     widgets::{collapse, icon_button, tab},
 };
 use crate::{lang::tr, tf};
@@ -33,8 +34,11 @@ const LEAST: [f32; 2] = [190.0, 200.0];
 impl App {
     pub fn dashboard(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
+        let top = ui.cursor().min;
         self.gauge_strip(ui);
         let area = ui.available_rect_before_wrap();
+        let gauges = Rect::from_min_max(top, pos2(area.right(), area.top()));
+        tour::place(ui.ctx(), Place::Gauges, gauges);
         let settings = &mut self.store.settings;
         let heights = split(area.height(), settings);
         if !settings.chart_collapsed && !settings.activity_collapsed {
@@ -132,7 +136,7 @@ impl App {
         header(ui, |ui| {
             ui.label(RichText::new(tr("Chart")).font(theme::semibold(15.0)));
             let before = (settings.chart, settings.chart_focus);
-            egui::ComboBox::from_id_salt("chart type")
+            let kinds = egui::ComboBox::from_id_salt("chart type")
                 .selected_text(tr(settings.chart.name()))
                 .width(150.0)
                 .height(400.0)
@@ -145,6 +149,8 @@ impl App {
                 .response
                 .accessible_name(tr("Chart type"));
             let options = icon_button(ui, tr("Chart options"), gear);
+            let both = kinds.rect.union(options.rect);
+            tour::place(ui.ctx(), Place::ChartType, both);
             egui::Popup::menu(&options)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| chart_options(ui, settings, &self.devices, &resources));
@@ -154,10 +160,11 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let labels = [tr("Show chart"), tr("Hide chart")];
                 collapse(ui, labels, &mut settings.chart_collapsed);
-                open_history = ui
+                let history = ui
                     .button(tr("History"))
-                    .on_hover_text(tr("Look through the recording and longer trends"))
-                    .clicked();
+                    .on_hover_text(tr("Look through the recording and longer trends"));
+                tour::place(ui.ctx(), Place::History, history.rect);
+                open_history = history.clicked();
                 if settings.monitoring.capture {
                     open_incident = captures_menu(ui, &self.captures);
                 }
@@ -216,6 +223,7 @@ impl App {
 
         let (footer, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), FOOTER), Sense::hover());
+        tour::place(ui.ctx(), Place::Range, footer);
         let line = Stroke::new(1.0, palette.border);
         ui.painter().hline(footer.x_range(), footer.top(), line);
         let layout = Layout::right_to_left(Align::Center);
@@ -269,12 +277,16 @@ impl App {
         let folder = self.store.path().and_then(Path::parent).map(Path::to_owned);
         let settings = &mut self.store.settings;
         header(ui, |ui| {
+            let mut tabs = Rect::NOTHING;
             for (list, name) in Tab::available() {
-                if tab(ui, tr(name), settings.activity == list, 14.0).clicked() {
+                let tab = tab(ui, tr(name), settings.activity == list, 14.0);
+                tabs = tabs.union(tab.rect);
+                if tab.clicked() {
                     settings.activity = list;
                     settings.activity_collapsed = false;
                 }
             }
+            tour::place(ui.ctx(), Place::Lists, tabs);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let labels = [tr("Show activity"), tr("Hide activity")];
                 collapse(ui, labels, &mut settings.activity_collapsed);
@@ -290,6 +302,7 @@ impl App {
                     .margin(vec2(8.0, 5.0));
                 let search = ui.add(search);
                 let search = search.accessible_name(tr("Search the list"));
+                tour::place(ui.ctx(), Place::Search, search.rect);
                 if ui.input_mut(|input| input.consume_shortcut(&SEARCH)) {
                     search.request_focus();
                 }

@@ -133,6 +133,12 @@ pub struct MemorySample {
     pub commit_limit: Option<u64>,
     /// How often in a second the disk was read because memory that a program needed was not in place.
     pub paging: Option<f64>,
+    /// Memory in reserve: files kept at hand, changed pages that must be written first, and what holds nothing.
+    pub standby: Option<u64>,
+    pub modified: Option<u64>,
+    pub free: Option<u64>,
+    /// The memory that holds compressed pages, not their size before.
+    pub compressed: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -1294,12 +1294,18 @@ fn end_dialog(
     .inner
 }
 
-/// Shows the page of the Windows settings about startup apps.
-#[cfg(windows)]
-pub fn open_startup_settings() {
-    let mut explorer = std::process::Command::new("explorer.exe");
-    if let Err(error) = explorer.arg("ms-settings:startupapps").spawn() {
-        tracing::warn!("settings not opened: {error}");
+/// Opens a file, a page or a part of the system's settings with the program that the system has for it.
+pub fn open(target: impl AsRef<std::ffi::OsStr>) {
+    let program = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let opened = std::process::Command::new(program).arg(target).spawn();
+    if let Err(error) = opened {
+        tracing::warn!("not opened: {error}");
     }
 }
 

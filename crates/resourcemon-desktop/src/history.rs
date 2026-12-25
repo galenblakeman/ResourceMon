@@ -12,7 +12,8 @@ use eframe::egui::{
 };
 use egui_extras::{Column, TableBuilder};
 use resourcemon_core::{
-    History, Periods, ProbeOutcome, ProbeReading, SortKey, SystemInfo, SystemSample, compare,
+    Event, Events, History, Periods, ProbeOutcome, ProbeReading, SortKey, SystemInfo, SystemSample,
+    compare,
 };
 use resourcemon_monitor::measures;
 use resourcemon_storage::{Header, Recording, Storage};
@@ -24,7 +25,7 @@ use crate::{
     chart::{Chart, ChartKind, Review, usage_text},
     format,
     processes::recorded,
-    reliability::ReliabilityView,
+    reliability::{self, ReliabilityView},
     resources::{Devices, Resource},
     settings::Settings,
     theme,
@@ -44,6 +45,14 @@ enum Tab {
     Trends,
     Reliability,
     Incidents,
+}
+
+/// What the lower half of detailed history shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Below {
+    Periods,
+    Moment,
+    Events,
 }
 
 /// What the window needs from the application.
@@ -76,7 +85,10 @@ pub struct HistoryWindow {
     file: Option<(PathBuf, String)>,
     review: Review,
     resource: Resource,
-    compare: bool,
+    below: Below,
+    /// What Windows wrote down during the recording. Read when asked for, and never saved.
+    events: Option<Result<Events, String>>,
+    reading: Task<Events>,
     /// The comparison of a moment, which is too much work for every frame.
     compared: Option<(f64, Resource, Compared)>,
     trends: TrendView,
@@ -106,7 +118,9 @@ impl HistoryWindow {
             file: None,
             review: Review::default(),
             resource: Resource::Cpu,
-            compare: true,
+            below: Below::Periods,
+            events: None,
+            reading: Task::default(),
             compared: None,
             trends: TrendView::default(),
             reliability: ReliabilityView::default(),
@@ -136,6 +150,11 @@ impl HistoryWindow {
 
     fn restart(&mut self, chosen: Option<f64>) {
         self.compared = None;
+        self.events = None;
+        self.reading = Task::default();
+        if self.below == Below::Events && self.file.is_some() {
+            self.below = Below::Periods;
+        }
         self.review = Review::default();
         let seconds = self.seconds();
         self.review.pause(&mut self.history, seconds);
@@ -471,7 +490,14 @@ impl HistoryWindow {
             (probe.outcome == ProbeOutcome::Timeout)
                 .then(|| (sample.elapsed, answer(sample, probe)))
         });
-        let unanswered: Vec<(f64, String)> = unanswered.collect();
+        let mut marks: Vec<(f64, String)> = unanswered.collect();
+        if let Some(Ok(events)) = &self.events {
+            let events = events.list.iter();
+            marks.extend(events.filter_map(|event| {
+                let at = moment(&self.history, event.time)?;
+                Some((at, tr(event.kind.name()).to_owned()))
+            }));
+        }
         let chart = Chart {
             history: &self.history,
             devices: &self.devices,
@@ -481,7 +507,7 @@ impl HistoryWindow {
             focus: self.resource,
             sort: SortKey::Cpu,
             seconds: self.seconds(),
-            marks: &unanswered,
+            marks: &marks,
         };
         let height = (ui.available_height() * 0.38).clamp(110.0, 260.0);
         let size = vec2(ui.available_width(), height);
@@ -521,20 +547,32 @@ impl HistoryWindow {
         let before = self
             .history
             .between(sample.elapsed - NEARBY, sample.elapsed);
-        let mut heard = before.rev().filter(|_| network);
-        if let Some(text) = heard.find_map(|sample| Some(answer(sample, sample.probe?))) {
+        let heard = before.rev().filter(|_| network);
+        let heard = { heard }.find_map(|sample| Some(answer(sample, sample.probe?)));
+        if let Some(text) = heard {
             ui.label(text);
         }
         ui.horizontal(|ui| {
-            if tab(ui, tr("Compare periods"), self.compare, 13.0).clicked() {
-                self.compare = true;
-            }
-            if tab(ui, tr("Selected moment"), !self.compare, 13.0).clicked() {
-                self.compare = false;
+            for (below, name) in [
+                (Below::Periods, tr("Compare periods")),
+                (Below::Moment, tr("Selected moment")),
+                (Below::Events, tr("Windows events")),
+            ] {
+                // The logs of this computer say nothing about a file, which can come from another one.
+                if below == Below::Events && (!cfg!(windows) || self.file.is_some()) {
+                    continue;
+                }
+                if tab(ui, name, self.below == below, 13.0).clicked() {
+                    self.below = below;
+                }
             }
         });
+        if self.below == Below::Events {
+            self.events(ui);
+            return;
+        }
         let key = self.resource.sort_key();
-        if self.compare {
+        if self.below == Below::Periods {
             let at = sample.elapsed;
             let current = |(moment, resource, _): &(f64, Resource, Compared)| {
                 *moment == at && *resource == self.resource
@@ -551,6 +589,50 @@ impl HistoryWindow {
         } else {
             let when = time.map_or_else(|| tr("that moment").into(), format::time);
             recorded(ui, sample, key, &when);
+        }
+    }
+
+    fn events(&mut self, ui: &mut Ui) {
+        if let Some(read) = self.reading.take() {
+            self.events = Some(read);
+        }
+        let first = self.history.samples().next();
+        let first = first.and_then(|sample| sample.time);
+        let last = self.history.latest().and_then(|sample| sample.time);
+        let events = match &self.events {
+            Some(Ok(events)) => events,
+            Some(Err(problem)) => {
+                ui.label(problem);
+                return;
+            }
+            None => {
+                if let (false, Some(first), Some(last)) = (self.reading.running(), first, last) {
+                    let ago = |time: SystemTime| time.elapsed().unwrap_or_default();
+                    let (since, until) = (ago(first), ago(last));
+                    self.reading.start(ui.ctx(), move || {
+                        resourcemon_collectors::events(since, until)
+                            .ok_or_else(|| tr("ResourceMon can read these only on Windows.").into())
+                    });
+                }
+                ui.label(RichText::new(tr("Reading…")).weak());
+                return;
+            }
+        };
+        ui.label(RichText::new(reliability::coverage(events, first)).weak());
+        if events.list.is_empty() {
+            ui.label(tr("Nothing was found in the records that were read."));
+            return;
+        }
+        let mut chosen = None;
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            for event in &events.list {
+                if ui.link(line(event)).clicked() {
+                    chosen = moment(&self.history, event.time);
+                }
+            }
+        });
+        if let Some(at) = chosen {
+            self.review.select(at);
         }
     }
 
@@ -727,6 +809,30 @@ impl HistoryWindow {
 }
 
 /// What an address said when a sample was taken.
+/// The reading closest to a time of the clock.
+fn moment(history: &History, time: SystemTime) -> Option<f64> {
+    let apart = |sample: &SystemSample| {
+        let apart = sample.time?.duration_since(time);
+        Some(apart.unwrap_or_else(|error| error.duration()))
+    };
+    let timed = history
+        .samples()
+        .filter_map(|sample| Some((apart(sample)?, sample.elapsed)));
+    timed.min_by_key(|(apart, _)| *apart).map(|(_, at)| at)
+}
+
+fn line(event: &Event) -> String {
+    let mut line = format!("{}  {}", format::time(event.time), tr(event.kind.name()));
+    let details = reliability::details(event);
+    for part in [&details, &format!("{} {}", event.source, event.id)] {
+        if !part.is_empty() {
+            line += " · ";
+            line += part;
+        }
+    }
+    line
+}
+
 fn answer(sample: &SystemSample, probe: ProbeReading) -> String {
     let address = tf!("Address {number}", number = probe.target);
     let when = sample.time.map(format::time).unwrap_or_default();
@@ -756,4 +862,36 @@ fn open(path: PathBuf) -> Result<Done, String> {
         return Err(tf!("{file} has no readings.", file = path.display()));
     }
     Ok(Done::Opened(path, Box::new(recording)))
+}
+
+#[cfg(test)]
+mod tests {
+    use resourcemon_core::EventKind;
+
+    use super::*;
+
+    #[test]
+    fn an_event_belongs_to_the_nearest_reading() {
+        let time = |second| SystemTime::UNIX_EPOCH + Duration::from_secs(second);
+        let mut history = History::new(Duration::from_secs(100));
+        assert_eq!(moment(&history, time(1_000)), None);
+        for (elapsed, clock) in [(1.0, Some(1_000)), (2.0, None), (3.0, Some(1_002))] {
+            let sample = SystemSample {
+                elapsed,
+                time: clock.map(time),
+                ..Default::default()
+            };
+            history.push(sample, Duration::from_secs(1));
+        }
+        assert_eq!(moment(&history, time(900)), Some(1.0));
+        assert_eq!(moment(&history, time(1_002)), Some(3.0));
+        let event = Event {
+            time: time(1_002),
+            kind: EventKind::Disk,
+            source: "disk".into(),
+            id: 7,
+            failure: None,
+        };
+        assert!(line(&event).ends_with("Disk error · disk 7"));
+    }
 }

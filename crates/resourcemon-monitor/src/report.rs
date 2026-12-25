@@ -171,6 +171,10 @@ fn memory(sample: &SystemSample) -> Value {
         "commit_limit_bytes": memory.commit_limit,
         "committed_percent": number(memory.committed_percent()),
         "paging_reads_per_second": number(memory.paging),
+        "standby_bytes": memory.standby,
+        "modified_bytes": memory.modified,
+        "free_bytes": memory.free,
+        "compression_store_bytes": memory.compressed,
     })
 }
 

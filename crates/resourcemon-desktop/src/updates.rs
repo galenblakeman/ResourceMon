@@ -78,7 +78,7 @@ impl Updates {
             ui.label(tf!("Version {version} is available.", version));
             if !update::installs_itself() {
                 if ui.button(tr("Open the download page")).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(update::PAGE));
+                    crate::processes::open(update::PAGE);
                 }
             } else if ui
                 .add_enabled(!busy, Button::new(tr("Install and restart")))

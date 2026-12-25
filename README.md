@@ -34,3 +34,7 @@ folder: `%APPDATA%`, `~/Library/Application Support` or `~/.config`. Set `RESOUR
 - [Security and dependencies](docs/architecture/security.md)
 - [Progress, roadmap and recommendation](docs/roadmap/roadmap.md)
 - [Working on the code](AGENTS.md)
+
+## Licence
+
+[MIT](LICENSE)

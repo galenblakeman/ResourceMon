@@ -35,4 +35,4 @@ libraries that bring them in have not switched yet:
 Licences are permissive, except one crate under MPL-2.0, which only asks that changes to its own files are shared. The
 bundled fonts use the OFL and the Ubuntu font licence. A release must include these notices.
 
-ResourceMon itself has no licence yet. That is the owner's decision; WinMon uses MIT.
+ResourceMon itself uses the MIT licence, as WinMon does.

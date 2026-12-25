@@ -22,8 +22,6 @@ ignore = [
 ]
 
 [licenses]
-# This workspace has no licence yet and is not published.
-private = { ignore = true }
 allow = [
     "Apache-2.0",
     "BSD-2-Clause",

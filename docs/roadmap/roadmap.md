@@ -56,8 +56,8 @@ screen readers.
 
 ## Distribution
 
-Nothing is published in this phase. Before a first release: choose a licence, include the notices of the dependencies
-and fonts, and sign the programs.
+Nothing is published in this phase. Before a first release: include the notices of the dependencies and fonts, and
+sign the programs.
 
 | Channel | Needs |
 | --- | --- |

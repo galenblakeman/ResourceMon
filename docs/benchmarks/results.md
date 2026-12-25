@@ -32,6 +32,10 @@ The process list with icons, small charts and more columns, measured for 25 seco
 85 MB for the version before it on the same day. With 5,000 processes, sorting and drawing takes 1.1 ms a frame in groups,
 1.3 ms one by one and 2.2 ms as a tree.
 
+With the window extras, over nine minutes with 30 minutes of history: 94 MB after one minute, then 97–98 MB without
+further growth. That is close to the target. The program's own data is under 9 MB of it. A background picture adds
+about 36 MB, so with one the target is missed. Hidden in the notification area, the window draws no frames.
+
 Memory is flat once history is full. Runs longer than ten minutes have not been made.
 
 ### Where it goes

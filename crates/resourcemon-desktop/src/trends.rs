@@ -3,10 +3,7 @@
 use std::{
     ops::Range,
     path::PathBuf,
-    sync::{
-        Arc,
-        mpsc::{Receiver, TryRecvError},
-    },
+    sync::mpsc::{Receiver, TryRecvError},
     time::{Duration, SystemTime},
 };
 
@@ -14,13 +11,17 @@ use eframe::egui::{
     Align2, Button, EventFilter, FontId, Key, Pos2, Rect, RichText, Role, Sense, Shape, Stroke, Ui,
     WidgetInfo, pos2, vec2,
 };
-use resourcemon_core::{DiskSample, SystemSample, Trend, milliseconds};
+use resourcemon_core::{Trend, milliseconds};
+use resourcemon_monitor::{
+    csv,
+    measures::{MEASURES, Part, name, text, time},
+};
 use resourcemon_storage::Storage;
 
 use crate::{
     background::Task,
     export, format,
-    resources::{Devices, Resource},
+    resources::Devices,
     theme,
     widgets::{Unit, round_up, select},
 };
@@ -28,157 +29,12 @@ use crate::{
 /// The width of one column of the graph.
 const COLUMN: f32 = 2.0;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Part {
-    Level,
-    Committed,
-    Read,
-    Write,
-    Response,
-    Receive,
-    Send,
-}
-
-/// What is kept as one-minute averages, with the names that files use.
-const MEASURES: [(&str, Resource, Part); 14] = [
-    ("cpu_percent", Resource::Cpu, Part::Level),
-    ("memory_used_percent", Resource::Memory, Part::Level),
-    (
-        "memory_committed_percent",
-        Resource::Memory,
-        Part::Committed,
-    ),
-    ("disk_active_percent", Resource::Disk, Part::Level),
-    ("disk_read_bytes_per_second", Resource::Disk, Part::Read),
-    ("disk_write_bytes_per_second", Resource::Disk, Part::Write),
-    ("disk_response_milliseconds", Resource::Disk, Part::Response),
-    (
-        "secondary_disk_active_percent",
-        Resource::SecondDisk,
-        Part::Level,
-    ),
-    (
-        "secondary_disk_read_bytes_per_second",
-        Resource::SecondDisk,
-        Part::Read,
-    ),
-    (
-        "secondary_disk_write_bytes_per_second",
-        Resource::SecondDisk,
-        Part::Write,
-    ),
-    (
-        "secondary_disk_response_milliseconds",
-        Resource::SecondDisk,
-        Part::Response,
-    ),
-    (
-        "network_receive_bytes_per_second",
-        Resource::Network,
-        Part::Receive,
-    ),
-    (
-        "network_send_bytes_per_second",
-        Resource::Network,
-        Part::Send,
-    ),
-    ("gpu_percent", Resource::Gpu, Part::Level),
-];
-
-/// The readings of one sample to average, with their devices.
-pub fn readings<'a>(
-    devices: &'a Devices,
-    sample: &'a SystemSample,
-) -> impl Iterator<Item = (&'static str, Arc<str>, Option<f64>)> + 'a {
-    MEASURES.into_iter().map(|(key, resource, part)| {
-        let (device, value) = read(devices, sample, resource, part);
-        (key, device.unwrap_or_default(), value)
-    })
-}
-
-fn read(
-    devices: &Devices,
-    sample: &SystemSample,
-    resource: Resource,
-    part: Part,
-) -> (Option<Arc<str>>, Option<f64>) {
-    match resource {
-        Resource::Cpu => (None, sample.cpu.total.map(f64::from)),
-        Resource::Memory => {
-            let memory = &sample.memory;
-            let value = if part == Part::Committed {
-                memory.committed_percent()
-            } else {
-                memory.used_percent()
-            };
-            (None, value.map(f64::from))
-        }
-        Resource::Disk | Resource::SecondDisk => {
-            let disk = devices.disk(resource, sample);
-            let value = disk.and_then(|disk: &DiskSample| match part {
-                Part::Read => disk.read,
-                Part::Write => disk.write,
-                Part::Response => disk.response_ms,
-                _ => disk.active.map(f64::from),
-            });
-            (disk.map(|disk| disk.id.clone()), value)
-        }
-        Resource::Network => {
-            let network = devices.network(sample);
-            let value = network.and_then(|network| match part {
-                Part::Send => network.transmit,
-                _ => network.receive,
-            });
-            (network.map(|network| network.id.clone()), value)
-        }
-        Resource::Gpu => {
-            let gpu = devices.gpu(sample);
-            let value = gpu.and_then(|gpu| gpu.usage).map(f64::from);
-            (gpu.map(|gpu| gpu.name.clone()), value)
-        }
-    }
-}
-
-fn name(devices: &Devices, resource: Resource, part: Part) -> String {
-    let device = devices.name(resource);
-    match part {
-        Part::Level if matches!(resource, Resource::Disk | Resource::SecondDisk) => {
-            format!("{device} activity")
-        }
-        Part::Level => device,
-        Part::Committed => "Committed memory".into(),
-        Part::Read => format!("{device} read"),
-        Part::Write => format!("{device} write"),
-        Part::Response => format!("{device} response time"),
-        Part::Receive => "Network receive".into(),
-        Part::Send => "Network send".into(),
-    }
-}
-
-fn text(part: Part, value: f64) -> String {
-    match part {
-        Part::Level | Part::Committed => Unit::Percent.text(value),
-        Part::Response => format!("{value:.1} ms"),
-        _ => Unit::Rate.text(value),
-    }
-}
-
 fn top(part: Part, peak: f64) -> f64 {
     match part {
         Part::Level | Part::Committed => 100.0,
         Part::Response => round_up(peak.max(1.0)),
         _ => Unit::Rate.axis_top(peak),
     }
-}
-
-pub fn time(milliseconds: i64) -> SystemTime {
-    let away = Duration::from_millis(milliseconds.unsigned_abs());
-    let time = if milliseconds < 0 {
-        SystemTime::UNIX_EPOCH.checked_sub(away)
-    } else {
-        SystemTime::UNIX_EPOCH.checked_add(away)
-    };
-    time.unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
 /// The Longer trends tab. What it shows stays until the user refreshes it.
@@ -352,7 +208,7 @@ impl TrendView {
                     .map_err(failed)?;
                 all.push((key, trends));
             }
-            let text = export::trends(&all);
+            let text = csv::trends(&all);
             export::write(&path, &text)?;
             Ok(Some(path))
         });
@@ -407,7 +263,7 @@ impl TrendView {
         }
         let x = |minute: i64| area.left() + area.width() * ((minute - from) as f32 + 0.5) / minutes;
         let y = |value: f64| area.bottom() - area.height() * (value / top).clamp(0.0, 1.0) as f32;
-        let color = MEASURES[self.measure].1.color(&palette.chart);
+        let color = palette.chart.of(MEASURES[self.measure].1);
         for (range, joined) in columns(&self.trends, |minute| {
             ((x(minute) - area.left()) / COLUMN) as i64
         }) {
@@ -546,23 +402,5 @@ mod tests {
         ];
         assert_eq!(groups, expected);
         assert!(columns(&[], |minute| minute).is_empty());
-    }
-
-    #[test]
-    fn names_of_measures_are_different() {
-        let devices = Devices::default();
-        let sample = SystemSample::default();
-        let mut keys: Vec<_> = readings(&devices, &sample).map(|(key, ..)| key).collect();
-        assert!(readings(&devices, &sample).all(|(.., value)| value.is_none()));
-        keys.sort_unstable();
-        keys.dedup();
-        assert_eq!(keys.len(), MEASURES.len());
-    }
-
-    #[test]
-    fn times_before_and_after_1970_are_converted() {
-        for at in [-1_500, 0, 1_700_000_000_123] {
-            assert_eq!(milliseconds(time(at)), at);
-        }
     }
 }

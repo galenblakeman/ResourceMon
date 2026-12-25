@@ -1,0 +1,159 @@
+//! What the user chose about collecting, watching and keeping readings. The app adds its own settings in the same file.
+
+use std::{
+    fs, io,
+    ops::RangeInclusive,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use resourcemon_core::Rule;
+use serde::{Deserialize, Serialize};
+
+pub const INTERVALS_MS: [u32; 4] = [500, 1_000, 2_000, 5_000];
+/// How long readings can be kept, and the time a chart can cover.
+pub const HISTORY_MINUTES: [u32; 4] = [2, 10, 30, 60];
+pub const COOLDOWN_MINUTES: RangeInclusive<u32> = 1..=1_440;
+/// The value of `second_disk` that hides it.
+pub const NO_DISK: &str = "none";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Monitoring {
+    pub interval_ms: u32,
+    pub history_minutes: u32,
+    /// Whether readings of the last run return at the next start.
+    pub keep_history: bool,
+    /// Whether one-minute averages are kept for a week.
+    pub keep_trends: bool,
+    /// Whether any of `rules` is watched.
+    pub capture: bool,
+    /// How long a rule waits after it fired.
+    pub cooldown_minutes: u32,
+    /// Whether a capture is also announced outside the window. Alerts always are.
+    pub notify: bool,
+    /// The volume of the first disk gauge, or empty for the first one.
+    pub disk: String,
+    /// The volume of the second disk gauge, empty for the next one, or [`NO_DISK`].
+    pub second_disk: String,
+    /// Empty follows the busiest interface.
+    pub network: String,
+    /// Empty follows the busiest GPU.
+    pub gpu: String,
+    pub rules: Vec<Rule>,
+}
+
+impl Default for Monitoring {
+    fn default() -> Self {
+        Self {
+            interval_ms: 1_000,
+            history_minutes: 30,
+            keep_history: false,
+            keep_trends: true,
+            capture: false,
+            cooldown_minutes: 5,
+            notify: false,
+            disk: String::new(),
+            second_disk: String::new(),
+            network: String::new(),
+            gpu: String::new(),
+            rules: Rule::defaults(),
+        }
+    }
+}
+
+impl Monitoring {
+    /// Reads the settings of the app, or the defaults if it has none.
+    pub fn load(path: &Path) -> io::Result<Self> {
+        match fs::read_to_string(path) {
+            Ok(text) => {
+                let invalid = |error: toml::de::Error| {
+                    io::Error::new(io::ErrorKind::InvalidData, error.message().to_owned())
+                };
+                toml::from_str::<Self>(&text)
+                    .map(Self::sanitized)
+                    .map_err(invalid)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn interval(&self) -> Duration {
+        Duration::from_millis(self.interval_ms.into())
+    }
+
+    pub fn cooldown(&self) -> Duration {
+        Duration::from_secs(u64::from(self.cooldown_minutes) * 60)
+    }
+
+    pub fn history(&self) -> Duration {
+        Duration::from_secs(u64::from(self.history_minutes) * 60)
+    }
+
+    /// Replaces values that do not fit, such as after a hand edit.
+    pub fn sanitized(mut self) -> Self {
+        let defaults = Self::default();
+        if !INTERVALS_MS.contains(&self.interval_ms) {
+            self.interval_ms = defaults.interval_ms;
+        }
+        if !HISTORY_MINUTES.contains(&self.history_minutes) {
+            self.history_minutes = defaults.history_minutes;
+        }
+        self.rules = Rule::sanitize(&self.rules);
+        self.cooldown_minutes = self
+            .cooldown_minutes
+            .clamp(*COOLDOWN_MINUTES.start(), *COOLDOWN_MINUTES.end());
+        self
+    }
+}
+
+/// `RESOURCEMON_SETTINGS` names another file, which keeps tests and benchmarks away from real preferences. History and
+/// captures are in the same folder.
+pub fn default_path() -> Option<PathBuf> {
+    match std::env::var_os("RESOURCEMON_SETTINGS") {
+        Some(path) => Some(path.into()),
+        None => Some(
+            dirs::config_dir()?
+                .join("ResourceMon")
+                .join("settings.toml"),
+        ),
+    }
+}
+
+/// Replaces a file in one step, so that a crash leaves either the old one or the new one.
+pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".tmp");
+    let temporary = path.with_file_name(name);
+    let written = fs::write(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_of_the_app_are_read_without_its_own_parts() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        assert_eq!(Monitoring::load(&path).unwrap(), Monitoring::default());
+        let text =
+            "theme = 'slate'\nkeep_history = true\ninterval_ms = 3\n[[palettes]]\nname = 'x'";
+        fs::write(&path, text).unwrap();
+        let expected = Monitoring {
+            keep_history: true,
+            ..Default::default()
+        };
+        assert_eq!(Monitoring::load(&path).unwrap(), expected);
+        fs::write(&path, "interval_ms = [broken").unwrap();
+        assert!(Monitoring::load(&path).is_err());
+    }
+}

@@ -1,0 +1,182 @@
+//! What is kept as one-minute averages.
+
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+
+use resourcemon_core::{DiskSample, SystemSample};
+
+use crate::devices::{Devices, Resource, Unit};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Level,
+    Committed,
+    Read,
+    Write,
+    Response,
+    Receive,
+    Send,
+}
+
+/// What is kept as one-minute averages, with the names that files use.
+pub const MEASURES: [(&str, Resource, Part); 14] = [
+    ("cpu_percent", Resource::Cpu, Part::Level),
+    ("memory_used_percent", Resource::Memory, Part::Level),
+    (
+        "memory_committed_percent",
+        Resource::Memory,
+        Part::Committed,
+    ),
+    ("disk_active_percent", Resource::Disk, Part::Level),
+    ("disk_read_bytes_per_second", Resource::Disk, Part::Read),
+    ("disk_write_bytes_per_second", Resource::Disk, Part::Write),
+    ("disk_response_milliseconds", Resource::Disk, Part::Response),
+    (
+        "secondary_disk_active_percent",
+        Resource::SecondDisk,
+        Part::Level,
+    ),
+    (
+        "secondary_disk_read_bytes_per_second",
+        Resource::SecondDisk,
+        Part::Read,
+    ),
+    (
+        "secondary_disk_write_bytes_per_second",
+        Resource::SecondDisk,
+        Part::Write,
+    ),
+    (
+        "secondary_disk_response_milliseconds",
+        Resource::SecondDisk,
+        Part::Response,
+    ),
+    (
+        "network_receive_bytes_per_second",
+        Resource::Network,
+        Part::Receive,
+    ),
+    (
+        "network_send_bytes_per_second",
+        Resource::Network,
+        Part::Send,
+    ),
+    ("gpu_percent", Resource::Gpu, Part::Level),
+];
+
+/// The readings of one sample to average, with their devices.
+pub fn readings<'a>(
+    devices: &'a Devices,
+    sample: &'a SystemSample,
+) -> impl Iterator<Item = (&'static str, Arc<str>, Option<f64>)> + 'a {
+    MEASURES.into_iter().map(|(key, resource, part)| {
+        let (device, value) = read(devices, sample, resource, part);
+        (key, device.unwrap_or_default(), value)
+    })
+}
+
+fn read(
+    devices: &Devices,
+    sample: &SystemSample,
+    resource: Resource,
+    part: Part,
+) -> (Option<Arc<str>>, Option<f64>) {
+    match resource {
+        Resource::Cpu => (None, sample.cpu.total.map(f64::from)),
+        Resource::Memory => {
+            let memory = &sample.memory;
+            let value = if part == Part::Committed {
+                memory.committed_percent()
+            } else {
+                memory.used_percent()
+            };
+            (None, value.map(f64::from))
+        }
+        Resource::Disk | Resource::SecondDisk => {
+            let disk = devices.disk(resource, sample);
+            let value = disk.and_then(|disk: &DiskSample| match part {
+                Part::Read => disk.read,
+                Part::Write => disk.write,
+                Part::Response => disk.response_ms,
+                _ => disk.active.map(f64::from),
+            });
+            (disk.map(|disk| disk.id.clone()), value)
+        }
+        Resource::Network => {
+            let network = devices.network(sample);
+            let value = network.and_then(|network| match part {
+                Part::Send => network.transmit,
+                _ => network.receive,
+            });
+            (network.map(|network| network.id.clone()), value)
+        }
+        Resource::Gpu => {
+            let gpu = devices.gpu(sample);
+            let value = gpu.and_then(|gpu| gpu.usage).map(f64::from);
+            (gpu.map(|gpu| gpu.name.clone()), value)
+        }
+    }
+}
+
+/// What a measure is called in lists.
+pub fn name(devices: &Devices, resource: Resource, part: Part) -> String {
+    let device = devices.name(resource);
+    match part {
+        Part::Level if matches!(resource, Resource::Disk | Resource::SecondDisk) => {
+            format!("{device} activity")
+        }
+        Part::Level => device,
+        Part::Committed => "Committed memory".into(),
+        Part::Read => format!("{device} read"),
+        Part::Write => format!("{device} write"),
+        Part::Response => format!("{device} response time"),
+        Part::Receive => "Network receive".into(),
+        Part::Send => "Network send".into(),
+    }
+}
+
+pub fn text(part: Part, value: f64) -> String {
+    match part {
+        Part::Level | Part::Committed => Unit::Percent.text(value),
+        Part::Response => format!("{value:.1} ms"),
+        _ => Unit::Rate.text(value),
+    }
+}
+
+/// A time from milliseconds since 1970.
+pub fn time(milliseconds: i64) -> SystemTime {
+    let away = Duration::from_millis(milliseconds.unsigned_abs());
+    let time = if milliseconds < 0 {
+        SystemTime::UNIX_EPOCH.checked_sub(away)
+    } else {
+        SystemTime::UNIX_EPOCH.checked_add(away)
+    };
+    time.unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
+#[cfg(test)]
+mod tests {
+    use resourcemon_core::milliseconds;
+
+    use super::*;
+
+    #[test]
+    fn names_of_measures_are_different() {
+        let devices = Devices::default();
+        let sample = SystemSample::default();
+        let mut keys: Vec<_> = readings(&devices, &sample).map(|(key, ..)| key).collect();
+        assert!(readings(&devices, &sample).all(|(.., value)| value.is_none()));
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), MEASURES.len());
+    }
+
+    #[test]
+    fn times_before_and_after_1970_are_converted() {
+        for at in [-1_500, 0, 1_700_000_000_123] {
+            assert_eq!(milliseconds(time(at)), at);
+        }
+    }
+}

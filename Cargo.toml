@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 resourcemon-core = { path = "crates/resourcemon-core" }
 resourcemon-collectors = { path = "crates/resourcemon-collectors" }
+resourcemon-monitor = { path = "crates/resourcemon-monitor" }
 resourcemon-storage = { path = "crates/resourcemon-storage" }
 tracing = "0.1.45"
 

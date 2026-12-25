@@ -12,6 +12,7 @@ use eframe::egui::{
 };
 use egui_extras::{Column, TableBuilder};
 use resourcemon_core::{History, Periods, SortKey, SystemInfo, SystemSample, compare};
+use resourcemon_monitor::measures;
 use resourcemon_storage::{Header, Recording, Storage};
 
 use crate::{
@@ -22,9 +23,9 @@ use crate::{
     format,
     processes::recorded,
     resources::{Devices, Resource},
-    settings::Settings,
+    settings::{Monitoring, Settings},
     theme,
-    trends::{self, TrendView},
+    trends::TrendView,
     widgets::{select, tab},
 };
 
@@ -112,7 +113,7 @@ impl HistoryWindow {
         self.history = around.readings.history.clone();
         self.info = around.readings.info.clone();
         self.devices = around.devices.clone();
-        self.interval_ms = around.settings.interval_ms;
+        self.interval_ms = around.settings.monitoring.interval_ms;
         self.file = None;
         self.restart(chosen);
         self.trends.refresh();
@@ -261,7 +262,7 @@ impl HistoryWindow {
         let interval = Duration::from_millis(header.interval_ms.into());
         self.history.restore(recording.samples, interval);
         let last = self.history.latest().cloned().unwrap_or_default();
-        self.devices = Devices::new(&Settings::default(), &last);
+        self.devices = Devices::new(&Monitoring::default(), &last);
         self.info = Arc::new(header.info);
         self.interval_ms = header.interval_ms;
         let known = Resource::ALL.into_iter();
@@ -306,7 +307,7 @@ impl HistoryWindow {
                 match self.tab {
                     Tab::Detailed => self.detailed(ui),
                     Tab::Trends => {
-                        let kept = around.settings.keep_trends;
+                        let kept = around.settings.monitoring.keep_trends;
                         let opened = self.trends.show(ui, around.devices, around.storage, kept);
                         if let Some(moment) = opened {
                             self.open_moment(moment);
@@ -470,7 +471,7 @@ impl HistoryWindow {
                     value = format!("{value} {}", self.devices.detail(*resource, sample));
                 }
                 let text = format!("{} {value}", self.devices.name(*resource));
-                ui.label(RichText::new(text).color(resource.color(&palette.readout)));
+                ui.label(RichText::new(text).color(palette.readout.of(*resource)));
             }
         });
         ui.horizontal(|ui| {
@@ -581,7 +582,7 @@ impl HistoryWindow {
 
     /// Shows a moment from the longer trends, if it is still in memory.
     fn open_moment(&mut self, milliseconds: i64) {
-        let wanted = trends::time(milliseconds);
+        let wanted = measures::time(milliseconds);
         let away = |sample: &&SystemSample| {
             let time = sample.time.unwrap_or(SystemTime::UNIX_EPOCH);
             let after = time.duration_since(wanted);

@@ -7,12 +7,12 @@ use std::{
 
 use eframe::egui::Context;
 use resourcemon_core::{History, SystemInfo, SystemSample, Trends};
+use resourcemon_monitor::measures;
 use resourcemon_storage::{Header, Recording, Storage};
 
 use crate::{
     resources::Devices,
-    settings::{Settings, Store},
-    trends,
+    settings::{Monitoring, Store},
 };
 
 /// Seconds of samples that a crash can lose.
@@ -33,7 +33,7 @@ impl Keeper {
         let folder = store.path().and_then(|path| path.parent());
         let ctx = ctx.clone();
         let storage = folder.map(|folder| Storage::open(folder, move || ctx.request_repaint()));
-        let settings = &store.settings;
+        let settings = &store.settings.monitoring;
         let restored = storage
             .as_ref()
             .filter(|_| settings.keep_history)
@@ -65,12 +65,12 @@ impl Keeper {
     }
 
     /// Takes one new sample into the averages of its minute.
-    pub fn observe(&mut self, sample: &SystemSample, devices: &Devices, settings: &Settings) {
+    pub fn observe(&mut self, sample: &SystemSample, devices: &Devices, settings: &Monitoring) {
         let (Some(storage), Some(time)) = (&self.storage, sample.time) else {
             return;
         };
         if settings.keep_trends {
-            let readings = trends::readings(devices, sample);
+            let readings = measures::readings(devices, sample);
             let interval = settings.interval();
             let finished = self.trends.push(time, sample.elapsed, interval, readings);
             storage.save_trends(finished);
@@ -78,7 +78,7 @@ impl Keeper {
     }
 
     /// Saves the new samples if a minute has passed, or `now`.
-    pub fn save(&mut self, history: &History, info: &SystemInfo, settings: &Settings, now: bool) {
+    pub fn save(&mut self, history: &History, info: &SystemInfo, settings: &Monitoring, now: bool) {
         let (Some(storage), Some(latest)) = (&self.storage, history.latest()) else {
             return;
         };
@@ -99,7 +99,7 @@ impl Keeper {
     }
 
     /// Follows a change of settings.
-    pub fn apply(&mut self, before: &Settings, after: &Settings) {
+    pub fn apply(&mut self, before: &Monitoring, after: &Monitoring) {
         let Some(storage) = &self.storage else { return };
         if before.keep_history && !after.keep_history {
             storage.clear(true, false);
@@ -111,7 +111,7 @@ impl Keeper {
     }
 
     /// Saves what is left, and waits until it is on the disk.
-    pub fn close(&mut self, history: &History, info: &SystemInfo, settings: &Settings) {
+    pub fn close(&mut self, history: &History, info: &SystemInfo, settings: &Monitoring) {
         self.save(history, info, settings, true);
         if let Some(storage) = self.storage.take() {
             storage.save_trends(self.trends.finish());

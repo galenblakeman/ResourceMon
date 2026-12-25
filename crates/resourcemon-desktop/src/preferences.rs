@@ -239,7 +239,7 @@ impl Preferences {
         let note = "Shorter intervals use more processor time.";
         choice(ui, "Sampling interval", note, |ui| {
             let name = |ms: u32| format!("{} s", f64::from(ms) / 1_000.0);
-            let interval = &mut self.draft.interval_ms;
+            let interval = &mut self.draft.monitoring.interval_ms;
             select(ui, "Sampling interval", name(*interval), |ui| {
                 for ms in settings::INTERVALS_MS {
                     ui.selectable_value(interval, ms, name(ms));
@@ -609,7 +609,7 @@ impl Preferences {
             {
                 let gauge = Gauge {
                     name: devices.name(resource),
-                    color: resource.color(&colors.readout),
+                    color: colors.readout.of(resource),
                     unit: devices.unit(resource),
                     metric: &|sample| devices.value(resource, sample),
                     text: devices.text(resource, sample),
@@ -632,14 +632,20 @@ impl Preferences {
             .map(|disk| (&*disk.id, &*disk.name))
             .collect();
         let first = ("", "First volume");
-        device(ui, "Primary disk", &[first], &disks, &mut draft.disk);
+        device(
+            ui,
+            "Primary disk",
+            &[first],
+            &disks,
+            &mut draft.monitoring.disk,
+        );
         let choices = [("", "Next volume"), (NO_DISK, "None")];
         device(
             ui,
             "Secondary disk",
             &choices,
             &disks,
-            &mut draft.second_disk,
+            &mut draft.monitoring.second_disk,
         );
         let networks = sample.networks.iter();
         let networks: Vec<_> = networks
@@ -651,7 +657,7 @@ impl Preferences {
             "Network adapter",
             &[automatic],
             &networks,
-            &mut draft.network,
+            &mut draft.monitoring.network,
         );
         let gpus = sample.gpus.iter();
         let gpus: Vec<_> = gpus.map(|gpu| (&*gpu.id, &*gpu.name)).collect();
@@ -660,7 +666,7 @@ impl Preferences {
             "Graphics processor",
             &[automatic],
             &gpus,
-            &mut draft.gpu,
+            &mut draft.monitoring.gpu,
         );
         ui.add_space(8.0);
         let note =
@@ -671,10 +677,10 @@ impl Preferences {
     fn history(&mut self, ui: &mut Ui) {
         let note = "Detailed readings, held in memory.";
         choice(ui, "Keep readings for", note, |ui| {
-            let selected = minutes(self.draft.history_minutes);
+            let selected = minutes(self.draft.monitoring.history_minutes);
             select(ui, "Keep readings for", selected, |ui| {
                 for choice in settings::HISTORY_MINUTES {
-                    let kept = &mut self.draft.history_minutes;
+                    let kept = &mut self.draft.monitoring.history_minutes;
                     ui.selectable_value(kept, choice, minutes(choice));
                 }
             });
@@ -685,7 +691,7 @@ impl Preferences {
             ui,
             "Keep history across restarts",
             note,
-            &mut self.draft.keep_history,
+            &mut self.draft.monitoring.keep_history,
         );
         let note = "One-minute averages and peaks for the longer trends in History. They name no \
             programs.";
@@ -693,7 +699,7 @@ impl Preferences {
             ui,
             "Keep 7 days of resource trends",
             note,
-            &mut self.draft.keep_trends,
+            &mut self.draft.monitoring.keep_trends,
         );
         ui.add_space(12.0);
         match self.asking {
@@ -741,15 +747,25 @@ impl Preferences {
         let draft = &mut self.draft;
         let note = "When a rule below holds for its time, the 30 seconds before it and the 15 after are \
             saved as an incident, with the names of the busiest programs. The newest 200 are kept.";
-        toggle(ui, "Watch for problems", note, &mut draft.capture);
+        toggle(
+            ui,
+            "Watch for problems",
+            note,
+            &mut draft.monitoring.capture,
+        );
         let empty = SystemSample::default();
-        let devices = Devices::new(draft, sample.unwrap_or(&empty));
-        ui.add_enabled_ui(draft.capture, |ui| {
+        let devices = Devices::new(&draft.monitoring, sample.unwrap_or(&empty));
+        ui.add_enabled_ui(draft.monitoring.capture, |ui| {
             let note = "Rules that only alert always notify.";
-            toggle(ui, "Notify about captures", note, &mut draft.notify);
+            toggle(
+                ui,
+                "Notify about captures",
+                note,
+                &mut draft.monitoring.notify,
+            );
             choice(ui, "Wait before a rule fires again", "", |ui| {
                 let range = settings::COOLDOWN_MINUTES;
-                let value = DragValue::new(&mut draft.cooldown_minutes)
+                let value = DragValue::new(&mut draft.monitoring.cooldown_minutes)
                     .range(range)
                     .suffix(" min");
                 ui.add(value)
@@ -765,7 +781,7 @@ impl Preferences {
                         ui.label(RichText::new(title).strong());
                     }
                     ui.end_row();
-                    for (index, rule) in draft.rules.iter_mut().enumerate() {
+                    for (index, rule) in draft.monitoring.rules.iter_mut().enumerate() {
                         if rule_row(ui, rule, &devices) {
                             removed = Some(index);
                         }
@@ -773,7 +789,7 @@ impl Preferences {
                     }
                 });
             if let Some(index) = removed {
-                draft.rules.remove(index);
+                draft.monitoring.rules.remove(index);
             }
             ui.add_space(10.0);
             ui.label("Watch one program");
@@ -798,13 +814,17 @@ impl Preferences {
                         }
                     },
                 );
-                let same = draft.rules.iter().filter(|rule| rule.metric == self.metric);
+                let same = draft
+                    .monitoring
+                    .rules
+                    .iter()
+                    .filter(|rule| rule.metric == self.metric);
                 let room = same.count() < MAX_PROGRAMS;
                 let named = !self.program.trim().is_empty();
                 if ui.add_enabled(room && named, Button::new("Add")).clicked()
                     && let Some((metric, _, limit, seconds)) = chosen
                 {
-                    draft.rules.push(Rule {
+                    draft.monitoring.rules.push(Rule {
                         on: true,
                         program: std::mem::take(&mut self.program).trim().into(),
                         ..Rule::new(*metric, *limit, *seconds)
@@ -978,5 +998,5 @@ fn example() -> History {
 
 fn example_devices(example: &History) -> Devices {
     let sample = example.latest().cloned().unwrap_or_default();
-    Devices::new(&Settings::default(), &sample)
+    Devices::new(&Settings::default().monitoring, &sample)
 }

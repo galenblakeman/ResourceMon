@@ -1,0 +1,23 @@
+[package]
+name = "resourcemon-monitor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dirs = "7"
+# Turns the time of a reading into local time.
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+resourcemon-core.workspace = true
+resourcemon-storage.workspace = true
+serde = { version = "1", features = ["derive"] }
+toml = "1.2"
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

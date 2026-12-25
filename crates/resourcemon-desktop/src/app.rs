@@ -111,11 +111,11 @@ impl App {
         process_page.set_pinned(&store.settings.pinned);
         let keeper = Keeper::new(ctx, &store);
         let folder = store.path().and_then(Path::parent);
-        let captures = Captures::new(folder, &store.settings);
+        let captures = Captures::new(folder, &store.settings.monitoring);
         Self {
             readings: Readings {
                 info: Arc::default(),
-                history: History::new(store.settings.history()),
+                history: History::new(store.settings.monitoring.history()),
                 processes: None,
             },
             store,
@@ -235,7 +235,7 @@ impl App {
     /// Takes in waiting snapshots. Also runs while the window is hidden, so history has no hole afterwards.
     fn receive(&mut self, ctx: &egui::Context) -> bool {
         let settings = &self.store.settings;
-        let interval = settings.interval();
+        let interval = settings.monitoring.interval();
         let (readings, process_page) = (&mut self.readings, &mut self.process_page);
         let (keeper, captures) = (&mut self.keeper, &mut self.captures);
         let devices = &mut self.devices;
@@ -247,18 +247,32 @@ impl App {
             let system = snapshot.system;
             readings.info = snapshot.info;
             process_page.observe(snapshot.processes.as_mut(), &system, interval);
-            *devices = Devices::new(settings, &system);
-            keeper.observe(&system, devices, settings);
+            *devices = Devices::new(&settings.monitoring, &system);
+            keeper.observe(&system, devices, &settings.monitoring);
             let processes = snapshot.processes.as_deref();
             let info = &readings.info;
-            announced.extend(captures.observe(&system, processes, info, devices, settings));
+            announced.extend(captures.observe(
+                &system,
+                processes,
+                info,
+                devices,
+                &settings.monitoring,
+            ));
             readings.history.push(system, interval);
             readings.processes = snapshot.processes;
         });
         keeper.restore(&mut readings.history, interval);
         if received {
-            keeper.save(&readings.history, &readings.info, settings, false);
-            captures.write(ctx, &readings.history);
+            keeper.save(
+                &readings.history,
+                &readings.info,
+                &settings.monitoring,
+                false,
+            );
+            {
+                let ctx = ctx.clone();
+                captures.write(move || ctx.request_repaint(), &readings.history)
+            };
         }
         for text in announced {
             if !self.tray.announce(&text) {
@@ -626,17 +640,21 @@ impl App {
         if after.shortcut != before.shortcut {
             self.tray.set_shortcut(&after.shortcut);
         }
-        if after.interval_ms != before.interval_ms {
-            self.sampler.set_interval(after.interval());
+        if after.monitoring.interval_ms != before.monitoring.interval_ms {
+            self.sampler.set_interval(after.monitoring.interval());
         }
-        self.readings.history.set_span(after.history());
-        self.keeper.apply(before, &after);
+        self.readings.history.set_span(after.monitoring.history());
+        self.keeper.apply(&before.monitoring, &after.monitoring);
         let watching = |settings: &Settings| {
-            let rules = settings.rules.clone();
-            (settings.capture, settings.cooldown_minutes, rules)
+            let rules = settings.monitoring.rules.clone();
+            (
+                settings.monitoring.capture,
+                settings.monitoring.cooldown_minutes,
+                rules,
+            )
         };
         if watching(before) != watching(&after) {
-            self.captures.set_rules(&after);
+            self.captures.set_rules(&after.monitoring);
         }
         self.store.settings = after;
         if other_picture {
@@ -712,7 +730,8 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         let (history, info) = (&self.readings.history, &self.readings.info);
         self.captures.close(history);
-        self.keeper.close(history, info, &self.store.settings);
+        self.keeper
+            .close(history, info, &self.store.settings.monitoring);
         self.store.save();
     }
 }
@@ -1380,7 +1399,7 @@ mod tests {
         let path = folder.path().join("settings.toml");
         let open = || {
             let mut store = Store::open(Some(path.clone()));
-            store.settings.keep_history = true;
+            store.settings.monitoring.keep_history = true;
             harness_in(store, vec![full(0.0, vec![])])
         };
         let mut first = open();
@@ -1392,11 +1411,11 @@ mod tests {
         for ago in [3, 2] {
             sample.time = Some(SystemTime::now() - ago * minute);
             sample.elapsed += 60.0;
-            let settings = &app.store.settings;
+            let settings = &app.store.settings.monitoring;
             app.keeper.observe(&sample, &app.devices, settings);
         }
         app.keeper
-            .close(&app.readings.history, &info, &app.store.settings);
+            .close(&app.readings.history, &info, &app.store.settings.monitoring);
         let incidents = app.captures.folder.clone().unwrap();
         let header = resourcemon_storage::Header {
             reason: "Test reason".into(),
@@ -1478,8 +1497,8 @@ mod tests {
         harness.get_by_label("Save").click();
         harness.run();
         let settings = &harness.state().store.settings;
-        let rule = settings.rules.last().unwrap();
-        assert!(settings.capture && rule.on && rule.alert_only);
+        let rule = settings.monitoring.rules.last().unwrap();
+        assert!(settings.monitoring.capture && rule.on && rule.alert_only);
         assert_eq!(rule.program, "backup.exe");
         harness.get_by_label("Captures").click();
         harness.run();
@@ -1530,7 +1549,12 @@ mod tests {
                 .history
                 .push(sample, Duration::from_millis(500));
         }
-        harness.state_mut().store.settings.history_minutes = 60;
+        harness
+            .state_mut()
+            .store
+            .settings
+            .monitoring
+            .history_minutes = 60;
         harness.state_mut().store.settings.chart_minutes = 60;
         harness.state_mut().choose_devices();
         for (gauges, name) in Gauges::ALL {

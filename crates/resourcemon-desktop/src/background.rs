@@ -66,11 +66,4 @@ impl<T: Send + 'static> Task<T> {
         self.0 = None;
         Some(result)
     }
-
-    /// Waits for the result, such as before the program ends.
-    pub fn wait(&mut self) {
-        if let Some(receiver) = self.0.take() {
-            let _ = receiver.recv();
-        }
-    }
 }

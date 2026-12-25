@@ -5,20 +5,19 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::Arc,
+    thread::{self, JoinHandle},
     time::SystemTime,
 };
 
-use eframe::egui::Context;
 use resourcemon_core::{
     Fired, History, Metric, ProcessSample, Reading, Rules, SystemInfo, SystemSample,
 };
 use resourcemon_storage::Header;
 
 use crate::{
-    background::Task,
+    devices::{Devices, Resource},
     format,
-    resources::{Devices, Resource},
-    settings::Settings,
+    settings::Monitoring,
 };
 
 pub const EXTENSION: &str = "rmincident";
@@ -63,14 +62,14 @@ pub struct Captures {
     /// Where incidents go.
     pub folder: Option<PathBuf>,
     pending: Vec<Pending>,
-    writing: Vec<(u64, Task<PathBuf>)>,
+    writing: Vec<(u64, JoinHandle<Result<PathBuf, String>>)>,
     /// Newest first.
     pub notes: VecDeque<Note>,
     count: u64,
 }
 
 impl Captures {
-    pub fn new(folder: Option<&Path>, settings: &Settings) -> Self {
+    pub fn new(folder: Option<&Path>, settings: &Monitoring) -> Self {
         let mut captures = Self {
             folder: folder.map(|folder| folder.join("captures")),
             ..Default::default()
@@ -80,7 +79,7 @@ impl Captures {
     }
 
     /// Starts over with the rules from settings.
-    pub fn set_rules(&mut self, settings: &Settings) {
+    pub fn set_rules(&mut self, settings: &Monitoring) {
         self.rules = if settings.capture {
             Rules::new(&settings.rules, settings.cooldown())
         } else {
@@ -95,7 +94,7 @@ impl Captures {
         processes: Option<&[ProcessSample]>,
         info: &SystemInfo,
         devices: &Devices,
-        settings: &Settings,
+        settings: &Monitoring,
     ) -> Vec<String> {
         if self.rules.is_empty() {
             return Vec::new();
@@ -147,43 +146,52 @@ impl Captures {
         announced
     }
 
-    /// Writes the captures whose time has passed.
-    pub fn write(&mut self, ctx: &Context, history: &History) {
+    /// Writes the captures whose time has passed, each on a thread that calls `wake` at its end.
+    pub fn write(&mut self, wake: impl Fn() + Clone + Send + 'static, history: &History) {
         let Some(latest) = history.latest().map(|sample| sample.elapsed) else {
             return;
         };
-        self.write_until(ctx, history, latest);
-        for (number, task) in &mut self.writing {
-            let Some(result) = task.take() else { continue };
-            if let Some(note) = self.notes.iter_mut().find(|note| note.number == *number) {
+        self.write_until(wake, history, latest);
+        for (number, thread) in self
+            .writing
+            .extract_if(.., |(_, thread)| thread.is_finished())
+        {
+            let ended = || Err("the work ended unexpectedly".into());
+            let result = thread.join().unwrap_or_else(|_| ended());
+            if let Some(note) = self.notes.iter_mut().find(|note| note.number == number) {
                 note.outcome = result.map_or_else(Outcome::Failed, Outcome::Saved);
             }
         }
-        self.writing.retain(|(_, task)| task.running());
     }
 
-    fn write_until(&mut self, ctx: &Context, history: &History, now: f64) {
+    fn write_until(
+        &mut self,
+        wake: impl Fn() + Clone + Send + 'static,
+        history: &History,
+        now: f64,
+    ) {
         for pending in self.pending.extract_if(.., |pending| pending.until <= now) {
             let samples = history.between(pending.from, pending.until);
             let samples: Vec<SystemSample> = samples.cloned().collect();
-            let mut task = Task::default();
-            task.start(ctx, move || {
+            let wake = wake.clone();
+            let thread = thread::spawn(move || {
                 let result = pending.header.save(&pending.path, &samples);
                 let folder = pending.path.parent().unwrap_or(Path::new(""));
                 let result = result.and_then(|()| forget_old(folder, KEPT));
+                wake();
                 result
                     .map(|()| pending.path)
                     .map_err(|error| error.to_string())
             });
-            self.writing.push((pending.number, task));
+            self.writing.push((pending.number, thread));
         }
     }
 
     /// Writes what is there of every capture, and waits for it.
     pub fn close(&mut self, history: &History) {
-        self.write_until(&Context::default(), history, f64::INFINITY);
-        for (_, task) in &mut self.writing {
-            task.wait();
+        self.write_until(|| {}, history, f64::INFINITY);
+        for (_, thread) in self.writing.drain(..) {
+            let _ = thread.join();
         }
     }
 
@@ -382,8 +390,8 @@ mod tests {
 
     const SECOND: Duration = Duration::from_secs(1);
 
-    fn settings(rules: Vec<Rule>) -> Settings {
-        Settings {
+    fn settings(rules: Vec<Rule>) -> Monitoring {
+        Monitoring {
             capture: true,
             rules,
             ..Default::default()
@@ -405,7 +413,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let settings = settings(Rule::defaults());
         let mut captures = Captures::new(Some(folder.path()), &settings);
-        let (ctx, devices) = (Context::default(), Devices::default());
+        let devices = Devices::default();
         let mut history = History::new(Duration::from_secs(600));
         for second in 0..120 {
             let cpu = if (60..70).contains(&second) {
@@ -418,11 +426,15 @@ mod tests {
             let announced = captures.observe(&sample, None, &info, &devices, &settings);
             assert!(announced.is_empty(), "notifications are off");
             history.push(sample, SECOND);
-            captures.write(&ctx, &history);
+            captures.write(|| {}, &history);
         }
-        captures.writing.iter_mut().for_each(|(_, task)| {
-            task.wait();
-        });
+        while captures
+            .writing
+            .iter()
+            .any(|(_, thread)| !thread.is_finished())
+        {
+            thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(captures.marks().len(), 1);
         let incidents = list(captures.folder.as_ref().unwrap()).unwrap();
         assert_eq!(incidents.len(), 1);

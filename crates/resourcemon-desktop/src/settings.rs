@@ -3,10 +3,11 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
-use resourcemon_core::Rule;
+pub use resourcemon_monitor::settings::{
+    COOLDOWN_MINUTES, HISTORY_MINUTES, INTERVALS_MS, Monitoring, NO_DISK, default_path, replace,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -17,18 +18,12 @@ use crate::{
     tray,
 };
 
-pub const INTERVALS_MS: [u32; 4] = [500, 1_000, 2_000, 5_000];
-/// How long readings can be kept, and the time a chart can cover.
-pub const HISTORY_MINUTES: [u32; 4] = [2, 10, 30, 60];
 pub const PEAK_MINUTES: [u32; 4] = [1, 2, 5, 10];
-pub const COOLDOWN_MINUTES: std::ops::RangeInclusive<u32> = 1..=1_440;
 pub const PICTURE_OPACITY: std::ops::RangeInclusive<u8> = 5..=40;
 pub const PROCESS_TOP: [usize; 5] = [0, 5, 10, 20, 50];
 /// A limit for a file edited by hand.
 const MAX_PINNED: usize = 500;
 pub const MIN_WINDOW: [f32; 2] = [600.0, 480.0];
-/// The value of `second_disk` that hides it.
-pub const NO_DISK: &str = "none";
 pub const MAX_WINDOW: f32 = 16_384.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,18 +176,6 @@ impl StartView {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub interval_ms: u32,
-    pub history_minutes: u32,
-    /// Whether readings of the last run return at the next start.
-    pub keep_history: bool,
-    /// Whether one-minute averages are kept for a week.
-    pub keep_trends: bool,
-    /// Whether any of `rules` is watched.
-    pub capture: bool,
-    /// How long a rule waits after it fired.
-    pub cooldown_minutes: u32,
-    /// Whether a capture is also announced outside the window. Alerts always are.
-    pub notify: bool,
     pub theme: Theme,
     pub palette: ChartPalette,
     pub gauges: Gauges,
@@ -220,14 +203,6 @@ pub struct Settings {
     pub chart_collapsed: bool,
     pub activity_collapsed: bool,
     pub gauge_details: bool,
-    /// The volume of the first disk gauge, or empty for the first one.
-    pub disk: String,
-    /// The volume of the second disk gauge, empty for the next one, or [`NO_DISK`].
-    pub second_disk: String,
-    /// Empty follows the busiest interface.
-    pub network: String,
-    /// Empty follows the busiest GPU.
-    pub gpu: String,
     /// Whether minimizing hides the window, so that only the icon in the notification area is left.
     pub to_tray: bool,
     /// Shows or hides the window from anywhere, as [`tray::text`] writes it, or [`tray::OFF`].
@@ -238,20 +213,14 @@ pub struct Settings {
     pub picture_opacity: u8,
     /// The name of one of `palettes` to use instead of `palette`, or empty.
     pub custom_palette: String,
+    #[serde(flatten)]
+    pub monitoring: Monitoring,
     pub palettes: Vec<CustomPalette>,
-    pub rules: Vec<Rule>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            interval_ms: 1_000,
-            history_minutes: 30,
-            keep_history: false,
-            keep_trends: true,
-            capture: false,
-            cooldown_minutes: 5,
-            notify: false,
             theme: Theme::System,
             palette: ChartPalette::Theme,
             gauges: Gauges::Bowl,
@@ -271,17 +240,13 @@ impl Default for Settings {
             chart_collapsed: false,
             activity_collapsed: false,
             gauge_details: false,
-            disk: String::new(),
-            second_disk: String::new(),
-            network: String::new(),
-            gpu: String::new(),
             to_tray: false,
             shortcut: tray::DEFAULT.into(),
             picture: String::new(),
             picture_opacity: 20,
             custom_palette: String::new(),
+            monitoring: Monitoring::default(),
             palettes: Vec::new(),
-            rules: Rule::defaults(),
         }
     }
 }
@@ -302,29 +267,12 @@ impl Settings {
         }
     }
 
-    pub fn interval(&self) -> Duration {
-        Duration::from_millis(self.interval_ms.into())
-    }
-
-    pub fn cooldown(&self) -> Duration {
-        Duration::from_secs(u64::from(self.cooldown_minutes) * 60)
-    }
-
-    pub fn history(&self) -> Duration {
-        Duration::from_secs(u64::from(self.history_minutes) * 60)
-    }
-
     /// Replaces values that do not fit, such as after a hand edit or when less history is kept.
     pub fn sanitized(mut self) -> Self {
         let defaults = Self::default();
-        if !INTERVALS_MS.contains(&self.interval_ms) {
-            self.interval_ms = defaults.interval_ms;
-        }
-        if !HISTORY_MINUTES.contains(&self.history_minutes) {
-            self.history_minutes = defaults.history_minutes;
-        }
+        self.monitoring = self.monitoring.sanitized();
         if !HISTORY_MINUTES.contains(&self.chart_minutes)
-            || self.chart_minutes > self.history_minutes
+            || self.chart_minutes > self.monitoring.history_minutes
         {
             self.chart_minutes = defaults.chart_minutes;
         }
@@ -336,10 +284,6 @@ impl Settings {
         }
         self.pinned.truncate(MAX_PINNED);
         self.palettes.truncate(MAX_PALETTES);
-        self.rules = Rule::sanitize(&self.rules);
-        self.cooldown_minutes = self
-            .cooldown_minutes
-            .clamp(*COOLDOWN_MINUTES.start(), *COOLDOWN_MINUTES.end());
         if self.custom().is_none() {
             self.custom_palette.clear();
         }
@@ -374,18 +318,6 @@ impl Settings {
             };
         }
         self
-    }
-}
-
-/// `RESOURCEMON_SETTINGS` names another file, which keeps tests and benchmarks away from real preferences.
-pub fn default_path() -> Option<PathBuf> {
-    match std::env::var_os("RESOURCEMON_SETTINGS") {
-        Some(path) => Some(path.into()),
-        None => Some(
-            dirs::config_dir()?
-                .join("ResourceMon")
-                .join("settings.toml"),
-        ),
     }
 }
 
@@ -479,23 +411,10 @@ fn write(path: &Path, settings: &Settings) -> io::Result<()> {
     replace(path, text.as_bytes())
 }
 
-/// Replaces a file in one step, so that a crash leaves either the old one or the new one.
-pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
-    }
-    let mut name = path.file_name().unwrap_or_default().to_owned();
-    name.push(".tmp");
-    let temporary = path.with_file_name(name);
-    let written = fs::write(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    written
-}
-
 #[cfg(test)]
 mod tests {
+    use resourcemon_core::Rule;
+
     use super::*;
     use crate::palettes::Colors;
 
@@ -513,10 +432,10 @@ mod tests {
         store.settings.theme = Theme::Slate;
         store.settings.palette = ChartPalette::HighContrast;
         store.settings.gauges = Gauges::HistoryLine;
-        store.settings.interval_ms = 2_000;
-        store.settings.history_minutes = 30;
-        store.settings.keep_history = true;
-        store.settings.rules.push(Rule {
+        store.settings.monitoring.interval_ms = 2_000;
+        store.settings.monitoring.history_minutes = 30;
+        store.settings.monitoring.keep_history = true;
+        store.settings.monitoring.rules.push(Rule {
             program: "backup.exe".into(),
             ..Rule::new(resourcemon_core::Metric::ProgramExit, 1.0, 5)
         });

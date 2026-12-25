@@ -2791,15 +2791,14 @@ dependencies = [
 name = "resourcemon-desktop"
 version = "0.1.0"
 dependencies = [
- "dirs",
  "eframe",
  "egui_extras",
  "egui_kittest",
  "global-hotkey",
  "image",
- "jiff",
  "resourcemon-collectors",
  "resourcemon-core",
+ "resourcemon-monitor",
  "resourcemon-storage",
  "rfd",
  "serde",
@@ -2811,6 +2810,20 @@ dependencies = [
  "tray-icon",
  "winit",
  "winresource",
+]
+
+[[package]]
+name = "resourcemon-monitor"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "jiff",
+ "resourcemon-core",
+ "resourcemon-storage",
+ "serde",
+ "tempfile",
+ "toml",
+ "tracing",
 ]
 
 [[package]]

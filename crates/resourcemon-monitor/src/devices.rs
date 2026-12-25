@@ -2,17 +2,56 @@
 
 use std::sync::Arc;
 
-use eframe::egui::Color32;
 use resourcemon_core::{DiskSample, GpuSample, NetworkSample, SystemInfo, SystemSample};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     format,
-    settings::{NO_DISK, Settings},
-    theme::Resources,
-    widgets::Unit,
+    settings::{Monitoring, NO_DISK},
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Percent,
+    /// A percentage that is usually small, so its scale follows it.
+    Share,
+    Rate,
+}
+
+impl Unit {
+    pub fn text(self, value: f64) -> String {
+        match self {
+            Self::Percent | Self::Share => format::percent(Some(value as f32)),
+            Self::Rate => format::rate(Some(value)),
+        }
+    }
+
+    /// A scale from zero as text.
+    pub fn scale(self, top: f64) -> String {
+        format!("0–{}", format::short(self.text(top)))
+    }
+
+    /// The top of the scale for values up to `peak`.
+    pub fn axis_top(self, peak: f64) -> f64 {
+        match self {
+            Self::Percent => 100.0,
+            Self::Share => round_up(peak.max(1.0)).min(100.0),
+            // Quiet devices still show a scale instead of magnifying noise.
+            Self::Rate => round_up(peak.max(100_000.0)),
+        }
+    }
+}
+
+/// The next of 1, 2, 5 or 10 times a power of ten.
+pub fn round_up(value: f64) -> f64 {
+    let magnitude = 10_f64.powf(value.log10().floor());
+    [1.0, 2.0, 5.0, 10.0]
+        .into_iter()
+        .map(|step| step * magnitude)
+        .find(|rounded| *rounded >= value)
+        .unwrap_or(value)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -46,17 +85,6 @@ impl Resource {
             Self::Gpu => "gpu",
         }
     }
-
-    pub fn color(self, colors: &Resources) -> Color32 {
-        match self {
-            Self::Cpu => colors.cpu,
-            Self::Memory => colors.memory,
-            Self::Disk => colors.disk,
-            Self::SecondDisk => colors.second_disk,
-            Self::Network => colors.network,
-            Self::Gpu => colors.gpu,
-        }
-    }
 }
 
 /// The devices to show, from the settings and what is connected.
@@ -75,7 +103,7 @@ pub struct Devices {
 }
 
 impl Devices {
-    /// For the samples that [`crate::popout::sample`] makes.
+    /// For the samples that a pop-out monitor makes.
     pub fn of_process() -> Self {
         Self {
             disk: Some("I/O read".into()),
@@ -86,7 +114,7 @@ impl Devices {
     }
 
     /// A chosen device stays chosen while it is disconnected, and then has no readings.
-    pub fn new(settings: &Settings, sample: &SystemSample) -> Self {
+    pub fn new(settings: &Monitoring, sample: &SystemSample) -> Self {
         let chosen = |id: &str| (!id.is_empty()).then(|| Arc::from(id));
         let volumes = || sample.disks.iter().map(|disk| &disk.id);
         let disk = chosen(&settings.disk).or_else(|| volumes().next().cloned());
@@ -348,8 +376,8 @@ mod tests {
             disk("C:\\", Some(5.0), Some(1.0)),
             disk("D:\\", Some(6.0), Some(1.0)),
         ]);
-        let mut settings = Settings::default();
-        let names = |settings: &Settings| {
+        let mut settings = Monitoring::default();
+        let names = |settings: &Monitoring| {
             let devices = Devices::new(settings, &sample);
             [Resource::Disk, Resource::SecondDisk].map(|disk| {
                 devices
@@ -379,7 +407,7 @@ mod tests {
 
     #[test]
     fn disks_without_activity_show_their_throughput() {
-        let settings = Settings::default();
+        let settings = Monitoring::default();
         let known = sample(vec![disk("/", Some(5.0), Some(1.0))]);
         let devices = Devices::new(&settings, &known);
         assert!(devices.unit(Resource::Disk) == Unit::Percent);

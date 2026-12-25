@@ -1,0 +1,12 @@
+//! What the app, the command line and the MCP server share, so that they give the same answers: settings, the choice of
+//! devices, names and units, capture rules and exports. No window code.
+
+pub mod captures;
+pub mod csv;
+pub mod devices;
+pub mod format;
+pub mod measures;
+pub mod settings;
+
+pub use devices::{Devices, Resource, Unit, round_up};
+pub use settings::Monitoring;

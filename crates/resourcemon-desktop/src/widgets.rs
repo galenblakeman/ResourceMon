@@ -5,49 +5,9 @@ use eframe::egui::{
     Vec2, WidgetInfo, pos2, vec2,
 };
 
-use crate::{format, theme};
+pub use resourcemon_monitor::{Unit, round_up};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unit {
-    Percent,
-    /// A percentage that is usually small, so its scale follows it.
-    Share,
-    Rate,
-}
-
-impl Unit {
-    pub fn text(self, value: f64) -> String {
-        match self {
-            Self::Percent | Self::Share => format::percent(Some(value as f32)),
-            Self::Rate => format::rate(Some(value)),
-        }
-    }
-
-    /// A scale from zero as text.
-    pub fn scale(self, top: f64) -> String {
-        format!("0–{}", format::short(self.text(top)))
-    }
-
-    /// The top of the scale for values up to `peak`.
-    pub fn axis_top(self, peak: f64) -> f64 {
-        match self {
-            Self::Percent => 100.0,
-            Self::Share => round_up(peak.max(1.0)).min(100.0),
-            // Quiet devices still show a scale instead of magnifying noise.
-            Self::Rate => round_up(peak.max(100_000.0)),
-        }
-    }
-}
-
-/// The next of 1, 2, 5 or 10 times a power of ten.
-pub fn round_up(value: f64) -> f64 {
-    let magnitude = 10_f64.powf(value.log10().floor());
-    [1.0, 2.0, 5.0, 10.0]
-        .into_iter()
-        .map(|step| step * magnitude)
-        .find(|rounded| *rounded >= value)
-        .unwrap_or(value)
-}
+use crate::theme;
 
 /// A drop-down list. Screen readers read its name.
 pub fn select(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&mut Ui)) {

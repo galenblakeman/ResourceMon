@@ -292,7 +292,7 @@ impl<'a> Chart<'a> {
         Trace {
             area,
             top: self.top(plot, devices.unit(resource), &metric),
-            color: resource.color(&self.palette.chart),
+            color: self.palette.chart.of(resource),
             dashed: resource == Resource::SecondDisk,
             wash,
             metric,
@@ -311,7 +311,7 @@ impl<'a> Chart<'a> {
             if self.devices.unit(*resource) == Unit::Rate {
                 let name = self.devices.name(*resource);
                 let text = format!("{name} scale {}", Unit::Rate.scale(trace.top));
-                let color = resource.color(&self.palette.readout);
+                let color = self.palette.readout.of(*resource);
                 plot.text(label, Align2::RIGHT_TOP, text, color);
                 label.y += LABEL + 4.0;
             }
@@ -356,7 +356,7 @@ impl<'a> Chart<'a> {
             area,
             name: self.devices.name(resource),
             scale: Some(self.devices.unit(resource).scale(top)),
-            color: resource.color(&self.palette.readout),
+            color: self.palette.readout.of(resource),
         });
     }
 
@@ -380,7 +380,7 @@ impl<'a> Chart<'a> {
         }
 
         let devices = self.devices;
-        let color = resource.color(&self.palette.chart);
+        let color = self.palette.chart.of(resource);
         let unit = devices.unit(resource);
         let mut first = self.trace(plot, main, resource, 0.10);
         first.dashed = false;
@@ -501,7 +501,7 @@ impl<'a> Chart<'a> {
                 area,
                 name: devices.name(other),
                 scale: None,
-                color: other.color(&self.palette.readout),
+                color: self.palette.readout.of(other),
             });
             traces.push(self.trace(plot, area.shrink2(vec2(0.0, 3.0)), other, 0.0));
         }
@@ -513,7 +513,7 @@ impl<'a> Chart<'a> {
             main.left_top() + vec2(6.0, 4.0),
             Align2::LEFT_TOP,
             name,
-            resource.color(&self.palette.readout),
+            self.palette.readout.of(resource),
         );
         plot.legend(name.right_top() + vec2(14.0, 0.0), main.right(), &legend);
         Drawn {
@@ -531,7 +531,7 @@ impl<'a> Chart<'a> {
             plot.message("This system does not report logical processors separately.");
             return Drawn::default();
         }
-        let color = Resource::Cpu.color(&self.palette.chart);
+        let color = self.palette.chart.of(Resource::Cpu);
         let mut drawn = Drawn::default();
         for (index, cell) in cells(plot.area, count).into_iter().enumerate() {
             let border = Stroke::new(1.0, self.palette.border);
@@ -855,7 +855,7 @@ impl<'a> Chart<'a> {
         match self.kind {
             ChartKind::LogicalProcessors => {
                 let value = format::percent(sample.cpu.logical.get(graph).copied());
-                let color = Resource::Cpu.color(&self.palette.chart);
+                let color = self.palette.chart.of(Resource::Cpu);
                 vec![(color, format!("CPU {graph}"), value)]
             }
             ChartKind::TopProcesses => {
@@ -883,7 +883,7 @@ impl<'a> Chart<'a> {
                 .shown
                 .iter()
                 .map(|resource| {
-                    let color = resource.color(&self.palette.chart);
+                    let color = self.palette.chart.of(*resource);
                     let mut value = self.devices.text(*resource, sample);
                     if *resource == Resource::Network {
                         value = format!("{value}  {}", self.devices.detail(*resource, sample));
@@ -1217,7 +1217,7 @@ pub fn card(ui: &Ui, rect: Rect, chart: &Chart<'_>, sample: &SystemSample, until
                             ui.vertical(|ui| {
                                 let name = chart.devices.name(*resource);
                                 ui.label(RichText::new(name).size(10.0));
-                                let color = resource.color(&palette.readout);
+                                let color = palette.readout.of(*resource);
                                 let value = chart.devices.text(*resource, sample);
                                 let value = RichText::new(value).font(theme::semibold(15.0));
                                 ui.label(value.color(color));

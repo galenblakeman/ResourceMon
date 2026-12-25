@@ -3,12 +3,10 @@
 
 mod app;
 mod background;
-mod captures;
 mod chart;
 mod dashboard;
 mod export;
 mod finishes;
-mod format;
 mod gauges;
 mod history;
 mod keeper;
@@ -17,7 +15,6 @@ mod picture;
 mod popout;
 mod preferences;
 mod processes;
-mod resources;
 mod settings;
 mod theme;
 mod tray;
@@ -27,6 +24,7 @@ mod widgets;
 use eframe::egui;
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::Sampler;
+use resourcemon_monitor::{captures, devices as resources, format};
 use tracing_subscriber::EnvFilter;
 
 fn main() -> eframe::Result {
@@ -67,7 +65,7 @@ fn main() -> eframe::Result {
         Box::new(|creation| {
             let ctx = creation.egui_ctx.clone();
             let sampler = Sampler::start(
-                store.settings.interval(),
+                store.settings.monitoring.interval(),
                 || SystemCollector::new().expect("this operating system is not supported"),
                 move || ctx.request_repaint(),
             )?;

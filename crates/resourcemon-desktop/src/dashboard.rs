@@ -58,7 +58,7 @@ impl App {
             for (column, resource) in columns.iter_mut().zip(&shown) {
                 let gauge = Gauge {
                     name: devices.name(*resource),
-                    color: resource.color(&palette.readout),
+                    color: palette.readout.of(*resource),
                     unit: devices.unit(*resource),
                     metric: &|sample| devices.value(*resource, sample),
                     text: devices.text(*resource, sample),
@@ -153,7 +153,7 @@ impl App {
                     .button("History")
                     .on_hover_text("Look through the recording and longer trends")
                     .clicked();
-                if settings.capture {
+                if settings.monitoring.capture {
                     open_incident = captures_menu(ui, &self.captures);
                 }
             });
@@ -222,7 +222,8 @@ impl App {
             ui.spacing_mut().interact_size.y = 22.0;
             ui.spacing_mut().button_padding = vec2(8.0, 2.0);
             let ranges = HISTORY_MINUTES.into_iter().rev();
-            for minutes in ranges.filter(|minutes| *minutes <= settings.history_minutes) {
+            for minutes in ranges.filter(|minutes| *minutes <= settings.monitoring.history_minutes)
+            {
                 let text = RichText::new(format!("{minutes}m")).small();
                 let button = ui
                     .selectable_value(&mut settings.chart_minutes, minutes, text)
@@ -487,7 +488,7 @@ impl App {
     /// Works out the devices again, after a reading or a change of settings.
     pub fn choose_devices(&mut self) {
         if let Some(sample) = self.readings.latest() {
-            self.devices = Devices::new(&self.store.settings, sample);
+            self.devices = Devices::new(&self.store.settings.monitoring, sample);
         }
     }
 }

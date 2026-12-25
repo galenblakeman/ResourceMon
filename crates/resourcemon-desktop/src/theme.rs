@@ -10,6 +10,8 @@ use eframe::egui::{
 
 use resourcemon_collectors::ContrastColors;
 
+use resourcemon_monitor::Resource;
+
 use crate::{
     finishes::{Colors, DARK, FINISHES, Finish, LIGHT, PALETTES, Texture},
     settings::{self, ChartPalette},
@@ -24,6 +26,19 @@ pub struct Resources {
     pub second_disk: Color32,
     pub network: Color32,
     pub gpu: Color32,
+}
+
+impl Resources {
+    pub fn of(&self, resource: Resource) -> Color32 {
+        match resource {
+            Resource::Cpu => self.cpu,
+            Resource::Memory => self.memory,
+            Resource::Disk => self.disk,
+            Resource::SecondDisk => self.second_disk,
+            Resource::Network => self.network,
+            Resource::Gpu => self.gpu,
+        }
+    }
 }
 
 /// A picture behind the window and how much of it shows.

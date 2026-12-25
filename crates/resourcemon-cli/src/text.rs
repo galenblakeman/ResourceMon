@@ -182,6 +182,12 @@ pub fn memory(answer: &Value) -> String {
         ("Available", bytes(&memory["available_bytes"])),
         ("Committed", part("committed_bytes", "commit_limit_bytes")),
         (
+            "Paging reads",
+            memory["paging_reads_per_second"]
+                .as_f64()
+                .map_or_else(|| format::MISSING.into(), |reads| format!("{reads:.0}/s")),
+        ),
+        (
             if cfg!(windows) { "Page file" } else { "Swap" },
             part("swap_used_bytes", "swap_total_bytes"),
         ),
@@ -1008,6 +1014,18 @@ pub fn diagnosis(answer: &Value) -> String {
             text += &format!("\n{title}: {list}");
         }
     }
+    for target in items(&answer["network_answers"]) {
+        let [replies, missing] =
+            ["replies", "timeouts"].map(|key| target[key].as_u64().unwrap_or(0));
+        text += &format!(
+            "\nAddress {}: {missing} of {} answers missing",
+            count(&target["target"]),
+            replies + missing
+        );
+        if let Some(average) = target["average_milliseconds"].as_f64() {
+            text += &format!(", {average:.0} ms on average");
+        }
+    }
     text + "\n\nThis shows what was busy, not what caused a problem.\n"
 }
 
@@ -1049,13 +1067,14 @@ pub fn captured(answer: &Value) -> String {
 pub fn rules(answer: &Value) -> String {
     let rows = items(&answer["rules"]).map(|rule| {
         let limit = match (rule["limit"].as_f64(), rule["unit"].as_str()) {
-            (Some(limit), Some(unit)) if unit.starts_with('%') => format!("{limit}{unit}"),
+            (Some(limit), Some(unit)) if unit.starts_with(['%', '/']) => format!("{limit}{unit}"),
             (Some(limit), Some(unit)) => format!("{limit} {unit}"),
             _ => String::new(),
         };
-        let label = match rule["program"].as_str() {
-            Some(program) => format!("{}: {}", clean(program), name(&rule["label"])),
-            None => name(&rule["label"]),
+        let label = match (rule["program"].as_str(), rule["address"].as_u64()) {
+            (Some(program), _) => format!("{}: {}", clean(program), name(&rule["label"])),
+            (_, Some(number)) => format!("Address {number}: {}", name(&rule["label"])),
+            _ => name(&rule["label"]),
         };
         let yes =
             |value: &Value, yes: &str, no: &str| if value == true { yes } else { no }.to_owned();
@@ -1063,7 +1082,10 @@ pub fn rules(answer: &Value) -> String {
             yes(&rule["on"], "on", "off"),
             label,
             limit,
-            format!("{} s", rule["seconds"]),
+            match rule["address"].is_null() {
+                true => format!("{} s", rule["seconds"]),
+                false => format!("{} in a row", rule["seconds"]),
+            },
             yes(&rule["only_notifies"], "notifies", "captures"),
         ]
     });

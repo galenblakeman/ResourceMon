@@ -16,6 +16,7 @@ use crate::{
 pub enum Part {
     Level,
     Committed,
+    Paging,
     Read,
     Write,
     Response,
@@ -25,13 +26,18 @@ pub enum Part {
 }
 
 /// What is kept as one-minute averages, with the names that files use.
-pub const MEASURES: [(&str, Resource, Part); 18] = [
+pub const MEASURES: [(&str, Resource, Part); 19] = [
     ("cpu_percent", Resource::Cpu, Part::Level),
     ("memory_used_percent", Resource::Memory, Part::Level),
     (
         "memory_committed_percent",
         Resource::Memory,
         Part::Committed,
+    ),
+    (
+        "memory_paging_reads_per_second",
+        Resource::Memory,
+        Part::Paging,
     ),
     ("disk_active_percent", Resource::Disk, Part::Level),
     ("disk_read_bytes_per_second", Resource::Disk, Part::Read),
@@ -132,12 +138,12 @@ fn read(
         }
         Resource::Memory => {
             let memory = &sample.memory;
-            let value = if part == Part::Committed {
-                memory.committed_percent()
-            } else {
-                memory.used_percent()
+            let value = match part {
+                Part::Committed => memory.committed_percent().map(f64::from),
+                Part::Paging => memory.paging,
+                _ => memory.used_percent().map(f64::from),
             };
-            (None, value.map(f64::from))
+            (None, value)
         }
         Resource::Disk | Resource::SecondDisk => {
             let disk = devices.disk(resource, sample);
@@ -179,6 +185,7 @@ pub fn name(devices: &Devices, resource: Resource, part: Part) -> String {
         }
         Part::Level => device,
         Part::Committed => "Committed memory".into(),
+        Part::Paging => "Paging reads".into(),
         Part::Read => format!("{device} read"),
         Part::Write => format!("{device} write"),
         Part::Response => format!("{device} response time"),
@@ -192,6 +199,7 @@ pub fn text(part: Part, value: f64) -> String {
     match part {
         Part::Level | Part::Committed => Unit::Percent.text(value),
         Part::Response => format!("{value:.1} ms"),
+        Part::Paging => format!("{value:.0}/s"),
         Part::Temperature => format::temperature(Some(value as f32)),
         _ => Unit::Rate.text(value),
     }

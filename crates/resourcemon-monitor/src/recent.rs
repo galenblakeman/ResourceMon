@@ -13,7 +13,7 @@ use resourcemon_storage::Header;
 use serde_json::{Value, json};
 
 use crate::{
-    captures::{self, Captures, EXTENSION, Outcome},
+    captures::{self, Captures, EXTENSION, Outcome, ReadServices},
     devices::Devices,
     format,
     measures::MEASURES,
@@ -142,13 +142,15 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// Incidents go to the folder of the app. `settings` decide which devices are watched.
+    /// Incidents go to the folder of the app. `settings` decide which devices are watched, and `services` lists services
+    /// for rules about them.
     pub fn new(
         folder: PathBuf,
         settings: &Monitoring,
         rule: Rule,
         length: Duration,
         most: u32,
+        services: ReadServices,
     ) -> Result<Self, String> {
         new_path(&folder)?;
         let settings = Monitoring {
@@ -163,6 +165,7 @@ impl Watch {
         let mut captures = Captures::default();
         captures.folder = Some(folder);
         captures.on_request = true;
+        captures.read_services = Some(services);
         captures.set_rules(&settings);
         Ok(Self {
             rule,
@@ -206,7 +209,14 @@ impl Watch {
 pub fn rule(metric: &str, limit: Option<f64>, seconds: u32, program: &str) -> Result<Rule, String> {
     let kind: Metric = serde_json::from_value(json!(metric.trim())).map_err(|_| {
         let mut names: Vec<_> = Rule::defaults().iter().map(|rule| rule.metric).collect();
-        names.extend([Metric::ProgramCpu, Metric::ProgramMemory]);
+        names.extend([
+            Metric::ProgramCpu,
+            Metric::ProgramMemory,
+            Metric::ProgramNetwork,
+            Metric::ServiceCpu,
+            Metric::ServiceMemory,
+            Metric::ServiceNetwork,
+        ]);
         names.retain(|metric| !metric.only_alerts());
         let names = names
             .iter()
@@ -222,14 +232,19 @@ pub fn rule(metric: &str, limit: Option<f64>, seconds: u32, program: &str) -> Re
                 .into(),
         );
     }
+    if kind.is_probe() {
+        return Err("Only the app asks addresses. Add this rule in its Preferences.".into());
+    }
     let program = program.trim();
-    if kind.is_program() == program.is_empty() {
+    if kind.is_named() == program.is_empty() {
         let text = if program.is_empty() {
             "needs"
         } else {
             "does not take"
         };
-        return Err(format!("This metric {text} a program."));
+        return Err(format!(
+            "This metric {text} the name of a program or service."
+        ));
     }
     if !(1..=300).contains(&seconds) {
         return Err("The condition must hold for 1 to 300 seconds.".into());
@@ -361,7 +376,15 @@ mod tests {
         let start = |most| {
             let rule = rule("cpu", Some(80.0), 3, "").unwrap();
             let settings = Monitoring::default();
-            Watch::new(folder.path().into(), &settings, rule, 60 * SECOND, most).unwrap()
+            Watch::new(
+                folder.path().into(),
+                &settings,
+                rule,
+                60 * SECOND,
+                most,
+                || None,
+            )
+            .unwrap()
         };
         recent.start_watch(start(1)).unwrap();
         assert!(recent.start_watch(start(1)).is_err());
@@ -425,7 +448,7 @@ mod tests {
         let mut recent = Recent::new(SECOND);
         let rule = rule("not-responding", None, 3, "").unwrap();
         let settings = Monitoring::default();
-        let watch = Watch::new("nowhere".into(), &settings, rule, 5 * SECOND, 1).unwrap();
+        let watch = Watch::new("nowhere".into(), &settings, rule, 5 * SECOND, 1, || None).unwrap();
         recent.start_watch(watch).unwrap();
         for second in 0..5 {
             recent.observe(&snapshot(second, 5.0));
@@ -438,6 +461,8 @@ mod tests {
     #[test]
     fn rules_are_checked() {
         assert!(rule("program-cpu", Some(90.0), 5, "a.exe").is_ok());
+        assert!(rule("service-memory", Some(90.0), 5, "Spooler").is_ok());
+        assert!(rule("paging", Some(500.0), 5, "").is_ok());
         for (metric, limit, seconds, program) in [
             ("cpu", None, 5, ""),
             ("cpu", Some(101.0), 5, ""),
@@ -446,6 +471,8 @@ mod tests {
             ("cpu", Some(50.0), 5, "a.exe"),
             ("program-cpu", Some(50.0), 5, " "),
             ("disk-space", Some(50.0), 5, ""),
+            ("service-stop", None, 5, "Spooler"),
+            ("probe-timeout", None, 5, "1.1.1.1"),
             ("speed", Some(50.0), 5, ""),
         ] {
             assert!(

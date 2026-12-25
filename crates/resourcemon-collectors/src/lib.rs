@@ -300,6 +300,7 @@ struct PlatformSample {
     kernel: Option<f32>,
     committed: Option<u64>,
     commit_limit: Option<u64>,
+    paging: Option<f64>,
     /// By the name `disk_key` returns.
     disks: HashMap<String, DiskActivity>,
 }
@@ -476,6 +477,7 @@ impl SystemCollector {
             swap_used: platform.swap_used,
             committed: platform.committed,
             commit_limit: platform.commit_limit,
+            paging: platform.paging,
         }
     }
 

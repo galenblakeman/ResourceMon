@@ -170,6 +170,7 @@ fn memory(sample: &SystemSample) -> Value {
         "committed_bytes": memory.committed,
         "commit_limit_bytes": memory.commit_limit,
         "committed_percent": number(memory.committed_percent()),
+        "paging_reads_per_second": number(memory.paging),
     })
 }
 
@@ -1146,10 +1147,13 @@ pub fn rules(settings: &Monitoring) -> Value {
         json!({
             "metric": rule.metric,
             "label": captures::name(rule.metric, &devices),
-            "program": (!rule.program.is_empty()).then(|| name(&rule.program)),
+            // An address can tell where someone works, so it has its number instead.
+            "program": (!rule.program.is_empty() && !rule.metric.is_probe()).then(|| name(&rule.program)),
+            "address": captures::address(rule, settings),
             "on": rule.on,
             "limit": limited.then_some(rule.limit),
             "unit": limited.then(|| captures::unit(rule.metric).trim()),
+            // Of a rule for an address, this many answers instead.
             "seconds": rule.seconds,
             "only_notifies": rule.alert_only,
         })

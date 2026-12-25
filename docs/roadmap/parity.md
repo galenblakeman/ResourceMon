@@ -15,9 +15,9 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Feature | App | CLI | MCP | Phase | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Live CPU, memory, GPU, disk and network readings | done | done | done | B | CLI `status`, `cpu`, `memory`, `gpu`, `disk`, `network`. MCP `get_system_snapshot` |
-| Paging and commit pressure | adapted | adapted | adapted | B | Committed memory only, no paging reads |
+| Paging and commit pressure | adapted | adapted | adapted | B | Windows only |
 | Process list: sort, filter, limit | done | done | done | B | CLI `processes`. MCP `list_processes` |
-| Process groups, tree and pins | done | adapted | n/a | B, D | In the monitor: groups, and pins until it closes. No tree |
+| Process groups, tree and pins | done | adapted | n/a | B, D | In the monitor: groups, tree, and pins until it closes |
 | Properties of a process | done | n/a | done | B | MCP `get_process_details`. Command line and user only in the app: [ADR 0006](../adr/0006-command-lines-and-users.md) |
 | End a process | done | n/a | n/a | A | |
 | Suspend, priority, affinity, efficiency mode, memory dumps | done | n/a | n/a | F | Windows only. In the menu More, Control |
@@ -31,13 +31,13 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Compare periods around a moment | done | done | done | B | CLI `moment`. MCP `compare_around_moment` |
 | Saved incidents: list and read | done | done | done | B | MCP `list_incident_bundles`, `read_incident_bundle`. A format of its own |
 | Compare two incidents | n/a | done | done | D | In WinMon's app only through Ask AI. CLI `compare`. MCP `compare_incident_bundles` |
-| Record an incident, watch for one | adapted | done | done | D | App: automatic captures. CLI `record`, `capture`. MCP `record_incident`, `start_`, `stop_incident_watch`, `get_incident_watch_status`. No rules for services or paging |
-| Capture rules and alerts | adapted | adapted | adapted | B | MCP `get_capture_rules`. No rules yet for services, paging or one program's network |
+| Record an incident, watch for one | adapted | done | done | D | App: automatic captures. CLI `record`, `capture`. MCP `record_incident`, `start_`, `stop_incident_watch`, `get_incident_watch_status`. The CLI and MCP cannot watch addresses, nor whether something stopped |
+| Capture rules and alerts | adapted | adapted | adapted | B | MCP `get_capture_rules`. Services, addresses and one program's network on Windows only. A program's network needs the service of ResourceMon |
 | Text reports of captures | dropped | n/a | dropped | | MCP `list_capture_reports`, `read_capture_report`. Incident files hold the same |
 | CSV export | done | done | n/a | B | |
 | Measure for a while, recent live history | done | done | done | D | CLI `sample`. MCP `sample_performance`, `get_performance_history` |
-| Interactive terminal monitor | n/a | adapted | n/a | D | CLI `watch`: four tabs and 30 minutes of history. It does not remember its settings, and pins end with it |
-| Diagnosis of a symptom | n/a | done | done | D, E | CLI `diagnose`. MCP `diagnose_system`. Slow, freeze and crash; the last two on Windows only. It does not look at network probes |
+| Interactive terminal monitor | n/a | adapted | n/a | D | CLI `watch`: four tabs and 30 minutes of history. It remembers its settings, but pins end with it |
+| Diagnosis of a symptom | n/a | done | done | D, E | CLI `diagnose`. MCP `diagnose_system`. Slow, freeze and crash; the last two on Windows only. It adds what addresses answered, without judging it |
 | Services | done | done | done | C | Windows only. MCP `list_services`. Memory is the working set, WinMon shows private bytes |
 | Start, stop and restart a service | done | n/a | n/a | C | Windows only, in the menu More of a service. Asks for administrator rights only when Windows needs them |
 | Connections, owner of a port | done | done | done | C | Windows and Linux. On macOS `sysinfo` does not tell. MCP `get_network_connections`, `get_port_owner` |
@@ -48,7 +48,7 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Temperatures, fans, disk health | adapted | adapted | adapted | E | GPU, disks and disk health on Windows without a service. CPU temperature needs the service and the PawnIO driver there. A chart of the temperatures, Fahrenheit, GPU power, CPU power (with the service), the performance limit, and rules for both limits. Fans, temperatures and voltages of MSI boards with a Nuvoton NCT668x (with the service); no other boards yet, and no hotspot of a GPU. MCP `get_live_resource_health` |
 | Hardware info | done | done | done | E | Windows; elsewhere only what the readings have. CLI `hardware`, and `H` in the monitor. MCP `get_hardware_info`. No serial numbers and no temperatures |
 | Reliability, crashes, system events | done | done | done | E | Windows only. CLI `crashes`, `reliability`. MCP `list_crashes`, `get_system_events` |
-| Network probes | adapted | done | done | E | Windows only, off at first. In the trends of the network, not in detailed history. CLI `network-reliability`. MCP `get_network_reliability`. No capture rules for them |
+| Network probes | adapted | done | done | E | Windows only, off at first. In the trends of the network, not in detailed history. CLI `network-reliability`. MCP `get_network_reliability`. In capture rules and in the diagnosis |
 | Recording while the app is closed | done | done | done | E | Needs the optional service, and is not tested with it yet. Trends, usage and memory growth, not detailed history |
 | Guide, setup of MCP clients | adapted | done | done | F | [One guide](../guide.md), also under Help in the app. No tour that points at the window |
 | 10 languages | done | n/a | n/a | F | Those of WinMon. Translated by a model and not checked by a speaker. The guide, files, the command line and the MCP server stay in English |

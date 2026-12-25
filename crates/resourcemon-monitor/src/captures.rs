@@ -4,13 +4,17 @@ use std::{
     collections::VecDeque,
     fs, io,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, SyncSender},
+    },
     thread::{self, JoinHandle},
     time::{Duration, SystemTime},
 };
 
 use resourcemon_core::{
-    Fired, History, Metric, ProcessSample, Reading, Rules, SystemInfo, SystemSample,
+    Fired, History, Metric, ProbeOutcome, ProcessSample, Reading, Rule, Rules, Service, SystemInfo,
+    SystemSample, service_groups,
 };
 use resourcemon_storage::{Header, Recording};
 
@@ -63,9 +67,44 @@ struct Pending {
     until: f64,
 }
 
+/// Lists the services of this computer, or tells that it cannot.
+pub type ReadServices = fn() -> Option<Vec<Service>>;
+
+/// Lists services on a thread of its own, because Windows takes its time. It ends when this is dropped.
+struct ServiceReader {
+    ask: SyncSender<()>,
+    answers: Receiver<Option<Vec<Service>>>,
+}
+
+impl ServiceReader {
+    fn start(read: ReadServices) -> Option<Self> {
+        let (ask, asked) = mpsc::sync_channel(1);
+        let (send, answers) = mpsc::sync_channel(1);
+        let run = move || while asked.recv().is_ok() && send.send(read()).is_ok() {};
+        let thread = thread::Builder::new().name("services".into()).spawn(run);
+        thread
+            .inspect_err(|error| tracing::warn!("no service is watched: {error}"))
+            .ok()?;
+        Some(Self { ask, answers })
+    }
+
+    /// The list that was asked for last time, and asks for the next one.
+    fn take(&self) -> Option<Vec<Service>> {
+        let latest = self.answers.try_iter().last().flatten();
+        // A full queue means that it still works on the last question.
+        let _ = self.ask.try_send(());
+        latest
+    }
+}
+
 #[derive(Default)]
 pub struct Captures {
     rules: Rules,
+    /// How to list services. Without it, rules for them never hold.
+    pub read_services: Option<ReadServices>,
+    services: Option<ServiceReader>,
+    /// What addresses answered since the last sample.
+    pub answers: Vec<(String, ProbeOutcome)>,
     /// Where incidents go.
     pub folder: Option<PathBuf>,
     /// Whether someone asked for these captures, outside the app.
@@ -96,6 +135,7 @@ impl Captures {
         } else {
             Rules::default()
         };
+        self.services = None;
     }
 
     /// Checks one new sample. Returns what to announce outside the window.
@@ -107,19 +147,30 @@ impl Captures {
         devices: &Devices,
         settings: &Monitoring,
     ) -> Vec<String> {
+        let answers = std::mem::take(&mut self.answers);
         if self.rules.is_empty() {
             return Vec::new();
         }
-        let fired = self.rules.observe(&Reading {
+        if self.services.is_none() && self.rules.needs_services() {
+            self.services = self.read_services.and_then(ServiceReader::start);
+        }
+        let services = self.services.as_ref().and_then(ServiceReader::take);
+        let services = services.zip(processes);
+        let services = services.map(|(all, processes)| service_groups(&all, processes, true));
+        let mut fired = self.rules.observe(&Reading {
             elapsed: sample.elapsed,
             interval: settings.interval(),
             machine: &|metric| value(metric, devices, sample),
             processes,
             logical_processors: info.logical_processors.max(1),
+            services: services.as_deref(),
         });
+        for (address, outcome) in answers {
+            fired.extend(self.rules.answer(&address, outcome, sample.elapsed));
+        }
         let mut announced = Vec::new();
         for fired in fired {
-            let text = describe(&fired, devices);
+            let text = describe(&fired, devices, settings);
             self.count += 1;
             let number = self.count;
             let mut outcome = Outcome::Alert;
@@ -132,7 +183,7 @@ impl Captures {
                     header: Header {
                         saved: sample.time,
                         // Other programs read it too.
-                        reason: lang::in_english(|| describe(&fired, devices)),
+                        reason: lang::in_english(|| describe(&fired, devices, settings)),
                         resource: resource(fired.rule.metric).key().into(),
                         moment: Some(fired.peak_at),
                         interval_ms: settings.interval_ms,
@@ -354,7 +405,11 @@ pub fn review(recording: Recording) -> (Header, History, Devices) {
 /// The resource to show first for what a rule noticed.
 fn resource(metric: Metric) -> Resource {
     match metric {
-        Metric::Memory | Metric::Committed | Metric::ProgramMemory => Resource::Memory,
+        Metric::Memory
+        | Metric::Committed
+        | Metric::Paging
+        | Metric::ProgramMemory
+        | Metric::ServiceMemory => Resource::Memory,
         Metric::Disk | Metric::DiskResponse | Metric::DiskSpace | Metric::DiskTemperature => {
             Resource::Disk
         }
@@ -362,7 +417,11 @@ fn resource(metric: Metric) -> Resource {
         | Metric::SecondDiskResponse
         | Metric::SecondDiskSpace
         | Metric::SecondDiskTemperature => Resource::SecondDisk,
-        Metric::Network => Resource::Network,
+        Metric::Network
+        | Metric::ProgramNetwork
+        | Metric::ServiceNetwork
+        | Metric::ProbeSlow
+        | Metric::ProbeTimeout => Resource::Network,
         Metric::Gpu | Metric::GpuTemperature | Metric::GpuHot => Resource::Gpu,
         _ => Resource::Cpu,
     }
@@ -375,6 +434,7 @@ pub fn value(metric: Metric, devices: &Devices, sample: &SystemSample) -> Option
         Metric::Cpu => sample.cpu.total.map(f64::from),
         Metric::Memory => sample.memory.used_percent().map(f64::from),
         Metric::Committed => sample.memory.committed_percent().map(f64::from),
+        Metric::Paging => sample.memory.paging,
         Metric::Disk | Metric::SecondDisk => disk?.active.map(f64::from),
         Metric::DiskResponse | Metric::SecondDiskResponse => disk?.response_ms,
         Metric::DiskSpace | Metric::SecondDiskSpace => {
@@ -395,6 +455,14 @@ pub fn value(metric: Metric, devices: &Devices, sample: &SystemSample) -> Option
     }
 }
 
+/// The number that Preferences gives to the address of a rule. Incident files and other programs get only this, because
+/// an address can tell where someone works.
+pub fn address(rule: &Rule, settings: &Monitoring) -> Option<usize> {
+    let mut known = settings.probe_targets.iter();
+    let place = known.position(|target| target.eq_ignore_ascii_case(&rule.program));
+    place.filter(|_| rule.metric.is_probe()).map(|at| at + 1)
+}
+
 /// What a rule watches, for lists.
 pub fn name(metric: Metric, devices: &Devices) -> String {
     let disk = |second| {
@@ -412,6 +480,7 @@ pub fn name(metric: Metric, devices: &Devices) -> String {
         Metric::Cpu => "CPU".into(),
         Metric::Memory => tr("Memory").into(),
         Metric::Committed => tr("Committed memory").into(),
+        Metric::Paging => tr("Paging reads").into(),
         Metric::Disk | Metric::SecondDisk => {
             tf!("{disk} activity", disk = disk(metric == Metric::SecondDisk))
         }
@@ -437,8 +506,12 @@ pub fn name(metric: Metric, devices: &Devices) -> String {
         Metric::Gpu => "GPU".into(),
         Metric::AnyProgram => tr("Any one program, CPU").into(),
         Metric::NotResponding => tr("Any app not responding").into(),
-        Metric::ProgramCpu => "CPU".into(),
-        Metric::ProgramMemory => tr("Memory").into(),
+        Metric::ProgramCpu | Metric::ServiceCpu => "CPU".into(),
+        Metric::ProgramMemory | Metric::ServiceMemory => tr("Memory").into(),
+        Metric::ProgramNetwork | Metric::ServiceNetwork => tr("Network").into(),
+        Metric::ServiceStop => tr("Service stop").into(),
+        Metric::ProbeSlow => tr("Slow answers").into(),
+        Metric::ProbeTimeout => tr("No answer").into(),
         Metric::ProgramExit => tr("Program exit").into(),
     }
 }
@@ -446,21 +519,27 @@ pub fn name(metric: Metric, devices: &Devices) -> String {
 /// The unit of a limit.
 pub fn unit(metric: Metric) -> &'static str {
     match metric {
-        Metric::DiskResponse | Metric::SecondDiskResponse => " ms",
-        Metric::Network => " Mbit/s",
-        Metric::AnyProgram | Metric::ProgramCpu => tr("% of one processor"),
-        Metric::ProgramMemory => " MiB",
+        Metric::DiskResponse | Metric::SecondDiskResponse | Metric::ProbeSlow => " ms",
+        Metric::Paging => "/s",
+        Metric::Network | Metric::ProgramNetwork | Metric::ServiceNetwork => " Mbit/s",
+        Metric::AnyProgram | Metric::ProgramCpu | Metric::ServiceCpu => tr("% of one processor"),
+        Metric::ProgramMemory | Metric::ServiceMemory => " MiB",
         Metric::DiskSpace | Metric::SecondDiskSpace => " GiB",
         Metric::CpuTemperature
         | Metric::GpuTemperature
         | Metric::DiskTemperature
         | Metric::SecondDiskTemperature => " °C",
-        Metric::NotResponding | Metric::ProgramExit | Metric::CpuLimited | Metric::GpuHot => "",
+        Metric::NotResponding
+        | Metric::ProgramExit
+        | Metric::ServiceStop
+        | Metric::ProbeTimeout
+        | Metric::CpuLimited
+        | Metric::GpuHot => "",
         _ => "%",
     }
 }
 
-fn describe(fired: &Fired, devices: &Devices) -> String {
+fn describe(fired: &Fired, devices: &Devices, settings: &Monitoring) -> String {
     let rule = &fired.rule;
     let unit = unit(rule.metric);
     let program = fired.program.clone().unwrap_or_else(|| Arc::from(""));
@@ -472,6 +551,30 @@ fn describe(fired: &Fired, devices: &Devices) -> String {
             seconds
         ),
         Metric::ProgramExit => tf!("{program} has not run for {seconds} s", program, seconds),
+        Metric::ServiceStop => tf!(
+            "The service {service} has been stopped for {seconds} s",
+            service = program,
+            seconds
+        ),
+        Metric::ProbeSlow | Metric::ProbeTimeout => {
+            let number = address(rule, settings).unwrap_or_default();
+            let address = tf!("Address {number}", number);
+            if rule.metric == Metric::ProbeTimeout {
+                tf!(
+                    "{address} did not answer {count} times in a row",
+                    address,
+                    count = seconds
+                )
+            } else {
+                tf!(
+                    "{address} took longer than {limit} ms {count} times in a row, at most {peak} ms",
+                    address,
+                    limit = rule.limit,
+                    count = seconds,
+                    peak = format!("{:.0}", fired.peak)
+                )
+            }
+        }
         Metric::CpuLimited | Metric::GpuHot => {
             let name = name(rule.metric, devices);
             tf!("{name} for {seconds} s", name, seconds)
@@ -488,13 +591,18 @@ fn describe(fired: &Fired, devices: &Devices) -> String {
         }
         metric => {
             let name = match metric {
-                Metric::ProgramMemory => tf!("{program} memory", program),
-                Metric::AnyProgram | Metric::ProgramCpu => format!("{program} CPU"),
+                Metric::ProgramMemory | Metric::ServiceMemory => tf!("{program} memory", program),
+                Metric::ProgramNetwork | Metric::ServiceNetwork => {
+                    tf!("{program} network", program)
+                }
+                Metric::AnyProgram | Metric::ProgramCpu | Metric::ServiceCpu => {
+                    format!("{program} CPU")
+                }
                 metric => name(metric, devices),
             };
             let peak = fired.peak;
             let short = match metric {
-                Metric::AnyProgram | Metric::ProgramCpu => "%",
+                Metric::AnyProgram | Metric::ProgramCpu | Metric::ServiceCpu => "%",
                 _ => unit,
             };
             tf!(
@@ -608,6 +716,61 @@ mod tests {
             format!("{announced:?}").contains("CPU held back for 1 s"),
             "{announced:?}"
         );
+    }
+
+    #[test]
+    fn an_address_is_only_a_number_outside_the_preferences() {
+        let mut rule = Rule::new(Metric::ProbeTimeout, 1.0, 2);
+        (rule.on, rule.program) = (true, "intranet.example.com".into());
+        let mut settings = settings(vec![rule]);
+        settings.probe_targets = vec!["1.1.1.1".into(), "intranet.example.com".into()];
+        let mut captures = Captures::new(Some(Path::new("unused")), &settings);
+        let (info, devices) = (SystemInfo::default(), Devices::default());
+        for second in 0..2 {
+            let answer = ("intranet.example.com".to_owned(), ProbeOutcome::Timeout);
+            captures.answers.push(answer);
+            captures.observe(&sample(second, 5.0), None, &info, &devices, &settings);
+        }
+        let expected = "Address 2 did not answer 2 times in a row";
+        assert_eq!(captures.notes[0].text, expected);
+        assert_eq!(captures.pending[0].header.reason, expected);
+        assert_eq!(captures.pending[0].header.resource, "network");
+    }
+
+    #[test]
+    fn a_service_that_stops_is_announced() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static STOPS: AtomicBool = AtomicBool::new(false);
+        fn read() -> Option<Vec<Service>> {
+            let stopped = STOPS.load(Ordering::Relaxed);
+            Some(vec![Service {
+                name: "Spooler".into(),
+                title: String::new(),
+                state: if stopped { "stopped" } else { "running" },
+                pid: None,
+                start: None,
+                triggered: false,
+                stoppable: true,
+            }])
+        }
+        let mut rule = Rule::new(Metric::ServiceStop, 1.0, 1);
+        (rule.on, rule.program) = (true, "spooler".into());
+        let settings = settings(vec![rule]);
+        let mut captures = Captures::new(None, &settings);
+        captures.read_services = Some(read);
+        let (info, devices) = (SystemInfo::default(), Devices::default());
+        for second in 0..200 {
+            STOPS.store(second > 20, Ordering::Relaxed);
+            let sample = sample(second, 5.0);
+            let announced = captures.observe(&sample, Some(&[]), &info, &devices, &settings);
+            if let Some(text) = announced.first() {
+                assert!(second > 20);
+                assert_eq!(text, "The service spooler has been stopped for 1 s");
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("nothing was announced");
     }
 
     #[test]

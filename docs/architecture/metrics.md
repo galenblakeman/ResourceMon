@@ -8,6 +8,7 @@ zero.
 | CPU, total and per logical processor | Share of time not idle | yes | yes | yes |
 | CPU clock | Effective speed, which rises above the rated one while boosting | yes | mean of all processors | no |
 | CPU kernel time, committed memory, disk response time | As Windows counts them | yes | no | no |
+| Paging reads | How often in a second the disk was read to bring memory back. Files that programs map into memory count too | yes | no | no |
 | Process CPU | Share of the **whole machine**, as in Task Manager and WinMon | yes | yes | own processes |
 | Process memory | Working set or resident memory, including shared pages | yes | yes | own processes |
 | Memory | Total, in use, available | yes | yes | yes |

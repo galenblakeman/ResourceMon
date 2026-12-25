@@ -28,12 +28,17 @@ const PROGRAMS: usize = 5;
 
 /// What can slow a computer down, with the measure that is saved for longer and what ranks programs.
 /// Traffic is not among them, because how much a connection can carry is not known.
-const CHECKS: [(Metric, &str, SortKey); 8] = [
+const CHECKS: [(Metric, &str, SortKey); 9] = [
     (Metric::Cpu, "cpu_percent", SortKey::Cpu),
     (Metric::Memory, "memory_used_percent", SortKey::Memory),
     (
         Metric::Committed,
         "memory_committed_percent",
+        SortKey::Memory,
+    ),
+    (
+        Metric::Paging,
+        "memory_paging_reads_per_second",
         SortKey::Memory,
     ),
     (Metric::Disk, "disk_active_percent", SortKey::Io),
@@ -212,8 +217,33 @@ pub fn incident(recording: Recording) -> Result<Value, String> {
     recorded("incident", &history, &devices, range, processors, None)
 }
 
+/// Adds what the addresses in the settings answered around a minute, if the app asked them then. A finding would say
+/// too much, because an address can stay silent for its own reasons.
+pub fn add_answers(value: &mut Value, saved: &Saved, minutes: (i64, i64)) {
+    let answers = saved
+        .reader()
+        .and_then(|reader| reader.probes(minutes.0, minutes.1));
+    let answers = answers.unwrap_or_default();
+    let targets = report::network_reliability(&answers, &saved.settings, minutes)["targets"].take();
+    let is_empty = targets.as_array().is_none_or(Vec::is_empty);
+    value["network_answers"] = if is_empty { Value::Null } else { targets };
+}
+
+/// The minutes whose answers belong to a question about now.
+pub fn latest_minutes(now: SystemTime) -> (i64, i64) {
+    let minute = milliseconds(now).div_euclid(60_000);
+    (minute - 4, minute + 1)
+}
+
 /// What was busy around a time in the saved history of the app: its samples if it kept them, or its minutes.
 pub fn past(saved: &Saved, at: SystemTime, now: SystemTime) -> Result<Value, String> {
+    let mut value = resources(saved, at, now)?;
+    let minute = milliseconds(at).div_euclid(60_000);
+    add_answers(&mut value, saved, (minute - 1, minute + 2));
+    Ok(value)
+}
+
+fn resources(saved: &Saved, at: SystemTime, now: SystemTime) -> Result<Value, String> {
     let ago = (milliseconds(at) - milliseconds(now)) as f64 / 1_000.0;
     if ago > 0.0 {
         return Err("That time is in the future.".into());
@@ -468,6 +498,34 @@ mod tests {
         assert_eq!(answer["findings"][0]["device"], "C:");
         assert_eq!(answer["unavailable"], json!(["gpu"]));
         assert!(by_minutes(&trends[1..], 10).is_err());
+    }
+
+    #[test]
+    fn answers_around_the_moment_are_added_without_their_address() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut saved = Saved::at(&folder.path().join("settings.toml")).unwrap();
+        saved.settings.probe_targets = vec!["intranet.example.com".into()];
+        let storage = resourcemon_storage::Storage::open(folder.path(), None, || {});
+        // Older ones than some days would be deleted at once.
+        let now = milliseconds(SystemTime::now()).div_euclid(60_000);
+        let answers = [now - 60, now].map(|minute| resourcemon_core::Probes {
+            minute,
+            target: "intranet.example.com".into(),
+            replies: 1,
+            timeouts: 3,
+            unavailable: 0,
+            total: 20.0,
+            slowest: Some(20.0),
+        });
+        storage.save_probes(answers.into());
+        drop(storage);
+        let mut value = json!({});
+        add_answers(&mut value, &saved, (now - 61, now - 58));
+        assert_eq!(value["network_answers"].as_array().unwrap().len(), 1);
+        assert_eq!(value["network_answers"][0]["timeouts"], 3);
+        assert!(!value.to_string().contains("intranet"));
+        add_answers(&mut value, &saved, (now - 50, now - 40));
+        assert_eq!(value["network_answers"], Value::Null);
     }
 
     #[test]

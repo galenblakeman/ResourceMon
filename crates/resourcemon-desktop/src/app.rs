@@ -139,7 +139,8 @@ impl App {
         process_page.set_pinned(&store.settings.pinned);
         let keeper = Keeper::new(ctx, &store);
         let folder = store.path().and_then(Path::parent);
-        let captures = Captures::new(folder, &store.settings.monitoring);
+        let mut captures = Captures::new(folder, &store.settings.monitoring);
+        captures.read_services = Some(resourcemon_collectors::services);
         Self {
             readings: Readings {
                 info: Arc::default(),
@@ -296,7 +297,7 @@ impl App {
             readings.info = snapshot.info;
             process_page.observe(snapshot.processes.as_mut(), &system, interval);
             *devices = Devices::new(&settings.monitoring, &system);
-            keeper.observe(&system, devices, &settings.monitoring);
+            captures.answers = keeper.observe(&system, devices, &settings.monitoring);
             let processes = snapshot.processes.as_deref();
             let info = &readings.info;
             let monitoring = &settings.monitoring;
@@ -2163,6 +2164,55 @@ mod tests {
         harness.get_by_label("Captures").click();
         harness.run();
         harness.get_by_label("The rules have not noticed anything yet.");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn services_and_addresses_can_be_watched() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        let monitoring = &mut harness.state_mut().store.settings.monitoring;
+        (monitoring.capture, monitoring.probe) = (true, true);
+        monitoring.probe_targets = vec!["192.0.2.1".into()];
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+        harness.run();
+        harness.get_by_label("Automatic captures").click();
+        harness.run();
+        for kind in ["Service: stopped", "Address: no answer"] {
+            // It is below the visible part, where its list would not open.
+            harness
+                .get_by_role_and_label(Role::ComboBox, "What to watch")
+                .scroll_to_me();
+            harness.run();
+            harness
+                .get_by_role_and_label(Role::ComboBox, "What to watch")
+                .click();
+            harness.run();
+            // Only a click of the mouse closes the list.
+            harness.get_by_label(kind).scroll_to_me();
+            harness.run();
+            harness.get_by_label(kind).click();
+            harness.run();
+            if kind.starts_with("Service") {
+                harness.get_by_label("Service").focus();
+                harness.run();
+                harness.get_by_label("Service").type_text("Spooler");
+                harness.run();
+            }
+            let right = |label| harness.get_by_label(label).rect().right();
+            assert!(right("Add") <= right("Save"), "the row fits");
+            harness.get_by_label("Add").click_accesskit();
+            harness.run();
+        }
+        harness.get_by_label("Spooler: Service stop");
+        harness.get_by_label("192.0.2.1: No answer");
+        harness.get_by_label("Save").click();
+        harness.run();
+        let rules = &harness.state().store.settings.monitoring.rules;
+        let [.., service, address] = &rules[..] else {
+            panic!("{rules:?}");
+        };
+        assert!(service.alert_only && !address.alert_only);
+        assert_eq!((&*address.program, address.seconds), ("192.0.2.1", 3));
     }
 
     #[test]

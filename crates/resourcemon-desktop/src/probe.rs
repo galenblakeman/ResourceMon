@@ -20,6 +20,8 @@ pub struct Prober {
     targets: Vec<String>,
     /// The present minute, one entry for each address that was asked.
     minute: Vec<Probes>,
+    /// What the last call of `take` heard, for rules.
+    pub heard: Vec<(String, ProbeOutcome)>,
 }
 
 impl Prober {
@@ -54,6 +56,7 @@ impl Prober {
             _stop: stop,
             targets,
             minute: Vec::new(),
+            heard: Vec::new(),
         })
     }
 
@@ -70,8 +73,10 @@ impl Prober {
         let now = milliseconds(now).div_euclid(60_000);
         let over = self.minute.first().is_some_and(|one| one.minute != now);
         let finished = if over { self.finish() } else { Vec::new() };
+        self.heard.clear();
         for (index, outcome) in self.answers.try_iter() {
             let target = &self.targets[index];
+            self.heard.push((target.clone(), outcome));
             let place = self.minute.iter().position(|one| one.target == *target);
             let place = place.unwrap_or_else(|| {
                 self.minute.push(Probes {

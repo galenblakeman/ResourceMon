@@ -82,8 +82,9 @@ Decided by the owner on 24 December 2026:
 - **Checked on one PC:** a sample of 20 seconds beside one of WinMon gave the same averages for the processor and memory
   within 0.1 points. Both found nothing at its limit. No real slowdown was at hand, so a diagnosis with findings was only
   tested with made-up readings. The monitor was driven with keys in a real Windows console.
-- **Left out:** settings of the monitor that last, and capture rules for services, paging and
-  temperature.
+- **Compared again on 25 December 2026**, a second apart: memory, committed memory, free space, temperatures, and the five
+  largest processes with their threads and handles were the same as WinMon's. So were the groups of services, except that
+  WinMon counts their private memory and ResourceMon their working set. Both diagnoses found nothing at its limit.
 - **Not checked:** the monitor in a terminal on macOS or Linux.
 
 ## Phase E
@@ -95,7 +96,7 @@ Decided by the owner on 24 December 2026:
   error. ResourceMon counts that number only from drivers of drives.
 - **Network probes** ran for 24 seconds in the real app, against this computer and an address that never answers. Both were
   recorded as they should be.
-- **Left out:** probes in detailed history, in capture rules and in the diagnosis; whether a certificate was revoked.
+- **Left out:** probes in detailed history; whether a certificate was revoked.
 - **Needs the optional service, and the owner's consent to install it:** traffic by app, temperatures, fans, disk health,
   and recording while the app is closed.
 - **macOS and Linux** have none of this but a short Hardware Info. It was not looked at there.
@@ -146,7 +147,7 @@ Ctrl+Alt+Shift+M and not WinMon's Ctrl+Shift+M, so that both programs can run. C
 not work under Wayland. High contrast was checked with made-up colors, not by turning on that mode in Windows, and
 keeps the colors of resources where WinMon uses only the text color.
 
-Left out of stage 5 for now: disk tracing, and rules for paging and for one program's network traffic. Rules for temperatures and services come with phases C and E. Notifications
+Left out of stage 5 for now: disk tracing. Notifications
 use the icon in the notification area on Windows. Elsewhere the program asks for attention in the Dock or task bar.
 Memory passes the 100 MB target by about 0.5 MB after ten minutes with the default 30 minutes of history. See the
 [measurements](../benchmarks/results.md).

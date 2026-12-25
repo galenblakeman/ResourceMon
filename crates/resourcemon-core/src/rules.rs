@@ -8,9 +8,9 @@ use std::{collections::HashMap, ops::RangeInclusive, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ProcessSample, Usage, group};
+use crate::{ProbeOutcome, ProcessSample, RUNNING, STOPPED, ServiceGroup, Usage, group, is_target};
 
-/// Rules about a named program that one metric can have.
+/// Rules about a named program, service or address that one metric can have.
 pub const MAX_PROGRAMS: usize = 8;
 
 /// What a rule watches.
@@ -21,6 +21,8 @@ pub enum Metric {
     Cpu,
     Memory,
     Committed,
+    /// Times a second that the disk was read to bring memory back.
+    Paging,
     /// Percent of the time that the volume was busy.
     Disk,
     SecondDisk,
@@ -38,8 +40,20 @@ pub enum Metric {
     ProgramCpu,
     /// Mebibytes.
     ProgramMemory,
+    /// Megabits per second in the busier direction.
+    ProgramNetwork,
     /// Holds once a program that ran is gone.
     ProgramExit,
+    /// As those of programs, for a service that does not share its process.
+    ServiceCpu,
+    ServiceMemory,
+    ServiceNetwork,
+    /// Holds once a service that ran is stopped.
+    ServiceStop,
+    /// Milliseconds until an address answers. The duration counts answers, not seconds.
+    ProbeSlow,
+    /// Holds while an address does not answer, counted in the same way.
+    ProbeTimeout,
     /// Free gibibytes. Holds below the limit.
     DiskSpace,
     SecondDiskSpace,
@@ -55,19 +69,40 @@ pub enum Metric {
 }
 
 impl Metric {
-    /// Whether its rules name a program. There can be several of them.
+    /// Whether its rules name something to watch. There can be several of them.
+    pub fn is_named(self) -> bool {
+        self.is_program() || self.is_service() || self.is_probe()
+    }
+
     pub fn is_program(self) -> bool {
         matches!(
             self,
-            Self::ProgramCpu | Self::ProgramMemory | Self::ProgramExit
+            Self::ProgramCpu | Self::ProgramMemory | Self::ProgramNetwork | Self::ProgramExit
         )
+    }
+
+    pub fn is_service(self) -> bool {
+        matches!(
+            self,
+            Self::ServiceCpu | Self::ServiceMemory | Self::ServiceNetwork | Self::ServiceStop
+        )
+    }
+
+    /// Whether it is about the answers of an address.
+    pub fn is_probe(self) -> bool {
+        matches!(self, Self::ProbeSlow | Self::ProbeTimeout)
+    }
+
+    /// Whether it means something only after what it names was seen to run.
+    fn is_end(self) -> bool {
+        matches!(self, Self::ProgramExit | Self::ServiceStop)
     }
 
     /// Whether it only notifies, because what led to it is not in the readings.
     pub fn only_alerts(self) -> bool {
         matches!(
             self,
-            Self::ProgramExit | Self::DiskSpace | Self::SecondDiskSpace
+            Self::ProgramExit | Self::ServiceStop | Self::DiskSpace | Self::SecondDiskSpace
         )
     }
 
@@ -75,7 +110,12 @@ impl Metric {
     pub fn has_limit(self) -> bool {
         !matches!(
             self,
-            Self::NotResponding | Self::ProgramExit | Self::CpuLimited | Self::GpuHot
+            Self::NotResponding
+                | Self::ProgramExit
+                | Self::ServiceStop
+                | Self::ProbeTimeout
+                | Self::CpuLimited
+                | Self::GpuHot
         )
     }
 
@@ -89,14 +129,24 @@ impl Metric {
             | Self::SecondDisk
             | Self::Gpu => 100.0,
             Self::DiskResponse | Self::SecondDiskResponse => 60_000.0,
-            Self::Network => 100_000.0,
-            Self::AnyProgram | Self::ProgramCpu => 25_600.0,
-            Self::ProgramMemory | Self::DiskSpace | Self::SecondDiskSpace => 1_048_576.0,
+            Self::Paging => 1_000_000.0,
+            Self::Network | Self::ProgramNetwork | Self::ServiceNetwork => 100_000.0,
+            Self::AnyProgram | Self::ProgramCpu | Self::ServiceCpu => 25_600.0,
+            // After a second it counts as no answer.
+            Self::ProbeSlow => 999.0,
+            Self::ProgramMemory | Self::ServiceMemory | Self::DiskSpace | Self::SecondDiskSpace => {
+                1_048_576.0
+            }
             Self::CpuTemperature
             | Self::GpuTemperature
             | Self::DiskTemperature
             | Self::SecondDiskTemperature => 150.0,
-            Self::NotResponding | Self::ProgramExit | Self::CpuLimited | Self::GpuHot => 1.0,
+            Self::NotResponding
+            | Self::ProgramExit
+            | Self::ServiceStop
+            | Self::ProbeTimeout
+            | Self::CpuLimited
+            | Self::GpuHot => 1.0,
         };
         0.1..=highest
     }
@@ -108,7 +158,7 @@ pub struct Rule {
     pub on: bool,
     pub limit: f64,
     pub seconds: u32,
-    /// The name of a program, for metrics that need one.
+    /// The name of a program or service, or an address, for metrics that need one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub program: String,
     /// Whether it only notifies, and captures nothing.
@@ -128,13 +178,14 @@ impl Rule {
         }
     }
 
-    /// One rule for each metric that needs no program, in the order to show them. CPU is on, so that turning on the
+    /// One rule for each metric that needs no name, in the order to show them. CPU is on, so that turning on the
     /// feature does something.
     pub fn defaults() -> Vec<Self> {
         let mut rules: Vec<Self> = [
             (Metric::Cpu, 90.0, 10),
             (Metric::Memory, 90.0, 30),
             (Metric::Committed, 90.0, 30),
+            (Metric::Paging, 100.0, 30),
             (Metric::Disk, 95.0, 15),
             (Metric::SecondDisk, 95.0, 15),
             (Metric::DiskResponse, 25.0, 10),
@@ -181,8 +232,11 @@ impl Rule {
                 default.program.clear();
             }
         }
-        for rule in rules.iter().filter(|rule| rule.metric.is_program()) {
+        for rule in rules.iter().filter(|rule| rule.metric.is_named()) {
             let rule = sane(rule, 90.0);
+            if rule.metric.is_probe() && !is_target(&rule.program) {
+                continue;
+            }
             let mut same = all.iter().filter(|other| other.metric == rule.metric);
             let known = same
                 .clone()
@@ -218,13 +272,15 @@ pub struct Reading<'a> {
     /// `None` when they could not be read.
     pub processes: Option<&'a [ProcessSample]>,
     pub logical_processors: usize,
+    /// `None` when they could not be read, or no rule needs them.
+    pub services: Option<&'a [ServiceGroup]>,
 }
 
 /// A rule whose condition held for its duration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fired {
     pub rule: Rule,
-    /// The program that did it, if one did.
+    /// The program that did it, or the service or address that it is about.
     pub program: Option<Arc<str>>,
     /// The highest value while it held, or the lowest for free space.
     pub peak: f64,
@@ -268,6 +324,8 @@ struct State {
     rule: Rule,
     fired: Option<f64>,
     machine: Run,
+    /// How many answers of its address were counted.
+    answers: f64,
     /// For metrics that watch every program. Holds only those that matter now.
     programs: HashMap<Arc<str>, Run>,
 }
@@ -283,10 +341,11 @@ pub struct Rules {
 impl Rules {
     pub fn new(rules: &[Rule], cooldown: Duration) -> Self {
         let states = rules.iter().filter(|rule| rule.on).map(|rule| State {
-            // A program must be seen before its exit means anything.
-            machine: Run::new(rule.metric != Metric::ProgramExit),
+            // It must be seen to run before its end means anything.
+            machine: Run::new(!rule.metric.is_end()),
             rule: rule.clone(),
             fired: None,
+            answers: 0.0,
             programs: HashMap::new(),
         });
         Self {
@@ -297,6 +356,50 @@ impl Rules {
 
     pub fn is_empty(&self) -> bool {
         self.states.is_empty()
+    }
+
+    /// Whether a reading should have services.
+    pub fn needs_services(&self) -> bool {
+        self.states
+            .iter()
+            .any(|state| state.rule.metric.is_service())
+    }
+
+    /// Takes one answer of an address, or that there was none, and returns the rules that it completed.
+    pub fn answer(&mut self, address: &str, outcome: ProbeOutcome, elapsed: f64) -> Vec<Fired> {
+        let mut fired = Vec::new();
+        for state in &mut self.states {
+            let rule = &state.rule;
+            if !rule.metric.is_probe() || !rule.program.eq_ignore_ascii_case(address) {
+                continue;
+            }
+            let value = match (rule.metric, outcome) {
+                (Metric::ProbeSlow, ProbeOutcome::Reply(milliseconds)) => Some(milliseconds),
+                (Metric::ProbeTimeout, ProbeOutcome::Reply(_)) => Some(0.0),
+                (Metric::ProbeTimeout, ProbeOutcome::Timeout) => Some(1.0),
+                _ => None,
+            };
+            state.answers += 1.0;
+            // Each answer stands for one second, so that the duration counts them.
+            let step = Step {
+                rule,
+                elapsed: state.answers,
+                interval: 1.0,
+                cooling: state
+                    .fired
+                    .is_some_and(|fired| elapsed - fired < self.cooldown),
+            };
+            if let Some((peak, _)) = step.advance(&mut state.machine, value) {
+                fired.push(Fired {
+                    program: Some(rule.program.as_str().into()),
+                    rule: rule.clone(),
+                    peak,
+                    peak_at: elapsed,
+                });
+                state.fired = Some(elapsed);
+            }
+        }
+        fired
     }
 
     /// Takes one reading, and returns the rules that it completed.
@@ -313,7 +416,8 @@ impl Rules {
             _ => None,
         };
         let mut fired = Vec::new();
-        for state in &mut self.states {
+        let answers = |state: &&mut State| !state.rule.metric.is_probe();
+        for state in self.states.iter_mut().filter(answers) {
             let processors = reading.logical_processors as f64;
             match state.rule.metric {
                 Metric::AnyProgram => {
@@ -334,10 +438,12 @@ impl Rules {
                                 groups.find(|(name, ..)| is_program(name, &state.rule.program));
                             match metric {
                                 Metric::ProgramExit => Some(f64::from(u8::from(found.is_none()))),
-                                Metric::ProgramCpu => Some(f64::from(found?.1.cpu?) * processors),
-                                _ => Some(found?.1.memory? as f64 / f64::from(1 << 20)),
+                                metric => used(metric, &found?.1, processors),
                             }
                         })
+                    } else if metric.is_service() {
+                        let groups = reading.services.unwrap_or_default();
+                        service(metric, &state.rule.program, groups, processors)
                     } else {
                         (reading.machine)(metric)
                     };
@@ -346,7 +452,7 @@ impl Rules {
                         state.fired = Some(reading.elapsed);
                         fired.push(Fired {
                             program: metric
-                                .is_program()
+                                .is_named()
                                 .then(|| state.rule.program.as_str().into()),
                             rule: state.rule.clone(),
                             peak,
@@ -357,6 +463,35 @@ impl Rules {
             }
         }
         fired
+    }
+}
+
+/// What a program or service uses, in the unit of the limit.
+fn used(metric: Metric, usage: &Usage, processors: f64) -> Option<f64> {
+    match metric {
+        Metric::ProgramCpu | Metric::ServiceCpu => Some(f64::from(usage.cpu?) * processors),
+        Metric::ProgramMemory | Metric::ServiceMemory => {
+            Some(usage.memory? as f64 / f64::from(1 << 20))
+        }
+        _ => Some(usage.received?.max(usage.sent?) * 8.0 / 1e6),
+    }
+}
+
+fn service(metric: Metric, name: &str, groups: &[ServiceGroup], processors: f64) -> Option<f64> {
+    let is_wanted = |one: &crate::Service| one.name.eq_ignore_ascii_case(name);
+    let group = groups
+        .iter()
+        .find(|group| group.services.iter().any(is_wanted))?;
+    if metric != Metric::ServiceStop {
+        // What several services use together says nothing about one of them.
+        let alone = group.services.len() == 1;
+        return used(metric, &group.usage, processors).filter(|_| alone);
+    }
+    // Anything between, such as paused, proves neither.
+    match group.services.iter().find(|one| is_wanted(one))?.state {
+        RUNNING => Some(0.0),
+        STOPPED => Some(1.0),
+        _ => None,
     }
 }
 
@@ -446,7 +581,9 @@ impl<'a> Step<'a> {
         let (holds, clear) = match self.rule.metric {
             metric if !metric.has_limit() => (value >= 1.0, value < 1.0),
             Metric::DiskSpace | Metric::SecondDiskSpace => (value < limit, value > limit * 1.1),
-            Metric::Network => (value > limit, value < limit * 0.9),
+            Metric::Network | Metric::ProgramNetwork | Metric::ServiceNetwork => {
+                (value > limit, value < limit * 0.9)
+            }
             // Never more than half the limit, so that a low one can be left again.
             _ => (value > limit, value < limit - (limit / 2.0).min(5.0)),
         };
@@ -481,9 +618,8 @@ impl<'a> Step<'a> {
             Level::Clear => {
                 run.holding = None;
                 let since = *run.clear.get_or_insert(now);
-                // Seeing a program once proves that it runs.
-                run.armed |= self.rule.metric == Metric::ProgramExit
-                    || long_enough(since, self.rule.seconds);
+                // Seeing it once proves that it runs.
+                run.armed |= self.rule.metric.is_end() || long_enough(since, self.rule.seconds);
             }
             Level::Holds => {
                 run.clear = None;
@@ -530,6 +666,7 @@ mod tests {
                 machine: &|_| value,
                 processes: None,
                 logical_processors: 4,
+                services: None,
             };
             if !rules.observe(&reading).is_empty() {
                 times.push(second);
@@ -565,6 +702,7 @@ mod tests {
             machine: &|_| None,
             processes,
             logical_processors: 4,
+            services: None,
         })
     }
 
@@ -679,6 +817,132 @@ mod tests {
     }
 
     #[test]
+    fn traffic_of_a_program_counts_in_the_busier_direction() {
+        let network = Rule {
+            program: "a".into(),
+            ..rule(Metric::ProgramNetwork, 50.0, 1)
+        };
+        let mut rules = Rules::new(&[network], Duration::ZERO);
+        let mut one = process("a.exe", 0.0, false);
+        assert!(
+            observe(&mut rules, 0, Some(&[one.clone()])).is_empty(),
+            "unknown"
+        );
+        (one.usage.received, one.usage.sent) = (Some(1e6), Some(8e6));
+        assert_eq!(observe(&mut rules, 1, Some(&[one]))[0].peak, 64.0);
+    }
+
+    #[test]
+    fn a_service_must_have_run_and_must_be_alone_to_be_measured() {
+        let about = |metric, limit, seconds| Rule {
+            program: "Spooler".into(),
+            ..rule(metric, limit, seconds)
+        };
+        let group = |names: &[&str], state| ServiceGroup {
+            services: names
+                .iter()
+                .map(|name| crate::Service {
+                    name: (*name).into(),
+                    title: String::new(),
+                    state,
+                    pid: None,
+                    start: None,
+                    triggered: false,
+                    stoppable: false,
+                })
+                .collect(),
+            usage: Usage {
+                memory: Some(3 << 20),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let watch = |rules: &mut Rules, second: u32, groups: Option<&[ServiceGroup]>| {
+            let reading = Reading {
+                elapsed: second.into(),
+                interval: SECOND,
+                machine: &|_| None,
+                processes: None,
+                logical_processors: 4,
+                services: groups,
+            };
+            !rules.observe(&reading).is_empty()
+        };
+        let mut rules = Rules::new(&[about(Metric::ServiceStop, 1.0, 2)], Duration::ZERO);
+        assert!(rules.needs_services());
+        let (runs, stopped) = (
+            [group(&["spooler"], RUNNING)],
+            [group(&["spooler"], STOPPED)],
+        );
+        let changing = [group(&["spooler"], "stopping")];
+        let seen: [Option<&[ServiceGroup]>; 11] = [
+            Some(&stopped),
+            Some(&stopped),
+            Some(&stopped),
+            Some(&runs),
+            Some(&changing),
+            Some(&stopped),
+            None,
+            Some(&stopped),
+            Some(&stopped),
+            Some(&stopped),
+            Some(&[]),
+        ];
+        let fired = (0..)
+            .zip(seen)
+            .filter(|(second, groups)| watch(&mut rules, *second, *groups));
+        let fired: Vec<u32> = fired.map(|(second, _)| second).collect();
+        assert_eq!(fired, [8], "not before it ran, and a gap starts again");
+
+        let mut rules = Rules::new(&[about(Metric::ServiceMemory, 2.0, 1)], Duration::ZERO);
+        assert!(!watch(
+            &mut rules,
+            0,
+            Some(&[group(&["spooler", "other"], RUNNING)])
+        ));
+        assert!(watch(&mut rules, 1, Some(&runs)));
+    }
+
+    #[test]
+    fn addresses_are_counted_in_answers() {
+        use ProbeOutcome::{Reply, Timeout, Unavailable};
+        let about = |metric, limit| Rule {
+            program: "router".into(),
+            ..rule(metric, limit, 3)
+        };
+        let all = [
+            about(Metric::ProbeSlow, 100.0),
+            about(Metric::ProbeTimeout, 1.0),
+        ];
+        let mut rules = Rules::new(&all, Duration::ZERO);
+        let mut fired = Vec::new();
+        let mut hear = |address: &str, outcomes: &[ProbeOutcome]| {
+            for outcome in outcomes {
+                // Far apart, as they are when several addresses take turns.
+                let time = 15.0 * (fired.len() + 1) as f64;
+                let found = rules.answer(address, *outcome, time);
+                fired.push(found.first().map(|one| (one.rule.metric, one.peak)));
+            }
+            std::mem::take(&mut fired)
+        };
+        assert_eq!(
+            hear(
+                "Router",
+                &[Reply(150.0), Reply(300.0), Timeout, Reply(150.0)]
+            ),
+            [None; 4]
+        );
+        assert_eq!(hear("other", &[Timeout; 5]), [None; 5]);
+        let slow = Some((Metric::ProbeSlow, 200.0));
+        assert_eq!(hear("router", &[Reply(200.0), Reply(120.0)]), [None, slow]);
+        let gone = Some((Metric::ProbeTimeout, 1.0));
+        assert_eq!(hear("router", &[Timeout, Timeout, Unavailable]), [None; 3]);
+        assert_eq!(hear("router", &[Timeout; 4]), [None, None, gone, None]);
+        // They are not mixed up with readings.
+        assert!(observe(&mut rules, 99, Some(&[])).is_empty());
+    }
+
+    #[test]
     fn rules_from_a_file_are_made_safe() {
         let program = |name: &str| Rule {
             program: name.into(),
@@ -690,13 +954,17 @@ mod tests {
             program("  "),
             program("chrome.exe"),
             program("Chrome"),
+            Rule {
+                program: "not an address".into(),
+                ..rule(Metric::ProbeSlow, 50.0, 5)
+            },
         ];
         rules.extend((0..20).map(|n| program(&format!("p{n}"))));
         let sane = Rule::sanitize(&rules);
         assert_eq!((sane[0].limit, sane[0].seconds), (100.0, 300));
         let gpu = sane.iter().find(|rule| rule.metric == Metric::Gpu).unwrap();
         assert_eq!((gpu.limit, gpu.seconds), (95.0, 1));
-        let programs = sane.iter().filter(|rule| rule.metric.is_program());
+        let programs = sane.iter().filter(|rule| rule.metric.is_named());
         assert_eq!(programs.count(), MAX_PROGRAMS);
         assert_eq!(Rule::sanitize(&sane), sane);
         assert_eq!(Rule::sanitize(&[]), Rule::defaults());

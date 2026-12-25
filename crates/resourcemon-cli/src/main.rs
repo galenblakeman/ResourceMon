@@ -316,18 +316,18 @@ struct At {
 
 #[derive(Args)]
 struct Capture {
-    /// cpu, memory, committed, disk, second-disk, disk-response, second-disk-response, network, gpu, any-program,
-    /// not-responding, program-cpu or program-memory
+    /// cpu, memory, committed, paging, disk, second-disk, disk-response, second-disk-response, network, gpu,
+    /// any-program, not-responding, or program-cpu, program-memory, program-network and the same with service-
     #[arg(long)]
     metric: String,
-    /// In percent, or in ms for response times, Mbit/s for network and MiB for program-memory. Programs count in
-    /// percent of one logical processor
+    /// In percent, or in ms for response times, Mbit/s for network, reads a second for paging and MiB for the memory of
+    /// a program or service. Their processor use counts in percent of one logical processor
     #[arg(long)]
     limit: Option<f64>,
     /// How many seconds the reading must stay there
     #[arg(long, default_value_t = 10)]
     hold: u32,
-    /// The program for program-cpu or program-memory
+    /// The program, or the Windows service, that the metric is about
     #[arg(long, default_value = "")]
     program: String,
     /// How long to wait, such as 10m or 1d. An incident that is not complete then is still finished
@@ -733,6 +733,7 @@ fn capture(chosen: &Capture) -> Result<Value, String> {
         rule,
         chosen.duration,
         chosen.most,
+        resourcemon_collectors::services,
     )?;
     let mut watch = Some(watch);
     let mut told = 0;
@@ -826,7 +827,13 @@ fn slowness(
             let processors = last.info.logical_processors;
             let processes = last.processes.as_deref();
             let devices = devices(&last);
-            diagnosis::recorded("now", &recent.history, &devices, ALL, processors, processes)
+            let history = &recent.history;
+            let mut value =
+                diagnosis::recorded("now", history, &devices, ALL, processors, processes)?;
+            if let Ok(saved) = Saved::open() {
+                diagnosis::add_answers(&mut value, &saved, diagnosis::latest_minutes(now));
+            }
+            Ok(value)
         }
     }
 }

@@ -7,7 +7,7 @@ use std::{
 };
 
 use eframe::egui::Context;
-use resourcemon_core::{History, ProcessSample, SystemInfo, SystemSample};
+use resourcemon_core::{History, ProbeOutcome, ProcessSample, SystemInfo, SystemSample};
 use resourcemon_monitor::recorder::Recorder;
 use resourcemon_storage::{Growing, Header, Kinds, Recording, Storage};
 
@@ -111,17 +111,25 @@ impl Keeper {
         self.prober.is_some()
     }
 
-    /// Takes one new sample into the averages of its minute.
-    pub fn observe(&mut self, sample: &SystemSample, devices: &Devices, settings: &Monitoring) {
+    /// Takes one new sample into the averages of its minute. Returns what addresses answered since the last one.
+    pub fn observe(
+        &mut self,
+        sample: &SystemSample,
+        devices: &Devices,
+        settings: &Monitoring,
+    ) -> Vec<(String, ProbeOutcome)> {
         let (Some(recorder), Some(time)) = (&mut self.recorder, sample.time) else {
-            return;
+            return Vec::new();
         };
+        let mut heard = Vec::new();
         if let Some(prober) = &mut self.prober {
             recorder.storage.save_probes(prober.take(time));
+            heard.append(&mut prober.heard);
         }
         if settings.keep_trends {
             recorder.observe(sample, devices, settings.interval());
         }
+        heard
     }
 
     /// Adds what programs used to the present hour.

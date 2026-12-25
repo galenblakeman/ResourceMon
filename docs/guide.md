@@ -33,6 +33,9 @@ Detailed readings are lost when the app closes, unless you turn on "Keep history
 name the programs that ran, so they are off at first.
 
 In Preferences, "Automatic captures" saves an incident file when a limit is exceeded for some time, or only alerts you.
+Below the list you can also watch one program. On Windows you can watch one service too, for example whether it stops,
+and one of the addresses under "Monitored devices", whose answers are counted instead of seconds. A service that shares
+its process with others can only be watched for stopping, and limits for the network need the background service. Incident files give an address a number, not its name.
 You find the files in History, under "Saved incidents".
 
 ## Slow memory growth
@@ -104,7 +107,8 @@ in the panel deletes them.
 
 ## Command line
 
-`resourcemon` alone opens a monitor in the terminal. Press ? there for its keys. `resourcemon help` lists the other
+`resourcemon` alone opens a monitor in the terminal. Press ? there for its keys, such as T for a tree of processes. When
+you quit, it remembers what you changed with a key, but not searches and pins. `resourcemon help` lists the other
 commands, and `--json` gives answers for other programs.
 
 ## AI agents

@@ -60,6 +60,7 @@ struct Counters {
     kernel: Option<pdh::Counter>,
     committed: Option<pdh::Counter>,
     commit_limit: Option<pdh::Counter>,
+    paging: Option<pdh::Counter>,
     process_gpu_memory: Option<pdh::Counter>,
 }
 
@@ -78,6 +79,7 @@ impl Platform {
             kernel: query.add(r"\Processor Information(_Total)\% Privileged Time"),
             committed: query.add(r"\Memory\Committed Bytes"),
             commit_limit: query.add(r"\Memory\Commit Limit"),
+            paging: query.add(r"\Memory\Page Reads/sec"),
             process_gpu_memory: query.add(r"\GPU Process Memory(*)\Local Usage"),
             query,
         });
@@ -181,6 +183,7 @@ impl Platform {
         let kernel = single(&counters.kernel).map(|value| value.clamp(0.0, 100.0) as f32);
         let committed = single(&counters.committed).map(|value| value as u64);
         let commit_limit = single(&counters.commit_limit).map(|value| value as u64);
+        let paging = single(&counters.paging).map(|value| value.max(0.0));
         // Nothing real is at zero percent.
         let performance_limit = single(&counters.performance_limit)
             .filter(|percent| *percent > 0.0)
@@ -212,6 +215,7 @@ impl Platform {
             kernel,
             committed,
             commit_limit,
+            paging,
             disks,
             swap_used: page_file_percent
                 .map(|percent| (system.total_swap() as f64 * percent / 100.0) as u64),

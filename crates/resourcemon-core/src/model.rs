@@ -128,6 +128,8 @@ pub struct MemorySample {
     /// Memory promised to programs, whether used or not, and the most that can be.
     pub committed: Option<u64>,
     pub commit_limit: Option<u64>,
+    /// How often in a second the disk was read because memory that a program needed was not in place.
+    pub paging: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

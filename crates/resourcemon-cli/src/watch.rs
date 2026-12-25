@@ -2,7 +2,9 @@
 
 use std::{
     collections::HashSet,
+    fs,
     io::{self, IsTerminal},
+    path::Path,
     sync::Arc,
     time::Duration,
 };
@@ -18,17 +20,23 @@ use ratatui::{
 };
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{
-    Connections, Hardware, ProcessQuery, RUNNING, STOPPED, Sampler, SamplerStatus, Service,
-    Snapshot, SortKey, SystemSample, UsageMeter, View, arrange,
+    Connections, Hardware, ProcessQuery, ProcessSample, RUNNING, STOPPED, Sampler, SamplerStatus,
+    Service, Snapshot, SortKey, SystemSample, UsageMeter, View, arrange,
 };
 use resourcemon_monitor::{
     Devices, Monitoring, Resource, format, hardware,
     recent::Recent,
     report::{self, Page, SERVICE_SORTS, SORTS, USAGE_SORTS, UsageAsked},
     saved::Saved,
+    settings,
 };
 
+use serde_json::{Value, json};
+
 use crate::{INTERVAL, first, text};
+
+/// What the monitor remembers, beside the settings of the app.
+const REMEMBERED: &str = "terminal.json";
 
 /// How far back the arrow keys can go, as in the app.
 const HISTORY: Duration = Duration::from_secs(30 * 60);
@@ -56,6 +64,8 @@ Enter            Details of the row
 Space            Pause, and go on
 [ and ]          One reading back or forward. { and } move a minute
 G                Processes: one row for each program
+T                Processes: each below the one that started it
+Left, Right      Processes, in the tree: close or open the branch of the row
 A                Processes: only those with a window
 P, N             Pin the program of the row for now, and show only pinned ones
 S                Services: all, running or stopped
@@ -64,12 +74,14 @@ R                Usage: start again from zero
 H                What this computer is built from
 Q                Quit
 
-Nothing here changes the computer. Lists other than processes are not kept for the past.";
+Nothing here changes the computer. Lists other than processes are not kept for the past.
+The list, its order and what it shows are remembered when you quit, but not searches and pins.";
 
+/// What is not given is as it was the last time.
 #[derive(Args, Default)]
 pub struct Watch {
-    #[arg(long, value_enum, default_value_t)]
-    tab: Tab,
+    #[arg(long, value_enum)]
+    tab: Option<Tab>,
     /// What the first list is sorted by. Processes: cpu, memory, gpu, io, threads, handles, gpu-memory, name or pid.
     /// Services: cpu, memory, io or name. Usage: cpu-time, io, gpu-time, processes or last-active
     #[arg(long)]
@@ -78,11 +90,14 @@ pub struct Watch {
     #[arg(long, default_value = "")]
     filter: String,
     /// One row for each program
-    #[arg(long)]
-    grouped: bool,
+    #[arg(long, conflicts_with = "tree", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    grouped: Option<bool>,
+    /// Each process below the one that started it
+    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    tree: Option<bool>,
     /// Only processes with a window
-    #[arg(long)]
-    apps_only: bool,
+    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    apps_only: Option<bool>,
     /// Without colors, as with the variable NO_COLOR
     #[arg(long)]
     no_color: bool,
@@ -179,24 +194,79 @@ pub fn run(chosen: &Watch) -> Result<String, String> {
                 .into(),
         );
     }
-    let settings = Saved::open().map_or_else(|_| Monitoring::default(), |saved| saved.settings);
+    let saved = Saved::open().ok();
+    let file = saved.as_ref().map(|saved| saved.folder.join(REMEMBERED));
+    let remembered = file.as_deref().map(read).unwrap_or_default();
+    let settings = saved.map(|saved| saved.settings).unwrap_or_default();
     let sources = Sources {
         services: resourcemon_collectors::services,
         connections: resourcemon_collectors::connections,
         hardware: resourcemon_collectors::hardware,
     };
-    let mut monitor = Monitor::new(chosen, settings, sources)?;
+    let mut monitor = Monitor::new(chosen, &remembered, settings, sources)?;
+    let before = monitor.choices();
     let create = || SystemCollector::new().expect("this operating system is not supported");
     let sampler = Sampler::start(INTERVAL, create, || {}).map_err(|error| error.to_string())?;
     // This also gives the terminal back after a panic.
     let mut terminal = ratatui::try_init().map_err(|error| error.to_string())?;
     let ended = monitor.run(&mut terminal, &sampler);
     ratatui::restore();
+    if let Some(file) = &file
+        && let Err(error) = remember(file, &before, &monitor.choices())
+    {
+        eprintln!("What the monitor shows could not be remembered: {error}.");
+    }
     ended.map(|()| String::new())
 }
 
+/// Something else in the file than expected is as good as nothing.
+fn read(file: &Path) -> Value {
+    let text = fs::read_to_string(file).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Saves only what was changed with a key, so that an option given once does not stay.
+fn remember(file: &Path, before: &Value, after: &Value) -> io::Result<()> {
+    let (Some(before), Some(after)) = (before.as_object(), after.as_object()) else {
+        return Ok(());
+    };
+    // Another monitor may have saved something since.
+    let mut all = read(file).as_object().cloned().unwrap_or_default();
+    let changed = after
+        .iter()
+        .filter(|(key, value)| before.get(*key) != Some(*value));
+    let changed: Vec<_> = changed
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if changed.is_empty() {
+        return Ok(());
+    }
+    all.extend(changed);
+    settings::replace(file, Value::Object(all).to_string().as_bytes())
+}
+
 impl Monitor {
-    fn new(chosen: &Watch, settings: Monitoring, sources: Sources) -> Result<Self, String> {
+    fn new(
+        chosen: &Watch,
+        remembered: &Value,
+        settings: Monitoring,
+        sources: Sources,
+    ) -> Result<Self, String> {
+        let text = |key: &str| remembered[key].as_str().unwrap_or_default();
+        let is = |key: &str| remembered[key].as_bool();
+        let place = |names: &[&str], key: &str| {
+            let found = names.iter().position(|name| *name == text(key));
+            found.unwrap_or(0)
+        };
+        let view = match (chosen.grouped, chosen.tree, text("view")) {
+            (Some(true), ..) => View::Grouped,
+            (_, Some(true), _) => View::Tree,
+            (None, _, "grouped") => View::Grouped,
+            (_, None, "tree") => View::Tree,
+            _ => View::Individual,
+        };
+        let sort = report::sort_key(text("sort")).unwrap_or(SortKey::Cpu);
+        let tab = Tab::from_str(text("tab"), true).unwrap_or_default();
         let mut recent = Recent::new(INTERVAL);
         recent.history.set_span(HISTORY);
         let mut monitor = Self {
@@ -209,21 +279,21 @@ impl Monitor {
             services: None,
             connections: None,
             paused: None,
-            tab: chosen.tab,
+            tab: chosen.tab.unwrap_or(tab),
             query: ProcessQuery {
-                view: if chosen.grouped {
-                    View::Grouped
-                } else {
-                    View::Individual
-                },
-                windowed_only: chosen.apps_only,
+                view,
+                sort,
+                descending: is("descending").unwrap_or(true),
+                windowed_only: chosen.apps_only.or(is("apps_only")).unwrap_or(false),
                 ..Default::default()
             },
             filters: Default::default(),
-            service_sort: 0,
-            usage_sort: 0,
-            state: None,
-            workers: true,
+            service_sort: place(&SERVICE_SORTS, "service_sort"),
+            usage_sort: place(&USAGE_SORTS, "usage_sort"),
+            state: [RUNNING, STOPPED]
+                .into_iter()
+                .find(|state| *state == text("service_state")),
+            workers: is("service_workers").unwrap_or(true),
             list: List::default(),
             selected: None,
             table: TableState::default(),
@@ -242,10 +312,11 @@ impl Monitor {
                     )
                 })
             };
-            match chosen.tab {
+            match monitor.tab {
                 Tab::Processes => {
-                    monitor.query.sort = SortKey::Pid;
-                    monitor.query.sort_by(report::sort_key(sort)?);
+                    let key = report::sort_key(sort)?;
+                    monitor.query.sort = key;
+                    monitor.query.descending = !matches!(key, SortKey::Name | SortKey::Pid);
                 }
                 Tab::Services => monitor.service_sort = place(&SERVICE_SORTS)?,
                 Tab::Usage => monitor.usage_sort = place(&USAGE_SORTS)?,
@@ -253,6 +324,27 @@ impl Monitor {
             }
         }
         Ok(monitor)
+    }
+
+    /// What is remembered. A name of a program is not among it.
+    fn choices(&self) -> Value {
+        let tab = self.tab.to_possible_value();
+        let sort = SORTS.iter().find(|(_, key)| *key == self.query.sort);
+        json!({
+            "tab": tab.map(|tab| tab.get_name().to_owned()),
+            "view": match self.query.view {
+                View::Individual => "individual",
+                View::Grouped => "grouped",
+                View::Tree => "tree",
+            },
+            "sort": sort.map(|(name, _)| name),
+            "descending": self.query.descending,
+            "apps_only": self.query.windowed_only,
+            "service_sort": SERVICE_SORTS[self.service_sort],
+            "service_state": self.state,
+            "service_workers": self.workers,
+            "usage_sort": USAGE_SORTS[self.usage_sort],
+        })
     }
 
     fn run(&mut self, terminal: &mut DefaultTerminal, sampler: &Sampler) -> Result<(), String> {
@@ -380,7 +472,15 @@ impl Monitor {
             } else {
                 ""
             };
-            let mut name = format!("{pinned}{}", text::clean(&process.name));
+            let branch = match row.open {
+                Some(true) => "- ",
+                Some(false) => "+ ",
+                None if query.view == View::Tree => "  ",
+                None => "",
+            };
+            // Deeper ones would leave no room for the name.
+            let indent = "  ".repeat(row.depth.min(8));
+            let mut name = format!("{indent}{branch}{pinned}{}", text::clean(&process.name));
             if row.members.len() > 1 {
                 name += &format!(" ×{}", row.members.len());
             }
@@ -658,6 +758,8 @@ impl Monitor {
             KeyCode::Home => self.select(0),
             KeyCode::End => self.select(usize::MAX),
             KeyCode::Enter => self.details(),
+            KeyCode::Left => self.branch(false),
+            KeyCode::Right => self.branch(true),
             KeyCode::Esc if !self.filter().is_empty() => {
                 self.filter().clear();
                 self.refresh();
@@ -666,6 +768,30 @@ impl Monitor {
             _ => {}
         }
         true
+    }
+
+    /// Opens or closes the branch of the selected process.
+    fn branch(&mut self, open: bool) {
+        if self.tab != Tab::Processes || self.query.view != View::Tree || self.is_past() {
+            return;
+        }
+        let latest = self.latest.as_ref();
+        let processes = latest.and_then(|latest| latest.processes.as_deref());
+        let processes = processes.unwrap_or_default();
+        let id = |process: &ProcessSample| format!("{} {}", process.key.pid, process.key.started);
+        let selected = |process: &&ProcessSample| Some(id(process)) == self.selected;
+        let Some(key) = processes.iter().find(selected).map(|process| process.key) else {
+            return;
+        };
+        // Those that ended are forgotten here, so that this does not grow.
+        let closed = &mut self.query.closed;
+        closed.retain(|key| processes.iter().any(|process| process.key == *key));
+        if open {
+            closed.remove(&key);
+        } else {
+            closed.insert(key);
+        }
+        self.refresh();
     }
 
     /// shortcut: the list stands still for the second that this takes. Read it on a thread if that ever matters.
@@ -705,6 +831,12 @@ impl Monitor {
                 self.query.view = match self.query.view {
                     View::Grouped => View::Individual,
                     _ => View::Grouped,
+                };
+            }
+            ('t', Tab::Processes) => {
+                self.query.view = match self.query.view {
+                    View::Tree => View::Individual,
+                    _ => View::Tree,
                 };
             }
             ('a', Tab::Processes) => self.query.windowed_only ^= true,
@@ -1187,7 +1319,8 @@ mod tests {
             connections: || None,
             hardware: Hardware::default,
         };
-        let mut monitor = Monitor::new(chosen, Monitoring::default(), sources).unwrap();
+        let nothing = Value::Null;
+        let mut monitor = Monitor::new(chosen, &nothing, Monitoring::default(), sources).unwrap();
         monitor.services = Some(vec![service("on", Some(1)), service("off", None)]);
         monitor
     }
@@ -1198,6 +1331,8 @@ mod tests {
                 '\n' => KeyCode::Enter,
                 '\u{1b}' => KeyCode::Esc,
                 '↓' => KeyCode::Down,
+                '←' => KeyCode::Left,
+                '→' => KeyCode::Right,
                 c => KeyCode::Char(c),
             };
             assert!(monitor.key(KeyEvent::from(code)));
@@ -1307,10 +1442,76 @@ mod tests {
     }
 
     #[test]
+    fn the_tree_has_branches_that_close() {
+        let mut monitor = monitor(&Watch {
+            tree: Some(true),
+            ..Default::default()
+        });
+        let mut child = process(2, "child", 9.0);
+        child.parent = Some(1);
+        let processes = vec![process(1, "parent", 1.0), child, process(3, "other", 5.0)];
+        monitor.observe(snapshot(1, processes));
+        let names = |monitor: &Monitor| -> Vec<String> {
+            let rows = monitor.list.rows.iter();
+            rows.map(|row| row.cells[0].clone()).collect()
+        };
+        assert_eq!(names(&monitor), ["- parent", "    child", "  other"]);
+        press(&mut monitor, "←");
+        assert_eq!(names(&monitor), ["+ parent", "  other"]);
+        press(&mut monitor, "→");
+        assert_eq!(names(&monitor).len(), 3);
+        press(&mut monitor, "t");
+        assert_eq!(names(&monitor), ["child", "other", "parent"]);
+    }
+
+    #[test]
+    fn only_what_a_key_changed_is_remembered() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("new").join(REMEMBERED);
+        let start = |chosen: &Watch| {
+            let sources = monitor(&Watch::default()).sources;
+            Monitor::new(chosen, &read(&file), Monitoring::default(), sources).unwrap()
+        };
+        let once = Watch {
+            sort: Some("memory".into()),
+            ..Default::default()
+        };
+        let mut first = start(&once);
+        let before = first.choices();
+        remember(&file, &before, &first.choices()).unwrap();
+        assert!(!file.exists(), "nothing was changed");
+        first.observe(snapshot(1, vec![process(1, "secret", 1.0)]));
+        press(&mut first, "tap/secret\n");
+        assert!(first.key(KeyEvent::from(KeyCode::F(2))));
+        press(&mut first, "4sw");
+        remember(&file, &before, &first.choices()).unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("secret"));
+
+        let second = start(&Watch::default());
+        assert!(second.tab == Tab::Services && second.query.view == View::Tree);
+        assert!(second.query.windowed_only && !second.workers);
+        assert_eq!((second.service_sort, second.state), (3, Some(RUNNING)));
+        assert_eq!(second.query.sort, SortKey::Cpu, "that was only an option");
+        let other = start(&Watch {
+            tab: Some(Tab::Usage),
+            tree: Some(false),
+            apps_only: Some(false),
+            ..Default::default()
+        });
+        assert!(other.tab == Tab::Usage && other.query.view == View::Individual);
+        assert!(!other.query.windowed_only);
+
+        fs::write(&file, r#"{"tab": 5, "sort": "none", "view": []}"#).unwrap();
+        assert!(start(&Watch::default()).tab == Tab::Processes);
+        fs::write(&file, "broken").unwrap();
+        assert!(start(&Watch::default()).query.descending);
+    }
+
+    #[test]
     fn every_size_and_tab_can_be_drawn() {
         for tab in [Tab::Processes, Tab::Services, Tab::Connections, Tab::Usage] {
             let mut monitor = monitor(&Watch {
-                tab,
+                tab: Some(tab),
                 ..Default::default()
             });
             for (width, height) in [(1, 1), (60, 14), (80, 24), (120, 24), (250, 70)] {

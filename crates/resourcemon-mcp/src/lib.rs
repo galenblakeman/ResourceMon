@@ -332,15 +332,16 @@ struct RecordIncident {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct StartWatch {
-    /// cpu, memory, committed, disk, second-disk, disk-response, second-disk-response, network, gpu, any-program,
-    /// not-responding, program-cpu or program-memory
+    /// cpu, memory, committed, paging, disk, second-disk, disk-response, second-disk-response, network, gpu,
+    /// any-program, not-responding, or program-cpu, program-memory, program-network and the same with service-
     metric: String,
-    /// In percent; for response times in ms, for network in Mbit/s of the busier direction, for any-program and
-    /// program-cpu in percent of one logical processor, for program-memory in MiB. Only not-responding has none
+    /// In percent; for response times in ms, for network in Mbit/s of the busier direction, for paging in reads a second,
+    /// for the CPU of a program or service in percent of one logical processor, for its memory in MiB. Only
+    /// not-responding has none
     limit: Option<f64>,
     /// How long the reading must stay at or above the limit, 1 to 300 seconds, default 10
     hold_seconds: Option<u32>,
-    /// The name of a program, only for program-cpu and program-memory
+    /// The name of a program or a Windows service, only for metrics that begin with program- or service-
     program: Option<String>,
     /// 1 to 3600, default 600
     maximum_seconds: Option<u32>,
@@ -764,7 +765,14 @@ where
         // Not before it is known that readings work.
         self.live.snapshot().await?;
         let length = Duration::from_secs(seconds.into());
-        let watch = Watch::new(folder, &self.monitoring(), rule, length, most)?;
+        let watch = Watch::new(
+            folder,
+            &self.monitoring(),
+            rule,
+            length,
+            most,
+            resourcemon_collectors::services,
+        )?;
         self.live.recent(|recent| {
             recent.start_watch(watch)?;
             Ok(report::now(recent.watch_status()))
@@ -847,18 +855,26 @@ where
                 let (last, (_, to)) = self.live.collect(4, |_| ()).await?;
                 let processors = last.info.logical_processors;
                 let devices = Devices::new(&self.monitoring(), &last.system);
-                self.live.recent(|recent| {
-                    let range = (to - 10.0, to);
-                    let processes = last.processes.as_deref();
-                    diagnosis::recorded(
-                        "now",
-                        &recent.history,
-                        &devices,
-                        range,
-                        processors,
-                        processes,
-                    )
-                })
+                self.live
+                    .recent(|recent| {
+                        let range = (to - 10.0, to);
+                        let processes = last.processes.as_deref();
+                        diagnosis::recorded(
+                            "now",
+                            &recent.history,
+                            &devices,
+                            range,
+                            processors,
+                            processes,
+                        )
+                    })
+                    .map(|mut value| {
+                        if let Ok(saved) = self.saved() {
+                            let minutes = diagnosis::latest_minutes(SystemTime::now());
+                            diagnosis::add_answers(&mut value, &saved, minutes);
+                        }
+                        value
+                    })
             }
         }
         .map(report::now)
@@ -1143,7 +1159,8 @@ where
 
     /// The first tool for a computer that is slow, freezes or crashes. Tells which resources are at their limit now, or
     /// were at a time or in an incident, with the programs that used them most. For freeze and crash also what the logs
-    /// of Windows say about apps that failed, and what else happened around the last time.
+    /// of Windows say about apps that failed, and what else happened around the last time. Also whether the addresses
+    /// that the user chose answered then, if the app asked them. They are numbered.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn diagnose_system(&self, asked: Parameters<Diagnose>) -> CallToolResult {
         reply(self.diagnose(asked.0).await)

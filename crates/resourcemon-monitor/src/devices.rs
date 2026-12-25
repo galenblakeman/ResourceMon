@@ -356,6 +356,9 @@ impl Devices {
                     let committed = format::part(memory.committed, memory.commit_limit);
                     details.push((tr("Committed"), committed));
                 }
+                if let Some(reads) = memory.paging {
+                    details.push((tr("Paging reads"), format!("{reads:.0}/s")));
+                }
                 details
             }
             Resource::Disk | Resource::SecondDisk => {

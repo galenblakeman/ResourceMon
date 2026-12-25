@@ -226,7 +226,15 @@ mod tests {
         live.snapshot().await.unwrap();
         let rule = recent::rule("cpu", Some(90.0), 1, "").unwrap();
         let folder = std::env::temp_dir().join("resourcemon-no-such-folder");
-        let watch = Watch::new(folder, &Monitoring::default(), rule, INTERVAL * 60, 1).unwrap();
+        let watch = Watch::new(
+            folder,
+            &Monitoring::default(),
+            rule,
+            INTERVAL * 60,
+            1,
+            || None,
+        )
+        .unwrap();
         live.recent(|recent| recent.start_watch(watch)).unwrap();
         sleep(Duration::from_millis(3_500)).await;
         assert_eq!(ended.load(Ordering::SeqCst), 0);

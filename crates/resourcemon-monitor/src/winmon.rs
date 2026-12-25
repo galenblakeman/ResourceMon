@@ -81,6 +81,7 @@ struct Resources {
     available_memory_bytes: Option<u64>,
     committed_bytes: Option<u64>,
     commit_limit_bytes: Option<u64>,
+    paging_reads_per_second: Option<f64>,
     gpu_name: Option<Arc<str>>,
     gpu_id: Option<Arc<str>>,
     gpu_percent: Option<f32>,
@@ -240,6 +241,7 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
         available: all.available_memory_bytes.unwrap_or(0),
         committed: all.committed_bytes,
         commit_limit: all.commit_limit_bytes,
+        paging: all.paging_reads_per_second,
         ..Default::default()
     };
     let disk = |id: Option<Arc<str>>, space: [Option<u64>; 2]| {

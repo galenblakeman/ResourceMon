@@ -323,18 +323,19 @@ fn propose_tool() -> Tool {
             "properties": {
                 "metric": {
                     "type": "string",
-                    "description": "Such as cpu, memory, committed, disk, disk-response, network, gpu, \
-                        cpu-temperature, gpu-temperature, program-cpu or program-memory. A wrong one returns the list.",
+                    "description": "Such as cpu, memory, committed, paging, disk, disk-response, network, gpu, \
+                        cpu-temperature, gpu-temperature, program-cpu, program-memory, program-network or service-cpu. A wrong one returns the list.",
                 },
                 "limit": {
                     "type": "number",
                     "description": "In percent; milliseconds for response times, °C for temperatures, Mbit/s for \
-                        network, percent of one processor for program-cpu, MiB for program-memory",
+                        network, reads a second for paging, percent of one processor for program-cpu, MiB for program-memory",
                 },
                 "seconds": { "type": "integer", "description": "How long it must last, 1 to 300. Default 10" },
                 "program": {
                     "type": "string",
-                    "description": "The file name of the program, only for metrics that begin with program-",
+                    "description": "The file name of the program, or the name of the Windows service, only for metrics that \
+                        begin with program- or service-",
                 },
             },
             "required": ["metric"],

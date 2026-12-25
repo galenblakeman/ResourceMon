@@ -955,33 +955,53 @@ impl Preferences {
                 draft.monitoring.rules.remove(index);
             }
             ui.add_space(10.0);
-            ui.label(tr("Watch one program"));
+            ui.label(if cfg!(windows) {
+                tr("Watch one program, service or address")
+            } else {
+                tr("Watch one program")
+            });
             ui.horizontal(|ui| {
-                let name = TextEdit::singleline(&mut self.program)
-                    .hint_text(tr("Name, such as backup.exe"))
-                    .desired_width(180.0);
-                ui.add(name).accessible_name(tr("Program"));
-                let kinds = [
-                    (Metric::ProgramExit, tr("Stopped running"), 1.0, 10),
-                    (Metric::ProgramCpu, tr("CPU above a limit"), 90.0, 30),
-                    (
-                        Metric::ProgramMemory,
-                        tr("Memory above a limit"),
-                        1_024.0,
-                        30,
-                    ),
-                ];
+                let kinds = kinds();
                 let chosen = kinds.iter().find(|(metric, ..)| *metric == self.metric);
+                let before = self.metric;
                 select(
                     ui,
                     tr("What to watch"),
                     chosen.map_or("", |kind| kind.1).into(),
                     |ui| {
-                        for (metric, name, ..) in kinds {
-                            ui.selectable_value(&mut self.metric, metric, name);
+                        for (metric, name, ..) in &kinds {
+                            ui.selectable_value(&mut self.metric, *metric, *name);
                         }
                     },
                 );
+                if before.is_probe() != self.metric.is_probe() {
+                    self.program.clear();
+                }
+                if self.metric.is_probe() {
+                    let known = draft.monitoring.probed();
+                    if known.is_empty() {
+                        ui.weak(tr("First choose addresses under Monitored devices."));
+                        return;
+                    }
+                    if !known.contains(&self.program) {
+                        self.program.clone_from(&known[0]);
+                    }
+                    select(ui, tr("Address"), self.program.clone(), |ui| {
+                        for address in known {
+                            ui.selectable_value(&mut self.program, address.clone(), address);
+                        }
+                    });
+                } else {
+                    let (label, hint) = if self.metric.is_service() {
+                        (tr("Service"), tr("Name, such as Spooler"))
+                    } else {
+                        (tr("Program"), tr("Name, such as backup.exe"))
+                    };
+                    let name = TextEdit::singleline(&mut self.program)
+                        .hint_text(hint)
+                        .desired_width(180.0);
+                    ui.add(name).accessible_name(label);
+                }
                 let same = draft
                     .monitoring
                     .rules
@@ -1005,10 +1025,57 @@ impl Preferences {
     }
 }
 
+/// What can be watched about something with a name, with the limit and the duration to begin with.
+fn kinds() -> Vec<(Metric, &'static str, f64, u32)> {
+    let mut kinds = vec![
+        (Metric::ProgramExit, tr("Stopped running"), 1.0, 10),
+        (Metric::ProgramCpu, tr("CPU above a limit"), 90.0, 30),
+        (
+            Metric::ProgramMemory,
+            tr("Memory above a limit"),
+            1_024.0,
+            30,
+        ),
+    ];
+    // Other systems do not tell any of this.
+    if cfg!(windows) {
+        kinds.extend([
+            (
+                Metric::ProgramNetwork,
+                tr("Network above a limit"),
+                50.0,
+                10,
+            ),
+            (Metric::ServiceStop, tr("Service: stopped"), 1.0, 10),
+            (
+                Metric::ServiceCpu,
+                tr("Service: CPU above a limit"),
+                90.0,
+                30,
+            ),
+            (
+                Metric::ServiceMemory,
+                tr("Service: memory above a limit"),
+                1_024.0,
+                30,
+            ),
+            (
+                Metric::ServiceNetwork,
+                tr("Service: network above a limit"),
+                50.0,
+                10,
+            ),
+            (Metric::ProbeSlow, tr("Address: slow answers"), 100.0, 3),
+            (Metric::ProbeTimeout, tr("Address: no answer"), 1.0, 3),
+        ]);
+    }
+    kinds
+}
+
 /// One rule in the list. Returns whether to remove it.
 fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
     let mut name = captures::name(rule.metric, devices);
-    if rule.metric.is_program() {
+    if rule.metric.is_named() {
         name = format!("{}: {name}", rule.program);
     }
     ui.checkbox(&mut rule.on, &name);
@@ -1023,16 +1090,21 @@ fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
     } else {
         ui.label("");
     }
-    let seconds = DragValue::new(&mut rule.seconds)
-        .range(1..=300)
-        .suffix(" s");
+    let seconds =
+        DragValue::new(&mut rule.seconds)
+            .range(1..=300)
+            .suffix(if rule.metric.is_probe() {
+                tr(" in a row")
+            } else {
+                " s"
+            });
     ui.add(seconds)
         .accessible_name(tf!("Duration of {name}", name));
     let free = !rule.metric.only_alerts();
     let only = Checkbox::without_text(&mut rule.alert_only);
     ui.add_enabled(free, only)
         .accessible_name(tf!("Only alert about {name}", name));
-    if rule.metric.is_program() {
+    if rule.metric.is_named() {
         return ui.button(tr("Remove")).clicked();
     }
     false

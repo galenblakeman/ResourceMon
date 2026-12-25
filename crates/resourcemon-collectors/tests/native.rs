@@ -84,6 +84,7 @@ fn reads_this_machine() {
         assert!(system.cpu.kernel.is_some());
         let committed = system.memory.committed_percent().expect("committed memory");
         assert!((1.0..=100.0).contains(&committed));
+        assert!(system.memory.paging.is_some_and(|reads| reads >= 0.0));
     }
     assert!(!own.name.is_empty());
 }

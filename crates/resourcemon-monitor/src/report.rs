@@ -11,7 +11,7 @@ use resourcemon_core::{
     StartupApp, StartupSource, SystemInfo, SystemSample, Trend, UsageTotals, Used, arrange,
     by_program, compare, port_owners, service_groups,
 };
-use resourcemon_storage::{Bounds, Header, Reader};
+use resourcemon_storage::{Bounds, Header, Reader, Recording};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -59,18 +59,18 @@ pub struct Page {
 }
 
 /// Three decimals are more than any reading is worth.
-fn number(value: Option<impl Into<f64>>) -> Value {
+pub(crate) fn number(value: Option<impl Into<f64>>) -> Value {
     let value = value.map(Into::into).filter(|value| value.is_finite());
     value.map_or(Value::Null, |value| {
         json!((value * 1_000.0).round() / 1_000.0)
     })
 }
 
-fn name(text: &str) -> String {
+pub(crate) fn name(text: &str) -> String {
     text.chars().take(MAX_NAME).collect()
 }
 
-fn utc(time: Option<SystemTime>) -> Value {
+pub(crate) fn utc(time: Option<SystemTime>) -> Value {
     time.map_or(Value::Null, |time| json!(format::utc(time)))
 }
 
@@ -689,7 +689,7 @@ fn summary(trends: &[Trend], minutes: i64) -> Map<String, Value> {
     summary
 }
 
-fn minute(minute: i64) -> Value {
+pub(crate) fn minute(minute: i64) -> Value {
     utc(Some(time(minute.saturating_mul(60_000))))
 }
 
@@ -760,6 +760,115 @@ pub fn incident(header: &Header) -> Value {
         "os": name(&header.info.os),
         "cpu_model": name(&header.info.cpu_model),
     })
+}
+
+/// The average, lowest and highest of some values.
+fn spread(values: impl Iterator<Item = f64>) -> Value {
+    let values: Vec<f64> = values.filter(|value| value.is_finite()).collect();
+    let average = values.iter().sum::<f64>() / values.len() as f64;
+    json!({
+        "average": number(Some(average)),
+        "least": number(values.iter().copied().reduce(f64::min)),
+        "most": number(values.iter().copied().reduce(f64::max)),
+        "observations": values.len(),
+    })
+}
+
+/// What every resource did between two moments, and what one process did, given its samples.
+pub fn sample(
+    history: &History,
+    devices: &Devices,
+    (from, to): (f64, f64),
+    process: &[ProcessSample],
+) -> Value {
+    let samples: Vec<&SystemSample> = history.between(from, to).collect();
+    let metrics = (0..MEASURES.len()).map(|measure| {
+        let (metric, resource, part) = MEASURES[measure];
+        let values = samples.iter();
+        let mut value =
+            spread(values.filter_map(|sample| measures::value(devices, sample, measure)));
+        value["metric"] = json!(metric);
+        value["label"] = json!(measures::name(devices, resource, part));
+        value
+    });
+    let mut answer = json!({
+        "first_utc": utc(samples.first().and_then(|sample| sample.time)),
+        "last_utc": utc(samples.last().and_then(|sample| sample.time)),
+        "observations": samples.len(),
+        "metrics": metrics.collect::<Vec<_>>(),
+    });
+    if let Some(last) = process.last() {
+        let metrics = SORTS
+            .iter()
+            .filter(|(_, key)| !matches!(key, SortKey::Name | SortKey::Pid));
+        let metrics = metrics.map(|(metric, key)| {
+            let values = process.iter().filter_map(|sample| key.value(&sample.usage));
+            let mut value = spread(values);
+            value["metric"] = json!(metric);
+            value["unit"] = json!(match key {
+                SortKey::Threads | SortKey::Handles => "count",
+                SortKey::GpuMemory => "bytes",
+                key => ranked_by(*key),
+            });
+            value
+        });
+        answer["process"] = json!({
+            "pid": last.key.pid,
+            "start_token": last.key.started.to_string(),
+            "name": name(&last.name),
+            "observations": process.len(),
+            "metrics": metrics.collect::<Vec<_>>(),
+        });
+    }
+    answer
+}
+
+/// One measure in two incidents. Without a measure, the one that the first is about.
+pub fn compare_incidents(
+    recordings: [Recording; 2],
+    measure: Option<usize>,
+) -> Result<Value, String> {
+    let reviewed = recordings.map(captures::review);
+    let subjects = [&reviewed[0], &reviewed[1]].map(|(header, _, _)| subject(header));
+    let measure = match measure {
+        Some(measure) => measure,
+        None if subjects[0].0 == subjects[1].0 => subjects[0].0,
+        None => return Err("The incidents are about different metrics. Choose one.".into()),
+    };
+    let sides = [0, 1].map(|index| {
+        let (header, history, devices) = &reviewed[index];
+        let (about, at) = subjects[index];
+        let at = at.filter(|_| about == measure);
+        let values = history.samples();
+        let mut value =
+            spread(values.filter_map(|sample| measures::value(devices, sample, measure)));
+        value["incident"] = incident(header);
+        value["moment"] = moment(history, devices, measure, at, 0).unwrap_or(Value::Null);
+        value
+    });
+    let change = |part: &[&str]| {
+        let read = |side: &Value| {
+            let value = part.iter().fold(side, |value, name| &value[*name]);
+            value.as_f64()
+        };
+        number(
+            read(&sides[1])
+                .zip(read(&sides[0]))
+                .map(|(second, first)| second - first),
+        )
+    };
+    let change = json!({
+        "average": change(&["average"]),
+        "most": change(&["most"]),
+        "during_moment": change(&["moment", "during", "average"]),
+    });
+    let [first, second] = sides;
+    Ok(json!({
+        "metric": MEASURES[measure].0,
+        "first": first,
+        "second": second,
+        "change_second_minus_first": change,
+    }))
 }
 
 /// The rules of the app for captures and alerts.

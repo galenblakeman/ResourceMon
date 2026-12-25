@@ -1,18 +1,19 @@
 //! Collects only while someone asks: the first request starts one sampler that all of them share, and it stops after
-//! a while without requests.
+//! a while without requests, unless it watches for incidents.
 
 use std::{
     sync::{Arc, Mutex as Lock, PoisonError},
     time::Duration,
 };
 
-use resourcemon_core::{Collector, Sampler, SamplerStatus, Snapshot, UsageMeter};
+use resourcemon_core::{Collector, Sampler, SamplerStatus, Snapshot};
+use resourcemon_monitor::recent::Recent;
 use tokio::{
     sync::Mutex,
     time::{Instant, sleep},
 };
 
-const INTERVAL: Duration = Duration::from_secs(1);
+pub const INTERVAL: Duration = Duration::from_secs(1);
 const IDLE: Duration = Duration::from_secs(30);
 /// How long a request waits for the first readings.
 const WARM_UP: Duration = Duration::from_secs(5);
@@ -26,18 +27,16 @@ struct Running {
     passes: u32,
     received: Instant,
     used: Instant,
-    meter: Arc<Lock<UsageMeter>>,
+    recent: Arc<Lock<Recent>>,
 }
 
 impl Running {
     /// Takes what was collected. Returns whether collecting goes on.
     fn update(&mut self) -> bool {
         let (mut latest, mut passes) = (None, 0);
-        let mut meter = self.meter.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut recent = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
         let status = self.sampler.drain(|snapshot| {
-            let processors = snapshot.info.logical_processors;
-            let processes = snapshot.processes.as_deref();
-            meter.observe(&snapshot.system, processes, processors, INTERVAL);
+            recent.observe(&snapshot);
             latest = Some(snapshot);
             passes += 1;
         });
@@ -46,7 +45,11 @@ impl Running {
             self.passes = self.passes.saturating_add(passes);
             self.received = Instant::now();
         }
-        status == SamplerStatus::Running
+        let runs = status == SamplerStatus::Running;
+        if !runs {
+            recent.stop_watch("readings ended");
+        }
+        runs
     }
 }
 
@@ -55,7 +58,7 @@ pub struct Live<F> {
     idle: Duration,
     running: Arc<Mutex<Option<Running>>>,
     /// Goes on when collecting starts again.
-    meter: Arc<Lock<UsageMeter>>,
+    recent: Arc<Lock<Recent>>,
 }
 
 impl<C, F> Live<F>
@@ -68,7 +71,7 @@ where
             create,
             idle: IDLE,
             running: Arc::default(),
-            meter: Arc::default(),
+            recent: Arc::new(Lock::new(Recent::new(INTERVAL))),
         }
     }
 
@@ -99,10 +102,34 @@ where
         Err("The system did not answer in time. Try again.".into())
     }
 
-    /// What programs used while this collected.
-    pub fn usage(&self) -> UsageMeter {
-        let meter = self.meter.lock().unwrap_or_else(PoisonError::into_inner);
-        meter.clone()
+    /// Works with what was collected so far, also by an earlier sampler.
+    pub fn recent<T>(&self, work: impl FnOnce(&mut Recent) -> T) -> T {
+        work(&mut self.recent.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Collects for some seconds, and shows every reading to `each`.
+    pub async fn collect(
+        &self,
+        seconds: u32,
+        mut each: impl FnMut(&Snapshot),
+    ) -> Result<(Snapshot, (f64, f64)), String> {
+        let mut latest = self.snapshot().await?;
+        let elapsed = || self.recent(|recent| recent.history.latest().map_or(0.0, |s| s.elapsed));
+        let from = elapsed();
+        each(&latest);
+        loop {
+            let to = elapsed();
+            // A little less, because a reading can come early.
+            if to - from >= f64::from(seconds) - 0.1 {
+                return Ok((latest, (from, to)));
+            }
+            sleep(Duration::from_millis(250)).await;
+            let snapshot = self.snapshot().await?;
+            if snapshot.system.elapsed != latest.system.elapsed {
+                each(&snapshot);
+                latest = snapshot;
+            }
+        }
     }
 
     fn start(&self) -> Result<Running, String> {
@@ -115,7 +142,10 @@ where
                 let mut place = running.lock().await;
                 let Some(present) = &mut *place else { return };
                 // Also keeps the queue of the sampler empty.
-                if !present.update() || present.used.elapsed() > idle {
+                let runs = present.update();
+                let recent = present.recent.lock();
+                let watching = recent.unwrap_or_else(PoisonError::into_inner).is_watching();
+                if !runs || (present.used.elapsed() > idle && !watching) {
                     *place = None;
                     return;
                 }
@@ -127,7 +157,7 @@ where
             passes: 0,
             received: Instant::now(),
             used: Instant::now(),
-            meter: self.meter.clone(),
+            recent: self.recent.clone(),
         })
     }
 }
@@ -137,6 +167,10 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use resourcemon_core::{SystemInfo, SystemSample};
+    use resourcemon_monitor::{
+        Monitoring,
+        recent::{self, Watch},
+    };
 
     use super::*;
 
@@ -181,6 +215,24 @@ mod tests {
         sleep(Duration::from_millis(2_200)).await;
         assert_eq!(ended.load(Ordering::SeqCst), 1);
         assert!(live.snapshot().await.is_ok(), "it starts again");
+    }
+
+    #[tokio::test]
+    async fn a_watch_goes_on_without_requests() {
+        let ended = Arc::new(AtomicU32::new(0));
+        let count = ended.clone();
+        let mut live = Live::new(move || Counted(0, count.clone()));
+        live.idle = Duration::from_millis(1_500);
+        live.snapshot().await.unwrap();
+        let rule = recent::rule("cpu", Some(90.0), 1, "").unwrap();
+        let folder = std::env::temp_dir().join("resourcemon-no-such-folder");
+        let watch = Watch::new(folder, &Monitoring::default(), rule, INTERVAL * 60, 1).unwrap();
+        live.recent(|recent| recent.start_watch(watch)).unwrap();
+        sleep(Duration::from_millis(3_500)).await;
+        assert_eq!(ended.load(Ordering::SeqCst), 0);
+        live.recent(|recent| recent.stop_watch("stopped"));
+        sleep(Duration::from_millis(1_500)).await;
+        assert_eq!(ended.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

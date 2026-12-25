@@ -27,6 +27,8 @@ const AFTER: f64 = 15.0;
 /// Automatic incidents that are kept. Those that the user saved are never deleted.
 const KEPT: usize = 200;
 const AUTOMATIC: &str = "capture-";
+/// Those that someone asked to watch for. They are never deleted.
+const WATCHED: &str = "watch-";
 /// What the menu lists.
 const NOTES: usize = 10;
 
@@ -61,8 +63,12 @@ pub struct Captures {
     rules: Rules,
     /// Where incidents go.
     pub folder: Option<PathBuf>,
+    /// Whether someone asked for these captures, outside the app.
+    pub on_request: bool,
     pending: Vec<Pending>,
     writing: Vec<(u64, JoinHandle<Result<PathBuf, String>>)>,
+    /// How many incidents were written.
+    pub saved: u64,
     /// Newest first.
     pub notes: VecDeque<Note>,
     count: u64,
@@ -114,7 +120,8 @@ impl Captures {
             let mut outcome = Outcome::Alert;
             if let Some(folder) = self.folder.as_ref().filter(|_| !fired.rule.alert_only) {
                 let stamp = format::stamp(sample.time.unwrap_or_else(SystemTime::now));
-                let name = format!("{AUTOMATIC}{stamp}-{number}.{EXTENSION}");
+                let prefix = if self.on_request { WATCHED } else { AUTOMATIC };
+                let name = format!("{prefix}{stamp}-{number}.{EXTENSION}");
                 self.pending.push(Pending {
                     number,
                     header: Header {
@@ -158,6 +165,7 @@ impl Captures {
         {
             let ended = || Err("the work ended unexpectedly".into());
             let result = thread.join().unwrap_or_else(|_| ended());
+            self.saved += u64::from(result.is_ok());
             if let Some(note) = self.notes.iter_mut().find(|note| note.number == number) {
                 note.outcome = result.map_or_else(Outcome::Failed, Outcome::Saved);
             }
@@ -174,10 +182,11 @@ impl Captures {
             let samples = history.between(pending.from, pending.until);
             let samples: Vec<SystemSample> = samples.cloned().collect();
             let wake = wake.clone();
+            let kept = if self.on_request { usize::MAX } else { KEPT };
             let thread = thread::spawn(move || {
                 let result = pending.header.save(&pending.path, &samples);
                 let folder = pending.path.parent().unwrap_or(Path::new(""));
-                let result = result.and_then(|()| forget_old(folder, KEPT));
+                let result = result.and_then(|()| forget_old(folder, kept));
                 wake();
                 result
                     .map(|()| pending.path)
@@ -195,6 +204,26 @@ impl Captures {
         }
     }
 
+    /// How often a rule fired.
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+
+    /// Whether a capture is not on the disk yet.
+    pub fn is_busy(&self) -> bool {
+        !self.pending.is_empty() || !self.writing.is_empty()
+    }
+
+    /// Forgets captures that are still being recorded, and finishes those that are being written.
+    pub fn cancel(&mut self) {
+        for pending in self.pending.drain(..) {
+            self.notes.retain(|note| note.number != pending.number);
+        }
+        for (_, thread) in self.writing.drain(..) {
+            let _ = thread.join();
+        }
+    }
+
     /// The captured moments, for the chart.
     pub fn marks(&self) -> Vec<(f64, String)> {
         let captures = self.notes.iter();
@@ -206,7 +235,7 @@ impl Captures {
 }
 
 /// The incident files in a folder, newest first.
-fn files(folder: &Path) -> io::Result<Vec<(SystemTime, PathBuf)>> {
+pub fn files(folder: &Path) -> io::Result<Vec<(SystemTime, PathBuf)>> {
     let entries = match fs::read_dir(folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries?,
@@ -295,7 +324,7 @@ fn resource(metric: Metric) -> Resource {
 }
 
 /// The machine's value for a metric, in the unit of its limit.
-fn value(metric: Metric, devices: &Devices, sample: &SystemSample) -> Option<f64> {
+pub fn value(metric: Metric, devices: &Devices, sample: &SystemSample) -> Option<f64> {
     let disk = devices.disk(resource(metric), sample);
     match metric {
         Metric::Cpu => sample.cpu.total.map(f64::from),

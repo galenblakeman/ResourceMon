@@ -576,6 +576,196 @@ pub fn incident(answer: &Value) -> String {
     format!("{about}\n{}", moment(&answer["moment"]))
 }
 
+pub fn compare(answer: &Value) -> String {
+    let change = &answer["change_second_minus_first"];
+    let row = |title: &str, value: &dyn Fn(&Value) -> Value, change: &Value| {
+        let sides = ["first", "second"].map(|side| reading(answer, &value(&answer[side])));
+        let sign = if change.as_f64().is_some_and(|change| change < 0.0) {
+            "-"
+        } else {
+            "+"
+        };
+        let change = change.as_f64().map_or(format::MISSING.into(), |change| {
+            format!("{sign}{}", reading(answer, &change.abs().into()))
+        });
+        let [first, second] = sides;
+        vec![title.into(), first, second, change]
+    };
+    let rows = vec![
+        row(
+            "Average",
+            &|side| side["average"].clone(),
+            &change["average"],
+        ),
+        row("Peak", &|side| side["most"].clone(), &change["most"]),
+        row(
+            "Around the moment",
+            &|side| side["moment"]["during"]["average"].clone(),
+            &change["during_moment"],
+        ),
+    ];
+    let about = ["first", "second"].map(|side| {
+        let incident = &answer[side]["incident"];
+        format!(
+            "{}, {}",
+            sentence(&incident["reason"]),
+            local(&incident["saved_utc"])
+        )
+    });
+    let [first, second] = about;
+    format!(
+        "{}\n{}",
+        pairs(&[("First", first), ("Second", second)]),
+        table(
+            1,
+            &[
+                &name(&answer["first"]["moment"]["label"]),
+                "First",
+                "Second",
+                "Change"
+            ],
+            rows
+        )
+    )
+}
+
+pub fn sample(answer: &Value) -> String {
+    let row = |label: String, metric: &Value| {
+        let value = |key: &str| reading(metric, &metric[key]);
+        vec![label, value("average"), value("least"), value("most")]
+    };
+    let metrics = items(&answer["metrics"]).filter(|metric| metric["observations"] != 0);
+    let rows = metrics
+        .map(|metric| row(name(&metric["label"]), metric))
+        .collect();
+    let mut text = table(1, &["", "Average", "Lowest", "Highest"], rows);
+    let process = &answer["process"];
+    if process.is_object() {
+        let amount = |unit: &Value, value: &Value| match unit.as_str() {
+            Some("memory_bytes" | "bytes") => {
+                format::bytes(value.as_f64().map(|value| value as u64))
+            }
+            Some("io_bytes_per_second") => rate(value),
+            Some("count") => value
+                .as_f64()
+                .map_or(format::MISSING.into(), |value| format!("{value:.0}")),
+            _ => percent(value),
+        };
+        let metrics = items(&process["metrics"]).filter(|metric| metric["observations"] != 0);
+        let rows = metrics.map(|metric| {
+            let value = |key: &str| amount(&metric["unit"], &metric[key]);
+            vec![
+                name(&metric["metric"]),
+                value("average"),
+                value("least"),
+                value("most"),
+            ]
+        });
+        let title = format!("{} ({})", name(&process["name"]), process["pid"]);
+        let rows = rows.collect();
+        text += &format!(
+            "\n{}",
+            table(1, &[&title, "Average", "Lowest", "Highest"], rows)
+        );
+    }
+    text
+}
+
+fn amount(finding: &Value, key: &str) -> String {
+    let unit = finding["unit"].as_str().unwrap_or_default();
+    let space = if unit.starts_with('%') { "" } else { " " };
+    finding[key]
+        .as_f64()
+        .map_or(format::MISSING.into(), |value| {
+            format!("{value:.1}{space}{unit}")
+        })
+}
+
+pub fn diagnosis(answer: &Value) -> String {
+    let mut text = format!(
+        "{} to {}, from {}.\n\n",
+        local(&answer["from_utc"]),
+        local(&answer["to_utc"]),
+        match answer["source"].as_str() {
+            Some("now") => "readings of now",
+            Some(source) => source,
+            None => format::MISSING,
+        }
+    );
+    let findings: Vec<&Value> = items(&answer["findings"]).collect();
+    if findings.is_empty() {
+        text += "Nothing that was measured was near its limit.\n";
+    }
+    for finding in findings {
+        text += &sentence(&finding["label"]);
+        if finding["average"].is_number() {
+            text += &format!(
+                ": {}. Average {}, peak {}, limit {}",
+                sentence(&finding["level"]),
+                amount(finding, "average"),
+                amount(finding, "peak"),
+                amount(finding, "limit")
+            );
+        }
+        text.push('\n');
+        let programs: Vec<String> = items(&finding["programs"])
+            .map(|program| name(&program["name"]))
+            .collect();
+        if !programs.is_empty() {
+            text += &format!("    Used most by {}\n", programs.join(", "));
+        }
+    }
+    let list = |key: &str| {
+        let label = |value: &Value| value["label"].as_str().or(value.as_str()).map(clean);
+        items(&answer[key])
+            .filter_map(label)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    for (title, key) in [("Normal", "normal"), ("Not available", "unavailable")] {
+        let list = list(key);
+        if !list.is_empty() {
+            text += &format!("\n{title}: {list}");
+        }
+    }
+    text + "\n\nThis shows what was busy, not what caused a problem.\n"
+}
+
+pub fn recorded(answer: &Value) -> String {
+    format!(
+        "{} samples from {} to {}\n",
+        answer["observations"],
+        local(&answer["first_utc"]),
+        local(&answer["last_utc"])
+    )
+}
+
+pub fn captured(answer: &Value) -> String {
+    let captures = items(&answer["captures"]);
+    let rows: Vec<Vec<String>> = captures
+        .map(|capture| {
+            let file = capture["file"].as_str().unwrap_or("not saved").to_owned();
+            vec![
+                local(&capture["timestamp_utc"]),
+                file,
+                sentence(&capture["reason"]),
+            ]
+        })
+        .collect();
+    let ended = format!(
+        "Ended: {}, {} saved.\n",
+        sentence(&answer["state"]),
+        answer["saved"]
+    );
+    if rows.is_empty() {
+        return ended;
+    }
+    format!(
+        "{ended}\n{}",
+        table(3, &["Noticed", "File", "Reason"], rows)
+    )
+}
+
 pub fn rules(answer: &Value) -> String {
     let rows = items(&answer["rules"]).map(|rule| {
         let limit = match (rule["limit"].as_f64(), rule["unit"].as_str()) {

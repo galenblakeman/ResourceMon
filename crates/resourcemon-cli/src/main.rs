@@ -13,12 +13,12 @@ use std::{
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{
-    Collector, Connections, History, ProcessQuery, ProcessSample, Snapshot, SortKey, UsageMeter,
-    milliseconds,
+    Collector, Connections, History, ProcessQuery, ProcessSample, Snapshot, SortKey, milliseconds,
 };
 use resourcemon_monitor::{
-    Devices, Monitoring, captures, csv, dates, format,
+    Devices, Monitoring, captures, csv, dates, diagnosis, format,
     measures::{self, MEASURES},
+    recent::{self, Recent, Watch},
     report::{self, Page, UsageAsked},
     saved::{MAX_DETAIL, Saved},
     settings,
@@ -26,6 +26,10 @@ use resourcemon_monitor::{
 use resourcemon_storage::{KEPT_DAYS, Recording};
 use serde_json::Value;
 use tracing_subscriber::EnvFilter;
+
+const INTERVAL: Duration = Duration::from_secs(1);
+/// Every collected reading.
+const ALL: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
 
 /// Shows what this computer is doing, now and in the history that the ResourceMon app saved.
 #[derive(Parser)]
@@ -151,6 +155,42 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
+    /// One metric in two saved incidents
+    Compare {
+        first: PathBuf,
+        second: PathBuf,
+        /// Another metric than the one the incidents are about
+        #[arg(long, value_parser = metric)]
+        metric: Option<usize>,
+    },
+    /// Average, lowest and highest of every resource during the next seconds
+    Sample {
+        #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..=60))]
+        seconds: u32,
+        /// Also measure this process
+        #[arg(long)]
+        pid: Option<u32>,
+    },
+    /// Which resources are at their limit, and what uses them
+    Diagnose {
+        /// A moment of the last seven days in universal time, such as 2026-01-31T08:30:00Z. Otherwise now
+        #[arg(long, value_parser = format::from_utc, conflicts_with = "file")]
+        at: Option<SystemTime>,
+        /// A saved incident instead
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Record everything for some seconds and save it as an incident
+    Record {
+        /// A new .rmincident file. Otherwise one in the folder of the app
+        file: Option<PathBuf>,
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=300))]
+        seconds: u32,
+        #[command(flatten)]
+        metric: Metric,
+    },
+    /// Wait for a reading to stay at its limit, and save an incident each time
+    Capture(Capture),
     /// The app's rules for captures and alerts
     Rules,
     /// Whether the app saves history, and how recent it is
@@ -228,6 +268,33 @@ struct At {
     /// How many programs to compare
     #[arg(long, default_value_t = 5)]
     top: usize,
+}
+
+#[derive(Args)]
+struct Capture {
+    /// cpu, memory, committed, disk, second-disk, disk-response, second-disk-response, network, gpu, any-program,
+    /// not-responding, program-cpu or program-memory
+    #[arg(long)]
+    metric: String,
+    /// In percent, or in ms for response times, Mbit/s for network and MiB for program-memory. Programs count in
+    /// percent of one logical processor
+    #[arg(long)]
+    limit: Option<f64>,
+    /// How many seconds the reading must stay there
+    #[arg(long, default_value_t = 10)]
+    hold: u32,
+    /// The program for program-cpu or program-memory
+    #[arg(long, default_value = "")]
+    program: String,
+    /// How long to wait, such as 10m or 1d. An incident that is not complete then is still finished
+    #[arg(long, default_value = "1h", value_parser = duration)]
+    duration: Duration,
+    /// Stop after this many incidents
+    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=100))]
+    most: u32,
+    /// Another folder than that of the app
+    #[arg(long)]
+    folder: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
@@ -399,6 +466,53 @@ fn run(cli: &Cli) -> Result<String, String> {
             (report::now(value), text::incidents)
         }
         Command::Incident { file, metric, at } => (incident(file, *metric, at)?, text::incident),
+        Command::Compare {
+            first,
+            second,
+            metric,
+        } => {
+            let recordings = [recording(first)?, recording(second)?];
+            let value = report::compare_incidents(recordings, *metric)?;
+            (report::now(value), text::compare)
+        }
+        Command::Sample { seconds, pid } => (sample(*seconds, *pid)?, text::sample),
+        Command::Diagnose { at, file } => {
+            let value = match (at, file) {
+                (Some(at), _) => diagnosis::past(&Saved::open()?, *at, now)?,
+                (None, Some(file)) => diagnosis::incident(recording(file)?)?,
+                (None, None) => {
+                    let (recent, last) = collect(5, |_, _| true)?;
+                    let processors = last.info.logical_processors;
+                    let processes = last.processes.as_deref();
+                    let devices = devices(&last);
+                    diagnosis::recorded(
+                        "now",
+                        &recent.history,
+                        &devices,
+                        ALL,
+                        processors,
+                        processes,
+                    )?
+                }
+            };
+            (report::now(value), text::diagnosis)
+        }
+        Command::Record {
+            file,
+            seconds,
+            metric,
+        } => {
+            let path = match file {
+                Some(file) => recent::new_file(file)?.to_owned(),
+                None => recent::new_path(&Saved::open()?.captures())?,
+            };
+            let (recent, last) = collect(*seconds, |_, _| true)?;
+            let measure = metric.metric;
+            let value = recent::save(&recent.history, ALL, measure, &last.info, INTERVAL, &path)?;
+            eprintln!("Saved {}", path.display());
+            (report::now(value), text::recorded)
+        }
+        Command::Capture(chosen) => (capture(chosen)?, text::captured),
         Command::Rules => {
             let rules = report::rules(&Saved::open()?.settings);
             (report::now(rules), text::rules)
@@ -441,26 +555,94 @@ fn live() -> Result<Snapshot, String> {
 fn usage(seconds: u32, chosen: &Programs) -> Result<Value, String> {
     // A wrong name should not take a minute to notice.
     report::usage_sort(&chosen.sort)?;
-    let interval = Duration::from_secs(1);
+    let (recent, live) = collect(seconds, |_, _| true)?;
+    report::usage(
+        &recent.meter.totals,
+        live.processes.as_deref(),
+        &chosen.asked(),
+    )
+}
+
+/// Collects for some seconds, or until `each` returns false. The first pass is left out, because it has no rates.
+fn collect(
+    seconds: u32,
+    mut each: impl FnMut(&mut Recent, &Snapshot) -> bool,
+) -> Result<(Recent, Snapshot), String> {
     let mut collector = SystemCollector::new().map_err(|error| error.to_string())?;
-    let mut meter = UsageMeter::default();
-    let mut live = collector.collect();
-    let mut observe = |live: &Snapshot| {
-        let processors = live.info.logical_processors;
-        meter.observe(
-            &live.system,
-            live.processes.as_deref(),
-            processors,
-            interval,
-        );
-    };
-    observe(&live);
+    let mut recent = Recent::new(INTERVAL);
+    let mut last = collector.collect();
     for _ in 0..seconds {
-        thread::sleep(interval);
-        live = collector.collect();
-        observe(&live);
+        thread::sleep(INTERVAL);
+        last = collector.collect();
+        recent.observe(&last);
+        if !each(&mut recent, &last) {
+            break;
+        }
     }
-    report::usage(&meter.totals, live.processes.as_deref(), &chosen.asked())
+    Ok((recent, last))
+}
+
+fn sample(seconds: u32, pid: Option<u32>) -> Result<Value, String> {
+    let mut process: Vec<ProcessSample> = Vec::new();
+    let (recent, last) = collect(seconds, |_, snapshot| {
+        let found = list(snapshot)
+            .iter()
+            .find(|found| Some(found.key.pid) == pid);
+        // The number can go to another process.
+        let found =
+            found.filter(|found| process.first().is_none_or(|first| first.key == found.key));
+        process.extend(found.cloned());
+        pid.is_none() || !process.is_empty()
+    })?;
+    if pid.is_some() && process.is_empty() {
+        return Err("There is no process with that number.".into());
+    }
+    let mut value = report::sample(&recent.history, &devices(&last), ALL, &process);
+    value["requested_seconds"] = seconds.into();
+    Ok(report::now(value))
+}
+
+fn capture(chosen: &Capture) -> Result<Value, String> {
+    let rule = recent::rule(&chosen.metric, chosen.limit, chosen.hold, &chosen.program)?;
+    let folder = match &chosen.folder {
+        Some(folder) if !folder.is_dir() => {
+            return Err(format!("There is no folder {}.", folder.display()));
+        }
+        Some(folder) => folder.clone(),
+        None => Saved::open()?.captures(),
+    };
+    let settings = Saved::open().map_or_else(|_| Monitoring::default(), |saved| saved.settings);
+    let watch = Watch::new(
+        folder.clone(),
+        &settings,
+        rule,
+        chosen.duration,
+        chosen.most,
+    )?;
+    let mut watch = Some(watch);
+    let mut told = 0;
+    eprintln!(
+        "Watching. Incidents go to {}. Ctrl+C stops.",
+        folder.display()
+    );
+    let (recent, _) = collect(u32::MAX, |recent, _| {
+        if let Some(watch) = watch.take() {
+            return recent.start_watch(watch).is_ok();
+        }
+        let status = recent.watch_status();
+        let saved = status["saved"].as_u64().unwrap_or(0);
+        if saved > told {
+            told = saved;
+            eprintln!(
+                "Saved {}",
+                status["captures"][0]["file"]
+                    .as_str()
+                    .unwrap_or("an incident")
+            );
+        }
+        recent.is_watching()
+    })?;
+    Ok(report::now(recent.watch_status()))
 }
 
 /// The devices that the app shows, or its defaults when its settings cannot be read.
@@ -542,9 +724,13 @@ fn detail(duration: Duration, now: SystemTime) -> Result<(History, Devices), Str
     Ok((history, devices))
 }
 
+fn recording(file: &Path) -> Result<Recording, String> {
+    Recording::open(file)
+        .map_err(|error| format!("{} could not be opened: {error}.", file.display()))
+}
+
 fn incident(file: &Path, metric: Option<usize>, chosen: &At) -> Result<Value, String> {
-    let recording = Recording::open(file)
-        .map_err(|error| format!("{} could not be opened: {error}.", file.display()))?;
+    let recording = recording(file)?;
     let (header, history, devices) = captures::review(recording);
     let (subject, moment) = report::subject(&header);
     let measure = metric.unwrap_or(subject);
@@ -615,6 +801,12 @@ mod tests {
         assert!(parse("resourcemon history --metric temperature").is_err());
         assert!(parse("resourcemon moment --at yesterday").is_err());
         assert!(parse("resourcemon processes --sort size").is_err());
+        assert!(parse("resourcemon capture --metric cpu --limit 90 --duration 1d").is_ok());
+        assert!(parse("resourcemon capture --metric cpu --most 0").is_err());
+        assert!(
+            parse("resourcemon diagnose --at 2026-01-31T08:30:00Z --file a.rmincident").is_err()
+        );
+        assert!(parse("resourcemon record --seconds 301").is_err());
         assert!(parse("resourcemon").is_err());
     }
 

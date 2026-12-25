@@ -860,6 +860,40 @@ fn amount(finding: &Value, key: &str) -> String {
         })
 }
 
+/// A sentence of this program, which needs no cleaning.
+fn whole(value: &Value) -> &str {
+    value.as_str().unwrap_or(format::MISSING)
+}
+
+pub fn failures(answer: &Value) -> String {
+    let mut text = crashes(answer);
+    let shutdowns = &answer["unexpected_shutdowns"];
+    if shutdowns["count"] != 0 {
+        text += &format!(
+            "\nUnexpected shutdowns: {}, the last at {}\n",
+            count(&shutdowns["count"]),
+            local(&shutdowns["last_utc"])
+        );
+    }
+    if answer["moment_utc"].is_string() {
+        text += &format!("\nAround {}:\n", local(&answer["moment_utc"]));
+        for event in items(&answer["events_around"]) {
+            text += &format!(
+                "    {}  {}\n",
+                local(&event["timestamp_utc"]),
+                sentence(&event["label"])
+            );
+        }
+    }
+    text.push('\n');
+    if answer["resources"].is_object() {
+        text += &diagnosis(&answer["resources"]);
+    } else {
+        text += &format!("Resources: {}\n", whole(&answer["resources_missing"]));
+    }
+    text + "\n" + whole(&answer["next_check"]) + "\n"
+}
+
 pub fn diagnosis(answer: &Value) -> String {
     let mut text = format!(
         "{} to {}, from {}.\n\n",

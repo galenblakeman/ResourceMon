@@ -390,7 +390,12 @@ struct SystemEvents {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct Diagnose {
-    /// When the computer was slow, such as 2026-01-31T08:30:00Z, at most seven days ago. Default: now
+    /// slow, freeze or crash. The last two also read the logs of Windows. Default: slow
+    symptom: Option<String>,
+    /// Only for freeze and crash: apps with this in their name
+    app: Option<String>,
+    /// When it happened, such as 2026-01-31T08:30:00Z, at most seven days ago, or 90 days for freeze and crash.
+    /// Default: now, or the last failures
     at_utc: Option<String>,
     /// An incident instead, as in read_incident_bundle
     file: Option<String>,
@@ -770,7 +775,61 @@ where
     }
 
     async fn diagnose(&self, asked: Diagnose) -> Result<Value, String> {
-        match (asked.at_utc, asked.file) {
+        let freezes = match asked.symptom.as_deref().map(str::trim) {
+            None | Some("slow") if asked.app.is_some() => {
+                return Err(
+                    "app is only for freeze and crash. For a slow app use get_process_details."
+                        .into(),
+                );
+            }
+            None | Some("slow") => return self.slowness(asked.at_utc, asked.file).await,
+            Some("freeze") => true,
+            Some("crash") => false,
+            Some(_) => return Err("symptom must be slow, freeze or crash.".into()),
+        };
+        if asked.file.is_some() {
+            return Err("An incident has no logs. Use file without a symptom.".into());
+        }
+        let app = filter(asked.app)?;
+        let now = SystemTime::now();
+        let at = asked.at_utc.as_deref().map(format::from_utc).transpose()?;
+        let ago = at.map(|at| {
+            now.duration_since(at)
+                .map_err(|_| "at_utc is in the future.".to_owned())
+        });
+        let ago = ago.transpose()?;
+        if ago.is_some_and(|ago| ago > 90 * DAY) {
+            return Err("at_utc must be at most 90 days ago.".into());
+        }
+        let (since, until) = match ago {
+            Some(ago) => (
+                ago + diagnosis::NEARBY,
+                ago.saturating_sub(diagnosis::NEARBY),
+            ),
+            None => (diagnosis::FAILURE_DAYS * DAY, Duration::ZERO),
+        };
+        let events = Self::events(since, until).await?;
+        // A freeze that goes on is not in the logs yet.
+        let live = if freezes && at.is_none() && app.trim().is_empty() {
+            Some(self.slowness(None, None).await)
+        } else {
+            None
+        };
+        Ok(diagnosis::failures(
+            freezes,
+            &app,
+            at,
+            &events,
+            |moment| match (live, moment) {
+                (Some(live), _) => live,
+                (None, Some(moment)) => diagnosis::past(&self.saved()?, moment, now),
+                (None, None) => Err("There is no moment to look at.".into()),
+            },
+        ))
+    }
+
+    async fn slowness(&self, at: Option<String>, file: Option<String>) -> Result<Value, String> {
+        match (at, file) {
             (Some(_), Some(_)) => Err("Use either at_utc or file.".into()),
             (Some(at), None) => {
                 diagnosis::past(&self.saved()?, format::from_utc(&at)?, SystemTime::now())
@@ -1063,8 +1122,9 @@ where
         reply(self.recent_history(&asked.0))
     }
 
-    /// Which resources are at their limit now, or were at a time or in an incident, with the programs that used them
-    /// most. The first tool for a slow computer. It does not read the logs of Windows about crashes.
+    /// The first tool for a computer that is slow, freezes or crashes. Tells which resources are at their limit now, or
+    /// were at a time or in an incident, with the programs that used them most. For freeze and crash also what the logs
+    /// of Windows say about apps that failed, and what else happened around the last time.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn diagnose_system(&self, asked: Parameters<Diagnose>) -> CallToolResult {
         reply(self.diagnose(asked.0).await)
@@ -1561,6 +1621,20 @@ mod tests {
             (
                 "diagnose_system",
                 json!({ "at_utc": "2026-01-01T00:00:00Z", "file": "a.rmincident" }),
+            ),
+            ("diagnose_system", json!({ "symptom": "noise" })),
+            ("diagnose_system", json!({ "app": "a.exe" })),
+            (
+                "diagnose_system",
+                json!({ "symptom": "crash", "file": "a.rmincident" }),
+            ),
+            (
+                "diagnose_system",
+                json!({ "symptom": "freeze", "app": long }),
+            ),
+            (
+                "diagnose_system",
+                json!({ "symptom": "crash", "at_utc": "2020-01-01T00:00:00Z" }),
             ),
             ("no_such_tool", json!({})),
         ] {

@@ -198,7 +198,13 @@ enum Command {
     },
     /// Which resources are at their limit, and what uses them
     Diagnose {
-        /// A moment of the last seven days in universal time, such as 2026-01-31T08:30:00Z. Otherwise now
+        /// For freeze and crash, the logs of Windows are read too
+        #[arg(long, value_enum, default_value = "slow")]
+        symptom: Symptom,
+        /// Only apps with this in their name, for freeze and crash
+        #[arg(long, default_value = "")]
+        app: String,
+        /// When it happened, in universal time, such as 2026-01-31T08:30:00Z. Otherwise now, or the last failures
         #[arg(long, value_parser = format::from_utc, conflicts_with = "file")]
         at: Option<SystemTime>,
         /// A saved incident instead
@@ -320,6 +326,13 @@ struct Capture {
     /// Another folder than that of the app
     #[arg(long)]
     folder: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum Symptom {
+    Slow,
+    Freeze,
+    Crash,
 }
 
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
@@ -533,26 +546,33 @@ fn run(cli: &Cli) -> Result<String, String> {
             (report::now(value), text::compare)
         }
         Command::Sample { seconds, pid } => (sample(*seconds, *pid)?, text::sample),
-        Command::Diagnose { at, file } => {
-            let value = match (at, file) {
-                (Some(at), _) => diagnosis::past(&Saved::open()?, *at, now)?,
-                (None, Some(file)) => diagnosis::incident(recording(file)?)?,
-                (None, None) => {
-                    let (recent, last) = collect(5, |_, _| true)?;
-                    let processors = last.info.logical_processors;
-                    let processes = last.processes.as_deref();
-                    let devices = devices(&last);
-                    diagnosis::recorded(
-                        "now",
-                        &recent.history,
-                        &devices,
-                        ALL,
-                        processors,
-                        processes,
-                    )?
-                }
-            };
-            (report::now(value), text::diagnosis)
+        Command::Diagnose {
+            symptom: Symptom::Slow,
+            app,
+            at,
+            file,
+        } => {
+            if !app.is_empty() {
+                return Err(
+                    "--app is only for freeze and crash. For a slow app use details.".into(),
+                );
+            }
+            (
+                report::now(slowness(at.as_ref(), file.as_deref(), now)?),
+                text::diagnosis,
+            )
+        }
+        Command::Diagnose {
+            symptom,
+            app,
+            at,
+            file,
+        } => {
+            if file.is_some() {
+                return Err("An incident has no logs. Use --file without a symptom.".into());
+            }
+            let freezes = *symptom == Symptom::Freeze;
+            (failures(freezes, app, *at, now)?, text::failures)
         }
         Command::Record {
             file,
@@ -743,10 +763,62 @@ fn first(top: usize) -> Page {
     }
 }
 
+const DAY: Duration = Duration::from_secs(86_400);
+
 fn events(days: u32) -> Result<Events, String> {
-    let since = days * Duration::from_secs(86_400);
-    resourcemon_collectors::events(since, Duration::ZERO)
+    events_between(days * DAY, Duration::ZERO)
+}
+
+/// Both are how long ago.
+fn events_between(since: Duration, until: Duration) -> Result<Events, String> {
+    resourcemon_collectors::events(since, until)
         .ok_or("ResourceMon can read these only on Windows.".into())
+}
+
+fn slowness(
+    at: Option<&SystemTime>,
+    file: Option<&Path>,
+    now: SystemTime,
+) -> Result<Value, String> {
+    match (at, file) {
+        (Some(at), _) => diagnosis::past(&Saved::open()?, *at, now),
+        (None, Some(file)) => diagnosis::incident(recording(file)?),
+        (None, None) => {
+            let (recent, last) = collect(5, |_, _| true)?;
+            let processors = last.info.logical_processors;
+            let processes = last.processes.as_deref();
+            let devices = devices(&last);
+            diagnosis::recorded("now", &recent.history, &devices, ALL, processors, processes)
+        }
+    }
+}
+
+fn failures(
+    freezes: bool,
+    app: &str,
+    at: Option<SystemTime>,
+    now: SystemTime,
+) -> Result<Value, String> {
+    let ago = at.map(|at| {
+        now.duration_since(at)
+            .map_err(|_| "That time is in the future.")
+    });
+    let (since, until) = match ago.transpose()? {
+        Some(ago) if ago > 90 * DAY => return Err("Use a time in the last 90 days.".into()),
+        Some(ago) => (
+            ago + diagnosis::NEARBY,
+            ago.saturating_sub(diagnosis::NEARBY),
+        ),
+        None => (diagnosis::FAILURE_DAYS * DAY, Duration::ZERO),
+    };
+    let events = events_between(since, until)?;
+    let resources = |moment| match moment {
+        // A freeze that goes on is not in the logs yet.
+        _ if freezes && at.is_none() && app.is_empty() => slowness(None, None, now),
+        Some(moment) => diagnosis::past(&Saved::open()?, moment, now),
+        None => Err("There is no moment to look at.".into()),
+    };
+    Ok(diagnosis::failures(freezes, app, at, &events, resources))
 }
 
 fn connections() -> Result<Connections, String> {

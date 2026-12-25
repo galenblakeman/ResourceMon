@@ -1,9 +1,14 @@
 //! What was at its limit while a computer was slow, by the limits that capture rules have at first.
 
-use std::{collections::HashMap, sync::Arc, time::SystemTime};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 use resourcemon_core::{
-    History, Metric, ProcessSample, Rule, SortKey, SystemSample, Trend, milliseconds,
+    Event, EventKind, Events, History, Metric, ProcessSample, Rule, SortKey, SystemSample, Trend,
+    milliseconds,
 };
 use resourcemon_storage::Recording;
 use serde_json::{Value, json};
@@ -11,7 +16,7 @@ use serde_json::{Value, json};
 use crate::{
     captures,
     devices::Devices,
-    report::{minute, name, number, utc},
+    report::{self, Page, minute, name, number, utc},
     saved::Saved,
 };
 
@@ -239,6 +244,86 @@ pub fn past(saved: &Saved, at: SystemTime, now: SystemTime) -> Result<Value, Str
     by_minutes(&trends, minute)
 }
 
+/// How far around a time the logs are searched. A hang is written down only when the app is closed.
+pub const NEARBY: Duration = Duration::from_secs(300);
+/// Without a time, failures of so many days count.
+pub const FAILURE_DAYS: u32 = 30;
+
+/// Whether two times are at most [`NEARBY`] apart.
+fn near(a: SystemTime, b: SystemTime) -> bool {
+    a.duration_since(b).unwrap_or_else(|error| error.duration()) <= NEARBY
+}
+
+/// Apps that crashed, or only those that stopped responding, and what else happened around the last time. `events` are
+/// those around `at`, or of [`FAILURE_DAYS`]. `resources` gets the moment that is looked at, if there is any.
+pub fn failures(
+    freezes: bool,
+    app: &str,
+    at: Option<SystemTime>,
+    events: &Events,
+    resources: impl FnOnce(Option<SystemTime>) -> Result<Value, String>,
+) -> Value {
+    const SHOWN: usize = 10;
+    let filter = app.trim().to_lowercase();
+    let in_time = |event: &&Event| at.is_none_or(|at| near(event.time, at));
+    let matching = |event: &&Event| {
+        let failure = event.failure.as_ref();
+        failure.is_some_and(|failure| failure.app.to_lowercase().contains(&filter))
+            && (!freezes || event.kind == EventKind::Hang)
+    };
+    let list = events.list.iter().filter(in_time).filter(matching);
+    let found = Events {
+        list: list.cloned().collect(),
+        logs: events.logs.clone(),
+    };
+    let groups = found.recurring();
+    let shutdowns = events.list.iter().filter(in_time);
+    let shutdowns = shutdowns.filter(|event| event.kind == EventKind::LostPower);
+    let shutdowns: Vec<SystemTime> = shutdowns.map(|event| event.time).collect();
+    let lost = shutdowns.iter().copied().max();
+    let last = groups.first().map(|group| group.last);
+    // A question about one app is not answered with the computer.
+    let moment = at.or(last).or(lost.filter(|_| filter.is_empty()));
+    let around = events.list.iter().filter(|event| event.failure.is_none());
+    let around = around.filter(|event| moment.is_some_and(|moment| near(event.time, moment)));
+    let around = around.take(SHOWN).map(|event| {
+        json!({
+            "timestamp_utc": utc(Some(event.time)),
+            "kind": event.kind.key(),
+            "label": event.kind.name(),
+        })
+    });
+    let page = Page {
+        offset: 0,
+        limit: SHOWN,
+        top: 0,
+    };
+    let mut value = report::crashes(&found, "", page);
+    value["symptom"] = json!(if freezes { "freeze" } else { "crash" });
+    value["moment_utc"] = utc(moment);
+    value["events_around"] = around.collect();
+    value["unexpected_shutdowns"] = json!({ "count": shutdowns.len(), "last_utc": utc(lost) });
+    (value["resources"], value["resources_missing"]) = match resources(moment) {
+        Ok(resources) => (resources, Value::Null),
+        Err(problem) => (Value::Null, json!(problem)),
+    };
+    value["next_check"] = json!(match groups.first().map(|group| group.kind) {
+        Some(EventKind::Hang) =>
+            "If it stops responding again, record it with Windows Performance Recorder, which shows what its \
+            threads wait for.",
+        Some(_) =>
+            "Tell the maker of the app its version, the module and the code. Several apps that fail in the same \
+            module point to that module instead.",
+        None if filter.is_empty() && lost.is_some() =>
+            "The computer went off without being shut down. Look for a hardware or disk error before it, and at \
+            power and temperature.",
+        None =>
+            "Check the name of the app, and how far back the logs reach. If it happens again, note the time and \
+            ask about it.",
+    });
+    value
+}
+
 /// From the minute of the moment, and those before and after it.
 fn by_minutes(trends: &[(Metric, Vec<Trend>)], at: i64) -> Result<Value, String> {
     let (mut findings, mut unavailable) = (Vec::new(), Vec::new());
@@ -384,5 +469,65 @@ mod tests {
         assert_eq!(answer["findings"][0]["device"], "C:");
         assert_eq!(answer["unavailable"], json!(["gpu"]));
         assert!(by_minutes(&trends[1..], 10).is_err());
+    }
+
+    #[test]
+    fn failures_are_told_with_what_happened_around_them() {
+        let now = SystemTime::now();
+        let event = |ago: u64, kind, app: Option<&str>| Event {
+            time: now - Duration::from_secs(ago),
+            kind,
+            source: "Test".into(),
+            id: 1,
+            failure: app.map(|app| resourcemon_core::Failure {
+                app: app.into(),
+                ..Default::default()
+            }),
+        };
+        let events = Events {
+            list: vec![
+                event(50, EventKind::Crash, Some("other.exe")),
+                event(1_000, EventKind::Hang, Some("Slow.exe")),
+                event(1_100, EventKind::Disk, None),
+                event(5_000, EventKind::LostPower, None),
+                event(9_000, EventKind::Hang, Some("slow.exe")),
+            ],
+            logs: Vec::new(),
+        };
+        let missing = |_| Err("Nothing was recorded then.".to_owned());
+        let freeze = failures(true, "", None, &events, missing);
+        assert_eq!(freeze["matching"], 1, "a crash is no freeze");
+        assert_eq!(freeze["failures"][0]["count"], 2);
+        assert_eq!(freeze["events_around"][0]["kind"], "disk_error");
+        assert_eq!(freeze["resources_missing"], "Nothing was recorded then.");
+        let mut asked = None;
+        let crash = failures(false, "OTHER", None, &events, |at| {
+            asked = at;
+            Ok(json!({}))
+        });
+        assert_eq!(
+            (crash["matching"].as_u64(), asked),
+            (Some(1), Some(events.list[0].time))
+        );
+
+        let at = Some(events.list[3].time);
+        let then = failures(false, "", at, &events, missing);
+        assert_eq!(
+            (&then["matching"], &then["unexpected_shutdowns"]["count"]),
+            (&json!(0), &json!(1))
+        );
+        let none = failures(false, "absent", None, &events, missing);
+        assert_eq!(
+            none["moment_utc"],
+            Value::Null,
+            "nothing of another app is told"
+        );
+        assert_eq!(none["events_around"], json!([]));
+        assert!(
+            none["next_check"]
+                .as_str()
+                .unwrap()
+                .starts_with("Check the name")
+        );
     }
 }

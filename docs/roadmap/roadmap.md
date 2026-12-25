@@ -117,6 +117,9 @@ Decided by the owner on 24 December 2026:
 - **Languages:** the window is in the 10 languages of WinMon. A test finds texts that a language lacks. A model made the
   translations from WinMon's words, and no speaker has read them. German, Russian and Japanese were looked at in the real app,
   the others not. Messages of the operating system and numbers keep their form.
+- **Menus in the title bar:** measured in the real window on Windows: size, edges, room to drag and the three buttons, also maximized
+  and in the compact view. To try by hand: dragging, snapping, the menu of snap layouts, screens with different scaling, high
+  contrast; and all of it on Linux.
 - **Installers and updates** are written. The check of signatures has tests with a key made for them. The Linux package was made
   from stand-in programs. The Windows installer and the Mac app were not made yet: that needs the workflow "Packages", or Inno
   Setup and a Mac. Publishing waits for the owner, a signing key and a public place. See [Making a release](../releasing.md).

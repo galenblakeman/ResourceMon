@@ -358,6 +358,8 @@ pub use platform::notify::notify;
 pub use platform::power::{Awake, go_last};
 #[cfg(windows)]
 pub use platform::startup::{start_itself, starts_itself};
+#[cfg(windows)]
+pub use platform::title_bar::{TitleBar, TitleButton, TitleRow};
 
 /// The colors a person chose for the high-contrast mode of Windows, as red, green and blue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

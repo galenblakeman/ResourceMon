@@ -1,0 +1,358 @@
+//! The menus in the title bar, as in WinMon. On Windows the frame stays the one of the system, which also decides what a click
+//! on this row means. On Linux, if the user wants it, the row does what the title of the desktop would do.
+
+use eframe::egui::{
+    self, Color32, CursorIcon, Id, Pos2, Rect, ResizeDirection, Role, Sense, Stroke, TextureHandle,
+    Ui, Vec2, ViewportCommand, WidgetInfo, pos2, vec2,
+};
+
+use crate::{lang::tr, theme};
+
+const BUTTON: f32 = 46.0;
+const BUTTONS: f32 = 3.0 * BUTTON;
+/// The least height with menus in it, as in WinMon.
+pub const HEIGHT: f32 = 36.0;
+const ICON: f32 = 18.0;
+/// The part of a window without a frame that resizes it.
+const EDGE: f32 = 5.0;
+/// What Windows and most programs use for closing.
+const CLOSE: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Button {
+    Minimize,
+    Maximize,
+    Close,
+}
+
+#[derive(Default)]
+pub struct Title {
+    icon: Option<TextureHandle>,
+    /// Whether the system draws no title.
+    shown: bool,
+    #[cfg(windows)]
+    native: Option<resourcemon_collectors::TitleBar>,
+    #[cfg(windows)]
+    tried: bool,
+}
+
+impl Title {
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
+
+    /// Takes over the title of the window, once.
+    #[cfg(windows)]
+    pub fn install(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if self.tried {
+            return;
+        }
+        self.tried = true;
+        let handle = frame.winit_window().and_then(|window| {
+            let handle = window.window_handle().ok()?.as_raw();
+            match handle {
+                RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                _ => None,
+            }
+        });
+        let repaint = ctx.clone();
+        self.native = handle.and_then(|window| {
+            resourcemon_collectors::TitleBar::install(window, move || repaint.request_repaint())
+        });
+        self.shown = self.native.is_some();
+    }
+
+    /// Follows the preference on Linux.
+    #[cfg(not(windows))]
+    pub fn choose(&mut self, ctx: &egui::Context, wanted: bool) {
+        if self.shown != wanted {
+            self.shown = wanted;
+            ctx.send_viewport_cmd(ViewportCommand::Decorations(!wanted));
+        }
+    }
+
+    /// What to take from a height for the window, because `winit` still counts the title of Windows.
+    pub fn extra(&self, _ctx: &egui::Context) -> f32 {
+        #[cfg(windows)]
+        if let Some(native) = &self.native {
+            return native.extra() as f32 / _ctx.pixels_per_point();
+        }
+        0.0
+    }
+
+    /// The icon, at the left end.
+    pub fn show_icon(&mut self, ui: &mut Ui) {
+        if !self.shown {
+            return;
+        }
+        let icon = self.icon.get_or_insert_with(|| load_icon(ui.ctx()));
+        ui.add_space(6.0);
+        ui.image((icon.id(), Vec2::splat(ICON)));
+        ui.add_space(4.0);
+    }
+
+    /// Keeps the right end of the row free for the buttons.
+    pub fn reserve(&self, ui: &mut Ui) {
+        if self.shown {
+            ui.add_space(BUTTONS);
+        }
+    }
+
+    /// Draws the buttons in `row`. `free` is the part between the menus, where the window can be dragged.
+    pub fn show(&mut self, ui: &mut Ui, row: Rect, free: [f32; 2]) {
+        if !self.shown {
+            return;
+        }
+        let (maximized, focused) = ui.input(|input| {
+            let viewport = input.viewport();
+            (
+                viewport.maximized == Some(true),
+                viewport.focused != Some(false),
+            )
+        });
+        // A click beside an open menu must reach the menu, which then closes.
+        let free = if egui::Popup::is_any_open(ui.ctx()) {
+            [0.0; 2]
+        } else {
+            free
+        };
+        #[cfg(windows)]
+        let hot = self.native.as_ref().and_then(|native| {
+            let pixels = |points: f32| (points * ui.pixels_per_point()).round() as i32;
+            native.set_row(resourcemon_collectors::TitleRow {
+                height: pixels(row.height()),
+                drag: free.map(pixels),
+                button: pixels(BUTTON),
+            });
+            native.hot()
+        });
+        #[cfg(not(windows))]
+        drag(ui, row, free, maximized);
+        for (place, button) in [Button::Close, Button::Maximize, Button::Minimize]
+            .into_iter()
+            .enumerate()
+        {
+            let right = row.right() - place as f32 * BUTTON;
+            let area =
+                Rect::from_min_max(pos2(right - BUTTON, row.top()), pos2(right, row.bottom()));
+            let name = match button {
+                Button::Minimize => tr("Minimize"),
+                Button::Maximize if maximized => tr("Restore size"),
+                Button::Maximize => tr("Maximize"),
+                Button::Close => tr("Close"),
+            };
+            // On Windows the mouse never gets here, but screen readers do.
+            let response = ui.interact(area, Id::unique(("title", place)), Sense::click());
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+            if response.clicked() {
+                ui.ctx().send_viewport_cmd(match button {
+                    Button::Minimize => ViewportCommand::Minimized(true),
+                    Button::Maximize => ViewportCommand::Maximized(!maximized),
+                    Button::Close => ViewportCommand::Close,
+                });
+            }
+            #[cfg(windows)]
+            let (hovered, held) = {
+                use resourcemon_collectors::TitleButton;
+                let native = match button {
+                    Button::Minimize => TitleButton::Minimize,
+                    Button::Maximize => TitleButton::Maximize,
+                    Button::Close => TitleButton::Close,
+                };
+                let hot = hot.filter(|(hot, _)| *hot == native);
+                (hot.is_some(), hot.is_some_and(|(_, held)| held))
+            };
+            #[cfg(not(windows))]
+            let (hovered, held) = (response.hovered(), response.is_pointer_button_down_on());
+            paint(ui, area, button, maximized, focused, hovered, held);
+        }
+    }
+}
+
+fn load_icon(ctx: &egui::Context) -> TextureHandle {
+    let bytes = include_bytes!("../assets/icon.png");
+    let image = image::load_from_memory(bytes).map_or_else(
+        |_| egui::ColorImage::filled([1, 1], Color32::TRANSPARENT),
+        |image| {
+            let small = image.thumbnail(64, 64).to_rgba8();
+            let size = [small.width() as usize, small.height() as usize];
+            egui::ColorImage::from_rgba_unmultiplied(size, &small)
+        },
+    );
+    ctx.load_texture("icon", image, egui::TextureOptions::LINEAR)
+}
+
+fn paint(
+    ui: &Ui,
+    area: Rect,
+    button: Button,
+    maximized: bool,
+    focused: bool,
+    hovered: bool,
+    held: bool,
+) {
+    let palette = theme::palette(ui);
+    let painter = ui.painter();
+    let mut color = if focused || hovered {
+        palette.text
+    } else {
+        palette.weak
+    };
+    if hovered && button == Button::Close {
+        painter.rect_filled(
+            area,
+            0,
+            if held {
+                CLOSE.gamma_multiply(0.8)
+            } else {
+                CLOSE
+            },
+        );
+        color = Color32::WHITE;
+    } else if hovered {
+        painter.rect_filled(
+            area,
+            0,
+            palette.text.gamma_multiply(if held { 0.06 } else { 0.1 }),
+        );
+    }
+    let stroke = Stroke::new(1.0, color);
+    let sign = Rect::from_center_size(area.center(), Vec2::splat(10.0));
+    let line = |from: Pos2, to: Pos2| painter.line_segment([from, to], stroke);
+    let square = |rect: Rect| painter.rect_stroke(rect, 1, stroke, egui::StrokeKind::Middle);
+    match button {
+        Button::Minimize => {
+            line(sign.left_center(), sign.right_center());
+        }
+        Button::Maximize if maximized => {
+            let front = Rect::from_min_max(sign.min + vec2(0.0, 2.0), sign.max - vec2(2.0, 0.0));
+            square(front);
+            // What the other window behind it shows.
+            painter.line(
+                vec![
+                    pos2(sign.left() + 2.0, sign.top()),
+                    sign.right_top(),
+                    pos2(sign.right(), sign.bottom() - 2.0),
+                ],
+                stroke,
+            );
+        }
+        Button::Maximize => {
+            square(sign);
+        }
+        Button::Close => {
+            line(sign.left_top(), sign.right_bottom());
+            line(sign.right_top(), sign.left_bottom());
+        }
+    }
+}
+
+/// What the desktop does with its own title.
+#[cfg(not(windows))]
+fn drag(ui: &Ui, row: Rect, free: [f32; 2], maximized: bool) {
+    let area = Rect::from_x_y_ranges(free[0]..=free[1].max(free[0]), row.y_range());
+    let response = ui.interact(area, Id::unique("title drag"), Sense::click_and_drag());
+    if response.double_clicked() {
+        ui.ctx()
+            .send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+    } else if response.drag_started() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+    }
+    if maximized {
+        return;
+    }
+    let (window, at, pressed) = ui.input(|input| {
+        let pointer = &input.pointer;
+        (
+            input.content_rect(),
+            pointer.latest_pos(),
+            pointer.primary_pressed(),
+        )
+    });
+    if let Some(direction) = at.and_then(|at| edge(window, at)) {
+        ui.ctx().set_cursor_icon(cursor(direction));
+        if pressed {
+            ui.ctx()
+                .send_viewport_cmd(ViewportCommand::BeginResize(direction));
+        }
+    }
+}
+
+/// The edge or corner of a window at a point.
+#[cfg_attr(windows, allow(dead_code))]
+fn edge(window: Rect, at: Pos2) -> Option<ResizeDirection> {
+    use ResizeDirection::{East, North, NorthEast, NorthWest, South, SouthEast, SouthWest, West};
+    let near = |distance: f32| distance < EDGE;
+    let (left, right) = (near(at.x - window.left()), near(window.right() - at.x));
+    let (top, bottom) = (near(at.y - window.top()), near(window.bottom() - at.y));
+    match (left, right, top, bottom) {
+        (true, _, true, _) => Some(NorthWest),
+        (_, true, true, _) => Some(NorthEast),
+        (true, _, _, true) => Some(SouthWest),
+        (_, true, _, true) => Some(SouthEast),
+        (true, ..) => Some(West),
+        (_, true, ..) => Some(East),
+        (_, _, true, _) => Some(North),
+        (.., true) => Some(South),
+        _ => None,
+    }
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn cursor(direction: ResizeDirection) -> CursorIcon {
+    match direction {
+        ResizeDirection::North => CursorIcon::ResizeNorth,
+        ResizeDirection::South => CursorIcon::ResizeSouth,
+        ResizeDirection::East => CursorIcon::ResizeEast,
+        ResizeDirection::West => CursorIcon::ResizeWest,
+        ResizeDirection::NorthEast => CursorIcon::ResizeNorthEast,
+        ResizeDirection::SouthEast => CursorIcon::ResizeSouthEast,
+        ResizeDirection::NorthWest => CursorIcon::ResizeNorthWest,
+        ResizeDirection::SouthWest => CursorIcon::ResizeSouthWest,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    use super::*;
+
+    #[test]
+    fn edges_and_corners_resize() {
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0));
+        let at = |x, y| edge(window, pos2(x, y));
+        assert_eq!(at(300.0, 200.0), None);
+        assert_eq!(at(1.0, 200.0), Some(ResizeDirection::West));
+        assert_eq!(at(599.0, 1.0), Some(ResizeDirection::NorthEast));
+        assert_eq!(at(300.0, 399.0), Some(ResizeDirection::South));
+    }
+
+    #[test]
+    fn the_buttons_close_and_minimize_the_window() {
+        let title = Title {
+            shown: true,
+            ..Title::default()
+        };
+        let mut harness = Harness::builder()
+            .with_size([600.0, HEIGHT])
+            .build_ui_state(
+                |ui, title: &mut Title| {
+                    let row = ui.ctx().content_rect();
+                    title.show(ui, row, [200.0, 300.0]);
+                },
+                title,
+            );
+        for (name, command) in [
+            ("Minimize", ViewportCommand::Minimized(true)),
+            ("Maximize", ViewportCommand::Maximized(true)),
+            ("Close", ViewportCommand::Close),
+        ] {
+            harness.get_by_label(name).click();
+            harness.step();
+            let sent = &harness.output().viewport_output[&egui::ViewportId::ROOT].commands;
+            assert!(sent.contains(&command), "{name}: {sent:?}");
+        }
+    }
+}

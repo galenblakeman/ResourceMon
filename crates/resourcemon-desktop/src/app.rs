@@ -34,6 +34,7 @@ use crate::{
     resources::Devices,
     settings::{self, Settings, Store, Theme},
     theme::{self, Surroundings},
+    title::{self, Title},
     tray::{self, Tray},
     updates::Updates,
 };
@@ -114,6 +115,7 @@ pub struct App {
     changing_until: f64,
     /// The theme the native window was last told about, and whether it was dark.
     backdrop: Option<(Theme, bool)>,
+    title: Title,
 }
 
 impl App {
@@ -163,6 +165,7 @@ impl App {
             tray,
             presence: Presence::Shown,
             backdrop: None,
+            title: Title::default(),
             compact_height: None,
             changing_until: 0.0,
             store,
@@ -178,9 +181,10 @@ impl App {
         ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
         if !compact {
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(Vec2::INFINITY));
-            let size = self.store.settings.window.into();
+            let title = vec2(0.0, self.title.extra(ctx));
+            let size = Vec2::from(self.store.settings.window) - title;
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
-            let least = settings::MIN_WINDOW.into();
+            let least = Vec2::from(settings::MIN_WINDOW) - title;
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(least));
         }
         self.store.save();
@@ -193,7 +197,7 @@ impl App {
             return;
         }
         self.compact_height = Some(height);
-        let size = |width| vec2(width, height);
+        let size = |width| vec2(width, height - self.title.extra(ctx));
         let least = size(settings::MIN_WINDOW[0]);
         ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(least));
         let most = size(settings::MAX_WINDOW);
@@ -357,9 +361,16 @@ impl App {
             .show_separator_line(false)
             .frame(Frame::new().inner_margin(vec2(4.0, 2.0)))
             .show(ui, |ui| {
+                if self.title.is_shown() {
+                    ui.set_min_height(title::HEIGHT - 4.0);
+                }
                 let area = ui.max_rect().expand2(vec2(4.0, 2.0));
                 palette.paint_header(&ui.painter().with_clip_rect(area), area);
-                self.menus(ui);
+                let free = self.menus(ui);
+                let area = area.x_range();
+                let row = ui.min_rect().expand2(vec2(4.0, 2.0)).y_range();
+                let row = egui::Rect::from_x_y_ranges(area, row);
+                self.title.show(ui, row, free);
             });
         if self.show_ask(ui) {
             egui::CentralPanel::default()
@@ -389,7 +400,9 @@ impl App {
         self.show_preferences(ui);
     }
 
-    fn menus(&mut self, ui: &mut Ui) {
+    /// Returns where the row is free, from left to right.
+    fn menus(&mut self, ui: &mut Ui) -> [f32; 2] {
+        let mut free = [0.0; 2];
         let mut open_preferences = ui.input_mut(|input| input.consume_shortcut(&PREFERENCES));
         if ui.input_mut(|input| input.consume_shortcut(&HISTORY)) {
             self.open_history(ui.ctx());
@@ -413,10 +426,13 @@ impl App {
             on_top = !on_top;
         }
         MenuBar::new().ui(ui, |ui| {
+            self.title.show_icon(ui);
             if !compact {
                 self.menu_lists(ui, &mut open_preferences, &mut chosen, &mut on_top);
             }
+            free[0] = ui.cursor().left();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                self.title.reserve(ui);
                 let keep = Button::selectable(on_top, tr("Keep on top"));
                 let hint = ui.ctx().format_shortcut(&ON_TOP);
                 if ui.add(keep).on_hover_text(hint).clicked() {
@@ -443,6 +459,7 @@ impl App {
                         self.toggle_ask();
                     }
                 }
+                free[1] = ui.cursor().right();
             });
         });
         if chosen != compact {
@@ -454,6 +471,7 @@ impl App {
         if open_preferences {
             self.open_preferences();
         }
+        free
     }
 
     fn open_preferences(&mut self) -> &mut Preferences {
@@ -994,6 +1012,13 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        self.title.install(ui.ctx(), frame);
+        #[cfg(not(windows))]
+        self.title.choose(
+            ui.ctx(),
+            cfg!(target_os = "linux") && self.store.settings.menu_in_title,
+        );
         self.set_backdrop(ui.visuals().dark_mode, frame);
         // With `RUST_LOG=resourcemon=trace`, the profiling script times startup and counts frames.
         tracing::trace!("frame");

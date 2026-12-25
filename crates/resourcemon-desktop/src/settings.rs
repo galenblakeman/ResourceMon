@@ -216,6 +216,8 @@ pub struct Settings {
     pub activity: Tab,
     pub gauge_details: bool,
     /// Whether minimizing hides the window, so that only the icon in the notification area is left.
+    /// Whether the menus replace the title of the window. Only on Linux, as Windows always has them there.
+    pub menu_in_title: bool,
     pub to_tray: bool,
     /// Looks for a new version once a day. Only a released build does.
     pub check_updates: bool,
@@ -257,6 +259,7 @@ impl Default for Settings {
             activity_collapsed: false,
             activity: Tab::Processes,
             gauge_details: false,
+            menu_in_title: false,
             to_tray: false,
             check_updates: true,
             shortcut: tray::DEFAULT.into(),

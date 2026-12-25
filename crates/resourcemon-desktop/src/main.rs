@@ -27,6 +27,7 @@ mod reliability;
 mod service;
 mod settings;
 mod theme;
+mod title;
 mod tray;
 mod trends;
 mod updates;
@@ -66,6 +67,9 @@ fn main() -> eframe::Result {
             .with_inner_size(settings.window)
             .with_min_inner_size(settings::MIN_WINDOW)
     };
+    if cfg!(target_os = "linux") && settings.menu_in_title {
+        viewport = viewport.with_decorations(false);
+    }
     if settings.on_top {
         viewport = viewport.with_always_on_top();
     }

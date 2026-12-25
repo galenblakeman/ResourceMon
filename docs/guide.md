@@ -13,7 +13,8 @@ everything in one chart, and "Focus" shows one resource with its scale.
 The list below the chart has tabs for processes, services, connections, usage and startup apps. Choose a column to
 sort, or type in the search field.
 
-"Compact" at the top right leaves only the gauges.
+"Compact" at the top right leaves only the gauges. On Windows the menus are in the title bar; drag the window by the free room
+between them. On Linux you can turn that on under "Appearance" in Preferences.
 
 ## When the computer is slow
 

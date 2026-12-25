@@ -463,6 +463,15 @@ impl Preferences {
 
     fn theme(&mut self, ui: &mut Ui) {
         let draft = &mut self.draft;
+        if cfg!(target_os = "linux") {
+            let note = tr("The window then has no title of the desktop.");
+            toggle(
+                ui,
+                tr("Menus in the title bar"),
+                note,
+                &mut draft.menu_in_title,
+            );
+        }
         choice(ui, tr("Theme"), "", |ui| {
             let name = |theme| tr(&format!("{theme:?}")).to_owned();
             select(ui, tr("Theme"), name(draft.theme), |ui| {

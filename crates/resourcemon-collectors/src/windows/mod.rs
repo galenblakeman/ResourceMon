@@ -22,6 +22,7 @@ pub mod service_control;
 pub mod services;
 pub mod signature;
 pub mod startup;
+pub mod title_bar;
 
 pub use end::Target;
 

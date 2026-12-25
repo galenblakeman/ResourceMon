@@ -24,6 +24,7 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Signature of a program | done | n/a | done | E | Windows only. In Properties. MCP `get_process_signature`. Without a check whether a certificate was revoked, as that would need the network |
 | Charts, gauges, themes and palettes | done | adapted | n/a | A, D | |
 | Compact view, tray, shortcut, pop-out monitors | done | n/a | n/a | A | |
+| Menus in the title bar | done | n/a | n/a | F | Windows. On Linux a preference, off at first and never tried on a real desktop. A Mac keeps its own title |
 | Detailed history, across restarts | done | done | done | B | MCP `get_detailed_history` |
 | Longer trends | done | done | done | B | MCP `get_resource_trends`, `get_resource_trend_summary` |
 | State of the recording | done | done | done | B | MCP `get_recorder_status` |

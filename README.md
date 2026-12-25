@@ -8,7 +8,7 @@ A small, fast system monitor for Windows, macOS and Linux, written in Rust. It i
 It shows CPU, memory, GPU, disk and network activity with live charts, and a searchable, sortable process list. It has
 WinMon's themes, chart palettes and gauges, a compact view, and small windows that follow one program. It
 has a History window with longer trends, saved incidents, alerts and CSV export. It runs without administrator rights and
-sends nothing anywhere. One-minute averages are kept for 7 days on your computer. Detailed readings, which name programs,
+sends nothing anywhere, unless you turn on the network probes, which ping up to three addresses that you enter. One-minute averages are kept for 7 days on your computer. Detailed readings, which name programs,
 are only saved if you turn that on.
 
 **Status:** version 0.1.0, not released. Tests and readings pass on Windows, macOS and Linux, on x64 and
@@ -35,6 +35,9 @@ folder: `%APPDATA%`, `~/Library/Application Support` or `~/.config`. Set `RESOUR
 resourcemon                # the interactive monitor; press ? there for its keys
 resourcemon status
 resourcemon diagnose           # what is at its limit now, and what uses it
+resourcemon diagnose --symptom crash   # what the logs of Windows say about failed apps
+resourcemon hardware
+resourcemon reliability --days 30
 resourcemon processes --sort memory --top 20
 resourcemon trends --metric cpu --duration 7d
 resourcemon history --metric disk --duration 1h
@@ -56,8 +59,8 @@ An MCP client starts `resourcemon-mcp` itself and talks to it over standard inpu
 { "mcpServers": { "resourcemon": { "command": "/path/to/resourcemon-mcp" } } }
 ```
 
-It has 25 tools for current readings, processes, services, connections, startup apps, usage, history, trends, incidents,
-capture rules and a diagnosis. Two of them, `record_incident` and `start_incident_watch`, write incident files when asked,
+It has 30 tools for current readings, processes, services, connections, startup apps, usage, hardware, history, trends,
+incidents, capture rules, crashes, system events, recorded network probes and a diagnosis. Two of them, `record_incident` and `start_incident_watch`, write incident files when asked,
 and never replace one. The others only read.
 They never return command lines, user names or paths. The client passes the answers, which name running programs, to
 its AI model.

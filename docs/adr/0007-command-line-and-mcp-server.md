@@ -30,6 +30,8 @@ The owner wants parity with WinMon's app, command line and MCP server. The three
   hand would mean writing what they do about widths, colors and old Windows consoles.
 - `diagnose` compares readings with the limits that capture rules have at first, and lists the programs that used most. It says
   what was busy, not why.
+- For crashes and freezes it adds what the logs of Windows say, and what else happened within five minutes. Network addresses
+  that the user chose are numbered in answers.
 
 ## Consequences
 

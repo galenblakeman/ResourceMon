@@ -136,6 +136,10 @@ With phase D, on the same day: the MCP server used 14.5 MB while sampling and 11
 are a part. The monitor in the terminal used 9.4 ms of processor time per second and 12.0 MB private memory in its first 20
 seconds. It was not measured with its full 30 minutes of history.
 
+With phase E and 30 tools, on the same day: 2.6 MB before the first request, 11.6 MB while sampling, 14.0 MB after each new tool
+was used once, 14.6 MB after 20 more requests, and 11.3 MB at rest. Reading 30 days of event logs takes 0.1 seconds, the
+hardware 0.3 seconds, and a signature from 10 milliseconds to 0.3 seconds, by the size of the file.
+
 ## Method
 
 `scripts/profile.ps1` starts its own copies with temporary settings, reads process counters once a second and closes

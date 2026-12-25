@@ -36,3 +36,8 @@ again and passed on. Readings name programs, so what is saved is also a question
 Version 2 of the database adds what each program used in each hour, for 35 days. Hours, not days, because they answer both
 "the last 12 hours" and "yesterday", and because the time zone can change. A file of version 1 is upgraded when the app opens
 it, and keeps its contents. An older app then refuses the file and says why.
+
+## Addition, 24 December 2026: network probes
+
+Version 3 adds what the addresses that the user entered answered in each minute: replies, timeouts, unavailable attempts and
+times. It is off at first, is kept for 7 days, and is cleared with the trends. Addresses are saved, because the app shows them.

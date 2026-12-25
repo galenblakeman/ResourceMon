@@ -52,7 +52,7 @@ Each feature ships in the app, the command line and the MCP server before the ne
 | B. CLI and MCP foundation | Shared logic moves out of the window code. CLI: snapshots, processes, history, trends, incidents, export, as text and JSON. MCP: the same and capture rules, read-only | Done on Windows |
 | C. Activity | Services, Connections, Usage and Startup in all three, and the owner of a port in MCP | Done on Windows, except starting and stopping services |
 | D. Live terminal and recording | CLI: interactive monitor, incident watch. MCP: record, watch and compare incidents, diagnose | Done on Windows |
-| E. Deep Windows data | Network traffic by app, sensors, hardware info and Reliability in all three. MCP: crashes, system events, signatures | |
+| E. Deep Windows data | Hardware info, Reliability, network probes, signatures, crashes and system events. With an optional service: network traffic by app, sensors, recording while the app is closed | Done on Windows, except what needs the service |
 | F. Replacing WinMon | Guide, 10 languages, updates. CLI install and update. MCP guides for Claude Code and Codex | |
 
 Limits: the app under 100 MB and 1% of the processor when idle, the MCP server under 25 MB. WinMon retires only after a
@@ -82,9 +82,23 @@ Decided by the owner on 24 December 2026:
 - **Checked on one PC:** a sample of 20 seconds beside one of WinMon gave the same averages for the processor and memory
   within 0.1 points. Both found nothing at its limit. No real slowdown was at hand, so a diagnosis with findings was only
   tested with made-up readings. The monitor was driven with keys in a real Windows console.
-- **Left out:** settings of the monitor that last, its hardware tab (phase E), and capture rules for services, paging and
+- **Left out:** settings of the monitor that last, and capture rules for services, paging and
   temperature.
 - **Not checked:** the monitor in a terminal on macOS or Linux.
+
+## Phase E
+
+- **Checked against WinMon on one PC:** the same groups of app failures with the same counts and times, the same numbers of
+  shutdowns and updates in 7 days, and the same processor, board, memory, graphics, drives and network adapters. The signers
+  of 15 running programs were those that PowerShell names.
+- **One difference on purpose:** WinMon counts event 129 of the Hyper-V hypervisor, which only says that it started, as a disk
+  error. ResourceMon counts that number only from drivers of drives.
+- **Network probes** ran for 24 seconds in the real app, against this computer and an address that never answers. Both were
+  recorded as they should be.
+- **Left out:** probes in detailed history, in capture rules and in the diagnosis; whether a certificate was revoked.
+- **Needs the optional service, and the owner's consent to install it:** traffic by app, temperatures, fans, disk health,
+  and recording while the app is closed.
+- **macOS and Linux** have none of this but a short Hardware Info. It was not looked at there.
 
 ## The stages of phase A
 
@@ -106,8 +120,7 @@ Ctrl+Alt+Shift+M and not WinMon's Ctrl+Shift+M, so that both programs can run. C
 not work under Wayland. High contrast was checked with made-up colors, not by turning on that mode in Windows, and
 keeps the colors of resources where WinMon uses only the text color.
 
-Left out of stage 5 for now: the Reliability tab with the Windows event log, network probes, disk tracing, and rules for
-paging and for one program's network traffic. Rules for temperatures and services come with phases C and E. Notifications
+Left out of stage 5 for now: disk tracing, and rules for paging and for one program's network traffic. Rules for temperatures and services come with phases C and E. Notifications
 use the icon in the notification area on Windows. Elsewhere the program asks for attention in the Dock or task bar.
 Memory passes the 100 MB target by about 0.5 MB after ten minutes with the default 30 minutes of history. See the
 [measurements](../benchmarks/results.md).

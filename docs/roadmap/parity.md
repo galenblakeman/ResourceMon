@@ -21,7 +21,7 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Properties of a process | done | n/a | done | B | MCP `get_process_details`. Command line and user only in the app: [ADR 0006](../adr/0006-command-lines-and-users.md) |
 | End a process | done | n/a | n/a | A | |
 | Suspend, affinity, efficiency mode, memory dumps | – | n/a | n/a | F | |
-| Signature of a program | – | n/a | – | E | MCP `get_process_signature` |
+| Signature of a program | done | n/a | done | E | Windows only. In Properties. MCP `get_process_signature`. Without a check whether a certificate was revoked, as that would need the network |
 | Charts, gauges, themes and palettes | done | adapted | n/a | A, D | |
 | Compact view, tray, shortcut, pop-out monitors | done | n/a | n/a | A | |
 | Detailed history, across restarts | done | done | done | B | MCP `get_detailed_history` |
@@ -36,7 +36,7 @@ A feature counts as finished only when all of this is true. None is yet, because
 | CSV export | done | done | n/a | B | |
 | Measure for a while, recent live history | done | done | done | D | CLI `sample`. MCP `sample_performance`, `get_performance_history` |
 | Interactive terminal monitor | n/a | adapted | n/a | D | CLI `watch`: four tabs and 30 minutes of history. It does not remember its settings, and pins end with it |
-| Diagnosis of a symptom | n/a | done | adapted | D, E | CLI `diagnose`. MCP `diagnose_system`. Slowness only. Crashes and freezes need the logs of phase E |
+| Diagnosis of a symptom | n/a | done | done | D, E | CLI `diagnose`. MCP `diagnose_system`. Slow, freeze and crash; the last two on Windows only. It does not look at network probes |
 | Services | done | done | done | C | Windows only. MCP `list_services`. Memory is the working set, WinMon shows private bytes |
 | Start, stop and restart a service | – | n/a | n/a | C | Needs a prompt for administrator rights, so it can only be tested with the owner |
 | Connections, owner of a port | done | done | done | C | Windows and Linux. On macOS `sysinfo` does not tell. MCP `get_network_connections`, `get_port_owner` |
@@ -45,8 +45,9 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Startup apps, start at sign-in | done | done | done | C | Windows only. MCP `get_startup_apps`. Starting at sign-in is a preference of the app |
 | Network traffic by app | – | – | – | E | Optional service. MCP `get_process_network_traffic`, `get_background_app_traffic` |
 | Temperatures, fans, disk health | – | – | – | E | Optional service. MCP `get_live_resource_health` |
-| Hardware info | – | – | – | E | MCP `get_hardware_info` |
-| Reliability, crashes, system events, network probes | – | – | – | E | MCP `list_crashes`, `get_system_events`, `get_network_reliability` |
+| Hardware info | done | done | done | E | Windows; elsewhere only what the readings have. CLI `hardware`, and `H` in the monitor. MCP `get_hardware_info`. No serial numbers and no temperatures |
+| Reliability, crashes, system events | done | done | done | E | Windows only. CLI `crashes`, `reliability`. MCP `list_crashes`, `get_system_events` |
+| Network probes | adapted | done | done | E | Windows only, off at first. In the trends of the network, not in detailed history. CLI `network-reliability`. MCP `get_network_reliability`. No capture rules for them |
 | Recording while the app is closed | – | – | – | E | Optional service |
 | Guide and tour, 10 languages, updates | – | – | – | F | |
 | Import of WinMon's data | – | n/a | n/a | F | Incidents only, if the owner has any worth keeping. No history |

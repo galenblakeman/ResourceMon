@@ -36,10 +36,13 @@ drawn, unless one of the other windows is open.
 looks at them. They are not part of a snapshot or of history. Usage is different: `UsageMeter` adds up every sample, also
 while its list is hidden.
 
-**Saving.** `Keeper` hands three things to the storage thread: finished one-minute averages, once a minute what each program
-used in the present hour, and once a minute the new samples if the user wants history to survive a restart. The thread owns the SQLite connection, so the window never waits
+**Saving.** `Keeper` hands these to the storage thread: finished one-minute averages, once a minute what each program
+used in the present hour, once a minute the new samples if the user wants history to survive a restart, and the finished minutes of network probes if they are on. The thread owns the SQLite connection, so the window never waits
 for the disk. If the disk does not answer, the queue fills and new work is dropped and reported. See
 [ADR 0005](../adr/0005-saved-history.md).
+
+**Read on request.** Event logs, hardware facts and signatures take up to a second, so each is read on a thread of its own when someone
+opens its view. **Network probes** also have their own thread, which exists only while they are on.
 
 **Rules.** `Captures` checks each sample against the rules, also while the window is hidden. A rule that holds long enough
 is noted, announced if wanted, and written as an incident file 15 seconds later on a thread of its own.

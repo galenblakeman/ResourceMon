@@ -11,6 +11,7 @@ pub use resourcemon_monitor::settings::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    activity::Tab,
     chart::ChartKind,
     palettes::{CustomPalette, MAX_PALETTES},
     picture::is_stored,
@@ -202,6 +203,7 @@ pub struct Settings {
     pub chart_share: f32,
     pub chart_collapsed: bool,
     pub activity_collapsed: bool,
+    pub activity: Tab,
     pub gauge_details: bool,
     /// Whether minimizing hides the window, so that only the icon in the notification area is left.
     pub to_tray: bool,
@@ -239,6 +241,7 @@ impl Default for Settings {
             chart_share: 1.0 / 2.25,
             chart_collapsed: false,
             activity_collapsed: false,
+            activity: Tab::Processes,
             gauge_details: false,
             to_tray: false,
             shortcut: tray::DEFAULT.into(),

@@ -4,6 +4,7 @@
 
 mod apps;
 mod compare;
+mod connections;
 mod history;
 mod model;
 mod processes;
@@ -14,6 +15,7 @@ mod trends;
 
 pub use apps::{App, Apps, group};
 pub use compare::{Mean, Periods, compare};
+pub use connections::{Connection, Connections, Endpoints, Protocol, by_program, port_owners};
 pub use history::{History, MAX_HISTORY_SAMPLES};
 pub use model::{
     CpuSample, DiskSample, GpuSample, Icon, MemorySample, NetworkSample, ProcessKey, ProcessSample,

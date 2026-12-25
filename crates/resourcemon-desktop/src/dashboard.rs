@@ -9,6 +9,7 @@ use eframe::egui::{
 use resourcemon_core::SystemSample;
 
 use crate::{
+    activity::{Event, Tab},
     app::{App, PAUSE, SEARCH},
     captures::{Captures, Outcome},
     chart::{self, Chart, ChartKind},
@@ -259,19 +260,26 @@ impl App {
     fn activity(&mut self, ui: &mut Ui) {
         let settings = &mut self.store.settings;
         header(ui, |ui| {
-            if tab(ui, "Processes", true, 14.0).clicked() {
-                settings.activity_collapsed = false;
+            for (list, name) in Tab::ALL {
+                if tab(ui, name, settings.activity == list, 14.0).clicked() {
+                    settings.activity = list;
+                    settings.activity_collapsed = false;
+                }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 collapse(ui, "activity", &mut settings.activity_collapsed);
                 ui.add_space(8.0);
                 let width = (ui.available_width() - 100.0).clamp(60.0, 260.0);
-                let search = TextEdit::singleline(self.process_page.filter())
+                let filter = match self.activity.filter(settings.activity) {
+                    Some(filter) => filter,
+                    None => self.process_page.filter(),
+                };
+                let search = TextEdit::singleline(filter)
                     .hint_text("Search")
                     .desired_width(width)
                     .margin(vec2(8.0, 5.0));
                 let search = ui.add(search);
-                let search = search.accessible_name("Search processes");
+                let search = search.accessible_name("Search the list");
                 if ui.input_mut(|input| input.consume_shortcut(&SEARCH)) {
                     search.request_focus();
                 }
@@ -303,6 +311,21 @@ impl App {
             page.set_top(settings.process_top);
             let selected = self.review.selected();
             let sample = selected.and_then(|at| self.readings.history.nearest(at));
+            if settings.activity != Tab::Processes {
+                if sample.is_some() {
+                    ui.label("This list is not kept in history. Resume live to see it.");
+                    return;
+                }
+                let processes = self.readings.processes.as_deref().unwrap_or_default();
+                let interval = settings.monitoring.interval();
+                let (top, icons) = (settings.process_top, &mut page.icons);
+                let event = self.activity.show(ui, processes, top, interval, icons);
+                if let Some(Event::ShowInProcesses(name)) = event {
+                    settings.activity = Tab::Processes;
+                    page.look_for(&name);
+                }
+                return;
+            }
             if let Some(sample) = sample {
                 let when = sample
                     .time

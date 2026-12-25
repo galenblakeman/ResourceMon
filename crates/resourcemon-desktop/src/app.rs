@@ -13,6 +13,7 @@ use resourcemon_core::{History, ProcessSample, Sampler, SamplerStatus, SystemInf
 use resourcemon_storage::Storage;
 
 use crate::{
+    activity::Activity,
     captures::Captures,
     chart::Review,
     export::{self, Export},
@@ -71,6 +72,7 @@ pub struct App {
     pub readings: Readings,
     pub devices: Devices,
     pub process_page: ProcessPage,
+    pub activity: Activity,
     pub review: Review,
     dialog: Option<Dialog>,
     /// The CSV dialog, while it is open.
@@ -123,6 +125,7 @@ impl App {
             status: SamplerStatus::Running,
             devices: Devices::default(),
             process_page,
+            activity: Activity::default(),
             review: Review::default(),
             dialog: None,
             export: None,
@@ -477,7 +480,7 @@ impl App {
                             (PREFERENCES, "Open Preferences"),
                             (HISTORY, "Open the History window"),
                             (EXPORT, "Export readings as CSV"),
-                            (SEARCH, "Search processes"),
+                            (SEARCH, "Search the list"),
                             (ON_TOP, "Keep the window on top of others"),
                             (PAUSE, "Pause the chart, or return to live readings"),
                         ] {
@@ -632,6 +635,7 @@ impl App {
             chart_share: before.chart_share,
             chart_collapsed: before.chart_collapsed,
             activity_collapsed: before.activity_collapsed,
+            activity: before.activity,
             gauge_details: before.gauge_details,
             ..saved
         }
@@ -1470,6 +1474,34 @@ mod tests {
         assert_eq!(second.state().store.problem, None);
     }
 
+    #[test]
+    #[cfg(any(windows, target_os = "linux"))]
+    fn connections_are_listed_by_program() {
+        let _listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let own = process(std::process::id(), "own.exe", 1.0);
+        let others = process(1, "other.exe", 1.0);
+        let mut harness = harness(vec![full(1.0, vec![own, others])]);
+        harness.get_by_label("Connections").click();
+        wait(&mut harness, |harness| {
+            harness.query_by_label("own.exe").is_some()
+        });
+        harness.get_by_label("own.exe").click();
+        harness.run();
+        harness.get_by_label("Properties").click();
+        harness.run();
+        assert!(harness.query_by_label_contains("127.0.0.1:").is_some());
+        harness.get_by_label("Close").click();
+        harness.run();
+        harness.get_by_label("More").click();
+        harness.run();
+        harness.get_by_label("Show in Processes").click();
+        harness.run();
+        assert_eq!(
+            harness.state().store.settings.activity,
+            crate::activity::Tab::Processes
+        );
+        assert!(harness.query_by_label_contains("other.exe").is_none());
+    }
     #[test]
     fn readings_can_be_exported() {
         let mut harness = harness(vec![full(0.0, vec![])]);

@@ -12,7 +12,8 @@ use std::{
 use live::Live;
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{
-    Collector, MAX_HISTORY_SAMPLES, ProcessQuery, ProcessSample, Snapshot, SortKey, milliseconds,
+    Collector, Connections, MAX_HISTORY_SAMPLES, ProcessQuery, ProcessSample, Snapshot, SortKey,
+    milliseconds,
 };
 use resourcemon_monitor::{
     Devices, Monitoring, captures, format,
@@ -74,6 +75,28 @@ struct ProcessDetails {
     pid: u32,
     /// start_token from an earlier answer, to be sure that it is still the same process
     start_token: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "schemars")]
+#[serde(deny_unknown_fields)]
+struct NetworkConnections {
+    /// Part of a program's name or of a process ID, at most 256 characters
+    filter: Option<String>,
+    /// Where to go on, from next_offset
+    offset: Option<usize>,
+    /// 1 to 200 programs, default 50
+    limit: Option<usize>,
+    /// Also list each connection with its addresses, which tell who this computer talks to. Default false
+    include_endpoints: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "schemars")]
+#[serde(deny_unknown_fields)]
+struct PortOwner {
+    /// 1 to 65535
+    port: u16,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -200,6 +223,19 @@ fn local(path: &str) -> Result<&Path, String> {
     }
 }
 
+fn connections() -> Result<Connections, String> {
+    resourcemon_collectors::connections()
+        .ok_or("ResourceMon cannot read connections on this system yet.".into())
+}
+
+/// Text to search for.
+fn filter(text: Option<String>) -> Result<String, String> {
+    let text = text.unwrap_or_default();
+    let length = Some(text.chars().count());
+    within("The length of filter", length, 0, 0..=MAX_FILTER)?;
+    Ok(text)
+}
+
 fn list(live: &Snapshot) -> &[ProcessSample] {
     live.processes.as_deref().unwrap_or_default()
 }
@@ -248,13 +284,7 @@ where
             .sort
             .as_deref()
             .map_or(Ok(SortKey::Cpu), report::sort_key)?;
-        let filter = asked.filter.unwrap_or_default();
-        within(
-            "The length of filter",
-            Some(filter.chars().count()),
-            0,
-            0..=MAX_FILTER,
-        )?;
+        let filter = filter(asked.filter)?;
         let page = Page {
             offset: asked.offset.unwrap_or(0),
             limit: within("limit", asked.limit, 20, 1..=200)?,
@@ -279,6 +309,30 @@ where
         let live = self.live.snapshot().await?;
         let token = asked.start_token.as_deref();
         report::details(live.system.time, list(&live), asked.pid, token)
+    }
+
+    async fn connections(&self, asked: NetworkConnections) -> Result<Value, String> {
+        let filter = filter(asked.filter)?;
+        let page = Page {
+            offset: asked.offset.unwrap_or(0),
+            limit: within("limit", asked.limit, 50, 1..=200)?,
+            top: 0,
+        };
+        let live = self.live.snapshot().await?;
+        let endpoints = asked.include_endpoints.unwrap_or(false);
+        Ok(report::connections(
+            &connections()?,
+            list(&live),
+            &filter,
+            page,
+            endpoints,
+        ))
+    }
+
+    async fn port(&self, asked: PortOwner) -> Result<Value, String> {
+        let port = within("port", Some(asked.port), 1, 1..=u16::MAX)?;
+        let live = self.live.snapshot().await?;
+        Ok(report::port(&connections()?, list(&live), port))
     }
 
     fn history(&self, asked: &DetailedHistory) -> Result<Value, String> {
@@ -429,6 +483,21 @@ where
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_process_details(&self, asked: Parameters<ProcessDetails>) -> CallToolResult {
         reply(self.process(asked.0).await)
+    }
+
+    /// TCP connections and UDP ports of this computer by program. How much each one transfers is not measured.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn get_network_connections(
+        &self,
+        asked: Parameters<NetworkConnections>,
+    ) -> CallToolResult {
+        reply(self.connections(asked.0).await)
+    }
+
+    /// Which processes use a TCP or UDP port of this computer now.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn get_port_owner(&self, asked: Parameters<PortOwner>) -> CallToolResult {
+        reply(self.port(asked.0).await)
     }
 
     /// Every saved sample of one metric within the last hour, with the busiest programs of each. Needs an option in the
@@ -653,7 +722,7 @@ mod tests {
         let mut client = Client::new(folder.path()).await;
         let answer = client.ask("tools/list", json!({})).await;
         let tools = answer["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 11);
+        assert_eq!(tools.len(), 13);
         for tool in tools {
             assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");
             assert!(tool["description"].as_str().unwrap().len() > 20);
@@ -690,6 +759,11 @@ mod tests {
         let long = "x".repeat(257);
         for (tool, arguments) in [
             ("list_processes", json!({ "limit": 0 })),
+            ("get_port_owner", json!({ "port": 0 })),
+            ("get_port_owner", json!({ "port": 65_536 })),
+            ("get_port_owner", json!({})),
+            ("get_network_connections", json!({ "limit": 201 })),
+            ("get_network_connections", json!({ "filter": long })),
             ("list_processes", json!({ "limit": 201 })),
             ("list_processes", json!({ "limit": -1 })),
             ("list_processes", json!({ "limt": 5 })),

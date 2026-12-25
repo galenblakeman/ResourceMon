@@ -7,15 +7,14 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Button, Color32, ColorImage, ComboBox, Frame, Grid, Key, Label, Layout, Modal,
-    Rect, RichText, Role, ScrollArea, Sense, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo,
-    pos2, vec2,
+    self, Align, Button, Color32, ComboBox, Frame, Grid, Key, Label, Layout, Modal, Rect, RichText,
+    Role, ScrollArea, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use egui_extras::{Column, TableBuilder};
 use resourcemon_collectors::Identity;
 use resourcemon_core::{
-    ProcessKey, ProcessQuery, ProcessSample, Program, Row, Rows, SortKey, SystemSample, Usage,
-    View, arrange, descendants,
+    ProcessKey, ProcessQuery, ProcessSample, Row, Rows, SortKey, SystemSample, Usage, View,
+    arrange, descendants,
 };
 
 use crate::{
@@ -24,6 +23,7 @@ use crate::{
     format,
     popout::{self, PopOut},
     theme,
+    widgets::{Icons, sort_heading},
 };
 
 const ROW: f32 = 36.0;
@@ -31,7 +31,6 @@ const ROW: f32 = 36.0;
 const RECENT: usize = 60;
 /// Readings of a second jump, so the list shows their mean over this many seconds, as WinMon does.
 const AVERAGE_SECONDS: f64 = 5.0;
-const MAX_ICONS: usize = 512;
 /// Each is a window of its own.
 const MAX_POPOUTS: usize = 8;
 const HISTORY: f32 = 120.0;
@@ -116,7 +115,8 @@ pub struct ProcessPage {
     /// What to copy once `identity` is there.
     copying: Option<Selected>,
     popouts: Vec<PopOut>,
-    icons: HashMap<Arc<str>, TextureHandle>,
+    /// Also for the other lists.
+    pub icons: Icons,
 }
 
 impl Recent {
@@ -301,6 +301,16 @@ impl ProcessPage {
 
     pub fn sort(&self) -> SortKey {
         self.query.sort
+    }
+
+    /// Shows only one program, with all its processes together.
+    pub fn look_for(&mut self, name: &str) {
+        self.query.filter = name.to_owned();
+        self.query.view = View::Grouped;
+        self.query.pinned_only = false;
+        self.query.windowed_only = false;
+        self.selected = Some(Selected::Program(name.into()));
+        self.invalidate();
     }
 
     /// What to search for. Call [`Self::invalidate`] after changing it.
@@ -521,7 +531,7 @@ impl ProcessPage {
         table
             .header(26.0, |mut header| {
                 let mut sorted = |ui: &mut Ui, key, name| {
-                    if heading(ui, &query, key, name) {
+                    if sort_heading(ui, name, (query.sort == key).then_some(query.descending)) {
                         change = Some(Change::Sort(key));
                     }
                 };
@@ -645,7 +655,7 @@ impl ProcessPage {
         if pin(ui, pinned, &process.name) {
             change = Some(Change::Pin(process.name.clone()));
         }
-        self.icon(ui, process.program.as_deref(), 20.0);
+        self.icons.show(ui, process.program.as_deref(), 20.0);
         let title = if row.members.len() > 1 {
             format!("{} ×{}", process.title(), row.members.len())
         } else {
@@ -683,33 +693,6 @@ impl ProcessPage {
             pinned.insert(name.clone());
         }
         self.invalidate();
-    }
-
-    fn icon(&mut self, ui: &mut Ui, program: Option<&Program>, size: f32) {
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-        let image = program.and_then(|program| Some((program, program.icon.as_ref()?)));
-        let Some((program, icon)) = image else {
-            // A window without contents.
-            let color = ui.visuals().weak_text_color();
-            let area = rect.shrink2(vec2(2.0, 3.0));
-            let line = Stroke::new(1.0, color);
-            ui.painter()
-                .rect_stroke(area, 1, line, egui::StrokeKind::Inside);
-            let bar = Rect::from_min_size(area.min, vec2(area.width(), 3.0));
-            ui.painter().rect_filled(bar, 1, color);
-            return;
-        };
-        if self.icons.len() >= MAX_ICONS {
-            self.icons.clear();
-        }
-        let texture = self.icons.entry(program.path.clone()).or_insert_with(|| {
-            let image = ColorImage::from_rgba_unmultiplied([icon.size; 2], &icon.rgba);
-            let options = egui::TextureOptions::LINEAR;
-            ui.ctx().load_texture("program", image, options)
-        });
-        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        ui.painter()
-            .image(texture.id(), rect, whole, Color32::WHITE);
     }
 
     /// The selected process and what can be done with it.
@@ -756,7 +739,7 @@ impl ProcessPage {
                     action = Some(Action::Properties);
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    self.icon(
+                    self.icons.show(
                         ui,
                         known.and_then(|process| process.program.as_deref()),
                         24.0,
@@ -1286,39 +1269,6 @@ fn pin(ui: &mut Ui, pinned: bool, name: &str) -> bool {
     painter.hline(center.x - 5.0..=center.x + 5.0, center.y + 0.5, line);
     painter.vline(center.x, center.y + 0.5..=center.y + 6.0, line);
     response.on_hover_text(label).clicked()
-}
-
-fn heading(ui: &mut Ui, query: &ProcessQuery, key: SortKey, name: &str) -> bool {
-    let sorted = query.sort == key;
-    let mut text = RichText::new(name);
-    if sorted {
-        text = text.strong();
-    }
-    let response = ui.add(Button::new(text).frame(false));
-    if sorted {
-        // Painted rather than written, because the bundled fonts have no arrows.
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(8.0, 5.0), Sense::hover());
-        let (base, tip) = if query.descending {
-            (rect.top(), rect.bottom())
-        } else {
-            (rect.bottom(), rect.top())
-        };
-        ui.painter().add(Shape::convex_polygon(
-            vec![
-                pos2(rect.left(), base),
-                pos2(rect.right(), base),
-                pos2(rect.center().x, tip),
-            ],
-            theme::palette(ui).accent,
-            Stroke::NONE,
-        ));
-    }
-    let hint = match (sorted, query.descending) {
-        (false, _) => format!("Sort by {name}"),
-        (true, true) => "Sorted in descending order".into(),
-        (true, false) => "Sorted in ascending order".into(),
-    };
-    response.on_hover_text(hint).clicked()
 }
 
 #[cfg(test)]

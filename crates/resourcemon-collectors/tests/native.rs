@@ -116,3 +116,33 @@ fn the_identity_of_a_process_is_read_only_for_the_right_one() {
     let none = resourcemon_collectors::identity(another);
     assert!(none.command_line.is_none() && none.user.is_none());
 }
+
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn finds_its_own_connections() {
+    use std::net::{TcpListener, TcpStream, UdpSocket};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let there = listener.local_addr().unwrap();
+    let client = TcpStream::connect(there).unwrap();
+    let _server = listener.accept().unwrap();
+    let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let all = resourcemon_collectors::connections().unwrap();
+    assert!(all.ipv4);
+    let own = all.list.iter();
+    let own = own.filter(|connection| connection.pid == Some(std::process::id()));
+    let own: Vec<_> = own.collect();
+    assert!(own.iter().any(|one| {
+        one.local == there && one.remote.is_none() && one.state == Some("listening")
+    }));
+    assert!(own.iter().any(|one| {
+        Some(one.local) == client.local_addr().ok()
+            && one.remote == Some(there)
+            && one.state == Some("established")
+    }));
+    let udp = udp.local_addr().unwrap();
+    assert!(
+        own.iter()
+            .any(|one| one.local == udp && one.protocol == resourcemon_core::Protocol::Udp)
+    );
+}

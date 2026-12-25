@@ -11,13 +11,16 @@ use std::{
 };
 
 use resourcemon_core::{
-    Apps, Collector, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessKey,
-    ProcessSample, RateTable, Snapshot, SystemInfo, SystemSample,
+    Apps, Collector, Connections, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample,
+    ProcessKey, ProcessSample, RateTable, Snapshot, SystemInfo, SystemSample,
 };
 use sysinfo::{
     CpuRefreshKind, DiskRefreshKind, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
     UpdateKind, Users,
 };
+
+#[cfg(any(target_os = "linux", test))]
+mod sockets;
 
 #[cfg(windows)]
 #[path = "windows/mod.rs"]
@@ -57,6 +60,17 @@ pub fn started(key: ProcessKey) -> Option<SystemTime> {
         Duration::from_secs(key.started)
     };
     (key.started > 0).then(|| SystemTime::UNIX_EPOCH.checked_add(since))?
+}
+
+/// The network connections of all processes. Takes some milliseconds, so it is read only while someone looks.
+/// `None` on systems where this program cannot read them.
+pub fn connections() -> Option<Connections> {
+    #[cfg(windows)]
+    return Some(platform::connections::read());
+    #[cfg(target_os = "linux")]
+    return platform::connections();
+    #[cfg(not(any(windows, target_os = "linux")))]
+    None
 }
 
 /// What is private about a process. Only read when the user asks for it, and never saved, logged or passed on; see

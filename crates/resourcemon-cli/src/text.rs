@@ -228,6 +228,80 @@ pub fn gpus(answer: &Value) -> String {
     table(1, &["Adapter", "Use", "Memory used", "Memory"], rows)
 }
 
+/// What a list of connections may lack.
+fn gaps(answer: &Value) -> String {
+    let mut text = String::new();
+    for (key, name) in [("ipv4_available", "IPv4"), ("ipv6_available", "IPv6")] {
+        if answer[key] == false {
+            let _ = writeln!(text, "{name} connections could not be read completely.");
+        }
+    }
+    text
+}
+
+fn owner(value: &Value) -> String {
+    value.as_str().map_or("(not known)".into(), clean)
+}
+
+pub fn connections(answer: &Value) -> String {
+    let programs: Vec<&Value> = items(&answer["programs"]).collect();
+    let mut text = gaps(answer);
+    if programs.is_empty() {
+        return text + "No program matches.\n";
+    }
+    let rows = programs.iter().map(|program| {
+        let pids: Vec<String> = items(&program["pids"]).map(Value::to_string).collect();
+        vec![
+            owner(&program["name"]),
+            cut(&pids.join(", "), WIDTH),
+            count(&program["tcp"]),
+            count(&program["udp"]),
+        ]
+    });
+    text += &table(2, &["Program", "PID", "TCP", "UDP"], rows.collect());
+    let _ = writeln!(
+        text,
+        "{} of {} programs, {} TCP and {} UDP in all",
+        programs.len(),
+        count(&answer["matching"]),
+        count(&answer["tcp"]),
+        count(&answer["udp"]),
+    );
+    for program in programs {
+        let rows = items(&program["endpoints"]).map(|one| {
+            let part = |key: &str| one[key].as_str().unwrap_or_default().to_owned();
+            let parts = ["protocol", "local", "remote", "state"];
+            parts.into_iter().map(part).collect()
+        });
+        let rows: Vec<Vec<String>> = rows.collect();
+        if !rows.is_empty() {
+            let _ = writeln!(text, "\n{}", owner(&program["name"]));
+            text += &table(4, &["Kind", "Local", "Remote", "State"], rows);
+            if program["endpoints_complete"] == false {
+                text += "There are more.\n";
+            }
+        }
+    }
+    text
+}
+
+pub fn port(answer: &Value) -> String {
+    let text = gaps(answer);
+    let rows = items(&answer["owners"]).map(|owner| {
+        vec![
+            count(&owner["pid"]).replace(',', ""),
+            self::owner(&owner["name"]),
+            name(&owner["protocol"]),
+            sentence(&owner["state"]),
+        ]
+    });
+    let rows: Vec<Vec<String>> = rows.collect();
+    if rows.is_empty() {
+        return text + &format!("Nothing uses port {}.\n", answer["port"]);
+    }
+    text + &table(4, &["PID", "Program", "Kind", "State"], rows)
+}
+
 pub fn processes(answer: &Value) -> String {
     let rows: Vec<Vec<String>> = items(&answer["processes"])
         .map(|process| {

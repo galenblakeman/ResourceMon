@@ -13,7 +13,7 @@ use std::{
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{
-    Collector, History, ProcessQuery, ProcessSample, Snapshot, SortKey, milliseconds,
+    Collector, Connections, History, ProcessQuery, ProcessSample, Snapshot, SortKey, milliseconds,
 };
 use resourcemon_monitor::{
     Devices, Monitoring, captures, csv, format,
@@ -53,6 +53,23 @@ enum Command {
     Network,
     /// Processes, busiest first
     Processes(Processes),
+    /// Programs with network connections or open ports
+    Connections {
+        /// Only programs with this in their name or process ID
+        #[arg(long, default_value = "")]
+        filter: String,
+        /// How many to show. 0 shows all
+        #[arg(long, default_value_t = 20)]
+        top: usize,
+        /// Also list each connection with its addresses
+        #[arg(long)]
+        endpoints: bool,
+    },
+    /// Which program uses a port of this computer
+    Port {
+        #[arg(value_parser = clap::value_parser!(u16).range(1..))]
+        port: u16,
+    },
     /// Detailed history of the last hour, if the app saves it
     History {
         #[command(flatten)]
@@ -211,6 +228,20 @@ fn run(cli: &Cli) -> Result<String, String> {
         Command::Disk => (section("disks")?, text::disks),
         Command::Network => (section("networks")?, text::networks),
         Command::Processes(chosen) => (processes(&live()?, chosen), text::processes),
+        Command::Connections {
+            filter,
+            top,
+            endpoints,
+        } => {
+            let connections = connections()?;
+            let page = first(*top);
+            let value = report::connections(&connections, &running()?, filter, page, *endpoints);
+            (value, text::connections)
+        }
+        Command::Port { port } => (
+            report::port(&connections()?, &running()?, *port),
+            text::port,
+        ),
         Command::History { metric, duration } => {
             let (history, devices) = detail(*duration, now)?;
             let all = Page {
@@ -316,16 +347,27 @@ fn processes(live: &Snapshot, chosen: &Processes) -> Value {
         descending: !matches!(chosen.sort, SortKey::Name | SortKey::Pid),
         ..Default::default()
     };
-    let page = Page {
+    report::processes(live.system.time, list(live), &query, first(chosen.top))
+}
+
+/// The first rows of a list, or all for zero.
+fn first(top: usize) -> Page {
+    Page {
         offset: 0,
-        limit: if chosen.top == 0 {
-            usize::MAX
-        } else {
-            chosen.top
-        },
+        limit: if top == 0 { usize::MAX } else { top },
         top: 0,
-    };
-    report::processes(live.system.time, list(live), &query, page)
+    }
+}
+
+fn connections() -> Result<Connections, String> {
+    resourcemon_collectors::connections()
+        .ok_or("ResourceMon cannot read connections on this system yet.".into())
+}
+
+/// The processes of now, without their rates.
+fn running() -> Result<Vec<ProcessSample>, String> {
+    let mut collector = SystemCollector::new().map_err(|error| error.to_string())?;
+    Ok(collector.collect().processes.unwrap_or_default())
 }
 
 fn status(chosen: &Processes, as_json: bool) -> Result<String, String> {

@@ -1,0 +1,529 @@
+//! The lists beside the processes: connections and others that are read only while someone looks.
+
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use eframe::egui::{
+    self, Align, Frame, Grid, Key, Label, Layout, Modal, RichText, ScrollArea, Sense, Stroke, Ui,
+    vec2,
+};
+use egui_extras::{Column, TableBuilder};
+use resourcemon_core::{Connections, Endpoints, ProcessSample, Program, Protocol, by_program};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    background::Task,
+    format, theme,
+    widgets::{Icons, sort_heading},
+};
+
+const ROW: f32 = 36.0;
+const NAME: f32 = 190.0;
+/// More would make the dialog slow, and nobody reads them.
+const MAX_LISTED: usize = 500;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tab {
+    Processes,
+    Connections,
+}
+
+impl Tab {
+    pub const ALL: [(Self, &str); 2] = [
+        (Self::Processes, "Processes"),
+        (Self::Connections, "Connections"),
+    ];
+}
+
+/// The lists and what they show.
+pub struct Activity {
+    connections: ListPage,
+    items: Vec<Item>,
+    note: String,
+    task: Task<Option<Connections>>,
+    read_at: Option<Instant>,
+}
+
+impl Default for Activity {
+    fn default() -> Self {
+        Self {
+            connections: ListPage::new("Program", &CONNECTION_COLUMNS),
+            items: Vec::new(),
+            note: "Reading…".into(),
+            task: Task::default(),
+            read_at: None,
+        }
+    }
+}
+
+impl Activity {
+    /// What to search for in a list, or `None` for the processes, which have a search of their own.
+    pub fn filter(&mut self, tab: Tab) -> Option<&mut String> {
+        match tab {
+            Tab::Processes => None,
+            Tab::Connections => Some(&mut self.connections.filter),
+        }
+    }
+
+    /// Reads again when the last reading is older than `interval`, so nothing is read for a list that is not shown.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        processes: &[ProcessSample],
+        top: usize,
+        interval: Duration,
+        icons: &mut Icons,
+    ) -> Option<Event> {
+        if let Some(found) = self.task.take() {
+            match found.ok().flatten() {
+                Some(found) => {
+                    self.items = connections(&found, processes);
+                    self.note = connection_note(&found);
+                }
+                None => {
+                    self.items.clear();
+                    self.note = "ResourceMon cannot read connections on this system yet.".into();
+                }
+            }
+        }
+        if !self.task.running() && self.read_at.is_none_or(|at| at.elapsed() >= interval) {
+            self.read_at = Some(Instant::now());
+            let read = || Ok(resourcemon_collectors::connections());
+            self.task.start(ui.ctx(), read);
+        }
+        self.connections
+            .show(ui, &self.items, top, icons, &self.note)
+    }
+}
+
+/// A value in a column.
+#[derive(Clone, Default)]
+pub struct Cell {
+    pub text: String,
+    /// What the column is sorted by. Unavailable readings are the smallest.
+    pub order: f64,
+}
+
+#[derive(Clone, Default)]
+pub struct Item {
+    /// Stays the same when the list is read again.
+    pub key: String,
+    pub name: String,
+    pub detail: String,
+    pub program: Option<Arc<Program>>,
+    /// The name of the process to look for in the process list.
+    pub process: Option<Arc<str>>,
+    /// One for each column.
+    pub cells: Vec<Cell>,
+    pub properties: Vec<(String, String)>,
+}
+
+/// What the page cannot do itself.
+pub enum Event {
+    ShowInProcesses(Arc<str>),
+}
+
+pub struct ListPage {
+    first: &'static str,
+    columns: &'static [(&'static str, f32)],
+    pub filter: String,
+    /// `None` sorts by name.
+    sort: Option<usize>,
+    selected: Option<Item>,
+    properties: bool,
+}
+
+impl ListPage {
+    pub fn new(first: &'static str, columns: &'static [(&'static str, f32)]) -> Self {
+        Self {
+            first,
+            columns,
+            filter: String::new(),
+            sort: Some(0),
+            selected: None,
+            properties: false,
+        }
+    }
+
+    /// Which items to show, in order.
+    fn arrange<'a>(&self, items: &'a [Item], top: usize) -> Vec<&'a Item> {
+        let filter = self.filter.trim().to_lowercase();
+        let has = |text: &str| text.to_lowercase().contains(&filter);
+        let mut shown: Vec<&Item> = items
+            .iter()
+            .filter(|item| {
+                filter.is_empty()
+                    || has(&item.name)
+                    || has(&item.detail)
+                    || item.properties.iter().any(|(_, value)| has(value))
+            })
+            .collect();
+        shown.sort_by(|a, b| {
+            let by_name = || a.name.to_lowercase().cmp(&b.name.to_lowercase());
+            let Some(column) = self.sort else {
+                return by_name();
+            };
+            let order = |item: &Item| item.cells.get(column).map_or(-1.0, |cell| cell.order);
+            order(b).total_cmp(&order(a)).then_with(by_name)
+        });
+        if top > 0 {
+            shown.truncate(top);
+        }
+        shown
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        items: &[Item],
+        top: usize,
+        icons: &mut Icons,
+        note: &str,
+    ) -> Option<Event> {
+        let shown = self.arrange(items, top);
+        let note = format!("{note}  ·  {} shown", format::count(shown.len() as u64));
+        ui.add(Label::new(RichText::new(note).small().weak()).truncate());
+        if let Some(selected) = &mut self.selected
+            && let Some(latest) = items.iter().find(|item| item.key == selected.key)
+        {
+            *selected = latest.clone();
+        }
+        let moved = self.keyboard(ui, &shown);
+        let mut event = None;
+        if let Some(selected) = self.selected.clone() {
+            egui::Panel::bottom(egui::Id::unique(("selected", self.first)))
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(Frame::new())
+                .show(ui, |ui| event = self.action_bar(ui, &selected, icons));
+        }
+        event = self.table(ui, &shown, icons, moved).or(event);
+        self.dialog(ui);
+        event
+    }
+
+    fn keyboard(&mut self, ui: &Ui, shown: &[&Item]) -> Option<usize> {
+        let busy = ui.memory(|memory| memory.focused().is_some()) || self.properties;
+        if busy || shown.is_empty() || egui::Popup::is_any_open(ui.ctx()) {
+            return None;
+        }
+        let pressed = |key| ui.input(|input| input.key_pressed(key));
+        let (up, down) = (pressed(Key::ArrowUp), pressed(Key::ArrowDown));
+        if up == down {
+            return None;
+        }
+        let key = self.selected.as_ref().map(|selected| &selected.key);
+        let current = shown.iter().position(|item| Some(&item.key) == key);
+        let next = match current {
+            Some(row) if up => row.saturating_sub(1),
+            Some(row) => (row + 1).min(shown.len() - 1),
+            None => 0,
+        };
+        self.selected = Some(shown[next].clone());
+        Some(next)
+    }
+
+    fn table(
+        &mut self,
+        ui: &mut Ui,
+        shown: &[&Item],
+        icons: &mut Icons,
+        scroll_to: Option<usize>,
+    ) -> Option<Event> {
+        let mut columns = self.columns.len();
+        while columns > 1 {
+            let widths = self.columns[..columns].iter();
+            let used: f32 = widths.map(|(_, width)| width + 8.0).sum();
+            if used + NAME <= ui.available_width() {
+                break;
+            }
+            columns -= 1;
+        }
+        let right = Layout::right_to_left(Align::Center);
+        let mut event = None;
+        let mut table = TableBuilder::new(ui)
+            .id_salt(self.first)
+            .sense(Sense::click())
+            .cell_layout(Layout::left_to_right(Align::Center))
+            .auto_shrink(false)
+            .min_scrolled_height(0.0)
+            .column(Column::remainder().clip(true));
+        for (_, width) in &self.columns[..columns] {
+            table = table.column(Column::exact(*width));
+        }
+        if let Some(row) = scroll_to {
+            table = table.scroll_to_row(row, None);
+        }
+        table
+            .header(26.0, |mut header| {
+                header.col(|ui| {
+                    if sort_heading(ui, self.first, self.sort.is_none().then_some(false)) {
+                        self.sort = None;
+                    }
+                });
+                for (index, (name, _)) in self.columns[..columns].iter().enumerate() {
+                    header.col(|ui| {
+                        ui.with_layout(right, |ui| {
+                            let sorted = (self.sort == Some(index)).then_some(true);
+                            if sort_heading(ui, name, sorted) {
+                                self.sort = Some(index);
+                            }
+                        });
+                    });
+                }
+            })
+            .body(|body| {
+                body.rows(ROW, shown.len(), |mut line| {
+                    let item = shown[line.index()];
+                    let selected = self.selected.as_ref();
+                    line.set_selected(selected.is_some_and(|selected| selected.key == item.key));
+                    line.col(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.add_space(4.0);
+                        icons.show(ui, item.program.as_deref(), 20.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.add_space(2.0);
+                            ui.add(Label::new(&item.name).selectable(false).truncate());
+                            let detail = RichText::new(&item.detail).size(10.0);
+                            ui.add(Label::new(detail).selectable(false).truncate());
+                        });
+                    });
+                    for cell in &item.cells[..columns.min(item.cells.len())] {
+                        line.col(|ui| {
+                            ui.with_layout(right, |ui| {
+                                ui.add(Label::new(&cell.text).selectable(false).truncate());
+                            });
+                        });
+                    }
+                    let response = line.response();
+                    if response.clicked() || response.secondary_clicked() {
+                        self.selected = Some(item.clone());
+                    }
+                    self.properties |= response.double_clicked();
+                    response.context_menu(|ui| {
+                        if let Some(selected) = self.selected.clone() {
+                            event = self.menu(ui, &selected).or(event.take());
+                        }
+                    });
+                });
+            });
+        event
+    }
+
+    /// The menu of a row, which the action bar has too.
+    fn menu(&mut self, ui: &mut Ui, item: &Item) -> Option<Event> {
+        let mut event = None;
+        if ui.button("Properties").clicked() {
+            self.properties = true;
+            ui.close();
+        }
+        if ui.button("Copy details").clicked() {
+            ui.ctx().copy_text(as_text(item));
+            ui.close();
+        }
+        if let Some(name) = &item.process
+            && ui.button("Show in Processes").clicked()
+        {
+            event = Some(Event::ShowInProcesses(name.clone()));
+            ui.close();
+        }
+        event
+    }
+
+    fn action_bar(&mut self, ui: &mut Ui, item: &Item, icons: &mut Icons) -> Option<Event> {
+        let palette = theme::palette(ui);
+        let mut event = None;
+        ui.add_space(4.0);
+        let frame = Frame::new()
+            .fill(palette.card)
+            .stroke(Stroke::new(1.0, palette.border))
+            .corner_radius(4)
+            .inner_margin(egui::Margin::symmetric(12, 6));
+        let bar = frame.show(ui, |ui| {
+            ui.set_height(34.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.menu_button("More", |ui| event = self.menu(ui, item));
+                if ui.button("Copy details").clicked() {
+                    ui.ctx().copy_text(as_text(item));
+                }
+                self.properties |= ui.button("Properties").clicked();
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    icons.show(ui, item.program.as_deref(), 24.0);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let title = RichText::new(&item.name).font(theme::semibold(14.0));
+                        ui.add(Label::new(title).truncate());
+                        ui.add(Label::new(RichText::new(&item.detail).small().weak()).truncate());
+                    });
+                });
+            });
+        });
+        let area = bar.response.rect;
+        let strip = egui::Rect::from_min_size(area.min, vec2(3.0, area.height()));
+        ui.painter().rect_filled(strip, 1, palette.accent);
+        event
+    }
+
+    fn dialog(&mut self, ui: &mut Ui) {
+        let Some(item) = self.selected.as_ref().filter(|_| self.properties) else {
+            self.properties = false;
+            return;
+        };
+        let modal = Modal::new(egui::Id::unique(("properties", self.first)));
+        let modal = modal.show(ui.ctx(), |ui| {
+            ui.set_width(460.0);
+            ui.label(RichText::new(&item.name).font(theme::semibold(18.0)));
+            ui.add_space(8.0);
+            ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
+                let grid = Grid::new("properties").num_columns(2).spacing([18.0, 5.0]);
+                grid.show(ui, |ui| {
+                    for (name, value) in &item.properties {
+                        ui.label(RichText::new(name).weak());
+                        ui.add(Label::new(value).wrap());
+                        ui.end_row();
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Copy").clicked() {
+                    ui.ctx().copy_text(as_text(item));
+                }
+                ui.button("Close").clicked()
+            })
+            .inner
+        });
+        if modal.inner || modal.should_close() {
+            self.properties = false;
+        }
+    }
+}
+
+fn as_text(item: &Item) -> String {
+    let lines = item.properties.iter();
+    let lines = lines.map(|(name, value)| format!("{name}: {value}\n"));
+    format!("{}\n{}", item.name, lines.collect::<String>())
+}
+
+pub const CONNECTION_COLUMNS: [(&str, f32); 2] = [("TCP", 70.0), ("UDP", 70.0)];
+
+fn connection_note(connections: &Connections) -> String {
+    let count = |protocol| {
+        let all = connections.list.iter();
+        format::count(all.filter(|one| one.protocol == protocol).count() as u64)
+    };
+    let mut note = format!(
+        "TCP {}  ·  UDP {}",
+        count(Protocol::Tcp),
+        count(Protocol::Udp)
+    );
+    for (complete, name) in [(connections.ipv4, "IPv4"), (connections.ipv6, "IPv6")] {
+        if !complete {
+            note += &format!("  ·  {name} could not be read completely");
+        }
+    }
+    note
+}
+
+/// The connections of each program.
+pub fn connections(connections: &Connections, processes: &[ProcessSample]) -> Vec<Item> {
+    let programs = by_program(&connections.list, processes);
+    let item = |program: Endpoints| {
+        let mut members = processes.iter();
+        let member = members.find(|process| {
+            program.pids.contains(&process.key.pid) && Some(&process.name) == program.name.as_ref()
+        });
+        let pids: Vec<String> = program.pids.iter().map(u32::to_string).collect();
+        let pids = pids.join(", ");
+        let mut properties = vec![
+            (
+                "Process".to_owned(),
+                text_or_unknown(program.name.as_deref()),
+            ),
+            ("PID".to_owned(), text_or_unknown(Some(&pids))),
+        ];
+        let cells = [Protocol::Tcp, Protocol::Udp].map(|protocol| {
+            let count = program.count(protocol);
+            let text = format::count(count as u64);
+            properties.push((protocol.name().to_owned(), text.clone()));
+            Cell {
+                text,
+                order: count as f64,
+            }
+        });
+        for one in program.connections.iter().take(MAX_LISTED) {
+            let mut text = one.local.to_string();
+            if let Some(remote) = one.remote {
+                text += &format!(" with {remote}");
+            }
+            if let Some(state) = one.state {
+                text += &format!(", {state}");
+            }
+            properties.push((one.protocol.name().to_owned(), text));
+        }
+        let more = program.connections.len().saturating_sub(MAX_LISTED);
+        if more > 0 {
+            properties.push(("More".to_owned(), format::count(more as u64)));
+        }
+        Item {
+            key: program.name.as_deref().unwrap_or_default().to_owned(),
+            name: member.map_or_else(
+                || "Closed, or owner not known".to_owned(),
+                |member| member.title().to_owned(),
+            ),
+            detail: if pids.is_empty() {
+                String::new()
+            } else {
+                format!("PID {pids}")
+            },
+            program: member.and_then(|member| member.program.clone()),
+            process: program.name,
+            cells: cells.into(),
+            properties,
+        }
+    };
+    programs.into_iter().map(item).collect()
+}
+
+fn text_or_unknown(text: Option<&str>) -> String {
+    let text = text.filter(|text| !text.is_empty());
+    text.unwrap_or("Not known").to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(name: &str, order: f64) -> Item {
+        Item {
+            key: name.into(),
+            name: name.into(),
+            cells: vec![Cell {
+                text: String::new(),
+                order,
+            }],
+            properties: vec![("Port".into(), format!("80{order}"))],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn items_are_sorted_searched_and_limited() {
+        let items = [item("b", 1.0), item("A", 1.0), item("c", 5.0)];
+        let mut page = ListPage::new("Program", &CONNECTION_COLUMNS);
+        let names = |page: &ListPage, top| {
+            let shown = page.arrange(&items, top).into_iter();
+            shown.map(|item| item.name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&page, 0), ["c", "A", "b"]);
+        assert_eq!(names(&page, 1), ["c"]);
+        page.sort = None;
+        assert_eq!(names(&page, 0), ["A", "b", "c"]);
+        page.filter = " 805 ".into();
+        assert_eq!(names(&page, 0), ["c"]);
+    }
+}

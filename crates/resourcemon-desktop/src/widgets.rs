@@ -1,13 +1,18 @@
 //! Pieces shared by several parts of the window.
 
+use std::{collections::HashMap, sync::Arc};
+
 use eframe::egui::{
-    self, Align2, Color32, ComboBox, CornerRadius, Rect, Response, Role, Sense, Shape, Stroke, Ui,
-    Vec2, WidgetInfo, pos2, vec2,
+    self, Align2, Button, Color32, ColorImage, ComboBox, CornerRadius, Rect, Response, RichText,
+    Role, Sense, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
+use resourcemon_core::Program;
 
 pub use resourcemon_monitor::{Unit, round_up};
 
 use crate::theme;
+
+const MAX_ICONS: usize = 512;
 
 /// A drop-down list. Screen readers read its name.
 pub fn select(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&mut Ui)) {
@@ -80,6 +85,72 @@ pub fn icon_button(
     );
     draw(ui.painter(), rect.center(), look.fg_stroke.color);
     response.on_hover_text(label)
+}
+
+/// The title of a column that sorts when clicked. `sorted` tells whether it does now, and whether in descending order.
+pub fn sort_heading(ui: &mut Ui, name: &str, sorted: Option<bool>) -> bool {
+    let mut text = RichText::new(name);
+    if sorted.is_some() {
+        text = text.strong();
+    }
+    let response = ui.add(Button::new(text).frame(false));
+    if let Some(descending) = sorted {
+        // Painted rather than written, because the bundled fonts have no arrows.
+        let (rect, _) = ui.allocate_exact_size(vec2(8.0, 5.0), Sense::hover());
+        let (base, tip) = if descending {
+            (rect.top(), rect.bottom())
+        } else {
+            (rect.bottom(), rect.top())
+        };
+        ui.painter().add(Shape::convex_polygon(
+            vec![
+                pos2(rect.left(), base),
+                pos2(rect.right(), base),
+                pos2(rect.center().x, tip),
+            ],
+            theme::palette(ui).accent,
+            Stroke::NONE,
+        ));
+    }
+    let hint = match sorted {
+        None => format!("Sort by {name}"),
+        Some(true) => "Sorted in descending order".into(),
+        Some(false) => "Sorted in ascending order".into(),
+    };
+    response.on_hover_text(hint).clicked()
+}
+
+/// The icons of programs, loaded when they are first shown.
+#[derive(Default)]
+pub struct Icons(HashMap<Arc<str>, TextureHandle>);
+
+impl Icons {
+    pub fn show(&mut self, ui: &mut Ui, program: Option<&Program>, size: f32) {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+        let image = program.and_then(|program| Some((program, program.icon.as_ref()?)));
+        let Some((program, icon)) = image else {
+            // A window without contents.
+            let color = ui.visuals().weak_text_color();
+            let area = rect.shrink2(vec2(2.0, 3.0));
+            let line = Stroke::new(1.0, color);
+            ui.painter()
+                .rect_stroke(area, 1, line, egui::StrokeKind::Inside);
+            let bar = Rect::from_min_size(area.min, vec2(area.width(), 3.0));
+            ui.painter().rect_filled(bar, 1, color);
+            return;
+        };
+        if self.0.len() >= MAX_ICONS {
+            self.0.clear();
+        }
+        let texture = self.0.entry(program.path.clone()).or_insert_with(|| {
+            let image = ColorImage::from_rgba_unmultiplied([icon.size; 2], &icon.rgba);
+            let options = egui::TextureOptions::LINEAR;
+            ui.ctx().load_texture("program", image, options)
+        });
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        ui.painter()
+            .image(texture.id(), rect, whole, Color32::WHITE);
+    }
 }
 
 #[cfg(test)]

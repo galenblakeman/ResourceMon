@@ -1,5 +1,6 @@
 //! Native Windows readings. All unsafe code in the workspace is in this module, behind safe functions.
 
+pub mod connections;
 pub mod contrast;
 mod end;
 pub mod focus;

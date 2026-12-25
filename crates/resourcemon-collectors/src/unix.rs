@@ -3,6 +3,8 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+#[cfg(target_os = "linux")]
+use resourcemon_core::{Connection, Connections, Protocol};
 use resourcemon_core::{GpuSample, ProcessKey, ProcessSample, Program, RateTable, Usage};
 use sysinfo::{
     CpuRefreshKind, Disk, Gpus, Networks, Pid, ProcessRefreshKind, ProcessesToUpdate, Signal,
@@ -222,6 +224,61 @@ fn busy_milliseconds(diskstats: &str) -> impl Iterator<Item = (&str, u64)> {
         // The tenth counter after the name.
         Some((name, fields.nth(9)?.parse().ok()?))
     })
+}
+
+/// Reads who has which socket. Other users' processes keep theirs to themselves, so some have no owner.
+#[cfg(target_os = "linux")]
+pub fn connections() -> Option<Connections> {
+    use std::{fs, os::unix::ffi::OsStrExt};
+
+    let mut result = Connections {
+        ipv4: true,
+        ipv6: true,
+        ..Default::default()
+    };
+    let mut sockets = Vec::new();
+    for (file, protocol) in [
+        ("tcp", Protocol::Tcp),
+        ("udp", Protocol::Udp),
+        ("tcp6", Protocol::Tcp),
+        ("udp6", Protocol::Udp),
+    ] {
+        match fs::read_to_string(format!("/proc/net/{file}")) {
+            Ok(text) => sockets.extend(crate::sockets::parse(&text, protocol)),
+            Err(_) if file.ends_with('6') => result.ipv6 = false,
+            Err(_) => result.ipv4 = false,
+        }
+    }
+    let mut owners: HashMap<u64, u32> = HashMap::new();
+    for process in fs::read_dir("/proc").ok()?.flatten() {
+        let Some(pid) = process
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse().ok())
+        else {
+            continue;
+        };
+        let Ok(files) = fs::read_dir(process.path().join("fd")) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let Ok(target) = fs::read_link(file.path()) else {
+                continue;
+            };
+            let socket = target.as_os_str().as_bytes().strip_prefix(b"socket:[");
+            let number = socket.and_then(|socket| socket.strip_suffix(b"]"));
+            let number = number.and_then(|number| std::str::from_utf8(number).ok()?.parse().ok());
+            if let Some(number) = number {
+                owners.entry(number).or_insert(pid);
+            }
+        }
+    }
+    let known = sockets.into_iter().map(|(number, connection)| Connection {
+        pid: owners.get(&number).copied(),
+        ..connection
+    });
+    result.list = known.collect();
+    Some(result)
 }
 
 #[cfg(test)]

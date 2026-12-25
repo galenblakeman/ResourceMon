@@ -6,8 +6,9 @@
 use std::time::SystemTime;
 
 use resourcemon_core::{
-    DiskSample, GpuSample, History, NetworkSample, Periods, ProcessQuery, ProcessSample, SortKey,
-    SystemInfo, SystemSample, Trend, arrange, compare,
+    Connections, DiskSample, Endpoints, GpuSample, History, NetworkSample, Periods, ProcessQuery,
+    ProcessSample, Protocol, SortKey, SystemInfo, SystemSample, Trend, arrange, by_program,
+    compare, port_owners,
 };
 use resourcemon_storage::{Bounds, Header, Reader};
 use serde_json::{Map, Value, json};
@@ -257,6 +258,92 @@ pub fn details(
     });
     value["children"] = json!(children.count());
     Ok(answer(when, json!({ "process": value })))
+}
+
+/// How many connections of one program are listed.
+const MAX_ENDPOINTS: usize = 200;
+
+/// Connections by program. Addresses tell who this computer talks to, so they are only in the answer when asked for.
+pub fn connections(
+    connections: &Connections,
+    processes: &[ProcessSample],
+    filter: &str,
+    page: Page,
+    endpoints: bool,
+) -> Value {
+    let filter = filter.trim().to_lowercase();
+    let matches = |program: &Endpoints| {
+        let known = program.name.as_deref();
+        known.is_some_and(|name| name.to_lowercase().contains(&filter))
+            || program
+                .pids
+                .iter()
+                .any(|pid| pid.to_string().contains(&filter))
+    };
+    let mut programs = by_program(&connections.list, processes);
+    programs.retain(|program| filter.is_empty() || matches(program));
+    let shown = programs.iter().skip(page.offset).take(page.limit);
+    let shown: Vec<Value> = shown
+        .map(|program| self::endpoints(program, endpoints))
+        .collect();
+    let count = |protocol| {
+        let all = connections.list.iter();
+        all.filter(|one| one.protocol == protocol).count()
+    };
+    now(json!({
+        "ipv4_available": connections.ipv4,
+        "ipv6_available": connections.ipv6,
+        "tcp": count(Protocol::Tcp),
+        "udp": count(Protocol::Udp),
+        "matching": programs.len(),
+        "next_offset": next(page, programs.len()),
+        "programs": shown,
+    }))
+}
+
+fn endpoints(program: &Endpoints, addresses: bool) -> Value {
+    let mut value = json!({
+        "name": program.name.as_deref().map(name),
+        "pids": program.pids,
+        "tcp": program.count(Protocol::Tcp),
+        "udp": program.count(Protocol::Udp),
+    });
+    if addresses {
+        let listed = program.connections.iter().take(MAX_ENDPOINTS).map(|one| {
+            json!({
+                "protocol": one.protocol.name(),
+                "local": one.local.to_string(),
+                "remote": one.remote.map(|remote| remote.to_string()),
+                "state": one.state,
+                "pid": one.pid,
+            })
+        });
+        value["endpoints"] = listed.collect();
+        value["endpoints_complete"] = json!(program.connections.len() <= MAX_ENDPOINTS);
+    }
+    value
+}
+
+/// Which processes have a port of this computer.
+pub fn port(connections: &Connections, processes: &[ProcessSample], port: u16) -> Value {
+    let owners = port_owners(&connections.list, port);
+    let owners = owners.iter().map(|owner| {
+        let mut all = processes.iter();
+        let process = all.find(|process| Some(process.key.pid) == owner.pid);
+        json!({
+            "pid": owner.pid,
+            "start_token": process.map(|process| process.key.started.to_string()),
+            "name": process.map(|process| name(&process.name)),
+            "protocol": owner.protocol.name(),
+            "state": owner.state,
+        })
+    });
+    now(json!({
+        "port": port,
+        "ipv4_available": connections.ipv4,
+        "ipv6_available": connections.ipv6,
+        "owners": owners.collect::<Vec<_>>(),
+    }))
 }
 
 /// What a kind of ranking measures, for lists of programs.
@@ -552,7 +639,7 @@ pub fn now(value: Value) -> Value {
 mod tests {
     use std::{sync::Arc, time::Duration};
 
-    use resourcemon_core::{Program, Usage};
+    use resourcemon_core::{Connection, ProcessKey, Program, Usage};
 
     use super::*;
 
@@ -707,5 +794,51 @@ mod tests {
         assert_eq!(value["watching"], false);
         assert_eq!(value["rules"][0]["metric"], "cpu");
         assert_eq!(value["rules"][0]["unit"], "%");
+    }
+
+    #[test]
+    fn addresses_are_only_told_when_asked_for() {
+        let mut list = vec![
+            Connection {
+                protocol: Protocol::Tcp,
+                local: ([10, 0, 0, 1], 443).into(),
+                remote: Some(([203, 0, 113, 7], 5_000).into()),
+                state: Some("established"),
+                pid: Some(7),
+            };
+            MAX_ENDPOINTS + 1
+        ];
+        list[0].pid = None;
+        let connections = Connections {
+            list,
+            ipv4: true,
+            ipv6: false,
+        };
+        let processes = [ProcessSample {
+            key: ProcessKey { pid: 7, started: 1 },
+            name: "web".into(),
+            ..Default::default()
+        }];
+        let page = Page {
+            offset: 0,
+            limit: 5,
+            top: 0,
+        };
+        let short = super::connections(&connections, &processes, "", page, false);
+        assert!(!short.to_string().contains("203.0"));
+        assert_eq!(short["programs"][0]["tcp"], MAX_ENDPOINTS);
+        assert_eq!(short["programs"][1]["name"], Value::Null);
+        assert_eq!(short["ipv6_available"], false);
+        let long = super::connections(&connections, &processes, "WEB", page, true);
+        assert_eq!(long["matching"], 1);
+        assert_eq!(
+            long["programs"][0]["endpoints"][0]["remote"],
+            "203.0.113.7:5000"
+        );
+        assert_eq!(long["programs"][0]["endpoints_complete"], true);
+        let owners = port(&connections, &processes, 443);
+        assert_eq!(owners["owners"].as_array().unwrap().len(), 2);
+        assert_eq!(owners["owners"][1]["start_token"], "1");
+        assert!(!owners.to_string().contains("203.0"));
     }
 }

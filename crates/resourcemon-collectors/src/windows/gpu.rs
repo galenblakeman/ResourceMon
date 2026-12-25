@@ -34,12 +34,19 @@ impl Loads {
     }
 
     /// The busiest engine, as Task Manager shows. Engines run in parallel, so adding them could pass 100%.
+    ///
+    /// Windows lists only engines that a process has open. An adapter it counts memory for but no engine is idle,
+    /// as long as engines are being reported at all.
     fn usage(&self, adapter: Luid) -> Option<f32> {
         self.engines
             .iter()
             .filter(|((luid, ..), _)| *luid == adapter)
             .map(|(_, percent)| percent.clamp(0.0, 100.0) as f32)
             .reduce(f32::max)
+            .or_else(|| {
+                let idle = !self.engines.is_empty() && self.memory.contains_key(&adapter);
+                idle.then_some(0.0)
+            })
     }
 }
 
@@ -147,6 +154,19 @@ mod tests {
     use super::*;
 
     const GPU: Luid = (0, 0xE6F1);
+
+    #[test]
+    fn an_idle_adapter_differs_from_an_unsupported_one() {
+        let mut loads = Loads::default();
+        loads.add_memory("luid_0x00000000_0x0000E6F1_phys_0", 0.0);
+        assert_eq!(loads.usage(GPU), None, "no engine is reported at all");
+        loads.add_engine(
+            "pid_4_luid_0x00000000_0x00000001_phys_0_eng_0_engtype_3D",
+            5.0,
+        );
+        assert_eq!(loads.usage(GPU), Some(0.0));
+        assert_eq!(loads.usage((0, 2)), None, "no counter knows this adapter");
+    }
 
     #[test]
     fn usage_is_the_busiest_engine_summed_over_processes() {

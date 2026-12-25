@@ -13,7 +13,7 @@ use std::{
 use flate2::read::GzDecoder;
 use resourcemon_core::{
     Apps, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessKey, ProcessSample,
-    SystemInfo, SystemSample,
+    SystemInfo, SystemSample, ThermalZone,
 };
 use resourcemon_storage::{Header, Recording};
 use serde::Deserialize;
@@ -72,6 +72,8 @@ struct Process {
 #[serde(rename_all = "PascalCase", default)]
 struct Resources {
     cpu_temperature: Option<Temperature>,
+    cpu_performance_limit_percent: Option<f32>,
+    thermal_zones: Option<Vec<Zone>>,
     cpu_clock_mhz: Option<f64>,
     cpu_kernel_percent: Option<f32>,
     total_memory_bytes: Option<u64>,
@@ -122,6 +124,16 @@ struct Thermal {
     name: Option<String>,
     temperature_celsius: Option<f32>,
     fan_rpm: Option<f64>,
+    power_percent: Option<f32>,
+    warning_celsius: Option<f32>,
+    max_celsius: Option<f32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Zone {
+    name: Arc<str>,
+    celsius: f32,
 }
 
 pub fn open(path: &Path) -> io::Result<Recording> {
@@ -216,6 +228,10 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
         return converted;
     };
     converted.cpu.temperature = all.cpu_temperature.and_then(|one| one.celsius);
+    converted.cpu.performance_limit = all.cpu_performance_limit_percent;
+    let zones = all.thermal_zones.unwrap_or_default().into_iter();
+    let zones = zones.map(|Zone { name, celsius }| ThermalZone { name, celsius });
+    converted.cpu.zones = zones.collect();
     converted.cpu.clock_mhz = all.cpu_clock_mhz;
     converted.cpu.kernel = all.cpu_kernel_percent;
     converted.memory = MemorySample {
@@ -283,6 +299,9 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
             fan_rpm: thermal
                 .and_then(|one| one.fan_rpm)
                 .map(|speed| speed as u32),
+            power_percent: thermal.and_then(|one| one.power_percent),
+            warning: thermal.and_then(|one| one.warning_celsius),
+            maximum: thermal.and_then(|one| one.max_celsius),
             name,
         }
     }));
@@ -363,8 +382,9 @@ mod tests {
                 "WorkingSetBytes":100,"IoBytesPerSecond":5,"GpuPercent":null},
             {"ProcessId":5,"CreationTicks":9,"Name":"vmmem","ImagePath":"","CpuPercent":70}],
         "Resources":{"CpuTemperature":{"HardwareName":"A CPU","Celsius":90.875},"TotalMemoryBytes":1000,
+            "CpuPerformanceLimitPercent":87,"ThermalZones":[{"Name":"TZ00","Celsius":27.9,"Unchanging":false}],
             "UsedMemoryBytes":600,"DiskName":"C:","DiskResponseSeconds":0.004,"DiskTemperatureCelsius":57,
-            "GpuName":"A GPU","GpuThermals":[{"Name":"A GPU","TemperatureCelsius":41.6,"FanRpm":0}],
+            "GpuName":"A GPU","GpuThermals":[{"Name":"A GPU","TemperatureCelsius":41.6,"FanRpm":0,"WarningCelsius":83}],
             "NetworkName":null}},"Network":null}"#;
 
     fn incident(version: u32, clocks: &[i64]) -> Vec<u8> {
@@ -399,6 +419,9 @@ mod tests {
         assert_eq!(sample.cpu.temperature, Some(90.875));
         assert_eq!(sample.disks[0].response_ms, Some(4.0));
         assert_eq!(sample.gpus[0].temperature, Some(41.6));
+        assert_eq!(sample.gpus[0].warning, Some(83.0));
+        assert_eq!(sample.cpu.is_limited(), Some(true));
+        assert_eq!(&*sample.cpu.zones[0].name, "TZ00");
         assert!(sample.networks.is_empty());
         let second = crate::format::utc(sample.time.unwrap());
         assert!(second.starts_with("2026-12-01T22:24:10"), "{second}");

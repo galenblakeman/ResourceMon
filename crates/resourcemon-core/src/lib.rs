@@ -28,7 +28,7 @@ pub use hardware::{Adapter, Board, Drive, Hardware, MemoryModule, Processor};
 pub use history::{History, MAX_HISTORY_SAMPLES};
 pub use model::{
     CpuSample, DiskHealth, DiskSample, GpuSample, Icon, MemorySample, NetworkSample, ProcessKey,
-    ProcessSample, Program, Signature, Snapshot, SystemInfo, SystemSample, Usage,
+    ProcessSample, Program, Signature, Snapshot, SystemInfo, SystemSample, ThermalZone, Usage,
 };
 pub use probe::{MAX_TARGETS, ProbeOutcome, Probes, is_target};
 pub use processes::{ProcessQuery, Row, Rows, SortKey, View, arrange, descendants};

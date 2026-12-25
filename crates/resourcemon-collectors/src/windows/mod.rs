@@ -28,7 +28,7 @@ pub use end::Target;
 
 use std::collections::HashMap;
 
-use resourcemon_core::GpuSample;
+use resourcemon_core::{GpuSample, ThermalZone};
 use sysinfo::{Disk, System};
 
 use crate::{DiskActivity, InterfaceCounters, PlatformSample};
@@ -43,6 +43,9 @@ pub struct Platform {
     rated_mhz: Option<u32>,
 }
 
+/// More than any computer has.
+const MAX_ZONES: usize = 16;
+
 struct Counters {
     query: pdh::Query,
     gpu_engines: Option<pdh::Counter>,
@@ -50,6 +53,8 @@ struct Counters {
     page_file: Option<pdh::Counter>,
     /// Percent of the rated speed.
     processor_performance: Option<pdh::Counter>,
+    performance_limit: Option<pdh::Counter>,
+    zones: Option<pdh::Counter>,
     disk_idle: Option<pdh::Counter>,
     disk_response: Option<pdh::Counter>,
     kernel: Option<pdh::Counter>,
@@ -66,6 +71,8 @@ impl Platform {
             page_file: query.add(r"\Paging File(_Total)\% Usage"),
             processor_performance: query
                 .add(r"\Processor Information(_Total)\% Processor Performance"),
+            performance_limit: query.add(r"\Processor Information(_Total)\% Performance Limit"),
+            zones: query.add(r"\Thermal Zone Information(*)\High Precision Temperature"),
             disk_idle: query.add(r"\LogicalDisk(*)\% Idle Time"),
             disk_response: query.add(r"\LogicalDisk(*)\Avg. Disk sec/Transfer"),
             kernel: query.add(r"\Processor Information(_Total)\% Privileged Time"),
@@ -96,7 +103,8 @@ impl Platform {
 
     pub fn collect(&mut self, system: &mut System, _seconds: f64) -> PlatformSample {
         let mut processes = self.processes.read();
-        let (temperature, traffic) = self.background.read();
+        let (sensors, traffic) = self.background.read();
+        let background::Sensors { temperature, power } = sensors;
         if let Some(processes) = &mut processes {
             let keys = processes.iter().map(|process| process.key);
             let programs = self.programs.find(keys);
@@ -116,6 +124,7 @@ impl Platform {
             return PlatformSample {
                 processes,
                 temperature,
+                power,
                 ..Default::default()
             };
         };
@@ -167,6 +176,14 @@ impl Platform {
         let kernel = single(&counters.kernel).map(|value| value.clamp(0.0, 100.0) as f32);
         let committed = single(&counters.committed).map(|value| value as u64);
         let commit_limit = single(&counters.commit_limit).map(|value| value as u64);
+        // Nothing real is at zero percent.
+        let performance_limit = single(&counters.performance_limit)
+            .filter(|percent| *percent > 0.0)
+            .map(|percent| percent.min(100.0) as f32);
+        let mut zones = Vec::new();
+        read(&counters.zones, &mut |name, tenths| {
+            zones.extend(zone(name, tenths).filter(|_| zones.len() < MAX_ZONES));
+        });
         read(&counters.process_gpu_memory, &mut |name, value| {
             loads.add_process_memory(name, value);
         });
@@ -183,6 +200,9 @@ impl Platform {
             gpus,
             clock_mhz,
             temperature,
+            power,
+            performance_limit,
+            zones,
             kernel,
             committed,
             commit_limit,
@@ -193,8 +213,31 @@ impl Platform {
     }
 }
 
+/// From tenths of a kelvin. A zone without a sensor says something impossible.
+fn zone(name: &str, tenths: f64) -> Option<ThermalZone> {
+    let celsius = (tenths / 10.0 - 273.15) as f32;
+    (1.0..=150.0).contains(&celsius).then(|| ThermalZone {
+        name: name.trim_start_matches(r"\_TZ.").into(),
+        celsius,
+    })
+}
+
 /// The name of a volume's performance counters, such as `C:`.
 pub fn disk_key(disk: &Disk) -> Option<String> {
     let mount = disk.mount_point().to_str()?;
     Some(mount.trim_end_matches('\\').to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zones_without_a_sensor_are_left_out() {
+        let known = zone(r"\_TZ.TZ00", 3_010.5).unwrap();
+        assert_eq!((&*known.name, known.celsius.round()), ("TZ00", 28.0));
+        assert_eq!(zone("TZ01", 0.0), None);
+        assert_eq!(zone("TZ02", f64::NAN), None);
+        assert_eq!(zone("TZ03", 9_999.0), None);
+    }
 }

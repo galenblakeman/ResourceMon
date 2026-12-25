@@ -8,7 +8,7 @@ The gauges at the top show what is busy now. The mark on a gauge is the peak of 
 beside the chart type leads to the choices for the chart, and the grip below the gauges makes them larger or smaller.
 
 The chart shows the last minutes. Choose another kind of chart at its left, and a longer time below it. "Overlay" puts
-everything in one chart, and "Focus" shows one resource with its scale.
+everything in one chart, "Focus" shows one resource with its scale, and "Temperature" compares what the sensors say.
 
 The list below the chart has tabs for processes, services, connections, usage and startup apps. Choose a column to
 sort, or type in the search field.
@@ -80,8 +80,8 @@ Close other programs first, and compare only runs with the same choices.
 ## Background service
 
 Windows only, and optional. Install it in Preferences under "Background service"; Windows asks for the permission of an
-administrator. Then ResourceMon also shows what each program receives and sends, and the processor's temperature if the
-PawnIO driver is installed. The service records trends and usage while the app is closed, and the last hour in detail, which
+administrator. Then ResourceMon also shows what each program receives and sends, and the processor's temperature and power
+if the PawnIO driver is installed. The service records trends and usage while the app is closed, and the last hour in detail, which
 fills the chart when you open the app. After an update of the app, it offers once to update the service. "Remove the service"
 undoes it, and asks whether what it recorded should go too.
 
@@ -143,4 +143,5 @@ the MCP server are in English.
 - Windows hides some facts about its own processes from programs without administrator rights.
 - Services, startup apps, crashes and process controls are only there on Windows, and connections on Windows and Linux.
 - On Windows, network traffic by program and the processor's temperature need the background service; see below.
-- The fans of the main board are not there.
+- The fans, temperatures and voltages of the main board are not there.
+- Temperatures can be shown in Fahrenheit: Preferences, Appearance. Files and the limits of captures stay in Celsius.

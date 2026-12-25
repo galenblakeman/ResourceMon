@@ -303,6 +303,23 @@ impl Devices {
                         format::temperature(sample.cpu.temperature),
                     ));
                 }
+                if sample.cpu.power.is_some() {
+                    details.push((tr("Package power"), format::watts(sample.cpu.power)));
+                }
+                if let Some(percent) = sample.cpu.performance_limit {
+                    let state = if percent < 100.0 {
+                        tf!("Held back to {percent}%", percent = format!("{percent:.0}"))
+                    } else {
+                        tr("None").into()
+                    };
+                    details.push((tr("Performance limit"), state));
+                }
+                if !sample.cpu.zones.is_empty() {
+                    let zones = sample.cpu.zones.iter().map(|zone| {
+                        format!("{} {}", zone.name, format::temperature(Some(zone.celsius)))
+                    });
+                    details.push((tr("System zones"), zones.collect::<Vec<_>>().join(", ")));
+                }
                 details
             }
             Resource::Memory => {
@@ -389,8 +406,32 @@ impl Devices {
                 if let Some(fan) = gpu.fan_rpm {
                     details.push((tr("Fan"), format!("{fan} RPM")));
                 }
+                if let Some(percent) = gpu.power_percent {
+                    let percent = format!("{percent:.0}");
+                    details.push((tr("Power"), tf!("{percent}% of the limit", percent)));
+                }
+                for (name, celsius) in [
+                    (tr("Warns from"), gpu.warning),
+                    (tr("Highest temperature"), gpu.maximum),
+                ] {
+                    if celsius.is_some() {
+                        details.push((name, format::temperature(celsius)));
+                    }
+                }
                 details
             }
+        }
+    }
+}
+
+impl Devices {
+    /// Degrees Celsius of what a resource stands for.
+    pub fn temperature(&self, resource: Resource, sample: &SystemSample) -> Option<f32> {
+        match resource {
+            Resource::Cpu => sample.cpu.temperature,
+            Resource::Gpu => self.gpu(sample)?.temperature,
+            Resource::Disk | Resource::SecondDisk => self.disk(resource, sample)?.temperature,
+            Resource::Memory | Resource::Network => None,
         }
     }
 }

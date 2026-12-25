@@ -174,8 +174,7 @@ Dark, its 19 chart palettes and its 10 gauge styles. Choose them in Preferences.
 | Cost | None measurable: 13 to 15 ms of processor time per second and 88 to 89 MB with the bowl and history gauges, against 14 ms and 87 MB without. Themes make no difference either. Measured with the display off, so the cost of blending in Windows itself is not included. |
 | macOS, Linux, Windows before 11 22H2 | The same colors without transparency. Compiled, not looked at. |
 
-Differences left: the menus have a row of their own instead of sharing the title bar, which keeps the system's own title
-bar with its snap layouts and accessibility.
+The menus share the title bar on Windows, and on Linux if that is chosen in Preferences.
 
 ## Distribution
 

@@ -927,7 +927,7 @@ impl App {
         }
         .sanitized();
         let other_picture = after.picture != before.picture;
-        if after.language != before.language {
+        if after.language != before.language || after.fahrenheit != before.fahrenheit {
             after.speak();
             self.tray.translate();
         }
@@ -1061,7 +1061,7 @@ mod tests {
     };
     use resourcemon_core::{
         Apps, Collector, CpuSample, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessKey,
-        Snapshot, Usage,
+        Snapshot, ThermalZone, Usage,
     };
 
     use super::*;
@@ -1113,6 +1113,12 @@ mod tests {
                 logical: vec![40.0, 44.0],
                 clock_mhz: Some(4_300.0),
                 kernel: Some(9.0),
+                power: Some(65.4),
+                performance_limit: Some(87.0),
+                zones: vec![ThermalZone {
+                    name: "TZ00".into(),
+                    celsius: 27.9,
+                }],
             },
             memory: MemorySample {
                 total: 16 << 30,
@@ -1149,6 +1155,9 @@ mod tests {
             gpus: vec![GpuSample {
                 temperature: Some(35.7),
                 fan_rpm: Some(1_200),
+                power_percent: Some(8.25),
+                warning: Some(83.0),
+                maximum: Some(93.0),
                 id: "0".into(),
                 name: "Test GPU".into(),
                 usage: None,
@@ -1281,6 +1290,23 @@ mod tests {
         let cpu: Vec<_> = cpu.collect();
         assert!(monitoring.capture && cpu.len() == 1);
         assert!(cpu[0].on && cpu[0].limit == 75.0);
+    }
+
+    #[test]
+    fn temperatures_follow_the_chosen_unit() {
+        let snapshots = (0..5).map(|at| full(at.into(), Vec::new())).collect();
+        let mut harness = harness(snapshots);
+        let settings = &mut harness.state_mut().store.settings;
+        settings.chart = ChartKind::Temperature;
+        settings.speak();
+        harness.run();
+        harness.get_by_label_contains("CPU 64 °C");
+        let settings = &mut harness.state_mut().store.settings;
+        settings.fahrenheit = true;
+        settings.speak();
+        harness.run();
+        harness.get_by_label_contains("CPU 148 °F");
+        resourcemon_monitor::format::use_fahrenheit(false);
     }
 
     #[test]

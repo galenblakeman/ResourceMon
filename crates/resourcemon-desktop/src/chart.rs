@@ -39,11 +39,12 @@ pub enum ChartKind {
     Focus,
     LogicalProcessors,
     TopProcesses,
+    Temperature,
 }
 
 impl ChartKind {
     /// Each with its name and what it is for.
-    pub const ALL: [(Self, &str, &str); 6] = [
+    pub const ALL: [(Self, &str, &str); 7] = [
         (
             Self::Overlay,
             mark("Overlay"),
@@ -75,6 +76,11 @@ impl ChartKind {
             Self::TopProcesses,
             mark("Top processes"),
             mark("See the five busiest programs stacked over time, ranked by the Processes sort."),
+        ),
+        (
+            Self::Temperature,
+            mark("Temperature"),
+            mark("Compare the temperatures that this computer reports."),
         ),
     ];
 
@@ -193,7 +199,7 @@ impl<'a> Chart<'a> {
             .or(self.history.latest().map(|sample| sample.elapsed))
             .unwrap_or(0.0);
         let left = match self.kind {
-            ChartKind::Overlay => 46.0,
+            ChartKind::Overlay | ChartKind::Temperature => 46.0,
             ChartKind::LogicalProcessors => 8.0,
             _ => 88.0,
         };
@@ -227,6 +233,8 @@ impl<'a> Chart<'a> {
         } else if self.shown.is_empty() {
             plot.message(tr("No resource is chosen in the chart options."));
             Drawn::default()
+        } else if self.kind == ChartKind::Temperature {
+            self.temperature(&plot)
         } else if self.kind == ChartKind::Overlay {
             self.overlay(&plot)
         } else if self.kind == ChartKind::Focus {
@@ -328,6 +336,60 @@ impl<'a> Chart<'a> {
             plot.line(self.history, &trace);
             traces.push(trace);
         }
+        Drawn {
+            graphs: vec![plot.area],
+            traces,
+        }
+    }
+
+    /// Every temperature on one scale, which reaches from below the lowest to above the highest.
+    fn temperature(&self, plot: &Plot<'_>) -> Drawn<'a> {
+        let devices = self.devices;
+        let known = |resource: Resource| {
+            let samples = self.history.between(plot.from, plot.to);
+            samples.filter_map(move |sample| devices.temperature(resource, sample))
+        };
+        let warm = self.shown.iter().copied();
+        let warm: Vec<Resource> = warm.filter(|one| known(*one).next().is_some()).collect();
+        let all = || warm.iter().flat_map(|one| known(*one)).map(f64::from);
+        let least = (all().fold(f64::INFINITY, f64::min) / 10.0).floor() * 10.0;
+        let most = (all().fold(0.0, f64::max) / 10.0).ceil() * 10.0;
+        if warm.is_empty() {
+            plot.message(tr("No temperature is known for this time."));
+            return Drawn::default();
+        }
+        // A quarter of the scale is at least ten degrees, so that small changes stay small.
+        let span = (most - least).max(40.0);
+        plot.guides(plot.area, |part| {
+            format::temperature(Some((least + span * f64::from(part)) as f32))
+        });
+        let traces: Vec<Trace<'a>> = warm
+            .iter()
+            .map(|resource| {
+                let resource = *resource;
+                Trace {
+                    area: plot.area,
+                    top: span,
+                    color: self.palette.chart.of(resource),
+                    dashed: resource == Resource::SecondDisk,
+                    wash: 0.0,
+                    metric: Box::new(move |sample| {
+                        let celsius = devices.temperature(resource, sample)?;
+                        Some(f64::from(celsius) - least)
+                    }),
+                }
+            })
+            .collect();
+        for trace in &traces {
+            plot.line(self.history, trace);
+        }
+        let names: Vec<String> = warm.iter().map(|one| devices.name(*one)).collect();
+        let legend = names.iter().zip(&traces);
+        let legend: Vec<(&str, Color32, bool)> = legend
+            .map(|(name, trace)| (name.as_str(), trace.color, trace.dashed))
+            .collect();
+        let at = plot.area.left_top() + vec2(8.0, 4.0);
+        plot.legend(at, plot.area.right(), &legend);
         Drawn {
             graphs: vec![plot.area],
             traces,
@@ -765,6 +827,10 @@ impl<'a> Chart<'a> {
             let values = sample.map(|sample| {
                 let value = |resource: &Resource| {
                     let name = self.devices.name(*resource);
+                    if self.kind == ChartKind::Temperature {
+                        let celsius = self.devices.temperature(*resource, sample);
+                        return format!("{name} {}", format::temperature(celsius));
+                    }
                     format!("{name} {}", self.devices.text(*resource, sample))
                 };
                 self.shown.iter().map(value).collect::<Vec<_>>().join(", ")
@@ -893,6 +959,15 @@ impl<'a> Chart<'a> {
                     .chain([rest])
                     .map(|(color, name, value)| (color, name, usage_text(key, Some(value))))
                     .collect()
+            }
+            ChartKind::Temperature => {
+                let known = self.shown.iter().filter_map(|resource| {
+                    let celsius = self.devices.temperature(*resource, sample)?;
+                    let color = self.palette.chart.of(*resource);
+                    let name = self.devices.name(*resource);
+                    Some((color, name, format::temperature(Some(celsius))))
+                });
+                known.collect()
             }
             _ => self
                 .shown

@@ -104,6 +104,9 @@ impl Platform {
             swap_used: Some(system.used_swap()),
             clock_mhz: clock_mhz(system),
             temperature: self.temperature(),
+            power: None,
+            performance_limit: None,
+            zones: Vec::new(),
             disks: self.disks(seconds),
             ..Default::default()
         }

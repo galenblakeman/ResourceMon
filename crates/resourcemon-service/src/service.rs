@@ -88,7 +88,7 @@ fn work(stop: &Stop) -> Result<(), String> {
     let traffic = Traffic::start("ResourceMon network traffic")
         .map_err(|error| or_note("Traffic is not counted", error))
         .ok();
-    let processor = Processor::open()
+    let mut processor = Processor::open()
         .map_err(|error| or_note("The processor's temperature is not read", error))
         .ok();
     let folder = background::history().ok_or("there is no folder for history")?;
@@ -102,6 +102,7 @@ fn work(stop: &Stop) -> Result<(), String> {
             version: Some(env!("CARGO_PKG_VERSION").into()),
             elapsed: began.elapsed().as_secs_f64(),
             processor: processor.as_ref().and_then(Processor::temperature),
+            power: processor.as_mut().and_then(Processor::power),
             traffic: traffic.as_ref().and_then(Traffic::read),
             notes: notes.clone(),
         };

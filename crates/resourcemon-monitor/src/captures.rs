@@ -363,7 +363,7 @@ fn resource(metric: Metric) -> Resource {
         | Metric::SecondDiskSpace
         | Metric::SecondDiskTemperature => Resource::SecondDisk,
         Metric::Network => Resource::Network,
-        Metric::Gpu | Metric::GpuTemperature => Resource::Gpu,
+        Metric::Gpu | Metric::GpuTemperature | Metric::GpuHot => Resource::Gpu,
         _ => Resource::Cpu,
     }
 }
@@ -389,6 +389,8 @@ pub fn value(metric: Metric, devices: &Devices, sample: &SystemSample) -> Option
         Metric::CpuTemperature => sample.cpu.temperature.map(f64::from),
         Metric::GpuTemperature => devices.gpu(sample)?.temperature.map(f64::from),
         Metric::DiskTemperature | Metric::SecondDiskTemperature => disk?.temperature.map(f64::from),
+        Metric::CpuLimited => sample.cpu.is_limited().map(f64::from),
+        Metric::GpuHot => devices.gpu(sample)?.is_hot().map(f64::from),
         _ => None,
     }
 }
@@ -429,6 +431,8 @@ pub fn name(metric: Metric, devices: &Devices) -> String {
             let second = metric == Metric::SecondDiskTemperature;
             tf!("{disk} temperature", disk = disk(second))
         }
+        Metric::CpuLimited => tr("CPU held back").into(),
+        Metric::GpuHot => tr("GPU at its temperature limit").into(),
         Metric::Network => tr("Network, busier direction").into(),
         Metric::Gpu => "GPU".into(),
         Metric::AnyProgram => tr("Any one program, CPU").into(),
@@ -451,7 +455,7 @@ pub fn unit(metric: Metric) -> &'static str {
         | Metric::GpuTemperature
         | Metric::DiskTemperature
         | Metric::SecondDiskTemperature => " °C",
-        Metric::NotResponding | Metric::ProgramExit => "",
+        Metric::NotResponding | Metric::ProgramExit | Metric::CpuLimited | Metric::GpuHot => "",
         _ => "%",
     }
 }
@@ -468,6 +472,10 @@ fn describe(fired: &Fired, devices: &Devices) -> String {
             seconds
         ),
         Metric::ProgramExit => tf!("{program} has not run for {seconds} s", program, seconds),
+        Metric::CpuLimited | Metric::GpuHot => {
+            let name = name(rule.metric, devices);
+            tf!("{name} for {seconds} s", name, seconds)
+        }
         Metric::DiskSpace | Metric::SecondDiskSpace => {
             let name = name(rule.metric, devices);
             tf!(
@@ -579,6 +587,27 @@ mod tests {
         history.push(sample, SECOND);
         captures.close(&history);
         assert_eq!(list(&folder.path().join("captures")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_processor_that_is_held_back_is_announced() {
+        let mut rule = Rule::new(Metric::CpuLimited, 1.0, 1);
+        (rule.on, rule.alert_only) = (true, true);
+        let settings = settings(vec![rule]);
+        let mut captures = Captures::new(Some(Path::new("unused")), &settings);
+        let info = SystemInfo::default();
+        let mut announce = |second, percent| {
+            let mut sample = sample(second, 5.0);
+            sample.cpu.performance_limit = percent;
+            captures.observe(&sample, None, &info, &Devices::default(), &settings)
+        };
+        assert!(announce(0, None).is_empty());
+        assert!(announce(10, Some(100.0)).is_empty());
+        let announced = announce(20, Some(80.0));
+        assert!(
+            format!("{announced:?}").contains("CPU held back for 1 s"),
+            "{announced:?}"
+        );
     }
 
     #[test]

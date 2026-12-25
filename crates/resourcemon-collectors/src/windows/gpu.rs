@@ -124,15 +124,18 @@ impl Adapters {
             .iter()
             .map(|adapter| {
                 let sensors = adapter.sensors.as_ref();
-                let (temperature, fan_rpm) = sensors.map(|one| one.read()).unwrap_or_default();
+                let now = sensors.map(|one| one.read()).unwrap_or_default();
                 GpuSample {
                     id: adapter.id.clone(),
                     name: adapter.name.clone(),
                     usage: loads.usage(adapter.luid),
                     memory_used: loads.memory.get(&adapter.luid).map(|bytes| *bytes as u64),
                     memory_total: adapter.memory,
-                    temperature,
-                    fan_rpm,
+                    temperature: now.temperature,
+                    fan_rpm: now.fan_rpm,
+                    power_percent: now.power_percent,
+                    warning: sensors.and_then(|one| one.warning),
+                    maximum: sensors.and_then(|one| one.maximum),
                 }
             })
             .collect()
@@ -155,6 +158,22 @@ mod sensors {
     pub struct Sensors {
         adapter: u32,
         has_fan: bool,
+        /// Temperatures that the driver names.
+        pub warning: Option<f32>,
+        pub maximum: Option<f32>,
+    }
+
+    #[derive(Default)]
+    pub struct Now {
+        pub temperature: Option<f32>,
+        pub fan_rpm: Option<u32>,
+        pub power_percent: Option<f32>,
+    }
+
+    /// From tenths of a degree. Adapters that do not know say zero.
+    fn celsius(tenths: u32) -> Option<f32> {
+        let celsius = tenths as f32 / 10.0;
+        (0.0 < celsius && celsius < 150.0).then_some(celsius)
     }
 
     impl Drop for Sensors {
@@ -178,28 +197,33 @@ mod sensors {
             let mut sensors = Self {
                 adapter: open.hAdapter,
                 has_fan: false,
+                warning: None,
+                maximum: None,
             };
             let mut limits = D3DKMT_ADAPTER_PERFDATACAPS::default();
             // SAFETY: this is the structure for this question.
             let known = unsafe { sensors.ask(KMTQAITYPE_ADAPTERPERFDATA_CAPS, &mut limits) };
-            sensors.has_fan = known && limits.MaxFanRPM > 0;
+            if known {
+                sensors.has_fan = limits.MaxFanRPM > 0;
+                sensors.warning = celsius(limits.TemperatureWarning);
+                sensors.maximum = celsius(limits.TemperatureMax);
+            }
             Some(sensors)
         }
 
-        /// The temperature, and the speed of the fan.
-        pub fn read(&self) -> (Option<f32>, Option<u32>) {
+        pub fn read(&self) -> Now {
             let mut data = D3DKMT_ADAPTER_PERFDATA::default();
             // SAFETY: this is the structure for this question.
             if !unsafe { self.ask(KMTQAITYPE_ADAPTERPERFDATA, &mut data) } {
-                return (None, None);
+                return Now::default();
             }
-            // Tenths of a degree. Adapters without a sensor say zero.
-            let temperature = data.Temperature as f32 / 10.0;
-            let real = 0.0 < temperature && temperature < 150.0;
-            (
-                real.then_some(temperature),
-                self.has_fan.then_some(data.FanRPM),
-            )
+            // Tenths of a percent. Adapters that do not know say zero.
+            let power = data.Power as f32 / 10.0;
+            Now {
+                temperature: celsius(data.Temperature),
+                fan_rpm: self.has_fan.then_some(data.FanRPM),
+                power_percent: (0.0 < power && power <= 1_000.0).then_some(power),
+            }
         }
 
         /// # Safety
@@ -254,11 +278,12 @@ mod dxgi {
                         adapter.AdapterLuid.LowPart,
                     );
                     let name = String::from_utf16_lossy(&adapter.Description);
+                    let sensors = super::sensors::Sensors::open(adapter.AdapterLuid);
                     Adapter {
                         luid,
                         id: id(adapter.AdapterLuid).into(),
                         name: name.trim_end_matches('\0').trim().into(),
-                        sensors: super::sensors::Sensors::open(adapter.AdapterLuid),
+                        sensors,
                         memory: Some(adapter.DedicatedVideoMemory as u64)
                             .filter(|bytes| *bytes > 0),
                     }

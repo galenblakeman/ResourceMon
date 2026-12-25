@@ -1,8 +1,11 @@
-//! The processor's temperature, through the PawnIO driver if someone installed it.
+//! The processor's temperature and power, through the PawnIO driver if someone installed it.
 //!
 //! The driver runs only modules that its author signed. The two here can read some registers of the processor.
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use windows::{
     Win32::{
@@ -28,6 +31,9 @@ const AMD_TEMPERATURE: u64 = 0x0005_9800;
 /// `IA32_PACKAGE_THERM_STATUS` and `MSR_TEMPERATURE_TARGET`.
 const INTEL_PACKAGE: u64 = 0x1B1;
 const INTEL_TARGET: u64 = 0x1A2;
+/// `RAPL_PWR_UNIT` and `PKG_ENERGY_STAT` of AMD, and the same of Intel: the size of a step, and the energy used in steps.
+const AMD_ENERGY: [u64; 2] = [0xC001_0299, 0xC001_029B];
+const INTEL_ENERGY: [u64; 2] = [0x606, 0x611];
 /// Other tools read the same registers of AMD in two steps, and agree on this name to take turns.
 const TURN: PCWSTR = w!(r"Global\Access_PCI");
 
@@ -56,6 +62,8 @@ pub struct Processor {
     close: Close,
     maker: Maker,
     turn: Owned<HANDLE>,
+    /// The energy counter, and when it was read.
+    energy: Option<(u32, Instant)>,
 }
 
 impl Drop for Processor {
@@ -109,6 +117,7 @@ impl Processor {
             maker,
             // SAFETY: the handle belongs to this value alone.
             turn: unsafe { Owned::new(turn) },
+            energy: None,
         };
         let module = match maker {
             Maker::Amd => AMD,
@@ -143,6 +152,18 @@ impl Processor {
         }
     }
 
+    /// Watts of the whole package since the last time.
+    pub fn power(&mut self) -> Option<f32> {
+        let [unit, energy] = match self.maker {
+            Maker::Amd => AMD_ENERGY,
+            Maker::Intel => INTEL_ENERGY,
+        };
+        let read = |register| self.read(s!("ioctl_read_msr"), register);
+        let (unit, now) = (read(unit)?, (read(energy)? as u32, Instant::now()));
+        let (before, at) = self.energy.replace(now)?;
+        watts(unit, before, now.0, now.1 - at)
+    }
+
     fn read(&self, function: PCSTR, register: u64) -> Option<u64> {
         let (mut value, mut count) = (0, 0);
         // SAFETY: the handle is open, and all the numbers outlive the call, one for each side.
@@ -166,6 +187,14 @@ fn library(path: &Path) -> windows::core::Result<HMODULE> {
     let places = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
     // SAFETY: the path ends with zero and outlives the call. Only administrators can write to its folder.
     unsafe { LoadLibraryExW(PCWSTR(path.as_ptr()), None, places) }
+}
+
+/// A step is one joule halved as often as bits 8 to 12 of `unit` say. The counter begins again after 32 bits.
+fn watts(unit: u64, before: u32, now: u32, time: Duration) -> Option<f32> {
+    let steps = f64::from(now.wrapping_sub(before));
+    let watts = steps * 0.5_f64.powi((unit >> 8 & 0x1F) as i32) / time.as_secs_f64();
+    // A counter that stands still is not there.
+    (0.0 < watts && watts < 5_000.0).then_some(watts as f32)
 }
 
 /// The first 11 bits are eighths of a degree. One of two flags moves the scale by 49 degrees.
@@ -233,9 +262,23 @@ mod tests {
     }
 
     #[test]
+    fn energy_becomes_watts() {
+        let second = Duration::from_secs(1);
+        // Steps of 1/65536 of a joule.
+        assert_eq!(watts(0xA_1003, 0, 65 << 16, second), Some(65.0));
+        assert_eq!(
+            watts(0xA_1003, u32::MAX, (65 << 16) - 1, second),
+            Some(65.0)
+        );
+        assert_eq!(watts(0xA_1003, 7, 7, second), None);
+        assert_eq!(watts(0xA_1003, 0, 1 << 16, Duration::ZERO), None);
+    }
+
+    #[test]
     fn nothing_is_read_without_the_driver_and_the_rights() {
         // Either both are missing, or the value makes sense.
-        if let Ok(processor) = Processor::open() {
+        if let Ok(mut processor) = Processor::open() {
+            assert_eq!(processor.power(), None, "one reading has no power");
             assert!(processor.temperature().is_none_or(|celsius| celsius > 0.0));
         }
     }

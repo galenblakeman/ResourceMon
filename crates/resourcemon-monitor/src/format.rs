@@ -1,6 +1,6 @@
 //! Readings as text. Missing readings are a dash, never zero.
 
-use std::time::SystemTime;
+use std::{cell::Cell, time::SystemTime};
 
 use crate::{
     lang::{self, tr},
@@ -186,8 +186,31 @@ pub fn part(used: Option<u64>, total: Option<u64>) -> String {
     format!("{used:.1} / {whole}")
 }
 
+thread_local! {
+    static FAHRENHEIT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Chooses the unit of [`temperature`] on this thread. Files, answers and limits stay in Celsius.
+pub fn use_fahrenheit(on: bool) {
+    FAHRENHEIT.set(on);
+}
+
 pub fn temperature(celsius: Option<f32>) -> String {
-    celsius.map_or(MISSING.into(), |celsius| format!("{celsius:.0} °C"))
+    let Some(celsius) = celsius else {
+        return MISSING.into();
+    };
+    if FAHRENHEIT.get() {
+        format!("{:.0} °F", celsius * 1.8 + 32.0)
+    } else {
+        format!("{celsius:.0} °C")
+    }
+}
+
+pub fn watts(watts: Option<f32>) -> String {
+    watts.map_or(MISSING.into(), |watts| match watts {
+        ..10.0 => format!("{watts:.1} W"),
+        _ => format!("{watts:.0} W"),
+    })
 }
 
 pub fn clock(mhz: Option<f64>) -> String {
@@ -227,6 +250,16 @@ mod tests {
         ];
         assert_eq!(texts, expected);
         assert_eq!(spent(None), MISSING);
+    }
+
+    #[test]
+    fn temperatures_and_power_have_units() {
+        assert_eq!(temperature(Some(64.4)), "64 °C");
+        use_fahrenheit(true);
+        assert_eq!(temperature(Some(64.4)), "148 °F");
+        assert_eq!(temperature(None), MISSING);
+        use_fahrenheit(false);
+        assert_eq!([watts(Some(8.79)), watts(Some(120.4))], ["8.8 W", "120 W"]);
     }
 
     #[test]

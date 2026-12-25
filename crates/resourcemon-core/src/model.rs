@@ -60,6 +60,26 @@ pub struct CpuSample {
     pub clock_mhz: Option<f64>,
     /// Degrees Celsius, as the other temperatures.
     pub temperature: Option<f32>,
+    /// Watts that the whole package draws.
+    pub power: Option<f32>,
+    /// How fast it may run now, in percent. Less than 100 while power, heat or the firmware hold it back.
+    pub performance_limit: Option<f32>,
+    /// Places in the computer that its firmware watches. They are not the processor itself.
+    pub zones: Vec<ThermalZone>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThermalZone {
+    pub name: Arc<str>,
+    pub celsius: f32,
+}
+
+impl CpuSample {
+    /// Whether something holds the processor back.
+    pub fn is_limited(&self) -> Option<bool> {
+        self.performance_limit.map(|percent| percent < 100.0)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -130,6 +150,11 @@ pub struct GpuSample {
     pub temperature: Option<f32>,
     /// `None` without a fan of its own.
     pub fan_rpm: Option<u32>,
+    /// What the card draws, in percent of the most that it may. That can be exceeded for a moment.
+    pub power_percent: Option<f32>,
+    /// The temperature from which the driver warns, and the highest one.
+    pub warning: Option<f32>,
+    pub maximum: Option<f32>,
 }
 
 /// Identifies one process lifetime. The start token stops a reused PID inheriting an earlier process's state.
@@ -259,6 +284,11 @@ impl NetworkSample {
 }
 
 impl GpuSample {
+    /// Whether it is as hot as the driver warns of. Some drivers only name the highest temperature.
+    pub fn is_hot(&self) -> Option<bool> {
+        Some(self.temperature? >= self.warning.or(self.maximum)?)
+    }
+
     pub fn memory_percent(&self) -> Option<f32> {
         percent(self.memory_used?, self.memory_total?)
     }
@@ -321,6 +351,26 @@ mod tests {
             memory_total: None,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_card_is_hot_from_the_temperature_that_its_driver_names() {
+        let mut card = gpu("0", None);
+        card.temperature = Some(85.0);
+        assert_eq!(card.is_hot(), None, "nothing is named");
+        card.maximum = Some(88.0);
+        assert_eq!(card.is_hot(), Some(false));
+        card.warning = Some(83.0);
+        assert_eq!(card.is_hot(), Some(true));
+        card.temperature = None;
+        assert_eq!(card.is_hot(), None);
+        let limited = |performance_limit| CpuSample {
+            performance_limit,
+            ..Default::default()
+        };
+        assert_eq!(limited(None).is_limited(), None);
+        assert_eq!(limited(Some(100.0)).is_limited(), Some(false));
+        assert_eq!(limited(Some(99.0)).is_limited(), Some(true));
     }
 
     #[test]

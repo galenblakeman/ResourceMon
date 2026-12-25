@@ -23,9 +23,14 @@ zero.
 | GPU use | Busiest engine | yes | AMD, NVIDIA | yes |
 | GPU memory in use | Whole adapter | yes | AMD, NVIDIA | no |
 | GPU temperature and fan | What the driver reports, as in Task Manager | yes | no | no |
+| GPU power | Percent of the most that the card may draw, from the driver. Not in watts: only NVIDIA's own library tells those, and it takes 19 MB of memory | yes | no | no |
+| GPU at its temperature limit | From the temperature that the driver warns of, or else the highest one that it names | yes | no | no |
 | Disk temperature | The sensor of the whole drive, every 30 seconds | yes | no | no |
 | Disk health | Life used, spare blocks and warnings of NVMe drives | yes | no | no |
-| CPU temperature | The warmest sensor of the processor | no | yes, not tested | yes, not tested |
+| CPU temperature | The warmest sensor of the processor | with the service and PawnIO, not tested | yes, not tested | yes, not tested |
+| CPU package power | The energy counter of the processor, in watts | with the service and PawnIO, not tested | no | no |
+| CPU performance limit | How fast Windows lets it run. Less than 100% is held back | yes | no | no |
+| System zones | Thermal zones of the firmware. They are not the processor, and many computers have none | yes, not seen on a real computer | no | no |
 
 The Linux and macOS columns describe what the `sysinfo` 0.40 source supports. Both were
 checked on real systems, except GPU readings on Linux.

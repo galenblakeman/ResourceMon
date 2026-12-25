@@ -523,6 +523,13 @@ impl Preferences {
             });
             swatches(ui, draft);
         });
+        let note = tr("Files and the limits of automatic captures stay in Celsius.");
+        toggle(
+            ui,
+            tr("Temperatures in Fahrenheit"),
+            note,
+            &mut draft.fahrenheit,
+        );
         self.custom_palettes(ui);
         self.background(ui);
         if let Some(problem) = &self.problem {

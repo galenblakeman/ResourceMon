@@ -51,6 +51,8 @@ pub struct Live {
     pub elapsed: f64,
     /// Degrees Celsius.
     pub processor: Option<f32>,
+    /// Watts that the processor draws.
+    pub power: Option<f32>,
     /// Bytes received and sent since the service started, by process ID. `None` when they cannot be counted.
     pub traffic: Option<HashMap<u32, (u64, u64)>>,
     /// Why something is missing, for people.
@@ -60,6 +62,13 @@ pub struct Live {
 /// Received and sent bytes per second, by process ID.
 pub type Rates = HashMap<u32, (f64, f64)>;
 
+/// What only the service can read about the processor.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Sensors {
+    pub temperature: Option<f32>,
+    pub power: Option<f32>,
+}
+
 /// Turns what the service publishes into rates.
 #[derive(Default)]
 pub struct Reader {
@@ -68,15 +77,15 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// The processor's temperature, and the traffic of the processes that had any.
-    pub fn read(&mut self) -> (Option<f32>, Option<&Rates>) {
+    /// What is known about the processor, and the traffic of the processes that had any.
+    pub fn read(&mut self) -> (Sensors, Option<&Rates>) {
         self.take(read())
     }
 
-    fn take(&mut self, live: Option<Live>) -> (Option<f32>, Option<&Rates>) {
+    fn take(&mut self, live: Option<Live>) -> (Sensors, Option<&Rates>) {
         let Some(live) = live else {
             *self = Self::default();
-            return (None, None);
+            return Default::default();
         };
         let before = self.last.as_ref();
         // The service may not have counted again since the last time. Then the last rates still count.
@@ -96,7 +105,11 @@ impl Reader {
             });
         }
         let last = self.last.insert(live);
-        (last.processor, self.rates.as_ref())
+        let sensors = Sensors {
+            temperature: last.processor,
+            power: last.power,
+        };
+        (sensors, self.rates.as_ref())
     }
 }
 
@@ -108,6 +121,9 @@ impl Live {
         }
         if let Some(celsius) = self.processor {
             let _ = writeln!(text, "processor {celsius:.2}");
+        }
+        if let Some(watts) = self.power {
+            let _ = writeln!(text, "power {watts:.2}");
         }
         for note in self.notes.iter().take(MAX_NOTES) {
             let note = note.replace(char::is_control, " ");
@@ -139,6 +155,9 @@ impl Live {
             if let Some(celsius) = line.strip_prefix("processor ") {
                 let celsius: f32 = celsius.parse().ok()?;
                 live.processor = (0.0 < celsius && celsius < 150.0).then_some(celsius);
+            } else if let Some(watts) = line.strip_prefix("power ") {
+                let watts: f32 = watts.parse().ok()?;
+                live.power = (0.0..5_000.0).contains(&watts).then_some(watts);
             } else if let Some(note) = line.strip_prefix("note ") {
                 if live.notes.len() == MAX_NOTES {
                     return None;
@@ -293,6 +312,7 @@ mod tests {
             version: Some("7.1.0".into()),
             elapsed: 12.5,
             processor: Some(64.25),
+            power: Some(88.5),
             traffic: Some(HashMap::from([(4, (1, 2)), (90, (u64::MAX, 0))])),
             notes: vec!["no driver".into()],
         };
@@ -332,7 +352,8 @@ mod tests {
         let mut reader = Reader::default();
         let one = |first, second| Some(Rates::from([(7, (first, second))]));
         let first = reader.take(live(1.0, &[(7, (100, 10))]));
-        assert_eq!(first, (Some(50.0), None), "one reading has no rate");
+        assert_eq!(first.0.temperature, Some(50.0));
+        assert_eq!(first.1, None, "one reading has no rate");
         let now = reader.take(live(3.0, &[(7, (300, 10))]));
         assert_eq!(now.1.cloned(), one(100.0, 0.0));
         let same = reader.take(live(3.0, &[(7, (300, 10))]));
@@ -349,7 +370,7 @@ mod tests {
         );
         // The service started again.
         assert_eq!(reader.take(live(0.5, &[(7, (50, 10))])).1, None);
-        assert_eq!(reader.take(None), (None, None));
+        assert_eq!(reader.take(None), Default::default());
     }
 
     #[test]
@@ -368,6 +389,7 @@ mod tests {
                 version: None,
                 elapsed,
                 processor: None,
+                power: None,
                 traffic: Some(traffic),
                 notes: Vec::new(),
             };

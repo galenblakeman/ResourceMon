@@ -144,6 +144,9 @@ With phase F, on 25 December 2026: the app used 13 to 17 ms of processor time pe
 Saving an hour of 500 processes takes 17 ms and finding growth in 7 days of them 6 ms, once an hour, on the storage thread.
 The MCP server has 31 tools. It used 2.6 MB before the first request, at most 14.3 MB, and 9.9 MB at rest.
 
+With power and limits of processor and graphics card, on the same day: the app used 94.9 MB, the MCP server at most 14.1 MB
+and 10.7 MB at rest. Reading watts from NVIDIA's library instead added 19 MB to the MCP server, so it was left out.
+
 ## Method
 
 `scripts/profile.ps1` starts its own copies with temporary settings, reads process counters once a second and closes

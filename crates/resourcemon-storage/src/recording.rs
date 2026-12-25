@@ -201,7 +201,13 @@ fn check(sample: &SystemSample) -> io::Result<()> {
         sample.cpu.temperature.map(f64::from),
     ];
     let mut names: Vec<&str> = Vec::new();
-    numbers.extend([sample.cpu.total, sample.cpu.kernel].map(|value| value.map(f64::from)));
+    let cpu = &sample.cpu;
+    let more = [cpu.total, cpu.kernel, cpu.power, cpu.performance_limit];
+    numbers.extend(more.map(|value| value.map(f64::from)));
+    for zone in &cpu.zones {
+        numbers.push(Some(f64::from(zone.celsius)));
+        names.push(&zone.name);
+    }
     numbers.extend(
         sample
             .cpu
@@ -220,13 +226,20 @@ fn check(sample: &SystemSample) -> io::Result<()> {
         names.push(&network.id);
     }
     for gpu in &sample.gpus {
-        numbers.push(gpu.usage.map(f64::from));
-        numbers.push(gpu.temperature.map(f64::from));
+        let all = [
+            gpu.usage,
+            gpu.temperature,
+            gpu.power_percent,
+            gpu.warning,
+            gpu.maximum,
+        ];
+        numbers.extend(all.map(|value| value.map(f64::from)));
         names.extend([&*gpu.id, &*gpu.name]);
     }
     names.extend(sample.apps.top.iter().map(|app| &*app.name));
     let lists = [
         sample.cpu.logical.len(),
+        sample.cpu.zones.len(),
         sample.disks.len(),
         sample.networks.len(),
         sample.gpus.len(),
@@ -255,7 +268,8 @@ impl Names {
         let gpus = sample.gpus.iter_mut();
         let gpus = gpus.flat_map(|gpu| [&mut gpu.id, &mut gpu.name]);
         let apps = sample.apps.top.iter_mut().map(|app| &mut app.name);
-        for name in disks.chain(networks).chain(gpus).chain(apps) {
+        let zones = sample.cpu.zones.iter_mut().map(|zone| &mut zone.name);
+        for name in disks.chain(networks).chain(gpus).chain(apps).chain(zones) {
             match self.0.get(&**name) {
                 Some(known) => *name = known.clone(),
                 None => {

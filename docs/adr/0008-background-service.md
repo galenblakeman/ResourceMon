@@ -26,7 +26,7 @@ has three services for them. The owner wants all three things, and ResourceMon m
 - It runs as the system account, because reading the driver and the network events needs that, and gives up all special
   rights but two.
 - It works out traffic from sizes and process numbers only. Addresses and contents are not looked at.
-- The temperature comes from the PawnIO driver if that is installed. ResourceMon does not install it. The two signed modules
+- The temperature and the power come from the PawnIO driver if that is installed. ResourceMon does not install it. The two signed modules
   that the driver runs are part of the program; see [their note](../../crates/resourcemon-collectors/src/windows/background/modules/README.md).
 
 ## Consequences

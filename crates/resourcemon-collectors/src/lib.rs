@@ -13,7 +13,7 @@ use std::{
 use resourcemon_core::{
     Apps, Collector, Connections, CpuSample, DiskHealth, DiskSample, Events, GpuSample, Hardware,
     MemorySample, NetworkSample, ProbeOutcome, ProcessKey, ProcessSample, RateTable, Service,
-    Signature, Snapshot, Startup, SystemInfo, SystemSample,
+    Signature, Snapshot, Startup, SystemInfo, SystemSample, ThermalZone,
 };
 use sysinfo::{
     CpuRefreshKind, DiskRefreshKind, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
@@ -293,6 +293,9 @@ struct PlatformSample {
     swap_used: Option<u64>,
     clock_mhz: Option<f64>,
     temperature: Option<f32>,
+    power: Option<f32>,
+    performance_limit: Option<f32>,
+    zones: Vec<ThermalZone>,
     kernel: Option<f32>,
     committed: Option<u64>,
     commit_limit: Option<u64>,
@@ -449,6 +452,9 @@ impl SystemCollector {
                 .collect(),
             clock_mhz,
             temperature: platform.temperature,
+            power: platform.power,
+            performance_limit: platform.performance_limit,
+            zones: platform.zones.clone(),
             kernel: platform.kernel,
         }
     }

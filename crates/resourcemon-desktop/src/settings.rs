@@ -215,6 +215,8 @@ pub struct Settings {
     pub activity_collapsed: bool,
     pub activity: Tab,
     pub gauge_details: bool,
+    /// Shows temperatures in Fahrenheit. Rules and files stay in Celsius.
+    pub fahrenheit: bool,
     /// Whether the menus replace the title of the window. Only on Linux, as Windows always has them there.
     pub menu_in_title: bool,
     /// Whether minimizing hides the window, so that only the icon in the notification area is left.
@@ -261,6 +263,7 @@ impl Default for Settings {
             activity_collapsed: false,
             activity: Tab::Processes,
             gauge_details: false,
+            fahrenheit: false,
             menu_in_title: false,
             to_tray: false,
             check_updates: true,
@@ -277,8 +280,9 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Shows the app in the chosen language from now on.
+    /// Shows the app in the chosen language and unit from now on.
     pub fn speak(&self) {
+        resourcemon_monitor::format::use_fahrenheit(self.fahrenheit);
         if self.language == SYSTEM_LANGUAGE {
             lang::choose(&sys_locale::get_locale().unwrap_or_default());
         } else {

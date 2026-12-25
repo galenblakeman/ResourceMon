@@ -129,6 +129,12 @@ fn cpu(info: &SystemInfo, sample: &SystemSample) -> Value {
         "kernel_percent": number(cpu.kernel),
         "clock_mhz": number(cpu.clock_mhz),
         "temperature_celsius": number(cpu.temperature),
+        "package_power_watts": number(cpu.power),
+        "performance_limit_percent": number(cpu.performance_limit),
+        "thermal_zones": cpu.zones.iter().map(|zone| json!({
+            "name": name(&zone.name),
+            "temperature_celsius": number(Some(zone.celsius)),
+        })).collect::<Vec<_>>(),
         "logical_percent": cpu.logical.iter().map(|value| number(Some(*value))).collect::<Vec<_>>(),
     })
 }
@@ -189,6 +195,9 @@ fn gpu(gpu: &GpuSample) -> Value {
         "memory_total_bytes": gpu.memory_total,
         "temperature_celsius": number(gpu.temperature),
         "fan_rpm": gpu.fan_rpm,
+        "power_percent_of_limit": number(gpu.power_percent),
+        "warning_temperature_celsius": number(gpu.warning),
+        "maximum_temperature_celsius": number(gpu.maximum),
     })
 }
 

@@ -34,7 +34,7 @@ use windows::{
     core::{PCWSTR, PWSTR},
 };
 
-pub use pipe::{Live, Publisher, Reader, read};
+pub use pipe::{Live, Publisher, Reader, Sensors, read};
 pub use processor::Processor;
 pub use traffic::Traffic;
 

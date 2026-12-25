@@ -48,6 +48,10 @@ pub enum Metric {
     GpuTemperature,
     DiskTemperature,
     SecondDiskTemperature,
+    /// Holds while the processor may not run at its full speed.
+    CpuLimited,
+    /// Holds while the card is as hot as its driver warns of.
+    GpuHot,
 }
 
 impl Metric {
@@ -69,7 +73,10 @@ impl Metric {
 
     /// Whether it has a limit to set.
     pub fn has_limit(self) -> bool {
-        !matches!(self, Self::NotResponding | Self::ProgramExit)
+        !matches!(
+            self,
+            Self::NotResponding | Self::ProgramExit | Self::CpuLimited | Self::GpuHot
+        )
     }
 
     /// The limits that make sense.
@@ -89,7 +96,7 @@ impl Metric {
             | Self::GpuTemperature
             | Self::DiskTemperature
             | Self::SecondDiskTemperature => 150.0,
-            Self::NotResponding | Self::ProgramExit => 1.0,
+            Self::NotResponding | Self::ProgramExit | Self::CpuLimited | Self::GpuHot => 1.0,
         };
         0.1..=highest
     }
@@ -142,6 +149,8 @@ impl Rule {
             (Metric::GpuTemperature, 85.0, 10),
             (Metric::DiskTemperature, 70.0, 30),
             (Metric::SecondDiskTemperature, 70.0, 30),
+            (Metric::CpuLimited, 1.0, 10),
+            (Metric::GpuHot, 1.0, 10),
         ]
         .map(|(metric, limit, seconds)| Self::new(metric, limit, seconds))
         .into();
@@ -435,7 +444,7 @@ impl<'a> Step<'a> {
         };
         let limit = self.rule.limit;
         let (holds, clear) = match self.rule.metric {
-            Metric::NotResponding | Metric::ProgramExit => (value >= 1.0, value < 1.0),
+            metric if !metric.has_limit() => (value >= 1.0, value < 1.0),
             Metric::DiskSpace | Metric::SecondDiskSpace => (value < limit, value > limit * 1.1),
             Metric::Network => (value > limit, value < limit * 0.9),
             // Never more than half the limit, so that a low one can be left again.

@@ -16,10 +16,20 @@ The owner wants parity with WinMon's app, command line and MCP server. The three
   breaks readers.
 - The command line program is `resourcemon`, as the brief asks. The app is now `resourcemon-desktop`.
 - The MCP server uses the official SDK `rmcp` over standard input and output, on one thread. Its tools have WinMon's names
-  where they do the same. All only read.
+  where they do the same. All only read, but for two that save incidents: see below.
 - It collects only while someone asks. The first request starts one sampler for all, and it stops after 30 idle
   seconds.
 - Both open the database read-only, beside the app that writes it, and never create or repair it.
+
+## Addition, 24 December 2026: incidents and the monitor
+
+- `record_incident` and `start_incident_watch` write files, because the owner wants WinMon's tools. They are marked as writing,
+  their descriptions tell the agent to ask first, and they only create new `.rmincident` files, on a local drive. One watch and
+  one recording run at a time, for at most an hour and five minutes. Files that someone asked for are never deleted.
+- The monitor in the terminal uses `ratatui` with `crossterm`. Both are maintained and work on all three systems. Drawing it by
+  hand would mean writing what they do about widths, colors and old Windows consoles.
+- `diagnose` compares readings with the limits that capture rules have at first, and lists the programs that used most. It says
+  what was busy, not why.
 
 ## Consequences
 

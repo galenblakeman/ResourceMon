@@ -17,26 +17,26 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Live CPU, memory, GPU, disk and network readings | done | done | done | B | CLI `status`, `cpu`, `memory`, `gpu`, `disk`, `network`. MCP `get_system_snapshot` |
 | Paging and commit pressure | adapted | adapted | adapted | B | Committed memory only, no paging reads |
 | Process list: sort, filter, limit | done | done | done | B | CLI `processes`. MCP `list_processes` |
-| Process groups, tree and pins | done | – | n/a | B, D | |
+| Process groups, tree and pins | done | adapted | n/a | B, D | In the monitor: groups, and pins until it closes. No tree |
 | Properties of a process | done | n/a | done | B | MCP `get_process_details`. Command line and user only in the app: [ADR 0006](../adr/0006-command-lines-and-users.md) |
 | End a process | done | n/a | n/a | A | |
 | Suspend, affinity, efficiency mode, memory dumps | – | n/a | n/a | F | |
 | Signature of a program | – | n/a | – | E | MCP `get_process_signature` |
-| Charts, gauges, themes and palettes | done | – | n/a | A, D | |
+| Charts, gauges, themes and palettes | done | adapted | n/a | A, D | |
 | Compact view, tray, shortcut, pop-out monitors | done | n/a | n/a | A | |
 | Detailed history, across restarts | done | done | done | B | MCP `get_detailed_history` |
 | Longer trends | done | done | done | B | MCP `get_resource_trends`, `get_resource_trend_summary` |
 | State of the recording | done | done | done | B | MCP `get_recorder_status` |
 | Compare periods around a moment | done | done | done | B | CLI `moment`. MCP `compare_around_moment` |
 | Saved incidents: list and read | done | done | done | B | MCP `list_incident_bundles`, `read_incident_bundle`. A format of its own |
-| Compare two incidents | – | – | – | D | MCP `compare_incident_bundles` |
-| Record an incident, watch for one | adapted | – | – | D | App: automatic captures. MCP `record_incident`, `start_`, `stop_incident_watch`, `get_incident_watch_status` |
+| Compare two incidents | n/a | done | done | D | In WinMon's app only through Ask AI. CLI `compare`. MCP `compare_incident_bundles` |
+| Record an incident, watch for one | adapted | done | done | D | App: automatic captures. CLI `record`, `capture`. MCP `record_incident`, `start_`, `stop_incident_watch`, `get_incident_watch_status`. No rules for services, paging or temperature |
 | Capture rules and alerts | adapted | adapted | adapted | B | MCP `get_capture_rules`. No rules yet for temperature, services, paging or one program's network |
 | Text reports of captures | dropped | n/a | dropped | | MCP `list_capture_reports`, `read_capture_report`. Incident files hold the same |
 | CSV export | done | done | n/a | B | |
-| Measure for a while, recent live history | done | – | – | D | MCP `sample_performance`, `get_performance_history` |
-| Interactive terminal monitor | n/a | – | n/a | D | |
-| Diagnosis of a symptom | n/a | n/a | – | D | MCP `diagnose_system` |
+| Measure for a while, recent live history | done | done | done | D | CLI `sample`. MCP `sample_performance`, `get_performance_history` |
+| Interactive terminal monitor | n/a | adapted | n/a | D | CLI `watch`: four tabs and 30 minutes of history. It does not remember its settings, and pins end with it |
+| Diagnosis of a symptom | n/a | done | adapted | D, E | CLI `diagnose`. MCP `diagnose_system`. Slowness only. Crashes and freezes need the logs of phase E |
 | Services | done | done | done | C | Windows only. MCP `list_services`. Memory is the working set, WinMon shows private bytes |
 | Start, stop and restart a service | – | n/a | n/a | C | Needs a prompt for administrator rights, so it can only be tested with the owner |
 | Connections, owner of a port | done | done | done | C | Windows and Linux. On macOS `sysinfo` does not tell. MCP `get_network_connections`, `get_port_owner` |

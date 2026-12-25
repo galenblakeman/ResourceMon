@@ -70,5 +70,8 @@ most 12 in a pass, so icons can follow a moment later.
 opens the database read-only. Text output is made from the same answer that `--json` prints. Control characters in names
 are replaced, so that a program's name cannot change the terminal.
 
+**The monitor** (`resourcemon watch`) has a `Sampler` like the app, draws only after a new sample or a key, and makes its
+rows from the same answers as the other commands. `Recent` keeps what it and the MCP server remember: 30 and 5 minutes.
+
 **The MCP server** starts one `Sampler` with the first request about now, and stops it after 30 idle seconds. Requests are
 handled on one thread. A request is at most 1 MiB and an answer 256 KiB.

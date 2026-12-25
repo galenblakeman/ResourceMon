@@ -34,11 +34,13 @@ Beside the app:
 | Paths from an MCP client | Only incident files, by name in the app's folder or by an absolute path on a local drive. Network and device paths are refused, because Windows would sign in to that computer. |
 | Text that instructs an AI agent | Names of processes and programs come from other software. The server tells clients to treat them as data. |
 | Private data | Answers have no command lines, users or program paths. They do name running programs, and an MCP client passes them to its model. |
-| Changes | All MCP tools only read. The command line writes only the file that `export` names, and replaces an existing one only with `--force`. |
+| Changes | Two MCP tools write: new incident files on a local drive, never in place of another. They need no approval by this program, so the client should ask. The others only read. The command line writes only incidents and the file that `export` names, and replaces that one only with `--force`. |
+| Long work | One recording and one watch at a time, at most four samples, each with a limit of time. A watch stops after its number of captures. |
+| Text in the terminal | Control characters in names are replaced, in the monitor too. |
 
 ## Dependencies
 
-`cargo audit` found no known vulnerability among 477 crates in `Cargo.lock`, which covers all platforms and tests. The
+`cargo audit` found no known vulnerability among 512 crates in `Cargo.lock`, which covers all platforms and tests. The
 Windows app uses 181.
 
 Four crates are marked unmaintained, all on Linux only. None has a known vulnerability. Each has a replacement, but the

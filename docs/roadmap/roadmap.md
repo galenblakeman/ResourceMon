@@ -51,7 +51,7 @@ Each feature ships in the app, the command line and the MCP server before the ne
 | A. History | Stages 1 to 5 below | Done on Windows |
 | B. CLI and MCP foundation | Shared logic moves out of the window code. CLI: snapshots, processes, history, trends, incidents, export, as text and JSON. MCP: the same and capture rules, read-only | Done on Windows |
 | C. Activity | Services, Connections, Usage and Startup in all three, and the owner of a port in MCP | Done on Windows, except starting and stopping services |
-| D. Live terminal and recording | CLI: interactive monitor, incident watch. MCP: record, watch and compare incidents, diagnose | |
+| D. Live terminal and recording | CLI: interactive monitor, incident watch. MCP: record, watch and compare incidents, diagnose | Done on Windows |
 | E. Deep Windows data | Network traffic by app, sensors, hardware info and Reliability in all three. MCP: crashes, system events, signatures | |
 | F. Replacing WinMon | Guide, 10 languages, updates. CLI install and update. MCP guides for Claude Code and Codex | |
 
@@ -76,6 +76,15 @@ Decided by the owner on 24 December 2026:
 - **Saved usage** is kept by the hour, so that days follow the local calendar. Where a time zone is not a whole hour
   from universal time, a day begins up to 45 minutes off.
 - **macOS** has only Usage of these four lists, Linux also Connections. Neither was looked at there.
+
+## Phase D
+
+- **Checked on one PC:** a sample of 20 seconds beside one of WinMon gave the same averages for the processor and memory
+  within 0.1 points. Both found nothing at its limit. No real slowdown was at hand, so a diagnosis with findings was only
+  tested with made-up readings. The monitor was driven with keys in a real Windows console.
+- **Left out:** settings of the monitor that last, its hardware tab (phase E), and capture rules for services, paging and
+  temperature.
+- **Not checked:** the monitor in a terminal on macOS or Linux.
 
 ## The stages of phase A
 

@@ -132,6 +132,10 @@ more runs did not.
 
 The MCP server with all 17 tools: 2.1 MB private memory before the first request, 14.2 MB while sampling, 9.6 MB after it stops.
 
+With phase D, on the same day: the MCP server used 14.5 MB while sampling and 11.3 MB after it, of which 5 minutes of history
+are a part. The monitor in the terminal used 9.4 ms of processor time per second and 12.0 MB private memory in its first 20
+seconds. It was not measured with its full 30 minutes of history.
+
 ## Method
 
 `scripts/profile.ps1` starts its own copies with temporary settings, reads process counters once a second and closes

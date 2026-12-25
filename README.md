@@ -32,11 +32,16 @@ folder: `%APPDATA%`, `~/Library/Application Support` or `~/.config`. Set `RESOUR
 ## Command line
 
 ```sh
+resourcemon                # the interactive monitor; press ? there for its keys
 resourcemon status
+resourcemon diagnose           # what is at its limit now, and what uses it
 resourcemon processes --sort memory --top 20
 resourcemon trends --metric cpu --duration 7d
 resourcemon history --metric disk --duration 1h
 resourcemon incidents
+resourcemon services --state running
+resourcemon usage-history --days 7
+resourcemon capture --metric cpu --limit 90 --hold 10 --duration 1h
 resourcemon export --kind trends --duration 7d --output trends.csv
 ```
 
@@ -51,8 +56,9 @@ An MCP client starts `resourcemon-mcp` itself and talks to it over standard inpu
 { "mcpServers": { "resourcemon": { "command": "/path/to/resourcemon-mcp" } } }
 ```
 
-It has 17 tools for current readings, processes, services, connections, startup apps, usage, history, trends, incidents
-and capture rules. All of them only read.
+It has 25 tools for current readings, processes, services, connections, startup apps, usage, history, trends, incidents,
+capture rules and a diagnosis. Two of them, `record_incident` and `start_incident_watch`, write incident files when asked,
+and never replace one. The others only read.
 They never return command lines, user names or paths. The client passes the answers, which name running programs, to
 its AI model.
 

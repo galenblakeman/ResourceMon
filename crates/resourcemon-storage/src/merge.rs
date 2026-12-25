@@ -7,6 +7,7 @@ use std::path::Path;
 use resourcemon_core::{Trend, UsageTotals};
 
 use crate::{
+    Recording,
     database::{Database, MAX_TRENDS},
     storage::Growing,
 };
@@ -38,6 +39,33 @@ pub fn trends(databases: [Option<&Database>; 2], measure: &str, from: i64) -> Re
     let extra = all.len().saturating_sub(MAX_TRENDS as usize);
     all.drain(..extra);
     Ok(all)
+}
+
+/// The samples of the app, and between them those that only the service took.
+pub fn samples(own: Recording, service: Recording) -> Recording {
+    if own.samples.is_empty() {
+        return service;
+    }
+    let near = f64::from(own.header.interval_ms) / 1_000.0;
+    let mut whole = own;
+    let known: Vec<f64> = whole.samples.iter().map(|sample| sample.elapsed).collect();
+    let missing = |elapsed: f64| {
+        let next = known.partition_point(|at| *at < elapsed);
+        let around = known[next.saturating_sub(1)..].iter().take(2);
+        around.fold(f64::INFINITY, |least, at| least.min((at - elapsed).abs())) > near
+    };
+    let before = whole.samples.len();
+    let added = service.samples.into_iter();
+    whole
+        .samples
+        .extend(added.filter(|sample| missing(sample.elapsed)));
+    if whole.samples.len() > before {
+        whole
+            .samples
+            .sort_by(|a, b| a.elapsed.total_cmp(&b.elapsed));
+        whole.header.interval_ms = whole.header.interval_ms.max(service.header.interval_ms);
+    }
+    whole
 }
 
 pub fn usage(databases: [Option<&Database>; 2], from: i64, to: i64) -> Result<UsageTotals> {
@@ -79,9 +107,37 @@ pub fn growing(databases: [Option<&Database>; 2]) -> Result<Growing> {
 
 #[cfg(test)]
 mod tests {
-    use resourcemon_core::Used;
+    use resourcemon_core::{SystemSample, Used};
 
     use super::*;
+
+    #[test]
+    fn the_service_fills_only_what_the_app_missed() {
+        let recording = |interval_ms, times: &[f64]| {
+            let mut recording = Recording::default();
+            recording.header.interval_ms = interval_ms;
+            recording.samples = times
+                .iter()
+                .map(|elapsed| SystemSample {
+                    elapsed: *elapsed,
+                    ..Default::default()
+                })
+                .collect();
+            recording
+        };
+        let times = |whole: &Recording| -> Vec<f64> {
+            whole.samples.iter().map(|sample| sample.elapsed).collect()
+        };
+        let service = || recording(2_000, &[-20.5, -18.5, -10.5, -8.5, -6.5, -4.5, -2.5]);
+        let whole = samples(recording(1_000, &[-11.0, -10.0, -9.0, -3.0]), service());
+        let expected = [-20.5, -18.5, -11.0, -10.0, -9.0, -6.5, -4.5, -3.0];
+        assert_eq!(times(&whole), expected);
+        assert_eq!(whole.header.interval_ms, 2_000);
+        // Nothing is missing, so the shorter interval still tells where readings are.
+        let whole = samples(recording(1_000, &[-3.0, -2.0]), recording(2_000, &[-2.5]));
+        assert_eq!((times(&whole).len(), whole.header.interval_ms), (2, 1_000));
+        assert_eq!(times(&samples(Recording::default(), service())).len(), 7);
+    }
 
     #[test]
     fn the_one_that_observed_more_counts() {

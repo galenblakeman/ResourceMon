@@ -116,13 +116,15 @@ pub(super) fn process() -> Option<u32> {
     (status.dwCurrentState == SERVICE_RUNNING).then_some(status.dwProcessId)
 }
 
+/// The program of the service that belongs to this program, if it is there.
+pub fn beside() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?.with_file_name(PROGRAM);
+    program.exists().then_some(program)
+}
+
 /// Asks Windows for administrator rights and changes the service. Waits until it is done.
 pub fn ask(change: Change) -> Result<(), String> {
-    let program = std::env::current_exe().map_err(|error| error.to_string())?;
-    let program = program.with_file_name(PROGRAM);
-    if !program.exists() {
-        return Err(format!("{PROGRAM} is not beside this program"));
-    }
+    let program = beside().ok_or_else(|| format!("{PROGRAM} is not beside this program"))?;
     let (word, _) = CHANGES[change as usize];
     let user = user().map_err(|error| text(&error))?;
     match elevated(&program.to_string_lossy(), &format!("{word} {user}")) {

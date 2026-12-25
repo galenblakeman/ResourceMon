@@ -20,6 +20,9 @@ has three services for them. The owner wants all three things, and ResourceMon m
   the one that observed more counts. Nothing is added up twice.
 - Its program and history are in `ResourceMon Background` below Program Files, where only administrators can change
   something. Only Windows, administrators and the user who installed it can read the history and the pipe.
+- It also keeps the last hour in detail, a reading every two seconds, with the names of the busiest programs but no command
+  lines or users. That is what its usage by program says too, and the same one user can read it. Installing the service is the
+  consent: the app shows this hour even if its own "Keep history across restarts" is off, and copies none of it.
 - It runs as the system account, because reading the driver and the network events needs that, and gives up all special
   rights but two.
 - It works out traffic from sizes and process numbers only. Addresses and contents are not looked at.
@@ -30,6 +33,10 @@ has three services for them. The owner wants all three things, and ResourceMon m
 
 - Another user of the same computer who wants this must install it again, and then the first one cannot read it any more.
 - What one user's programs do is recorded for the user who installed the service, as with any administrator's tool.
-- The service is not updated by itself. "Update or repair" in Preferences replaces it with the one beside the app.
+- The service is not updated by itself. It tells its version, and an app that is newer offers the update once. After "Not now",
+  the installed one goes on working, and "Update or repair" in Preferences replaces it at any time. Both sides leave out what
+  they do not know, so versions can differ. The first version of the pipe, which was never released, did not have this.
+- Reading every two seconds takes about 0.8% of one processor and 12 MB on the test computer, instead of 0.4% and 11 MB for a
+  reading every five seconds without the detail.
 - Fans of the main board stay unavailable. They would need code for each kind of monitoring chip.
 - Version 5 of the database adds received and sent bytes to the usage of programs.

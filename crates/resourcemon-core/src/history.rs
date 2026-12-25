@@ -46,7 +46,10 @@ impl History {
     }
 
     /// Puts samples from before the first one in front of it, such as those of an earlier run. They are oldest first.
+    /// Those that were put there before, with negative times, are replaced.
     pub fn restore(&mut self, samples: Vec<SystemSample>, interval: Duration) {
+        let old = |entry: &Entry| entry.sample.elapsed < 0.0;
+        self.samples.drain(..self.samples.partition_point(old));
         let first = self.samples.front().map(|entry| entry.sample.elapsed);
         let recent = std::mem::take(&mut self.samples);
         for sample in samples {
@@ -400,6 +403,10 @@ mod tests {
         assert_eq!(times, [-9.0, -8.0, 1.0, 2.0]);
         let parts = history.unbroken(-100.0, 100.0);
         assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
+        let again = [-9.0, -8.0, -7.0].map(|at| sample(at, Some(1.0)));
+        history.restore(again.into(), SECOND);
+        let times: Vec<f64> = history.samples().map(|sample| sample.elapsed).collect();
+        assert_eq!(times, [-9.0, -8.0, -7.0, 1.0, 2.0]);
         let mut empty = History::new(Duration::from_secs(100));
         empty.restore(vec![sample(-1.0, None)], SECOND);
         assert_eq!(empty.len(), 1);

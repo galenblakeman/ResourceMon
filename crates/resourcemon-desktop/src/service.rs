@@ -2,14 +2,105 @@
 
 use std::time::{Duration, Instant};
 
-use eframe::egui::{RichText, Ui};
-use resourcemon_collectors::background::{Change, Live, State, ask, read, state};
-use resourcemon_monitor::format;
+use eframe::egui::{Context, Id, Modal, RichText, Ui};
+use resourcemon_collectors::background::{Change, Live, State, ask, beside, read, state};
+use resourcemon_monitor::{format, update::Version};
 
 use crate::{background::Task, theme};
 use crate::{lang::tr, tf};
 
 const READ_EVERY: Duration = Duration::from_secs(2);
+/// The service starts some minutes after Windows, and then can be asked for its version.
+const LOOK_EVERY: Duration = Duration::from_secs(120);
+
+/// Whether the service is of an older version than the app. It works then, but may not know everything.
+fn is_older(live: &Live) -> bool {
+    let version = live.version.as_deref().and_then(Version::parse);
+    version.is_none_or(|version| version < Version::current())
+}
+
+/// Offers once, after an update of the app, to update the service too.
+#[derive(Default)]
+pub struct Offer {
+    look: Task<Option<Live>>,
+    looked: Option<Instant>,
+    /// Nothing is left to find out.
+    done: bool,
+    open: bool,
+    changing: Task<()>,
+    problem: Option<String>,
+}
+
+impl Offer {
+    /// Runs with each reading. `offered` is the version of the app that asked last.
+    pub fn follow(&mut self, ctx: &Context, offered: &str) {
+        if let Some(Ok(Some(live))) = self.look.take() {
+            self.found(&live);
+        }
+        let due = self.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY);
+        if self.done || cfg!(test) || self.look.running() || !due {
+            return;
+        }
+        self.looked = Some(Instant::now());
+        if offered == env!("CARGO_PKG_VERSION") || beside().is_none() {
+            self.done = true;
+        } else {
+            self.look.start(ctx, || Ok(read()));
+        }
+    }
+
+    fn found(&mut self, live: &Live) {
+        self.done = true;
+        self.open = is_older(live);
+    }
+
+    /// Returns whether the user has answered.
+    pub fn show(&mut self, ctx: &Context) -> bool {
+        if !self.open {
+            return false;
+        }
+        let was_changing = self.changing.running();
+        match self.changing.take() {
+            Some(Ok(())) => {
+                self.open = false;
+                return true;
+            }
+            Some(Err(problem)) => self.problem = Some(problem),
+            None => {}
+        }
+        let modal = Modal::new(Id::unique("service offer")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            let title = tr("Update the background service?");
+            ui.label(RichText::new(title).font(theme::semibold(18.0)));
+            ui.add_space(8.0);
+            ui.label(tr("It is from an older version of ResourceMon. It goes on working, but may not know everything that this version does. Windows asks for the permission of an administrator."));
+            if let Some(problem) = &self.problem {
+                let color = theme::palette(ui).critical;
+                ui.label(RichText::new(tf!("That did not work: {problem}.", problem)).color(color));
+            }
+            ui.add_space(12.0);
+            if self.changing.running() {
+                ui.label(tr("Waiting for Windows…"));
+                return false;
+            }
+            ui.horizontal(|ui| {
+                if ui.button(tr("Update the service…")).clicked() {
+                    self.problem = None;
+                    self.changing.start(ui.ctx(), || ask(Change::Install));
+                }
+                ui.button(tr("Not now"))
+                    .on_hover_text(tr("You can do it later in Preferences, under Background service."))
+                    .clicked()
+            })
+            .inner
+        });
+        if !was_changing && (modal.inner || modal.should_close()) {
+            self.open = false;
+            return true;
+        }
+        false
+    }
+}
 
 /// Whether the service is there, and what it says.
 type Status = (Option<State>, Option<Live>);
@@ -60,7 +151,9 @@ impl ServicePage {
                 "Shows what each program receives and sends over the network, and saves it by the hour. It counts bytes and does not look at addresses or contents.",
             ),
             tr("Reads the temperature of the processor, if the PawnIO driver is installed."),
-            tr("Records resource trends and usage by program while ResourceMon is closed."),
+            tr(
+                "Records resource trends and usage by program while ResourceMon is closed, and the last hour in detail.",
+            ),
         ] {
             ui.horizontal(|ui| {
                 ui.label("•");
@@ -80,6 +173,9 @@ impl ServicePage {
         if let Some(live) = &live {
             let counted = live.traffic.as_ref().map(std::collections::HashMap::len);
             let mut facts = Vec::new();
+            if is_older(live) {
+                facts.push(tr("From an older version of ResourceMon").to_owned());
+            }
             facts.extend(counted.map(|count| tf!("Traffic of {count} processes counted", count)));
             let degrees = live.processor;
             facts.extend(degrees.map(|degrees| {
@@ -152,6 +248,43 @@ mod tests {
     use egui_kittest::{Harness, kittest::Queryable};
 
     use super::*;
+
+    #[test]
+    fn an_older_service_is_offered_an_update_once() {
+        let live = |version: Option<&str>| Live {
+            version: version.map(Into::into),
+            ..Live::default()
+        };
+        for (version, older) in [
+            (None, true),
+            (Some("7.0.9"), true),
+            (Some(env!("CARGO_PKG_VERSION")), false),
+            (Some("99.0.0"), false),
+        ] {
+            assert_eq!(is_older(&live(version)), older, "{version:?}");
+        }
+        let mut offer = Offer::default();
+        offer.found(&live(None));
+        let state = (offer, false);
+        let mut ready = false;
+        let mut harness = Harness::new_ui_state(
+            move |ui, (offer, answered): &mut (Offer, bool)| {
+                if !std::mem::replace(&mut ready, true) {
+                    theme::install_fonts(ui.ctx());
+                    return;
+                }
+                *answered |= offer.show(ui.ctx());
+            },
+            state,
+        );
+        harness.run_steps(3);
+        harness.get_by_label("Update the service…");
+        assert!(!harness.state().1);
+        harness.get_by_label("Not now").click();
+        harness.run_steps(3);
+        assert!(harness.state().1 && !harness.state().0.open);
+        assert!(harness.query_by_label("Not now").is_none());
+    }
 
     #[test]
     fn the_page_tells_what_the_service_does_and_asks_before_history_goes() {

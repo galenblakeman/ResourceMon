@@ -145,8 +145,8 @@ impl Storage {
         }
     }
 
-    /// The samples taken after `since` by earlier runs. Their elapsed seconds count from `started`, so they are
-    /// negative.
+    /// The samples taken after `since` by earlier runs, and by the background service in between. Their elapsed seconds
+    /// count from `started`, so they are negative.
     pub fn restore(&self, since: SystemTime, started: SystemTime) -> Receiver<Recording> {
         let (reply, receiver) = mpsc::sync_channel(1);
         self.send(Work::Restore {
@@ -225,12 +225,9 @@ impl Reader {
         [self.own.as_ref(), self.beside.as_ref()]
     }
 
-    /// As [`Storage::restore`]. Only the app saves every reading.
+    /// As [`Storage::restore`].
     pub fn restore(&self, since: SystemTime, started: SystemTime) -> Result<Recording, String> {
-        let Some(own) = &self.own else {
-            return Ok(Recording::default());
-        };
-        restore(own, since, started).map_err(|error| error.to_string())
+        restore(self.both(), since, started).map_err(|error| error.to_string())
     }
 
     /// As [`Storage::trends`].
@@ -383,7 +380,9 @@ fn perform(database: &mut Database, beside: Option<&Path>, work: Work) -> Result
             started,
             reply,
         } => {
-            let restored = restore(database, since, started).map_err(text)?;
+            let service = merge::beside(beside);
+            let both = [Some(&*database), service.as_ref()];
+            let restored = restore(both, since, started).map_err(text)?;
             // Fails only when nobody waits any more.
             let _ = reply.try_send(restored);
             Ok(())
@@ -425,6 +424,24 @@ fn perform(database: &mut Database, beside: Option<&Path>, work: Work) -> Result
 }
 
 fn restore(
+    [own, service]: [Option<&Database>; 2],
+    since: SystemTime,
+    started: SystemTime,
+) -> rusqlite::Result<Recording> {
+    let read = |database| recording(database, since, started);
+    let own = own.map(read).transpose()?.unwrap_or_default();
+    Ok(match service.map(read) {
+        Some(Ok(service)) => merge::samples(own, service),
+        // It is only an addition.
+        Some(Err(error)) => {
+            tracing::warn!("background history: {error}");
+            own
+        }
+        None => own,
+    })
+}
+
+fn recording(
     database: &Database,
     since: SystemTime,
     started: SystemTime,
@@ -508,6 +525,27 @@ mod tests {
         let none = storage.restore(ago(300), now).recv_timeout(SOON).unwrap();
         assert!(none.samples.is_empty());
         assert_eq!(storage.problem(), None);
+    }
+
+    #[test]
+    fn what_the_service_read_while_the_app_was_closed_comes_too() {
+        let (app, service) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let now = SystemTime::now();
+        let ago = |seconds: u64| now - Duration::from_secs(seconds);
+        let background = Storage::open(service.path(), None, || {});
+        background.record(header(), vec![sample(1.0, ago(50)), sample(2.0, ago(30))]);
+        drop(background);
+        let beside = Some(service.path().to_owned());
+        let storage = Storage::open(app.path(), beside.clone(), || {});
+        let alone = storage.restore(ago(300), now).recv_timeout(SOON).unwrap();
+        assert_eq!(alone.samples.len(), 2);
+        storage.record(header(), vec![sample(1.0, ago(30))]);
+        let both = storage.restore(ago(300), now).recv_timeout(SOON).unwrap();
+        assert_eq!(both.samples.len(), 2);
+        let reader = Reader::open(app.path(), beside.as_deref())
+            .unwrap()
+            .unwrap();
+        assert_eq!(reader.restore(ago(300), now).unwrap().samples.len(), 2);
     }
 
     #[test]

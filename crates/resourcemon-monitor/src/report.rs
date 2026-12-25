@@ -1143,7 +1143,7 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
     let bounds = reader.as_ref().map(Reader::bounds).transpose()?;
     let bounds = bounds.unwrap_or_default();
     let background = reader.as_ref().map(Reader::background).transpose()?;
-    let background = background.flatten().and_then(|bounds| bounds.minutes);
+    let background = background.flatten().unwrap_or_default();
     let newest = bounds.newest.map(time);
     let last = bounds
         .minutes
@@ -1162,10 +1162,11 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
             "saves_usage": settings.keep_usage,
             "interval_milliseconds": settings.interval_ms,
             "newest_detail_utc": utc(newest),
+            "newest_background_detail_utc": utc(background.newest.map(time)),
             "first_trend_utc": bounds.minutes.map(|(first, _)| minute(first)),
             "last_trend_utc": bounds.minutes.map(|(_, last)| minute(last)),
-            "first_background_trend_utc": background.map(|(first, _)| minute(first)),
-            "last_background_trend_utc": background.map(|(_, last)| minute(last)),
+            "first_background_trend_utc": background.minutes.map(|(first, _)| minute(first)),
+            "last_background_trend_utc": background.minutes.map(|(_, last)| minute(last)),
             // Says nothing about whether the app still runs.
             "has_recent_observations": recent,
         }),

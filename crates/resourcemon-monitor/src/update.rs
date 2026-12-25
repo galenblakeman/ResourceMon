@@ -26,7 +26,7 @@ impl Version {
     }
 
     /// Three plain numbers and nothing else, because they become part of an address and of a file name.
-    fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         let mut parts = text.split('.').map(|part| {
             let plain = part.bytes().all(|byte| byte.is_ascii_digit());
             plain.then(|| part.parse().ok()).flatten()

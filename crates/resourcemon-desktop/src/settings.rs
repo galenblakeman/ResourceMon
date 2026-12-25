@@ -215,12 +215,14 @@ pub struct Settings {
     pub activity_collapsed: bool,
     pub activity: Tab,
     pub gauge_details: bool,
-    /// Whether minimizing hides the window, so that only the icon in the notification area is left.
     /// Whether the menus replace the title of the window. Only on Linux, as Windows always has them there.
     pub menu_in_title: bool,
+    /// Whether minimizing hides the window, so that only the icon in the notification area is left.
     pub to_tray: bool,
     /// Looks for a new version once a day. Only a released build does.
     pub check_updates: bool,
+    /// The version of the app that already offered to update the background service.
+    pub service_offered: String,
     /// Shows or hides the window from anywhere, as [`tray::text`] writes it, or [`tray::OFF`].
     pub shortcut: String,
     /// The name of the stored background picture, or empty.
@@ -262,6 +264,7 @@ impl Default for Settings {
             menu_in_title: false,
             to_tray: false,
             check_updates: true,
+            service_offered: String::new(),
             shortcut: tray::DEFAULT.into(),
             picture: String::new(),
             picture_opacity: 20,

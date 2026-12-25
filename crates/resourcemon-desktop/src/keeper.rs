@@ -19,6 +19,8 @@ use crate::{
 
 /// Seconds of samples that a crash can lose.
 const SAVE_EVERY: f64 = 60.0;
+/// After this long the background service has saved what it read until the app started.
+const SETTLED: f64 = 75.0;
 
 #[derive(Default)]
 pub struct Keeper {
@@ -31,6 +33,8 @@ pub struct Keeper {
     finding: Option<Receiver<Growing>>,
     prober: Option<Prober>,
     restored: Option<Receiver<Recording>>,
+    /// From when until when the last minute before the start is still missing.
+    unsettled: Option<[SystemTime; 2]>,
 }
 
 /// The folder of the background service. Tests must not read what it saved.
@@ -54,15 +58,18 @@ impl Keeper {
         let storage =
             folder.map(|folder| Storage::open(folder, beside(), move || ctx.request_repaint()));
         let settings = &store.settings.monitoring;
+        // What the app does not keep itself, the service may have.
+        let now = SystemTime::now();
+        let since = now.checked_sub(settings.history());
         let restored = storage
             .as_ref()
-            .filter(|_| settings.keep_history)
-            .and_then(|storage| {
-                let now = SystemTime::now();
-                Some(storage.restore(now.checked_sub(settings.history())?, now))
-            });
+            .zip(since)
+            .map(|(storage, since)| storage.restore(since, now));
         Self {
             restored,
+            unsettled: since
+                .filter(|_| beside().is_some_and(|folder| folder.exists()))
+                .map(|since| [since, now]),
             prober: Prober::new(settings.probed().to_vec()),
             finding: storage
                 .as_ref()
@@ -75,6 +82,16 @@ impl Keeper {
 
     /// Adds the samples of earlier runs once they are read.
     pub fn restore(&mut self, history: &mut History, interval: Duration) {
+        let settled = history
+            .latest()
+            .is_some_and(|latest| latest.elapsed >= SETTLED);
+        if settled
+            && self.restored.is_none()
+            && let Some([since, started]) = self.unsettled.take()
+        {
+            let storage = self.recorder.as_ref().map(|recorder| &recorder.storage);
+            self.restored = storage.map(|storage| storage.restore(since, started));
+        }
         let Some(restored) = &self.restored else {
             return;
         };

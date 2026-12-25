@@ -218,8 +218,7 @@ pub fn past(saved: &Saved, at: SystemTime, now: SystemTime) -> Result<Value, Str
     if ago > 0.0 {
         return Err("That time is in the future.".into());
     }
-    if saved.settings.keep_history
-        && let Ok((history, devices)) = saved.detail(SystemTime::UNIX_EPOCH, now)
+    if let Ok((history, devices)) = saved.detail(SystemTime::UNIX_EPOCH, now)
         && let range = (ago - AROUND, ago + AROUND)
         && history.between(range.0, range.1).next().is_some()
     {

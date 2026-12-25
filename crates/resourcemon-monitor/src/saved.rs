@@ -54,13 +54,18 @@ impl Saved {
     /// Every reading since a time, at most [`MAX_DETAIL`] ago. Its elapsed seconds count from `now`, so they are
     /// negative.
     pub fn detail(&self, since: SystemTime, now: SystemTime) -> Result<(History, Devices), String> {
-        if !self.settings.keep_history {
+        let reader = self.reader();
+        let background = reader.as_ref().ok().map(Reader::background).transpose()?;
+        let background = background
+            .flatten()
+            .is_some_and(|saved| saved.newest.is_some());
+        if !self.settings.keep_history && !background {
             let off = "The ResourceMon app does not save detailed history. Turn on \"Keep history across \
                 restarts\" in its preferences, or use the one-minute trends.";
             return Err(off.into());
         }
         let since = since.max(now.checked_sub(MAX_DETAIL).unwrap_or(since));
-        let recording = self.reader()?.restore(since, now)?;
+        let recording = reader?.restore(since, now)?;
         let interval = Duration::from_millis(recording.header.interval_ms.into());
         let mut history = History::new(MAX_DETAIL);
         history.restore(recording.samples, interval);

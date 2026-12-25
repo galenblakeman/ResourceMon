@@ -1,6 +1,7 @@
 use std::{
     collections::HashSet,
     process::ExitCode,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -8,14 +9,16 @@ use resourcemon_collectors::{
     SystemCollector,
     background::{self, Live, Processor, Publisher, Stop, Traffic},
 };
-use resourcemon_core::{Collector, Sampler, Snapshot};
+use resourcemon_core::{Collector, Sampler, Snapshot, SystemInfo, SystemSample};
 use resourcemon_monitor::{Devices, Monitoring, recorder::Recorder};
-use resourcemon_storage::Storage;
+use resourcemon_storage::{Header, Storage};
 
 /// How often traffic and temperature are published.
 const PUBLISH: Duration = Duration::from_secs(1);
-/// How often everything is read for the history. Averages do not need more, and it takes more time.
-const RECORD: Duration = Duration::from_secs(5);
+/// How often everything is read for the history, as in WinMon. Every second would take twice the processor time.
+const RECORD: Duration = Duration::from_secs(2);
+/// Samples that are saved together, about once a minute. A crash can lose as many.
+const TOGETHER: usize = 30;
 
 pub fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -45,6 +48,32 @@ impl Collector for Machine {
     }
 }
 
+/// Readings that are not saved yet. Storage keeps the last hour of them.
+#[derive(Default)]
+struct Detail {
+    samples: Vec<SystemSample>,
+    info: Arc<SystemInfo>,
+}
+
+impl Detail {
+    fn add(&mut self, snapshot: &Snapshot, storage: &Storage) {
+        self.samples.push(snapshot.system.clone());
+        self.info = snapshot.info.clone();
+        if self.samples.len() >= TOGETHER {
+            self.save(storage);
+        }
+    }
+
+    fn save(&mut self, storage: &Storage) {
+        let header = Header {
+            interval_ms: RECORD.as_millis() as u32,
+            info: SystemInfo::clone(&self.info),
+            ..Default::default()
+        };
+        storage.record(header, std::mem::take(&mut self.samples));
+    }
+}
+
 fn work(stop: &Stop) -> Result<(), String> {
     let user = std::env::args().nth(2).unwrap_or_default();
     let began = Instant::now();
@@ -64,11 +93,13 @@ fn work(stop: &Stop) -> Result<(), String> {
         .ok();
     let folder = background::history().ok_or("there is no folder for history")?;
     let mut recorder = Recorder::new(Storage::open(&folder, None, || {}));
+    let mut detail = Detail::default();
     let settings = Monitoring::default();
     let sampler = Sampler::start(RECORD, || Machine(SystemCollector::new().ok()), || {});
     let sampler = sampler.map_err(|error| error.to_string())?;
     loop {
         let mut live = Live {
+            version: Some(env!("CARGO_PKG_VERSION").into()),
             elapsed: began.elapsed().as_secs_f64(),
             processor: processor.as_ref().and_then(Processor::temperature),
             traffic: traffic.as_ref().and_then(Traffic::read),
@@ -79,6 +110,7 @@ fn work(stop: &Stop) -> Result<(), String> {
         sampler.drain(|snapshot| {
             let devices = Devices::new(&settings, &snapshot.system);
             recorder.observe(&snapshot.system, &devices, RECORD);
+            detail.add(&snapshot, &recorder.storage);
             let processes = snapshot.processes.as_deref();
             recorder.count(&snapshot.system, processes, &snapshot.info, RECORD);
             if let (Some(traffic), Some(processes)) = (&traffic, processes) {
@@ -91,6 +123,7 @@ fn work(stop: &Stop) -> Result<(), String> {
         }
     }
     drop(sampler);
+    detail.save(&recorder.storage);
     recorder.close();
     Ok(())
 }

@@ -172,7 +172,7 @@ pub fn service_helper() -> Option<i32> {
 pub mod background {
     pub use super::platform::background::{
         Live, NAME, Processor, Publisher, Stop, Traffic,
-        install::{Change, State, ask, change, history, is_user, state},
+        install::{Change, State, ask, beside, change, history, is_user, state},
         read, run,
     };
 }

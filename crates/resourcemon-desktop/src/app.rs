@@ -116,6 +116,8 @@ pub struct App {
     /// The theme the native window was last told about, and whether it was dark.
     backdrop: Option<(Theme, bool)>,
     title: Title,
+    #[cfg(windows)]
+    service: crate::service::Offer,
 }
 
 impl App {
@@ -166,6 +168,8 @@ impl App {
             presence: Presence::Shown,
             backdrop: None,
             title: Title::default(),
+            #[cfg(windows)]
+            service: Default::default(),
             compact_height: None,
             changing_until: 0.0,
             store,
@@ -650,6 +654,12 @@ impl App {
     }
 
     fn dialogs(&mut self, ui: &mut Ui) {
+        // The compact window has no room for it.
+        #[cfg(windows)]
+        if self.dialog.is_none() && !self.store.settings.compact && self.service.show(ui.ctx()) {
+            self.store.settings.service_offered = env!("CARGO_PKG_VERSION").into();
+            self.store.save();
+        }
         let Some(dialog) = self.dialog else { return };
         let modal = Modal::new(egui::Id::unique("dialog")).show(ui.ctx(), |ui| {
             ui.set_width(if dialog == Dialog::Growth {
@@ -987,6 +997,9 @@ impl eframe::App for App {
             }
         }
         self.updates.follow(ctx, self.store.settings.check_updates);
+        #[cfg(windows)]
+        self.service
+            .follow(ctx, &self.store.settings.service_offered);
         self.follow_tray(ctx, _frame);
         ctx.input(|input| {
             if input.time < self.changing_until {

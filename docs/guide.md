@@ -81,8 +81,9 @@ Close other programs first, and compare only runs with the same choices.
 
 Windows only, and optional. Install it in Preferences under "Background service"; Windows asks for the permission of an
 administrator. Then ResourceMon also shows what each program receives and sends, and the processor's temperature if the
-PawnIO driver is installed. The service records trends and usage while the app is closed. "Remove the service" undoes it, and asks
-whether what it recorded should go too.
+PawnIO driver is installed. The service records trends and usage while the app is closed, and the last hour in detail, which
+fills the chart when you open the app. After an update of the app, it offers once to update the service. "Remove the service"
+undoes it, and asks whether what it recorded should go too.
 
 ## Ask AI
 

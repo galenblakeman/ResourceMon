@@ -37,6 +37,7 @@ const PIPE: &str = r"\\.\pipe\ResourceMonBackground";
 const FIRST: &str = "resourcemon 1";
 const MAX_PROCESSES: usize = 8_192;
 const MAX_NOTES: usize = 8;
+const MAX_VERSION: usize = 32;
 const MAX_TEXT: usize = 512 << 10;
 /// Windows and administrators do everything. One user reads.
 const WHO: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;";
@@ -44,6 +45,8 @@ const WHO: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;";
 /// What the service reads all the time.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Live {
+    /// Of the program of the service. `None` if it is from before it told.
+    pub version: Option<String>,
     /// Seconds since the service started, for rates.
     pub elapsed: f64,
     /// Degrees Celsius.
@@ -100,6 +103,9 @@ impl Reader {
 impl Live {
     fn text(&self) -> String {
         let mut text = format!("{FIRST}\nelapsed {:.3}\n", self.elapsed);
+        if let Some(version) = &self.version {
+            let _ = writeln!(text, "version {version}");
+        }
         if let Some(celsius) = self.processor {
             let _ = writeln!(text, "processor {celsius:.2}");
         }
@@ -117,7 +123,8 @@ impl Live {
         text
     }
 
-    /// `None` for anything that the service would not write.
+    /// `None` for anything that the service would not write. A newer one may write lines with other names, which are
+    /// left out, so that an older app still works with it.
     fn parse(text: &str) -> Option<Self> {
         let mut lines = text.strip_suffix("end\n")?.lines();
         if lines.next()? != FIRST {
@@ -137,8 +144,12 @@ impl Live {
                     return None;
                 }
                 live.notes.push(note.to_owned());
+            } else if let Some(version) = line.strip_prefix("version ") {
+                live.version = (version.len() <= MAX_VERSION).then(|| version.to_owned());
             } else if line == "traffic" {
                 live.traffic = Some(HashMap::new());
+            } else if line.starts_with(|first: char| first.is_ascii_lowercase()) {
+                continue;
             } else {
                 let mut numbers = line.split(' ');
                 let mut number = || numbers.next()?.parse::<u64>().ok();
@@ -279,6 +290,7 @@ mod tests {
     #[test]
     fn only_what_the_service_writes_is_read() {
         let live = Live {
+            version: Some("7.1.0".into()),
             elapsed: 12.5,
             processor: Some(64.25),
             traffic: Some(HashMap::from([(4, (1, 2)), (90, (u64::MAX, 0))])),
@@ -299,6 +311,10 @@ mod tests {
         ] {
             assert_eq!(Live::parse(bad), None, "{bad:?}");
         }
+        let newer = "resourcemon 1\nelapsed 1\nversion 9.0.0\nfan 1200 rpm\ntraffic\n4 1 2\nend\n";
+        let newer = Live::parse(newer).unwrap();
+        assert_eq!(newer.version.as_deref(), Some("9.0.0"));
+        assert_eq!(newer.traffic.unwrap()[&4], (1, 2));
         let hot = "resourcemon 1\nelapsed 1\nprocessor 900\nend\n";
         assert_eq!(Live::parse(hot).unwrap().processor, None);
     }
@@ -349,6 +365,7 @@ mod tests {
         for elapsed in [1.0, 2.0, 3.0] {
             let traffic = (0..5_000).map(|pid| (pid, (u64::MAX, u64::MAX))).collect();
             let live = Live {
+                version: None,
                 elapsed,
                 processor: None,
                 traffic: Some(traffic),

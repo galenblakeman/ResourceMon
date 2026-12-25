@@ -21,6 +21,7 @@ pub mod programs;
 pub mod service_control;
 pub mod services;
 pub mod signature;
+pub mod single;
 pub mod startup;
 pub mod title_bar;
 

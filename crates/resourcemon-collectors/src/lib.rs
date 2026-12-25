@@ -341,9 +341,11 @@ impl GraphicsWork {
 pub const PREVIEW: [u32; 2] = [256, 144];
 
 #[cfg(windows)]
-pub use platform::focus::bring_to_front;
+pub use platform::focus::{bring_to_front, place};
 #[cfg(windows)]
 pub use platform::graphics_load::GraphicsLoad;
+#[cfg(windows)]
+pub use platform::single::Single;
 
 /// Only Windows has one.
 #[cfg(not(windows))]

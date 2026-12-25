@@ -197,6 +197,8 @@ pub struct Activity {
     workers: bool,
     /// Whether the tasks of Windows itself are listed.
     windows_tasks: bool,
+    /// One of [`STARTUP_STATES`].
+    startup_state: usize,
     /// Since the start, or since it was reset.
     pub meter: UsageMeter,
     /// Whether the user is being asked about counting from now on.
@@ -233,6 +235,7 @@ impl Default for Activity {
             state: None,
             workers: true,
             windows_tasks: false,
+            startup_state: 0,
             meter: UsageMeter::default(),
             resetting: false,
             asked: None,
@@ -262,6 +265,12 @@ impl Activity {
         }
     }
 
+    pub fn can_ask(&mut self, tab: Tab, can_ask: bool) {
+        if let Some(list) = self.list(tab) {
+            list.page.can_ask = can_ask;
+        }
+    }
+
     /// What to search for in a list.
     pub fn set_filter(&mut self, tab: Tab, filter: &str) {
         if let Some(list) = self.list(tab) {
@@ -282,6 +291,7 @@ impl Activity {
         let mut states = [RUNNING, STOPPED].into_iter();
         self.state = states.find(|state| *state == lists.service_state);
         self.workers = lists.service_workers;
+        self.startup_state = lists.startup_state.min(STARTUP_STATES.len() - 1);
         self.services.page.pinned_only = lists.services_pinned_only;
         self.connections.page.pinned_only = lists.connections_pinned_only;
     }
@@ -295,6 +305,7 @@ impl Activity {
             .unwrap_or_default()
             .clone_into(&mut lists.service_state);
         lists.service_workers = self.workers;
+        lists.startup_state = self.startup_state;
         lists.services_pinned_only = self.services.page.pinned_only;
         lists.connections_pinned_only = self.connections.page.pinned_only;
     }
@@ -499,6 +510,8 @@ impl Activity {
             _ => interval,
         };
         let (state, workers, windows_tasks) = (self.state, self.workers, self.windows_tasks);
+        let (_, startup_state) = STARTUP_STATES[self.startup_state];
+        let top = if tab == Tab::Startup { 0 } else { top };
         let list = self.list(tab)?;
         let found = list.task.take();
         if found.is_some() || changed {
@@ -508,7 +521,9 @@ impl Activity {
             (list.items, list.note) = match &list.found {
                 Some(Found::Services(Some(found))) => services(found, processes, state, workers),
                 Some(Found::Connections(Some(found))) => connections(found, processes),
-                Some(Found::Startup(Some(found))) => startup(found, windows_tasks),
+                Some(Found::Startup(Some(found))) => {
+                    startup(found, windows_tasks, startup_state, processes)
+                }
                 _ => (
                     Vec::new(),
                     tr("This list is not available right now.").into(),
@@ -549,6 +564,8 @@ impl Activity {
         }
         if self.acting.running() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Progress);
+            // Asking for a second one has to wait.
+            self.asked = None;
         } else if let Some((service, action, host)) = self.asked.take() {
             let question = match action {
                 ServiceAction::Start => None,
@@ -734,7 +751,15 @@ impl Activity {
             self.startup.read_at = None;
         }
         let changed = ui.horizontal(|ui| {
-            let changed = ui.checkbox(&mut self.windows_tasks, tr("Include tasks of Windows"));
+            let before = self.startup_state;
+            ui.label(RichText::new(tr("Status")).strong());
+            for (index, (name, _)) in STARTUP_STATES.iter().enumerate() {
+                ui.selectable_value(&mut self.startup_state, index, tr(name));
+            }
+            let mut changed = ui.checkbox(&mut self.windows_tasks, tr("Include tasks of Windows"));
+            if self.startup_state != before {
+                changed.mark_changed();
+            }
             #[cfg(windows)]
             if ui
                 .button(tr("Change in Windows"))
@@ -787,6 +812,8 @@ pub struct Item {
     pub program: Option<Arc<Program>>,
     /// The name of the process to look for in the process list.
     pub process: Option<Arc<str>>,
+    /// The one process that this is about, where others have the same name.
+    pub host: Option<ProcessKey>,
     /// One for each column.
     pub cells: Vec<Cell>,
     /// Those that can be started or stopped here.
@@ -800,6 +827,9 @@ pub enum Event {
     /// The wanted item is not among as many rows as the list may have.
     ShowAll,
     Service(Service, ServiceAction),
+    PopOut(Arc<str>, Option<ProcessKey>),
+    /// What to ask Ask AI about.
+    Ask(String),
 }
 
 /// `live` tells whether this is how the service is now.
@@ -844,6 +874,7 @@ pub struct ListPage {
     actions_hidden: bool,
     /// Whether this is about a past moment.
     recorded: bool,
+    can_ask: bool,
 }
 
 impl ListPage {
@@ -861,6 +892,7 @@ impl ListPage {
             wanted: None,
             actions_hidden: false,
             recorded: false,
+            can_ask: false,
         }
     }
 
@@ -1009,6 +1041,13 @@ impl ListPage {
             }
             columns -= 1;
         }
+        // The one that the list is sorted by stays.
+        let mut columns: Vec<usize> = (0..columns).collect();
+        if let (Some(sort), Some(last)) = (self.sort, columns.last_mut())
+            && sort > *last
+        {
+            *last = sort;
+        }
         let right = Layout::right_to_left(Align::Center);
         let mut event = None;
         let mut table = TableBuilder::new(ui)
@@ -1018,8 +1057,8 @@ impl ListPage {
             .auto_shrink(false)
             .min_scrolled_height(0.0)
             .column(Column::remainder().clip(true));
-        for (_, width) in &self.columns[..columns] {
-            table = table.column(Column::exact(*width));
+        for index in &columns {
+            table = table.column(Column::exact(self.columns[*index].1));
         }
         if let Some(row) = scroll_to {
             table = table.scroll_to_row(row, None);
@@ -1031,7 +1070,8 @@ impl ListPage {
                         self.sort = None;
                     }
                 });
-                for (index, (name, _)) in self.columns[..columns].iter().enumerate() {
+                for &index in &columns {
+                    let (name, _) = self.columns[index];
                     header.col(|ui| {
                         ui.with_layout(right, |ui| {
                             let sorted = (self.sort == Some(index)).then_some(true);
@@ -1067,7 +1107,7 @@ impl ListPage {
                             ui.add(Label::new(detail).selectable(false).truncate());
                         });
                     });
-                    for cell in &item.cells[..columns.min(item.cells.len())] {
+                    for cell in columns.iter().filter_map(|index| item.cells.get(*index)) {
                         line.col(|ui| {
                             ui.with_layout(right, |ui| {
                                 ui.add(Label::new(&cell.text).selectable(false).truncate());
@@ -1081,7 +1121,7 @@ impl ListPage {
                     self.properties |= response.double_clicked();
                     response.context_menu(|ui| {
                         if let Some(selected) = self.selected.clone() {
-                            event = self.menu(ui, &selected).or(event.take());
+                            event = self.menu(ui, &selected, true).or(event.take());
                         }
                     });
                 });
@@ -1089,14 +1129,14 @@ impl ListPage {
         event
     }
 
-    /// The menu of a row, which the action bar has too.
-    fn menu(&mut self, ui: &mut Ui, item: &Item) -> Option<Event> {
+    /// `whole` is without what has a button beside it.
+    fn menu(&mut self, ui: &mut Ui, item: &Item, whole: bool) -> Option<Event> {
         let mut event = None;
-        if ui.button(tr("Properties")).clicked() {
+        if whole && ui.button(tr("Properties")).clicked() {
             self.properties = true;
             ui.close();
         }
-        if ui.button(tr("Copy details")).clicked() {
+        if whole && ui.button(tr("Copy details")).clicked() {
             ui.ctx().copy_text(as_text(item));
             ui.close();
         }
@@ -1111,6 +1151,16 @@ impl ListPage {
         {
             event = Some(Event::ShowInProcesses(name.clone()));
             ui.close();
+        }
+        if let Some(name) = item.process.as_ref().filter(|_| !self.recorded) {
+            if ui.button(tr("Pop-out monitor")).clicked() {
+                event = Some(Event::PopOut(name.clone(), item.host));
+                ui.close();
+            }
+            if self.can_ask && ui.button(tr("Ask AI…")).clicked() {
+                event = Some(Event::Ask(item.name.clone()));
+                ui.close();
+            }
         }
         if self.pins.is_some() && item.pin_names().next().is_some() {
             let name = if self.is_pinned(item) {
@@ -1155,7 +1205,7 @@ impl ListPage {
             ui.set_height(34.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 actions_switch(ui, &mut self.actions_hidden);
-                ui.menu_button(tr("More"), |ui| event = self.menu(ui, item));
+                ui.menu_button(tr("More"), |ui| event = self.menu(ui, item, false));
                 if ui.button(tr("Copy details")).clicked() {
                     ui.ctx().copy_text(as_text(item));
                 }
@@ -1291,6 +1341,7 @@ fn connections(connections: &Connections, processes: &[ProcessSample]) -> (Vec<I
             },
             program: member.and_then(|member| member.program.clone()),
             process: program.name,
+            host: None,
             cells: cells.into(),
             services: Vec::new(),
             properties,
@@ -1412,6 +1463,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample]) -> Item {
         detail,
         program: host.and_then(|host| host.program.clone()),
         process: host.map(|host| host.name.clone()),
+        host: host.map(|host| host.key),
         services: group.services.clone(),
         cells,
         properties,
@@ -1493,6 +1545,7 @@ fn used_by(
         },
         program: running.and_then(|(_, one)| one.program.clone()),
         process: running.map(|_| name.clone()),
+        host: None,
         cells: values.map(|(text, order)| Cell { text, order }).into(),
         services: Vec::new(),
         properties,
@@ -1501,7 +1554,20 @@ fn used_by(
 
 const STARTUP_COLUMNS: [(&str, f32); 2] = [(mark("State"), 80.0), (mark("Starts from"), 190.0)];
 
-fn startup(startup: &Startup, windows_tasks: bool) -> (Vec<Item>, String) {
+/// Which startup apps to show, and what Windows says about those.
+pub const STARTUP_STATES: [(&str, Option<Option<bool>>); 4] = [
+    (mark("All"), None),
+    (mark("Enabled"), Some(Some(true))),
+    (mark("Disabled"), Some(Some(false))),
+    (mark("Not known"), Some(None)),
+];
+
+fn startup(
+    startup: &Startup,
+    windows_tasks: bool,
+    state: Option<Option<bool>>,
+    processes: &[ProcessSample],
+) -> (Vec<Item>, String) {
     let shown = startup.apps.iter();
     let shown = shown.filter(|app| windows_tasks || app.source != StartupSource::WindowsTask);
     let apps: Vec<&StartupApp> = shown.collect();
@@ -1520,10 +1586,17 @@ fn startup(startup: &Startup, windows_tasks: bool) -> (Vec<Item>, String) {
             name = tr(source.name())
         );
     }
-    (apps.into_iter().map(startup_app).collect(), note)
+    let shown = apps.into_iter();
+    let shown = shown.filter(|app| state.is_none_or(|state| app.enabled == state));
+    (shown.map(|app| startup_app(app, processes)).collect(), note)
 }
 
-fn startup_app(app: &StartupApp) -> Item {
+fn startup_app(app: &StartupApp, processes: &[ProcessSample]) -> Item {
+    // Only when it runs, and from the same file.
+    let process = processes.iter().find(|process| {
+        let paths = process.program.as_ref().zip(app.program.as_ref());
+        paths.is_some_and(|(one, other)| one.path.eq_ignore_ascii_case(&other.path))
+    });
     let (state, order) = match app.enabled {
         Some(true) => (tr("enabled"), 2.0),
         None => (tr("not known"), 1.0),
@@ -1553,7 +1626,8 @@ fn startup_app(app: &StartupApp) -> Item {
         name: app.name.clone(),
         detail: publisher.unwrap_or_default().to_owned(),
         program: app.program.clone(),
-        process: None,
+        process: process.map(|process| process.name.clone()),
+        host: None,
         cells: vec![
             cell(state, order),
             // In the order in which the places are declared.
@@ -1715,7 +1789,7 @@ mod tests {
             ],
             incomplete: vec![StartupSource::Task],
         };
-        let (items, note) = startup(&found, false);
+        let (items, note) = startup(&found, false, None, &[]);
         assert_eq!((items.len(), &*items[0].cells[0].text), (1, "not known"));
         assert!(
             note.contains("Disabled 0") && note.contains("scheduled task could"),
@@ -1726,7 +1800,12 @@ mod tests {
                 .properties
                 .contains(&("Command".into(), "a.exe -x".into()))
         );
-        assert_eq!(startup(&found, true).0.len(), 2);
+        assert_eq!(startup(&found, true, None, &[]).0.len(), 2);
+        for (state, name) in [(Some(false), "b"), (None, "a")] {
+            let (items, note) = startup(&found, true, Some(state), &[]);
+            assert_eq!((items.len(), &*items[0].name), (1, name));
+            assert!(note.contains("Disabled 1"), "all are counted: {note}");
+        }
     }
 
     #[test]

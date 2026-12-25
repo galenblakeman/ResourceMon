@@ -58,3 +58,57 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Import of WinMon's data | done | done | adapted | F | Incidents only. App: Open incident. CLI `import`. MCP reads them. No history |
 | Hardware tests | done | n/a | n/a | F | CPU and GPU load, memory, disk and network speed. The GPU part is for Windows only, with a small moving picture of its work. Cloudflare only, not M-Lab, which publishes addresses |
 | Ask AI | done | n/a | n/a | F | Seven providers, as in WinMon. Tested against stand-in servers only, not with a real model |
+
+## Interaction
+
+How the two apps behave when they are used, compared on 2026-12-25. Every WinMon entry is **from code**, in `src/WinMon`:
+WinMon was not looked at while it ran. **match** follows WinMon and has a test unless the row says otherwise. **keep ours** says why.
+**owner decides** is not done and waits for an answer.
+
+| Area | WinMon | ResourceMon | Decision |
+| --- | --- | --- | --- |
+| History key | F7 (`MainWindow.xaml`) | F7, and Ctrl+H as before. Keep on top has no key any more | match |
+| Change list | Ctrl+Tab, Ctrl+Shift+Tab (`MainWindow.xaml`) | The same, and it opens a collapsed list | match |
+| Search | Ctrl+F reveals the list, Esc clears before it returns to live (`MainWindow.ActivityPanel.cs`) | The same. One text for all lists, and a row of its own in a narrow window | match |
+| Enter, double-click | Properties (`ConnectionsView.xaml.cs`, `ServicesView.xaml.cs`) | The same in every list | match |
+| Process menu | Show in Connections, Show in Usage (`ProcessRow.cs`) | The same. Filters that would hide the program are cleared | match |
+| Menus of the other lists | Pop-out monitor (`MainWindow.PopOutMonitor.cs`), Ask AI (`ServicesView.xaml.cs:706`) | The same. A service pops out as the process that runs it | match |
+| More | Does not repeat the buttons beside it (`ServicesView.xaml.cs:718`) | The same in the lists after Processes | match |
+| Action bar | Collapses, remembered for all lists (`ACTION-DRAWER.md`) | The same | match |
+| Frozen program | "Not responding" (`ProcessRow.cs`) | The same | match |
+| Order and filters of lists | Remembered (`MonitorPreferences.cs`) | The same. What was searched for is not | match |
+| Startup filter | All, enabled, disabled, unknown; no "Top" there (`StartupAppsView.xaml:22`, `MainWindow.ActivityPanel.cs:93`) | The same | match |
+| Narrow lists | Columns get narrower | The last ones are left out, never the one sorted by (that part has no test). Readings stay whole | keep ours |
+| Chart keys | Home, End, arrows, Ctrl+arrows between marks (`CpuGraph.cs:1253`) | The same, in History too | match |
+| Chart choices | Range and series for each view and each Focus resource (`MonitorPreferences.cs`) | The same. A reset is under Appearance | match |
+| Click on a mark | Selects its moment (`CpuGraph.cs`) | The same, not tested | match |
+| History files | Ctrl+S, Ctrl+O (`FlightRecorderWindow.xaml:11`) | The same | match |
+| History tabs | Detailed, trends, incidents, reliability; only the buttons that apply (`FlightRecorderWindow.xaml:125`) | The same | match |
+| Longer trends | Range and minute are kept, else the newest is selected (`FlightRecorderWindow.xaml.cs:584`) | The same | match |
+| Events in History | Read when it opens, listed beside the tables (`FlightRecorderWindow.xaml.cs:1108`) | Read when it opens. A tab of their own, which fits narrow windows | match |
+| Another resource in History | Jumps to its peak | Keeps the moment, so that resources can be compared at it | keep ours |
+| Save an incident | A dialog of its own | The dialog of the system, with less to learn | keep ours |
+| Preferences keys | Ctrl+Tab changes the section, Enter saves (`SettingsWindow.cs:1062`, `:1558`) | The same | match |
+| Preferences again | Opens at the last section; the key brings an open one forward (`MainWindow.xaml.cs:1011`) | The same. Coming forward is not tested | match |
+| Wrong entries | Saving is refused, with the reason (`SettingsWindow.cs:1613`) | The same for addresses, disks, a model and an unsaved key. Not for a missing key | match |
+| Dialogs | Focus on the safe button, Esc closes (`MessageDialog.cs:36`) | The same. Resetting Usage asks first | match |
+| Second start | Brings the running window forward (`App.xaml.cs:232`) | The same for copies with the same settings file. Windows only | match |
+| Window position | Restored if it is on a screen (`MainWindow.xaml.cs:219`) | The same. Windows only | match |
+| Pop-out monitor | F8 pauses, the time is shown (`PopOutMonitorWindow.xaml.cs:219`) | The same | match |
+| Number of pop-outs | No limit found | 8. The oldest closes, because everything that grows has a limit | keep ours |
+| Rows at first | Top 5 | All, as the list scrolls | keep ours |
+| Gauges | Take the focus and show a tooltip (`MainWindow.Gauges.cs:136`) | No stop for Tab: six more stops would only repeat what the strip below shows | keep ours |
+| Ask AI key | Saved with the settings | Saved at once by its own button. Preferences does not close over a typed key | keep ours |
+| Pins | For one run of a process, or for a program | By name | owner decides |
+| Past moment | Some actions still work on programs that run | All are off, as another program may have the number by then | owner decides |
+| Connections | Columns for traffic | Only the counts | owner decides |
+| Services | Several in one process can be expanded, and a CPU graph in each row (`ServicesView.xaml:140`, `:256`) | One row, all of them in Properties and in the menu | owner decides |
+| Service that is changing | Says so in its row (`ServicesView.xaml.cs:641`) | A busy pointer, and other changes wait | owner decides |
+| Usage | "App only" and a field for the date (`UsageView.xaml:34`) | Earlier and Later | owner decides |
+| Startup load | Column "Observed load" | – | owner decides |
+| Capture rule from a row | In the menu (`ServicesView.xaml.cs:706`) | Only in Preferences | owner decides |
+| Help on columns | Tooltips say what a number means (`UsageView.xaml.cs:294`) | – | owner decides |
+| Capture folder, shortcut in use | Buttons for the folder; a conflict is told while recording (`AutoCaptureSection.cs:141`, `SettingsWindow.cs:983`) | The conflict is told after saving | owner decides |
+
+Seen in the running ResourceMon with real readings, at 600, 700, 900 and 1,300 to 1,400 points: the lists and their keys,
+search, History, Preferences, the Startup filter, a second start and the window position. Screen readers were not tried.

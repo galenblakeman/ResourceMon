@@ -201,6 +201,8 @@ pub struct ListChoices {
     pub connection_sort: usize,
     pub connections_pinned_only: bool,
     pub usage_sort: usize,
+    /// One of [`crate::activity::STARTUP_STATES`].
+    pub startup_state: usize,
 }
 
 impl Default for ListChoices {
@@ -218,6 +220,7 @@ impl Default for ListChoices {
             connection_sort: 1,
             connections_pinned_only: false,
             usage_sort: 1,
+            startup_state: 0,
         }
     }
 }
@@ -240,6 +243,8 @@ pub struct Settings {
     pub palette: ChartPalette,
     pub gauges: Gauges,
     pub window: [f32; 2],
+    /// The corner of the window in pixels of the desktop. Only on Windows.
+    pub position: Option<[i32; 2]>,
     /// Only the gauges, in a window as high as they are.
     pub compact: bool,
     pub compact_width: f32,
@@ -306,6 +311,7 @@ impl Default for Settings {
             palette: ChartPalette::Theme,
             gauges: Gauges::Bowl,
             window: [1_000.0, 860.0],
+            position: None,
             compact: false,
             compact_width: 1_000.0,
             start_view: StartView::Last,

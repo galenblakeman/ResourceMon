@@ -38,6 +38,18 @@ use resourcemon_collectors::SystemCollector;
 use resourcemon_core::Sampler;
 use resourcemon_monitor::{captures, devices as resources, format, http, lang, tf};
 use tracing_subscriber::EnvFilter;
+#[cfg(windows)]
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+/// The same for all copies that use these settings.
+#[cfg(windows)]
+fn copy_name(settings: Option<&std::path::Path>) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut name = DefaultHasher::new();
+    let settings = settings.map(|path| path.to_string_lossy().to_lowercase());
+    settings.hash(&mut name);
+    format!("{:x}", name.finish())
+}
 
 fn main() -> eframe::Result {
     if let Some(code) = resourcemon_collectors::service_helper() {
@@ -49,6 +61,15 @@ fn main() -> eframe::Result {
         .init();
 
     let mut store = settings::Store::open(settings::default_path());
+    #[cfg(windows)]
+    let single = match resourcemon_collectors::Single::claim(&copy_name(store.path())) {
+        Ok(None) => return Ok(()),
+        Ok(single) => single,
+        Err(error) => {
+            tracing::warn!("other copies cannot be found: {error}");
+            None
+        }
+    };
     let settings = &mut store.settings;
     settings.compact = settings.starts_compact();
     settings.speak();
@@ -88,7 +109,20 @@ fn main() -> eframe::Result {
                 || SystemCollector::new().expect("this operating system is not supported"),
                 move || ctx.request_repaint(),
             )?;
-            let tray = tray::Tray::new(&creation.egui_ctx, &store.settings.shortcut);
+            #[cfg_attr(not(windows), expect(unused_mut))]
+            let mut tray = tray::Tray::new(&creation.egui_ctx, &store.settings.shortcut);
+            #[cfg(windows)]
+            {
+                if let Some(single) = single {
+                    single.listen(tray.show())?;
+                }
+                if let Some(place) = store.settings.position
+                    && let Ok(handle) = creation.window_handle()
+                    && let RawWindowHandle::Win32(handle) = handle.as_raw()
+                {
+                    resourcemon_collectors::place(handle.hwnd.get(), place);
+                }
+            }
             Ok(Box::new(app::App::new(
                 &creation.egui_ctx,
                 store,

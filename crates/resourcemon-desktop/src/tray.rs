@@ -49,6 +49,8 @@ pub struct Tray {
     /// Whether Preferences is recording a shortcut.
     paused: bool,
     events: Option<Receiver<Event>>,
+    #[cfg(windows)]
+    show: Option<Box<dyn Fn() + Send>>,
 }
 
 impl Tray {
@@ -84,6 +86,8 @@ impl Tray {
             });
         })));
         let clicked = send.clone();
+        #[cfg(windows)]
+        let another = send.clone();
         TrayIconEvent::set_event_handler(Some(move |event| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
@@ -108,6 +112,8 @@ impl Tray {
             items: Some([show, exit]),
             keys: keys.and_then(Result::ok),
             events: Some(events),
+            #[cfg(windows)]
+            show: Some(Box::new(move || another(Event::Show))),
             ..Default::default()
         };
         tray.set_shortcut(shortcut);
@@ -130,6 +136,12 @@ impl Tray {
     pub fn events(&self) -> Vec<Event> {
         let events = self.events.iter();
         events.flat_map(Receiver::try_iter).collect()
+    }
+
+    /// Does the same as Show in the menu, from any thread. Only the first call gets it.
+    #[cfg(windows)]
+    pub fn show(&mut self) -> impl Fn() + Send + 'static {
+        self.show.take().unwrap_or_else(|| Box::new(|| ()))
     }
 
     pub fn describe(&mut self, text: String) {

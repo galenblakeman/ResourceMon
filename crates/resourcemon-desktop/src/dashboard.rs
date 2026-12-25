@@ -361,6 +361,10 @@ impl App {
             0 => tr("All").to_owned(),
             top => tf!("Top {top}", top),
         };
+        // That list is short, and all of it matters.
+        if settings.activity == Tab::Startup {
+            return;
+        }
         egui::ComboBox::from_id_salt("top")
             .selected_text(name(settings.process_top))
             .width(80.0)
@@ -427,6 +431,7 @@ impl App {
             let page = &mut self.process_page;
             page.set_top(settings.process_top);
             page.actions_hidden = settings.actions_hidden;
+            self.activity.can_ask(settings.activity, page.can_ask);
             if let Some(hidden) = self.activity.actions_hidden(settings.activity) {
                 *hidden = settings.actions_hidden;
             }
@@ -464,6 +469,10 @@ impl App {
                         page.look_for(&name);
                     }
                     Some(Event::ShowAll) => settings.process_top = 0,
+                    Some(Event::PopOut(name, host)) => {
+                        page.pop_out_of_list(ui.ctx(), &name, host, processes);
+                    }
+                    Some(Event::Ask(about)) => page.ask_about(&about),
                     _ => {}
                 }
                 return;

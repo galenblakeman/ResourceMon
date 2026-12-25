@@ -1173,6 +1173,15 @@ impl eframe::App for App {
             let resized = [viewport.maximized, viewport.minimized, viewport.fullscreen]
                 .iter()
                 .all(|state| *state != Some(true));
+            if cfg!(windows)
+                && resized
+                && self.presence == Presence::Shown
+                && let Some(rect) = viewport.outer_rect
+            {
+                let corner = rect.min * input.pixels_per_point();
+                self.store.settings.position =
+                    Some([corner.x, corner.y].map(|at| at.round() as i32));
+            }
             // The size to restore is the one chosen by hand, not a maximized or hidden one.
             if resized
                 && let Some(rect) = viewport.inner_rect
@@ -2223,6 +2232,36 @@ mod tests {
         assert_eq!(harness.state().store.settings.activity, Tab::Processes);
         harness.get_by_label("End group");
         assert!(harness.query_by_label("gamma ×2").is_some());
+    }
+
+    #[test]
+    fn a_program_pops_out_of_any_list() {
+        let mut harness = harness(vec![full(0.0, programs()), full(1.0, programs())]);
+        harness.run_steps(3);
+        harness.state_mut().store.settings.activity = Tab::Usage;
+        harness.run_steps(2);
+        harness.get_by_label("alpha").click();
+        harness.run();
+        harness.get_by_label("More").click();
+        harness.run();
+        // The bar has these as buttons.
+        assert_eq!(harness.query_all_by_label("Copy details").count(), 1);
+        harness.get_by_label("Pop-out monitor").click();
+        harness.run_steps(2);
+        assert!(harness.state().process_page.has_popouts());
+    }
+
+    #[test]
+    fn startup_apps_have_a_filter_and_no_limit() {
+        let mut store = Store::open(None);
+        store.settings.activity = Tab::Startup;
+        store.settings.lists.startup_state = 9;
+        let mut harness = harness_in(store, vec![full(0.0, programs())]);
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Number of rows").is_none());
+        harness.get_by_label("Disabled").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().store.settings.lists.startup_state, 2);
     }
 
     #[test]

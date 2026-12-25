@@ -289,6 +289,29 @@ impl ProcessPage {
         self.popouts.retain_mut(|popout| popout.show(ctx));
     }
 
+    /// Follows the process of a service, or a program with this name.
+    pub fn pop_out_of_list(
+        &mut self,
+        ctx: &egui::Context,
+        name: &Arc<str>,
+        host: Option<ProcessKey>,
+        processes: &[ProcessSample],
+    ) {
+        let host = host.and_then(|key| processes.iter().find(|process| process.key == key));
+        let target = host.map_or_else(
+            || Selected::Program(name.clone()),
+            |host| Selected::Process(Box::new(host.clone())),
+        );
+        self.pop_out(ctx, &target, processes);
+    }
+
+    pub fn ask_about(&mut self, about: &str) {
+        self.asked = Some(tf!(
+            "What is {about}, and is what it uses right now normal?",
+            about
+        ));
+    }
+
     fn pop_out(&mut self, ctx: &egui::Context, selected: &Selected, processes: &[ProcessSample]) {
         let members = members(selected, processes);
         let Some(face) = face(members.iter().copied()) else {
@@ -974,10 +997,7 @@ impl ProcessPage {
                     }
                     Selected::Program(name) => name.to_string(),
                 };
-                self.asked = Some(tf!(
-                    "What is {about}, and is what it uses right now normal?",
-                    about
-                ));
+                self.ask_about(&about);
             }
             Action::Pin => {
                 self.toggle_pin(selected.name());

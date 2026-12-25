@@ -176,6 +176,12 @@ Dark, its 19 chart palettes and its 10 gauge styles. Choose them in Preferences.
 
 The menus share the title bar on Windows, and on Linux if that is chosen in Preferences.
 
+## WinMon's keys and habits
+
+On 2026-12-25 the desktop app was given the keys, menus and remembered choices of WinMon. The list of differences, with
+those that wait for a decision, is in [Parity](parity.md#interaction). It was made from WinMon's code. Next: look at both
+side by side.
+
 ## Distribution
 
 Nothing is published in this phase. Before a first release: include the notices of the dependencies and fonts, and

@@ -15,17 +15,18 @@ sort, or type in the search field. The pin before a process, service or program 
 CSV" in the File menu saves what a list shows; the file of the connections contains their addresses. Services
 and connections can be saved as they are now or as kept for the last two minutes, and usage for the chart's time range too.
 
-One search serves all lists, and stays when you change the tab. A double click or Enter opens Properties of a row. In the
-menu of a process, "Show in Connections" and "Show in Usage" lead to the same program in another list, and "Show in
-Processes" leads back. The arrow at the end of the bar below a list leaves only a line of it. Sorting, filters and the
-view of the processes are remembered.
+One search serves all lists, and stays when you change the tab. A double click or Enter opens Properties of a row. In
+the menu of a process, "Show in Connections" and "Show in Usage" lead to the same program in another list, and "Show in
+Processes" leads back. The menus of the other lists have "Pop-out monitor" too. The arrow at the end of the bar below a
+list leaves only a line of it. Sorting, filters and the view of the processes are remembered.
 
 After you choose a moment in the chart, the lists show that moment: services and connections for the last two minutes, and
 usage for as long as the chart is. History keeps only the busiest programs of each moment, so usage adds up the rest as
 "Other programs".
 
 Most things have a key: F7 opens History, Ctrl+F the search, Ctrl+Tab the next list, and F8 pauses the chart. Help,
-Keyboard shortcuts lists them all.
+Keyboard shortcuts lists them all. On Windows, starting ResourceMon again brings the running window to the front, and it
+opens where you left it.
 
 "Compact" at the top right leaves only the gauges. On Windows the menus are in the title bar; drag the window by the free room
 between them. On Linux you can turn that on under "Appearance" in Preferences.
@@ -41,9 +42,9 @@ between them. On Linux you can turn that on under "Appearance" in Preferences.
 ## What happened earlier
 
 View, History shows more than the chart. "Find peak" jumps to the highest moment, and "Compare periods" shows what
-changed around it. "Windows events" lists the crashes, errors, updates and shutdowns that Windows wrote down in that time, and
-marks them in the chart. Ctrl+Left and Ctrl+Right go from mark to mark, and Ctrl+S saves the
-minute around the chosen moment. "Longer trends" has one-minute averages of seven days.
+changed around it. "Windows events" lists the crashes, errors, updates and shutdowns that Windows wrote down in that
+time, and marks them in the chart. Ctrl+Left and Ctrl+Right go from mark to mark, and Ctrl+S saves the minute around the
+chosen moment. "Longer trends" has one-minute averages of seven days.
 
 Detailed readings are lost when the app closes, unless you turn on "Keep history across restarts" in Preferences. They
 name the programs that ran, so they are off at first.

@@ -3,8 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use eframe::egui::{
-    self, Align, Color32, Context, Frame, Label, Layout, Panel, RichText, Ui, ViewportBuilder,
-    ViewportCommand, ViewportId, WindowLevel, vec2,
+    self, Align, Color32, Context, Frame, Key, Label, Layout, Modifiers, Panel, RichText, Ui,
+    ViewportBuilder, ViewportCommand, ViewportId, WindowLevel, vec2,
 };
 use resourcemon_core::{
     CpuSample, DiskSample, GpuSample, History, MemorySample, SortKey, SystemSample, Usage,
@@ -128,7 +128,9 @@ impl PopOut {
     }
 
     pub fn focus(&self, ctx: &Context) {
-        ctx.send_viewport_cmd_to(self.viewport(), ViewportCommand::Focus);
+        for command in [ViewportCommand::Minimized(false), ViewportCommand::Focus] {
+            ctx.send_viewport_cmd_to(self.viewport(), command);
+        }
     }
 
     /// Shows the window. Returns whether it stays open.
@@ -174,7 +176,12 @@ impl PopOut {
             .resizable(false)
             .frame(Frame::new().inner_margin(vec2(12.0, 8.0)))
             .show(ui, |ui| self.readings(ui, seconds));
-        let mut toggled = false;
+        let mut toggled = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F8));
+        // When the chart stands still, and at which moment of it the user looks.
+        let still = self.review.selected().or(self.review.until());
+        let still = still.filter(|_| self.review.paused());
+        let still = still.and_then(|at| self.history.nearest(at)?.time);
+        let still = still.map(format::date_and_time);
         Panel::bottom("range")
             .resizable(false)
             .frame(
@@ -195,7 +202,14 @@ impl PopOut {
                         } else {
                             tr("Pause view")
                         };
-                        toggled = ui.button(name).clicked();
+                        toggled |= ui.button(name).on_hover_text("F8").clicked();
+                        if let Some(when) = &still {
+                            let when = match self.review.selected() {
+                                Some(_) => tf!("Reviewing · {when}", when),
+                                None => tf!("Paused at {when}", when),
+                            };
+                            ui.add(Label::new(RichText::new(when).weak()).truncate());
+                        }
                     });
                 });
             });
@@ -327,4 +341,42 @@ pub fn total<'a>(usages: impl Iterator<Item = &'a Usage>) -> Option<Usage> {
 /// Names a target for [`PopOut::id`].
 pub fn program_id(name: &Arc<str>) -> String {
     format!("program {name}")
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    use super::*;
+
+    #[test]
+    fn f8_stops_the_chart_and_says_when() {
+        let mut popout = PopOut::new("a".into(), "alpha".into(), String::new());
+        for elapsed in 0..5 {
+            let mut sample = sample(elapsed.into(), &Usage::default(), 0);
+            sample.time = Some(std::time::SystemTime::UNIX_EPOCH);
+            popout.push(sample, Duration::from_secs(1));
+        }
+        let mut themed = false;
+        let show = move |ui: &mut Ui, popout: &mut PopOut| {
+            if std::mem::replace(&mut themed, true) {
+                popout.contents(ui);
+            } else {
+                // They are there from the next frame.
+                theme::install_fonts(ui.ctx());
+            }
+        };
+        let mut harness = Harness::builder()
+            .with_size(vec2(710.0, 450.0))
+            .build_ui_state(show, popout);
+        for paused in [true, false] {
+            harness.key_press(Key::F8);
+            harness.run();
+            assert_eq!(harness.state().review.paused(), paused);
+            assert_eq!(
+                harness.query_by_label_contains("Paused at").is_some(),
+                paused
+            );
+        }
+    }
 }

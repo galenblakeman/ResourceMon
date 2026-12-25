@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use resourcemon_core::{SortKey, View};
 pub use resourcemon_monitor::settings::{
     COOLDOWN_MINUTES, HISTORY_MINUTES, INTERVALS_MS, Monitoring, NO_DISK, default_path, replace,
 };
@@ -182,6 +183,54 @@ impl StartView {
     ];
 }
 
+/// The order and the filters of the lists. What was searched for is not kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ListChoices {
+    pub sort: SortKey,
+    pub descending: bool,
+    pub view: View,
+    pub apps_only: bool,
+    pub pinned_only: bool,
+    /// The number of a column from 1, or 0 for the name.
+    pub service_sort: usize,
+    /// As services call it, or empty for all.
+    pub service_state: String,
+    pub service_workers: bool,
+    pub services_pinned_only: bool,
+    pub connection_sort: usize,
+    pub connections_pinned_only: bool,
+    pub usage_sort: usize,
+}
+
+impl Default for ListChoices {
+    fn default() -> Self {
+        Self {
+            sort: SortKey::Cpu,
+            descending: true,
+            view: View::Individual,
+            apps_only: false,
+            pinned_only: false,
+            service_sort: 2,
+            service_state: String::new(),
+            service_workers: true,
+            services_pinned_only: false,
+            connection_sort: 1,
+            connections_pinned_only: false,
+            usage_sort: 1,
+        }
+    }
+}
+
+/// What was last chosen for one kind of chart, or for one resource of Focus.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChartView {
+    pub kind: ChartKind,
+    pub focus: Option<Resource>,
+    pub hidden: Vec<Resource>,
+    pub minutes: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -217,6 +266,8 @@ pub struct Settings {
     pub chart_collapsed: bool,
     pub activity_collapsed: bool,
     pub activity: Tab,
+    /// Whether the bar below a list is only a strip with what is selected.
+    pub actions_hidden: bool,
     pub gauge_details: bool,
     /// Shows temperatures in Fahrenheit. Rules and files stay in Celsius.
     pub fahrenheit: bool,
@@ -240,6 +291,9 @@ pub struct Settings {
     pub monitoring: Monitoring,
     pub ask: Ask,
     pub palettes: Vec<CustomPalette>,
+    pub lists: ListChoices,
+    /// The charts that are not shown now. `chart_hidden` and `chart_minutes` belong to the one that is.
+    pub chart_views: Vec<ChartView>,
 }
 
 impl Default for Settings {
@@ -267,6 +321,7 @@ impl Default for Settings {
             chart_collapsed: false,
             activity_collapsed: false,
             activity: Tab::Processes,
+            actions_hidden: false,
             gauge_details: false,
             fahrenheit: false,
             menu_in_title: false,
@@ -280,6 +335,8 @@ impl Default for Settings {
             monitoring: Monitoring::default(),
             ask: Ask::default(),
             palettes: Vec::new(),
+            lists: ListChoices::default(),
+            chart_views: Vec::new(),
         }
     }
 }
@@ -299,6 +356,51 @@ impl Settings {
     pub fn custom(&self) -> Option<&CustomPalette> {
         let mut palettes = self.palettes.iter();
         palettes.find(|palette| palette.name == self.custom_palette)
+    }
+
+    /// Shows another chart, or another resource of Focus, with what was last chosen for it.
+    pub fn show_chart(&mut self, kind: ChartKind, focus: Resource) {
+        let place = |kind, focus| (kind, (kind == ChartKind::Focus).then_some(focus));
+        let (before, after) = (place(self.chart, self.chart_focus), place(kind, focus));
+        (self.chart, self.chart_focus) = (kind, focus);
+        if before == after {
+            return;
+        }
+        let views = &mut self.chart_views;
+        let next = views
+            .iter()
+            .position(|view| (view.kind, view.focus) == after);
+        let next = next.map(|at| views.swap_remove(at));
+        views.retain(|view| (view.kind, view.focus) != before);
+        views.push(ChartView {
+            kind: before.0,
+            focus: before.1,
+            hidden: std::mem::take(&mut self.chart_hidden),
+            minutes: self.chart_minutes,
+        });
+        (self.chart_hidden, self.chart_minutes) = match next {
+            Some(view) => (view.hidden, view.minutes),
+            None => Self::first_look(kind, focus),
+        };
+        self.chart_hidden.retain(|one| after.1 != Some(*one));
+        if self.chart_minutes > self.monitoring.history_minutes {
+            self.chart_minutes = Self::first_look(kind, focus).1;
+        }
+    }
+
+    /// Forgets what was chosen for each chart.
+    pub fn reset_charts(&mut self) {
+        self.chart_views.clear();
+        (self.chart_hidden, self.chart_minutes) = Self::first_look(self.chart, self.chart_focus);
+    }
+
+    /// The hidden resources and the minutes of a chart that nothing was chosen for. Focus begins with its resource alone.
+    fn first_look(kind: ChartKind, focus: Resource) -> (Vec<Resource>, u32) {
+        let mut hidden = Vec::new();
+        if kind == ChartKind::Focus {
+            hidden.extend(Resource::ALL.into_iter().filter(|one| *one != focus));
+        }
+        (hidden, 2)
     }
 
     /// Whether to begin with the compact view.
@@ -324,6 +426,22 @@ impl Settings {
         {
             self.chart_minutes = defaults.chart_minutes;
         }
+        // Files from before each chart had its own choices: they were for all. This also fills the views of a new file,
+        // so that later choices stay with the chart they were made for.
+        if self.chart_views.is_empty() {
+            let others = ChartKind::ALL.into_iter().map(|(kind, ..)| kind);
+            let others = others.filter(|kind| *kind != ChartKind::Focus && *kind != self.chart);
+            self.chart_views.extend(others.map(|kind| ChartView {
+                kind,
+                focus: None,
+                hidden: self.chart_hidden.clone(),
+                minutes: self.chart_minutes,
+            }));
+        }
+        self.chart_views
+            .retain(|view| HISTORY_MINUTES.contains(&view.minutes));
+        self.chart_views
+            .truncate(ChartKind::ALL.len() + Resource::ALL.len());
         if !PEAK_MINUTES.contains(&self.peak_minutes) {
             self.peak_minutes = defaults.peak_minutes;
         }
@@ -500,6 +618,11 @@ mod tests {
             ..Rule::new(resourcemon_core::Metric::ProgramExit, 1.0, 5)
         });
         store.settings.window = [900.0, 700.0];
+        store.settings.lists.sort = SortKey::GpuMemory;
+        store.settings.lists.view = View::Tree;
+        store
+            .settings
+            .show_chart(ChartKind::Focus, Resource::Network);
         store.settings.custom_palette = "Mine".into();
         store.settings.palettes = vec![CustomPalette {
             name: "Mine".into(),
@@ -526,9 +649,55 @@ mod tests {
             Settings {
                 theme: Theme::Light,
                 window: [1_000.0, 480.0],
-                ..Default::default()
+                ..Settings::default().sanitized()
             }
         );
+    }
+
+    #[test]
+    fn a_choice_for_one_chart_stays_with_it_after_a_restart() {
+        let mut settings = Settings::default().sanitized();
+        settings.chart_hidden.push(Resource::Gpu);
+        let mut settings = settings.sanitized();
+        settings.show_chart(ChartKind::SmallMultiples, Resource::Cpu);
+        assert!(settings.chart_hidden.is_empty());
+    }
+
+    #[test]
+    fn each_chart_remembers_its_own_resources_and_range() {
+        let mut settings = Settings::default();
+        settings.chart_hidden.push(Resource::Gpu);
+        settings.chart_minutes = 10;
+        settings.show_chart(ChartKind::Focus, Resource::Memory);
+        assert!(!settings.chart_hidden.contains(&Resource::Memory));
+        assert_eq!(settings.chart_hidden.len(), Resource::ALL.len() - 1);
+        assert_eq!(settings.chart_minutes, 2);
+        settings.chart_hidden.clear();
+        settings.show_chart(ChartKind::Focus, Resource::Cpu);
+        assert_eq!(settings.chart_hidden.len(), Resource::ALL.len() - 1);
+        settings.show_chart(ChartKind::Focus, Resource::Memory);
+        assert!(settings.chart_hidden.is_empty());
+        settings.show_chart(ChartKind::Overlay, Resource::Memory);
+        assert_eq!(settings.chart_hidden, [Resource::Gpu]);
+        assert_eq!(settings.chart_minutes, 10);
+        // A range that is no longer kept.
+        settings.show_chart(ChartKind::Heatmap, Resource::Memory);
+        settings.monitoring.history_minutes = 2;
+        settings.show_chart(ChartKind::Overlay, Resource::Memory);
+        assert_eq!(settings.chart_minutes, 2);
+    }
+
+    #[test]
+    fn choices_of_an_older_file_stay_for_every_chart() {
+        let old =
+            "chart = 'heatmap'\nchart_hidden = ['gpu']\nchart_minutes = 10\npinned = ['a.exe']";
+        let mut settings: Settings = toml::from_str(old).unwrap();
+        settings = settings.sanitized();
+        assert_eq!(settings.pinned, ["a.exe"]);
+        assert_eq!(settings.lists, ListChoices::default());
+        settings.show_chart(ChartKind::Overlay, Resource::Cpu);
+        assert_eq!(settings.chart_hidden, [Resource::Gpu]);
+        assert_eq!(settings.chart_minutes, 10);
     }
 
     #[test]

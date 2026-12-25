@@ -852,6 +852,20 @@ impl<'a> Chart<'a> {
         });
     }
 
+    /// The nearest mark after a moment, or before it. Without a moment, the search begins at the right edge.
+    fn next_mark(&self, plot: &Plot<'_>, from: Option<f64>, after: bool) -> Option<f64> {
+        let marks = self.marks.iter().map(|(at, _)| *at);
+        // Choosing a mark chooses the sample next to it, which must not be found again.
+        let marks = marks.filter(|at| (plot.from..=plot.to).contains(at));
+        let marks = marks.filter_map(|at| Some(self.history.nearest(at)?.elapsed));
+        let from = from.unwrap_or(f64::INFINITY);
+        if after {
+            marks.filter(|at| *at > from).min_by(f64::total_cmp)
+        } else {
+            marks.filter(|at| *at < from).max_by(f64::total_cmp)
+        }
+    }
+
     /// Marks the moment under the pointer, lists its readings, and returns a moment chosen by a click or a key.
     fn choose(
         &self,
@@ -868,10 +882,18 @@ impl<'a> Chart<'a> {
                 ..Default::default()
             };
             ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
-            let steps = ui.input(|input| {
-                input.num_presses(Key::ArrowRight) as isize
-                    - input.num_presses(Key::ArrowLeft) as isize
+            let (steps, marks, first) = ui.input(|input| {
+                let steps = input.num_presses(Key::ArrowRight) as isize
+                    - input.num_presses(Key::ArrowLeft) as isize;
+                (steps, input.modifiers.command, input.key_pressed(Key::Home))
             });
+            if first {
+                let mut shown = self.history.between(plot.from, plot.to);
+                return shown.next().map(|sample| sample.elapsed);
+            }
+            if steps != 0 && marks {
+                return self.next_mark(plot, review.selected, steps > 0);
+            }
             if steps != 0 {
                 let current = review.selected.unwrap_or(plot.to);
                 let next = self.history.step(current, steps)?.elapsed;

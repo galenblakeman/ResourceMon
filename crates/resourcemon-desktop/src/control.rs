@@ -11,7 +11,7 @@ use eframe::egui::{self, Button, Context, Grid, Modal, RichText, Ui, ViewportCom
 use resourcemon_collectors::{Change, Priority, change};
 use resourcemon_core::{ProcessKey, ProcessSample};
 
-use crate::{background::Task, format, theme};
+use crate::{background::Task, format, theme, widgets::default_button};
 use crate::{lang::tr, tf};
 
 /// What the menu can lead to.
@@ -356,7 +356,7 @@ impl Controls {
 fn buttons(ui: &mut Ui, name: &str, enabled: bool) -> (bool, bool) {
     ui.add_space(10.0);
     ui.horizontal(|ui| {
-        let stay = !ui.button(tr("Cancel")).clicked();
+        let stay = !default_button(ui, tr("Cancel")).clicked();
         (stay, ui.add_enabled(enabled, Button::new(name)).clicked())
     })
     .inner

@@ -114,6 +114,8 @@ pub struct Preferences {
     program: String,
     metric: Metric,
     problem: Option<String>,
+    /// Whether saving also forgets what was chosen for each chart.
+    pub reset_charts: bool,
 }
 
 /// What came of a file dialog.
@@ -149,6 +151,7 @@ impl Preferences {
             program: String::new(),
             metric: Metric::ProgramExit,
             problem: None,
+            reset_charts: false,
         }
     }
 
@@ -458,6 +461,15 @@ impl Preferences {
             self.gauge_style(ui);
         } else {
             self.theme(ui);
+            let note = tr(
+                "Each chart view remembers its selected resources and time range. Reset takes effect when you save Preferences.",
+            );
+            toggle(
+                ui,
+                tr("Reset chart view settings"),
+                note,
+                &mut self.reset_charts,
+            );
         }
     }
 

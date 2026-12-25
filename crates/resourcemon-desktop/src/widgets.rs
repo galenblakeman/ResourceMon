@@ -3,8 +3,9 @@
 use std::{collections::HashMap, sync::Arc};
 
 use eframe::egui::{
-    self, Align2, Button, Color32, ColorImage, ComboBox, CornerRadius, Rect, Response, RichText,
-    Role, Sense, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo, pos2, vec2,
+    self, Align, Align2, Button, Color32, ColorImage, ComboBox, CornerRadius, Frame, Label, Layout,
+    Rect, Response, RichText, Role, Sense, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo,
+    pos2, vec2,
 };
 use resourcemon_core::Program;
 
@@ -53,6 +54,47 @@ pub fn tab(ui: &mut Ui, name: &str, selected: bool, size: f32) -> Response {
     response
 }
 
+/// A small cross.
+pub fn clear_button(ui: &mut Ui, label: &str) -> Response {
+    icon_button(ui, label, |painter, center, color| {
+        for y in [-3.5, 3.5] {
+            let ends = [center + vec2(-3.5, y), center + vec2(3.5, -y)];
+            painter.line_segment(ends, Stroke::new(1.5, color));
+        }
+    })
+}
+
+/// A magnifier.
+pub fn search_button(ui: &mut Ui, label: &str) -> Response {
+    icon_button(ui, label, |painter, center, color| {
+        let stroke = Stroke::new(1.5, color);
+        painter.circle_stroke(center - vec2(1.5, 1.5), 4.5, stroke);
+        painter.line_segment([center + vec2(2.0, 2.0), center + vec2(6.0, 6.0)], stroke);
+    })
+}
+
+/// Stands in for a list whose rows are all hidden by what the user chose.
+pub fn nothing_matches(ui: &mut Ui) {
+    ui.add_space(16.0);
+    ui.vertical_centered(|ui| {
+        ui.weak(tr("Nothing in this list matches the search or filter."));
+    });
+}
+
+/// Whether a dialog covers the main window, which then leaves the keys to it.
+pub fn dialog_open(ctx: &egui::Context) -> bool {
+    ctx.memory(|memory| memory.top_modal_layer().is_some())
+}
+
+/// The harmless answer of a dialog. Enter gives it, unless another control has the focus.
+pub fn default_button(ui: &mut Ui, text: &str) -> Response {
+    let button = ui.button(text);
+    if ui.memory(|memory| memory.focused().is_none()) {
+        button.request_focus();
+    }
+    button
+}
+
 /// A button with a chevron that hides or shows a part of the window. The labels are for showing and hiding it.
 pub fn collapse(ui: &mut Ui, [show, hide]: [&str; 2], collapsed: &mut bool) {
     let label = if *collapsed { show } else { hide };
@@ -66,6 +108,39 @@ pub fn collapse(ui: &mut Ui, [show, hide]: [&str; 2], collapsed: &mut bool) {
     if response.clicked() {
         *collapsed = !*collapsed;
     }
+}
+
+/// The switch at the end of the bar below a list, or of the strip that stays when the bar is hidden. It has the same
+/// identity in both, so the keyboard focus stays on it.
+pub fn actions_switch(ui: &mut Ui, hidden: &mut bool) {
+    let same = egui::UiBuilder::new().scope_id(egui::Id::unique("actions switch"));
+    ui.scope_builder(same, |ui| {
+        collapse(ui, [tr("Show actions"), tr("Hide actions")], hidden);
+    });
+}
+
+/// What stays of the bar below a list when it is hidden: what is selected, and the way back.
+pub fn actions_strip(ui: &mut Ui, title: &str, details: &str, hidden: &mut bool) {
+    let palette = theme::palette(ui);
+    ui.add_space(4.0);
+    let strip = Frame::new()
+        .fill(palette.card)
+        .stroke(Stroke::new(1.0, palette.border))
+        .corner_radius(4)
+        .inner_margin(egui::Margin::symmetric(12, 0));
+    let strip = strip.show(ui, |ui| {
+        ui.set_height(28.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            actions_switch(ui, hidden);
+            let text = RichText::new(format!("{title}  ·  {details}")).small();
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(Label::new(text).truncate());
+            });
+        });
+    });
+    let area = strip.response.rect;
+    let edge = Rect::from_min_size(area.min, vec2(3.0, area.height()));
+    ui.painter().rect_filled(edge, 1, palette.accent);
 }
 
 /// A square button with a drawing. Its label is shown as a hint and read by screen readers.

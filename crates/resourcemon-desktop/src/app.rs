@@ -42,12 +42,19 @@ use crate::{
     tray::{self, Tray},
     updates::Updates,
 };
-use crate::{lang::tr, tf};
+use crate::{
+    dashboard::{NEXT_LIST, PREVIOUS_LIST},
+    lang::tr,
+    tf,
+    widgets::{default_button, dialog_open},
+};
 
 const GUIDE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F1);
-const ON_TOP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F7);
 const PREFERENCES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
-const HISTORY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::H);
+const HISTORY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F7);
+/// What opened History before it had WinMon's key.
+const HISTORY_TOO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::H);
+pub const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
 const HARDWARE: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::I);
@@ -95,6 +102,12 @@ pub struct App {
     pub process_page: ProcessPage,
     pub activity: Activity,
     pub review: Review,
+    /// What to search for in every list.
+    pub search: String,
+    /// Whether the search had the focus in the last frame.
+    pub searching: bool,
+    /// Whether a narrow window shows the row of the search.
+    pub search_open: bool,
     dialog: Option<Dialog>,
     /// The CSV dialog, while it is open.
     export: Option<Export>,
@@ -144,11 +157,13 @@ impl App {
         theme::select(ctx, &store.settings, &around);
         let mut process_page = ProcessPage::default();
         process_page.set_pinned(&store.settings.pinned);
+        process_page.restore(&store.settings.lists);
         let mut activity = Activity::default();
         activity.set_pinned(
             &store.settings.pinned_services,
             &store.settings.pinned_connections,
         );
+        activity.restore(&store.settings.lists);
         let keeper = Keeper::new(ctx, &store);
         let folder = store.path().and_then(Path::parent);
         let mut captures = Captures::new(folder, &store.settings.monitoring);
@@ -165,6 +180,9 @@ impl App {
             process_page,
             activity,
             review: Review::default(),
+            search: String::new(),
+            searching: false,
+            search_open: false,
             dialog: None,
             export: None,
             history: None,
@@ -192,7 +210,7 @@ impl App {
     }
 
     /// Changes between the whole dashboard and only its gauges.
-    fn set_compact(&mut self, ctx: &egui::Context, compact: bool) {
+    pub fn set_compact(&mut self, ctx: &egui::Context, compact: bool) {
         self.store.settings.compact = compact;
         self.compact_height = None;
         // Long enough for every system to resize the window.
@@ -377,6 +395,9 @@ impl App {
 
     fn show(&mut self, ui: &mut Ui) {
         let palette = theme::palette(ui);
+        if !dialog_open(ui.ctx()) {
+            self.activity_keys(ui.ctx());
+        }
         Panel::top("menus")
             .resizable(false)
             .show_separator_line(false)
@@ -438,8 +459,12 @@ impl App {
     fn menus(&mut self, ui: &mut Ui) -> [f32; 2] {
         let mut free = [0.0; 2];
         let mut open_preferences = ui.input_mut(|input| input.consume_shortcut(&PREFERENCES));
-        if ui.input_mut(|input| input.consume_shortcut(&HISTORY)) {
+        let keys = [HISTORY, HISTORY_TOO];
+        if ui.input_mut(|input| keys.iter().any(|key| input.consume_shortcut(key))) {
             self.open_history(ui.ctx());
+        }
+        if ui.input_mut(|input| input.consume_shortcut(&OPEN)) {
+            self.choose_incident(ui.ctx());
         }
         if ui.input_mut(|input| input.consume_shortcut(&GUIDE)) {
             self.open_guide(ui.ctx());
@@ -456,9 +481,6 @@ impl App {
         }
         let (compact, mut on_top) = (self.store.settings.compact, self.store.settings.on_top);
         let mut chosen = compact;
-        if ui.input_mut(|input| input.consume_shortcut(&ON_TOP)) {
-            on_top = !on_top;
-        }
         MenuBar::new().ui(ui, |ui| {
             self.title.show_icon(ui);
             if !compact {
@@ -469,7 +491,7 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.title.reserve(ui);
                 let keep = Button::selectable(on_top, tr("Keep on top"));
-                let hint = ui.ctx().format_shortcut(&ON_TOP);
+                let hint = tr("Keep the window on top of others");
                 if ui.add(keep).on_hover_text(hint).clicked() {
                     on_top = !on_top;
                 }
@@ -590,11 +612,10 @@ impl App {
         on_top: &mut bool,
     ) {
         ui.menu_button(tr("File"), |ui| {
-            if ui.button(tr("Open incident…")).clicked() {
-                self.open_history(ui.ctx());
-                if let Some(history) = &mut self.history {
-                    history.open_file(ui.ctx(), self.captures.folder.as_deref());
-                }
+            let shortcut = ui.ctx().format_shortcut(&OPEN);
+            let button = Button::new(tr("Open incident…")).shortcut_text(shortcut);
+            if ui.add(button).clicked() {
+                self.choose_incident(ui.ctx());
             }
             let shortcut = ui.ctx().format_shortcut(&EXPORT);
             let button = Button::new(tr("Export CSV…")).shortcut_text(shortcut);
@@ -710,16 +731,25 @@ impl App {
             ui.add_space(8.0);
             match dialog {
                 Dialog::Shortcuts => {
-                    Grid::new("shortcuts").spacing([24.0, 6.0]).show(ui, |ui| {
+                    let list = Grid::new("shortcuts").spacing([24.0, 6.0]);
+                    let area = ScrollArea::vertical().max_height(ui.ctx().content_rect().height() - 160.0);
+                    area.show(ui, |ui| list.show(ui, |ui| {
+                        let group = |ui: &mut Ui, name: &str| {
+                            ui.label(RichText::new(name).font(theme::semibold(14.0)));
+                            ui.end_row();
+                        };
+                        group(ui, tr("Main window"));
                         for (shortcut, action) in [
                             (GUIDE, tr("Open the guide")),
                             (PREFERENCES, tr("Open Preferences")),
                             (HISTORY, tr("Open the History window")),
                             (EXPORT, tr("Export readings as CSV")),
+                            (OPEN, tr("Open incident…")),
                             (HARDWARE, tr("Show what the computer is built from")),
                             (ASK, tr("Open or close Ask AI")),
                             (SEARCH, tr("Search the list")),
-                            (ON_TOP, tr("Keep the window on top of others")),
+                            (NEXT_LIST, tr("Go to the next activity panel tab")),
+                            (PREVIOUS_LIST, tr("Go to the previous activity panel tab")),
                             (PAUSE, tr("Pause the chart, or return to live readings")),
                         ] {
                             ui.label(ui.ctx().format_shortcut(&shortcut));
@@ -735,16 +765,34 @@ impl App {
                         ui.label(if off { tr("Off") } else { shortcut });
                         ui.label(tf!("Show or hide the window from anywhere{state}", state));
                         ui.end_row();
-                        ui.label(tr("Up, Down"));
-                        ui.label(tr("Choose another process"));
-                        ui.end_row();
-                        ui.label(tr("Left, Right"));
-                        ui.label(tr("Choose another moment, with the focus on the chart"));
-                        ui.end_row();
-                        ui.label(tr("Esc, End"));
-                        ui.label(tr("Return the chart to live readings"));
-                        ui.end_row();
-                    });
+                        for (heading, keys) in [
+                            (
+                                tr("Lists"),
+                                &[
+                                    (tr("Up, Down"), tr("Choose another row")),
+                                    (tr("Enter"), tr("Open Properties")),
+                                    (tr("Left, Right"), tr("Close or open a branch of the tree")),
+                                    (tr("Esc"), tr("Clear the activity panel search when focused")),
+                                ][..],
+                            ),
+                            (
+                                tr("When the main chart has focus"),
+                                &[
+                                    (tr("Left, Right"), tr("Select the previous or next sample")),
+                                    (tr("Ctrl+Left, Ctrl+Right"), tr("Jump to the previous or next marker")),
+                                    (tr("Home"), tr("Jump to the earliest visible sample")),
+                                    (tr("Esc, End"), tr("Return the chart to live readings")),
+                                ],
+                            ),
+                        ] {
+                            group(ui, heading);
+                            for (key, action) in keys {
+                                ui.label(*key);
+                                ui.label(*action);
+                                ui.end_row();
+                            }
+                        }
+                    }));
                 }
                 Dialog::Growth => self.growth(ui),
                 Dialog::About => {
@@ -763,7 +811,7 @@ impl App {
                 }
             }
             ui.add_space(8.0);
-            ui.vertical_centered(|ui| ui.button(tr("Close")).clicked())
+            ui.vertical_centered(|ui| default_button(ui, tr("Close")).clicked())
                 .inner
         });
         if modal.inner || modal.should_close() {
@@ -813,6 +861,14 @@ impl App {
         }
         let window = HistoryWindow::new(&self.around_history());
         self.history = Some(window);
+    }
+
+    /// Asks for an incident file, for the History window.
+    fn choose_incident(&mut self, ctx: &egui::Context) {
+        self.open_history(ctx);
+        if let Some(history) = &mut self.history {
+            history.open_file(ctx, self.captures.folder.as_deref());
+        }
     }
 
     fn open_guide(&mut self, ctx: &egui::Context) {
@@ -932,9 +988,13 @@ impl App {
             return;
         };
         let mut unused = std::mem::take(&mut preferences.pictures);
+        let reset_charts = preferences.reset_charts;
         self.preferences = None;
         if let Closed::Saved(settings) = closed {
             unused.push(self.store.settings.picture.clone());
+            if reset_charts {
+                self.store.settings.reset_charts();
+            }
             self.apply(ui.ctx(), *settings);
         }
         unused.retain(|picture| *picture != self.store.settings.picture);
@@ -961,6 +1021,9 @@ impl App {
             chart_hidden: before.chart_hidden.clone(),
             chart_focus: before.chart_focus,
             chart_minutes: before.chart_minutes,
+            chart_views: before.chart_views.clone(),
+            lists: before.lists.clone(),
+            actions_hidden: before.actions_hidden,
             chart_share: before.chart_share,
             chart_collapsed: before.chart_collapsed,
             activity_collapsed: before.activity_collapsed,
@@ -1128,6 +1191,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        activity::Tab,
         chart::ChartKind,
         resources::Resource,
         settings::{ChartPalette, Gauges},
@@ -1502,7 +1566,7 @@ mod tests {
         let height = harness.state().compact_height.unwrap();
         assert!((100.0..220.0).contains(&height), "{height}");
         assert!(harness.state().store.settings.compact);
-        harness.key_press(Key::F7);
+        harness.get_by_label("Keep on top").click();
         harness.run();
         assert!(harness.state().store.settings.on_top);
         harness.get_by_label("Full").click();
@@ -1698,9 +1762,7 @@ mod tests {
         let mut harness = harness(vec![full(0.0, processes)]);
         harness.run_steps(3);
         assert!(harness.query_by_label("beta").is_some());
-        let page = &mut harness.state_mut().process_page;
-        page.filter().push_str("ALP");
-        page.invalidate();
+        harness.state_mut().search = "ALP".into();
         harness.run_steps(2);
         assert!(harness.query_by_label("alpha").is_some());
         assert!(harness.query_by_label("beta").is_none());
@@ -1885,6 +1947,314 @@ mod tests {
         harness.run_steps(2);
         harness.get_by_label_contains("The busiest programs at");
         assert!(harness.query_all_by_label_contains("gamma ×2").count() > 0);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn ctrl_tab_goes_through_the_lists_and_brings_them_back() {
+        let mut harness = harness(vec![full(0.0, programs())]);
+        harness.run_steps(3);
+        let activity = |harness: &Harness<'_, App>| harness.state().store.settings.activity;
+        harness.state_mut().store.settings.activity_collapsed = true;
+        harness.key_press_modifiers(Modifiers::CTRL, Key::Tab);
+        harness.run();
+        assert_eq!(activity(&harness), Tab::Services);
+        assert!(!harness.state().store.settings.activity_collapsed);
+        for expected in [Tab::Processes, Tab::Startup] {
+            harness.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab);
+            harness.run();
+            assert_eq!(activity(&harness), expected);
+        }
+        // From the compact view, it opens the whole one.
+        harness.get_by_label("Compact").click();
+        harness.run();
+        harness.key_press_modifiers(Modifiers::CTRL, Key::Tab);
+        harness.run();
+        assert_eq!(activity(&harness), Tab::Processes);
+        assert!(!harness.state().store.settings.compact);
+    }
+
+    #[test]
+    fn one_search_serves_every_list_and_escape_clears_it_first() {
+        let mut harness = harness(vec![full(0.0, programs()), full(1.0, programs())]);
+        harness.run_steps(3);
+        harness.key_press(Key::F8);
+        harness.run();
+        assert!(harness.state().review.paused());
+        harness.state_mut().store.settings.activity_collapsed = true;
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::F);
+        harness.run();
+        assert!(!harness.state().store.settings.activity_collapsed);
+        let field = |harness: &Harness<'_, App>, text: &str| {
+            let field = harness.get_by_role_and_label(Role::TextInput, "Search the list");
+            field.type_text(text);
+        };
+        field(&harness, "alp");
+        harness.run();
+        assert_eq!(harness.state().search, "alp");
+        assert!(harness.query_by_label("beta").is_none());
+
+        // It stays for the next list, and what is typed after Ctrl+F replaces it.
+        harness.state_mut().store.settings.activity = Tab::Usage;
+        harness.run();
+        assert_eq!(harness.state().search, "alp");
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::F);
+        harness.run();
+        field(&harness, "bet");
+        harness.run();
+        assert_eq!(harness.state().search, "bet");
+
+        // Escape clears the search, and only then returns to live readings.
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert_eq!(harness.state().search, "");
+        assert!(harness.state().review.paused());
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert!(!harness.state().review.paused());
+    }
+
+    #[test]
+    fn keys_and_a_double_click_work_on_rows() {
+        let mut harness = harness(vec![full(0.0, programs())]);
+        harness.run_steps(3);
+        let open = |harness: &Harness<'_, App>| harness.query_by_label("Properties").is_some();
+        let pos = harness.get_by_label("alpha").rect().center();
+        for pressed in [true, false, true, false] {
+            harness.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        harness.run();
+        harness.get_by_label("Close").click();
+        harness.run();
+        harness.key_press(Key::Enter);
+        harness.run_steps(6);
+        harness.get_by_label("Close").click();
+        harness.run();
+
+        harness.get_by_label("Tree").click();
+        harness.run();
+        harness.get_by_label("alpha").click();
+        harness.run();
+        assert!(open(&harness), "the bar has this button");
+        harness.key_press(Key::ArrowLeft);
+        harness.run();
+        assert!(harness.query_by_label("beta").is_none());
+        harness.key_press(Key::ArrowLeft);
+        harness.run();
+        assert!(harness.query_by_label("beta").is_none());
+        harness.key_press(Key::ArrowRight);
+        harness.run();
+        assert!(harness.query_by_label("beta").is_some());
+    }
+
+    #[test]
+    fn a_dialog_keeps_its_keys_from_the_window() {
+        let mut harness = harness(vec![full(0.0, programs()), full(1.0, programs())]);
+        harness.run_steps(3);
+        harness.key_press(Key::F8);
+        harness.get_by_label("alpha").click();
+        harness.run_steps(2);
+        harness.get_by_label("Help").click();
+        harness.run_steps(2);
+        harness.get_by_label("Keyboard shortcuts").click();
+        harness.run_steps(4);
+        harness.key_press(Key::ArrowDown);
+        harness.run_steps(2);
+        let selected = harness.state().process_page.selected_program();
+        assert_eq!(selected.map(|name| &**name), Some("alpha"));
+        harness.key_press(Key::Escape);
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Close").is_none());
+        assert!(harness.state().review.paused(), "the moment stays");
+    }
+
+    #[test]
+    fn a_search_without_results_says_so() {
+        let mut harness = harness(vec![full(0.0, programs())]);
+        harness.run_steps(3);
+        harness.state_mut().search = "nothing like this".into();
+        harness.run_steps(2);
+        harness.get_by_label("Nothing in this list matches the search or filter.");
+        harness.get_by_label("Clear search").click();
+        harness.run_steps(2);
+        assert!(harness.state().searching);
+        harness.get_by_label("alpha");
+    }
+
+    #[test]
+    fn a_narrow_window_gives_the_search_its_own_row() {
+        let mut harness = harness(vec![full(0.0, programs())]);
+        harness.set_size(vec2(600.0, 760.0));
+        harness.run_steps(3);
+        let field = |harness: &Harness<'_, App>| {
+            let field = harness.query_by_role_and_label(Role::TextInput, "Search the list");
+            field.is_some()
+        };
+        assert!(!field(&harness));
+        harness.get_by_label("Search the list").click();
+        harness.run_steps(2);
+        assert!(field(&harness) && harness.state().searching);
+        let button = harness.get_by_role_and_label(Role::Button, "Search the list");
+        button.click();
+        harness.run_steps(2);
+        assert!(!field(&harness));
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::F);
+        harness.run_steps(2);
+        assert!(field(&harness) && harness.state().searching);
+    }
+
+    #[test]
+    fn enter_in_the_search_does_not_open_a_row() {
+        let mut harness = harness(vec![full(0.0, programs())]);
+        harness.run_steps(3);
+        harness.get_by_label("alpha").click();
+        harness.run();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::F);
+        harness.run();
+        harness.key_press(Key::Enter);
+        harness.run();
+        assert!(harness.query_by_label("Close").is_none());
+    }
+
+    #[test]
+    fn the_bar_below_the_lists_hides_in_all_of_them() {
+        let mut harness = harness(vec![full(0.0, programs())]);
+        harness.run_steps(3);
+        harness.get_by_label("alpha").click();
+        harness.run();
+        harness.get_by_label("Hide actions").click();
+        harness.run();
+        assert!(harness.state().store.settings.actions_hidden);
+        assert!(harness.query_by_label("End process").is_none());
+        harness.get_by_label_contains("alpha  ·  PID 1");
+        harness.state_mut().store.settings.activity = Tab::Usage;
+        harness.run_steps(3);
+        harness.get_by_label("beta").click();
+        harness.run();
+        assert!(harness.query_by_label("Copy details").is_none());
+        harness.get_by_label("Show actions").click();
+        harness.run();
+        harness.get_by_label("Copy details");
+        assert!(!harness.state().store.settings.actions_hidden);
+    }
+
+    #[test]
+    fn a_process_leads_to_its_usage_and_back() {
+        let mut harness = harness(vec![full(0.0, programs()), full(1.0, programs())]);
+        harness.run_steps(3);
+        // What would hide the program is taken away.
+        harness.state_mut().search = "alp".into();
+        harness.state_mut().store.settings.process_top = 5;
+        harness.run();
+        harness.get_by_label("alpha").click();
+        harness.run();
+        harness.get_by_label("More").click();
+        harness.run();
+        harness.get_by_label("Show in Usage").click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().store.settings.activity, Tab::Usage);
+        assert_eq!(harness.state().search, "");
+        // In its row and in the bar.
+        assert_eq!(harness.query_all_by_label("alpha").count(), 2);
+        harness.get_by_label("More").click();
+        harness.run();
+        harness.get_by_label("Show in Processes").click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().store.settings.activity, Tab::Processes);
+        harness.get_by_label("End group");
+        assert!(harness.query_by_label("gamma ×2").is_some());
+    }
+
+    #[test]
+    fn a_frozen_program_says_so() {
+        let mut processes = programs();
+        processes[3].hung = Some(true);
+        let mut harness = harness(vec![full(0.0, processes)]);
+        harness.run_steps(3);
+        harness.get_by_label("PID 4 · Not responding");
+        harness.get_by_label("PID 3 · Background");
+        harness.get_by_label("Grouped").click();
+        harness.run();
+        harness.get_by_label("2 processes · Not responding");
+    }
+
+    #[test]
+    fn lists_look_the_same_after_a_restart() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        let mut first = harness_in(Store::open(Some(path.clone())), vec![full(0.0, programs())]);
+        first.run_steps(3);
+        first.get_by_label("Tree").click();
+        first.get_by_label("Pinned only").click();
+        first.run();
+        first.state_mut().store.save();
+        drop(first);
+        let mut second = harness_in(Store::open(Some(path)), vec![full(0.0, programs())]);
+        second.run_steps(3);
+        assert!(
+            second.query_by_label("alpha").is_none(),
+            "nothing is pinned"
+        );
+        second.get_by_label("Pinned only").click();
+        second.run();
+        second.get_by_label("Close branch");
+    }
+
+    #[test]
+    fn f7_and_the_old_key_open_history() {
+        for (modifiers, key) in [(Modifiers::NONE, Key::F7), (Modifiers::COMMAND, Key::H)] {
+            let mut harness = harness(vec![full(0.0, vec![])]);
+            harness.run();
+            harness.key_press_modifiers(modifiers, key);
+            harness.run();
+            assert!(harness.state().history.is_some());
+            assert!(!harness.state().store.settings.on_top);
+        }
+    }
+
+    #[test]
+    fn focus_keeps_its_own_choices() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run_steps(3);
+        harness.state_mut().store.settings.chart_minutes = 5;
+        let settings = |harness: &Harness<'_, App>| {
+            let settings = &harness.state().store.settings;
+            (settings.chart, settings.chart_minutes)
+        };
+        let choose = |harness: &mut Harness<'_, App>, from: &str, to: &str| {
+            harness.get_by_value(from).click();
+            harness.run_steps(3);
+            harness.get_by_label(to).click();
+            harness.run_steps(3);
+        };
+        choose(&mut harness, "Overlay", "Focus");
+        assert_eq!(settings(&harness), (ChartKind::Focus, 2));
+        choose(&mut harness, "Focus", "Overlay");
+        assert_eq!(settings(&harness), (ChartKind::Overlay, 5));
+        harness.state_mut().store.settings.reset_charts();
+        assert_eq!(settings(&harness), (ChartKind::Overlay, 2));
+    }
+
+    #[test]
+    fn keys_find_the_first_sample_of_the_chart() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        fill(&mut harness);
+        harness.run();
+        harness.get_by_label_contains("Chart of the last").click();
+        harness.run();
+        harness.key_press(Key::Home);
+        harness.run();
+        assert_eq!(harness.state().review.selected(), Some(0.0));
+        // There are no marks, so this stays where it is.
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::ArrowRight);
+        harness.run();
+        assert_eq!(harness.state().review.selected(), Some(0.0));
     }
 
     /// Two minutes, with a peak of the processor after one.
@@ -2188,7 +2558,11 @@ mod tests {
             harness.state().store.settings.activity,
             crate::activity::Tab::Processes
         );
-        assert!(harness.query_by_label_contains("other.exe").is_none());
+        // The program is selected, and the others stay in the list.
+        harness.get_by_label("End group");
+        let selected = harness.state().process_page.selected_program();
+        assert_eq!(selected.map(|name| &**name), Some("own.exe"));
+        assert!(harness.query_all_by_label_contains("other.exe").count() > 0);
     }
 
     #[test]
@@ -2199,7 +2573,17 @@ mod tests {
         harness.get_by_label("Usage").click();
         harness.run();
         assert!(harness.query_all_by_label_contains("busy.exe").count() > 0);
+        // Enter gives the harmless answer.
         harness.get_by_label("Reset").click();
+        harness.run();
+        harness.key_press(Key::Enter);
+        harness.run();
+        assert!(harness.query_by_label("Cancel").is_none());
+        assert!(harness.query_all_by_label_contains("busy.exe").count() > 0);
+        harness.get_by_label("Reset").click();
+        harness.run();
+        let reset = harness.query_all_by_label("Reset").last().unwrap();
+        reset.click();
         harness.run();
         assert_eq!(harness.query_all_by_label_contains("busy.exe").count(), 0);
         harness.get_by_label("7 days").click();

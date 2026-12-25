@@ -3,9 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CursorIcon, EventFilter, FontId, Frame, Key, Layout, Rect,
-    RichText, Role, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2,
-    text::{LayoutJob, TextWrapping},
+    self, Align, Align2, Color32, CursorIcon, EventFilter, FontId, Frame, Key, KeyboardShortcut,
+    Layout, Modifiers, Rect, RichText, Role, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2,
+    WidgetInfo, pos2,
+    text::{CCursorRange, LayoutJob, TextWrapping},
+    text_edit::TextEditState,
     vec2,
 };
 use resourcemon_core::SystemSample;
@@ -21,17 +23,68 @@ use crate::{
     settings::{HISTORY_MINUTES, PROCESS_TOP, Settings},
     theme,
     tour::{self, Place},
-    widgets::{collapse, icon_button, tab},
+    widgets::{clear_button, collapse, dialog_open, icon_button, search_button, tab},
 };
 use crate::{lang::tr, tf};
 
 const HEADER: f32 = 42.0;
 const FOOTER: f32 = 36.0;
 const SPLITTER: f32 = 10.0;
+/// The least width beside the names of the lists that the search needs. With less, it has a row of its own.
+const SEARCH_ROOM: f32 = 290.0;
+pub const NEXT_LIST: KeyboardShortcut = KeyboardShortcut::new(Modifiers::CTRL, Key::Tab);
+pub const PREVIOUS_LIST: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::CTRL.plus(Modifiers::SHIFT), Key::Tab);
+
+fn search_id() -> egui::Id {
+    egui::Id::unique("search the list")
+}
+
 /// The least height of the chart and of the activity panel, headers included.
 const LEAST: [f32; 2] = [190.0, 200.0];
 
 impl App {
+    /// Keys for the lists, which also bring them back when they are hidden.
+    pub fn activity_keys(&mut self, ctx: &egui::Context) {
+        let search = search_id();
+        let mut steps = 0_isize;
+        ctx.input_mut(|input| {
+            // With Shift first, as the other one also matches that.
+            steps -= isize::from(input.consume_shortcut(&PREVIOUS_LIST));
+            steps += isize::from(input.consume_shortcut(&NEXT_LIST));
+        });
+        let find = ctx.input_mut(|input| input.consume_shortcut(&SEARCH));
+        if steps != 0 || find {
+            if self.store.settings.compact {
+                self.set_compact(ctx, false);
+            }
+            self.store.settings.activity_collapsed = false;
+        }
+        if steps != 0 {
+            let settings = &mut self.store.settings;
+            let tabs: Vec<Tab> = Tab::available().map(|(tab, _)| tab).collect();
+            let at = tabs.iter().position(|tab| *tab == settings.activity);
+            let next = at.unwrap_or_default() as isize + steps;
+            settings.activity = tabs[next.rem_euclid(tabs.len() as isize) as usize];
+        }
+        if find {
+            self.search_open = true;
+            ctx.memory_mut(|memory| memory.request_focus(search));
+            let mut state = TextEditState::load(ctx, search).unwrap_or_default();
+            let all = CCursorRange::select_all_str(&self.search);
+            state.cursor.set_char_range(Some(all));
+            state.store(ctx, search);
+        }
+        // Escape has already taken the focus away. It leaves a search before it leaves a past moment.
+        if self.searching
+            && !self.search.is_empty()
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.search.clear();
+            ctx.memory_mut(|memory| memory.request_focus(search));
+        }
+    }
+
     pub fn dashboard(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let top = ui.cursor().min;
@@ -136,13 +189,14 @@ impl App {
         header(ui, |ui| {
             ui.label(RichText::new(tr("Chart")).font(theme::semibold(15.0)));
             let before = (settings.chart, settings.chart_focus);
+            let (mut kind, mut focus) = before;
             let kinds = egui::ComboBox::from_id_salt("chart type")
                 .selected_text(tr(settings.chart.name()))
                 .width(150.0)
                 .height(400.0)
                 .show_ui(ui, |ui| {
-                    for (kind, name, help) in ChartKind::ALL {
-                        ui.selectable_value(&mut settings.chart, kind, tr(name))
+                    for (one, name, help) in ChartKind::ALL {
+                        ui.selectable_value(&mut kind, one, tr(name))
                             .on_hover_text(tr(help));
                     }
                 })
@@ -153,8 +207,9 @@ impl App {
             tour::place(ui.ctx(), Place::ChartType, both);
             egui::Popup::menu(&options)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| chart_options(ui, settings, &self.devices, &resources));
-            if before != (settings.chart, settings.chart_focus) {
+                .show(|ui| chart_options(ui, settings, &mut focus, &self.devices, &resources));
+            if before != (kind, focus) {
+                settings.show_chart(kind, focus);
                 settings.chart_collapsed = false;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -186,6 +241,7 @@ impl App {
             // Only while nothing else could want the key, such as an open menu or a text.
             input.key_pressed(Key::End) || input.key_pressed(Key::Escape)
         }) && self.review.paused()
+            && !dialog_open(ui.ctx())
             && !ui.ctx().text_edit_focused()
             && !egui::Popup::is_any_open(ui.ctx());
         let mut toggled = ui.input_mut(|input| input.consume_shortcut(&PAUSE)) || live;
@@ -273,13 +329,60 @@ impl App {
         }
     }
 
+    /// The search and the number of rows, from right to left.
+    fn search_controls(&mut self, ui: &mut Ui, mut focus: bool) {
+        let settings = &mut self.store.settings;
+        if !self.search.is_empty() && clear_button(ui, tr("Clear search")).clicked() {
+            self.search.clear();
+            focus = true;
+        }
+        let width = (ui.available_width() - 100.0).clamp(60.0, 260.0);
+        let search = TextEdit::singleline(&mut self.search)
+            .id(search_id())
+            .hint_text(tr("Search"))
+            .desired_width(width)
+            .margin(vec2(8.0, 5.0));
+        let search = ui.add(search);
+        let search = search.accessible_name(tr("Search the list"));
+        tour::place(ui.ctx(), Place::Search, search.rect);
+        // Only now, as the field gives the focus up when a click is not in it.
+        if focus {
+            search.request_focus();
+        }
+        self.searching = search.has_focus();
+        if search.gained_focus() {
+            settings.activity_collapsed = false;
+        }
+        // Enter ends typing here. The list below would take it for its own.
+        if search.lost_focus() {
+            ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+        }
+        let name = |top: usize| match top {
+            0 => tr("All").to_owned(),
+            top => tf!("Top {top}", top),
+        };
+        egui::ComboBox::from_id_salt("top")
+            .selected_text(name(settings.process_top))
+            .width(80.0)
+            .show_ui(ui, |ui| {
+                for top in PROCESS_TOP {
+                    ui.selectable_value(&mut settings.process_top, top, name(top));
+                }
+            })
+            .response
+            .accessible_name(tr("Number of rows"));
+    }
+
     fn activity(&mut self, ui: &mut Ui) {
         let folder = self.store.path().and_then(Path::parent).map(Path::to_owned);
-        let settings = &mut self.store.settings;
+        self.searching = false;
+        let (mut narrow, mut opened) = (false, false);
         header(ui, |ui| {
+            let settings = &mut self.store.settings;
             let mut tabs = Rect::NOTHING;
             for (list, name) in Tab::available() {
                 let tab = tab(ui, tr(name), settings.activity == list, 14.0);
+                let tab = tab.on_hover_text(list.help());
                 tabs = tabs.union(tab.rect);
                 if tab.clicked() {
                     settings.activity = list;
@@ -287,44 +390,35 @@ impl App {
                 }
             }
             tour::place(ui.ctx(), Place::Lists, tabs);
+            narrow = ui.available_width() < SEARCH_ROOM;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let labels = [tr("Show activity"), tr("Hide activity")];
-                collapse(ui, labels, &mut settings.activity_collapsed);
-                ui.add_space(8.0);
-                let width = (ui.available_width() - 100.0).clamp(60.0, 260.0);
-                let filter = match self.activity.filter(settings.activity) {
-                    Some(filter) => filter,
-                    None => self.process_page.filter(),
-                };
-                let search = TextEdit::singleline(filter)
-                    .hint_text(tr("Search"))
-                    .desired_width(width)
-                    .margin(vec2(8.0, 5.0));
-                let search = ui.add(search);
-                let search = search.accessible_name(tr("Search the list"));
-                tour::place(ui.ctx(), Place::Search, search.rect);
-                if ui.input_mut(|input| input.consume_shortcut(&SEARCH)) {
-                    search.request_focus();
+                collapse(ui, labels, &mut self.store.settings.activity_collapsed);
+                if !narrow {
+                    ui.add_space(8.0);
+                    self.search_controls(ui, false);
+                    return;
                 }
-                if search.changed() {
-                    self.process_page.invalidate();
+                let button = search_button(ui, tr("Search the list"));
+                tour::place(ui.ctx(), Place::Search, button.rect);
+                if button.clicked() {
+                    self.store.settings.activity_collapsed = false;
+                    self.search_open = !self.search_open || !self.search.is_empty();
+                    opened = self.search_open;
                 }
-                let name = |top: usize| match top {
-                    0 => tr("All").to_owned(),
-                    top => tf!("Top {top}", top),
-                };
-                egui::ComboBox::from_id_salt("top")
-                    .selected_text(name(settings.process_top))
-                    .width(80.0)
-                    .show_ui(ui, |ui| {
-                        for top in PROCESS_TOP {
-                            ui.selectable_value(&mut settings.process_top, top, name(top));
-                        }
-                    })
-                    .response
-                    .accessible_name(tr("Number of rows"));
             });
         });
+        let settings = &self.store.settings;
+        if narrow && (self.search_open || !self.search.is_empty()) && !settings.activity_collapsed {
+            header(ui, |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    self.search_controls(ui, opened);
+                });
+            });
+        }
+        let settings = &mut self.store.settings;
+        self.process_page.set_filter(&self.search);
+        self.activity.set_filter(settings.activity, &self.search);
         if settings.activity_collapsed {
             return;
         }
@@ -332,6 +426,10 @@ impl App {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             let page = &mut self.process_page;
             page.set_top(settings.process_top);
+            page.actions_hidden = settings.actions_hidden;
+            if let Some(hidden) = self.activity.actions_hidden(settings.activity) {
+                *hidden = settings.actions_hidden;
+            }
             let selected = self.review.selected();
             let sample = selected.and_then(|at| self.readings.history.nearest(at));
             if settings.activity != Tab::Processes {
@@ -355,9 +453,18 @@ impl App {
                     self.activity.show(ui, tab, &around, top, icons)
                 };
                 [settings.pinned_services, settings.pinned_connections] = self.activity.pinned();
-                if let Some(Event::ShowInProcesses(name)) = event {
-                    settings.activity = Tab::Processes;
-                    page.look_for(&name);
+                self.activity.remember(&mut settings.lists);
+                if let Some(hidden) = self.activity.actions_hidden(tab) {
+                    settings.actions_hidden = *hidden;
+                }
+                match event {
+                    Some(Event::ShowInProcesses(name)) => {
+                        settings.activity = Tab::Processes;
+                        self.search.clear();
+                        page.look_for(&name);
+                    }
+                    Some(Event::ShowAll) => settings.process_top = 0,
+                    _ => {}
                 }
                 return;
             }
@@ -368,8 +475,22 @@ impl App {
                 page.show_recorded(ui, sample, &when);
                 return;
             }
-            page.show(ui, self.readings.processes.as_deref());
+            let processes = self.readings.processes.as_deref();
+            if let Some(program) = page.selected_program() {
+                page.elsewhere = self.activity.knows(program, processes.unwrap_or_default());
+            }
+            page.show(ui, processes);
             settings.pinned = page.pinned();
+            settings.actions_hidden = page.actions_hidden;
+            page.remember(&mut settings.lists);
+            if std::mem::take(&mut page.needs_all) {
+                settings.process_top = 0;
+            }
+            if let Some((tab, name)) = page.leave_for.take() {
+                settings.activity = tab;
+                self.search.clear();
+                self.activity.look_for(tab, &name);
+            }
         });
     }
 }
@@ -400,18 +521,19 @@ fn captures_menu(ui: &mut Ui, captures: &Captures) -> Option<PathBuf> {
 }
 
 /// Which resources the chart shows, and which one Focus enlarges.
-fn chart_options(ui: &mut Ui, settings: &mut Settings, devices: &Devices, resources: &[Resource]) {
+fn chart_options(
+    ui: &mut Ui,
+    settings: &mut Settings,
+    focus: &mut Resource,
+    devices: &Devices,
+    resources: &[Resource],
+) {
     ui.set_min_width(170.0);
     if settings.chart == ChartKind::Focus {
         ui.label(RichText::new(tr("Focus")).strong());
         for resource in resources {
             let name = tf!("Focus: {name}", name = devices.name(*resource));
-            if ui
-                .radio_value(&mut settings.chart_focus, *resource, name)
-                .clicked()
-            {
-                settings.chart_hidden.retain(|hidden| hidden != resource);
-            }
+            ui.radio_value(focus, *resource, name);
         }
         ui.separator();
     }
@@ -428,8 +550,9 @@ fn chart_options(ui: &mut Ui, settings: &mut Settings, devices: &Devices, resour
     let shown = shown.count();
     for resource in resources {
         let mut show = !hidden.contains(resource);
-        // At least one stays.
-        let changeable = !show || shown > 1;
+        // At least one stays, and the large one of Focus always does.
+        let large = settings.chart == ChartKind::Focus && *resource == settings.chart_focus;
+        let changeable = !show || (shown > 1 && !large);
         let check = egui::Checkbox::new(&mut show, devices.name(*resource));
         if ui.add_enabled(changeable, check).changed() {
             if show {

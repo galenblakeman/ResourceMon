@@ -18,13 +18,18 @@ use resourcemon_core::{
 };
 
 use crate::{
+    activity::Tab,
     background::Task,
     chart::{below, usage_text},
     control::{Choice, Controls},
     format,
     popout::{self, PopOut},
+    settings::ListChoices,
     theme,
-    widgets::{Icons, sort_heading},
+    widgets::{
+        Icons, actions_strip, actions_switch, default_button, dialog_open, nothing_matches,
+        sort_heading,
+    },
 };
 use crate::{
     lang::{mark, tr},
@@ -85,6 +90,14 @@ impl Selected {
             Self::Program(name) => view == View::Grouped && *name == process.name,
         }
     }
+
+    /// The name of the program.
+    fn name(&self) -> &Arc<str> {
+        match self {
+            Self::Process(process) => &process.name,
+            Self::Program(name) => name,
+        }
+    }
 }
 
 /// What to do with a process or with all processes of a program.
@@ -95,6 +108,7 @@ enum Action {
     Pin,
     PopOut,
     OpenLocation,
+    ShowIn(Tab),
     Control(Choice),
     End,
     EndTree,
@@ -116,6 +130,15 @@ pub struct ProcessPage {
     /// Whether Ask AI can be asked, and a question for it.
     pub can_ask: bool,
     pub asked: Option<String>,
+    /// Whether the selected program is in the lists of connections and of usage.
+    pub elsewhere: [bool; 2],
+    /// Another list that should show a program.
+    pub leave_for: Option<(Tab, Arc<str>)>,
+    pub actions_hidden: bool,
+    /// Whether the selected row still has to be brought into view.
+    reveal: bool,
+    /// Whether that needs more rows than the list may have.
+    pub needs_all: bool,
     query: ProcessQuery,
     /// `None` after the list or query changes, so that they are worked out only when shown.
     rows: Option<Rows>,
@@ -318,9 +341,31 @@ impl ProcessPage {
         self.query.sort
     }
 
-    /// Shows only one program, with all its processes together.
+    pub fn restore(&mut self, lists: &ListChoices) {
+        self.query.sort = lists.sort;
+        self.query.descending = lists.descending;
+        self.query.view = lists.view;
+        self.query.windowed_only = lists.apps_only;
+        self.query.pinned_only = lists.pinned_only;
+        self.invalidate();
+    }
+
+    pub fn remember(&self, lists: &mut ListChoices) {
+        lists.sort = self.query.sort;
+        lists.descending = self.query.descending;
+        lists.view = self.query.view;
+        lists.apps_only = self.query.windowed_only;
+        lists.pinned_only = self.query.pinned_only;
+    }
+
+    /// The name of the selected program, or of the program that the selected process runs.
+    pub fn selected_program(&self) -> Option<&Arc<str>> {
+        self.selected.as_ref().map(Selected::name)
+    }
+
+    /// Selects a program, with all its processes together, and brings it into view.
     pub fn look_for(&mut self, name: &str) {
-        self.query.filter = name.to_owned();
+        self.reveal = true;
         self.query.view = View::Grouped;
         self.query.pinned_only = false;
         self.query.windowed_only = false;
@@ -328,9 +373,12 @@ impl ProcessPage {
         self.invalidate();
     }
 
-    /// What to search for. Call [`Self::invalidate`] after changing it.
-    pub fn filter(&mut self) -> &mut String {
-        &mut self.query.filter
+    /// What to search for.
+    pub fn set_filter(&mut self, filter: &str) {
+        if self.query.filter != filter {
+            filter.clone_into(&mut self.query.filter);
+            self.invalidate();
+        }
     }
 
     /// How many rows to show at most. Zero means all.
@@ -360,7 +408,16 @@ impl ProcessPage {
         let rows = self.rows.take();
         let rows = rows.unwrap_or_else(|| arrange(processes, query));
 
-        let moved = self.keyboard(ui, &rows.shown, processes);
+        let (mut moved, branch) = self.keyboard(ui, &rows.shown, processes);
+        if self.reveal
+            && let Some(selected) = &self.selected
+        {
+            let view = self.query.view;
+            let mut shown = rows.shown.iter();
+            moved = shown.position(|row| selected.is(&processes[row.members[0]], view));
+            self.needs_all = moved.is_none() && rows.others.is_some();
+            self.reveal = self.needs_all;
+        }
         // Follow the selected process with its newest readings while it runs.
         if let Some(Selected::Process(selected)) = &mut self.selected
             && let Some(latest) = processes.iter().find(|process| process.key == selected.key)
@@ -375,7 +432,13 @@ impl ProcessPage {
                 .frame(Frame::new())
                 .show(ui, |ui| action = self.action_bar(ui, &selected, processes));
         }
-        if let Some(changed) = self.table(ui, &rows, processes, moved, &mut action) {
+        let changed = if rows.shown.is_empty() && !processes.is_empty() {
+            nothing_matches(ui);
+            None
+        } else {
+            self.table(ui, &rows, processes, moved, &mut action)
+        };
+        if let Some(changed) = changed.or(branch) {
             match changed {
                 Change::Sort(key) => self.query.sort_by(key),
                 Change::Branch(key) => {
@@ -490,30 +553,48 @@ impl ProcessPage {
         });
     }
 
-    /// Moves the selection with the arrow keys. Returns the row to bring into view.
-    fn keyboard(&mut self, ui: &Ui, rows: &[Row], processes: &[ProcessSample]) -> Option<usize> {
-        let busy = ui.memory(|memory| memory.focused().is_some()) || self.dialog.is_some();
+    /// Moves the selection with the arrow keys, which also close and open branches, and opens Properties with Enter.
+    /// Returns the row to bring into view.
+    fn keyboard(
+        &mut self,
+        ui: &Ui,
+        rows: &[Row],
+        processes: &[ProcessSample],
+    ) -> (Option<usize>, Option<Change>) {
+        let busy = ui.memory(|memory| memory.focused().is_some()) || dialog_open(ui.ctx());
         if busy || rows.is_empty() || egui::Popup::is_any_open(ui.ctx()) {
-            return None;
+            return (None, None);
         }
         let pressed = |key| ui.input(|input| input.key_pressed(key));
-        let (up, down) = (pressed(Key::ArrowUp), pressed(Key::ArrowDown));
-        if up == down {
-            return None;
-        }
         let view = self.query.view;
         let selected = self.selected.as_ref();
         let current = selected.and_then(|selected| {
             let mut rows = rows.iter();
             rows.position(|row| selected.is(&processes[row.members[0]], view))
         });
+        if pressed(Key::Enter) && current.is_some() {
+            self.act(ui, Action::Properties, processes);
+            return (None, None);
+        }
+        let (left, right) = (pressed(Key::ArrowLeft), pressed(Key::ArrowRight));
+        if left != right
+            && let Some(row) = current.map(|at| &rows[at])
+            && row.open == Some(left)
+        {
+            let key = processes[row.members[0]].key;
+            return (None, Some(Change::Branch(key)));
+        }
+        let (up, down) = (pressed(Key::ArrowUp), pressed(Key::ArrowDown));
+        if up == down {
+            return (None, None);
+        }
         let next = match current {
             Some(row) if up => row.saturating_sub(1),
             Some(row) => (row + 1).min(rows.len() - 1),
             None => 0,
         };
         self.select(&rows[next], processes);
-        Some(next)
+        (Some(next), None)
     }
 
     fn table(
@@ -604,8 +685,8 @@ impl ProcessPage {
                         selected.is_some_and(|selected| selected.is(process, query.view)),
                     );
                     line.col(|ui| {
-                        let windowed = members.filter_map(|process| process.windowed).max();
-                        if let Some(changed) = self.name(ui, row, process, windowed) {
+                        let state = window_state(members);
+                        if let Some(changed) = self.name(ui, row, process, state) {
                             change = Some(changed);
                         }
                     });
@@ -631,6 +712,9 @@ impl ProcessPage {
                     if response.clicked() || response.secondary_clicked() {
                         self.select(row, processes);
                     }
+                    if response.double_clicked() {
+                        *action = Some(Action::Properties);
+                    }
                     response.context_menu(|ui| {
                         if let Some(selected) = &self.selected
                             && let Some(chosen) = self.menu(ui, selected, processes)
@@ -653,7 +737,7 @@ impl ProcessPage {
         ui: &mut Ui,
         row: &Row,
         process: &ProcessSample,
-        windowed: Option<bool>,
+        state: Option<&str>,
     ) -> Option<Change> {
         let mut change = None;
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -696,13 +780,7 @@ impl ProcessPage {
         } else {
             format!("PID {}", process.key.pid)
         };
-        if let Some(windowed) = windowed {
-            details += if windowed {
-                tr(" · Windowed")
-            } else {
-                tr(" · Background")
-            };
-        }
+        details += state.unwrap_or_default();
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.add_space(2.0);
@@ -738,6 +816,29 @@ impl ProcessPage {
             Selected::Process(process) => Some(&**process),
             Selected::Program(_) => face(members.iter().copied()),
         };
+        let running = !members.is_empty();
+        let (title, details) = match selected {
+            Selected::Process(process) => (
+                process.title().to_owned(),
+                if running {
+                    format!("PID {} · {}", process.key.pid, process.name)
+                } else {
+                    tf!("PID {pid} has ended", pid = process.key.pid)
+                },
+            ),
+            Selected::Program(name) => (
+                known.map_or(&**name, ProcessSample::title).to_owned(),
+                if running {
+                    tf!("{count} processes · {name}", count = members.len(), name)
+                } else {
+                    tf!("{name} has ended", name)
+                },
+            ),
+        };
+        if self.actions_hidden {
+            actions_strip(ui, &title, &details, &mut self.actions_hidden);
+            return None;
+        }
         let mut action = None;
         ui.add_space(4.0);
         let frame = Frame::new()
@@ -748,7 +849,7 @@ impl ProcessPage {
         let bar = frame.show(ui, |ui| {
             ui.set_height(34.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let running = !members.is_empty();
+                actions_switch(ui, &mut self.actions_hidden);
                 let end = match selected {
                     Selected::Process(_) => tr("End process"),
                     Selected::Program(_) => tr("End group"),
@@ -776,24 +877,6 @@ impl ProcessPage {
                     );
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        let (title, details) = match selected {
-                            Selected::Process(process) => (
-                                process.title().to_owned(),
-                                if running {
-                                    format!("PID {} · {}", process.key.pid, process.name)
-                                } else {
-                                    tf!("PID {pid} has ended", pid = process.key.pid)
-                                },
-                            ),
-                            Selected::Program(name) => (
-                                known.map_or(&**name, ProcessSample::title).to_owned(),
-                                if running {
-                                    tf!("{count} processes · {name}", count = members.len(), name)
-                                } else {
-                                    tf!("{name} has ended", name)
-                                },
-                            ),
-                        };
                         let title = RichText::new(title).font(theme::semibold(14.0));
                         ui.add(Label::new(title).truncate());
                         ui.add(Label::new(RichText::new(details).small().weak()).truncate());
@@ -828,14 +911,21 @@ impl ProcessPage {
         let located = first.is_some_and(|process| process.program.is_some());
         item(ui, located, tr("Open file location"), Action::OpenLocation);
         item(ui, first.is_some(), tr("Pop-out monitor"), Action::PopOut);
+        for ((tab, name), there) in [
+            (Tab::Connections, tr("Show in Connections")),
+            (Tab::Usage, tr("Show in Usage")),
+        ]
+        .into_iter()
+        .zip(self.elsewhere)
+        {
+            if Tab::available().any(|(one, _)| one == tab) {
+                item(ui, there, name, Action::ShowIn(tab));
+            }
+        }
         if self.can_ask {
             item(ui, true, tr("Ask AI…"), Action::Ask);
         }
-        let name = match selected {
-            Selected::Process(process) => &process.name,
-            Selected::Program(name) => name,
-        };
-        let pin = if self.query.pinned.contains(name) {
+        let pin = if self.query.pinned.contains(selected.name()) {
             tr("Unpin")
         } else {
             tr("Pin")
@@ -890,13 +980,10 @@ impl ProcessPage {
                 ));
             }
             Action::Pin => {
-                let name = match &selected {
-                    Selected::Process(process) => &process.name,
-                    Selected::Program(name) => name,
-                };
-                self.toggle_pin(name);
+                self.toggle_pin(selected.name());
             }
             Action::PopOut => self.pop_out(ui.ctx(), &selected, processes),
+            Action::ShowIn(tab) => self.leave_for = Some((tab, selected.name().clone())),
             Action::OpenLocation => {
                 let face = face(members.iter().copied());
                 if let Some(program) = face.and_then(|face| face.program.as_ref()) {
@@ -987,7 +1074,7 @@ impl ProcessPage {
                         if ui.button(tr("Copy")).clicked() {
                             ui.ctx().copy_text(as_text(&properties));
                         }
-                        ui.button(tr("Close")).clicked()
+                        default_button(ui, tr("Close")).clicked()
                     })
                     .inner
                 }
@@ -1268,7 +1355,7 @@ fn end_dialog(
     }
     ui.add_space(10.0);
     ui.horizontal(|ui| {
-        let cancel = ui.button(tr("Cancel")).clicked();
+        let cancel = default_button(ui, tr("Cancel")).clicked();
         let name = if processes.len() == 1 {
             tr("End process").into()
         } else {
@@ -1292,6 +1379,17 @@ fn end_dialog(
         cancel
     })
     .inner
+}
+
+/// Whether a program has a window, and whether one of them stopped answering.
+fn window_state<'a>(members: impl Iterator<Item = &'a ProcessSample>) -> Option<&'static str> {
+    let states =
+        members.filter_map(|process| Some((process.hung == Some(true), process.windowed?)));
+    states.max().map(|state| match state {
+        (true, _) => tr(" · Not responding"),
+        (_, true) => tr(" · Windowed"),
+        _ => tr(" · Background"),
+    })
 }
 
 /// Opens a file, a page or a part of the system's settings with the program that the system has for it.

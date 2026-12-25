@@ -28,8 +28,12 @@ use crate::{
     chart::usage_text,
     format,
     processes::{open_location, pin},
+    settings::ListChoices,
     theme,
-    widgets::{Icons, sort_heading},
+    widgets::{
+        Icons, actions_strip, actions_switch, default_button, dialog_open, nothing_matches,
+        sort_heading,
+    },
 };
 use crate::{
     lang::{mark, tr},
@@ -63,6 +67,25 @@ impl Tab {
         (Self::Usage, mark("Usage")),
         (Self::Startup, mark("Startup apps")),
     ];
+
+    /// What the list is for.
+    pub fn help(self) -> &'static str {
+        match self {
+            Self::Processes => tr(
+                "Compare running processes by CPU, memory, GPU and I/O. Search, group or pin processes to track what is busy.",
+            ),
+            Self::Services => tr(
+                "Check Windows service status and resource use, including hosting and worker processes. Start, stop or restart eligible live services.",
+            ),
+            Self::Connections => tr(
+                "Compare programs by their TCP and UDP connections. Open Properties for addresses and states.",
+            ),
+            Self::Usage => tr(
+                "Compare total CPU time, GPU time and I/O by program, including programs that have ended.",
+            ),
+            Self::Startup => tr("Show registered startup apps and their status."),
+        }
+    }
 
     /// Those that this system can fill, with their names.
     pub fn available() -> impl Iterator<Item = (Self, &'static str)> {
@@ -176,6 +199,8 @@ pub struct Activity {
     windows_tasks: bool,
     /// Since the start, or since it was reset.
     pub meter: UsageMeter,
+    /// Whether the user is being asked about counting from now on.
+    resetting: bool,
     /// What to do with a service, once the user agrees, and the process that runs it.
     asked: Option<(Service, ServiceAction, Option<ProcessKey>)>,
     acting: Task<()>,
@@ -209,6 +234,7 @@ impl Default for Activity {
             workers: true,
             windows_tasks: false,
             meter: UsageMeter::default(),
+            resetting: false,
             asked: None,
             acting: Task::default(),
             problem: None,
@@ -236,9 +262,73 @@ impl Activity {
         }
     }
 
-    /// What to search for in a list, or `None` for the processes, which have a search of their own.
-    pub fn filter(&mut self, tab: Tab) -> Option<&mut String> {
-        self.list(tab).map(|list| &mut list.page.filter)
+    /// What to search for in a list.
+    pub fn set_filter(&mut self, tab: Tab, filter: &str) {
+        if let Some(list) = self.list(tab) {
+            filter.clone_into(&mut list.page.filter);
+        }
+    }
+
+    pub fn restore(&mut self, lists: &ListChoices) {
+        for (list, sort) in [
+            (&mut self.services, lists.service_sort),
+            (&mut self.connections, lists.connection_sort),
+            (&mut self.usage, lists.usage_sort),
+        ] {
+            if sort <= list.page.columns.len() {
+                list.page.sort = sort.checked_sub(1);
+            }
+        }
+        let mut states = [RUNNING, STOPPED].into_iter();
+        self.state = states.find(|state| *state == lists.service_state);
+        self.workers = lists.service_workers;
+        self.services.page.pinned_only = lists.services_pinned_only;
+        self.connections.page.pinned_only = lists.connections_pinned_only;
+    }
+
+    pub fn remember(&self, lists: &mut ListChoices) {
+        let sort = |list: &List| list.page.sort.map_or(0, |column| column + 1);
+        lists.service_sort = sort(&self.services);
+        lists.connection_sort = sort(&self.connections);
+        lists.usage_sort = sort(&self.usage);
+        self.state
+            .unwrap_or_default()
+            .clone_into(&mut lists.service_state);
+        lists.service_workers = self.workers;
+        lists.services_pinned_only = self.services.page.pinned_only;
+        lists.connections_pinned_only = self.connections.page.pinned_only;
+    }
+
+    /// Whether the bar below a list is only a strip.
+    pub fn actions_hidden(&mut self, tab: Tab) -> Option<&mut bool> {
+        self.list(tab).map(|list| &mut list.page.actions_hidden)
+    }
+
+    /// Selects a program in a list, and brings it into view.
+    pub fn look_for(&mut self, tab: Tab, name: &str) {
+        if let Some(list) = self.list(tab) {
+            list.page.pinned_only = false;
+            list.page.wanted = Some(name.to_owned());
+        }
+    }
+
+    /// Whether a program was in the last lists of connections and of usage.
+    pub fn knows(&self, name: &str, processes: &[ProcessSample]) -> [bool; 2] {
+        let last = self
+            .moments
+            .between(f64::NEG_INFINITY, f64::INFINITY)
+            .last();
+        let connections = last.and_then(|moment| moment.connections.as_ref());
+        let connected = connections.is_some_and(|connections| {
+            let mut all = connections.list.iter();
+            let pids: HashSet<u32> = processes
+                .iter()
+                .filter(|process| *process.name == *name)
+                .map(|process| process.key.pid)
+                .collect();
+            all.any(|one| one.pid.is_some_and(|pid| pids.contains(&pid)))
+        });
+        [connected, self.meter.totals.programs.contains_key(name)]
     }
 
     pub fn set_pinned(&mut self, services: &[String], connections: &[String]) {
@@ -483,7 +573,7 @@ impl Activity {
                     ui.label(risk);
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        stay = !ui.button(tr("Cancel")).clicked();
+                        stay = !default_button(ui, tr("Cancel")).clicked();
                         go = ui.button(button).clicked();
                     });
                 });
@@ -514,7 +604,7 @@ impl Activity {
                 ui.set_width(420.0);
                 ui.label(problem);
                 ui.add_space(10.0);
-                ui.button(tr("Close")).clicked()
+                default_button(ui, tr("Close")).clicked()
             });
             if modal.inner || modal.should_close() {
                 self.problem = None;
@@ -584,9 +674,8 @@ impl Activity {
             }
             if self.period == Period::Session {
                 let button = ui.button(tr("Reset"));
-                reset = button
-                    .on_hover_text(tr("Counts from now on. What is saved stays."))
-                    .clicked();
+                let button = button.on_hover_text(tr("Counts from now on. What is saved stays."));
+                self.resetting |= button.clicked();
             } else if matches!(self.period, Period::Days(_)) {
                 let today = dates::today();
                 let oldest = dates::days_before(today, USAGE_DAYS - 1);
@@ -613,6 +702,23 @@ impl Activity {
                     count
                 ),
             });
+        }
+        if self.resetting {
+            let modal = Modal::new(egui::Id::unique("reset usage")).show(ui.ctx(), |ui| {
+                ui.set_width(380.0);
+                ui.label(tr(
+                    "Clear all usage totals and start counting again from now?",
+                ));
+                ui.label(RichText::new(tr("Counts from now on. What is saved stays.")).weak());
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let cancel = default_button(ui, tr("Cancel")).clicked();
+                    reset = ui.button(tr("Reset")).clicked();
+                    cancel || reset
+                })
+                .inner
+            });
+            self.resetting = !(modal.inner || modal.should_close());
         }
         if reset {
             self.meter = UsageMeter::default();
@@ -691,6 +797,8 @@ pub struct Item {
 /// What the page cannot do itself.
 pub enum Event {
     ShowInProcesses(Arc<str>),
+    /// The wanted item is not among as many rows as the list may have.
+    ShowAll,
     Service(Service, ServiceAction),
 }
 
@@ -731,6 +839,9 @@ pub struct ListPage {
     /// Names of those that come first. `None` for a list without pins.
     pins: Option<HashSet<String>>,
     pinned_only: bool,
+    /// The item to select and bring into view once it is there.
+    wanted: Option<String>,
+    actions_hidden: bool,
     /// Whether this is about a past moment.
     recorded: bool,
 }
@@ -747,6 +858,8 @@ impl ListPage {
             properties: false,
             pins: None,
             pinned_only: false,
+            wanted: None,
+            actions_hidden: false,
             recorded: false,
         }
     }
@@ -828,8 +941,17 @@ impl ListPage {
         {
             *selected = latest.clone();
         }
-        let moved = self.keyboard(ui, &shown);
+        let mut moved = self.keyboard(ui, &shown);
         let mut event = None;
+        if let Some(wanted) = self.wanted.take_if(|_| !items.is_empty()) {
+            moved = shown.iter().position(|item| item.key == wanted);
+            if let Some(at) = moved {
+                self.selected = Some(shown[at].clone());
+            } else if top > 0 && items.iter().any(|item| item.key == wanted) {
+                self.wanted = Some(wanted);
+                event = Some(Event::ShowAll);
+            }
+        }
         if let Some(selected) = self.selected.clone() {
             egui::Panel::bottom(egui::Id::unique(("selected", self.first)))
                 .resizable(false)
@@ -837,23 +959,31 @@ impl ListPage {
                 .frame(Frame::new())
                 .show(ui, |ui| event = self.action_bar(ui, &selected, icons));
         }
-        event = self.table(ui, &shown, icons, moved).or(event);
+        if shown.is_empty() && !items.is_empty() {
+            nothing_matches(ui);
+        } else {
+            event = self.table(ui, &shown, icons, moved).or(event);
+        }
         self.dialog(ui);
         event
     }
 
     fn keyboard(&mut self, ui: &Ui, shown: &[&Item]) -> Option<usize> {
-        let busy = ui.memory(|memory| memory.focused().is_some()) || self.properties;
+        let busy = ui.memory(|memory| memory.focused().is_some()) || dialog_open(ui.ctx());
         if busy || shown.is_empty() || egui::Popup::is_any_open(ui.ctx()) {
             return None;
         }
         let pressed = |key| ui.input(|input| input.key_pressed(key));
         let (up, down) = (pressed(Key::ArrowUp), pressed(Key::ArrowDown));
+        let key = self.selected.as_ref().map(|selected| &selected.key);
+        let current = shown.iter().position(|item| Some(&item.key) == key);
+        if pressed(Key::Enter) && current.is_some() {
+            self.properties = true;
+            return None;
+        }
         if up == down {
             return None;
         }
-        let key = self.selected.as_ref().map(|selected| &selected.key);
-        let current = shown.iter().position(|item| Some(&item.key) == key);
         let next = match current {
             Some(row) if up => row.saturating_sub(1),
             Some(row) => (row + 1).min(shown.len() - 1),
@@ -1009,6 +1139,10 @@ impl ListPage {
     }
 
     fn action_bar(&mut self, ui: &mut Ui, item: &Item, icons: &mut Icons) -> Option<Event> {
+        if self.actions_hidden {
+            actions_strip(ui, &item.name, &item.detail, &mut self.actions_hidden);
+            return None;
+        }
         let palette = theme::palette(ui);
         let mut event = None;
         ui.add_space(4.0);
@@ -1020,6 +1154,7 @@ impl ListPage {
         let bar = frame.show(ui, |ui| {
             ui.set_height(34.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                actions_switch(ui, &mut self.actions_hidden);
                 ui.menu_button(tr("More"), |ui| event = self.menu(ui, item));
                 if ui.button(tr("Copy details")).clicked() {
                     ui.ctx().copy_text(as_text(item));
@@ -1067,7 +1202,7 @@ impl ListPage {
                 if ui.button(tr("Copy")).clicked() {
                     ui.ctx().copy_text(as_text(item));
                 }
-                ui.button(tr("Close")).clicked()
+                default_button(ui, tr("Close")).clicked()
             })
             .inner
         });

@@ -15,9 +15,17 @@ sort, or type in the search field. The pin before a process, service or program 
 CSV" in the File menu saves what a list shows; the file of the connections contains their addresses. Services
 and connections can be saved as they are now or as kept for the last two minutes, and usage for the chart's time range too.
 
+One search serves all lists, and stays when you change the tab. A double click or Enter opens Properties of a row. In the
+menu of a process, "Show in Connections" and "Show in Usage" lead to the same program in another list, and "Show in
+Processes" leads back. The arrow at the end of the bar below a list leaves only a line of it. Sorting, filters and the
+view of the processes are remembered.
+
 After you choose a moment in the chart, the lists show that moment: services and connections for the last two minutes, and
 usage for as long as the chart is. History keeps only the busiest programs of each moment, so usage adds up the rest as
 "Other programs".
+
+Most things have a key: F7 opens History, Ctrl+F the search, Ctrl+Tab the next list, and F8 pauses the chart. Help,
+Keyboard shortcuts lists them all.
 
 "Compact" at the top right leaves only the gauges. On Windows the menus are in the title bar; drag the window by the free room
 between them. On Linux you can turn that on under "Appearance" in Preferences.

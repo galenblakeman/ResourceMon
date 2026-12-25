@@ -10,9 +10,11 @@ pub mod format;
 pub mod hardware;
 pub mod measures;
 pub mod recent;
+pub mod recorder;
 pub mod report;
 pub mod saved;
 pub mod settings;
+pub mod winmon;
 
 pub use devices::{Devices, Resource, Unit, round_up};
 pub use settings::Monitoring;

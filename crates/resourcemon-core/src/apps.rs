@@ -80,6 +80,8 @@ impl Usage {
         join(&mut self.gpu_memory, other.gpu_memory, u64::saturating_add);
         join(&mut self.read, other.read, |a, b| a + b);
         join(&mut self.write, other.write, |a, b| a + b);
+        join(&mut self.received, other.received, |a, b| a + b);
+        join(&mut self.sent, other.sent, |a, b| a + b);
         join(&mut self.threads, other.threads, u32::saturating_add);
         join(&mut self.handles, other.handles, u32::saturating_add);
     }

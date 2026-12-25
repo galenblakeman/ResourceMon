@@ -18,6 +18,7 @@ use crate::{
     devices::{Devices, Resource},
     format,
     settings::Monitoring,
+    winmon,
 };
 
 pub const EXTENSION: &str = "rmincident";
@@ -270,6 +271,31 @@ pub struct Incident {
     pub path: PathBuf,
     pub time: SystemTime,
     pub reason: String,
+}
+
+/// Opens an incident of ResourceMon or of WinMon.
+pub fn open(path: &Path) -> io::Result<Recording> {
+    if path
+        .extension()
+        .is_some_and(|ending| ending.eq_ignore_ascii_case(winmon::EXTENSION))
+    {
+        return winmon::open(path);
+    }
+    Recording::open(path)
+}
+
+/// Saves an incident of WinMon as one of ResourceMon. The original stays, and nothing is replaced.
+pub fn import(file: &Path, folder: &Path) -> Result<PathBuf, String> {
+    let recording = winmon::open(file)
+        .map_err(|error| format!("{} could not be opened: {error}.", file.display()))?;
+    let name = file.file_stem().unwrap_or_default().to_string_lossy();
+    let path = folder.join(format!("{name}.{EXTENSION}"));
+    if path.exists() {
+        return Err(format!("{} exists already.", path.display()));
+    }
+    let saved = recording.header.save(&path, &recording.samples);
+    saved.map_err(|error| format!("{} could not be saved: {error}.", path.display()))?;
+    Ok(path)
 }
 
 /// What the newest incident files are about. Files that cannot be read are left out.

@@ -515,7 +515,7 @@ impl App {
         if let Some(text) = &self.store.problem {
             problem(ui, text);
         }
-        if let Some(text) = self.keeper.storage.as_ref().and_then(Storage::problem) {
+        if let Some(text) = self.keeper.storage().and_then(Storage::problem) {
             problem(ui, &text);
         }
     }
@@ -596,7 +596,7 @@ impl App {
     fn growth(&self, ui: &mut Ui) {
         let processes = self.readings.processes.as_deref().unwrap_or_default();
         let growing = report::still_running(&self.keeper.growing, processes);
-        if self.keeper.storage.is_none() || !self.store.settings.monitoring.keep_usage {
+        if self.keeper.storage().is_none() || !self.store.settings.monitoring.keep_usage {
             ui.label("This needs “Keep 35 days of usage by program” in Preferences.");
         } else if growing.is_empty() {
             ui.label(format!(
@@ -666,7 +666,7 @@ impl App {
             readings: &self.readings,
             devices: &self.devices,
             settings: &self.store.settings,
-            storage: self.keeper.storage.as_ref(),
+            storage: self.keeper.storage(),
             folder: self.captures.folder.as_deref(),
         }
     }
@@ -710,13 +710,13 @@ impl App {
             return;
         };
         let closed = {
-            let notice = self.keeper.storage.as_ref().and_then(Storage::notice);
+            let notice = self.keeper.storage().and_then(Storage::notice);
             preferences.show(ui.ctx(), self.readings.history.latest(), notice)
         };
         // The present shortcut must reach the window while another is recorded.
         self.tray.pause(preferences.recording && closed.is_none());
         if let Some(clear) = preferences.clear.take()
-            && let Some(storage) = &self.keeper.storage
+            && let Some(storage) = self.keeper.storage()
         {
             storage.clear(clear);
             if clear.usage {
@@ -1677,7 +1677,7 @@ mod tests {
         };
         let folder = tempfile::tempdir().unwrap();
         let app = harness.state_mut();
-        app.keeper.storage = Some(Storage::open(folder.path(), || {}));
+        app.keeper.save_in(folder.path());
         let process = ProcessSample {
             key: growth(7).0,
             name: "leaky.exe".into(),
@@ -1735,7 +1735,7 @@ mod tests {
             timeouts: 7,
             ..Default::default()
         };
-        let storage = app.keeper.storage.as_ref().unwrap();
+        let storage = app.keeper.storage().unwrap();
         storage.save_probes(vec![asked]);
         app.keeper
             .close(&app.readings.history, &info, &app.store.settings.monitoring);

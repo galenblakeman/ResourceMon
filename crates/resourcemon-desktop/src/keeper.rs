@@ -1,15 +1,14 @@
 //! Hands readings to storage: once a minute the new samples and the finished averages.
 
 use std::{
+    path::PathBuf,
     sync::mpsc::Receiver,
     time::{Duration, SystemTime},
 };
 
 use eframe::egui::Context;
-use resourcemon_core::{
-    History, LowMeter, ProcessSample, SystemInfo, SystemSample, Trends, UsageMeter, milliseconds,
-};
-use resourcemon_monitor::measures;
+use resourcemon_core::{History, ProcessSample, SystemInfo, SystemSample};
+use resourcemon_monitor::recorder::Recorder;
 use resourcemon_storage::{Growing, Header, Kinds, Recording, Storage};
 
 use crate::{
@@ -24,15 +23,9 @@ const SAVE_EVERY: f64 = 60.0;
 #[derive(Default)]
 pub struct Keeper {
     /// `None` when there is no folder for settings either.
-    pub storage: Option<Storage>,
-    trends: Trends,
-    /// What programs used and is not saved yet.
-    usage: UsageMeter,
-    /// The hour since 1970 that `usage` belongs to.
-    hour: i64,
+    recorder: Option<Recorder>,
     /// Samples up to this moment are saved. Those of earlier runs are negative.
     saved: Option<f64>,
-    lows: LowMeter,
     /// Processes whose memory kept growing until the last whole hour. Some may have ended since.
     pub growing: Growing,
     finding: Option<Receiver<Growing>>,
@@ -40,11 +33,26 @@ pub struct Keeper {
     restored: Option<Receiver<Recording>>,
 }
 
+/// The folder of the background service. Tests must not read what it saved.
+pub fn beside() -> Option<PathBuf> {
+    resourcemon_storage::background().filter(|_| !cfg!(test))
+}
+
 impl Keeper {
+    pub fn storage(&self) -> Option<&Storage> {
+        self.recorder.as_ref().map(|recorder| &recorder.storage)
+    }
+
+    #[cfg(test)]
+    pub fn save_in(&mut self, folder: &std::path::Path) {
+        self.recorder = Some(Recorder::new(Storage::open(folder, None, || {})));
+    }
+
     pub fn new(ctx: &Context, store: &Store) -> Self {
         let folder = store.path().and_then(|path| path.parent());
         let ctx = ctx.clone();
-        let storage = folder.map(|folder| Storage::open(folder, move || ctx.request_repaint()));
+        let storage =
+            folder.map(|folder| Storage::open(folder, beside(), move || ctx.request_repaint()));
         let settings = &store.settings.monitoring;
         let restored = storage
             .as_ref()
@@ -60,7 +68,7 @@ impl Keeper {
                 .as_ref()
                 .filter(|_| settings.keep_usage)
                 .map(Storage::growing),
-            storage,
+            recorder: storage.map(Recorder::new),
             ..Default::default()
         }
     }
@@ -88,17 +96,14 @@ impl Keeper {
 
     /// Takes one new sample into the averages of its minute.
     pub fn observe(&mut self, sample: &SystemSample, devices: &Devices, settings: &Monitoring) {
-        let (Some(storage), Some(time)) = (&self.storage, sample.time) else {
+        let (Some(recorder), Some(time)) = (&mut self.recorder, sample.time) else {
             return;
         };
         if let Some(prober) = &mut self.prober {
-            storage.save_probes(prober.take(time));
+            recorder.storage.save_probes(prober.take(time));
         }
         if settings.keep_trends {
-            let readings = measures::readings(devices, sample);
-            let interval = settings.interval();
-            let finished = self.trends.push(time, sample.elapsed, interval, readings);
-            storage.save_trends(finished);
+            recorder.observe(sample, devices, settings.interval());
         }
     }
 
@@ -110,8 +115,7 @@ impl Keeper {
         info: &SystemInfo,
         settings: &Monitoring,
     ) {
-        let (Some(storage), Some(time), true) = (&self.storage, sample.time, settings.keep_usage)
-        else {
+        let (Some(recorder), true) = (&mut self.recorder, settings.keep_usage) else {
             return;
         };
         if let Some(growing) = self
@@ -122,33 +126,14 @@ impl Keeper {
             self.growing = growing;
             self.finding = None;
         }
-        let finished = self
-            .lows
-            .observe(milliseconds(time), processes.unwrap_or_default());
-        if let Some((hour, lows)) = processes.and(finished) {
-            storage.save_lows(hour, lows);
-            self.finding = Some(storage.growing());
-        }
-        let hour = milliseconds(time).div_euclid(3_600_000);
-        if hour != self.hour || self.usage.totals.seconds >= SAVE_EVERY {
-            self.save_usage();
-            self.hour = hour;
-        }
-        let interval = settings.interval();
-        self.usage
-            .observe(sample, processes, info.logical_processors, interval);
-    }
-
-    fn save_usage(&mut self) {
-        let totals = self.usage.take();
-        if let Some(storage) = &self.storage {
-            storage.save_usage(self.hour, totals);
+        if recorder.count(sample, processes, info, settings.interval()) {
+            self.finding = Some(recorder.storage.growing());
         }
     }
 
     /// Saves the new samples if a minute has passed, or `now`.
     pub fn save(&mut self, history: &History, info: &SystemInfo, settings: &Monitoring, now: bool) {
-        let (Some(storage), Some(latest)) = (&self.storage, history.latest()) else {
+        let (Some(recorder), Some(latest)) = (&self.recorder, history.latest()) else {
             return;
         };
         let latest = latest.elapsed;
@@ -163,20 +148,21 @@ impl Keeper {
             info: info.clone(),
             ..Default::default()
         };
-        storage.record(header, new.collect());
+        recorder.storage.record(header, new.collect());
         self.saved = Some(latest);
     }
 
     /// Follows a change of settings.
     pub fn apply(&mut self, before: &Monitoring, after: &Monitoring) {
+        let Some(recorder) = &mut self.recorder else {
+            return;
+        };
         if before.keep_usage && !after.keep_usage {
-            self.save_usage();
-            self.lows = LowMeter::default();
+            recorder.stop_usage();
             self.growing.clear();
         }
-        let Some(storage) = &self.storage else { return };
         if before.keep_history && !after.keep_history {
-            storage.clear(Kinds {
+            recorder.storage.clear(Kinds {
                 recordings: true,
                 ..Default::default()
             });
@@ -184,33 +170,30 @@ impl Keeper {
         }
         if before.probed() != after.probed() {
             if let Some(prober) = &mut self.prober {
-                storage.save_probes(prober.finish());
+                recorder.storage.save_probes(prober.finish());
             }
             self.prober = Prober::new(after.probed().to_vec());
         }
         if before.keep_trends && !after.keep_trends {
-            storage.save_trends(self.trends.finish());
+            recorder.stop_trends();
         }
     }
 
     /// Saves what is left, and waits until it is on the disk.
     pub fn close(&mut self, history: &History, info: &SystemInfo, settings: &Monitoring) {
         self.save(history, info, settings, true);
-        self.save_usage();
-        if let Some(storage) = self.storage.take() {
+        if let Some(recorder) = self.recorder.take() {
             if let Some(prober) = &mut self.prober {
-                storage.save_probes(prober.finish());
+                recorder.storage.save_probes(prober.finish());
             }
-            if let Some((hour, lows)) = self.lows.take() {
-                storage.save_lows(hour, lows);
-            }
-            storage.save_trends(self.trends.finish());
+            recorder.close();
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use resourcemon_core::milliseconds;
     use resourcemon_storage::Reader;
 
     use super::*;
@@ -218,10 +201,8 @@ mod tests {
     #[test]
     fn usage_is_saved_by_the_hour_and_when_the_app_closes() {
         let folder = tempfile::tempdir().unwrap();
-        let mut keeper = Keeper {
-            storage: Some(Storage::open(folder.path(), || {})),
-            ..Default::default()
-        };
+        let mut keeper = Keeper::default();
+        keeper.save_in(folder.path());
         let info = SystemInfo {
             logical_processors: 2,
             ..Default::default()
@@ -243,7 +224,7 @@ mod tests {
             keeper.count(&sample, Some(&[process.clone()]), &info, &settings);
         }
         keeper.close(&History::new(Duration::from_secs(60)), &info, &settings);
-        let reader = Reader::open(folder.path()).unwrap().unwrap();
+        let reader = Reader::open(folder.path(), None).unwrap().unwrap();
         for hour in [hour - 1, hour] {
             let totals = reader.usage(hour, hour + 1).unwrap();
             assert_eq!((totals.seconds, totals.busy), (2.0, 4.0));
@@ -256,10 +237,8 @@ mod tests {
     #[test]
     fn growing_memory_is_found_across_hours() {
         let folder = tempfile::tempdir().unwrap();
-        let mut keeper = Keeper {
-            storage: Some(Storage::open(folder.path(), || {})),
-            ..Default::default()
-        };
+        let mut keeper = Keeper::default();
+        keeper.save_in(folder.path());
         let (info, settings) = (SystemInfo::default(), Monitoring::default());
         let mut process = ProcessSample::default();
         let mut look = |keeper: &mut Keeper, ago: u32| {

@@ -21,6 +21,8 @@ mod preferences;
 mod probe;
 mod processes;
 mod reliability;
+#[cfg(windows)]
+mod service;
 mod settings;
 mod theme;
 mod tray;

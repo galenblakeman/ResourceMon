@@ -378,7 +378,7 @@ impl Activity {
                 let read = || {
                     let (from, to) = hours?;
                     let folder = folder.ok_or("There is no folder for saved usage.")?;
-                    let reader = Reader::open(&folder)?;
+                    let reader = Reader::open(&folder, crate::keeper::beside().as_deref())?;
                     let reader = reader.ok_or("Nothing is saved yet.")?;
                     reader.usage(from, to)
                 };
@@ -1007,10 +1007,11 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample]) -> Item {
     }
 }
 
-const USAGE_COLUMNS: [(&str, f32); 6] = [
+const USAGE_COLUMNS: [(&str, f32); 7] = [
     ("CPU time", 84.0),
     ("Share", 60.0),
     ("I/O", 80.0),
+    ("Network", 80.0),
     ("GPU time", 84.0),
     ("Processes", 74.0),
     ("Last active", 80.0),
@@ -1054,6 +1055,10 @@ fn used_by(
         (format::spent(Some(used.cpu)), used.cpu),
         (share_text, used.cpu),
         (format::bytes(Some(used.io as u64)), used.io),
+        (
+            format::bytes(used.network().map(|bytes| bytes as u64)),
+            used.network().unwrap_or(-1.0),
+        ),
         (format::spent(used.gpu), used.gpu.unwrap_or(-1.0)),
         (format::count(used.processes.into()), used.processes.into()),
         (last_text(false), used.last.map_or(-1.0, |last| last as f64)),
@@ -1063,7 +1068,7 @@ fn used_by(
     let mut properties: Vec<_> = names
         .zip(values.iter().map(|(text, _)| text.clone()))
         .collect();
-    properties[5].1 = last_text(true);
+    properties[6].1 = last_text(true);
     properties.insert(0, ("Process".to_owned(), name.to_string()));
     properties.push(("Running".to_owned(), format::count(count as u64)));
     Item {
@@ -1266,7 +1271,7 @@ mod tests {
         );
         let texts: Vec<_> = items[1].cells.iter().map(|cell| &*cell.text).collect();
         assert_eq!(texts[..2], ["1 min 30 s", "45.0%"]);
-        assert_eq!((texts[3], texts[5]), (format::MISSING, format::MISSING));
+        assert_eq!([texts[3], texts[4], texts[6]], [format::MISSING; 3]);
         assert!(note.contains("Not attributed 1 min 20 s"), "{note}");
         assert!(Period::Session.hours(dates::today()).is_none());
         for (period, _) in &Period::ALL[1..] {

@@ -12,7 +12,7 @@ use resourcemon_core::{
     Startup, StartupApp, StartupSource, SystemInfo, SystemSample, Trend, UsageTotals, Used,
     arrange, by_program, compare, port_owners, service_groups,
 };
-use resourcemon_storage::{Bounds, Header, Reader, Recording};
+use resourcemon_storage::{Header, Reader, Recording};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -30,11 +30,12 @@ pub const SCHEMA: u32 = 1;
 const MAX_NAME: usize = 256;
 
 /// What processes can be sorted by.
-pub const SORTS: [(&str, SortKey); 9] = [
+pub const SORTS: [(&str, SortKey); 10] = [
     ("cpu", SortKey::Cpu),
     ("memory", SortKey::Memory),
     ("gpu", SortKey::Gpu),
     ("io", SortKey::Io),
+    ("network", SortKey::Network),
     ("threads", SortKey::Threads),
     ("handles", SortKey::Handles),
     ("gpu-memory", SortKey::GpuMemory),
@@ -235,6 +236,8 @@ fn process(process: &ProcessSample) -> Value {
         "gpu_memory_bytes": usage.gpu_memory,
         "read_bytes_per_second": number(usage.read),
         "write_bytes_per_second": number(usage.write),
+        "received_bytes_per_second": number(usage.received),
+        "sent_bytes_per_second": number(usage.sent),
         "threads": usage.threads,
         "handles": usage.handles,
     })
@@ -405,12 +408,20 @@ pub fn startup(startup: &Startup, filter: &str, windows_tasks: bool, page: Page)
 }
 
 /// What usage can be sorted by.
-pub const USAGE_SORTS: [&str; 5] = ["cpu-time", "io", "gpu-time", "processes", "last-active"];
+pub const USAGE_SORTS: [&str; 6] = [
+    "cpu-time",
+    "io",
+    "network",
+    "gpu-time",
+    "processes",
+    "last-active",
+];
 
 pub fn usage_sort(name: &str) -> Result<fn(&Used) -> f64, String> {
     Ok(match name.trim() {
         "cpu-time" => |used| used.cpu,
         "io" => |used| used.io,
+        "network" => |used| used.network().unwrap_or(-1.0),
         "gpu-time" => |used| used.gpu.unwrap_or(-1.0),
         "processes" => |used| used.processes.into(),
         "last-active" => |used| used.last.map_or(-1.0, |last| last as f64),
@@ -451,6 +462,8 @@ pub fn usage(
             "cpu_seconds": number(Some(used.cpu)),
             "cpu_share_percent": number(totals.share(used)),
             "io_bytes": number(Some(used.io.round())),
+            "received_bytes": number(used.received.map(f64::round)),
+            "sent_bytes": number(used.sent.map(f64::round)),
             "gpu_seconds": number(used.gpu),
             "processes": used.processes,
             "running": running,
@@ -1126,10 +1139,11 @@ pub fn rules(settings: &Monitoring) -> Value {
 
 /// Whether the app saves readings, and how recent they are.
 pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
-    let bounds = match Reader::open(&saved.folder)? {
-        Some(reader) => reader.bounds()?,
-        None => Bounds::default(),
-    };
+    let reader = Reader::open(&saved.folder, saved.beside.as_deref())?;
+    let bounds = reader.as_ref().map(Reader::bounds).transpose()?;
+    let bounds = bounds.unwrap_or_default();
+    let background = reader.as_ref().map(Reader::background).transpose()?;
+    let background = background.flatten().and_then(|bounds| bounds.minutes);
     let newest = bounds.newest.map(time);
     let last = bounds
         .minutes
@@ -1150,6 +1164,8 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
             "newest_detail_utc": utc(newest),
             "first_trend_utc": bounds.minutes.map(|(first, _)| minute(first)),
             "last_trend_utc": bounds.minutes.map(|(_, last)| minute(last)),
+            "first_background_trend_utc": background.map(|(first, _)| minute(first)),
+            "last_background_trend_utc": background.map(|(_, last)| minute(last)),
             // Says nothing about whether the app still runs.
             "has_recent_observations": recent,
         }),
@@ -1431,6 +1447,8 @@ mod tests {
             gpu: None,
             processes: 2,
             last,
+            received: None,
+            sent: None,
         };
         let programs = [
             ("a.exe", used(1.0, Some(9_000))),

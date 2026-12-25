@@ -29,7 +29,7 @@ again and passed on. Readings name programs, so what is saved is also a question
 - The program is 3 MB larger.
 - A crash loses at most a minute of history.
 - A new field in a sample needs a default, so that older files still open.
-- Incident files are ResourceMon's own. WinMon's cannot be opened, nor the other way round.
+- Incident files are ResourceMon's own. WinMon cannot open them. Since 25 December 2026 ResourceMon reads those of WinMon.
 
 ## Addition, 24 December 2026: usage
 

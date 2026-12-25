@@ -44,6 +44,7 @@ resourcemon history --metric disk --duration 1h
 resourcemon incidents
 resourcemon memory-growth      # running processes whose memory kept rising for hours
 resourcemon services --state running
+resourcemon import old.wmincident
 resourcemon usage-history --days 7
 resourcemon capture --metric cpu --limit 90 --hold 10 --duration 1h
 resourcemon export --kind trends --duration 7d --output trends.csv

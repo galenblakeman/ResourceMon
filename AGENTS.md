@@ -13,6 +13,7 @@ For people and coding agents.
 | `crates/resourcemon-desktop` | The egui application, program name `resourcemon-desktop`. |
 | `crates/resourcemon-cli` | The command line, program name `resourcemon`. |
 | `crates/resourcemon-mcp` | The MCP server, program name `resourcemon-mcp`. |
+| `crates/resourcemon-service` | The optional background service for Windows, program name `resourcemon-service`. Almost empty: its native half is in `resourcemon-collectors/src/windows/background`, its recording in `resourcemon-monitor`. |
 
 ## Checks
 

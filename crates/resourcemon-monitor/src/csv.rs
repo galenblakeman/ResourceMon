@@ -153,7 +153,8 @@ pub fn programs(history: &History, from: f64, to: f64) -> String {
 pub fn processes(processes: &[ProcessSample], when: Option<SystemTime>) -> String {
     let mut table = Table::new(
         "timestamp_utc,pid,parent_pid,name,cpu_percent,gpu_percent,memory_bytes,gpu_memory_bytes,\
-        read_bytes_per_second,write_bytes_per_second,threads,handles",
+        read_bytes_per_second,write_bytes_per_second,threads,handles,received_bytes_per_second,\
+        sent_bytes_per_second",
     );
     for process in processes {
         let usage = &process.usage;
@@ -170,6 +171,8 @@ pub fn processes(processes: &[ProcessSample], when: Option<SystemTime>) -> Strin
             number(usage.write),
             number(usage.threads),
             number(usage.handles),
+            number(usage.received),
+            number(usage.sent),
         ]);
     }
     table.0

@@ -88,7 +88,7 @@ pub fn ask(name: &str, action: ServiceAction, host: Option<ProcessKey>) -> Resul
 }
 
 /// Runs a program with administrator rights, for which Windows asks the user, and returns its exit code.
-fn elevated(program: &str, arguments: &str) -> windows::core::Result<u32> {
+pub(super) fn elevated(program: &str, arguments: &str) -> windows::core::Result<u32> {
     let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
     let (program, arguments) = (wide(program), wide(arguments));
     let mut info = SHELLEXECUTEINFOW {
@@ -196,7 +196,7 @@ fn runs(status: &SERVICE_STATUS_PROCESS, host: ProcessKey) -> bool {
         && host.pid != 0
 }
 
-fn status(service: &Handle) -> windows::core::Result<SERVICE_STATUS_PROCESS> {
+pub(super) fn status(service: &Handle) -> windows::core::Result<SERVICE_STATUS_PROCESS> {
     let mut status = SERVICE_STATUS_PROCESS::default();
     let size = size_of::<SERVICE_STATUS_PROCESS>();
     // SAFETY: these are the bytes of a structure of numbers only, for which all values are valid.
@@ -207,7 +207,10 @@ fn status(service: &Handle) -> windows::core::Result<SERVICE_STATUS_PROCESS> {
     Ok(status)
 }
 
-fn wait(service: &Handle, state: SERVICE_STATUS_CURRENT_STATE) -> windows::core::Result<()> {
+pub(super) fn wait(
+    service: &Handle,
+    state: SERVICE_STATUS_CURRENT_STATE,
+) -> windows::core::Result<()> {
     let began = Instant::now();
     loop {
         let now = status(service)?;

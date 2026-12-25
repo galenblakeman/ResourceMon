@@ -359,11 +359,17 @@ pub fn services(answer: &Value) -> String {
 pub fn usage_rows(answer: &Value) -> Vec<Vec<String>> {
     let spent = |value: &Value| format::spent(value.as_f64());
     let rows = items(&answer["programs"]).map(|program| {
+        let (received, sent) = (
+            program["received_bytes"].as_f64(),
+            program["sent_bytes"].as_f64(),
+        );
+        let network = received.zip(sent).map(|(received, sent)| received + sent);
         vec![
             name(&program["name"]),
             spent(&program["cpu_seconds"]),
             percent(&program["cpu_share_percent"]),
             format::bytes(program["io_bytes"].as_f64().map(|bytes| bytes as u64)),
+            format::bytes(network.map(|bytes| bytes as u64)),
             spent(&program["gpu_seconds"]),
             count(&program["processes"]),
             local(&program["last_active_utc"]),
@@ -382,6 +388,7 @@ pub fn usage(answer: &Value) -> String {
             "CPU time",
             "Share",
             "I/O",
+            "Network",
             "GPU time",
             "Processes",
             "Last active",
@@ -620,6 +627,10 @@ pub fn processes(answer: &Value) -> String {
                 &process["read_bytes_per_second"],
                 &process["write_bytes_per_second"],
             );
+            let network = sum(
+                &process["received_bytes_per_second"],
+                &process["sent_bytes_per_second"],
+            );
             vec![
                 process["pid"].to_string(),
                 name(&process["name"]),
@@ -627,6 +638,7 @@ pub fn processes(answer: &Value) -> String {
                 bytes(&process["memory_bytes"]),
                 percent(&process["gpu_percent"]),
                 format::rate(io),
+                format::rate(network),
                 count(&process["threads"]),
                 count(&process["handles"]),
             ]
@@ -637,7 +649,7 @@ pub fn processes(answer: &Value) -> String {
     }
     let shown = rows.len();
     let head = [
-        "PID", "Name", "CPU", "Memory", "GPU", "I/O", "Threads", "Handles",
+        "PID", "Name", "CPU", "Memory", "GPU", "I/O", "Network", "Threads", "Handles",
     ];
     let mut text = table(2, &head, rows);
     let _ = writeln!(text, "{shown} of {} processes", count(&answer["running"]));

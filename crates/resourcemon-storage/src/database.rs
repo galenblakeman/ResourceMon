@@ -10,7 +10,7 @@ use resourcemon_core::{Growth, HourlyLows, Probes, ProcessKey, Trend, UsageTotal
 use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 
 /// What each version added. A file gets the steps that it does not have yet.
-const STEPS: [&str; 4] = [
+const STEPS: [&str; 5] = [
     "CREATE TABLE recordings (
         id INTEGER PRIMARY KEY,
         last INTEGER NOT NULL,
@@ -63,6 +63,9 @@ const STEPS: [&str; 4] = [
         bytes INTEGER NOT NULL,
         PRIMARY KEY (pid, started, hour)
     ) WITHOUT ROWID;",
+    // Bytes from and to networks.
+    "ALTER TABLE usage ADD COLUMN received REAL;
+    ALTER TABLE usage ADD COLUMN sent REAL;",
 ];
 const VERSION: usize = STEPS.len();
 /// The file never grows beyond this many pages of 4 KiB, which is 256 MiB.
@@ -78,6 +81,17 @@ type Result<T> = std::result::Result<T, rusqlite::Error>;
 
 pub struct Database {
     connection: Connection,
+}
+
+/// An address that tells SQLite to read a file as it is.
+fn unchanging(path: &Path) -> PathBuf {
+    let path = path.to_string_lossy().replace('\\', "/");
+    let path = path
+        .replace('%', "%25")
+        .replace('?', "%3f")
+        .replace('#', "%23");
+    let slash = if path.starts_with('/') { "" } else { "/" };
+    format!("file://{slash}{path}?immutable=1").into()
 }
 
 /// What there is in a database.
@@ -168,7 +182,7 @@ impl Database {
     /// Opens the database beside the program that writes it, without changing it.
     pub fn open_to_read(path: &Path) -> std::result::Result<Self, String> {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let open = || -> Result<(Self, usize)> {
+        let open = |path: &Path, flags| -> Result<(Self, usize)> {
             let connection = Connection::open_with_flags(path, flags)?;
             connection.busy_timeout(Duration::from_secs(5))?;
             connection.pragma_update(None, "cache_size", -512)?;
@@ -177,7 +191,14 @@ impl Database {
             let version = usize::try_from(version).unwrap_or_default();
             Ok((Self { connection }, version))
         };
-        match open().map_err(|error| error.to_string())? {
+        let mut opened = open(path, flags);
+        let mut log = path.as_os_str().to_owned();
+        log.push("-wal");
+        if opened.is_err() && !Path::new(&log).exists() {
+            // Nobody has it open. SQLite would now create files beside it, which not everyone may.
+            opened = open(&unchanging(path), flags | OpenFlags::SQLITE_OPEN_URI);
+        }
+        match opened.map_err(|error| error.to_string())? {
             // An app that was not started since an update leaves an older one.
             (database, 1..=VERSION) => Ok(database),
             (_, version) => Err(format!("it has version {version}, not {VERSION}")),
@@ -282,11 +303,13 @@ impl Database {
         )?;
         {
             let mut insert = transaction.prepare(
-                "INSERT INTO usage VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "INSERT INTO usage VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                 ON CONFLICT DO UPDATE SET
                     cpu = cpu + excluded.cpu,
                     io = io + excluded.io,
                     gpu = coalesce(gpu + excluded.gpu, gpu, excluded.gpu),
+                    received = coalesce(received + excluded.received, received, excluded.received),
+                    sent = coalesce(sent + excluded.sent, sent, excluded.sent),
                     processes = processes + excluded.processes,
                     last = coalesce(max(last, excluded.last), last, excluded.last)",
             )?;
@@ -301,11 +324,24 @@ impl Database {
                     used.io,
                     used.gpu,
                     used.processes,
-                    used.last
+                    used.last,
+                    used.received,
+                    used.sent
                 ])?;
             }
         }
         transaction.commit()
+    }
+
+    /// The hours with usage and how many seconds of each were observed.
+    pub fn hours(&self, from: i64, to: i64) -> Result<Vec<(i64, f64)>> {
+        if !self.connection.table_exists(None, "hours")? {
+            return Ok(Vec::new());
+        }
+        let sql = "SELECT hour, seconds FROM hours WHERE hour >= ?1 AND hour < ?2 ORDER BY hour";
+        let mut query = self.connection.prepare(sql)?;
+        let rows = query.query_map([from, to], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
     }
 
     /// What programs used from one hour until another, the last one not included.
@@ -317,10 +353,17 @@ impl Database {
         let sql = "SELECT total(seconds), total(busy) FROM hours WHERE hour >= ?1 AND hour < ?2";
         let read = |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?));
         (totals.seconds, totals.busy) = self.connection.query_row(sql, [from, to], read)?;
-        let mut query = self.connection.prepare(
-            "SELECT program, sum(cpu), sum(io), sum(gpu), sum(processes), max(last) FROM usage
-            WHERE hour >= ?1 AND hour < ?2 GROUP BY program ORDER BY sum(cpu) DESC LIMIT ?3",
-        )?;
+        // An app that was not started since an update leaves a file without these columns.
+        let traffic = if self.connection.column_exists(None, "usage", "received")? {
+            "sum(received), sum(sent)"
+        } else {
+            "NULL, NULL"
+        };
+        let sql = format!(
+            "SELECT program, sum(cpu), sum(io), sum(gpu), sum(processes), max(last), {traffic} FROM usage
+            WHERE hour >= ?1 AND hour < ?2 GROUP BY program ORDER BY sum(cpu) DESC LIMIT ?3"
+        );
+        let mut query = self.connection.prepare(&sql)?;
         let rows = query.query_map(params![from, to, MAX_USED], |row| {
             let used = Used {
                 cpu: row.get(1)?,
@@ -328,6 +371,8 @@ impl Database {
                 gpu: row.get(3)?,
                 processes: row.get(4)?,
                 last: row.get(5)?,
+                received: row.get(6)?,
+                sent: row.get(7)?,
             };
             Ok((row.get_ref(0)?.as_str()?.into(), used))
         })?;
@@ -638,6 +683,8 @@ mod tests {
             gpu,
             processes: 1,
             last,
+            received: gpu,
+            sent: None,
         };
         let totals = |programs: [(&str, Used); 2]| UsageTotals {
             seconds: 60.0,
@@ -660,6 +707,7 @@ mod tests {
         );
         let a = both.programs["a"];
         assert_eq!((a.cpu, a.io, a.gpu), (5.0, 30.0, Some(1.0)));
+        assert_eq!((a.received, a.sent), (Some(1.0), None));
         assert_eq!((a.processes, a.last), (3, Some(5)));
         assert_eq!(database.usage(101, 101).unwrap(), UsageTotals::default());
 

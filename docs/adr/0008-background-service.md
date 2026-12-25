@@ -1,0 +1,35 @@
+# 0008: One optional background service on Windows
+
+Status: accepted by the owner, 25 December 2026
+
+## Context
+
+Three things that WinMon does need more than an ordinary program may do: traffic by program (the network events of
+Windows are for administrators), the processor's temperature (a driver), and recording while nobody is signed in. WinMon
+has three services for them. The owner wants all three things, and ResourceMon must keep working without them.
+
+## Decision
+
+- One service, `ResourceMonBackground`, from one small program without a window, `resourcemon-service`. It is off until the
+  user installs it in Preferences, and Windows then asks an administrator.
+- It takes **no requests**. It writes what it knows to a named pipe that others can only read, and to its own history
+  database. So nobody can make it do anything, and there is no protocol to attack.
+- The app, the command line and the MCP server read the pipe through the same collector as everything else. A missing service
+  means missing readings, as for any other reading.
+- History of the service is in the same format as that of the app, in a file of its own. For each minute and each hour,
+  the one that observed more counts. Nothing is added up twice.
+- Its program and history are in `ResourceMon Background` below Program Files, where only administrators can change
+  something. Only Windows, administrators and the user who installed it can read the history and the pipe.
+- It runs as the system account, because reading the driver and the network events needs that, and gives up all special
+  rights but two.
+- It works out traffic from sizes and process numbers only. Addresses and contents are not looked at.
+- The temperature comes from the PawnIO driver if that is installed. ResourceMon does not install it. The two signed modules
+  that the driver runs are part of the program; see [their note](../../crates/resourcemon-collectors/src/windows/background/modules/README.md).
+
+## Consequences
+
+- Another user of the same computer who wants this must install it again, and then the first one cannot read it any more.
+- What one user's programs do is recorded for the user who installed the service, as with any administrator's tool.
+- The service is not updated by itself. "Update or repair" in Preferences replaces it with the one beside the app.
+- Fans of the main board stay unavailable. They would need code for each kind of monitoring chip.
+- Version 5 of the database adds received and sent bytes to the usage of programs.

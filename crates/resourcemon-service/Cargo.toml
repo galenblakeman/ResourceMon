@@ -1,0 +1,16 @@
+[package]
+name = "resourcemon-service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+resourcemon-collectors.workspace = true
+resourcemon-core.workspace = true
+resourcemon-monitor.workspace = true
+resourcemon-storage.workspace = true
+
+[lints]
+workspace = true

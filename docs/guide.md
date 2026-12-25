@@ -64,6 +64,13 @@ Everything stays on this computer, in the folder of the settings.
 Each of these can be turned off in Preferences, and cleared there under History. Command lines and user names are never
 saved, except inside a memory file that you ask for.
 
+## Background service
+
+Windows only, and optional. Install it in Preferences under "Background service"; Windows asks for the permission of an
+administrator. Then ResourceMon also shows what each program receives and sends, and the processor's temperature if the
+PawnIO driver is installed. The service records trends and usage while the app is closed. "Remove the service" undoes it, and asks
+whether what it recorded should go too.
+
 ## Command line
 
 `resourcemon` alone opens a monitor in the terminal. Press ? there for its keys. `resourcemon help` lists the other
@@ -90,4 +97,5 @@ saved, so the app must have run. `claude mcp remove resourcemon` or `codex mcp r
 - A dash means that the system does not tell, or that a reading is not there yet. It never means zero.
 - Windows hides some facts about its own processes from programs without administrator rights.
 - Services, startup apps, crashes and process controls are only there on Windows, and connections on Windows and Linux.
-- The processor's temperature, the fans of the main board and network traffic by program are not there yet on Windows.
+- On Windows, network traffic by program and the processor's temperature need the background service; see below.
+- The fans of the main board are not there.

@@ -1,5 +1,6 @@
 //! Native Windows readings. All unsafe code in the workspace is in this module, behind safe functions.
 
+pub mod background;
 pub mod connections;
 pub mod contrast;
 pub mod control;
@@ -36,6 +37,7 @@ pub struct Platform {
     counters: Option<Counters>,
     adapters: gpu::Adapters,
     drives: drives::Drives,
+    background: background::Reader,
     rated_mhz: Option<u32>,
 }
 
@@ -81,6 +83,7 @@ impl Platform {
             counters,
             adapters: gpu::Adapters::default(),
             drives: drives::Drives::default(),
+            background: background::Reader::default(),
             rated_mhz: power::rated_mhz(),
         }
     }
@@ -91,6 +94,7 @@ impl Platform {
 
     pub fn collect(&mut self, system: &mut System, _seconds: f64) -> PlatformSample {
         let mut processes = self.processes.read();
+        let (temperature, traffic) = self.background.read();
         if let Some(processes) = &mut processes {
             let keys = processes.iter().map(|process| process.key);
             let programs = self.programs.find(keys);
@@ -100,11 +104,16 @@ impl Platform {
                 let window = windowed.get(&process.key.pid);
                 process.windowed = Some(window.is_some());
                 process.hung = Some(window == Some(&true));
+                let traffic = traffic.map(|all| all.get(&process.key.pid).copied());
+                let traffic = traffic.map(Option::unwrap_or_default);
+                process.usage.received = traffic.map(|(received, _)| received);
+                process.usage.sent = traffic.map(|(_, sent)| sent);
             }
         }
         let Some(counters) = &mut self.counters else {
             return PlatformSample {
                 processes,
+                temperature,
                 ..Default::default()
             };
         };
@@ -171,7 +180,7 @@ impl Platform {
             processes,
             gpus,
             clock_mhz,
-            temperature: None,
+            temperature,
             kernel,
             committed,
             commit_limit,

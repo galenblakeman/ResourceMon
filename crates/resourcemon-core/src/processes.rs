@@ -15,6 +15,7 @@ pub enum SortKey {
     Memory,
     GpuMemory,
     Io,
+    Network,
     Threads,
     Handles,
 }
@@ -29,6 +30,7 @@ impl SortKey {
             Self::Memory => usage.memory.map(|bytes| bytes as f64),
             Self::GpuMemory => usage.gpu_memory.map(|bytes| bytes as f64),
             Self::Io => usage.io(),
+            Self::Network => usage.network(),
             Self::Threads => usage.threads.map(f64::from),
             Self::Handles => usage.handles.map(f64::from),
         }

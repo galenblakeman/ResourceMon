@@ -56,16 +56,19 @@ struct Server<F> {
     live: Live<F>,
     /// The settings file of the app, which is beside its history.
     settings: Option<PathBuf>,
+    /// The history of the background service.
+    beside: Option<PathBuf>,
     /// Requests that take as long as they ask for: recordings one at a time, and a few samples.
     recording: Semaphore,
     sampling: Semaphore,
 }
 
 impl<F> Server<F> {
-    fn new(live: Live<F>, settings: Option<PathBuf>) -> Self {
+    fn new(live: Live<F>, settings: Option<PathBuf>, beside: Option<PathBuf>) -> Self {
         Self {
             live,
             settings,
+            beside,
             recording: Semaphore::new(1),
             sampling: Semaphore::new(4),
         }
@@ -453,7 +456,7 @@ fn filter(text: Option<String>) -> Result<String, String> {
 }
 
 fn recording(path: &Path) -> Result<Recording, String> {
-    Recording::open(path).map_err(|error| format!("The incident could not be opened: {error}."))
+    captures::open(path).map_err(|error| format!("The incident could not be opened: {error}."))
 }
 
 fn list(live: &Snapshot) -> &[ProcessSample] {
@@ -486,7 +489,10 @@ where
 {
     fn saved(&self) -> Result<Saved, String> {
         let path = self.settings.as_deref();
-        Saved::at(path.ok_or("There is no folder for settings.")?)
+        Ok(Saved {
+            beside: self.beside.clone(),
+            ..Saved::at(path.ok_or("There is no folder for settings.")?)?
+        })
     }
 
     /// They only decide which devices are selected, so damaged ones must not matter.
@@ -502,11 +508,13 @@ where
             (Some(Component::Normal(name)), None) => self.saved()?.captures().join(name),
             _ => local(file)?.to_owned(),
         };
-        if path
-            .extension()
-            .is_none_or(|ending| ending != captures::EXTENSION)
-        {
-            return Err(format!("Incident files end with .{}.", captures::EXTENSION));
+        let endings = [captures::EXTENSION, resourcemon_monitor::winmon::EXTENSION];
+        let ending = path.extension().unwrap_or_default();
+        if !endings.iter().any(|known| ending == *known) {
+            return Err(format!(
+                "Incident files end with .{}.",
+                endings.join(" or .")
+            ));
         }
         Ok(path)
     }
@@ -1334,7 +1342,11 @@ async fn main() -> ExitCode {
         .init();
     let live =
         Live::new(|| SystemCollector::new().expect("this operating system is not supported"));
-    let server = Server::new(live, settings::default_path());
+    let server = Server::new(
+        live,
+        settings::default_path(),
+        resourcemon_storage::background(),
+    );
     let (input, output) = rmcp::transport::stdio();
     let transport = AsyncRwTransport::new(input, output).with_max_line_length(MAX_REQUEST);
     let result = match server.serve(transport).await {
@@ -1407,7 +1419,7 @@ mod tests {
         async fn new(folder: &Path) -> Self {
             let (near, far) = tokio::io::duplex(1 << 20);
             let live = Live::new(|| Fake(0));
-            let server = Server::new(live, Some(folder.join("settings.toml")));
+            let server = Server::new(live, Some(folder.join("settings.toml")), None);
             tokio::spawn(async move {
                 let transport = tokio::io::split(far);
                 let service = server.serve(transport).await.unwrap();
@@ -1786,7 +1798,7 @@ mod tests {
         header
             .save(&captures.join("a.rmincident"), &samples)
             .unwrap();
-        let storage = Storage::open(folder.path(), || {});
+        let storage = Storage::open(folder.path(), None, || {});
         storage.record(header, samples);
         let trend = Trend {
             minute: milliseconds(now) / 60_000,

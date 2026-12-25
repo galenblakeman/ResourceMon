@@ -21,10 +21,20 @@ pub struct Used {
     pub io: f64,
     /// Seconds that its busiest engine worked.
     pub gpu: Option<f64>,
+    /// Bytes from and to networks. `None` if nobody counted them.
+    pub received: Option<f64>,
+    pub sent: Option<f64>,
     /// How many processes there were.
     pub processes: u32,
     /// When it last did something, in milliseconds since 1970.
     pub last: Option<i64>,
+}
+
+impl Used {
+    /// Bytes from and to networks.
+    pub fn network(&self) -> Option<f64> {
+        crate::model::sum([self.received, self.sent])
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -46,6 +56,27 @@ impl UsageTotals {
     /// Share of the busy time in percent.
     pub fn share(&self, used: &Used) -> Option<f64> {
         (self.busy > 0.0).then(|| (used.cpu / self.busy * 100.0).min(100.0))
+    }
+
+    /// Adds what was observed at another time.
+    pub fn add(&mut self, other: Self) {
+        fn join(a: &mut Option<f64>, b: Option<f64>) {
+            if let Some(b) = b {
+                *a.get_or_insert(0.0) += b;
+            }
+        }
+        self.seconds += other.seconds;
+        self.busy += other.busy;
+        for (name, more) in other.programs {
+            let used = self.program(&name);
+            used.cpu += more.cpu;
+            used.io += more.io;
+            join(&mut used.gpu, more.gpu);
+            join(&mut used.received, more.received);
+            join(&mut used.sent, more.sent);
+            used.processes = used.processes.saturating_add(more.processes);
+            used.last = used.last.max(more.last);
+        }
     }
 
     fn program(&mut self, name: &Arc<str>) -> &mut Used {
@@ -106,6 +137,14 @@ impl UsageMeter {
             used.io += io;
             if let Some(gpu) = gpu {
                 *used.gpu.get_or_insert(0.0) += gpu;
+            }
+            for (total, rate) in [
+                (&mut used.received, process.usage.received),
+                (&mut used.sent, process.usage.sent),
+            ] {
+                if let Some(rate) = rate {
+                    *total.get_or_insert(0.0) += rate.max(0.0) * seconds;
+                }
             }
             if cpu > 0.0 || io > 0.0 || gpu > Some(0.0) {
                 used.last = time.or(used.last);

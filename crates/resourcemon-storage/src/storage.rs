@@ -2,7 +2,7 @@
 
 use std::{
     fs::{self, File, TryLockError},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
         mpsc::{self, Receiver, SyncSender},
@@ -18,6 +18,7 @@ use resourcemon_core::{
 use crate::{
     Header, Recording,
     database::{Bounds, Database, Kinds},
+    merge,
     recording::Names,
 };
 
@@ -67,6 +68,12 @@ struct Problems {
 
 type Shared = Arc<Mutex<Problems>>;
 
+/// The folder in which the background service of this computer keeps its history. It may not exist.
+pub fn background() -> Option<PathBuf> {
+    let programs = std::env::var_os("ProgramFiles").filter(|_| cfg!(windows))?;
+    Some(Path::new(&programs).join("ResourceMon Background/history"))
+}
+
 /// Saves readings in the background, and reads them back.
 pub struct Storage {
     sender: Option<SyncSender<Work>>,
@@ -75,14 +82,15 @@ pub struct Storage {
 }
 
 impl Storage {
-    /// Keeps its files in `folder`. `wake` is called after each piece of work that was asked for.
-    pub fn open(folder: &Path, wake: impl Fn() + Send + 'static) -> Self {
+    /// Keeps its files in `folder`, and also reads what is saved in the folder `beside`. `wake` is called after each
+    /// piece of work that was asked for.
+    pub fn open(folder: &Path, beside: Option<PathBuf>, wake: impl Fn() + Send + 'static) -> Self {
         let (sender, work) = mpsc::sync_channel(QUEUE);
         let problems = Shared::default();
         let (folder, shared) = (folder.to_owned(), problems.clone());
         let thread = thread::Builder::new()
             .name("storage".into())
-            .spawn(move || run(&folder, &work, &shared, &wake));
+            .spawn(move || run(&folder, beside.as_deref(), &work, &shared, &wake));
         if let Err(error) = &thread {
             let problem = format!("History is not saved: {error}");
             set(&problems, |problems| problems.opening = Some(problem));
@@ -197,48 +205,68 @@ impl Storage {
 }
 
 /// Reads saved history while the app may be writing it.
-pub struct Reader(Database);
+pub struct Reader {
+    own: Option<Database>,
+    beside: Option<Database>,
+}
 
 impl Reader {
-    /// `None` if nothing was ever saved in this folder.
-    pub fn open(folder: &Path) -> Result<Option<Self>, String> {
+    /// `None` if nothing was ever saved, neither in this folder nor in the one `beside`.
+    pub fn open(folder: &Path, beside: Option<&Path>) -> Result<Option<Self>, String> {
         let path = folder.join("history.db");
-        if !path.exists() {
-            return Ok(None);
-        }
-        let database = Database::open_to_read(&path);
-        let database = database.map_err(|error| format!("History could not be read: {error}."))?;
-        Ok(Some(Self(database)))
+        let own = path.exists().then(|| Database::open_to_read(&path));
+        let own = own.transpose();
+        let own = own.map_err(|error| format!("History could not be read: {error}."))?;
+        let beside = merge::beside(beside);
+        Ok((own.is_some() || beside.is_some()).then_some(Self { own, beside }))
     }
 
-    /// As [`Storage::restore`].
+    fn both(&self) -> [Option<&Database>; 2] {
+        [self.own.as_ref(), self.beside.as_ref()]
+    }
+
+    /// As [`Storage::restore`]. Only the app saves every reading.
     pub fn restore(&self, since: SystemTime, started: SystemTime) -> Result<Recording, String> {
-        restore(&self.0, since, started).map_err(|error| error.to_string())
+        let Some(own) = &self.own else {
+            return Ok(Recording::default());
+        };
+        restore(own, since, started).map_err(|error| error.to_string())
     }
 
     /// As [`Storage::trends`].
     pub fn trends(&self, measure: &str, from: i64) -> Result<Vec<Trend>, String> {
-        let trends = self.0.trends(measure, from);
-        trends.map_err(|error| error.to_string())
+        merge::trends(self.both(), measure, from).map_err(|error| error.to_string())
     }
 
     /// What programs used from one hour until another, counted since 1970. The last one is not included.
     pub fn usage(&self, from: i64, to: i64) -> Result<UsageTotals, String> {
-        self.0.usage(from, to).map_err(|error| error.to_string())
+        merge::usage(self.both(), from, to).map_err(|error| error.to_string())
     }
 
-    /// What addresses answered from one minute until another. The last one is not included.
+    /// What addresses answered from one minute until another. The last one is not included. Only the app asks them.
     pub fn probes(&self, from: i64, to: i64) -> Result<Vec<Probes>, String> {
-        self.0.probes(from, to).map_err(|error| error.to_string())
+        let Some(own) = &self.own else {
+            return Ok(Vec::new());
+        };
+        own.probes(from, to).map_err(|error| error.to_string())
     }
 
     /// As [`Storage::growing`].
     pub fn growing(&self) -> Result<Growing, String> {
-        self.0.growing().map_err(|error| error.to_string())
+        merge::growing(self.both()).map_err(|error| error.to_string())
     }
 
+    /// What the app itself saved.
     pub fn bounds(&self) -> Result<Bounds, String> {
-        self.0.bounds().map_err(|error| error.to_string())
+        let bounds = self.own.as_ref().map(Database::bounds).transpose();
+        let bounds = bounds.map_err(|error| error.to_string())?;
+        Ok(bounds.unwrap_or_default())
+    }
+
+    /// What the background service saved, if it did.
+    pub fn background(&self) -> Result<Option<Bounds>, String> {
+        let bounds = self.beside.as_ref().map(Database::bounds).transpose();
+        bounds.map_err(|error| error.to_string())
     }
 }
 
@@ -257,7 +285,13 @@ fn set(problems: &Shared, change: impl FnOnce(&mut Problems)) {
     change(&mut problems.lock().unwrap_or_else(PoisonError::into_inner));
 }
 
-fn run(folder: &Path, work: &Receiver<Work>, problems: &Shared, wake: &dyn Fn()) {
+fn run(
+    folder: &Path,
+    beside: Option<&Path>,
+    work: &Receiver<Work>,
+    problems: &Shared,
+    wake: &dyn Fn(),
+) {
     let mut opened = match open(folder) {
         Ok((opened, aside)) => {
             if let Some(aside) = aside {
@@ -286,7 +320,7 @@ fn run(folder: &Path, work: &Receiver<Work>, problems: &Shared, wake: &dyn Fn())
             wake();
             continue;
         };
-        let result = perform(database, work);
+        let result = perform(database, beside, work);
         if let Err(error) = &result {
             tracing::warn!("history: {error}");
         }
@@ -317,7 +351,7 @@ fn open(folder: &Path) -> Result<((Database, File), Option<String>), String> {
     Ok(((database, lock), aside))
 }
 
-fn perform(database: &mut Database, work: Work) -> Result<(), String> {
+fn perform(database: &mut Database, beside: Option<&Path>, work: Work) -> Result<(), String> {
     let text = |error: rusqlite::Error| error.to_string();
     let now = milliseconds(SystemTime::now());
     let clean = |database: &Database| {
@@ -359,7 +393,9 @@ fn perform(database: &mut Database, work: Work) -> Result<(), String> {
             from,
             reply,
         } => {
-            let _ = reply.try_send(database.trends(measure, from).map_err(text)?);
+            let service = merge::beside(beside);
+            let both = [Some(&*database), service.as_ref()];
+            let _ = reply.try_send(merge::trends(both, measure, from).map_err(text)?);
             Ok(())
         }
         Work::Probes(minutes) => database
@@ -379,7 +415,9 @@ fn perform(database: &mut Database, work: Work) -> Result<(), String> {
             .and_then(|()| clean(database))
             .map_err(text),
         Work::ReadGrowing(reply) => {
-            let _ = reply.try_send(database.growing().map_err(text)?);
+            let service = merge::beside(beside);
+            let both = [Some(&*database), service.as_ref()];
+            let _ = reply.try_send(merge::growing(both).map_err(text)?);
             Ok(())
         }
         Work::Clear(kinds) => database.clear(kinds).map_err(text),
@@ -450,11 +488,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let now = SystemTime::now();
         let ago = |seconds: u64| now - Duration::from_secs(seconds);
-        let storage = Storage::open(folder.path(), || {});
+        let storage = Storage::open(folder.path(), None, || {});
         storage.record(header(), vec![sample(1.0, ago(90)), sample(2.0, ago(89))]);
         // Closing finishes the work.
         drop(storage);
-        let storage = Storage::open(folder.path(), || {});
+        let storage = Storage::open(folder.path(), None, || {});
         // The clock was set back between these two.
         storage.record(header(), vec![sample(0.0, ago(60)), sample(1.0, ago(95))]);
         let restored = storage.restore(ago(300), now).recv_timeout(SOON).unwrap();
@@ -477,7 +515,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let now = SystemTime::now();
         let hours = |hours: u64| now - Duration::from_secs(hours * 3_600);
-        let storage = Storage::open(folder.path(), || {});
+        let storage = Storage::open(folder.path(), None, || {});
         storage.record(header(), vec![sample(1.0, hours(2))]);
         let minute = milliseconds(now) / 60_000;
         let trend = |minute| {
@@ -502,25 +540,28 @@ mod tests {
     #[test]
     fn others_can_read_while_the_app_writes() {
         let folder = tempfile::tempdir().unwrap();
-        assert!(Reader::open(folder.path()).unwrap().is_none());
+        assert!(Reader::open(folder.path(), None).unwrap().is_none());
         let now = SystemTime::now();
-        let storage = Storage::open(folder.path(), || {});
+        let storage = Storage::open(folder.path(), None, || {});
         storage.record(header(), vec![sample(1.0, now)]);
         // The answer comes after the recording is saved.
         let since = now - Duration::from_secs(60);
         storage.restore(since, now).recv_timeout(SOON).unwrap();
-        let reader = Reader::open(folder.path()).unwrap().unwrap();
+        let reader = Reader::open(folder.path(), None).unwrap().unwrap();
         assert_eq!(reader.restore(since, now).unwrap().samples.len(), 1);
         assert_eq!(reader.bounds().unwrap().newest, Some(milliseconds(now)));
-        assert!(reader.0.clear(Kinds::default()).is_err(), "it cannot write");
+        assert!(
+            reader.own.unwrap().clear(Kinds::default()).is_err(),
+            "it cannot write"
+        );
     }
 
     #[test]
     fn a_second_instance_saves_nothing() {
         let folder = tempfile::tempdir().unwrap();
-        let first = Storage::open(folder.path(), || {});
+        let first = Storage::open(folder.path(), None, || {});
         first.trends("cpu", 0).recv_timeout(SOON).unwrap();
-        let second = Storage::open(folder.path(), || {});
+        let second = Storage::open(folder.path(), None, || {});
         // The wait ends without an answer.
         assert!(second.trends("cpu", 0).recv_timeout(SOON).is_err());
         assert!(second.notice().unwrap().contains("another ResourceMon"));
@@ -533,7 +574,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("file");
         fs::write(&file, "").unwrap();
-        let storage = Storage::open(&file, || {});
+        let storage = Storage::open(&file, None, || {});
         assert!(storage.trends("cpu", 0).recv_timeout(SOON).is_err());
         assert!(storage.problem().unwrap().contains("not saved"));
     }

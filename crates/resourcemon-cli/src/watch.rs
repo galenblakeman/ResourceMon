@@ -48,7 +48,7 @@ const ACCENT: Color = Color::Indexed(44);
 
 const HELP: &str = "\
 F1 to F4, Tab    Processes, Services, Connections, Usage
-1 to 8           Sort by the column with that number. Again: the other way round, for processes
+1 to 9           Sort by the column with that number. Again: the other way round, for processes
 /                Search. Enter keeps the text, Esc clears it
 Up, Down, Page Up, Page Down, Home, End
                  Choose a row
@@ -389,7 +389,7 @@ impl Monitor {
                 cells.push(process.key.pid.to_string());
             }
             cells.extend(
-                SORTS[..7]
+                SORTS[..8]
                     .iter()
                     .map(|(_, key)| amount(*key, key.value(&row.usage))),
             );
@@ -414,17 +414,17 @@ impl Monitor {
             head.push("PID".into());
         }
         let names = [
-            "CPU", "Memory", "GPU", "I/O", "Threads", "Handles", "GPU mem",
+            "CPU", "Memory", "GPU", "I/O", "Network", "Threads", "Handles", "GPU mem",
         ];
         let names = names.iter().enumerate();
         head.extend(names.map(|(place, name)| format!("{} {name}", place + 1)));
-        head[0] = "8 Name".into();
+        head[0] = "9 Name".into();
         let sorted = match self.query.sort {
             SortKey::Name => Some(0),
             SortKey::Pid => (!grouped).then_some(1),
             key => {
                 let place = SORTS.iter().position(|(_, known)| *known == key);
-                place.map(|place| place + head.len() - 7)
+                place.map(|place| place + head.len() - 8)
             }
         };
         List {
@@ -457,7 +457,7 @@ impl Monitor {
             if app.processes > 1 {
                 name += &format!(" ×{}", app.processes);
             }
-            let values = SORTS[..7]
+            let values = SORTS[..8]
                 .iter()
                 .map(|(_, key)| amount(*key, app.value(*key)));
             Entry {
@@ -572,15 +572,16 @@ impl Monitor {
             "1 CPU time",
             "Share",
             "2 I/O",
-            "3 GPU time",
-            "4 Processes",
-            "5 Last active",
+            "3 Network",
+            "4 GPU time",
+            "5 Processes",
+            "6 Last active",
         ];
         let seconds = answer["observed_seconds"].as_f64();
         Ok(List {
             head: head.map(String::from).into(),
             left: 1,
-            sorted: Some([1, 3, 4, 5, 6][self.usage_sort]),
+            sorted: Some([1, 3, 4, 5, 6, 7][self.usage_sort]),
             rows: rows.collect(),
             note: format!("Added up for {}", format::spent(seconds)),
         })
@@ -694,12 +695,12 @@ impl Monitor {
             (']', _) => self.pause(1),
             ('{', _) => self.pause(-60),
             ('}', _) => self.pause(60),
-            ('1'..='8', Tab::Processes) => {
+            ('1'..='9', Tab::Processes) => {
                 let key = SORTS[c as usize - '1' as usize].1;
                 self.query.sort_by(key);
             }
             ('1'..='4', Tab::Services) => self.service_sort = c as usize - '1' as usize,
-            ('1'..='5', Tab::Usage) => self.usage_sort = c as usize - '1' as usize,
+            ('1'..='6', Tab::Usage) => self.usage_sort = c as usize - '1' as usize,
             ('g', Tab::Processes) => {
                 self.query.view = match self.query.view {
                     View::Grouped => View::Individual,
@@ -1120,7 +1121,7 @@ fn amount(key: SortKey, value: Option<f64>) -> String {
     match key {
         SortKey::Cpu | SortKey::Gpu => format::percent(value.map(|value| value as f32)),
         SortKey::Memory | SortKey::GpuMemory => format::bytes(value.map(|value| value as u64)),
-        SortKey::Io => format::rate(value),
+        SortKey::Io | SortKey::Network => format::rate(value),
         _ => value.map_or(format::MISSING.into(), |value| format::count(value as u64)),
     }
 }

@@ -16,20 +16,30 @@ pub const MAX_DETAIL: Duration = Duration::from_secs(3_600);
 /// The settings of the app and the folder with its files.
 pub struct Saved {
     pub folder: PathBuf,
+    /// The folder of the background service.
+    pub beside: Option<PathBuf>,
     pub settings: Monitoring,
 }
 
 impl Saved {
     pub fn open() -> Result<Self, String> {
-        Self::at(&settings::default_path().ok_or("There is no folder for settings.")?)
+        let path = settings::default_path().ok_or("There is no folder for settings.")?;
+        Ok(Self {
+            beside: resourcemon_storage::background(),
+            ..Self::at(&path)?
+        })
     }
 
-    /// With another settings file than that of the app.
+    /// With another settings file than that of the app, and without the background service.
     pub fn at(path: &Path) -> Result<Self, String> {
         let settings = Monitoring::load(path)
             .map_err(|error| format!("The settings of ResourceMon could not be read: {error}."))?;
         let folder = path.parent().unwrap_or(path).to_owned();
-        Ok(Self { folder, settings })
+        Ok(Self {
+            folder,
+            beside: None,
+            settings,
+        })
     }
 
     pub fn captures(&self) -> PathBuf {
@@ -37,8 +47,8 @@ impl Saved {
     }
 
     pub fn reader(&self) -> Result<Reader, String> {
-        let reader = Reader::open(&self.folder)?;
-        reader.ok_or_else(|| "The ResourceMon app has not saved any history yet.".into())
+        let reader = Reader::open(&self.folder, self.beside.as_deref())?;
+        reader.ok_or_else(|| "ResourceMon has not saved any history yet.".into())
     }
 
     /// Every reading since a time, at most [`MAX_DETAIL`] ago. Its elapsed seconds count from `now`, so they are

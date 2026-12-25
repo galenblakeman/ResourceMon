@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::Apps;
 
 /// Everything read in one pass.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     pub info: Arc<SystemInfo>,
     pub system: SystemSample,
@@ -211,6 +211,9 @@ pub struct Usage {
     /// Bytes per second from and to files, networks and devices.
     pub read: Option<f64>,
     pub write: Option<f64>,
+    /// Bytes per second from and to networks. Only the background service can tell.
+    pub received: Option<f64>,
+    pub sent: Option<f64>,
     pub threads: Option<u32>,
     pub handles: Option<u32>,
 }
@@ -218,6 +221,10 @@ pub struct Usage {
 impl Usage {
     pub fn io(&self) -> Option<f64> {
         sum([self.read, self.write])
+    }
+
+    pub fn network(&self) -> Option<f64> {
+        sum([self.received, self.sent])
     }
 }
 
@@ -297,7 +304,7 @@ fn percent(used: u64, total: u64) -> Option<f32> {
 }
 
 /// Adds the available values. `None` only when nothing is available.
-fn sum(values: impl IntoIterator<Item = Option<f64>>) -> Option<f64> {
+pub(crate) fn sum(values: impl IntoIterator<Item = Option<f64>>) -> Option<f64> {
     values.into_iter().flatten().reduce(|a, b| a + b)
 }
 

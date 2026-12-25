@@ -1,0 +1,368 @@
+//! What the service publishes: a short text for whoever opens the pipe, and nothing in the other direction.
+
+use std::{
+    collections::HashMap,
+    fmt::Write as _,
+    fs::{File, OpenOptions},
+    io::{Read, Write as _},
+    os::windows::{
+        fs::OpenOptionsExt,
+        io::{AsRawHandle, FromRawHandle},
+    },
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
+};
+
+use windows::{
+    Win32::{
+        Foundation::{ERROR_PIPE_CONNECTED, HANDLE},
+        Storage::FileSystem::{
+            FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAGS_AND_ATTRIBUTES, PIPE_ACCESS_OUTBOUND,
+            SECURITY_IDENTIFICATION,
+        },
+        System::Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId,
+            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+        },
+    },
+    core::PCWSTR,
+};
+
+use super::{Access, wide};
+
+const PIPE: &str = r"\\.\pipe\ResourceMonBackground";
+const FIRST: &str = "resourcemon 1";
+const MAX_PROCESSES: usize = 8_192;
+const MAX_NOTES: usize = 8;
+const MAX_TEXT: usize = 512 << 10;
+/// Windows and administrators do everything. One user reads.
+const WHO: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;";
+
+/// What the service reads all the time.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Live {
+    /// Seconds since the service started, for rates.
+    pub elapsed: f64,
+    /// Degrees Celsius.
+    pub processor: Option<f32>,
+    /// Bytes received and sent since the service started, by process ID. `None` when they cannot be counted.
+    pub traffic: Option<HashMap<u32, (u64, u64)>>,
+    /// Why something is missing, for people.
+    pub notes: Vec<String>,
+}
+
+/// Received and sent bytes per second, by process ID.
+pub type Rates = HashMap<u32, (f64, f64)>;
+
+/// Turns what the service publishes into rates.
+#[derive(Default)]
+pub struct Reader {
+    last: Option<Live>,
+    rates: Option<Rates>,
+}
+
+impl Reader {
+    /// The processor's temperature, and the traffic of the processes that had any.
+    pub fn read(&mut self) -> (Option<f32>, Option<&Rates>) {
+        self.take(read())
+    }
+
+    fn take(&mut self, live: Option<Live>) -> (Option<f32>, Option<&Rates>) {
+        let Some(live) = live else {
+            *self = Self::default();
+            return (None, None);
+        };
+        let before = self.last.as_ref();
+        // The service may not have counted again since the last time. Then the last rates still count.
+        if before.is_none_or(|last| last.elapsed != live.elapsed) {
+            self.rates = live.traffic.as_ref().and_then(|now| {
+                let last = before?;
+                let seconds = Some(live.elapsed - last.elapsed).filter(|seconds| *seconds > 0.0)?;
+                let last = last.traffic.as_ref()?;
+                let rates = now.iter().map(|(pid, now)| {
+                    let (received, sent) = last.get(pid).copied().unwrap_or_default();
+                    // Counting begins again when another process gets the ID.
+                    let rate =
+                        |now: u64, last| now.checked_sub(last).unwrap_or(now) as f64 / seconds;
+                    (*pid, (rate(now.0, received), rate(now.1, sent)))
+                });
+                Some(rates.collect())
+            });
+        }
+        let last = self.last.insert(live);
+        (last.processor, self.rates.as_ref())
+    }
+}
+
+impl Live {
+    fn text(&self) -> String {
+        let mut text = format!("{FIRST}\nelapsed {:.3}\n", self.elapsed);
+        if let Some(celsius) = self.processor {
+            let _ = writeln!(text, "processor {celsius:.2}");
+        }
+        for note in self.notes.iter().take(MAX_NOTES) {
+            let note = note.replace(char::is_control, " ");
+            let _ = writeln!(text, "note {}", note.chars().take(200).collect::<String>());
+        }
+        if let Some(traffic) = &self.traffic {
+            text += "traffic\n";
+            for (pid, (received, sent)) in traffic.iter().take(MAX_PROCESSES) {
+                let _ = writeln!(text, "{pid} {received} {sent}");
+            }
+        }
+        text += "end\n";
+        text
+    }
+
+    /// `None` for anything that the service would not write.
+    fn parse(text: &str) -> Option<Self> {
+        let mut lines = text.strip_suffix("end\n")?.lines();
+        if lines.next()? != FIRST {
+            return None;
+        }
+        let elapsed: f64 = lines.next()?.strip_prefix("elapsed ")?.parse().ok()?;
+        let mut live = Self {
+            elapsed: Some(elapsed).filter(|elapsed| elapsed.is_finite() && *elapsed >= 0.0)?,
+            ..Default::default()
+        };
+        for line in lines {
+            if let Some(celsius) = line.strip_prefix("processor ") {
+                let celsius: f32 = celsius.parse().ok()?;
+                live.processor = (0.0 < celsius && celsius < 150.0).then_some(celsius);
+            } else if let Some(note) = line.strip_prefix("note ") {
+                if live.notes.len() == MAX_NOTES {
+                    return None;
+                }
+                live.notes.push(note.to_owned());
+            } else if line == "traffic" {
+                live.traffic = Some(HashMap::new());
+            } else {
+                let mut numbers = line.split(' ');
+                let mut number = || numbers.next()?.parse::<u64>().ok();
+                let (pid, received, sent) = (number()?, number()?, number()?);
+                let traffic = live.traffic.as_mut()?;
+                if traffic.len() == MAX_PROCESSES {
+                    return None;
+                }
+                traffic.insert(u32::try_from(pid).ok()?, (received, sent));
+            }
+        }
+        Some(live)
+    }
+}
+
+/// What the service published last. `None` when it does not run.
+pub fn read() -> Option<Live> {
+    /// Whom to believe. Asking for it takes longer than reading.
+    static KNOWN: AtomicU32 = AtomicU32::new(0);
+    read_from(PIPE, |server| {
+        if KNOWN.load(Ordering::Relaxed) != server {
+            // Any program can use the name while the service does not run, and could then never answer.
+            if super::install::process() != Some(server) {
+                return false;
+            }
+            KNOWN.store(server, Ordering::Relaxed);
+        }
+        true
+    })
+}
+
+fn read_from(name: &str, trust: impl Fn(u32) -> bool) -> Option<Live> {
+    // Whoever is at the other end learns who asks, but cannot act for them.
+    let pipe = OpenOptions::new()
+        .read(true)
+        .security_qos_flags(SECURITY_IDENTIFICATION.0)
+        .open(name)
+        .ok()?;
+    let mut server = 0;
+    // SAFETY: the handle is open, and the number outlives the call.
+    unsafe { GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut server) }.ok()?;
+    if !trust(server) {
+        return None;
+    }
+    let mut text = String::new();
+    pipe.take(MAX_TEXT as u64).read_to_string(&mut text).ok()?;
+    Live::parse(&text)
+}
+
+/// Gives everyone who opens the pipe the present text.
+pub struct Publisher(Arc<Mutex<String>>);
+
+impl Publisher {
+    pub fn start(user: &str) -> Result<Self, String> {
+        Self::at(PIPE, &format!("{WHO}{user})"))
+    }
+
+    fn at(name: &'static str, who: &str) -> Result<Self, String> {
+        let text = Arc::new(Mutex::new(Live::default().text()));
+        let published = text.clone();
+        let failed = |error: windows::core::Error| format!("The pipe: {}", error.message());
+        let access = Access::new(who).map_err(failed)?;
+        // Fails if another program already uses the name.
+        let first = create(name, &access, true).map_err(failed)?.0 as usize;
+        // The descriptor and the handle move to the thread as they are.
+        let descriptor = access.0.0 as usize;
+        std::mem::forget(access);
+        std::thread::Builder::new()
+            .name("pipe".into())
+            .spawn(move || {
+                let access = Access(windows::Win32::Security::PSECURITY_DESCRIPTOR(
+                    descriptor as _,
+                ));
+                let mut next = HANDLE(first as _);
+                loop {
+                    // SAFETY: the handle is open and nothing else uses it.
+                    let connected = unsafe { ConnectNamedPipe(next, None) };
+                    let connected = match connected {
+                        Ok(()) => true,
+                        Err(error) => error.code() == ERROR_PIPE_CONNECTED.to_hresult(),
+                    };
+                    // The next one exists before this one closes, so that nobody else can take the name.
+                    let Ok(following) = create(name, &access, false) else {
+                        std::thread::sleep(Duration::from_secs(1));
+                        // SAFETY: as above.
+                        let _ = unsafe { DisconnectNamedPipe(next) };
+                        continue;
+                    };
+                    // SAFETY: the handle is open, and from here on belongs to the file alone.
+                    let mut pipe = unsafe { File::from_raw_handle(next.0) };
+                    next = following;
+                    if connected {
+                        let text = published.lock().unwrap_or_else(PoisonError::into_inner);
+                        let text = text.clone();
+                        // The buffer has room for all of it, so this does not wait for the reader.
+                        let _ = pipe.write_all(text.as_bytes());
+                    }
+                }
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(Self(text))
+    }
+
+    pub fn set(&self, live: &Live) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = live.text();
+    }
+}
+
+fn create(name: &str, access: &Access, first: bool) -> windows::core::Result<HANDLE> {
+    let first = if first {
+        FILE_FLAG_FIRST_PIPE_INSTANCE
+    } else {
+        FILE_FLAGS_AND_ATTRIBUTES(0)
+    };
+    // SAFETY: the name ends with zero, and it and the descriptor outlive the call.
+    let pipe = unsafe {
+        CreateNamedPipeW(
+            PCWSTR(wide(name).as_ptr()),
+            PIPE_ACCESS_OUTBOUND | first,
+            PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            MAX_TEXT as u32,
+            0,
+            0,
+            Some(&access.attributes()),
+        )
+    };
+    if pipe.is_invalid() {
+        return Err(windows::core::Error::from_thread());
+    }
+    Ok(pipe)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_the_service_writes_is_read() {
+        let live = Live {
+            elapsed: 12.5,
+            processor: Some(64.25),
+            traffic: Some(HashMap::from([(4, (1, 2)), (90, (u64::MAX, 0))])),
+            notes: vec!["no driver".into()],
+        };
+        assert_eq!(Live::parse(&live.text()), Some(live.clone()));
+        assert_eq!(Live::parse(&Live::default().text()), Some(Live::default()));
+        let text = live.text();
+        assert_eq!(Live::parse(&text[..text.len() - 2]), None, "cut off");
+        for bad in [
+            "",
+            "end\n",
+            "resourcemon 2\nelapsed 1\nend\n",
+            "resourcemon 1\nelapsed NaN\nend\n",
+            "resourcemon 1\nelapsed 1\n4 1 2\nend\n",
+            "resourcemon 1\nelapsed 1\ntraffic\n-4 1 2\nend\n",
+            "resourcemon 1\nelapsed 1\ntraffic\n4 1\nend\n",
+        ] {
+            assert_eq!(Live::parse(bad), None, "{bad:?}");
+        }
+        let hot = "resourcemon 1\nelapsed 1\nprocessor 900\nend\n";
+        assert_eq!(Live::parse(hot).unwrap().processor, None);
+    }
+
+    #[test]
+    fn counters_become_rates() {
+        let live = |elapsed, traffic: &[(u32, (u64, u64))]| {
+            Some(Live {
+                elapsed,
+                processor: Some(50.0),
+                traffic: Some(traffic.iter().copied().collect()),
+                ..Default::default()
+            })
+        };
+        let mut reader = Reader::default();
+        let one = |first, second| Some(Rates::from([(7, (first, second))]));
+        let first = reader.take(live(1.0, &[(7, (100, 10))]));
+        assert_eq!(first, (Some(50.0), None), "one reading has no rate");
+        let now = reader.take(live(3.0, &[(7, (300, 10))]));
+        assert_eq!(now.1.cloned(), one(100.0, 0.0));
+        let same = reader.take(live(3.0, &[(7, (300, 10))]));
+        assert_eq!(
+            same.1.cloned(),
+            one(100.0, 0.0),
+            "nothing was counted since"
+        );
+        let again = reader.take(live(4.0, &[(7, (50, 10))]));
+        assert_eq!(
+            again.1.cloned(),
+            one(50.0, 0.0),
+            "another process has the ID"
+        );
+        // The service started again.
+        assert_eq!(reader.take(live(0.5, &[(7, (50, 10))])).1, None);
+        assert_eq!(reader.take(None), (None, None));
+    }
+
+    #[test]
+    fn everyone_who_opens_the_pipe_gets_the_present_text() {
+        const NAME: &str = r"\\.\pipe\ResourceMonTest";
+        let trust = |server| server == std::process::id();
+        assert_eq!(read_from(NAME, trust), None, "nobody publishes");
+        let who = "D:P(A;;GA;;;WD)";
+        let publisher = Publisher::at(NAME, who).unwrap();
+        assert!(Publisher::at(NAME, who).is_err(), "the name is taken");
+        // Someone who connects and never reads holds up nobody.
+        let _idle = OpenOptions::new().read(true).open(NAME).unwrap();
+        for elapsed in [1.0, 2.0, 3.0] {
+            let traffic = (0..5_000).map(|pid| (pid, (u64::MAX, u64::MAX))).collect();
+            let live = Live {
+                elapsed,
+                processor: None,
+                traffic: Some(traffic),
+                notes: Vec::new(),
+            };
+            publisher.set(&live);
+            let read = (0..100).find_map(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                read_from(NAME, trust)
+            });
+            assert_eq!(read, Some(live));
+        }
+        assert_eq!(read_from(NAME, |_| false), None, "not the service");
+        let write = OpenOptions::new().write(true).open(NAME);
+        assert!(write.is_err(), "nothing can be sent to it");
+    }
+}

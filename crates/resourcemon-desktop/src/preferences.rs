@@ -46,15 +46,19 @@ enum Section {
     Devices,
     History,
     Captures,
+    #[cfg(windows)]
+    Service,
 }
 
 impl Section {
-    const ALL: [(Self, &str); 5] = [
+    const ALL: &[(Self, &str)] = &[
         (Self::General, "General"),
         (Self::Appearance, "Appearance"),
         (Self::Devices, "Monitored devices"),
         (Self::History, "History"),
         (Self::Captures, "Automatic captures"),
+        #[cfg(windows)]
+        (Self::Service, "Background service"),
     ];
 }
 
@@ -71,6 +75,8 @@ pub struct Preferences {
     sign_in: [bool; 2],
     #[cfg(windows)]
     sign_in_problem: Option<String>,
+    #[cfg(windows)]
+    service: crate::service::ServicePage,
     section: Section,
     /// Whether Appearance shows its gauges tab.
     gauges: bool,
@@ -115,6 +121,8 @@ impl Preferences {
             sign_in: [resourcemon_collectors::starts_itself(NAME); 2],
             #[cfg(windows)]
             sign_in_problem: None,
+            #[cfg(windows)]
+            service: Default::default(),
             section: Section::General,
             gauges: false,
             example: example(),
@@ -239,7 +247,7 @@ impl Preferences {
 
     fn sections(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 4.0;
-        for (section, name) in Section::ALL {
+        for &(section, name) in Section::ALL {
             let selected = self.section == section;
             let button =
                 Button::selectable(selected, name).min_size(vec2(ui.available_width(), 36.0));
@@ -264,6 +272,8 @@ impl Preferences {
             Section::Devices => self.devices(ui, sample),
             Section::History => self.history(ui),
             Section::Captures => self.captures(ui, sample),
+            #[cfg(windows)]
+            Section::Service => self.service.show(ui),
         }
     }
 

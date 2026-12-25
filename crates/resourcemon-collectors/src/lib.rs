@@ -167,6 +167,16 @@ pub fn service_helper() -> Option<i32> {
     None
 }
 
+/// The service that some readings and the recording while the app is closed need.
+#[cfg(windows)]
+pub mod background {
+    pub use super::platform::background::{
+        Live, NAME, Processor, Publisher, Stop, Traffic,
+        install::{Change, State, ask, change, history, is_user, state},
+        read, run,
+    };
+}
+
 /// What starts when someone signs in. Reads files, so it can take a second. `None` on systems other than Windows.
 pub fn startup() -> Option<Startup> {
     #[cfg(windows)]

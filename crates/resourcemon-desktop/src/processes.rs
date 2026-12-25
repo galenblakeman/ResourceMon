@@ -39,19 +39,21 @@ const NAME: f32 = 190.0;
 
 /// The readings in the order of their columns, with the width of each. A narrow window leaves out the last ones of
 /// [`LEAVE_OUT`] first.
-const COLUMNS: [(SortKey, &str, f32); 7] = [
+const COLUMNS: [(SortKey, &str, f32); 8] = [
     (SortKey::Cpu, "CPU", 66.0),
     (SortKey::Gpu, "GPU", 62.0),
     (SortKey::Memory, "Memory", 84.0),
     (SortKey::GpuMemory, "GPU mem", 84.0),
     (SortKey::Io, "I/O", 84.0),
+    (SortKey::Network, "Network", 84.0),
     (SortKey::Threads, "Threads", 70.0),
     (SortKey::Handles, "Handles", 76.0),
 ];
-const LEAVE_OUT: [SortKey; 5] = [
+const LEAVE_OUT: [SortKey; 6] = [
     SortKey::Handles,
     SortKey::Threads,
     SortKey::GpuMemory,
+    SortKey::Network,
     SortKey::Io,
     SortKey::Gpu,
 ];
@@ -1408,7 +1410,7 @@ mod tests {
         };
         assert_eq!(keys(&full, 1_000.0).len(), 7);
         let narrow = keys(&full, 560.0);
-        assert!(narrow.len() < 7 && narrow.contains(&SortKey::Cpu));
+        assert!(narrow.len() < 8 && narrow.contains(&SortKey::Cpu));
         assert_eq!(keys(&full, 0.0), [SortKey::Cpu, SortKey::Memory]);
         let none = Usage::default();
         assert_eq!(keys(&none, 1_000.0), [SortKey::Cpu, SortKey::Memory]);

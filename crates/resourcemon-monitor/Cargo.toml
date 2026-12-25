@@ -8,8 +8,10 @@ publish.workspace = true
 
 [dependencies]
 dirs = "7"
+# Unpacks the incidents of WinMon. The storage uses it too.
+flate2 = "1"
 # Turns the time of a reading into local time.
-jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+jiff = { version = "1.1", default-features = false, features = ["serde", "std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 resourcemon-core.workspace = true
 resourcemon-storage.workspace = true
 serde = { version = "1", features = ["derive"] }

@@ -182,6 +182,11 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
+    /// Copy an incident of WinMon to those of ResourceMon
+    Import {
+        /// A file that ends with .wmincident
+        file: PathBuf,
+    },
     /// One metric in two saved incidents
     Compare {
         first: PathBuf,
@@ -543,6 +548,12 @@ fn run(cli: &Cli) -> Result<String, String> {
             let value = report::incidents(&captures::list(&folder)?, usize::MAX);
             (report::now(value), text::incidents)
         }
+        Command::Import { file } => {
+            let path = captures::import(file, &Saved::open()?.captures())?;
+            let value = serde_json::json!({ "file": path.display().to_string() });
+            let text = |value: &Value| format!("Saved {}\n", value["file"].as_str().unwrap_or(""));
+            (report::now(value), text)
+        }
         Command::Incident { file, metric, at } => (incident(file, *metric, at)?, text::incident),
         Command::Compare {
             first,
@@ -868,7 +879,7 @@ fn detail(duration: Duration, now: SystemTime) -> Result<(History, Devices), Str
 }
 
 fn recording(file: &Path) -> Result<Recording, String> {
-    Recording::open(file)
+    captures::open(file)
         .map_err(|error| format!("{} could not be opened: {error}.", file.display()))
 }
 

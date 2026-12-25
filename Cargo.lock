@@ -3332,6 +3332,7 @@ name = "resourcemon-monitor"
 version = "7.1.0"
 dependencies = [
  "dirs",
+ "flate2",
  "jiff",
  "resourcemon-core",
  "resourcemon-storage",
@@ -3340,6 +3341,16 @@ dependencies = [
  "tempfile",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "resourcemon-service"
+version = "7.1.0"
+dependencies = [
+ "resourcemon-collectors",
+ "resourcemon-core",
+ "resourcemon-monitor",
+ "resourcemon-storage",
 ]
 
 [[package]]

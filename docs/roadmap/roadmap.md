@@ -50,9 +50,9 @@ Each feature ships in the app, the command line and the MCP server before the ne
 | --- | --- | --- |
 | A. History | Stages 1 to 5 below | Done on Windows |
 | B. CLI and MCP foundation | Shared logic moves out of the window code. CLI: snapshots, processes, history, trends, incidents, export, as text and JSON. MCP: the same and capture rules, read-only | Done on Windows |
-| C. Activity | Services, Connections, Usage and Startup in all three, and the owner of a port in MCP | Done on Windows, except starting and stopping services |
+| C. Activity | Services, Connections, Usage and Startup in all three, and the owner of a port in MCP | Done on Windows |
 | D. Live terminal and recording | CLI: interactive monitor, incident watch. MCP: record, watch and compare incidents, diagnose | Done on Windows |
-| E. Deep Windows data | Hardware info, Reliability, network probes, signatures, crashes and system events. With an optional service: network traffic by app, sensors, recording while the app is closed | Done on Windows, except what needs the service |
+| E. Deep Windows data | Hardware info, Reliability, network probes, signatures, crashes and system events. With an optional service: network traffic by app, sensors, recording while the app is closed | Done on Windows. The service is not tested installed yet |
 | F. Replacing WinMon | Memory growth, process controls. Guide, 10 languages, updates. CLI install and update. MCP guides for Claude Code and Codex | Started: what needs no decision of the owner is done on Windows |
 
 Limits: the app under 100 MB and 1% of the processor when idle, the MCP server under 25 MB. WinMon retires only after a
@@ -109,8 +109,10 @@ Decided by the owner on 24 December 2026:
 - **Not checked:** the dialog that chooses where a memory file goes, and the server with a real MCP client.
 - **Decided by the owner on 25 December 2026:** Ask AI and hardware tests: yes. All 10 languages of WinMon. Installers and
   updates: yes. Starting and stopping services: yes. The background service of phase E: yes, also on the owner's computer.
-  WinMon's incidents: only one was found, a CPU temperature capture of 1 December, so its format is read once our
-  samples have temperatures.
+  WinMon's incidents: only one was found, a CPU temperature capture of 1 December. ResourceMon opens it, and shows the same
+  processor use at the same moment.
+- **Not checked:** the background service while it is installed. Its pipe and its merging of history have tests; counting
+  traffic and reading the processor need administrator rights.
 
 ## The stages of phase A
 

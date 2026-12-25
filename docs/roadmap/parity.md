@@ -43,13 +43,13 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Usage by app, now and over days | done | done | done | C | By whole hours. MCP `get_usage`, `get_usage_history`, which also does the job of `get_rolling_usage` |
 | Slow memory growth of a process | done | done | done | F | Windows only, with WinMon's rule. WinMon has it only in the app. CLI `memory-growth`. MCP `get_memory_growth` |
 | Startup apps, start at sign-in | done | done | done | C | Windows only. MCP `get_startup_apps`. Starting at sign-in is a preference of the app |
-| Network traffic by app | – | – | – | E | Optional service. MCP `get_process_network_traffic`, `get_background_app_traffic` |
-| Temperatures, fans, disk health | adapted | adapted | adapted | E | GPU, disks and disk health on Windows without a service. CPU temperature needs one there. No fans of the main board. MCP `get_live_resource_health` |
+| Network traffic by app | done | done | done | E | Needs the optional service, and is not tested with it yet. Column Network. CLI `processes --sort network`. MCP: in `list_processes` and `get_usage_history`, for WinMon's `get_process_network_traffic` and `get_background_app_traffic` |
+| Temperatures, fans, disk health | adapted | adapted | adapted | E | GPU, disks and disk health on Windows without a service. CPU temperature needs the service and the PawnIO driver there. No fans of the main board. MCP `get_live_resource_health` |
 | Hardware info | done | done | done | E | Windows; elsewhere only what the readings have. CLI `hardware`, and `H` in the monitor. MCP `get_hardware_info`. No serial numbers and no temperatures |
 | Reliability, crashes, system events | done | done | done | E | Windows only. CLI `crashes`, `reliability`. MCP `list_crashes`, `get_system_events` |
 | Network probes | adapted | done | done | E | Windows only, off at first. In the trends of the network, not in detailed history. CLI `network-reliability`. MCP `get_network_reliability`. No capture rules for them |
-| Recording while the app is closed | – | – | – | E | Optional service |
+| Recording while the app is closed | done | done | done | E | Needs the optional service, and is not tested with it yet. Trends, usage and memory growth, not detailed history |
 | Guide, setup of MCP clients | adapted | done | done | F | [One guide](../guide.md), also under Help in the app. No tour that points at the window |
 | 10 languages, updates, installers | – | – | – | F | |
-| Import of WinMon's data | – | n/a | n/a | F | Incidents only, if the owner has any worth keeping. No history |
+| Import of WinMon's data | done | done | adapted | F | Incidents only. App: Open incident. CLI `import`. MCP reads them. No history |
 | Ask AI, hardware tests | – | n/a | n/a | F | Decided in phase F |

@@ -170,7 +170,10 @@ impl HistoryWindow {
         self.files.with_dialog(ctx, move || {
             let mut dialog = rfd::FileDialog::new()
                 .set_title("Open incident")
-                .add_filter("Incidents", &[EXTENSION]);
+                .add_filter(
+                    "Incidents",
+                    &[EXTENSION, resourcemon_monitor::winmon::EXTENSION],
+                );
             if let Some(folder) = folder.filter(|folder| folder.is_dir()) {
                 dialog = dialog.set_directory(folder);
             }
@@ -665,7 +668,7 @@ impl HistoryWindow {
 }
 
 fn open(path: PathBuf) -> Result<Done, String> {
-    let recording = Recording::open(&path)
+    let recording = captures::open(&path)
         .map_err(|error| format!("{} could not be opened: {error}.", path.display()))?;
     if recording.samples.is_empty() {
         return Err(format!("{} has no readings.", path.display()));

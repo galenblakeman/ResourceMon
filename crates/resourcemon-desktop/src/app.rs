@@ -10,12 +10,17 @@ use eframe::egui::{
     Panel, RichText, Stroke, Ui, Vec2, ViewportCommand, vec2,
 };
 use resourcemon_core::{History, ProcessSample, Sampler, SamplerStatus, SystemInfo, SystemSample};
+use resourcemon_storage::Storage;
 
 use crate::{
+    captures::Captures,
     chart::Review,
+    export::{self, Export},
     format::percent,
+    history::{self, HistoryWindow},
+    keeper::Keeper,
     picture,
-    preferences::{Closed, Preferences},
+    preferences::{Clear, Closed, Preferences},
     processes::ProcessPage,
     resources::Devices,
     settings::{self, Settings, Store, Theme},
@@ -25,6 +30,8 @@ use crate::{
 
 const ON_TOP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F7);
 const PREFERENCES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
+const HISTORY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::H);
+const EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
 pub const SEARCH: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
 pub const PAUSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F8);
 
@@ -66,6 +73,12 @@ pub struct App {
     pub process_page: ProcessPage,
     pub review: Review,
     dialog: Option<Dialog>,
+    /// The CSV dialog, while it is open.
+    export: Option<Export>,
+    /// The History window, while it is open.
+    history: Option<HistoryWindow>,
+    pub keeper: Keeper,
+    pub captures: Captures,
     /// The Preferences window, while it is open.
     preferences: Option<Preferences>,
     around: Surroundings,
@@ -96,6 +109,9 @@ impl App {
         theme::select(ctx, &store.settings, &around);
         let mut process_page = ProcessPage::default();
         process_page.set_pinned(&store.settings.pinned);
+        let keeper = Keeper::new(ctx, &store);
+        let folder = store.path().and_then(Path::parent);
+        let captures = Captures::new(folder, &store.settings);
         Self {
             readings: Readings {
                 info: Arc::default(),
@@ -109,6 +125,10 @@ impl App {
             process_page,
             review: Review::default(),
             dialog: None,
+            export: None,
+            history: None,
+            keeper,
+            captures,
             preferences: None,
             around,
             tray,
@@ -213,20 +233,38 @@ impl App {
     }
 
     /// Takes in waiting snapshots. Also runs while the window is hidden, so history has no hole afterwards.
-    fn receive(&mut self) -> bool {
-        let interval = self.store.settings.interval();
+    fn receive(&mut self, ctx: &egui::Context) -> bool {
+        let settings = &self.store.settings;
+        let interval = settings.interval();
         let (readings, process_page) = (&mut self.readings, &mut self.process_page);
+        let (keeper, captures) = (&mut self.keeper, &mut self.captures);
+        let devices = &mut self.devices;
         let mut received = false;
+        let mut announced = Vec::new();
         self.status = self.sampler.drain(|mut snapshot| {
             tracing::trace!("reading");
             received = true;
+            let system = snapshot.system;
             readings.info = snapshot.info;
-            process_page.observe(snapshot.processes.as_mut(), &snapshot.system, interval);
-            readings.history.push(snapshot.system, interval);
+            process_page.observe(snapshot.processes.as_mut(), &system, interval);
+            *devices = Devices::new(settings, &system);
+            keeper.observe(&system, devices, settings);
+            let processes = snapshot.processes.as_deref();
+            let info = &readings.info;
+            announced.extend(captures.observe(&system, processes, info, devices, settings));
+            readings.history.push(system, interval);
             readings.processes = snapshot.processes;
         });
+        keeper.restore(&mut readings.history, interval);
         if received {
-            self.choose_devices();
+            keeper.save(&readings.history, &readings.info, settings, false);
+            captures.write(ctx, &readings.history);
+        }
+        for text in announced {
+            if !self.tray.announce(&text) {
+                let attention = egui::UserAttentionType::Critical;
+                ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(attention));
+            }
         }
         received
     }
@@ -280,12 +318,21 @@ impl App {
                 }
             });
         self.dialogs(ui);
+        self.show_export(ui.ctx());
+        self.show_history(ui.ctx());
         self.process_page.show_popouts(ui.ctx());
         self.show_preferences(ui);
     }
 
     fn menus(&mut self, ui: &mut Ui) {
         let mut open_preferences = ui.input_mut(|input| input.consume_shortcut(&PREFERENCES));
+        if ui.input_mut(|input| input.consume_shortcut(&HISTORY)) {
+            self.open_history(ui.ctx());
+        }
+        let export = ui.input_mut(|input| input.consume_shortcut(&EXPORT));
+        if export && !self.store.settings.compact {
+            self.export.get_or_insert_default();
+        }
         let (compact, mut on_top) = (self.store.settings.compact, self.store.settings.on_top);
         let mut chosen = compact;
         if ui.input_mut(|input| input.consume_shortcut(&ON_TOP)) {
@@ -333,6 +380,18 @@ impl App {
         on_top: &mut bool,
     ) {
         ui.menu_button("File", |ui| {
+            if ui.button("Open incident…").clicked() {
+                self.open_history(ui.ctx());
+                if let Some(history) = &mut self.history {
+                    history.open_file(ui.ctx(), self.captures.folder.as_deref());
+                }
+            }
+            let shortcut = ui.ctx().format_shortcut(&EXPORT);
+            let button = Button::new("Export CSV…").shortcut_text(shortcut);
+            if ui.add(button).clicked() {
+                self.export.get_or_insert_default();
+            }
+            ui.separator();
             let shortcut = ui.ctx().format_shortcut(&PREFERENCES);
             let button = Button::new("Preferences…").shortcut_text(shortcut);
             *open_preferences |= ui.add(button).clicked();
@@ -346,6 +405,12 @@ impl App {
             ui.radio_value(compact, true, "Compact view");
             ui.separator();
             ui.checkbox(on_top, "Keep on top");
+            ui.separator();
+            let shortcut = ui.ctx().format_shortcut(&HISTORY);
+            let button = Button::new("History").shortcut_text(shortcut);
+            if ui.add(button).clicked() {
+                self.open_history(ui.ctx());
+            }
         });
         ui.menu_button("Help", |ui| {
             if ui.button("Keyboard shortcuts").clicked() {
@@ -376,6 +441,9 @@ impl App {
         if let Some(text) = &self.store.problem {
             problem(ui, text);
         }
+        if let Some(text) = self.keeper.storage.as_ref().and_then(Storage::problem) {
+            problem(ui, &text);
+        }
     }
 
     fn dialogs(&mut self, ui: &mut Ui) {
@@ -393,6 +461,8 @@ impl App {
                     Grid::new("shortcuts").spacing([24.0, 6.0]).show(ui, |ui| {
                         for (shortcut, action) in [
                             (PREFERENCES, "Open Preferences"),
+                            (HISTORY, "Open the History window"),
+                            (EXPORT, "Export readings as CSV"),
                             (SEARCH, "Search processes"),
                             (ON_TOP, "Keep the window on top of others"),
                             (PAUSE, "Pause the chart, or return to live readings"),
@@ -441,13 +511,79 @@ impl App {
         }
     }
 
+    /// Opens the History window, or brings it to the front.
+    pub fn open_history(&mut self, ctx: &egui::Context) {
+        if self.history.is_some() {
+            let id = egui::ViewportId::from_hash_of("history");
+            ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
+            return;
+        }
+        let window = HistoryWindow::new(&self.around_history());
+        self.history = Some(window);
+    }
+
+    fn around_history(&self) -> history::Around<'_> {
+        history::Around {
+            readings: &self.readings,
+            devices: &self.devices,
+            settings: &self.store.settings,
+            storage: self.keeper.storage.as_ref(),
+            folder: self.captures.folder.as_deref(),
+        }
+    }
+
+    /// Opens an incident file in the History window.
+    pub fn open_incident(&mut self, ctx: &egui::Context, path: std::path::PathBuf) {
+        self.open_history(ctx);
+        if let Some(history) = &mut self.history {
+            history.open_path(ctx, path);
+        }
+    }
+
+    fn show_history(&mut self, ctx: &egui::Context) {
+        if let Some(mut history) = self.history.take()
+            && history.show(ctx, &self.around_history())
+        {
+            self.history = Some(history);
+        }
+    }
+
+    fn show_export(&mut self, ctx: &egui::Context) {
+        let Some(export) = &mut self.export else {
+            return;
+        };
+        let latest = self.readings.latest().map(|sample| sample.elapsed);
+        let to = self.review.until().or(latest).unwrap_or(0.0);
+        let seconds = f64::from(self.store.settings.chart_minutes) * 60.0;
+        let source = export::Source {
+            history: &self.readings.history,
+            devices: &self.devices,
+            processes: self.readings.processes.as_deref(),
+            chart: (to - seconds, to),
+        };
+        if !export.show(ctx, &source) {
+            self.export = None;
+        }
+    }
+
     fn show_preferences(&mut self, ui: &mut Ui) {
         let Some(preferences) = &mut self.preferences else {
             return;
         };
-        let closed = preferences.show(ui.ctx(), self.readings.history.latest());
+        let closed = {
+            let notice = self.keeper.storage.as_ref().and_then(Storage::notice);
+            preferences.show(ui.ctx(), self.readings.history.latest(), notice)
+        };
         // The present shortcut must reach the window while another is recorded.
         self.tray.pause(preferences.recording && closed.is_none());
+        if let Some(clear) = preferences.clear.take()
+            && let Some(storage) = &self.keeper.storage
+        {
+            match clear {
+                Clear::Trends => storage.clear(false, true),
+                Clear::History => storage.clear(true, false),
+            }
+        }
         let Some(closed) = closed else {
             return;
         };
@@ -494,6 +630,14 @@ impl App {
             self.sampler.set_interval(after.interval());
         }
         self.readings.history.set_span(after.history());
+        self.keeper.apply(before, &after);
+        let watching = |settings: &Settings| {
+            let rules = settings.rules.clone();
+            (settings.capture, settings.cooldown_minutes, rules)
+        };
+        if watching(before) != watching(&after) {
+            self.captures.set_rules(&after);
+        }
         self.store.settings = after;
         if other_picture {
             self.around.picture = load_picture(ctx, &self.store);
@@ -516,13 +660,15 @@ impl eframe::App for App {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.receive() {
+        if self.receive(ctx) {
             let usage = self.readings.history.latest();
             let usage = percent(usage.and_then(|sample| sample.cpu.total));
             self.tray.describe(format!("ResourceMon - CPU {usage}"));
             // These windows are drawn with this one, and stay on the screen when it is hidden.
             if self.presence == Presence::Hidden
-                && (self.process_page.has_popouts() || self.preferences.is_some())
+                && (self.process_page.has_popouts()
+                    || self.preferences.is_some()
+                    || self.history.is_some())
             {
                 ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
             }
@@ -564,13 +710,19 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let (history, info) = (&self.readings.history, &self.readings.info);
+        self.captures.close(history);
+        self.keeper.close(history, info, &self.store.settings);
         self.store.save();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{sync::mpsc, time::Duration};
+    use std::{
+        sync::mpsc,
+        time::{Duration, SystemTime},
+    };
 
     use eframe::egui::{Role, Vec2};
     use egui_kittest::{
@@ -684,6 +836,10 @@ mod tests {
 
     /// Runs the app on `snapshots`, all of which arrive before it is returned.
     fn harness(snapshots: Vec<Snapshot>) -> Harness<'static, App> {
+        harness_in(Store::open(None), snapshots)
+    }
+
+    fn harness_in(mut store: Store, snapshots: Vec<Snapshot>) -> Harness<'static, App> {
         let (notify, notified) = mpsc::channel();
         let count = snapshots.len();
         let sampler = Sampler::start(
@@ -699,7 +855,6 @@ mod tests {
         }
         // The script would otherwise go on repeating itself during the test.
         sampler.set_interval(Duration::from_secs(3_600));
-        let mut store = Store::open(None);
         store.problem = None;
         let mut themed = false;
         Harness::builder()
@@ -716,7 +871,8 @@ mod tests {
                         theme::select(ui.ctx(), &settings, &Surroundings::default());
                         return;
                     }
-                    app.receive();
+                    let ctx = ui.ctx().clone();
+                    app.receive(&ctx);
                     app.show(ui);
                 },
                 App::new(
@@ -1146,6 +1302,188 @@ mod tests {
         harness.run_steps(2);
         harness.get_by_label_contains("The busiest programs at");
         assert!(harness.query_all_by_label_contains("gamma ×2").count() > 0);
+    }
+
+    /// Two minutes, with a peak of the processor after one.
+    fn fill(harness: &mut Harness<'static, App>) {
+        let history = &mut harness.state_mut().readings.history;
+        for at in 1..120_u32 {
+            let cpu = if at == 60 { 95.0 } else { 10.0 };
+            let mut sample = full(at.into(), vec![process(1, "alpha", cpu)]).system;
+            sample.time = Some(SystemTime::now() - Duration::from_secs(u64::from(120 - at)));
+            sample.cpu.total = Some(cpu);
+            history.push(sample, Duration::from_secs(1));
+        }
+    }
+
+    #[test]
+    fn the_history_window_finds_peaks_and_compares_periods() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        fill(&mut harness);
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::H);
+        harness.run();
+        let selected =
+            |harness: &Harness<'static, App>| harness.state().history.as_ref().unwrap().selected();
+        assert_eq!(selected(&harness), Some(60.0));
+        harness.get_by_label("CPU, whole machine");
+        // The machine and the only program.
+        assert_eq!(harness.query_all_by_label("+8.5%").count(), 2);
+        harness.get_by_label("Next").click();
+        harness.run();
+        assert_eq!(selected(&harness), Some(61.0));
+        harness.get_by_label("Selected moment").click();
+        harness.run();
+        harness.get_by_label_contains("The busiest programs at");
+
+        // It is frozen until it is refreshed, and then keeps the moment.
+        let sample = full(130.0, vec![]).system;
+        let history = &mut harness.state_mut().readings.history;
+        history.push(sample, Duration::from_secs(1));
+        harness.run();
+        harness.get_by_label_contains("· 120 readings");
+        harness.get_by_label("Refresh").click();
+        harness.run();
+        harness.get_by_label_contains("· 121 readings");
+        assert_eq!(selected(&harness), Some(61.0));
+        for (tab, text) in [
+            ("Longer trends", "There is no folder to keep trends in."),
+            (
+                "Saved incidents",
+                "There is no folder to keep incidents in.",
+            ),
+        ] {
+            harness.get_by_label(tab).click();
+            harness.run();
+            harness.get_by_label(text);
+        }
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(harness.state().history.is_none());
+    }
+
+    /// Runs frames until `done`, because files are read beside the window.
+    fn wait(harness: &mut Harness<'static, App>, done: impl Fn(&Harness<'static, App>) -> bool) {
+        for _ in 0..500 {
+            harness.run();
+            if done(harness) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("it took too long");
+    }
+
+    #[test]
+    fn saved_history_trends_and_incidents_come_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        let open = || {
+            let mut store = Store::open(Some(path.clone()));
+            store.settings.keep_history = true;
+            harness_in(store, vec![full(0.0, vec![])])
+        };
+        let mut first = open();
+        first.run();
+        fill(&mut first);
+        let app = first.state_mut();
+        let (minute, info) = (Duration::from_secs(60), app.readings.info.clone());
+        let mut sample = app.readings.latest().unwrap().clone();
+        for ago in [3, 2] {
+            sample.time = Some(SystemTime::now() - ago * minute);
+            sample.elapsed += 60.0;
+            let settings = &app.store.settings;
+            app.keeper.observe(&sample, &app.devices, settings);
+        }
+        app.keeper
+            .close(&app.readings.history, &info, &app.store.settings);
+        let incidents = app.captures.folder.clone().unwrap();
+        let header = resourcemon_storage::Header {
+            reason: "Test reason".into(),
+            moment: Some(7.0),
+            interval_ms: 1_000,
+            ..Default::default()
+        };
+        let samples: Vec<SystemSample> = app.readings.history.samples().cloned().collect();
+        header
+            .save(&incidents.join("a.rmincident"), &samples)
+            .unwrap();
+        drop(first);
+
+        let mut second = open();
+        wait(&mut second, |app| app.state().readings.history.len() > 100);
+        let earlier = second.state().readings.history.samples().next().unwrap();
+        assert!(earlier.elapsed < 0.0);
+        second.key_press_modifiers(Modifiers::COMMAND, Key::H);
+        second.run();
+        second.get_by_label("Longer trends").click();
+        wait(&mut second, |app| {
+            app.query_by_label_contains("Trend graph").is_some()
+        });
+        second.get_by_label("Find peak").click();
+        second.run();
+        // The graph and the line below it.
+        let minute = second.query_all_by_label_contains("1 s observed");
+        assert_eq!(minute.count(), 2);
+        second.get_by_label("Saved incidents").click();
+        wait(&mut second, |app| {
+            app.query_by_label_contains("Test reason").is_some()
+        });
+        second.get_by_label("Open").click();
+        wait(&mut second, |app| {
+            app.query_by_label_contains("a.rmincident: Test reason")
+                .is_some()
+        });
+        let history = second.state().history.as_ref().unwrap();
+        assert_eq!(history.selected(), Some(7.0));
+        second.get_by_label("Return to live").click();
+        second.run();
+        second.get_by_label_contains("Frozen recording");
+        assert_eq!(second.state().store.problem, None);
+    }
+
+    #[test]
+    fn readings_can_be_exported() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::E);
+        harness.run();
+        harness.get_by_label("Resource history").click();
+        harness.run();
+        harness.get_by_label("What the chart shows");
+        harness.get_by_label("Export…");
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        assert!(harness.state().export.is_none());
+    }
+
+    #[test]
+    fn a_program_can_be_watched() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+        harness.run();
+        harness.get_by_label("Automatic captures").click();
+        harness.run();
+        harness
+            .get_by_role_and_label(Role::CheckBox, "Watch for problems")
+            .click();
+        harness.run();
+        harness.get_by_label("Program").focus();
+        harness.run();
+        harness.get_by_label("Program").type_text("backup.exe");
+        harness.run();
+        // It is below the visible part.
+        harness.get_by_label("Add").click_accesskit();
+        harness.run();
+        harness.get_by_label("backup.exe: Exit");
+        harness.get_by_label("Save").click();
+        harness.run();
+        let settings = &harness.state().store.settings;
+        let rule = settings.rules.last().unwrap();
+        assert!(settings.capture && rule.on && rule.alert_only);
+        assert_eq!(rule.program, "backup.exe");
+        harness.get_by_label("Captures").click();
+        harness.run();
+        harness.get_by_label("The rules have not noticed anything yet.");
     }
 
     #[test]

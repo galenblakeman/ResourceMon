@@ -1,0 +1,681 @@
+//! The History window: a frozen copy of the recording to look through, longer trends, and saved incidents.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+
+use eframe::egui::{
+    Align, Button, CentralPanel, Context, Frame, Key, Layout, Panel, RichText, ScrollArea, Ui,
+    ViewportBuilder, ViewportId, vec2,
+};
+use egui_extras::{Column, TableBuilder};
+use resourcemon_core::{History, Periods, SortKey, SystemInfo, SystemSample, compare};
+use resourcemon_storage::{Header, Recording, Storage};
+
+use crate::{
+    app::Readings,
+    background::Task,
+    captures::{self, EXTENSION, Incident},
+    chart::{Chart, ChartKind, Review, usage_text},
+    format,
+    processes::recorded,
+    resources::{Devices, Resource},
+    settings::Settings,
+    theme,
+    trends::{self, TrendView},
+    widgets::{select, tab},
+};
+
+/// Programs in the comparison.
+const COMPARED: usize = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Detailed,
+    Trends,
+    Incidents,
+}
+
+/// What the window needs from the application.
+pub struct Around<'a> {
+    pub readings: &'a Readings,
+    pub devices: &'a Devices,
+    pub settings: &'a Settings,
+    pub storage: Option<&'a Storage>,
+    /// Where incidents are saved.
+    pub folder: Option<&'a Path>,
+}
+
+/// What came of the work with files.
+enum Done {
+    Nothing,
+    Saved(PathBuf),
+    Opened(PathBuf, Box<Recording>),
+}
+
+pub struct HistoryWindow {
+    tab: Tab,
+    history: History,
+    info: Arc<SystemInfo>,
+    devices: Devices,
+    interval_ms: u32,
+    /// The file that the recording is from, and why it was saved. `None` for this machine's own readings.
+    file: Option<(PathBuf, String)>,
+    review: Review,
+    resource: Resource,
+    compare: bool,
+    /// The comparison of a moment, which is too much work for every frame.
+    compared: Option<(f64, Resource, Compared)>,
+    trends: TrendView,
+    incidents: Option<Vec<Incident>>,
+    listing: Task<Vec<Incident>>,
+    chosen: usize,
+    files: Task<Done>,
+    message: Option<String>,
+}
+
+struct Compared {
+    whole: Periods,
+    programs: Vec<(Arc<str>, Periods)>,
+}
+
+impl HistoryWindow {
+    pub fn new(around: &Around<'_>) -> Self {
+        let mut window = Self {
+            tab: Tab::Detailed,
+            history: History::new(Duration::ZERO),
+            info: Arc::default(),
+            devices: Devices::default(),
+            interval_ms: 1_000,
+            file: None,
+            review: Review::default(),
+            resource: Resource::Cpu,
+            compare: true,
+            compared: None,
+            trends: TrendView::default(),
+            incidents: None,
+            listing: Task::default(),
+            chosen: 0,
+            files: Task::default(),
+            message: None,
+        };
+        window.freeze(around);
+        window.find_peak();
+        window
+    }
+
+    /// Takes over the present recording. A chosen moment stays if it is still there.
+    fn freeze(&mut self, around: &Around<'_>) {
+        let chosen = self.review.selected().filter(|_| self.file.is_none());
+        self.history = around.readings.history.clone();
+        self.info = around.readings.info.clone();
+        self.devices = around.devices.clone();
+        self.interval_ms = around.settings.interval_ms;
+        self.file = None;
+        self.restart(chosen);
+        self.trends.refresh();
+    }
+
+    fn restart(&mut self, chosen: Option<f64>) {
+        self.compared = None;
+        self.review = Review::default();
+        let seconds = self.seconds();
+        self.review.pause(&mut self.history, seconds);
+        let first = self.history.samples().next();
+        let first = first.map_or(f64::INFINITY, |sample| sample.elapsed);
+        match chosen.filter(|at| *at >= first) {
+            Some(at) => self.review.select(at),
+            None => self.find_peak(),
+        }
+    }
+
+    /// The length of the recording.
+    fn seconds(&self) -> f64 {
+        let first = self.history.samples().next();
+        match (first, self.history.latest()) {
+            (Some(first), Some(last)) => (last.elapsed - first.elapsed).max(1.0),
+            _ => 1.0,
+        }
+    }
+
+    fn find_peak(&mut self) {
+        let value = |sample: &SystemSample| self.devices.value(self.resource, sample);
+        let mut peak: Option<(f64, f64)> = None;
+        for sample in self.history.samples() {
+            if let Some(value) = value(sample)
+                && peak.is_none_or(|(_, highest)| value > highest)
+            {
+                peak = Some((sample.elapsed, value));
+            }
+        }
+        let latest = self.history.latest().map(|sample| sample.elapsed);
+        if let Some(at) = peak.map(|(at, _)| at).or(latest) {
+            self.review.select(at);
+        }
+    }
+
+    /// Lets the user choose an incident file.
+    pub fn open_file(&mut self, ctx: &Context, folder: Option<&Path>) {
+        let folder = folder.map(Path::to_owned);
+        self.tab = Tab::Detailed;
+        self.message = None;
+        self.files.with_dialog(ctx, move || {
+            let mut dialog = rfd::FileDialog::new()
+                .set_title("Open incident")
+                .add_filter("Incidents", &[EXTENSION]);
+            if let Some(folder) = folder.filter(|folder| folder.is_dir()) {
+                dialog = dialog.set_directory(folder);
+            }
+            match dialog.pick_file() {
+                Some(path) => open(path),
+                None => Ok(Done::Nothing),
+            }
+        });
+    }
+
+    /// Opens an incident file from the list.
+    pub fn open_path(&mut self, ctx: &Context, path: PathBuf) {
+        self.tab = Tab::Detailed;
+        self.message = None;
+        self.files.start(ctx, move || open(path));
+    }
+
+    /// Saves a part of the recording around the chosen moment, or all of it.
+    fn save(&mut self, ctx: &Context, around: Option<f64>, folder: Option<&Path>) {
+        let moment = self.review.selected();
+        let (from, to) = match (around, moment) {
+            (Some(seconds), Some(at)) => (at - seconds, at + seconds),
+            _ => (f64::NEG_INFINITY, f64::INFINITY),
+        };
+        let samples = self.history.between(from, to);
+        let samples: Vec<SystemSample> = samples.cloned().collect();
+        let reason = match &self.file {
+            Some((_, reason)) => reason.clone(),
+            None => "Saved by hand".into(),
+        };
+        let when = moment.and_then(|at| self.history.nearest(at)?.time);
+        let header = Header {
+            saved: when,
+            reason,
+            resource: self.resource.key().into(),
+            moment,
+            interval_ms: self.interval_ms,
+            info: (*self.info).clone(),
+        };
+        let folder = folder.map(Path::to_owned);
+        let stamp = format::stamp(when.unwrap_or_else(SystemTime::now));
+        self.message = None;
+        self.files.with_dialog(ctx, move || {
+            let mut dialog = rfd::FileDialog::new()
+                .set_title("Save incident")
+                .set_file_name(format!("incident {stamp}.{EXTENSION}"))
+                .add_filter("Incidents", &[EXTENSION]);
+            if let Some(folder) = folder
+                && std::fs::create_dir_all(&folder).is_ok()
+            {
+                dialog = dialog.set_directory(folder);
+            }
+            let Some(path) = dialog.save_file() else {
+                return Ok(Done::Nothing);
+            };
+            let saved = header.save(&path, &samples);
+            saved.map_err(|error| format!("The incident was not saved: {error}"))?;
+            Ok(Done::Saved(path))
+        });
+    }
+
+    fn receive(&mut self) {
+        match self.files.take() {
+            Some(Ok(Done::Opened(path, recording))) => self.load(path, *recording),
+            Some(Ok(Done::Saved(path))) => {
+                self.message = Some(format!("Saved {}.", path.display()));
+                self.incidents = None;
+            }
+            Some(Err(error)) => self.message = Some(error),
+            Some(Ok(Done::Nothing)) | None => {}
+        }
+        match self.listing.take() {
+            Some(Ok(incidents)) => {
+                self.incidents = Some(incidents);
+                self.chosen = 0;
+            }
+            Some(Err(error)) => {
+                self.incidents = Some(Vec::new());
+                self.message = Some(error);
+            }
+            None => {}
+        }
+    }
+
+    fn load(&mut self, path: PathBuf, recording: Recording) {
+        let header = recording.header;
+        let length = match (recording.samples.first(), recording.samples.last()) {
+            (Some(first), Some(last)) => last.elapsed - first.elapsed,
+            _ => 0.0,
+        };
+        // A little more, so that rounding does not drop the first one.
+        let span = Duration::try_from_secs_f64(length + 1.0).unwrap_or(Duration::MAX);
+        self.history = History::new(span);
+        let interval = Duration::from_millis(header.interval_ms.into());
+        self.history.restore(recording.samples, interval);
+        let last = self.history.latest().cloned().unwrap_or_default();
+        self.devices = Devices::new(&Settings::default(), &last);
+        self.info = Arc::new(header.info);
+        self.interval_ms = header.interval_ms;
+        let known = Resource::ALL.into_iter();
+        let shown: Vec<Resource> = self.devices.shown().collect();
+        self.resource = known
+            .filter(|resource| shown.contains(resource))
+            .find(|resource| resource.key() == header.resource)
+            .unwrap_or(Resource::Cpu);
+        self.file = Some((path, header.reason));
+        self.restart(header.moment);
+    }
+
+    /// Shows the window. Returns whether it stays open.
+    pub fn show(&mut self, ctx: &Context, around: &Around<'_>) -> bool {
+        self.receive();
+        let builder = ViewportBuilder::default()
+            .with_title("ResourceMon History")
+            .with_inner_size([1_000.0, 760.0])
+            .with_min_inner_size([620.0, 520.0]);
+        let id = ViewportId::from_hash_of("history");
+        ctx.show_viewport_immediate(id, builder, |ui, _| {
+            let palette = theme::palette(ui);
+            let escape = ui.input(|input| input.key_pressed(Key::Escape))
+                && !eframe::egui::Popup::is_any_open(ui.ctx());
+            let mut open = !escape && !ui.input(|input| input.viewport().close_requested());
+            Panel::bottom("close")
+                .resizable(false)
+                .frame(Frame::new().fill(palette.header).inner_margin(10))
+                .show(ui, |ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let close = Button::new("Close").min_size(vec2(96.0, 28.0));
+                        open &= !ui.add(close).clicked();
+                        let text = self.message.as_deref().unwrap_or_default();
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(eframe::egui::Label::new(text).truncate());
+                        });
+                    });
+                });
+            let frame = Frame::new().fill(palette.card).inner_margin(14);
+            CentralPanel::default().frame(frame).show(ui, |ui| {
+                self.heading(ui, around);
+                match self.tab {
+                    Tab::Detailed => self.detailed(ui),
+                    Tab::Trends => {
+                        let kept = around.settings.keep_trends;
+                        let opened = self.trends.show(ui, around.devices, around.storage, kept);
+                        if let Some(moment) = opened {
+                            self.open_moment(moment);
+                        }
+                    }
+                    Tab::Incidents => self.incidents(ui, around),
+                }
+            });
+            open
+        })
+    }
+
+    fn heading(&mut self, ui: &mut Ui, around: &Around<'_>) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("History").font(theme::semibold(20.0)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (name, help) = if self.file.is_some() {
+                    (
+                        "Return to live",
+                        "Leave the file and load this machine's readings",
+                    )
+                } else {
+                    ("Refresh", "Load the latest readings")
+                };
+                if ui.button(name).on_hover_text(help).clicked() {
+                    self.freeze(around);
+                    self.incidents = None;
+                }
+                let ready = !self.files.running();
+                let open = Button::new("Open incident…");
+                if ui.add_enabled(ready, open).clicked() {
+                    self.open_file(ui.ctx(), around.folder);
+                }
+                ui.add_enabled_ui(ready && !self.history.is_empty(), |ui| {
+                    ui.menu_button("Save incident…", |ui| {
+                        let mut range = None;
+                        for (name, seconds) in [
+                            ("30 seconds on each side", Some(30.0)),
+                            ("1 minute on each side", Some(60.0)),
+                            ("5 minutes on each side", Some(300.0)),
+                            ("The whole recording", None),
+                        ] {
+                            if ui.button(name).clicked() {
+                                range = Some(seconds);
+                            }
+                        }
+                        ui.separator();
+                        let note = "The file contains the names of programs.";
+                        ui.label(RichText::new(note).small().weak());
+                        if let Some(range) = range {
+                            self.save(ui.ctx(), range, around.folder);
+                        }
+                    });
+                });
+            });
+        });
+        let time = |sample: Option<&SystemSample>| {
+            let time = sample.and_then(|sample| sample.time);
+            time.map_or_else(|| format::MISSING.into(), format::date_and_time)
+        };
+        let (from, to) = (
+            time(self.history.samples().next()),
+            time(self.history.latest()),
+        );
+        let count = format::count(self.history.len() as u64);
+        let coverage = match &self.file {
+            Some((path, reason)) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                format!(
+                    "{name}: {reason}. {from} – {to} · {count} readings on {}.",
+                    self.info.os
+                )
+            }
+            None => format!(
+                "Frozen recording: {from} – {to} · {count} readings. Collection goes on; Refresh loads the latest."
+            ),
+        };
+        ui.label(RichText::new(coverage).weak());
+        if let Some(problem) = around.storage.and_then(Storage::notice) {
+            ui.label(RichText::new(problem).color(theme::palette(ui).critical));
+        }
+        ui.horizontal(|ui| {
+            for (tab_of, name) in [
+                (Tab::Detailed, "Detailed history"),
+                (Tab::Trends, "Longer trends"),
+                (Tab::Incidents, "Saved incidents"),
+            ] {
+                if tab(ui, name, self.tab == tab_of, 14.0).clicked() {
+                    self.tab = tab_of;
+                }
+            }
+        });
+        ui.add_space(6.0);
+    }
+
+    fn detailed(&mut self, ui: &mut Ui) {
+        let palette = theme::palette(ui);
+        ui.horizontal(|ui| {
+            let resources: Vec<Resource> = self.devices.shown().collect();
+            let name = self.devices.name(self.resource);
+            select(ui, "Resource", name, |ui| {
+                for resource in resources {
+                    let name = self.devices.name(resource);
+                    ui.selectable_value(&mut self.resource, resource, name);
+                }
+            });
+            if ui.button("Find peak").clicked() {
+                self.find_peak();
+            }
+            for (name, step) in [("Previous", -1), ("Next", 1)] {
+                if ui.button(name).clicked()
+                    && let Some(at) = self.review.selected()
+                    && let Some(sample) = self.history.step(at, step)
+                {
+                    self.review.select(sample.elapsed);
+                }
+            }
+            if ui.memory(|memory| memory.focused().is_none()) {
+                let (home, end) =
+                    ui.input(|input| (input.key_pressed(Key::Home), input.key_pressed(Key::End)));
+                let mut samples = self.history.samples();
+                let first = samples.next().filter(|_| home);
+                if let Some(sample) = first.or(self.history.latest().filter(|_| end)) {
+                    self.review.select(sample.elapsed);
+                }
+            }
+        });
+        if self.history.is_empty() {
+            ui.add_space(24.0);
+            ui.label("There are no readings yet.");
+            return;
+        }
+        let shown: Vec<Resource> = self.devices.shown().collect();
+        let chart = Chart {
+            history: &self.history,
+            devices: &self.devices,
+            palette: &palette,
+            kind: ChartKind::Overlay,
+            shown: &shown,
+            focus: self.resource,
+            sort: SortKey::Cpu,
+            seconds: self.seconds(),
+            marks: &[],
+        };
+        let height = (ui.available_height() * 0.38).clamp(110.0, 260.0);
+        let size = vec2(ui.available_width(), height);
+        if let Some(at) = chart.show(ui, size, &mut self.review) {
+            self.review.select(at);
+        }
+        let selected = self.review.selected();
+        let Some(sample) = selected.and_then(|at| self.history.nearest(at)) else {
+            return;
+        };
+        let time = sample.time;
+        let when = time.map_or_else(|| "The chosen moment".into(), format::date_and_time);
+        ui.label(RichText::new(&when).font(theme::semibold(14.0)));
+        ui.horizontal_wrapped(|ui| {
+            for resource in &shown {
+                let mut value = self.devices.text(*resource, sample);
+                if *resource == Resource::Network {
+                    value = format!("{value} {}", self.devices.detail(*resource, sample));
+                }
+                let text = format!("{} {value}", self.devices.name(*resource));
+                ui.label(RichText::new(text).color(resource.color(&palette.readout)));
+            }
+        });
+        ui.horizontal(|ui| {
+            if tab(ui, "Compare periods", self.compare, 13.0).clicked() {
+                self.compare = true;
+            }
+            if tab(ui, "Selected moment", !self.compare, 13.0).clicked() {
+                self.compare = false;
+            }
+        });
+        let key = sort_key(self.resource);
+        if self.compare {
+            let at = sample.elapsed;
+            let current = |(moment, resource, _): &(f64, Resource, Compared)| {
+                *moment == at && *resource == self.resource
+            };
+            if !self.compared.as_ref().is_some_and(current) {
+                let value = |sample: &SystemSample| self.devices.value(self.resource, sample);
+                let compared = Compared {
+                    whole: Periods::new(&self.history, at, value),
+                    programs: compare(&self.history, at, key, COMPARED),
+                };
+                self.compared = Some((at, self.resource, compared));
+            }
+            self.comparison(ui, key);
+        } else {
+            let when = time.map_or_else(|| "that moment".into(), format::time);
+            recorded(ui, sample, key, &when);
+        }
+    }
+
+    fn comparison(&self, ui: &mut Ui, key: SortKey) {
+        let Some((.., compared)) = &self.compared else {
+            return;
+        };
+        let note = match key {
+            SortKey::Io => " Programs show their traffic with files, networks and devices.",
+            _ => "",
+        };
+        let text = format!(
+            "Averages of 10 s before, during and after the moment, with the number of readings.{note}"
+        );
+        ui.label(RichText::new(text).small().weak());
+        let unit = self.devices.unit(self.resource);
+        let mean = |periods: &Periods, index: usize, text: &dyn Fn(f64) -> String| {
+            periods.0[index].map_or_else(
+                || format::MISSING.into(),
+                |mean| format!("{} ({})", text(mean.value), mean.samples),
+            )
+        };
+        let change = |periods: &Periods, text: &dyn Fn(f64) -> String| {
+            periods.change().map_or_else(
+                || format::MISSING.into(),
+                |change| {
+                    let sign = if change < 0.0 { '−' } else { '+' };
+                    format!("{sign}{}", text(change.abs()))
+                },
+            )
+        };
+        let machine = |value: f64| unit.text(value);
+        let program = |value: f64| usage_text(key, Some(value));
+        let right = Layout::right_to_left(Align::Center);
+        TableBuilder::new(ui)
+            .id_salt("comparison")
+            .striped(true)
+            .auto_shrink(false)
+            .cell_layout(Layout::left_to_right(Align::Center))
+            .column(Column::remainder().clip(true))
+            .columns(Column::exact(120.0), 4)
+            .header(24.0, |mut header| {
+                header.col(|ui| {
+                    ui.strong("Program");
+                });
+                for name in ["Before", "During", "After", "Change"] {
+                    header.col(|ui| {
+                        ui.with_layout(right, |ui| ui.strong(name));
+                    });
+                }
+            })
+            .body(|body| {
+                body.rows(24.0, compared.programs.len() + 1, |mut row| {
+                    let (name, periods, text): (String, &Periods, &dyn Fn(f64) -> String) =
+                        match row.index() {
+                            0 => {
+                                let name =
+                                    format!("{}, whole machine", self.devices.name(self.resource));
+                                (name, &compared.whole, &machine)
+                            }
+                            index => {
+                                let (name, periods) = &compared.programs[index - 1];
+                                (name.to_string(), periods, &program)
+                            }
+                        };
+                    row.col(|ui| {
+                        ui.add(eframe::egui::Label::new(name).truncate());
+                    });
+                    for index in 0..3 {
+                        row.col(|ui| {
+                            ui.with_layout(right, |ui| ui.label(mean(periods, index, text)));
+                        });
+                    }
+                    row.col(|ui| {
+                        ui.with_layout(right, |ui| ui.label(change(periods, text)));
+                    });
+                });
+            });
+    }
+
+    /// Shows a moment from the longer trends, if it is still in memory.
+    fn open_moment(&mut self, milliseconds: i64) {
+        let wanted = trends::time(milliseconds);
+        let away = |sample: &&SystemSample| {
+            let time = sample.time.unwrap_or(SystemTime::UNIX_EPOCH);
+            let after = time.duration_since(wanted);
+            after.unwrap_or_else(|error| error.duration())
+        };
+        let nearest = self.history.samples().min_by_key(away);
+        match nearest.filter(|sample| away(sample) < Duration::from_secs(10)) {
+            Some(sample) => {
+                self.review.select(sample.elapsed);
+                self.tab = Tab::Detailed;
+                self.message = None;
+            }
+            None => {
+                self.message = Some(
+                    "That minute is no longer in the detailed history. Saved incidents may have it."
+                        .into(),
+                );
+            }
+        }
+    }
+
+    fn incidents(&mut self, ui: &mut Ui, around: &Around<'_>) {
+        let Some(folder) = around.folder else {
+            ui.label("There is no folder to keep incidents in.");
+            return;
+        };
+        if self.incidents.is_none() && !self.listing.running() {
+            let folder = folder.to_owned();
+            let list = move || captures::list(&folder);
+            self.listing.start(ui.ctx(), list);
+        }
+        ui.label(RichText::new(format!("In {}", folder.display())).weak());
+        let Some(incidents) = &self.incidents else {
+            ui.label("Reading…");
+            return;
+        };
+        if incidents.is_empty() {
+            ui.add_space(24.0);
+            ui.label("No incidents are saved. Automatic captures are set up in Preferences.");
+            return;
+        }
+        let mut open = None;
+        let height = (ui.available_height() - 40.0).max(60.0);
+        ScrollArea::vertical()
+            .auto_shrink(false)
+            .max_height(height)
+            .show_rows(ui, 24.0, incidents.len(), |ui, rows| {
+                for index in rows {
+                    let incident = &incidents[index];
+                    let when = format::date_and_time(incident.time);
+                    let text = format!("{when}   {}", incident.reason);
+                    let button = Button::selectable(index == self.chosen, text)
+                        .truncate()
+                        .min_size(vec2(ui.available_width(), 24.0));
+                    let button = ui.add(button);
+                    if button.clicked() {
+                        self.chosen = index;
+                    }
+                    if button.double_clicked() {
+                        open = Some(incident.path.clone());
+                    }
+                }
+            });
+        let ready = Button::new("Open");
+        let chosen = incidents.get(self.chosen);
+        if ui.add_enabled(!self.files.running(), ready).clicked() {
+            open = chosen.map(|incident| incident.path.clone());
+        }
+        if let Some(path) = open {
+            self.open_path(ui.ctx(), path);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn selected(&self) -> Option<f64> {
+        self.review.selected()
+    }
+}
+
+fn open(path: PathBuf) -> Result<Done, String> {
+    let recording = Recording::open(&path)
+        .map_err(|error| format!("{} could not be opened: {error}.", path.display()))?;
+    if recording.samples.is_empty() {
+        return Err(format!("{} has no readings.", path.display()));
+    }
+    Ok(Done::Opened(path, Box::new(recording)))
+}
+
+/// What ranks programs by their use of a resource.
+fn sort_key(resource: Resource) -> SortKey {
+    match resource {
+        Resource::Cpu => SortKey::Cpu,
+        Resource::Memory => SortKey::Memory,
+        Resource::Disk | Resource::SecondDisk | Resource::Network => SortKey::Io,
+        Resource::Gpu => SortKey::Gpu,
+    }
+}

@@ -8,7 +8,9 @@ and egui can replace [WinMon](https://github.com/galenblakeman/WinMon),
 
 It shows CPU, memory, GPU, disk and network activity with live charts, and a searchable, sortable process list. It has
 WinMon's themes, chart palettes and gauges, a compact view, and small windows that follow one program. It
-runs without administrator rights, sends nothing anywhere, and keeps readings in memory only.
+has a History window with longer trends, saved incidents, alerts and CSV export. It runs without administrator rights and
+sends nothing anywhere. One-minute averages are kept for 7 days on your computer. Detailed readings, which name programs,
+are only saved if you turn that on.
 
 **Status:** version 0.1.0, not released. Tests and readings pass on Windows, macOS and Linux, on x64 and
 ARM64. The window was measured on Windows 11 and tried on macOS and Linux; see
@@ -25,7 +27,7 @@ cargo run --release
 
 The program is `target/release/resourcemon`. Settings are saved in `ResourceMon/settings.toml` in your configuration
 folder: `%APPDATA%`, `~/Library/Application Support` or `~/.config`. Set `RESOURCEMON_SETTINGS` to use another file, and
-`RUST_LOG=debug` to log details to standard error.
+`RUST_LOG=debug` to log details to standard error. Saved history and incidents are in the same folder as the settings.
 
 ## Documentation
 

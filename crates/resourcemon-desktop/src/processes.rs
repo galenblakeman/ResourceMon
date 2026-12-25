@@ -922,63 +922,68 @@ impl ProcessPage {
     }
 
     /// The programs that were busiest at a moment in the past.
-    pub fn show_recorded(&mut self, ui: &mut Ui, sample: &SystemSample, when: &str) {
+    pub fn show_recorded(&self, ui: &mut Ui, sample: &SystemSample, when: &str) {
         let key = match self.query.sort {
             SortKey::Name | SortKey::Pid | SortKey::Threads | SortKey::Handles => SortKey::Cpu,
             key => key,
         };
-        let text = format!("The busiest programs at {when}. Others are added up.");
-        ui.label(RichText::new(text).small().weak());
-        let mut apps: Vec<_> = sample.apps.top.iter().collect();
-        apps.sort_by(|a, b| b.value(key).total_cmp_or_last(a.value(key)));
-        apps.extend(&sample.apps.rest);
-        let kept = COLUMNS.iter().filter(|(key, ..)| {
-            let mut apps = apps.iter();
-            apps.any(|app| app.value(*key).is_some())
-        });
-        let columns: Vec<_> = kept.collect();
-        let right = Layout::right_to_left(Align::Center);
-        let mut table = TableBuilder::new(ui)
-            .id_salt("recorded")
-            .cell_layout(Layout::left_to_right(Align::Center))
-            .auto_shrink(false)
-            .column(Column::remainder().clip(true));
-        for (.., width) in &columns {
-            table = table.column(Column::exact(*width));
-        }
-        table
-            .header(26.0, |mut header| {
+        recorded(ui, sample, key, when);
+    }
+}
+
+/// The busiest programs of one moment, ranked by `key`.
+pub fn recorded(ui: &mut Ui, sample: &SystemSample, key: SortKey, when: &str) {
+    let text = format!("The busiest programs at {when}. Others are added up.");
+    ui.label(RichText::new(text).small().weak());
+    let mut apps: Vec<_> = sample.apps.top.iter().collect();
+    apps.sort_by(|a, b| b.value(key).total_cmp_or_last(a.value(key)));
+    apps.extend(&sample.apps.rest);
+    let kept = COLUMNS.iter().filter(|(key, ..)| {
+        let mut apps = apps.iter();
+        apps.any(|app| app.value(*key).is_some())
+    });
+    let columns: Vec<_> = kept.collect();
+    let right = Layout::right_to_left(Align::Center);
+    let mut table = TableBuilder::new(ui)
+        .id_salt("recorded")
+        .cell_layout(Layout::left_to_right(Align::Center))
+        .auto_shrink(false)
+        .column(Column::remainder().clip(true));
+    for (.., width) in &columns {
+        table = table.column(Column::exact(*width));
+    }
+    table
+        .header(26.0, |mut header| {
+            header.col(|ui| {
+                ui.strong("Program");
+            });
+            for (_, name, _) in &columns {
                 header.col(|ui| {
-                    ui.strong("Program");
+                    ui.with_layout(right, |ui| ui.strong(*name));
                 });
-                for (_, name, _) in &columns {
-                    header.col(|ui| {
-                        ui.with_layout(right, |ui| ui.strong(*name));
+            }
+        })
+        .body(|body| {
+            body.rows(26.0, apps.len(), |mut line| {
+                let app = apps[line.index()];
+                line.col(|ui| {
+                    let text = if app.name.is_empty() {
+                        format!("Other processes ({})", app.processes)
+                    } else if app.processes > 1 {
+                        format!("{} ×{}", app.name, app.processes)
+                    } else {
+                        app.name.to_string()
+                    };
+                    ui.add(Label::new(text).truncate());
+                });
+                for (key, ..) in &columns {
+                    line.col(|ui| {
+                        let value = usage_text(*key, app.value(*key));
+                        ui.with_layout(right, |ui| ui.label(value));
                     });
                 }
-            })
-            .body(|body| {
-                body.rows(26.0, apps.len(), |mut line| {
-                    let app = apps[line.index()];
-                    line.col(|ui| {
-                        let text = if app.name.is_empty() {
-                            format!("Other processes ({})", app.processes)
-                        } else if app.processes > 1 {
-                            format!("{} ×{}", app.name, app.processes)
-                        } else {
-                            app.name.to_string()
-                        };
-                        ui.add(Label::new(text).truncate());
-                    });
-                    for (key, ..) in &columns {
-                        line.col(|ui| {
-                            let value = usage_text(*key, app.value(*key));
-                            ui.with_layout(right, |ui| ui.label(value));
-                        });
-                    }
-                });
             });
-    }
+        });
 }
 
 enum Change {

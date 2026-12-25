@@ -2,11 +2,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod background;
+mod captures;
 mod chart;
 mod dashboard;
+mod export;
 mod finishes;
 mod format;
 mod gauges;
+mod history;
+mod keeper;
 mod palettes;
 mod picture;
 mod popout;
@@ -16,6 +21,7 @@ mod resources;
 mod settings;
 mod theme;
 mod tray;
+mod trends;
 mod widgets;
 
 use eframe::egui;

@@ -2,20 +2,22 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        mpsc::{self, Receiver, TryRecvError},
-    },
+    sync::Arc,
     time::Duration,
 };
 
 use eframe::egui::{
-    self, Align, Button, CentralPanel, Context, Frame, Key, Layout, Panel, Rect, RichText,
-    ScrollArea, Sense, TextureHandle, Ui, Vec2, ViewportBuilder, ViewportId, vec2,
+    self, Align, Button, CentralPanel, Checkbox, Context, DragValue, Frame, Grid, Key, Layout,
+    Panel, Rect, RichText, ScrollArea, Sense, TextEdit, TextureHandle, Ui, Vec2, ViewportBuilder,
+    ViewportId, vec2,
 };
-use resourcemon_core::{DiskSample, History, NetworkSample, SortKey, SystemSample};
+use resourcemon_core::{
+    DiskSample, History, MAX_PROGRAMS, Metric, NetworkSample, Rule, SortKey, SystemSample,
+};
 
 use crate::{
+    background::Task,
+    captures,
     chart::{Chart, ChartKind, Review},
     finishes::PALETTES,
     gauges::{self, Gauge},
@@ -36,14 +38,16 @@ enum Section {
     Appearance,
     Devices,
     History,
+    Captures,
 }
 
 impl Section {
-    const ALL: [(Self, &str); 4] = [
+    const ALL: [(Self, &str); 5] = [
         (Self::General, "General"),
         (Self::Appearance, "Appearance"),
         (Self::Devices, "Monitored devices"),
         (Self::History, "History"),
+        (Self::Captures, "Automatic captures"),
     ];
 }
 
@@ -51,6 +55,12 @@ impl Section {
 pub enum Closed {
     Saved(Box<Settings>),
     Cancelled,
+}
+
+/// Saved readings that the user wants gone. This does not wait for Save.
+pub enum Clear {
+    History,
+    Trends,
 }
 
 pub struct Preferences {
@@ -71,7 +81,16 @@ pub struct Preferences {
     /// The chosen picture, for the preview.
     picture: Option<TextureHandle>,
     /// A file dialog, while it is open.
-    files: Option<Receiver<Result<Done, String>>>,
+    files: Task<Done>,
+    /// Taken by the application as soon as it is set.
+    pub clear: Option<Clear>,
+    /// Which of them the user is being asked about.
+    asking: Option<bool>,
+    /// What is wrong with saved history.
+    notice: Option<String>,
+    /// The rule being added.
+    program: String,
+    metric: Metric,
     problem: Option<String>,
 }
 
@@ -94,42 +113,20 @@ impl Preferences {
             recording: false,
             shortcut: (settings.shortcut.clone(), shortcut),
             picture: None,
-            files: None,
+            files: Task::default(),
+            clear: None,
+            asking: None,
+            notice: None,
+            program: String::new(),
+            metric: Metric::ProgramExit,
             problem: None,
         }
     }
 
-    /// Runs a file dialog and what follows it beside the window, which must go on collecting.
-    fn with_files(
-        &mut self,
-        ctx: &Context,
-        work: impl FnOnce() -> Result<Done, String> + Send + 'static,
-    ) {
-        let (sender, receiver) = mpsc::channel();
-        self.files = Some(receiver);
-        self.problem = None;
-        let ctx = ctx.clone();
-        let work = move || {
-            // Fails only when Preferences was closed meanwhile.
-            let _ = sender.send(work());
-            ctx.request_repaint();
-        };
-        if cfg!(target_os = "macos") {
-            // Dialogs only work on the main thread there.
-            work();
-        } else {
-            std::thread::spawn(work);
-        }
-    }
-
     fn receive_files(&mut self, ctx: &Context) {
-        let Some(files) = &self.files else { return };
-        let done = match files.try_recv() {
-            Ok(done) => done,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err("The file dialog did not open.".into()),
+        let Some(done) = self.files.take() else {
+            return;
         };
-        self.files = None;
         match done {
             Ok(Done::Nothing) => {}
             Ok(Done::Picture(name)) => {
@@ -156,7 +153,13 @@ impl Preferences {
     }
 
     /// Shows the window. `sample` has the devices to choose from.
-    pub fn show(&mut self, ctx: &Context, sample: Option<&SystemSample>) -> Option<Closed> {
+    pub fn show(
+        &mut self,
+        ctx: &Context,
+        sample: Option<&SystemSample>,
+        notice: Option<String>,
+    ) -> Option<Closed> {
+        self.notice = notice;
         let builder = ViewportBuilder::default()
             .with_title("ResourceMon Preferences")
             .with_inner_size(SIZE)
@@ -228,6 +231,7 @@ impl Preferences {
             Section::Appearance => self.appearance(ui),
             Section::Devices => self.devices(ui, sample),
             Section::History => self.history(ui),
+            Section::Captures => self.captures(ui, sample),
         }
     }
 
@@ -252,10 +256,12 @@ impl Preferences {
                 }
             });
         });
-        choice(ui, "Minimize to the notification area", "", |ui| {
-            ui.checkbox(&mut self.draft.to_tray, "")
-                .accessible_name("Minimize to the notification area");
-        });
+        toggle(
+            ui,
+            "Minimize to the notification area",
+            "",
+            &mut self.draft.to_tray,
+        );
         self.show_shortcut(ui);
         if let Some(path) = &self.path {
             ui.add_space(8.0);
@@ -435,6 +441,7 @@ impl Preferences {
                 devices: &devices,
                 palette: &palette,
                 seconds: EXAMPLE_SECONDS,
+                marks: &[],
                 kind: ChartKind::Overlay,
                 shown: &shown,
                 focus: Resource::Cpu,
@@ -448,7 +455,7 @@ impl Preferences {
 
     /// Making, changing and exchanging palettes.
     fn custom_palettes(&mut self, ui: &mut Ui) {
-        let free = self.files.is_none();
+        let free = !self.files.running();
         choice(ui, "Custom palettes", "Files work in WinMon too.", |ui| {
             let some = !self.draft.palettes.is_empty();
             if ui
@@ -456,7 +463,8 @@ impl Preferences {
                 .clicked()
             {
                 let palettes = self.draft.palettes.clone();
-                self.with_files(ui.ctx(), move || {
+                self.problem = None;
+                self.files.with_dialog(ui.ctx(), move || {
                     let path = rfd::FileDialog::new()
                         .set_title("Export chart palettes")
                         .set_file_name(format!("ResourceMon.{}", palettes::EXTENSION))
@@ -466,7 +474,8 @@ impl Preferences {
                 });
             }
             if ui.add_enabled(free, Button::new("Import…")).clicked() {
-                self.with_files(ui.ctx(), || {
+                self.problem = None;
+                self.files.with_dialog(ui.ctx(), || {
                     let path = rfd::FileDialog::new()
                         .set_title("Import chart palettes")
                         .add_filter("Chart palettes", &["json"])
@@ -541,11 +550,12 @@ impl Preferences {
                     self.draft.picture.clear();
                     self.picture = None;
                 }
-                let ready = self.files.is_none() && folder.is_some();
+                let ready = !self.files.running() && folder.is_some();
                 if ui.add_enabled(ready, Button::new("Choose…")).clicked()
                     && let Some(folder) = folder.clone()
                 {
-                    self.with_files(ui.ctx(), move || {
+                    self.problem = None;
+                    self.files.with_dialog(ui.ctx(), move || {
                         let path = rfd::FileDialog::new()
                             .set_title("Choose a background picture")
                             .add_filter("Pictures", &["jpg", "jpeg", "png"])
@@ -659,7 +669,7 @@ impl Preferences {
     }
 
     fn history(&mut self, ui: &mut Ui) {
-        let note = "Readings are held in memory and cleared when ResourceMon closes.";
+        let note = "Detailed readings, held in memory.";
         choice(ui, "Keep readings for", note, |ui| {
             let selected = minutes(self.draft.history_minutes);
             select(ui, "Keep readings for", selected, |ui| {
@@ -669,7 +679,173 @@ impl Preferences {
                 }
             });
         });
+        let note = "Saves these readings on this computer every minute, with the names of the busiest \
+            programs. Turning this off deletes what was saved.";
+        toggle(
+            ui,
+            "Keep history across restarts",
+            note,
+            &mut self.draft.keep_history,
+        );
+        let note = "One-minute averages and peaks for the longer trends in History. They name no \
+            programs.";
+        toggle(
+            ui,
+            "Keep 7 days of resource trends",
+            note,
+            &mut self.draft.keep_trends,
+        );
+        ui.add_space(12.0);
+        match self.asking {
+            None => {
+                ui.horizontal(|ui| {
+                    if ui.button("Clear resource trends…").clicked() {
+                        self.asking = Some(true);
+                    }
+                    if ui.button("Clear saved history…").clicked() {
+                        self.asking = Some(false);
+                    }
+                });
+            }
+            Some(trends) => {
+                let what = if trends {
+                    "resource trends"
+                } else {
+                    "saved history"
+                };
+                ui.label(format!(
+                    "Delete all {what} from this computer? This cannot be undone."
+                ));
+                ui.horizontal(|ui| {
+                    if ui.button("Delete").clicked() {
+                        self.clear = Some(if trends {
+                            Clear::Trends
+                        } else {
+                            Clear::History
+                        });
+                        self.asking = None;
+                    }
+                    if ui.button("Keep").clicked() {
+                        self.asking = None;
+                    }
+                });
+            }
+        }
+        if let Some(notice) = &self.notice {
+            ui.add_space(12.0);
+            ui.label(RichText::new(notice).color(theme::palette(ui).critical));
+        }
     }
+
+    fn captures(&mut self, ui: &mut Ui, sample: Option<&SystemSample>) {
+        let draft = &mut self.draft;
+        let note = "When a rule below holds for its time, the 30 seconds before it and the 15 after are \
+            saved as an incident, with the names of the busiest programs. The newest 200 are kept.";
+        toggle(ui, "Watch for problems", note, &mut draft.capture);
+        let empty = SystemSample::default();
+        let devices = Devices::new(draft, sample.unwrap_or(&empty));
+        ui.add_enabled_ui(draft.capture, |ui| {
+            let note = "Rules that only alert always notify.";
+            toggle(ui, "Notify about captures", note, &mut draft.notify);
+            choice(ui, "Wait before a rule fires again", "", |ui| {
+                let range = settings::COOLDOWN_MINUTES;
+                let value = DragValue::new(&mut draft.cooldown_minutes)
+                    .range(range)
+                    .suffix(" min");
+                ui.add(value)
+                    .accessible_name("Wait before a rule fires again");
+            });
+            ui.add_space(8.0);
+            let mut removed = None;
+            Grid::new("rules")
+                .striped(true)
+                .spacing([14.0, 6.0])
+                .show(ui, |ui| {
+                    for title in ["Rule", "Limit", "For", "Only alert"] {
+                        ui.label(RichText::new(title).strong());
+                    }
+                    ui.end_row();
+                    for (index, rule) in draft.rules.iter_mut().enumerate() {
+                        if rule_row(ui, rule, &devices) {
+                            removed = Some(index);
+                        }
+                        ui.end_row();
+                    }
+                });
+            if let Some(index) = removed {
+                draft.rules.remove(index);
+            }
+            ui.add_space(10.0);
+            ui.label("Watch one program");
+            ui.horizontal(|ui| {
+                let name = TextEdit::singleline(&mut self.program)
+                    .hint_text("Name, such as backup.exe")
+                    .desired_width(180.0);
+                ui.add(name).accessible_name("Program");
+                let kinds = [
+                    (Metric::ProgramExit, "Stopped running", 1.0, 10),
+                    (Metric::ProgramCpu, "CPU above a limit", 90.0, 30),
+                    (Metric::ProgramMemory, "Memory above a limit", 1_024.0, 30),
+                ];
+                let chosen = kinds.iter().find(|(metric, ..)| *metric == self.metric);
+                select(
+                    ui,
+                    "What to watch",
+                    chosen.map_or("", |kind| kind.1).into(),
+                    |ui| {
+                        for (metric, name, ..) in kinds {
+                            ui.selectable_value(&mut self.metric, metric, name);
+                        }
+                    },
+                );
+                let same = draft.rules.iter().filter(|rule| rule.metric == self.metric);
+                let room = same.count() < MAX_PROGRAMS;
+                let named = !self.program.trim().is_empty();
+                if ui.add_enabled(room && named, Button::new("Add")).clicked()
+                    && let Some((metric, _, limit, seconds)) = chosen
+                {
+                    draft.rules.push(Rule {
+                        on: true,
+                        program: std::mem::take(&mut self.program).trim().into(),
+                        ..Rule::new(*metric, *limit, *seconds)
+                    });
+                }
+            });
+        });
+    }
+}
+
+/// One rule in the list. Returns whether to remove it.
+fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
+    let mut name = captures::name(rule.metric, devices);
+    if rule.metric.is_program() {
+        name = format!("{}: {name}", rule.program);
+    }
+    ui.checkbox(&mut rule.on, &name);
+    if rule.metric.has_limit() {
+        let below = matches!(rule.metric, Metric::DiskSpace | Metric::SecondDiskSpace);
+        let limit = DragValue::new(&mut rule.limit)
+            .range(rule.metric.limits())
+            .prefix(if below { "below " } else { "above " })
+            .suffix(captures::unit(rule.metric))
+            .max_decimals(1);
+        ui.add(limit).accessible_name(format!("Limit of {name}"));
+    } else {
+        ui.label("");
+    }
+    let seconds = DragValue::new(&mut rule.seconds)
+        .range(1..=300)
+        .suffix(" s");
+    ui.add(seconds)
+        .accessible_name(format!("Duration of {name}"));
+    let free = !rule.metric.only_alerts();
+    let only = Checkbox::without_text(&mut rule.alert_only);
+    ui.add_enabled(free, only)
+        .accessible_name(format!("Only alert about {name}"));
+    if rule.metric.is_program() {
+        return ui.button("Remove").clicked();
+    }
+    false
 }
 
 /// An ID and a name.
@@ -727,10 +903,22 @@ fn swatches(ui: &mut Ui, settings: &Settings) {
 
 /// One setting. Its controls are added from right to left.
 fn choice(ui: &mut Ui, label: &str, note: &str, control: impl FnOnce(&mut Ui)) {
+    row(ui, label, note, 330.0, control);
+}
+
+/// One setting that is on or off.
+fn toggle(ui: &mut Ui, label: &str, note: &str, on: &mut bool) {
+    row(ui, label, note, 70.0, |ui| {
+        ui.checkbox(on, "").accessible_name(label);
+    });
+}
+
+/// `width` is kept free for the controls.
+fn row(ui: &mut Ui, label: &str, note: &str, width: f32, control: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.set_min_height(38.0);
         ui.vertical(|ui| {
-            ui.set_max_width((ui.available_width() - 330.0).max(140.0));
+            ui.set_max_width((ui.available_width() - width).max(140.0));
             ui.label(label);
             if !note.is_empty() {
                 ui.label(RichText::new(note).small().weak());

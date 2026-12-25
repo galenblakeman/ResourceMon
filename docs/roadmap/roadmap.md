@@ -15,7 +15,8 @@ chart palettes.
 | Profiling | Done on Windows |
 | Security and dependency review | Done |
 | CI | Runs on all six platforms for each push |
-| SQLite history, CLI, MCP server | Deferred by the owner until the framework is validated |
+| SQLite history | Done with stage 5 below |
+| CLI, MCP server | Deferred by the owner until the framework is validated |
 
 ## Recommendation
 
@@ -52,7 +53,7 @@ validation below is done.
 | 2. Charts (done on Windows) | Overlay, small multiples, heatmap, focus, logical processors, top processes. Ranges, pause, inspect a moment | |
 | 3. Processes (done on Windows) | GPU, I/O, threads and handles. Icons, history, Top N, pins, groups, tree, properties, end process | |
 | 4. Window extras (done on Windows) | Compact view, keep on top, tray, shortcut, pop-out monitors, custom palettes, background picture, high contrast | |
-| 5. History | SQLite, history window, incidents, automatic captures, alerts, CSV export | |
+| 5. History (done on Windows) | SQLite, History window with comparisons and longer trends, incidents, automatic captures, alerts, CSV export | |
 | 6. Other tabs | Services, Connections, Usage, Startup, with a collector for each platform | |
 | 7. The rest | Hardware info, sensors, guide and tour, languages, updates. Ask AI and performance tests only if the owner wants them | |
 
@@ -68,7 +69,11 @@ Ctrl+Alt+Shift+M and not WinMon's Ctrl+Shift+M, so that both programs can run. C
 not work under Wayland. High contrast was checked with made-up colors, not by turning on that mode in Windows, and
 keeps the colors of resources where WinMon uses only the text color.
 
-Beside the stages: the CLI and MCP server from the brief, once there is storage. Measurements on a Mac, on Linux under
+Left out of stage 5 for now: the Reliability tab with the Windows event log, network probes, disk tracing, and rules for
+paging and for one program's network traffic. Rules for temperatures and services come with stages 6 and 7. Notifications
+use the icon in the notification area on Windows. Elsewhere the program asks for attention in the Dock or task bar.
+
+Beside the stages: the CLI and MCP server from the brief. Measurements on a Mac, on Linux under
 X11 and Wayland, and on a Windows laptop with an integrated GPU. A run of a full day. A look at the blurred themes on a
 lit display.
 

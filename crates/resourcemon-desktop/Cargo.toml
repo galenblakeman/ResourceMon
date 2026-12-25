@@ -27,6 +27,7 @@ egui_extras = { version = "0.38.1", default-features = false }
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 resourcemon-collectors.workspace = true
 resourcemon-core.workspace = true
+resourcemon-storage.workspace = true
 # Used by eframe too, for icons and the clipboard. JPEG is for background pictures.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # A shortcut that works while another program has the focus.

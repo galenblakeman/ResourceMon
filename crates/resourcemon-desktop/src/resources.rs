@@ -26,6 +26,27 @@ pub enum Resource {
 }
 
 impl Resource {
+    pub const ALL: [Self; 6] = [
+        Self::Cpu,
+        Self::Memory,
+        Self::Disk,
+        Self::SecondDisk,
+        Self::Network,
+        Self::Gpu,
+    ];
+
+    /// The name that files use.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Memory => "memory",
+            Self::Disk => "disk",
+            Self::SecondDisk => "second-disk",
+            Self::Network => "network",
+            Self::Gpu => "gpu",
+        }
+    }
+
     pub fn color(self, colors: &Resources) -> Color32 {
         match self {
             Self::Cpu => colors.cpu,
@@ -39,7 +60,7 @@ impl Resource {
 }
 
 /// The devices to show, from the settings and what is connected.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Devices {
     disk: Option<Arc<str>>,
     second_disk: Option<Arc<str>>,
@@ -85,16 +106,9 @@ impl Devices {
     }
 
     pub fn shown(&self) -> impl Iterator<Item = Resource> {
-        let all = [
-            Resource::Cpu,
-            Resource::Memory,
-            Resource::Disk,
-            Resource::SecondDisk,
-            Resource::Network,
-            Resource::Gpu,
-        ];
         let second = self.second_disk.is_some();
-        all.into_iter()
+        Resource::ALL
+            .into_iter()
             .filter(move |resource| second || *resource != Resource::SecondDisk)
     }
 

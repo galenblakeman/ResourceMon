@@ -27,12 +27,12 @@ were read only.
 | CPU, memory, GPU, disk, network with charts | yes | yes | yes | yes | Keep |
 | Per-logical-processor view | yes | yes | yes | yes | Keep |
 | Processes: search, sort | yes | yes | yes | yes | Keep |
-| Process GPU, disk and thread columns | yes | yes | yes | no | Next |
-| Process grouping, tree, pinning, actions | yes | yes | yes, tree not checked | no | Redesign: one table with optional grouping |
-| History after closing | yes | yes | yes | no | Deferred: SQLite |
+| Process GPU, disk and thread columns | yes | yes | yes | yes | Keep |
+| Process grouping, tree, pinning, actions | yes | yes | yes, tree not checked | yes | Keep |
+| History after closing | yes | yes | yes | yes | Keep |
 | CLI and MCP server | yes | yes | yes | no | Deferred |
-| Incidents and capture rules | yes | yes | yes | no | Deferred until there is storage |
-| Alerts | yes | yes | not checked | no | Deferred |
+| Incidents and capture rules | yes | yes | yes | yes, without rules for temperature, services and paging | Keep |
+| Alerts | yes | yes | not checked | yes | Keep |
 | Connections and traffic per app | yes | yes | yes | no | Deferred: differs on every platform |
 | Services or jobs, startup apps | yes | yes | yes | no | Deferred: differs on every platform |
 | Temperatures and fans | yes | yes | some processors and GPUs | no | Deferred: needs drivers or more rights |

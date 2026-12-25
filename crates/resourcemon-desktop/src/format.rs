@@ -21,6 +21,26 @@ fn local(time: SystemTime, pattern: &str) -> String {
     )
 }
 
+/// The local time of day without seconds.
+pub fn hour(time: SystemTime) -> String {
+    local(time, "%H:%M")
+}
+
+/// The local day and month.
+pub fn day(time: SystemTime) -> String {
+    local(time, "%a %d %b")
+}
+
+/// For the name of a file.
+pub fn stamp(time: SystemTime) -> String {
+    local(time, "%Y%m%d-%H%M%S")
+}
+
+/// Universal time, for other programs.
+pub fn utc(time: SystemTime) -> String {
+    Timestamp::try_from(time).map_or_else(|_| String::new(), |time| format!("{time:.3}"))
+}
+
 /// A whole number with separators.
 pub fn count(value: u64) -> String {
     let digits = value.to_string();

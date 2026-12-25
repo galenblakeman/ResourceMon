@@ -6,8 +6,9 @@ For people and coding agents.
 
 | Crate | Purpose |
 | --- | --- |
-| `crates/resourcemon-core` | Metric models, rates, bounded history, process search and sorting, sampling thread. No platform or UI code. |
+| `crates/resourcemon-core` | Metric models, rates, bounded history, process search and sorting, trends, capture rules, sampling thread. No platform or UI code. |
 | `crates/resourcemon-collectors` | Reads the machine. Native Windows code is in `src/windows`; everything else uses `sysinfo`. |
+| `crates/resourcemon-storage` | Saved history: the SQLite database on a thread of its own, and incident files. No UI code. |
 | `crates/resourcemon-desktop` | The egui application, program name `resourcemon`. |
 
 ## Checks
@@ -22,7 +23,8 @@ cargo deny check
 ```
 
 To lint another platform's code without that machine: `rustup target add aarch64-apple-darwin`, then
-`cargo clippy --workspace --all-targets --target aarch64-apple-darwin -- -D warnings`.
+`cargo clippy --workspace --all-targets --target aarch64-apple-darwin -- -D warnings`. Set `SQLITE3_LIB_DIR=/none` and
+`LIBSQLITE3_SYS_USE_PKG_CONFIG=1` for it, because SQLite would otherwise need a C compiler for that platform.
 
 | Kind of test | Where | Run |
 | --- | --- | --- |

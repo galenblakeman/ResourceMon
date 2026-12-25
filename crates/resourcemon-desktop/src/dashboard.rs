@@ -1,5 +1,7 @@
 //! WinMon's main window: gauges on top, one chart below them, and the activity panel at the bottom.
 
+use std::path::PathBuf;
+
 use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, EventFilter, FontId, Frame, Key, Layout, Rect,
     RichText, Role, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
@@ -8,6 +10,7 @@ use resourcemon_core::SystemSample;
 
 use crate::{
     app::{App, PAUSE, SEARCH},
+    captures::{Captures, Outcome},
     chart::{self, Chart, ChartKind},
     format,
     gauges::{self, Gauge},
@@ -118,6 +121,8 @@ impl App {
 
     fn chart(&mut self, ui: &mut Ui) {
         let palette = theme::palette(ui);
+        let marks = self.captures.marks();
+        let (mut open_history, mut open_incident) = (false, None);
         let settings = &mut self.store.settings;
         let resources: Vec<Resource> = self.devices.shown().collect();
         header(ui, |ui| {
@@ -144,8 +149,22 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 collapse(ui, "chart", &mut settings.chart_collapsed);
+                open_history = ui
+                    .button("History")
+                    .on_hover_text("Look through the recording and longer trends")
+                    .clicked();
+                if settings.capture {
+                    open_incident = captures_menu(ui, &self.captures);
+                }
             });
         });
+        if open_history {
+            self.open_history(ui.ctx());
+        }
+        if let Some(path) = open_incident {
+            self.open_incident(ui.ctx(), path);
+        }
+        let settings = &mut self.store.settings;
         if settings.chart_collapsed {
             return;
         }
@@ -171,6 +190,7 @@ impl App {
             focus: settings.chart_focus,
             sort: self.process_page.sort(),
             seconds,
+            marks: &marks,
         };
         let size = vec2(ui.available_width(), height);
         let area = Rect::from_min_size(ui.cursor().min, size);
@@ -293,6 +313,31 @@ impl App {
             settings.pinned = page.pinned();
         });
     }
+}
+
+/// What the rules noticed last. Returns an incident to open.
+fn captures_menu(ui: &mut Ui, captures: &Captures) -> Option<PathBuf> {
+    let mut open = None;
+    ui.menu_button("Captures", |ui| {
+        ui.set_min_width(260.0);
+        if captures.notes.is_empty() {
+            ui.label("The rules have not noticed anything yet.");
+        }
+        for note in &captures.notes {
+            let when = note.time.map_or_else(String::new, format::time);
+            let (state, path) = match &note.outcome {
+                Outcome::Alert => ("alert".into(), None),
+                Outcome::Waiting => ("recording".into(), None),
+                Outcome::Saved(path) => ("saved".into(), Some(path)),
+                Outcome::Failed(error) => (format!("not saved: {error}"), None),
+            };
+            let button = egui::Button::new(format!("{when}  {} ({state})", note.text));
+            if ui.add_enabled(path.is_some(), button).clicked() {
+                open = path.cloned();
+            }
+        }
+    });
+    open
 }
 
 /// Which resources the chart shows, and which one Focus enlarges.

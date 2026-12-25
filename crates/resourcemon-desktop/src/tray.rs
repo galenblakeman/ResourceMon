@@ -8,7 +8,7 @@ use std::sync::{
 use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
 use tray_icon::{
-    Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+    Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconAttributes, TrayIconEvent,
     menu::{Menu, MenuEvent, MenuItem},
 };
 
@@ -43,6 +43,8 @@ pub struct Tray {
     keys: Option<GlobalHotKeyManager>,
     wanted: Option<HotKey>,
     held: Option<HotKey>,
+    /// Whether Preferences is recording a shortcut.
+    paused: bool,
     events: Option<Receiver<Event>>,
 }
 
@@ -129,6 +131,21 @@ impl Tray {
         }
     }
 
+    /// Shows a message of the system. Returns false where there is none.
+    pub fn announce(&self, _text: &str) -> bool {
+        #[cfg(windows)]
+        if let Some(icon) = &self.icon {
+            // The library numbers its icons from one, and this is the only one.
+            let window = icon.window_handle() as isize;
+            let taken = resourcemon_collectors::notify(window, 1, "ResourceMon", _text);
+            if !taken {
+                tracing::warn!("Windows refused a notification");
+            }
+            return taken;
+        }
+        false
+    }
+
     pub fn status(&self) -> Status {
         match (self.wanted, self.held) {
             (None, _) => Status::Off,
@@ -146,6 +163,11 @@ impl Tray {
 
     /// Lets go of the shortcut, so that Preferences can record it, or takes it again.
     pub fn pause(&mut self, pause: bool) {
+        // Asked for every frame, so a shortcut that another program has must not be tried each time.
+        if pause == self.paused {
+            return;
+        }
+        self.paused = pause;
         let Some(keys) = &self.keys else { return };
         if pause {
             if let Some(held) = self.held.take()
@@ -171,14 +193,16 @@ fn build(menu: Menu) -> Result<TrayIcon, String> {
     let picture = picture.thumbnail(64, 64).into_rgba8();
     let (width, height) = picture.dimensions();
     let icon = Icon::from_rgba(picture.into_raw(), width, height);
-    TrayIconBuilder::new()
-        .with_icon(icon.map_err(|error| error.to_string())?)
-        .with_tooltip("ResourceMon")
-        .with_menu(Box::new(menu))
+    let attributes = TrayIconAttributes {
+        icon: Some(icon.map_err(|error| error.to_string())?),
+        tooltip: Some("ResourceMon".into()),
+        menu: Some(Box::new(menu)),
         // A click opens the menu on a Mac, and the window elsewhere.
-        .with_menu_on_left_click(cfg!(target_os = "macos"))
-        .build()
-        .map_err(|error| error.to_string())
+        menu_on_left_click: cfg!(target_os = "macos"),
+        ..Default::default()
+    };
+    // Not with the builder, which takes a number for an ID, so that the icon would not be the first. See `announce`.
+    TrayIcon::with_id("resourcemon", attributes).map_err(|error| error.to_string())
 }
 
 /// The form that settings store, such as `Ctrl+Shift+M`.

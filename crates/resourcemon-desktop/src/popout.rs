@@ -202,6 +202,7 @@ impl PopOut {
             focus: Resource::Cpu,
             sort: SortKey::Cpu,
             seconds,
+            marks: &[],
         };
         let chosen = chart.show(ui, ui.available_size(), &mut self.review);
         if toggled && self.review.paused() {

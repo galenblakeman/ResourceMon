@@ -6,18 +6,23 @@ Reviewed on 24 December 2026 for version 0.1.0.
 | --- | --- |
 | Privileges | None requested. Protected Windows processes are read through a call that any user may make. |
 | Network | The app opens no connection. |
-| Files | Reads and writes one settings file, at a path from the system or from `RESOURCEMON_SETTINGS`. Other files are only those chosen in the system's own dialogs: a palette file of at most 1 MiB, and a picture of at most 100 MiB and 20,000 pixels a side. The picture is stored again as a new JPEG beside the settings, without its metadata. Only names made by the app are loaded or deleted there. |
+| Files | Reads and writes one settings file, at a path from the system or from `RESOURCEMON_SETTINGS`. Beside it are the history database and the folder of captures. Other files are only those chosen in the system's own dialogs: a palette file of at most 1 MiB, CSV and incident files, and a picture of at most 100 MiB and 20,000 pixels a side. The picture is stored again as a new JPEG beside the settings, without its metadata. Only names made by the app are loaded or deleted there. |
 | Shortcut | One combination of at least two modifier keys and one other key, asked from the system. The app does not see other keys pressed elsewhere. |
+| Saved history | On by default: averages for each minute, without program names, for 7 days. Off by default: detailed samples of the last hour, and automatic captures. Both name the busiest programs. Turning the first off deletes it, and both kinds can be cleared in Preferences. Deleted data is also removed from the free parts of the database. Incident files are not encrypted; the menu that saves them says that they name programs. |
+| Untrusted incident files | At most 64 MiB packed, 256 MiB unpacked, 1 MiB for each line and 7,200 samples. Damaged and cut files are tested. |
+| SQL injection | All values are bound parameters. No text from a program or file becomes part of a statement. |
+| Formulas in CSV files | A name that starts with `=`, `+`, `-` or `@` gets an apostrophe in front, so that a spreadsheet does not run it. |
+| Damaged database | It is renamed to `history.invalid.db`, reported, and a new one starts. A second copy of the program does not write to it. |
 | Ending processes | Only after a question that lists every process. The start time is checked on the open handle, so that a reused ID cannot end another program. |
 | Private data | Process names are shown and kept in memory for the latest snapshot. Command lines, users and window titles are not read. Program paths, which can contain a user name, stay in memory and are shown only in Properties and in copied details. The names of pinned programs are saved with the settings. Logs contain counter names and errors, not process names. |
-| Unsafe code | Only in `resourcemon-collectors/src/windows`, denied elsewhere by a lint. Nine parts: performance counters, DXGI, the interface table, the process list, the processor's rated speed, program files with their icons and windows, ending a process, high contrast, and bringing the window to the front. Sizes and pointers from Windows are checked against the buffer, and corrupt input is tested. |
+| Unsafe code | Only in `resourcemon-collectors/src/windows`, denied elsewhere by a lint. Ten parts: performance counters, DXGI, the interface table, the process list, the processor's rated speed, program files with their icons and windows, ending a process, high contrast, notifications, and bringing the window to the front. Sizes and pointers from Windows are checked against the buffer, and corrupt input is tested. |
 | Overflow | Counter differences use checked arithmetic, and sizes from Windows have upper limits. |
-| Unlimited growth | The queue holds 16 snapshots and history 7,200. Device and process tables drop entries that disappear. Memory was flat over a ten-minute run. |
+| Unlimited growth | The queue holds 16 snapshots and history 7,200. The database holds at most 256 MiB, and 200 automatic captures are kept. Device and process tables drop entries that disappear. Memory was flat over a ten-minute run. |
 | Races and deadlocks | One producer, one channel, no lock held while collecting or drawing. Shutdown during a long wait is tested. |
 | Invalid values | Not-a-number and infinite values are dropped or sorted last; percentages are limited to 0–100. |
 | Bad settings file | Values are checked, and an unreadable file is kept and reported. |
 
-SQL injection and malformed MCP requests do not apply until those parts exist.
+Malformed MCP requests do not apply until that part exists.
 
 ## Dependencies
 

@@ -134,6 +134,8 @@ pub struct Chart<'a> {
     /// What the Top processes chart ranks by.
     pub sort: SortKey,
     pub seconds: f64,
+    /// Moments to point out, with what happened then.
+    pub marks: &'a [(f64, String)],
 }
 
 type Metric<'a> = Box<dyn Fn(&SystemSample) -> Option<f64> + 'a>;
@@ -226,6 +228,7 @@ impl<'a> Chart<'a> {
         } else {
             self.lanes(&plot)
         };
+        plot.flags(&drawn, self.marks);
         if let Some(sample) = review.selected.and_then(|at| self.history.nearest(at)) {
             plot.mark(&drawn, sample, true);
         }
@@ -822,6 +825,14 @@ impl<'a> Chart<'a> {
                 None => ago,
             };
             ui.label(RichText::new(when).strong());
+            let near = 6.0 * (plot.to - plot.from) / f64::from(graph.width());
+            for (_, text) in self
+                .marks
+                .iter()
+                .filter(|(mark, _)| (mark - at).abs() <= near)
+            {
+                ui.label(RichText::new(text).color(self.palette.critical));
+            }
             for (color, name, value) in self.values(sample, index, slots) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().interact_size.y = 14.0;
@@ -1050,6 +1061,20 @@ impl Plot<'_> {
                 self.painter.rect_filled(cell, 0, color);
             }
             start = end;
+        }
+    }
+
+    /// A triangle below each moment to point out.
+    fn flags(&self, drawn: &Drawn<'_>, marks: &[(f64, String)]) {
+        let shown = |at: f64| at >= self.from && at <= self.to;
+        for graph in &drawn.graphs {
+            for (at, _) in marks.iter().filter(|(at, _)| shown(*at)) {
+                let tip = pos2(self.x_in(*graph, *at), graph.bottom() - 9.0);
+                let corners = vec![tip, tip + vec2(5.0, 9.0), tip + vec2(-5.0, 9.0)];
+                let line = Stroke::new(1.0, self.palette.card);
+                self.painter
+                    .add(Shape::convex_polygon(corners, self.palette.critical, line));
+            }
         }
     }
 

@@ -7,7 +7,9 @@ flowchart LR
     S -->|queue of 16| A[App<br>resourcemon-desktop]
     S -.->|repaint request| A
     A --> H[History<br>bounded]
-    A --> D[Dashboard and Preferences]
+    A --> D[Dashboard, History and Preferences]
+    A -->|queue of 32| T[Storage thread<br>resourcemon-storage]
+    T --> F[(history.db)]
 ```
 
 **Collecting.** `Collector::collect` returns a `Snapshot`: system readings, processes and fixed facts about the
@@ -30,6 +32,17 @@ copy of the settings, which the app takes over on Save. Each pop-out monitor is 
 history of one process or program. When the main window hides in the notification area, readings go on and nothing is
 drawn, unless one of the other windows is open.
 
+**Saving.** `Keeper` hands two things to the storage thread: finished one-minute averages, and once a minute the new
+samples if the user wants history to survive a restart. The thread owns the SQLite connection, so the window never waits
+for the disk. If the disk does not answer, the queue fills and new work is dropped and reported. See
+[ADR 0005](../adr/0005-saved-history.md).
+
+**Rules.** `Captures` checks each sample against the rules, also while the window is hidden. A rule that holds long enough
+is noted, announced if wanted, and written as an incident file 15 seconds later on a thread of its own.
+
+**The History window** works on a frozen copy of the recording, so that nothing moves while someone looks. An opened
+incident takes the place of that copy.
+
 **Outside the window.** `Tray` has the icon and the shortcut that works everywhere. Their events come through a channel
 and are handled before the next frame. File dialogs run on a thread of their own, except on macOS, which only allows
 them on the main thread.
@@ -46,5 +59,6 @@ most 12 in a pass, so icons can follow a moment later.
 
 ## Adding a client
 
-The CLI, MCP server and storage will depend on `resourcemon-core` and `resourcemon-collectors`, not on the desktop. A
+The CLI and MCP server will depend on `resourcemon-core`, `resourcemon-collectors` and `resourcemon-storage`, not on the
+desktop. A
 one-off reading calls `collect` twice, because rates need two passes. A long-running client uses `Sampler`.

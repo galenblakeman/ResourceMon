@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+use resourcemon_core::Rule;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -20,6 +21,7 @@ pub const INTERVALS_MS: [u32; 4] = [500, 1_000, 2_000, 5_000];
 /// How long readings can be kept, and the time a chart can cover.
 pub const HISTORY_MINUTES: [u32; 4] = [2, 10, 30, 60];
 pub const PEAK_MINUTES: [u32; 4] = [1, 2, 5, 10];
+pub const COOLDOWN_MINUTES: std::ops::RangeInclusive<u32> = 1..=1_440;
 pub const PICTURE_OPACITY: std::ops::RangeInclusive<u8> = 5..=40;
 pub const PROCESS_TOP: [usize; 5] = [0, 5, 10, 20, 50];
 /// A limit for a file edited by hand.
@@ -181,6 +183,16 @@ impl StartView {
 pub struct Settings {
     pub interval_ms: u32,
     pub history_minutes: u32,
+    /// Whether readings of the last run return at the next start.
+    pub keep_history: bool,
+    /// Whether one-minute averages are kept for a week.
+    pub keep_trends: bool,
+    /// Whether any of `rules` is watched.
+    pub capture: bool,
+    /// How long a rule waits after it fired.
+    pub cooldown_minutes: u32,
+    /// Whether a capture is also announced outside the window. Alerts always are.
+    pub notify: bool,
     pub theme: Theme,
     pub palette: ChartPalette,
     pub gauges: Gauges,
@@ -227,6 +239,7 @@ pub struct Settings {
     /// The name of one of `palettes` to use instead of `palette`, or empty.
     pub custom_palette: String,
     pub palettes: Vec<CustomPalette>,
+    pub rules: Vec<Rule>,
 }
 
 impl Default for Settings {
@@ -234,6 +247,11 @@ impl Default for Settings {
         Self {
             interval_ms: 1_000,
             history_minutes: 30,
+            keep_history: false,
+            keep_trends: true,
+            capture: false,
+            cooldown_minutes: 5,
+            notify: false,
             theme: Theme::System,
             palette: ChartPalette::Theme,
             gauges: Gauges::Bowl,
@@ -263,6 +281,7 @@ impl Default for Settings {
             picture_opacity: 20,
             custom_palette: String::new(),
             palettes: Vec::new(),
+            rules: Rule::defaults(),
         }
     }
 }
@@ -285,6 +304,10 @@ impl Settings {
 
     pub fn interval(&self) -> Duration {
         Duration::from_millis(self.interval_ms.into())
+    }
+
+    pub fn cooldown(&self) -> Duration {
+        Duration::from_secs(u64::from(self.cooldown_minutes) * 60)
     }
 
     pub fn history(&self) -> Duration {
@@ -313,6 +336,10 @@ impl Settings {
         }
         self.pinned.truncate(MAX_PINNED);
         self.palettes.truncate(MAX_PALETTES);
+        self.rules = Rule::sanitize(&self.rules);
+        self.cooldown_minutes = self
+            .cooldown_minutes
+            .clamp(*COOLDOWN_MINUTES.start(), *COOLDOWN_MINUTES.end());
         if self.custom().is_none() {
             self.custom_palette.clear();
         }
@@ -447,15 +474,24 @@ fn load(path: &Path) -> io::Result<Option<Settings>> {
     }
 }
 
-/// Replaces the file in one step, so that a crash leaves either the old settings or the new ones.
 fn write(path: &Path, settings: &Settings) -> io::Result<()> {
     let text = toml::to_string(settings).map_err(io::Error::other)?;
+    replace(path, text.as_bytes())
+}
+
+/// Replaces a file in one step, so that a crash leaves either the old one or the new one.
+pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, text)?;
-    fs::rename(&temporary, path)
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".tmp");
+    let temporary = path.with_file_name(name);
+    let written = fs::write(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
 }
 
 #[cfg(test)]
@@ -479,6 +515,11 @@ mod tests {
         store.settings.gauges = Gauges::HistoryLine;
         store.settings.interval_ms = 2_000;
         store.settings.history_minutes = 30;
+        store.settings.keep_history = true;
+        store.settings.rules.push(Rule {
+            program: "backup.exe".into(),
+            ..Rule::new(resourcemon_core::Metric::ProgramExit, 1.0, 5)
+        });
         store.settings.window = [900.0, 700.0];
         store.settings.custom_palette = "Mine".into();
         store.settings.palettes = vec![CustomPalette {

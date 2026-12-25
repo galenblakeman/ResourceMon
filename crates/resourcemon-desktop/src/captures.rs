@@ -1,0 +1,481 @@
+//! Automatic captures and alerts: what the rules fire, and the incident files that come of it.
+
+use std::{
+    collections::VecDeque,
+    fs, io,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::SystemTime,
+};
+
+use eframe::egui::Context;
+use resourcemon_core::{
+    Fired, History, Metric, ProcessSample, Reading, Rules, SystemInfo, SystemSample,
+};
+use resourcemon_storage::Header;
+
+use crate::{
+    background::Task,
+    format,
+    resources::{Devices, Resource},
+    settings::Settings,
+};
+
+pub const EXTENSION: &str = "rmincident";
+/// Seconds in an automatic incident, before what happened and after it was noticed.
+const BEFORE: f64 = 30.0;
+const AFTER: f64 = 15.0;
+/// Automatic incidents that are kept. Those that the user saved are never deleted.
+const KEPT: usize = 200;
+const AUTOMATIC: &str = "capture-";
+/// What the menu lists.
+const NOTES: usize = 10;
+
+/// What became of something that a rule noticed.
+pub enum Outcome {
+    /// Only a notification.
+    Alert,
+    /// Still recording what follows, or writing.
+    Waiting,
+    Saved(PathBuf),
+    Failed(String),
+}
+
+pub struct Note {
+    number: u64,
+    pub text: String,
+    pub time: Option<SystemTime>,
+    pub elapsed: f64,
+    pub outcome: Outcome,
+}
+
+struct Pending {
+    number: u64,
+    header: Header,
+    path: PathBuf,
+    from: f64,
+    until: f64,
+}
+
+#[derive(Default)]
+pub struct Captures {
+    rules: Rules,
+    /// Where incidents go.
+    pub folder: Option<PathBuf>,
+    pending: Vec<Pending>,
+    writing: Vec<(u64, Task<PathBuf>)>,
+    /// Newest first.
+    pub notes: VecDeque<Note>,
+    count: u64,
+}
+
+impl Captures {
+    pub fn new(folder: Option<&Path>, settings: &Settings) -> Self {
+        let mut captures = Self {
+            folder: folder.map(|folder| folder.join("captures")),
+            ..Default::default()
+        };
+        captures.set_rules(settings);
+        captures
+    }
+
+    /// Starts over with the rules from settings.
+    pub fn set_rules(&mut self, settings: &Settings) {
+        self.rules = if settings.capture {
+            Rules::new(&settings.rules, settings.cooldown())
+        } else {
+            Rules::default()
+        };
+    }
+
+    /// Checks one new sample. Returns what to announce outside the window.
+    pub fn observe(
+        &mut self,
+        sample: &SystemSample,
+        processes: Option<&[ProcessSample]>,
+        info: &SystemInfo,
+        devices: &Devices,
+        settings: &Settings,
+    ) -> Vec<String> {
+        if self.rules.is_empty() {
+            return Vec::new();
+        }
+        let fired = self.rules.observe(&Reading {
+            elapsed: sample.elapsed,
+            interval: settings.interval(),
+            machine: &|metric| value(metric, devices, sample),
+            processes,
+            logical_processors: info.logical_processors.max(1),
+        });
+        let mut announced = Vec::new();
+        for fired in fired {
+            let text = describe(&fired, devices);
+            self.count += 1;
+            let number = self.count;
+            let mut outcome = Outcome::Alert;
+            if let Some(folder) = self.folder.as_ref().filter(|_| !fired.rule.alert_only) {
+                let stamp = format::stamp(sample.time.unwrap_or_else(SystemTime::now));
+                let name = format!("{AUTOMATIC}{stamp}-{number}.{EXTENSION}");
+                self.pending.push(Pending {
+                    number,
+                    header: Header {
+                        saved: sample.time,
+                        reason: text.clone(),
+                        resource: resource(fired.rule.metric).key().into(),
+                        moment: Some(fired.peak_at),
+                        interval_ms: settings.interval_ms,
+                        info: info.clone(),
+                    },
+                    path: folder.join(name),
+                    from: fired.peak_at - BEFORE,
+                    until: sample.elapsed + AFTER,
+                });
+                outcome = Outcome::Waiting;
+            }
+            if fired.rule.alert_only || settings.notify {
+                announced.push(text.clone());
+            }
+            self.notes.push_front(Note {
+                number,
+                text,
+                time: sample.time,
+                elapsed: fired.peak_at,
+                outcome,
+            });
+            self.notes.truncate(NOTES);
+        }
+        announced
+    }
+
+    /// Writes the captures whose time has passed.
+    pub fn write(&mut self, ctx: &Context, history: &History) {
+        let Some(latest) = history.latest().map(|sample| sample.elapsed) else {
+            return;
+        };
+        self.write_until(ctx, history, latest);
+        for (number, task) in &mut self.writing {
+            let Some(result) = task.take() else { continue };
+            if let Some(note) = self.notes.iter_mut().find(|note| note.number == *number) {
+                note.outcome = result.map_or_else(Outcome::Failed, Outcome::Saved);
+            }
+        }
+        self.writing.retain(|(_, task)| task.running());
+    }
+
+    fn write_until(&mut self, ctx: &Context, history: &History, now: f64) {
+        for pending in self.pending.extract_if(.., |pending| pending.until <= now) {
+            let samples = history.between(pending.from, pending.until);
+            let samples: Vec<SystemSample> = samples.cloned().collect();
+            let mut task = Task::default();
+            task.start(ctx, move || {
+                let result = pending.header.save(&pending.path, &samples);
+                let folder = pending.path.parent().unwrap_or(Path::new(""));
+                let result = result.and_then(|()| forget_old(folder, KEPT));
+                result
+                    .map(|()| pending.path)
+                    .map_err(|error| error.to_string())
+            });
+            self.writing.push((pending.number, task));
+        }
+    }
+
+    /// Writes what is there of every capture, and waits for it.
+    pub fn close(&mut self, history: &History) {
+        self.write_until(&Context::default(), history, f64::INFINITY);
+        for (_, task) in &mut self.writing {
+            task.wait();
+        }
+    }
+
+    /// The captured moments, for the chart.
+    pub fn marks(&self) -> Vec<(f64, String)> {
+        let captures = self.notes.iter();
+        captures
+            .filter(|note| !matches!(note.outcome, Outcome::Alert))
+            .map(|note| (note.elapsed, note.text.clone()))
+            .collect()
+    }
+}
+
+/// The incident files in a folder, newest first.
+fn files(folder: &Path) -> io::Result<Vec<(SystemTime, PathBuf)>> {
+    let entries = match fs::read_dir(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        let metadata = entry.metadata()?;
+        if metadata.is_file() && path.extension().is_some_and(|ending| ending == EXTENSION) {
+            files.push((metadata.modified()?, path));
+        }
+    }
+    files.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(files)
+}
+
+fn forget_old(folder: &Path, kept: usize) -> io::Result<()> {
+    let automatic = |path: &Path| {
+        let name = path.file_name().and_then(|name| name.to_str());
+        name.is_some_and(|name| name.starts_with(AUTOMATIC))
+    };
+    let files = files(folder)?.into_iter();
+    for (_, path) in files.filter(|(_, path)| automatic(path)).skip(kept) {
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+/// One file in the list of saved incidents.
+pub struct Incident {
+    pub path: PathBuf,
+    pub time: SystemTime,
+    pub reason: String,
+}
+
+/// What the newest incident files are about. Files that cannot be read are left out.
+pub fn list(folder: &Path) -> Result<Vec<Incident>, String> {
+    let files = files(folder).map_err(|error| error.to_string())?;
+    let incidents = files.into_iter().take(KEPT).filter_map(|(time, path)| {
+        let header = Header::open(&path)
+            .inspect_err(|error| tracing::warn!("{}: {error}", path.display()))
+            .ok()?;
+        Some(Incident {
+            path,
+            time: header.saved.unwrap_or(time),
+            reason: header.reason,
+        })
+    });
+    let mut incidents: Vec<Incident> = incidents.collect();
+    // Copied files have the wrong date, and what is inside is right.
+    incidents.sort_by_key(|incident| std::cmp::Reverse(incident.time));
+    Ok(incidents)
+}
+
+/// The resource to show first for what a rule noticed.
+fn resource(metric: Metric) -> Resource {
+    match metric {
+        Metric::Memory | Metric::Committed | Metric::ProgramMemory => Resource::Memory,
+        Metric::Disk | Metric::DiskResponse | Metric::DiskSpace => Resource::Disk,
+        Metric::SecondDisk | Metric::SecondDiskResponse | Metric::SecondDiskSpace => {
+            Resource::SecondDisk
+        }
+        Metric::Network => Resource::Network,
+        Metric::Gpu => Resource::Gpu,
+        _ => Resource::Cpu,
+    }
+}
+
+/// The machine's value for a metric, in the unit of its limit.
+fn value(metric: Metric, devices: &Devices, sample: &SystemSample) -> Option<f64> {
+    let disk = devices.disk(resource(metric), sample);
+    match metric {
+        Metric::Cpu => sample.cpu.total.map(f64::from),
+        Metric::Memory => sample.memory.used_percent().map(f64::from),
+        Metric::Committed => sample.memory.committed_percent().map(f64::from),
+        Metric::Disk | Metric::SecondDisk => disk?.active.map(f64::from),
+        Metric::DiskResponse | Metric::SecondDiskResponse => disk?.response_ms,
+        Metric::DiskSpace | Metric::SecondDiskSpace => {
+            let disk = disk.filter(|disk| disk.total > 0)?;
+            Some(disk.available as f64 / f64::from(1 << 30))
+        }
+        Metric::Network => {
+            let network = devices.network(sample)?;
+            Some(network.receive?.max(network.transmit?) * 8.0 / 1e6)
+        }
+        Metric::Gpu => devices.gpu(sample)?.usage.map(f64::from),
+        _ => None,
+    }
+}
+
+/// What a rule watches, for lists.
+pub fn name(metric: Metric, devices: &Devices) -> String {
+    let disk = |second| {
+        let resource = if second {
+            Resource::SecondDisk
+        } else {
+            Resource::Disk
+        };
+        match devices.name(resource) {
+            name if second && name == "Disk" => "Second disk".into(),
+            name => name,
+        }
+    };
+    match metric {
+        Metric::Cpu => "CPU".into(),
+        Metric::Memory => "Memory".into(),
+        Metric::Committed => "Committed memory".into(),
+        Metric::Disk | Metric::SecondDisk => {
+            format!("{} activity", disk(metric == Metric::SecondDisk))
+        }
+        Metric::DiskResponse | Metric::SecondDiskResponse => {
+            let second = metric == Metric::SecondDiskResponse;
+            format!("{} response time", disk(second))
+        }
+        Metric::DiskSpace | Metric::SecondDiskSpace => {
+            format!("{} free space", disk(metric == Metric::SecondDiskSpace))
+        }
+        Metric::Network => "Network, busier direction".into(),
+        Metric::Gpu => "GPU".into(),
+        Metric::AnyProgram => "Any one program, CPU".into(),
+        Metric::NotResponding => "Any app not responding".into(),
+        Metric::ProgramCpu => "CPU".into(),
+        Metric::ProgramMemory => "Memory".into(),
+        Metric::ProgramExit => "Exit".into(),
+    }
+}
+
+/// The unit of a limit.
+pub fn unit(metric: Metric) -> &'static str {
+    match metric {
+        Metric::DiskResponse | Metric::SecondDiskResponse => " ms",
+        Metric::Network => " Mbit/s",
+        Metric::AnyProgram | Metric::ProgramCpu => "% of one processor",
+        Metric::ProgramMemory => " MiB",
+        Metric::DiskSpace | Metric::SecondDiskSpace => " GiB",
+        Metric::NotResponding | Metric::ProgramExit => "",
+        _ => "%",
+    }
+}
+
+fn describe(fired: &Fired, devices: &Devices) -> String {
+    let rule = &fired.rule;
+    let unit = unit(rule.metric);
+    let program = fired.program.clone().unwrap_or_else(|| Arc::from(""));
+    let seconds = rule.seconds;
+    match rule.metric {
+        Metric::NotResponding => format!("{program} did not respond for {seconds} s"),
+        Metric::ProgramExit => format!("{program} has not run for {seconds} s"),
+        Metric::DiskSpace | Metric::SecondDiskSpace => {
+            let name = name(rule.metric, devices);
+            format!(
+                "{name} is below {}{unit}: {:.1}{unit}",
+                rule.limit, fired.peak
+            )
+        }
+        metric => {
+            let name = match metric {
+                Metric::ProgramMemory => format!("{program} memory"),
+                Metric::AnyProgram | Metric::ProgramCpu => format!("{program} CPU"),
+                metric => name(metric, devices),
+            };
+            let peak = fired.peak;
+            let short = unit.split(" of").next().unwrap_or_default();
+            format!(
+                "{name} above {}{unit} for {seconds} s, peak {peak:.1}{short}",
+                rule.limit
+            )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use resourcemon_core::Rule;
+    use resourcemon_storage::Recording;
+
+    use super::*;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    fn settings(rules: Vec<Rule>) -> Settings {
+        Settings {
+            capture: true,
+            rules,
+            ..Default::default()
+        }
+    }
+
+    fn sample(second: u32, cpu: f32) -> SystemSample {
+        let mut sample = SystemSample {
+            elapsed: second.into(),
+            time: Some(SystemTime::now()),
+            ..Default::default()
+        };
+        sample.cpu.total = Some(cpu);
+        sample
+    }
+
+    #[test]
+    fn a_busy_time_is_saved_with_what_came_before_and_after() {
+        let folder = tempfile::tempdir().unwrap();
+        let settings = settings(Rule::defaults());
+        let mut captures = Captures::new(Some(folder.path()), &settings);
+        let (ctx, devices) = (Context::default(), Devices::default());
+        let mut history = History::new(Duration::from_secs(600));
+        for second in 0..120 {
+            let cpu = if (60..70).contains(&second) {
+                99.0
+            } else {
+                5.0
+            };
+            let sample = sample(second, cpu);
+            let info = SystemInfo::default();
+            let announced = captures.observe(&sample, None, &info, &devices, &settings);
+            assert!(announced.is_empty(), "notifications are off");
+            history.push(sample, SECOND);
+            captures.write(&ctx, &history);
+        }
+        captures.writing.iter_mut().for_each(|(_, task)| {
+            task.wait();
+        });
+        assert_eq!(captures.marks().len(), 1);
+        let incidents = list(captures.folder.as_ref().unwrap()).unwrap();
+        assert_eq!(incidents.len(), 1);
+        assert!(incidents[0].reason.starts_with("CPU above 90% for 10 s"));
+        let recording = Recording::open(&incidents[0].path).unwrap();
+        assert_eq!(recording.header.moment, Some(60.0));
+        assert_eq!(recording.samples[0].elapsed, 30.0);
+        assert_eq!(recording.samples.last().unwrap().elapsed, 84.0);
+    }
+
+    #[test]
+    fn closing_saves_what_is_there() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut rule = Rule::new(Metric::Cpu, 50.0, 1);
+        rule.on = true;
+        let settings = settings(vec![rule]);
+        let mut captures = Captures::new(Some(folder.path()), &settings);
+        let mut history = History::new(SECOND);
+        let sample = sample(0, 60.0);
+        let info = SystemInfo::default();
+        captures.observe(&sample, None, &info, &Devices::default(), &settings);
+        history.push(sample, SECOND);
+        captures.close(&history);
+        assert_eq!(list(&folder.path().join("captures")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn alerts_are_announced_and_save_nothing() {
+        let mut rule = Rule::new(Metric::Cpu, 50.0, 1);
+        (rule.on, rule.alert_only) = (true, true);
+        let settings = settings(vec![rule]);
+        let mut captures = Captures::new(Some(Path::new("unused")), &settings);
+        let info = SystemInfo::default();
+        let devices = Devices::default();
+        let announced = captures.observe(&sample(0, 60.0), None, &info, &devices, &settings);
+        assert_eq!(announced, ["CPU above 50% for 1 s, peak 60.0%"]);
+        assert!(captures.pending.is_empty() && captures.marks().is_empty());
+        assert!(matches!(captures.notes[0].outcome, Outcome::Alert));
+    }
+
+    #[test]
+    fn only_old_automatic_captures_are_deleted() {
+        let folder = tempfile::tempdir().unwrap();
+        let names = ["capture-1", "capture-2", "capture-3", "mine"];
+        for name in names {
+            fs::write(folder.path().join(format!("{name}.{EXTENSION}")), "").unwrap();
+        }
+        fs::write(folder.path().join("capture-notes.txt"), "").unwrap();
+        forget_old(folder.path(), 1).unwrap();
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 3);
+        assert_eq!(files(folder.path()).unwrap().len(), 2);
+        assert!(files(&folder.path().join("none")).unwrap().is_empty());
+        // None of them is a real recording.
+        assert!(list(folder.path()).unwrap().is_empty());
+    }
+}

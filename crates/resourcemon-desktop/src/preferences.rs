@@ -13,7 +13,7 @@ use crate::{
     finishes::PALETTES,
     gauges::{self, Gauge},
     resources::{Devices, Resource},
-    settings::{self, ChartPalette, Gauges, NO_DISK, Settings, Theme},
+    settings::{self, ChartPalette, Gauges, NO_DISK, Settings, StartView, Theme},
     theme::{self, Palette},
     widgets::{select, tab},
 };
@@ -145,6 +145,16 @@ impl Preferences {
             select(ui, "Sampling interval", name(*interval), |ui| {
                 for ms in settings::INTERVALS_MS {
                     ui.selectable_value(interval, ms, name(ms));
+                }
+            });
+        });
+        choice(ui, "Startup view", "", |ui| {
+            let view = &mut self.draft.start_view;
+            let selected = StartView::ALL.iter().find(|(choice, _)| choice == view);
+            let selected = selected.map_or("", |(_, name)| name);
+            select(ui, "Startup view", selected.into(), |ui| {
+                for (choice, name) in StartView::ALL {
+                    ui.selectable_value(view, choice, name);
                 }
             });
         });

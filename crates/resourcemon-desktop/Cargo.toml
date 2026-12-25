@@ -40,6 +40,9 @@ winit = { version = "0.30", default-features = false }
 # Not used directly: turns on the window frame that GNOME on Wayland expects applications to draw.
 winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita", "wayland-dlopen"] }
 
+[build-dependencies]
+winresource = "0.1.34"
+
 [dev-dependencies]
 egui_kittest = "0.38.1"
 tempfile = "3"

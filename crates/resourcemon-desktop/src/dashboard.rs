@@ -43,7 +43,7 @@ impl App {
         ui.scope_builder(UiBuilder::new().max_rect(activity), |ui| self.activity(ui));
     }
 
-    fn gauge_strip(&mut self, ui: &mut Ui) {
+    pub fn gauge_strip(&mut self, ui: &mut Ui) {
         let palette = theme::palette(ui);
         let settings = &mut self.store.settings;
         let empty = SystemSample::default();

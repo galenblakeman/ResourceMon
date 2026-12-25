@@ -25,15 +25,29 @@ fn main() -> eframe::Result {
         .with_writer(std::io::stderr)
         .init();
 
-    let store = settings::Store::open(settings::default_path());
+    let mut store = settings::Store::open(settings::default_path());
+    let settings = &mut store.settings;
+    settings.compact = settings.starts_compact();
     let glass = theme::glass_supported();
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_app_id("ResourceMon")
-            .with_inner_size(store.settings.window)
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"));
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_app_id("ResourceMon")
+        .with_icon(icon.unwrap_or_default())
+        // Only possible when the window is created. Themes without glass paint over all of it.
+        .with_transparent(glass);
+    viewport = if settings.compact {
+        // The first frame corrects the height.
+        viewport.with_inner_size([settings.compact_width, 150.0])
+    } else {
+        viewport
+            .with_inner_size(settings.window)
             .with_min_inner_size(settings::MIN_WINDOW)
-            // Only possible when the window is created. Themes without glass paint over all of it.
-            .with_transparent(glass),
+    };
+    if settings.on_top {
+        viewport = viewport.with_always_on_top();
+    }
+    let options = eframe::NativeOptions {
+        viewport,
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };

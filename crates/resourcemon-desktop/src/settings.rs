@@ -20,7 +20,7 @@ const MAX_PINNED: usize = 500;
 pub const MIN_WINDOW: [f32; 2] = [600.0, 480.0];
 /// The value of `second_disk` that hides it.
 pub const NO_DISK: &str = "none";
-const MAX_WINDOW: f32 = 16_384.0;
+pub const MAX_WINDOW: f32 = 16_384.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -152,6 +152,23 @@ impl Gauges {
     }
 }
 
+/// The view to start with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StartView {
+    Last,
+    Full,
+    Compact,
+}
+
+impl StartView {
+    pub const ALL: [(Self, &str); 3] = [
+        (Self::Last, "Last used"),
+        (Self::Full, "Full"),
+        (Self::Compact, "Compact"),
+    ];
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -161,6 +178,11 @@ pub struct Settings {
     pub palette: ChartPalette,
     pub gauges: Gauges,
     pub window: [f32; 2],
+    /// Only the gauges, in a window as high as they are.
+    pub compact: bool,
+    pub compact_width: f32,
+    pub start_view: StartView,
+    pub on_top: bool,
     /// Rows of the process list, or zero for all.
     pub process_top: usize,
     /// Names of programs that come first in the process list.
@@ -198,6 +220,10 @@ impl Default for Settings {
             palette: ChartPalette::Theme,
             gauges: Gauges::Bowl,
             window: [1_000.0, 860.0],
+            compact: false,
+            compact_width: 1_000.0,
+            start_view: StartView::Last,
+            on_top: false,
             process_top: 0,
             pinned: Vec::new(),
             chart: ChartKind::Overlay,
@@ -218,6 +244,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Whether to begin with the compact view.
+    pub fn starts_compact(&self) -> bool {
+        match self.start_view {
+            StartView::Last => self.compact,
+            StartView::Full => false,
+            StartView::Compact => true,
+        }
+    }
+
     pub fn interval(&self) -> Duration {
         Duration::from_millis(self.interval_ms.into())
     }
@@ -251,6 +286,11 @@ impl Settings {
             self.chart_share.clamp(0.1, 0.9)
         } else {
             defaults.chart_share
+        };
+        self.compact_width = if self.compact_width.is_finite() {
+            self.compact_width.clamp(MIN_WINDOW[0], MAX_WINDOW)
+        } else {
+            defaults.compact_width
         };
         for (size, (least, default)) in self
             .window

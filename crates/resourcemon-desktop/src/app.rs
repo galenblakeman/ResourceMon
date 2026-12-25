@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Button, Frame, Grid, Key, KeyboardShortcut, MenuBar, Modal, Modifiers, Panel, RichText,
-    Stroke, Ui, ViewportCommand, vec2,
+    self, Align, Button, Frame, Grid, Key, KeyboardShortcut, Layout, MenuBar, Modal, Modifiers,
+    Panel, RichText, Stroke, Ui, Vec2, ViewportCommand, vec2,
 };
 use resourcemon_core::{History, ProcessSample, Sampler, SamplerStatus, SystemInfo, SystemSample};
 
@@ -17,6 +17,7 @@ use crate::{
     theme,
 };
 
+const ON_TOP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F7);
 const PREFERENCES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
 pub const SEARCH: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
 pub const PAUSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F8);
@@ -54,6 +55,10 @@ pub struct App {
     preferences: Option<Preferences>,
     /// Whether the window can be translucent.
     glass: bool,
+    /// The height that the compact window was last given.
+    compact_height: Option<f32>,
+    /// Until when sizes of the window are its old ones, after changing the view.
+    changing_until: f64,
     /// The theme the native window was last told about, and whether it was dark.
     backdrop: Option<(Theme, bool)>,
 }
@@ -80,7 +85,52 @@ impl App {
             preferences: None,
             glass,
             backdrop: None,
+            compact_height: None,
+            changing_until: 0.0,
         }
+    }
+
+    /// Changes between the whole dashboard and only its gauges.
+    fn set_compact(&mut self, ctx: &egui::Context, compact: bool) {
+        self.store.settings.compact = compact;
+        self.compact_height = None;
+        // Long enough for every system to resize the window.
+        self.changing_until = ctx.input(|input| input.time) + 1.0;
+        ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+        if !compact {
+            ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(Vec2::INFINITY));
+            let size = self.store.settings.window.into();
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+            let least = settings::MIN_WINDOW.into();
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(least));
+        }
+        self.store.save();
+    }
+
+    /// Makes the compact window exactly as high as its contents.
+    fn fit_compact(&mut self, ctx: &egui::Context, height: f32) {
+        let height = height.ceil();
+        if self.compact_height == Some(height) {
+            return;
+        }
+        self.compact_height = Some(height);
+        let size = |width| vec2(width, height);
+        let least = size(settings::MIN_WINDOW[0]);
+        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(least));
+        let most = size(settings::MAX_WINDOW);
+        ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(most));
+        let chosen = size(self.store.settings.compact_width);
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(chosen));
+    }
+
+    fn set_on_top(&mut self, ctx: &egui::Context, on_top: bool) {
+        self.store.settings.on_top = on_top;
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if on_top {
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            egui::WindowLevel::Normal
+        }));
+        self.store.save();
     }
 
     /// Takes in waiting snapshots. Also runs while the window is hidden, so history has no hole afterwards.
@@ -132,7 +182,13 @@ impl App {
                 let area = ui.max_rect();
                 palette.paint_grain(&ui.painter().with_clip_rect(area), area);
                 self.problems(ui);
-                self.dashboard(ui);
+                if self.store.settings.compact {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    self.gauge_strip(ui);
+                    self.fit_compact(ui.ctx(), ui.cursor().top());
+                } else {
+                    self.dashboard(ui);
+                }
             });
         self.dialogs(ui);
         self.show_preferences(ui);
@@ -140,29 +196,74 @@ impl App {
 
     fn menus(&mut self, ui: &mut Ui) {
         let mut open_preferences = ui.input_mut(|input| input.consume_shortcut(&PREFERENCES));
+        let (compact, mut on_top) = (self.store.settings.compact, self.store.settings.on_top);
+        let mut chosen = compact;
+        if ui.input_mut(|input| input.consume_shortcut(&ON_TOP)) {
+            on_top = !on_top;
+        }
         MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                let shortcut = ui.ctx().format_shortcut(&PREFERENCES);
-                let button = Button::new("Preferences…").shortcut_text(shortcut);
-                open_preferences |= ui.add(button).clicked();
-                ui.separator();
-                if ui.button("Exit").clicked() {
-                    ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+            if !compact {
+                self.menu_lists(ui, &mut open_preferences, &mut chosen, &mut on_top);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let keep = Button::selectable(on_top, "Keep on top");
+                let hint = ui.ctx().format_shortcut(&ON_TOP);
+                if ui.add(keep).on_hover_text(hint).clicked() {
+                    on_top = !on_top;
                 }
-            });
-            ui.menu_button("Help", |ui| {
-                if ui.button("Keyboard shortcuts").clicked() {
-                    self.dialog = Some(Dialog::Shortcuts);
-                }
-                if ui.button("About ResourceMon").clicked() {
-                    self.dialog = Some(Dialog::About);
+                let (name, help) = if compact {
+                    ("Full", "Show the chart and activity again")
+                } else {
+                    ("Compact", "Show only the gauges")
+                };
+                if ui.button(name).on_hover_text(help).clicked() {
+                    chosen = !compact;
                 }
             });
         });
+        if chosen != compact {
+            self.set_compact(ui.ctx(), chosen);
+        }
+        if on_top != self.store.settings.on_top {
+            self.set_on_top(ui.ctx(), on_top);
+        }
         if open_preferences && self.preferences.is_none() {
             let path = self.store.path().map(|path| path.display().to_string());
             self.preferences = Some(Preferences::new(&self.store.settings, path));
         }
+    }
+
+    /// The menus. The compact view has no room for them to open.
+    fn menu_lists(
+        &mut self,
+        ui: &mut Ui,
+        open_preferences: &mut bool,
+        compact: &mut bool,
+        on_top: &mut bool,
+    ) {
+        ui.menu_button("File", |ui| {
+            let shortcut = ui.ctx().format_shortcut(&PREFERENCES);
+            let button = Button::new("Preferences…").shortcut_text(shortcut);
+            *open_preferences |= ui.add(button).clicked();
+            ui.separator();
+            if ui.button("Exit").clicked() {
+                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+            }
+        });
+        ui.menu_button("View", |ui| {
+            ui.radio_value(compact, false, "Full view");
+            ui.radio_value(compact, true, "Compact view");
+            ui.separator();
+            ui.checkbox(on_top, "Keep on top");
+        });
+        ui.menu_button("Help", |ui| {
+            if ui.button("Keyboard shortcuts").clicked() {
+                self.dialog = Some(Dialog::Shortcuts);
+            }
+            if ui.button("About ResourceMon").clicked() {
+                self.dialog = Some(Dialog::About);
+            }
+        });
     }
 
     fn problems(&self, ui: &mut Ui) {
@@ -202,6 +303,7 @@ impl App {
                         for (shortcut, action) in [
                             (PREFERENCES, "Open Preferences"),
                             (SEARCH, "Search processes"),
+                            (ON_TOP, "Keep the window on top of others"),
                             (PAUSE, "Pause the chart, or return to live readings"),
                         ] {
                             ui.label(ui.ctx().format_shortcut(&shortcut));
@@ -256,6 +358,9 @@ impl App {
         let before = &self.store.settings;
         let after = Settings {
             window: before.window,
+            compact: before.compact,
+            compact_width: before.compact_width,
+            on_top: before.on_top,
             process_top: before.process_top,
             pinned: before.pinned.clone(),
             chart: before.chart,
@@ -292,6 +397,9 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive();
         ctx.input(|input| {
+            if input.time < self.changing_until {
+                return;
+            }
             let viewport = input.viewport();
             let resized = [viewport.maximized, viewport.minimized, viewport.fullscreen]
                 .iter()
@@ -300,9 +408,13 @@ impl eframe::App for App {
             if resized
                 && let Some(rect) = viewport.inner_rect
                 && rect.width() >= settings::MIN_WINDOW[0]
-                && rect.height() >= settings::MIN_WINDOW[1]
             {
-                self.store.settings.window = rect.size().into();
+                let settings = &mut self.store.settings;
+                if settings.compact {
+                    settings.compact_width = rect.width();
+                } else if rect.height() >= settings::MIN_WINDOW[1] {
+                    settings.window = rect.size().into();
+                }
             }
         });
     }
@@ -593,6 +705,26 @@ mod tests {
             !label.contains("Memory") && label.contains("CPU"),
             "{label}"
         );
+    }
+
+    #[test]
+    fn the_compact_view_shows_only_the_gauges() {
+        let mut harness = harness(vec![full(0.0, vec![process(1, "alpha", 1.0)])]);
+        harness.run_steps(2);
+        harness.get_by_label("Compact").click();
+        harness.run();
+        assert!(harness.query_by_label("alpha").is_none());
+        assert!(harness.query_by_label("File").is_none());
+        assert!(harness.query_by_label_contains("CPU").is_some());
+        let height = harness.state().compact_height.unwrap();
+        assert!((100.0..220.0).contains(&height), "{height}");
+        assert!(harness.state().store.settings.compact);
+        harness.key_press(Key::F7);
+        harness.run();
+        assert!(harness.state().store.settings.on_top);
+        harness.get_by_label("Full").click();
+        harness.run();
+        assert!(harness.query_by_label("alpha").is_some());
     }
 
     #[test]

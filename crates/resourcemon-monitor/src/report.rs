@@ -376,7 +376,7 @@ pub fn services(
             "process": host.map(|host| name(&host.name)),
             "processes": group.processes.len(),
             "cpu_percent": number(group.usage.cpu),
-            "memory_bytes": group.usage.memory,
+            "private_memory_bytes": group.usage.memory,
             "read_bytes_per_second": number(group.usage.read),
             "write_bytes_per_second": number(group.usage.write),
         })
@@ -1433,10 +1433,7 @@ mod tests {
         let processes = [ProcessSample {
             key: ProcessKey { pid: 7, started: 1 },
             name: "host".into(),
-            usage: Usage {
-                memory: Some(5),
-                ..Default::default()
-            },
+            private: Some(5),
             ..Default::default()
         }];
         let page = Page {
@@ -1457,11 +1454,11 @@ mod tests {
             (&json!(2), &json!(1))
         );
         assert_eq!(value["groups"][0]["services"][1]["title"], "C");
-        assert_eq!(value["groups"][0]["memory_bytes"], 5);
+        assert_eq!(value["groups"][0]["private_memory_bytes"], 5);
         asked.state = Some("stopped");
         let value = ask(&asked).unwrap();
         assert_eq!(value["groups"][0]["services"][0]["name"], "b");
-        assert_eq!(value["groups"][0]["memory_bytes"], Value::Null);
+        assert_eq!(value["groups"][0]["private_memory_bytes"], Value::Null);
         asked.state = None;
         asked.filter = "HOST";
         assert_eq!(ask(&asked).unwrap()["matching"], 1);

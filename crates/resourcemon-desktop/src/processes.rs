@@ -1345,7 +1345,7 @@ fn small_chart(painter: &egui::Painter, values: &[f32], peak: f32, color: Color3
 }
 
 /// A pin, filled when it is set. Returns whether it was clicked.
-fn pin(ui: &mut Ui, pinned: bool, name: &str) -> bool {
+pub fn pin(ui: &mut Ui, pinned: bool, name: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(14.0, 20.0), Sense::click());
     let label = format!("{} {name}", if pinned { tr("Unpin") } else { tr("Pin") });
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, pinned, &label));

@@ -1,9 +1,12 @@
 //! Readings as CSV for other programs: fixed English column names, universal time, plain numbers in base units, and
 //! nothing where a reading is unavailable.
 
-use std::{fmt::Write, time::SystemTime};
+use std::{collections::HashMap, fmt::Write, time::SystemTime};
 
-use resourcemon_core::{History, ProcessSample, SortKey, SystemSample, Trend};
+use resourcemon_core::{
+    Connections, History, ProcessSample, Service, SortKey, StartMode, SystemSample, Trend,
+    UsageTotals, service_groups,
+};
 
 use crate::{
     devices::{Devices, Resource},
@@ -185,6 +188,119 @@ pub fn processes(processes: &[ProcessSample], when: Option<SystemTime>) -> Strin
     table.0
 }
 
+/// One row for each service. Services in one process repeat what it uses, so those rows must not be added up.
+pub fn services(
+    services: &[Service],
+    processes: &[ProcessSample],
+    when: Option<SystemTime>,
+) -> String {
+    let mut table = Table::new(
+        "timestamp_utc,service,title,state,start,started_by_events,pid,shared_process,process,\
+        process_cpu_percent,process_private_memory_bytes,process_read_bytes_per_second,\
+        process_write_bytes_per_second",
+    );
+    for group in service_groups(services, processes, false) {
+        let host = group.processes.first().map(|at| &processes[*at]);
+        for service in &group.services {
+            table.row([
+                utc(when),
+                safe(&service.name),
+                safe(&service.title),
+                service.state.into(),
+                service
+                    .start
+                    .map(StartMode::name)
+                    .unwrap_or_default()
+                    .into(),
+                number(service.start.map(|_| service.triggered)),
+                number(service.pid),
+                (group.services.len() > 1).to_string(),
+                host.map_or_else(String::new, |host| safe(&host.name)),
+                number(group.usage.cpu),
+                number(group.usage.memory),
+                number(group.usage.read),
+                number(group.usage.write),
+            ]);
+        }
+    }
+    table.0
+}
+
+/// One row for each connection, or one without a connection if there is none, which tells what could be read.
+pub fn connections(
+    connections: &Connections,
+    processes: &[ProcessSample],
+    when: Option<SystemTime>,
+) -> String {
+    let mut table = Table::new(
+        "timestamp_utc,ipv4_available,ipv6_available,pid,process,protocol,local_address,local_port,\
+        remote_address,remote_port,tcp_state",
+    );
+    let names: HashMap<u32, &str> = processes
+        .iter()
+        .map(|process| (process.key.pid, &*process.name))
+        .collect();
+    let known = [
+        utc(when),
+        connections.ipv4.to_string(),
+        connections.ipv6.to_string(),
+    ];
+    for one in &connections.list {
+        let name = one.pid.and_then(|pid| names.get(&pid));
+        table.row(known.clone().into_iter().chain([
+            number(one.pid),
+            name.map_or_else(String::new, |name| safe(name)),
+            one.protocol.name().into(),
+            one.local.ip().to_string(),
+            one.local.port().to_string(),
+            number(one.remote.map(|remote| remote.ip())),
+            number(one.remote.map(|remote| remote.port())),
+            one.state.unwrap_or_default().into(),
+        ]));
+    }
+    if connections.list.is_empty() {
+        let nothing = std::iter::repeat_n(String::new(), 8);
+        table.row(known.into_iter().chain(nothing));
+    }
+    table.0
+}
+
+/// One row for each program, those with the most processor time first, and one for the time that belongs to none.
+pub fn usage(totals: &UsageTotals, from: Option<SystemTime>, to: Option<SystemTime>) -> String {
+    let mut table = Table::new(
+        "start_utc,end_utc,observed_seconds,program,attributed,cpu_seconds,cpu_share_percent,io_bytes,\
+        received_bytes,sent_bytes,gpu_seconds,processes,last_active_utc",
+    );
+    let period = [utc(from), utc(to), totals.seconds.to_string()];
+    let mut programs: Vec<_> = totals.programs.iter().collect();
+    programs.sort_by(|(a, x), (b, y)| y.cpu.total_cmp(&x.cpu).then_with(|| a.cmp(b)));
+    for (name, used) in programs {
+        table.row(period.clone().into_iter().chain([
+            safe(name),
+            true.to_string(),
+            used.cpu.to_string(),
+            number(totals.share(used)),
+            used.io.to_string(),
+            number(used.received),
+            number(used.sent),
+            number(used.gpu),
+            used.processes.to_string(),
+            utc(used.last.map(time)),
+        ]));
+    }
+    let rest = totals.unattributed();
+    let share = (totals.busy > 0.0).then_some(rest / totals.busy * 100.0);
+    let row = [
+        String::new(),
+        false.to_string(),
+        rest.to_string(),
+        number(share),
+    ];
+    let nothing = std::iter::repeat_n(String::new(), 6);
+    table.row(period.into_iter().chain(row).chain(nothing));
+    table.0
+}
+
 /// One row for each minute and measure.
 pub fn trends(all: &[(&'static str, Vec<Trend>)]) -> String {
     let mut table =
@@ -210,7 +326,7 @@ pub fn trends(all: &[(&'static str, Vec<Trend>)]) -> String {
 mod tests {
     use std::time::Duration;
 
-    use resourcemon_core::{Apps, ProcessKey, Usage};
+    use resourcemon_core::{Apps, Connection, ProcessKey, Protocol, Usage, Used};
 
     use super::*;
 
@@ -272,6 +388,79 @@ mod tests {
         let text = processes(&[process("=cmd()"), process(" @x")], None);
         assert!(text.contains(",7,,'=cmd(),1.5,,4096"), "{text}");
         assert!(text.contains(",' @x,"), "{text}");
+    }
+
+    #[test]
+    fn the_lists_have_a_row_for_each_service_connection_and_program() {
+        let service = |name: &str, pid| Service {
+            name: name.into(),
+            title: "=title".into(),
+            state: "running",
+            pid,
+            start: None,
+            triggered: true,
+            stoppable: false,
+        };
+        let mut host = process("host");
+        host.private = Some(7);
+        let pid = Some(host.key.pid);
+        let all = [service("a", pid), service("b", pid), service("c", None)];
+        let text = services(&all, &[host.clone()], None);
+        let rows = cells(&text);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[1][2], "'=title");
+        assert_eq!(rows[1][5], "", "not known is not false");
+        assert_eq!((rows[2][7], rows[2][8], rows[2][10]), ("true", "host", "7"));
+        assert_eq!((rows[3][7], rows[3][8], rows[3][10]), ("false", "", ""));
+
+        let mut open = Connections {
+            ipv4: true,
+            ..Default::default()
+        };
+        let text = connections(&open, &[], None);
+        assert_eq!(cells(&text)[1][..4], ["", "true", "false", ""]);
+        open.list.push(Connection {
+            protocol: Protocol::Tcp,
+            local: ([127, 0, 0, 1], 80).into(),
+            remote: Some(([10, 0, 0, 1], 443).into()),
+            state: Some("established"),
+            pid,
+        });
+        let text = connections(&open, &[host], None);
+        let rows = cells(&text);
+        assert_eq!(
+            rows[1][4..],
+            [
+                "host",
+                "TCP",
+                "127.0.0.1",
+                "80",
+                "10.0.0.1",
+                "443",
+                "established"
+            ]
+        );
+
+        let mut totals = UsageTotals {
+            seconds: 10.0,
+            busy: 4.0,
+            ..Default::default()
+        };
+        let used = |cpu| Used {
+            cpu,
+            ..Default::default()
+        };
+        totals.programs.insert("less".into(), used(1.0));
+        totals.programs.insert("more".into(), used(2.0));
+        let text = usage(&totals, None, None);
+        let rows = cells(&text);
+        assert_eq!(rows[1][2..8], ["10", "more", "true", "2", "50", "0"]);
+        assert_eq!(rows[1][8], "", "nobody counted the network");
+        assert_eq!(rows[3][3..7], ["", "false", "1", "25"]);
+        for text in [services(&all, &[], None), text] {
+            let rows = cells(&text);
+            assert!(rows.iter().all(|row| row.len() == rows[0].len()));
+        }
     }
 
     #[test]

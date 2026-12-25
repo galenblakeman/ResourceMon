@@ -137,6 +137,11 @@ impl App {
         theme::select(ctx, &store.settings, &around);
         let mut process_page = ProcessPage::default();
         process_page.set_pinned(&store.settings.pinned);
+        let mut activity = Activity::default();
+        activity.set_pinned(
+            &store.settings.pinned_services,
+            &store.settings.pinned_connections,
+        );
         let keeper = Keeper::new(ctx, &store);
         let folder = store.path().and_then(Path::parent);
         let mut captures = Captures::new(folder, &store.settings.monitoring);
@@ -151,7 +156,7 @@ impl App {
             status: SamplerStatus::Running,
             devices: Devices::default(),
             process_page,
-            activity: Activity::default(),
+            activity,
             review: Review::default(),
             dialog: None,
             export: None,
@@ -423,7 +428,7 @@ impl App {
         }
         let export = ui.input_mut(|input| input.consume_shortcut(&EXPORT));
         if export && !self.store.settings.compact {
-            self.export.get_or_insert_default();
+            self.open_export();
         }
         let (compact, mut on_top) = (self.store.settings.compact, self.store.settings.on_top);
         let mut chosen = compact;
@@ -569,7 +574,7 @@ impl App {
             let shortcut = ui.ctx().format_shortcut(&EXPORT);
             let button = Button::new(tr("Export CSV…")).shortcut_text(shortcut);
             if ui.add(button).clicked() {
-                self.export.get_or_insert_default();
+                self.open_export();
             }
             ui.separator();
             let shortcut = ui.ctx().format_shortcut(&PREFERENCES);
@@ -846,6 +851,12 @@ impl App {
         self.history = open.then_some(history);
     }
 
+    /// Suggests what the list shows.
+    fn open_export(&mut self) {
+        let shown = self.store.settings.activity;
+        self.export.get_or_insert_with(|| Export::new(shown));
+    }
+
     fn show_export(&mut self, ctx: &egui::Context) {
         let Some(export) = &mut self.export else {
             return;
@@ -857,6 +868,7 @@ impl App {
             history: &self.readings.history,
             devices: &self.devices,
             processes: self.readings.processes.as_deref(),
+            usage: &self.activity.meter,
             chart: (to - seconds, to),
         };
         if !export.show(ctx, &source) {
@@ -909,6 +921,8 @@ impl App {
             on_top: before.on_top,
             process_top: before.process_top,
             pinned: before.pinned.clone(),
+            pinned_services: before.pinned_services.clone(),
+            pinned_connections: before.pinned_connections.clone(),
             chart: before.chart,
             chart_hidden: before.chart_hidden.clone(),
             chart_focus: before.chart_focus,
@@ -1196,19 +1210,26 @@ mod tests {
     fn harness_in(mut store: Store, snapshots: Vec<Snapshot>) -> Harness<'static, App> {
         let (notify, notified) = mpsc::channel();
         let count = snapshots.len();
+        let (go_on, slowed) = mpsc::channel::<()>();
+        let sent = std::cell::Cell::new(0);
         let sampler = Sampler::start(
             Duration::from_millis(1),
             move || Script(snapshots),
             move || {
                 let _ = notify.send(());
+                sent.set(sent.get() + 1);
+                // The script would otherwise repeat itself before the interval below arrives.
+                if sent.get() == count {
+                    let _ = slowed.recv();
+                }
             },
         )
         .unwrap();
         for _ in 0..count {
             notified.recv_timeout(Duration::from_secs(10)).unwrap();
         }
-        // The script would otherwise go on repeating itself during the test.
         sampler.set_interval(Duration::from_secs(3_600));
+        drop(go_on);
         store.problem = None;
         let mut themed = false;
         Harness::builder()
@@ -2085,6 +2106,12 @@ mod tests {
         wait(&mut harness, |harness| {
             harness.query_by_label("own.exe").is_some()
         });
+        harness.get_by_label("Pin own.exe").click();
+        harness.run();
+        harness.get_by_label("Unpin own.exe");
+        let settings = &harness.state().store.settings;
+        assert_eq!(settings.pinned_connections, ["own.exe"]);
+        assert!(settings.pinned.is_empty(), "the processes have their own");
         harness.get_by_label("own.exe").click();
         harness.run();
         harness.get_by_label("Properties").click();
@@ -2127,6 +2154,7 @@ mod tests {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.key_press_modifiers(Modifiers::COMMAND, Key::E);
         harness.run();
+        harness.get_by_label("Usage in this session");
         harness.get_by_label("Resource history").click();
         harness.run();
         harness.get_by_label("What the chart shows");

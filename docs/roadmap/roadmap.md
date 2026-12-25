@@ -71,8 +71,7 @@ Decided by the owner on 24 December 2026:
 
 - **Checked against Windows and WinMon on one PC:** the numbers of services, of TCP and UDP endpoints and of startup apps
   were equal. Processor time added up over 20 seconds was within 5% of Windows' own counters for the programs it tells about.
-- **Left out:** starting, stopping and restarting services; CSV files of these lists; pins in them; looking at them at a
-  moment of the past.
+- **Left out:** looking at these lists at a moment of the past. Pins, CSV files and the control of services came later.
 - **Saved usage** is kept by the hour, so that days follow the local calendar. Where a time zone is not a whole hour
   from universal time, a day begins up to 45 minutes off.
 - **macOS** has only Usage of these four lists, Linux also Connections. Neither was looked at there.
@@ -83,8 +82,8 @@ Decided by the owner on 24 December 2026:
   within 0.1 points. Both found nothing at its limit. No real slowdown was at hand, so a diagnosis with findings was only
   tested with made-up readings. The monitor was driven with keys in a real Windows console.
 - **Compared again on 25 December 2026**, a second apart: memory, committed memory, free space, temperatures, and the five
-  largest processes with their threads and handles were the same as WinMon's. So were the groups of services, except that
-  WinMon counts their private memory and ResourceMon their working set. Both diagnoses found nothing at its limit.
+  largest processes with their threads and handles were the same as WinMon's. So were the groups of services, and since they count private
+  memory as WinMon does, the six largest had the same amounts too. Both diagnoses found nothing at its limit.
 - **Not checked:** the monitor in a terminal on macOS or Linux.
 
 ## Phase E

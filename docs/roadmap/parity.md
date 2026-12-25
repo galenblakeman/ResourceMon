@@ -34,13 +34,13 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Record an incident, watch for one | adapted | done | done | D | App: automatic captures. CLI `record`, `capture`. MCP `record_incident`, `start_`, `stop_incident_watch`, `get_incident_watch_status`. The CLI and MCP cannot watch addresses, nor whether something stopped |
 | Capture rules and alerts | adapted | adapted | adapted | B | MCP `get_capture_rules`. Services, addresses and one program's network on Windows only. A program's network needs the service of ResourceMon |
 | Text reports of captures | dropped | n/a | dropped | | MCP `list_capture_reports`, `read_capture_report`. Incident files hold the same |
-| CSV export | done | done | n/a | B | |
+| CSV export | done | done | n/a | B | Also of services, connections and usage, as they are now. Not of their past, which is not kept |
 | Measure for a while, recent live history | done | done | done | D | CLI `sample`. MCP `sample_performance`, `get_performance_history` |
 | Interactive terminal monitor | n/a | adapted | n/a | D | CLI `watch`: four tabs and 30 minutes of history. It remembers its settings, but pins end with it |
 | Diagnosis of a symptom | n/a | done | done | D, E | CLI `diagnose`. MCP `diagnose_system`. Slow, freeze and crash; the last two on Windows only. It adds what addresses answered, without judging it |
-| Services | done | done | done | C | Windows only. MCP `list_services`. Memory is the working set, WinMon shows private bytes |
+| Services | done | done | done | C | Windows only. MCP `list_services`. Private memory, as in WinMon. Pins in the app |
 | Start, stop and restart a service | done | n/a | n/a | C | Windows only, in the menu More of a service. Asks for administrator rights only when Windows needs them |
-| Connections, owner of a port | done | done | done | C | Windows and Linux. On macOS `sysinfo` does not tell. MCP `get_network_connections`, `get_port_owner` |
+| Connections, owner of a port | done | done | done | C | Windows and Linux. Pins in the app. On macOS `sysinfo` does not tell. MCP `get_network_connections`, `get_port_owner` |
 | Usage by app, now and over days | done | done | done | C | By whole hours. MCP `get_usage`, `get_usage_history`, which also does the job of `get_rolling_usage` |
 | Slow memory growth of a process | done | done | done | F | Windows only, with WinMon's rule. WinMon has it only in the app. CLI `memory-growth`. MCP `get_memory_growth` |
 | Startup apps, start at sign-in | done | done | done | C | Windows only. MCP `get_startup_apps`. Starting at sign-in is a preference of the app |

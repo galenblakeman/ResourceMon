@@ -337,6 +337,7 @@ impl App {
                 let (top, icons) = (settings.process_top, &mut page.icons);
                 let tab = settings.activity;
                 let event = self.activity.show(ui, tab, &around, top, icons);
+                [settings.pinned_services, settings.pinned_connections] = self.activity.pinned();
                 if let Some(Event::ShowInProcesses(name)) = event {
                     settings.activity = Tab::Processes;
                     page.look_for(&name);

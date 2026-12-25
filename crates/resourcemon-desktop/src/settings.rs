@@ -200,6 +200,9 @@ pub struct Settings {
     pub process_top: usize,
     /// Names of programs that come first in the process list.
     pub pinned: Vec<String>,
+    pub pinned_services: Vec<String>,
+    /// Names of programs that come first in the list of connections.
+    pub pinned_connections: Vec<String>,
     pub chart: ChartKind,
     /// Resources left out of the chart.
     pub chart_hidden: Vec<Resource>,
@@ -253,6 +256,8 @@ impl Default for Settings {
             on_top: false,
             process_top: 0,
             pinned: Vec::new(),
+            pinned_services: Vec::new(),
+            pinned_connections: Vec::new(),
             chart: ChartKind::Overlay,
             chart_hidden: Vec::new(),
             chart_focus: Resource::Cpu,
@@ -328,7 +333,13 @@ impl Settings {
         if !Tab::available().any(|(tab, _)| tab == self.activity) {
             self.activity = defaults.activity;
         }
-        self.pinned.truncate(MAX_PINNED);
+        for pinned in [
+            &mut self.pinned,
+            &mut self.pinned_services,
+            &mut self.pinned_connections,
+        ] {
+            pinned.truncate(MAX_PINNED);
+        }
         self.palettes.truncate(MAX_PALETTES);
         if self.custom().is_none() {
             self.custom_palette.clear();

@@ -1122,7 +1122,7 @@ where
     }
 
     /// Windows services with what their processes use. Services in one process are one group, because it cannot be told
-    /// which of them uses what.
+    /// which of them uses what. Memory is private memory.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn list_services(&self, asked: Parameters<ListServices>) -> CallToolResult {
         reply(self.services(asked.0).await)

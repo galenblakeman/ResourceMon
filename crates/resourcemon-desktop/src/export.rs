@@ -6,10 +6,10 @@ use std::{
 };
 
 use eframe::egui::{Button, Context, Id, Modal, RichText, Ui, vec2};
-use resourcemon_core::{History, ProcessSample};
+use resourcemon_core::{History, ProcessSample, UsageMeter};
 use resourcemon_monitor::csv;
 
-use crate::{background::Task, format, resources::Devices, settings, theme};
+use crate::{activity::Tab, background::Task, format, resources::Devices, settings, theme};
 use crate::{
     lang::{self, tr},
     tf,
@@ -19,7 +19,8 @@ use crate::{
 enum Data {
     Resources,
     Programs,
-    Processes,
+    /// What a list beside the processes shows.
+    List(Tab),
 }
 
 /// The dialog that asks what to export.
@@ -31,10 +32,14 @@ pub struct Export {
     message: Option<String>,
 }
 
-impl Default for Export {
-    fn default() -> Self {
+impl Export {
+    /// Begins with the list that is shown.
+    pub fn new(shown: Tab) -> Self {
         Self {
-            data: Data::Processes,
+            data: Data::List(match shown {
+                Tab::Startup => Tab::Processes,
+                shown => shown,
+            }),
             chart: false,
             task: Task::default(),
             message: None,
@@ -47,6 +52,7 @@ pub struct Source<'a> {
     pub history: &'a History,
     pub devices: &'a Devices,
     pub processes: Option<&'a [ProcessSample]>,
+    pub usage: &'a UsageMeter,
     pub chart: (f64, f64),
 }
 
@@ -69,22 +75,37 @@ impl Export {
 
     fn contents(&mut self, ui: &mut Ui, source: &Source<'_>) -> bool {
         ui.label(RichText::new(tr("Data")).strong());
+        for (tab, _) in Tab::available() {
+            let name = match tab {
+                Tab::Processes => tr("Processes now"),
+                Tab::Services => tr("Services now"),
+                Tab::Connections => tr("Connections now"),
+                Tab::Usage => tr("Usage in this session"),
+                Tab::Startup => continue,
+            };
+            ui.radio_value(&mut self.data, Data::List(tab), name);
+        }
         for (data, name) in [
-            (Data::Processes, tr("Processes now")),
             (Data::Programs, tr("Busiest programs over time")),
             (Data::Resources, tr("Resource history")),
         ] {
             ui.radio_value(&mut self.data, data, name);
         }
         ui.add_space(8.0);
-        ui.add_enabled_ui(self.data != Data::Processes, |ui| {
+        ui.add_enabled_ui(!matches!(self.data, Data::List(_)), |ui| {
             ui.label(RichText::new(tr("Range")).strong());
             ui.radio_value(&mut self.chart, false, tr("Everything in memory"));
             ui.radio_value(&mut self.chart, true, tr("What the chart shows"));
         });
         ui.add_space(8.0);
-        if self.data != Data::Resources {
-            let note = tr("The file contains the names of programs.");
+        let note = match self.data {
+            Data::Resources => None,
+            Data::List(Tab::Connections) => Some(tr(
+                "The file contains the names of programs and the addresses that they are connected to.",
+            )),
+            _ => Some(tr("The file contains the names of programs.")),
+        };
+        if let Some(note) = note {
             ui.label(RichText::new(note).small().weak());
         }
         if let Some(message) = &self.message {
@@ -109,24 +130,47 @@ impl Export {
         } else {
             (f64::NEG_INFINITY, f64::INFINITY)
         };
+        let latest = source.history.latest().and_then(|sample| sample.time);
+        let processes = source.processes.unwrap_or_default();
         // The file is for other programs, whatever the language of the window is.
         let (text, name) = lang::in_english(|| match self.data {
             Data::Resources => {
                 let text = csv::resources(source.history, source.devices, from, to);
-                (text, "ResourceMon resources")
+                (Some(text), "ResourceMon resources")
             }
-            Data::Programs => (
-                csv::programs(source.history, from, to),
-                "ResourceMon programs",
+            Data::Programs => {
+                let text = csv::programs(source.history, from, to);
+                (Some(text), "ResourceMon programs")
+            }
+            Data::List(Tab::Usage) => {
+                let text = csv::usage(&source.usage.totals, source.usage.since, latest);
+                (Some(text), "ResourceMon usage")
+            }
+            // Reading these takes a while, so the window does not wait for it.
+            Data::List(Tab::Services) => (None, "ResourceMon services"),
+            Data::List(Tab::Connections) => (None, "ResourceMon connections"),
+            Data::List(_) => (
+                Some(csv::processes(processes, latest)),
+                "ResourceMon processes",
             ),
-            Data::Processes => {
-                let latest = source.history.latest().and_then(|sample| sample.time);
-                let text = csv::processes(source.processes.unwrap_or_default(), latest);
-                (text, "ResourceMon processes")
-            }
         });
+        let services = self.data == Data::List(Tab::Services);
+        let processes = if text.is_none() {
+            processes.to_vec()
+        } else {
+            Vec::new()
+        };
         self.message = None;
         self.task.with_dialog(ctx, move || {
+            let now = Some(SystemTime::now());
+            let text = match text {
+                Some(text) => Some(text),
+                None if services => resourcemon_collectors::services()
+                    .map(|found| csv::services(&found, &processes, now)),
+                None => resourcemon_collectors::connections()
+                    .map(|found| csv::connections(&found, &processes, now)),
+            };
+            let text = text.ok_or(tr("This list is not available right now."))?;
             let Some(path) = ask(name) else {
                 return Ok(None);
             };

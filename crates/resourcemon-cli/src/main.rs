@@ -19,7 +19,7 @@ use resourcemon_core::{
 };
 use resourcemon_monitor::{
     Devices, Monitoring, captures, csv, dates, diagnosis, format, hardware,
-    measures::{self, MEASURES},
+    measures::{self, MEASURES, time},
     recent::{self, Recent, Watch},
     report::{self, Page, UsageAsked},
     saved::{MAX_DETAIL, Saved},
@@ -243,7 +243,7 @@ enum Command {
     Export {
         #[arg(long, value_enum)]
         kind: Kind,
-        /// How far back, such as 10m, 1h or 7d. Does not matter for processes
+        /// How far back, such as 10m, 1h or 7d. Does not matter for processes, services and connections
         #[arg(long, default_value = "1h", value_parser = duration)]
         duration: Duration,
         #[arg(long, short)]
@@ -356,6 +356,12 @@ enum Kind {
     Programs,
     /// Processes that run now
     Processes,
+    /// Windows services now
+    Services,
+    /// Connections now, with their addresses
+    Connections,
+    /// What each program used, by whole hours, saved by the app
+    Usage,
     /// One-minute averages
     Trends,
 }
@@ -951,6 +957,20 @@ fn export(
         Kind::Processes => {
             let live = live()?;
             csv::processes(list(&live), live.system.time)
+        }
+        Kind::Services => {
+            let services = resourcemon_collectors::services();
+            let services = services.ok_or("This system has no Windows services.")?;
+            let live = live()?;
+            csv::services(&services, list(&live), live.system.time)
+        }
+        Kind::Connections => csv::connections(&connections()?, &running()?, Some(now)),
+        Kind::Usage => {
+            let hours = duration.as_secs().div_ceil(3_600) as u32;
+            let (from, to) = dates::last_hours(hours);
+            let totals = Saved::open()?.reader()?.usage(from, to)?;
+            let hour = |hour: i64| Some(time(hour * 3_600_000));
+            csv::usage(&totals, hour(from), hour(to))
         }
         Kind::Trends => {
             let reader = Saved::open()?.reader()?;

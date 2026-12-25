@@ -48,7 +48,8 @@ pub struct ServiceGroup {
     pub services: Vec<Service>,
     /// Places in the list of processes: the one that runs the services, then those that it started.
     pub processes: Vec<usize>,
-    /// What these processes use together.
+    /// What these processes use together. Memory is only what belongs to each alone, because shared pages would count
+    /// once for every process.
     pub usage: Usage,
 }
 
@@ -122,6 +123,11 @@ pub fn service_groups(
         for at in &group.processes {
             group.usage.add(&processes[*at].usage);
         }
+        let private = group
+            .processes
+            .iter()
+            .filter_map(|at| processes[*at].private);
+        group.usage.memory = private.reduce(u64::saturating_add);
     }
     groups
 }
@@ -148,8 +154,9 @@ mod tests {
             key: ProcessKey { pid, started },
             name: format!("p{pid}").into(),
             parent: Some(parent),
+            private: Some(u64::from(pid)),
             usage: Usage {
-                memory: Some(u64::from(pid)),
+                memory: Some(1_000),
                 ..Default::default()
             },
             ..Default::default()

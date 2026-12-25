@@ -1,7 +1,7 @@
 //! The lists beside the processes: connections and others that are read only while someone looks.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
@@ -26,7 +26,7 @@ use crate::{
     background::Task,
     chart::usage_text,
     format,
-    processes::open_location,
+    processes::{open_location, pin},
     theme,
     widgets::{Icons, sort_heading},
 };
@@ -154,7 +154,7 @@ pub struct Activity {
     /// Whether the tasks of Windows itself are listed.
     windows_tasks: bool,
     /// Since the start, or since it was reset.
-    meter: UsageMeter,
+    pub meter: UsageMeter,
     /// What to do with a service, once the user agrees, and the process that runs it.
     asked: Option<(Service, ServiceAction, Option<ProcessKey>)>,
     acting: Task<()>,
@@ -170,8 +170,10 @@ pub struct Activity {
 impl Default for Activity {
     fn default() -> Self {
         Self {
-            services: List::new(ListPage::new(mark("Service"), &SERVICE_COLUMNS, 1)),
-            connections: List::new(ListPage::new(mark("Program"), &CONNECTION_COLUMNS, 0)),
+            services: List::new(ListPage::new(mark("Service"), &SERVICE_COLUMNS, 1).with_pins()),
+            connections: List::new(
+                ListPage::new(mark("Program"), &CONNECTION_COLUMNS, 0).with_pins(),
+            ),
             usage: List::new(ListPage::new(mark("Program"), &USAGE_COLUMNS, 0)),
             startup: List::new(ListPage::new(mark("Name"), &STARTUP_COLUMNS, 0)),
             state: None,
@@ -204,6 +206,20 @@ impl Activity {
         self.list(tab).map(|list| &mut list.page.filter)
     }
 
+    pub fn set_pinned(&mut self, services: &[String], connections: &[String]) {
+        self.services.page.pins = Some(services.iter().cloned().collect());
+        self.connections.page.pins = Some(connections.iter().cloned().collect());
+    }
+
+    /// The names of the pinned services, and of the pinned programs with connections.
+    pub fn pinned(&self) -> [Vec<String>; 2] {
+        [&self.services, &self.connections].map(|list| {
+            let mut pinned: Vec<String> = list.page.pins.iter().flatten().cloned().collect();
+            pinned.sort_unstable();
+            pinned
+        })
+    }
+
     /// Counts what programs use, also while the list is not shown.
     pub fn observe(
         &mut self,
@@ -230,7 +246,11 @@ impl Activity {
             Tab::Services => self.service_options(ui),
             Tab::Startup => self.startup_options(ui),
             Tab::Usage => self.usage_options(ui),
-            _ => false,
+            Tab::Connections => {
+                self.connections.page.pinned_option(ui);
+                false
+            }
+            Tab::Processes => false,
         };
         if tab == Tab::Usage {
             return self.show_usage(ui, around, top, icons, changed);
@@ -490,6 +510,7 @@ impl Activity {
             }
             ui.checkbox(&mut self.workers, tr("Include worker processes"))
                 .on_hover_text(tr("Also count the processes that a service started"));
+            self.services.page.pinned_option(ui);
         });
         before != (self.state, self.workers)
     }
@@ -541,6 +562,15 @@ fn service_menu(ui: &mut Ui, service: &Service) -> Option<Event> {
     event
 }
 
+impl Item {
+    /// What a pin remembers: every service of a process, or the item itself.
+    fn pin_names(&self) -> impl Iterator<Item = &str> {
+        let itself = self.services.is_empty() && !self.key.is_empty();
+        let services = self.services.iter().map(|service| service.name.as_str());
+        services.chain(itself.then_some(self.key.as_str()))
+    }
+}
+
 pub struct ListPage {
     first: &'static str,
     columns: &'static [(&'static str, f32)],
@@ -549,6 +579,9 @@ pub struct ListPage {
     sort: Option<usize>,
     selected: Option<Item>,
     properties: bool,
+    /// Names of those that come first. `None` for a list without pins.
+    pins: Option<HashSet<String>>,
+    pinned_only: bool,
 }
 
 impl ListPage {
@@ -561,6 +594,36 @@ impl ListPage {
             sort: Some(sort),
             selected: None,
             properties: false,
+            pins: None,
+            pinned_only: false,
+        }
+    }
+
+    fn with_pins(mut self) -> Self {
+        self.pins = Some(HashSet::new());
+        self
+    }
+
+    fn pinned_option(&mut self, ui: &mut Ui) {
+        ui.checkbox(&mut self.pinned_only, tr("Pinned only"));
+    }
+
+    fn is_pinned(&self, item: &Item) -> bool {
+        let pins = self.pins.as_ref();
+        pins.is_some_and(|pins| item.pin_names().any(|name| pins.contains(name)))
+    }
+
+    fn toggle_pin(&mut self, item: &Item) {
+        let pinned = self.is_pinned(item);
+        let Some(pins) = &mut self.pins else {
+            return;
+        };
+        for name in item.pin_names() {
+            if pinned {
+                pins.remove(name);
+            } else {
+                pins.insert(name.to_owned());
+            }
         }
     }
 
@@ -576,6 +639,7 @@ impl ListPage {
                     || has(&item.detail)
                     || item.properties.iter().any(|(_, value)| has(value))
             })
+            .filter(|item| !self.pinned_only || self.is_pinned(item))
             .collect();
         shown.sort_by(|a, b| {
             let by_name = || a.name.to_lowercase().cmp(&b.name.to_lowercase());
@@ -585,8 +649,9 @@ impl ListPage {
             let order = |item: &Item| item.cells.get(column).map_or(-1.0, |cell| cell.order);
             order(b).total_cmp(&order(a)).then_with(by_name)
         });
+        shown.sort_by_cached_key(|item| !self.is_pinned(item));
         if top > 0 {
-            shown.truncate(top);
+            shown.truncate(shown.partition_point(|item| self.is_pinned(item)) + top);
         }
         shown
     }
@@ -703,6 +768,13 @@ impl ListPage {
                     line.col(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         ui.add_space(4.0);
+                        if self.pins.is_some() {
+                            if item.pin_names().next().is_none() {
+                                ui.add_space(14.0);
+                            } else if pin(ui, self.is_pinned(item), &item.name) {
+                                self.toggle_pin(item);
+                            }
+                        }
                         icons.show(ui, item.program.as_deref(), 20.0);
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
@@ -756,6 +828,17 @@ impl ListPage {
         {
             event = Some(Event::ShowInProcesses(name.clone()));
             ui.close();
+        }
+        if self.pins.is_some() && item.pin_names().next().is_some() {
+            let name = if self.is_pinned(item) {
+                tr("Unpin")
+            } else {
+                tr("Pin")
+            };
+            if ui.button(name).clicked() {
+                self.toggle_pin(item);
+                ui.close();
+            }
         }
         if !item.services.is_empty() {
             ui.separator();
@@ -932,7 +1015,7 @@ fn connections(connections: &Connections, processes: &[ProcessSample]) -> (Vec<I
 const SERVICE_COLUMNS: [(&str, f32); 4] = [
     (mark("Status"), 80.0),
     ("CPU", 66.0),
-    (mark("Memory"), 84.0),
+    (mark("Private memory"), 112.0),
     ("I/O", 84.0),
 ];
 
@@ -1019,7 +1102,11 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample]) -> Item {
     for key in [SortKey::Cpu, SortKey::Memory, SortKey::Io] {
         let value = key.value(&group.usage);
         let text = usage_text(key, value);
-        add(key_name(key), text.clone());
+        let name = match key {
+            SortKey::Memory => tr("Private memory"),
+            key => key_name(key),
+        };
+        add(name, text.clone());
         let order = value.unwrap_or(-1.0);
         cells.push(Cell { text, order });
     }
@@ -1347,6 +1434,49 @@ mod tests {
                 .contains(&("Command".into(), "a.exe -x".into()))
         );
         assert_eq!(startup(&found, true).0.len(), 2);
+    }
+
+    #[test]
+    fn pinned_items_come_first_and_do_not_count_as_top() {
+        let shared = |name: &str| Service {
+            name: name.into(),
+            title: name.into(),
+            state: RUNNING,
+            pid: Some(1),
+            start: None,
+            triggered: false,
+            stoppable: false,
+        };
+        let mut host = item("host", 1.0);
+        host.services = vec![shared("one"), shared("two")];
+        let unknown = Item {
+            key: String::new(),
+            ..item("unknown", 9.0)
+        };
+        let items = [item("a", 5.0), item("b", 4.0), host, unknown];
+        let mut page = ListPage::new("Name", &[("Value", 50.0)], 0).with_pins();
+        let names = |page: &ListPage| {
+            let shown = page.arrange(&items, 1);
+            shown
+                .iter()
+                .map(|item| item.name.clone())
+                .collect::<Vec<_>>()
+        };
+        page.toggle_pin(&items[2]);
+        page.toggle_pin(&items[3]);
+        assert_eq!(
+            names(&page),
+            ["host", "unknown"],
+            "nobody can pin what has no name"
+        );
+        assert_eq!(page.pins.as_ref().unwrap().len(), 2);
+        page.pinned_only = true;
+        assert_eq!(names(&page), ["host"]);
+        // One of its services is enough, such as after the others moved to another process.
+        page.pins.as_mut().unwrap().remove("one");
+        assert_eq!(names(&page), ["host"]);
+        page.toggle_pin(&items[2]);
+        assert!(names(&page).is_empty());
     }
 
     #[test]

@@ -343,7 +343,7 @@ pub fn service_rows(answer: &Value) -> Vec<Vec<String>> {
                 .as_u64()
                 .map_or(String::new(), |pid| pid.to_string()),
             percent(&group["cpu_percent"]),
-            bytes(&group["memory_bytes"]),
+            bytes(&group["private_memory_bytes"]),
             format::rate(sum(
                 &group["read_bytes_per_second"],
                 &group["write_bytes_per_second"],
@@ -360,7 +360,7 @@ pub fn services(answer: &Value) -> String {
     }
     let shown = rows.len();
     let head = [
-        "Service", "Name", "State", "Start", "PID", "CPU", "Memory", "I/O",
+        "Service", "Name", "State", "Start", "PID", "CPU", "Private", "I/O",
     ];
     let mut text = table(4, &head, rows);
     let _ = writeln!(

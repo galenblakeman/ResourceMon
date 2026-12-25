@@ -7,6 +7,7 @@ mod dashboard;
 mod finishes;
 mod format;
 mod gauges;
+mod popout;
 mod preferences;
 mod processes;
 mod resources;

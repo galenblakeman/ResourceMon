@@ -210,7 +210,7 @@ fn fitted(
         job
     };
     let widest = match unit {
-        Unit::Percent => "100.0%",
+        Unit::Percent | Unit::Share => "100.0%",
         Unit::Rate => "↓888.8 MB/s",
     };
     let widest = ui.painter().layout_job(job(widest, size)).size().x;

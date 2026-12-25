@@ -433,7 +433,7 @@ impl<'a> Chart<'a> {
         }
         let top = traces[0].top;
         plot.guides(main, |part| match unit {
-            Unit::Percent => format!("{:.0}%", 100.0 * part),
+            Unit::Percent | Unit::Share => format!("{:.0}%", 100.0 * part),
             Unit::Rate => format::short(unit.text(top * f64::from(part))),
         });
 

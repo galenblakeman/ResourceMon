@@ -10,13 +10,15 @@ use crate::{format, theme};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unit {
     Percent,
+    /// A percentage that is usually small, so its scale follows it.
+    Share,
     Rate,
 }
 
 impl Unit {
     pub fn text(self, value: f64) -> String {
         match self {
-            Self::Percent => format::percent(Some(value as f32)),
+            Self::Percent | Self::Share => format::percent(Some(value as f32)),
             Self::Rate => format::rate(Some(value)),
         }
     }
@@ -30,6 +32,7 @@ impl Unit {
     pub fn axis_top(self, peak: f64) -> f64 {
         match self {
             Self::Percent => 100.0,
+            Self::Share => round_up(peak.max(1.0)).min(100.0),
             // Quiet devices still show a scale instead of magnifying noise.
             Self::Rate => round_up(peak.max(100_000.0)),
         }

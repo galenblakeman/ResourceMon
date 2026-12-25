@@ -3,6 +3,7 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
+    time::Duration,
 };
 
 use eframe::egui::{
@@ -17,7 +18,9 @@ use resourcemon_core::{
 
 use crate::{
     chart::{below, usage_text},
-    format, theme,
+    format,
+    popout::{self, PopOut},
+    theme,
 };
 
 const ROW: f32 = 36.0;
@@ -26,6 +29,8 @@ const RECENT: usize = 60;
 /// Readings of a second jump, so the list shows their mean over this many seconds, as WinMon does.
 const AVERAGE_SECONDS: f64 = 5.0;
 const MAX_ICONS: usize = 512;
+/// Each is a window of its own.
+const MAX_POPOUTS: usize = 8;
 const HISTORY: f32 = 120.0;
 const NAME: f32 = 190.0;
 
@@ -78,6 +83,7 @@ enum Action {
     Properties,
     Copy,
     Pin,
+    PopOut,
     OpenLocation,
     End,
     EndTree,
@@ -101,6 +107,7 @@ pub struct ProcessPage {
     recent: Recent,
     selected: Option<Selected>,
     dialog: Option<Dialog>,
+    popouts: Vec<PopOut>,
     icons: HashMap<Arc<str>, TextureHandle>,
 }
 
@@ -142,6 +149,36 @@ impl Recent {
         }
     }
 
+    /// The unsmoothed readings of these processes together with their times, the oldest first.
+    fn moments(&self, keys: &[ProcessKey]) -> Vec<(f64, Usage)> {
+        let recent: Vec<_> = keys
+            .iter()
+            .filter_map(|key| self.processes.get(key))
+            .collect();
+        let known = |value: f32| Some(value).filter(|value| value.is_finite());
+        let mut moments = Vec::new();
+        for (back, elapsed) in self.times.iter().rev().enumerate() {
+            let points = recent
+                .iter()
+                .filter_map(|points| points.iter().rev().nth(back));
+            let usages: Vec<Usage> = points
+                .map(|[cpu, gpu, read, write]| Usage {
+                    cpu: known(*cpu),
+                    gpu: known(*gpu),
+                    read: known(*read).map(f64::from),
+                    write: known(*write).map(f64::from),
+                    ..Default::default()
+                })
+                .collect();
+            let Some(usage) = popout::total(usages.iter()) else {
+                break;
+            };
+            moments.push((*elapsed, usage));
+        }
+        moments.reverse();
+        moments
+    }
+
     /// The processor time of these processes together, the newest last.
     fn cpu(&self, keys: impl Iterator<Item = ProcessKey>) -> Vec<f32> {
         let mut sums: Vec<f32> = Vec::new();
@@ -162,16 +199,76 @@ impl ProcessPage {
     }
 
     /// Takes in a new list. Call it once for each pass.
-    pub fn observe(&mut self, processes: Option<&mut Vec<ProcessSample>>, elapsed: f64) {
+    pub fn observe(
+        &mut self,
+        processes: Option<&mut Vec<ProcessSample>>,
+        system: &SystemSample,
+        interval: Duration,
+    ) {
         self.invalidate();
         if let Some(processes) = processes {
-            self.recent.smooth(processes, elapsed);
+            self.recent.smooth(processes, system.elapsed);
+            for popout in &mut self.popouts {
+                let members: Vec<_> = processes
+                    .iter()
+                    .filter(|process| {
+                        popout.id == process_id(process.key)
+                            || popout.id == popout::program_id(&process.name)
+                    })
+                    .collect();
+                let total = popout::total(members.iter().map(|process| &process.usage));
+                let keys: Vec<_> = members.iter().map(|process| process.key).collect();
+                if let Some((elapsed, mut usage)) = self.recent.moments(&keys).pop() {
+                    usage.memory = total.as_ref().and_then(|total| total.memory);
+                    usage.gpu_memory = total.as_ref().and_then(|total| total.gpu_memory);
+                    let mut sample = popout::sample(elapsed, &usage, system.memory.total);
+                    sample.time = system.time;
+                    popout.push(sample, interval);
+                }
+                popout.update(total);
+            }
             let query = &mut self.query;
             if !query.closed.is_empty() {
                 let running: HashSet<_> = processes.iter().map(|process| process.key).collect();
                 query.closed.retain(|key| running.contains(key));
             }
         }
+    }
+
+    /// Shows the windows that follow one process or program each.
+    pub fn show_popouts(&mut self, ctx: &egui::Context) {
+        self.popouts.retain_mut(|popout| popout.show(ctx));
+    }
+
+    fn pop_out(&mut self, ctx: &egui::Context, selected: &Selected, processes: &[ProcessSample]) {
+        let members = members(selected, processes);
+        let Some(face) = face(members.iter().copied()) else {
+            return;
+        };
+        let (id, details) = match selected {
+            Selected::Process(process) => (
+                process_id(process.key),
+                format!("PID {} · {}", process.key.pid, process.name),
+            ),
+            Selected::Program(name) => {
+                (popout::program_id(name), format!("All processes of {name}"))
+            }
+        };
+        if let Some(open) = self.popouts.iter().find(|popout| popout.id == id) {
+            open.focus(ctx);
+            return;
+        }
+        if self.popouts.len() >= MAX_POPOUTS {
+            self.popouts.remove(0);
+        }
+        let mut popout = PopOut::new(id, face.title().to_owned(), details);
+        let keys: Vec<_> = members.iter().map(|process| process.key).collect();
+        for (elapsed, usage) in self.recent.moments(&keys) {
+            // Whether something is missing between these is not known, so nothing is joined over a long time.
+            popout.push(popout::sample(elapsed, &usage, 0), Duration::from_secs(5));
+        }
+        popout.update(popout::total(members.iter().map(|process| &process.usage)));
+        self.popouts.push(popout);
     }
 
     pub fn set_pinned(&mut self, pinned: &[String]) {
@@ -705,6 +802,7 @@ impl ProcessPage {
         item(ui, true, "Copy details", Action::Copy);
         let located = first.is_some_and(|process| process.program.is_some());
         item(ui, located, "Open file location", Action::OpenLocation);
+        item(ui, first.is_some(), "Pop-out monitor", Action::PopOut);
         let name = match selected {
             Selected::Process(process) => &process.name,
             Selected::Program(name) => name,
@@ -743,6 +841,7 @@ impl ProcessPage {
                 };
                 self.toggle_pin(name);
             }
+            Action::PopOut => self.pop_out(ui.ctx(), &selected, processes),
             Action::OpenLocation => {
                 let face = face(members.iter().copied());
                 if let Some(program) = face.and_then(|face| face.program.as_ref()) {
@@ -894,6 +993,10 @@ impl TotalOrLast for Option<f64> {
         let known = |value: Self| value.unwrap_or(-1.0);
         known(self).total_cmp(&known(other))
     }
+}
+
+fn process_id(key: ProcessKey) -> String {
+    format!("process {} {}", key.pid, key.started)
 }
 
 /// The process that represents all processes of a program. Windows does not describe every one of them.
@@ -1195,6 +1298,28 @@ mod tests {
 
         recent.smooth(&mut [process(2, Some(3.0))], 200.0);
         assert_eq!(recent.processes.len(), 1, "ended processes are forgotten");
+    }
+
+    #[test]
+    fn a_pop_out_follows_its_program_and_notices_the_end() {
+        let mut page = ProcessPage::default();
+        let second = Duration::from_secs(1);
+        let system = |elapsed| SystemSample {
+            elapsed,
+            ..Default::default()
+        };
+        let mut pair = vec![process(1, Some(1.0)), process(2, Some(5.0))];
+        page.observe(Some(&mut pair), &system(0.0), second);
+        let program = Selected::Program("".into());
+        page.pop_out(&egui::Context::default(), &program, &pair);
+        page.pop_out(&egui::Context::default(), &program, &pair);
+        assert_eq!(page.popouts.len(), 1, "one window for each target");
+        let mut one = vec![process(1, Some(3.0))];
+        page.observe(Some(&mut one), &system(1.0), second);
+        page.observe(Some(&mut Vec::new()), &system(2.0), second);
+        let popout = &page.popouts[0];
+        assert_eq!(popout.cpu(), [6.0, 3.0], "nothing is added after the end");
+        assert!(!popout.running());
     }
 
     #[test]

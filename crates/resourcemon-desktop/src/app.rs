@@ -142,7 +142,7 @@ impl App {
             tracing::trace!("reading");
             received = true;
             readings.info = snapshot.info;
-            process_page.observe(snapshot.processes.as_mut(), snapshot.system.elapsed);
+            process_page.observe(snapshot.processes.as_mut(), &snapshot.system, interval);
             readings.history.push(snapshot.system, interval);
             readings.processes = snapshot.processes;
         });
@@ -191,6 +191,7 @@ impl App {
                 }
             });
         self.dialogs(ui);
+        self.process_page.show_popouts(ui.ctx());
         self.show_preferences(ui);
     }
 

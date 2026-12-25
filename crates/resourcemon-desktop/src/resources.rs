@@ -49,9 +49,21 @@ pub struct Devices {
     gpu: Option<Arc<str>>,
     /// Whether this system says how busy a disk is. Otherwise its throughput is shown.
     disk_activity: bool,
+    /// Whether these are the readings of one process, which are small and need scales of their own.
+    process: bool,
 }
 
 impl Devices {
+    /// For the samples that [`crate::popout::sample`] makes.
+    pub fn of_process() -> Self {
+        Self {
+            disk: Some("I/O read".into()),
+            second_disk: Some("I/O write".into()),
+            process: true,
+            ..Default::default()
+        }
+    }
+
     /// A chosen device stays chosen while it is disconnected, and then has no readings.
     pub fn new(settings: &Settings, sample: &SystemSample) -> Self {
         let chosen = |id: &str| (!id.is_empty()).then(|| Arc::from(id));
@@ -68,6 +80,7 @@ impl Devices {
             gpu: chosen(&settings.gpu),
             disk_activity: sample.disks.iter().any(|disk| disk.active.is_some())
                 || sample.disks.iter().all(|disk| disk.read.is_none()),
+            process: false,
         }
     }
 
@@ -87,6 +100,7 @@ impl Devices {
 
     pub fn name(&self, resource: Resource) -> String {
         let disk = |id: &Option<Arc<str>>| match id {
+            Some(id) if self.process => id.to_string(),
             Some(id) => format!("Disk ({})", id.trim_end_matches('\\')),
             None => "Disk".into(),
         };
@@ -102,6 +116,7 @@ impl Devices {
 
     pub fn unit(&self, resource: Resource) -> Unit {
         match resource {
+            Resource::Cpu | Resource::Gpu if self.process => Unit::Share,
             Resource::Network => Unit::Rate,
             Resource::Disk | Resource::SecondDisk if !self.disk_activity => Unit::Rate,
             _ => Unit::Percent,

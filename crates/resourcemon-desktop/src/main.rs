@@ -21,11 +21,14 @@ fn main() -> eframe::Result {
         .init();
 
     let store = settings::Store::open(settings::default_path());
+    let glass = theme::glass_supported();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("ResourceMon")
             .with_inner_size(store.settings.window)
-            .with_min_inner_size(settings::MIN_WINDOW),
+            .with_min_inner_size(settings::MIN_WINDOW)
+            // Only possible when the window is created. Themes without glass paint over all of it.
+            .with_transparent(glass),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
@@ -39,7 +42,12 @@ fn main() -> eframe::Result {
                 || SystemCollector::new().expect("this operating system is not supported"),
                 move || ctx.request_repaint(),
             )?;
-            Ok(Box::new(app::App::new(&creation.egui_ctx, store, sampler)))
+            Ok(Box::new(app::App::new(
+                &creation.egui_ctx,
+                store,
+                sampler,
+                glass,
+            )))
         }),
     )
 }

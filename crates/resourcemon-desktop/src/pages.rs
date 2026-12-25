@@ -2,15 +2,17 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{Align, Layout, RichText, Ui, Vec2};
+use eframe::egui::{Align, Color32, Layout, RichText, Stroke, Ui, Vec2};
 use resourcemon_core::{
     DiskSample, GpuSample, MemorySample, NetworkSample, SystemInfo, SystemSample,
 };
 
 use crate::{
     app::{Page, Readings, Selections, select},
-    format, theme,
-    widgets::{GAP, Series, Unit, card, chart, columns, figures, meter},
+    format,
+    settings::Gauges,
+    theme,
+    widgets::{GAP, Gauge, Series, Unit, bowl, card, chart, columns, figures, meter},
 };
 
 const TALL: f32 = 260.0;
@@ -28,13 +30,25 @@ pub fn headline(page: Page, sample: &SystemSample) -> String {
     }
 }
 
-pub fn show(ui: &mut Ui, page: Page, readings: &Readings, selections: &mut Selections) {
+pub fn show(
+    ui: &mut Ui,
+    page: Page,
+    readings: &Readings,
+    selections: &mut Selections,
+    gauge_style: Gauges,
+) {
     let Some(sample) = readings.latest() else {
         ui.label("Taking the first readings…");
         return;
     };
     match page {
-        Page::Overview => overview(ui, readings, sample),
+        Page::Overview => {
+            if gauge_style == Gauges::Bowl {
+                gauges(ui, readings, sample);
+                ui.add_space(GAP);
+            }
+            overview(ui, readings, sample);
+        }
         Page::Cpu => cpu(ui, readings, sample),
         Page::Memory => memory(ui, readings, sample),
         Page::Gpu => gpu(ui, readings, sample, selections),
@@ -55,14 +69,79 @@ fn network_throughput(sample: &SystemSample) -> Option<f64> {
     sample.busiest_network().and_then(NetworkSample::throughput)
 }
 
+/// The strip of gauges above WinMon's chart.
+fn gauges(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
+    let palette = theme::palette(ui);
+    let history = &readings.history;
+    let memory = sample.memory;
+    let gpu = sample.busiest_gpu();
+    let network = sample.busiest_network();
+    let direction = |name: &str, rate| format!("{name} {}", format::rate(rate));
+    let values = [
+        Gauge {
+            name: "CPU",
+            color: palette.cpu,
+            unit: Unit::Percent,
+            metric: &|sample| sample.cpu.total.map(f64::from),
+            detail: format!("{} processors", readings.info.logical_processors),
+        },
+        Gauge {
+            name: "Memory",
+            color: palette.memory,
+            unit: Unit::Percent,
+            metric: &|sample| sample.memory.used_percent().map(f64::from),
+            detail: format!(
+                "{} of {}",
+                format::bytes(Some(memory.used)),
+                format::bytes(Some(memory.total))
+            ),
+        },
+        Gauge {
+            name: "Disk",
+            color: palette.disk,
+            unit: Unit::Rate,
+            metric: &disk_throughput,
+            detail: direction("Write", sample.disk_write()),
+        },
+        Gauge {
+            name: "Network",
+            color: palette.network,
+            unit: Unit::Rate,
+            metric: &network_throughput,
+            detail: direction("Transmit", network.and_then(|network| network.transmit)),
+        },
+        Gauge {
+            name: "GPU",
+            color: palette.gpu,
+            unit: Unit::Percent,
+            metric: &|sample| sample.busiest_gpu()?.usage.map(f64::from),
+            detail: format::bytes(gpu.and_then(|gpu| gpu.memory_used)),
+        },
+    ];
+    ui.spacing_mut().item_spacing.x = 24.0;
+    ui.columns(values.len(), |columns| {
+        for (column, gauge) in columns.iter_mut().zip(&values) {
+            bowl(column, history, gauge);
+        }
+        for column in &columns[1..] {
+            let rect = column.min_rect();
+            let line = Stroke::new(1.0, palette.border);
+            column
+                .painter()
+                .vline(rect.left() - 12.0, rect.y_range(), line);
+        }
+    });
+}
+
 fn overview(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
-    let accent = theme::palette(ui).accent;
+    let palette = theme::palette(ui);
     let (inward, outward) = (theme::palette(ui).inward, theme::palette(ui).outward);
     let history = &readings.history;
-    let percent_chart = |ui: &mut Ui, id: &str, metric: &dyn Fn(&SystemSample) -> Option<f64>| {
+    type Metric<'a> = &'a dyn Fn(&SystemSample) -> Option<f64>;
+    let percent_chart = |ui: &mut Ui, id: &str, color: Color32, metric: Metric<'_>| {
         let series = Series {
             name: "",
-            color: accent,
+            color,
             metric,
         };
         chart(ui, id, history, Unit::Percent, SHORT, &[series]);
@@ -76,7 +155,7 @@ fn overview(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
                 card(ui, |ui| {
                     let detail = &readings.info.cpu_model;
                     title(ui, "CPU", detail, &format::percent(sample.cpu.total));
-                    percent_chart(ui, "overview-cpu", &|sample| {
+                    percent_chart(ui, "overview-cpu", palette.cpu, &|sample| {
                         sample.cpu.total.map(f64::from)
                     });
                 });
@@ -91,7 +170,7 @@ fn overview(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
                     );
                     let value = format::percent(memory.used_percent());
                     title(ui, "Memory", &detail, &value);
-                    percent_chart(ui, "overview-memory", &|sample| {
+                    percent_chart(ui, "overview-memory", palette.memory, &|sample| {
                         sample.memory.used_percent().map(f64::from)
                     });
                 });
@@ -105,7 +184,7 @@ fn overview(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
                     match gpu {
                         Some(gpu) if usage.is_none() => gpu_unreported(ui, gpu),
                         None => {}
-                        Some(_) => percent_chart(ui, "overview-gpu", &|sample| {
+                        Some(_) => percent_chart(ui, "overview-gpu", palette.gpu, &|sample| {
                             sample.busiest_gpu()?.usage.map(f64::from)
                         }),
                     }
@@ -179,7 +258,7 @@ fn overview(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
 }
 
 fn cpu(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
-    let accent = theme::palette(ui).accent;
+    let accent = theme::palette(ui).cpu;
     let info: &SystemInfo = &readings.info;
     ui.spacing_mut().item_spacing.y = GAP;
     card(ui, |ui| {
@@ -208,7 +287,7 @@ fn cpu(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
                         ui.spacing_mut().item_spacing.y = 4.0;
                         let value = format::percent(Some(*usage));
                         ui.label(RichText::new(format!("CPU {index}   {value}")).small());
-                        meter(ui, Some(*usage), CELL);
+                        meter(ui, Some(*usage), CELL, accent);
                     },
                 );
             }
@@ -231,7 +310,7 @@ fn cpu(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
 }
 
 fn memory(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
-    let accent = theme::palette(ui).accent;
+    let accent = theme::palette(ui).memory;
     let memory = sample.memory;
     ui.spacing_mut().item_spacing.y = GAP;
     card(ui, |ui| {
@@ -257,7 +336,7 @@ fn memory(ui: &mut Ui, readings: &Readings, sample: &SystemSample) {
     card(ui, |ui| swap(ui, readings, &memory, accent));
 }
 
-fn swap(ui: &mut Ui, readings: &Readings, memory: &MemorySample, accent: eframe::egui::Color32) {
+fn swap(ui: &mut Ui, readings: &Readings, memory: &MemorySample, accent: Color32) {
     let name = if cfg!(windows) { "Page file" } else { "Swap" };
     if memory.swap_total == 0 {
         title(ui, name, "Not configured", "");
@@ -279,7 +358,7 @@ fn swap(ui: &mut Ui, readings: &Readings, memory: &MemorySample, accent: eframe:
 }
 
 fn gpu(ui: &mut Ui, readings: &Readings, sample: &SystemSample, selections: &mut Selections) {
-    let accent = theme::palette(ui).accent;
+    let accent = theme::palette(ui).gpu;
     let Some(busiest) = sample.busiest_gpu() else {
         card(ui, |ui| {
             ui.label(RichText::new("No supported GPU found").strong());
@@ -323,7 +402,7 @@ fn gpu(ui: &mut Ui, readings: &Readings, sample: &SystemSample, selections: &mut
         );
         let value = format::percent(gpu.memory_percent());
         title(ui, "Dedicated memory", &detail, &value);
-        meter(ui, gpu.memory_percent(), ui.available_width());
+        meter(ui, gpu.memory_percent(), ui.available_width(), accent);
     });
 }
 
@@ -382,7 +461,12 @@ fn disk(ui: &mut Ui, readings: &Readings, sample: &SystemSample, selections: &mu
             format::bytes(Some(disk.total))
         );
         title(ui, "Capacity used", &detail, &value);
-        meter(ui, disk.used_percent(), ui.available_width());
+        meter(
+            ui,
+            disk.used_percent(),
+            ui.available_width(),
+            theme::palette(ui).disk,
+        );
     });
 }
 

@@ -31,6 +31,10 @@ toml = "1.2"
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "tracing-log"] }
 
+[target.'cfg(windows)'.dependencies]
+# The version eframe uses, for the translucent window.
+winit = { version = "0.30", default-features = false }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # Not used directly: turns on the window frame that GNOME on Wayland expects applications to draw.
 winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita", "wayland-dlopen"] }

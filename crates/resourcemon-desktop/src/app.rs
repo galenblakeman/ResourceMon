@@ -11,7 +11,7 @@ use resourcemon_core::{History, ProcessSample, Sampler, SamplerStatus, SystemInf
 use crate::{
     pages,
     processes::ProcessPage,
-    settings::{self, Store, Theme},
+    settings::{self, Gauges, Store, Theme},
     theme, widgets,
 };
 
@@ -83,11 +83,15 @@ pub struct App {
     page: Page,
     selections: Selections,
     process_page: ProcessPage,
+    /// Whether the window can be translucent.
+    glass: bool,
+    /// The theme the native window was last told about.
+    backdrop: Option<Theme>,
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, store: Store, sampler: Sampler) -> Self {
-        theme::install(ctx, store.settings.theme);
+    pub fn new(ctx: &egui::Context, store: Store, sampler: Sampler, glass: bool) -> Self {
+        theme::install(ctx, store.settings.theme, glass);
         Self {
             readings: Readings {
                 info: Arc::default(),
@@ -100,6 +104,8 @@ impl App {
             page: Page::Overview,
             selections: Selections::default(),
             process_page: ProcessPage::default(),
+            glass,
+            backdrop: None,
         }
     }
 
@@ -116,6 +122,20 @@ impl App {
         });
     }
 
+    fn set_backdrop(&mut self, _frame: &eframe::Frame) {
+        let theme = self.store.settings.theme;
+        if self.backdrop == Some(theme) {
+            return;
+        }
+        self.backdrop = Some(theme);
+        #[cfg(windows)]
+        if self.glass
+            && let Some(window) = _frame.winit_window()
+        {
+            theme::set_backdrop(window, theme);
+        }
+    }
+
     fn show(&mut self, ui: &mut Ui) {
         let palette = theme::palette(ui);
         Panel::left("navigation")
@@ -124,7 +144,7 @@ impl App {
             .show_separator_line(false)
             .frame(
                 Frame::new()
-                    .fill(palette.card)
+                    .fill(palette.navigation)
                     .inner_margin(Margin::symmetric(10, 16)),
             )
             .show(ui, |ui| self.navigation(ui));
@@ -154,7 +174,14 @@ impl App {
                         if self.page == Page::Settings {
                             self.settings(ui);
                         } else {
-                            pages::show(ui, self.page, &self.readings, &mut self.selections);
+                            let gauges = self.store.settings.gauges;
+                            pages::show(
+                                ui,
+                                self.page,
+                                &self.readings,
+                                &mut self.selections,
+                                gauges,
+                            );
                         }
                     });
             });
@@ -176,7 +203,7 @@ impl App {
             let mut button = Button::selectable(selected, page.title())
                 .min_size(Vec2::new(ui.available_width(), 34.0));
             if !value.is_empty() {
-                button = button.right_text(RichText::new(value).small().weak());
+                button = button.right_text(RichText::new(value).small());
             }
             if ui.add(button).clicked() {
                 self.page = page;
@@ -211,11 +238,19 @@ impl App {
         widgets::card(ui, |ui| {
             choice(ui, "Theme", "", |ui| {
                 for (theme, name) in [
+                    (Theme::Slate, "Slate"),
                     (Theme::Dark, "Dark"),
                     (Theme::Light, "Light"),
                     (Theme::System, "System"),
                 ] {
                     ui.selectable_value(&mut settings.theme, theme, name);
+                }
+            });
+            ui.separator();
+            let note = "Current values above the charts on the overview.";
+            choice(ui, "Gauges", note, |ui| {
+                for (gauges, name) in [(Gauges::Bowl, "Bowl"), (Gauges::None, "None")] {
+                    ui.selectable_value(&mut settings.gauges, gauges, name);
                 }
             });
             ui.separator();
@@ -262,7 +297,7 @@ impl App {
         let after = &self.store.settings;
         if *after != before {
             if after.theme != before.theme {
-                theme::select(ui.ctx(), after.theme);
+                theme::select(ui.ctx(), after.theme, self.glass);
             }
             if after.interval_ms != before.interval_ms {
                 self.sampler.set_interval(after.interval());
@@ -274,6 +309,11 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // The panels cover the whole window. Anything here would tint the glass.
+        [0.0; 4]
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive();
         ctx.input(|input| {
@@ -292,7 +332,8 @@ impl eframe::App for App {
         });
     }
 
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        self.set_backdrop(frame);
         // With `RUST_LOG=resourcemon=trace`, the profiling script times startup and counts frames.
         tracing::trace!("frame");
         self.show(ui);
@@ -446,13 +487,13 @@ mod tests {
                 move |ui, app: &mut App| {
                     // A style applies from the next frame, so this one cannot draw with it yet.
                     if !std::mem::replace(&mut themed, true) {
-                        theme::install(ui.ctx(), Theme::Dark);
+                        theme::install(ui.ctx(), Theme::Dark, false);
                         return;
                     }
                     app.receive();
                     app.show(ui);
                 },
-                App::new(&egui::Context::default(), store, sampler),
+                App::new(&egui::Context::default(), store, sampler, false),
             )
     }
 
@@ -465,6 +506,18 @@ mod tests {
     fn every_page_works_with_and_without_readings() {
         for snapshots in [vec![empty()], vec![full(0.0, vec![]), full(1.0, vec![])]] {
             let mut harness = harness(snapshots);
+            for page in Page::ALL {
+                open(&mut harness, page);
+            }
+        }
+    }
+
+    #[test]
+    fn every_page_works_with_glass_and_gauges() {
+        for snapshots in [vec![empty()], vec![full(0.0, vec![]), full(1.0, vec![])]] {
+            let mut harness = harness(snapshots);
+            theme::select(&harness.ctx, Theme::Slate, true);
+            harness.state_mut().store.settings.gauges = Gauges::Bowl;
             for page in Page::ALL {
                 open(&mut harness, page);
             }

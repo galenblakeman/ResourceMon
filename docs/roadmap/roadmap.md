@@ -47,9 +47,8 @@ In order. Each step starts only when the one before it holds.
 
 1. **Finish validating the framework.** Measure startup, memory and processor time on a Mac and on Linux, under both X11
    and Wayland, and on a Windows laptop with an integrated GPU. Run it for a full day.
-2. **Prove the hardest parts of WinMon's look** in one trial: a Mica or Acrylic window, one glass theme, one chart
-   palette and one gauge style, next to WinMon. Everything else in its appearance settings is drawing, which egui does.
-   The blurred window is not certain, needs a native call on Windows, and works differently on macOS and Linux.
+2. **Confirm WinMon's look on screen.** The [trial](#trial-of-winmons-look) works except for one check: nobody has seen the
+   blurred content area on a lit display yet.
 3. **Storage.** SQLite with batched writes, retention and time-range queries. It needs one decision first: which process
    writes when several clients run. One shared collector is better than one per client, as the current products have.
 4. **CLI.** `status`, `cpu`, `memory`, `processes`, `disk`, `network` and `history`, as text and JSON.
@@ -57,11 +56,28 @@ In order. Each step starts only when the one before it holds.
 6. **Process depth.** GPU, disk and thread columns, then grouping by program.
 7. **Incidents and alerts,** built on storage.
 8. **Per-app network data, services, sensors.** Each differs on every platform and may need more rights.
-9. **Appearance.** WinMon's twelve finishes, its chart palettes with import and export, custom palettes, gauge styles,
-   compact view, background picture and pop-out windows.
+9. **Appearance.** WinMon's other eleven finishes, its chart palettes with import and export, custom palettes, gauge styles,
+   compact view, background picture and pop-out windows. Use the system's font, the most
+   visible difference left.
 
 Small items: an application icon, a memory comparison of the `wgpu` renderer, and a table view of chart data for
 screen readers.
+
+## Trial of WinMon's look
+
+Done on 24 December 2026 with the parts expected to be hardest: the Slate theme, its Ocean palette and the Bowl gauge.
+Choose them under Settings.
+
+| Part | Result |
+| --- | --- |
+| Blurred window | Windows draws it from one safe call in `winit`, so no unsafe code was needed. The title bar was captured with real blur. The content is drawn with WinMon's opacities, 190 to 255, but was captured only from the app itself, because the display was off. |
+| Theme and palette | WinMon's own color values. A test checks text contrast over the brightest and darkest blur. |
+| Gauge | Matches WinMon's shape, peak mark, dividers and small text in narrow windows. |
+| Cost | None measurable: 12 to 13 ms of processor time per second and 87 MB, against 14 to 15 ms and 86 MB in Dark. Measured with the display off, so the cost of blending in Windows itself is not included. |
+| macOS, Linux, Windows before 11 22H2 | The same colors without transparency. Compiled, not looked at. |
+
+Differences left: the font, one color per direction in disk and network charts, and disk gauges that show throughput
+because active time is not collected yet. High-contrast mode is not handled.
 
 ## Distribution
 

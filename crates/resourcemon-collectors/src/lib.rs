@@ -42,6 +42,15 @@ struct InterfaceCounters {
     link_bits_per_second: Option<u64>,
 }
 
+/// The build number of Windows, or `None` elsewhere.
+pub fn windows_build() -> Option<u32> {
+    cfg!(windows)
+        .then(System::kernel_version)?
+        .ok()?
+        .parse()
+        .ok()
+}
+
 /// Collects from the current machine. Create it on the thread that will use it: opening counters is slow.
 pub struct SystemCollector {
     info: Arc<SystemInfo>,

@@ -19,6 +19,16 @@ pub enum Theme {
     System,
     Light,
     Dark,
+    /// WinMon's translucent blue-gray theme with its Ocean chart palette.
+    Slate,
+}
+
+/// How the overview shows current values above its charts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Gauges {
+    None,
+    Bowl,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -27,6 +37,7 @@ pub struct Settings {
     pub interval_ms: u32,
     pub history_minutes: u32,
     pub theme: Theme,
+    pub gauges: Gauges,
     pub window: [f32; 2],
 }
 
@@ -36,6 +47,7 @@ impl Default for Settings {
             interval_ms: 1_000,
             history_minutes: 5,
             theme: Theme::System,
+            gauges: Gauges::None,
             window: [1_120.0, 760.0],
         }
     }
@@ -197,7 +209,8 @@ mod tests {
         let (_folder, path) = folder();
         let mut store = Store::open(Some(path.clone()));
         assert_eq!(store.settings, Settings::default());
-        store.settings.theme = Theme::Dark;
+        store.settings.theme = Theme::Slate;
+        store.settings.gauges = Gauges::Bowl;
         store.settings.interval_ms = 2_000;
         store.settings.history_minutes = 30;
         store.settings.window = [900.0, 700.0];

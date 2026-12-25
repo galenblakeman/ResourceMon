@@ -51,7 +51,11 @@ impl Platform {
                 name: name.to_string_lossy().into(),
                 received: data.total_received(),
                 transmitted: data.total_transmitted(),
-                link_bits_per_second: data.receive_link_speed().max(data.transmit_link_speed()),
+                link_bits_per_second: data
+                    .receive_link_speed()
+                    .max(data.transmit_link_speed())
+                    // Virtual adapters report zero.
+                    .filter(|speed| *speed > 0),
             })
             // Traffic to this machine itself is not network throughput.
             .filter(|interface| !matches!(interface.name.as_str(), "lo" | "lo0"))

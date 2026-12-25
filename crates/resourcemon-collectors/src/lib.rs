@@ -96,10 +96,16 @@ impl SystemCollector {
 
     fn memory(&mut self, swap_used: Option<u64>) -> MemorySample {
         self.system.refresh_memory();
+        let (total, used) = (self.system.total_memory(), self.system.used_memory());
         MemorySample {
-            total: self.system.total_memory(),
-            available: self.system.available_memory(),
-            used: self.system.used_memory(),
+            total,
+            available: if cfg!(target_os = "macos") {
+                // sysinfo counts memory in active use as available there.
+                total.saturating_sub(used)
+            } else {
+                self.system.available_memory()
+            },
+            used,
             swap_total: self.system.total_swap(),
             swap_used,
         }
@@ -131,6 +137,8 @@ impl SystemCollector {
             // Linux names a device once per mount, so bind mounts and subvolumes would count its I/O repeatedly.
             .filter(|disk| !cfg!(target_os = "linux") || devices.insert(disk.name()))
             .filter(|disk| disk.total_space() > 0)
+            // macOS keeps these beside "/" on one disk, and each reports the activity and capacity of all of it.
+            .filter(|disk| !disk.mount_point().starts_with("/System/Volumes"))
             .map(|disk| {
                 let id: Arc<str> = disk.mount_point().to_string_lossy().into();
                 let usage = disk.usage();

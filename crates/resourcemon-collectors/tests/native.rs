@@ -34,7 +34,10 @@ fn reads_this_machine() {
     let memory = system.memory;
     assert!(memory.total > 0);
     assert!(memory.used > 0 && memory.used <= memory.total);
-    assert!(memory.available <= memory.total);
+    assert!(
+        memory.used + memory.available <= memory.total,
+        "memory cannot be both in use and available: {memory:?}"
+    );
     assert!(
         memory
             .swap_used
@@ -43,7 +46,8 @@ fn reads_this_machine() {
 
     assert!(system.disks.iter().all(|disk| disk.available <= disk.total));
     assert!(system.networks.iter().all(|network| {
-        network.receive.is_none_or(|rate| rate >= 0.0)
+        network.link_bits_per_second != Some(0)
+            && network.receive.is_none_or(|rate| rate >= 0.0)
             && network.transmit.is_none_or(|rate| rate >= 0.0)
     }));
     assert!(

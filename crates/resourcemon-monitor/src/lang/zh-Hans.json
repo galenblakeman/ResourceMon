@@ -1120,7 +1120,7 @@
   "Write": "写入",
   "Writes a temporary file and reads it again from start to end, past the cache of the system, and deletes it. Every pass writes the whole file, which wears a solid-state drive a little.": "写入一个临时文件，绕过系统缓存从头到尾读回，然后将其删除。每一轮都会写入整个文件，这会对固态硬盘造成少量磨损。",
   "You": "你",
-  "You can do it later in Preferences, under Background service.": "以后可以在首选项的“后台服务”中更新。",
+  "You can do it later in Preferences, under Background service.": "以后可以在设置的“后台服务”中更新。",
   "You have the newest version.": "已是最新版本。",
   "Your capture rules": "你的捕获规则",
   "Your questions, the chat and the readings you allow go to {name}, which bills them to your API key. Readings can contain names of programs, devices and addresses, but never command lines or user names.": "你的问题、聊天内容和你允许的读数会发送给 {name}，费用按你的 API 密钥计收。读数可能包含程序、设备的名称和地址，但绝不包含命令行或用户名。",

@@ -260,7 +260,7 @@
   "Duration": "Duração",
   "Duration of {name}": "Duração de {name}",
   "During": "Durante",
-  "Each chart view remembers its selected resources and time range. Reset takes effect when you save Preferences.": "Cada visualização do gráfico lembra os recursos selecionados e o intervalo de tempo. A redefinição é aplicada ao salvar as configurações.",
+  "Each chart view remembers its selected resources and time range. Reset takes effect when you save Preferences.": "Cada visualização do gráfico lembra os recursos selecionados e o intervalo de tempo. A redefinição é aplicada ao salvar as Preferências.",
   "Each gauge shows what one part of the computer does now, and its highest reading of the last minutes. Point at a gauge for details.": "Cada medidor mostra o que uma parte do computador faz agora e a sua leitura mais alta dos últimos minutos. Aponte para um medidor para ver os detalhes.",
   "Each process below the one that started it": "Cada processo abaixo do que o iniciou",
   "Each resource has its own row. A stronger color means more activity. Compare rows at the same time to see what was busy.": "Cada recurso tem sua própria linha. Uma cor mais intensa indica mais atividade. Compare as linhas no mesmo instante para ver o que estava ocupado.",

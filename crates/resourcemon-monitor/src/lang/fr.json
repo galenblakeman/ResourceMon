@@ -1120,7 +1120,7 @@
   "Write": "Écriture",
   "Writes a temporary file and reads it again from start to end, past the cache of the system, and deletes it. Every pass writes the whole file, which wears a solid-state drive a little.": "Écrit un fichier temporaire, le relit du début à la fin en contournant le cache du système, puis le supprime. Chaque passe écrit le fichier entier, ce qui use un peu un disque SSD.",
   "You": "Vous",
-  "You can do it later in Preferences, under Background service.": "Vous pourrez le faire plus tard dans les préférences, sous « Service en arrière-plan ».",
+  "You can do it later in Preferences, under Background service.": "Vous pourrez le faire plus tard dans les Paramètres, sous « Service en arrière-plan ».",
   "You have the newest version.": "Vous avez la version la plus récente.",
   "Your capture rules": "Vos règles de capture",
   "Your questions, the chat and the readings you allow go to {name}, which bills them to your API key. Readings can contain names of programs, devices and addresses, but never command lines or user names.": "Vos questions, la discussion et les mesures que vous autorisez sont envoyées à {name}, qui les facture sur votre clé API. Les mesures peuvent contenir des noms de programmes, d’appareils et des adresses, mais jamais de lignes de commande ni de noms d’utilisateur.",

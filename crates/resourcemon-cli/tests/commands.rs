@@ -19,8 +19,10 @@ fn start(folder: &Path, arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_resourcemon"))
         .args(arguments)
         .env("RESOURCEMON_SETTINGS", folder.join("settings.toml"))
-        // Otherwise the history of the background service would be read too.
+        // Otherwise the history of the background service would be read too. Windows starts a program with the
+        // second value for both.
         .env("ProgramFiles", folder)
+        .env("ProgramW6432", folder)
         .output()
         .unwrap()
 }

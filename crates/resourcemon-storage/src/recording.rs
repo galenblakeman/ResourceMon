@@ -241,7 +241,14 @@ fn check(sample: &SystemSample) -> io::Result<usize> {
     ];
     let mut names: Vec<&str> = Vec::new();
     let cpu = &sample.cpu;
-    let more = [cpu.total, cpu.kernel, cpu.power, cpu.performance_limit];
+    let more = [
+        cpu.total,
+        cpu.kernel,
+        cpu.user,
+        cpu.power,
+        cpu.performance_limit,
+        sample.memory.pressure,
+    ];
     numbers.extend(more.map(|value| value.map(f64::from)));
     for zone in &cpu.zones {
         numbers.push(Some(f64::from(zone.celsius)));
@@ -278,6 +285,7 @@ fn check(sample: &SystemSample) -> io::Result<usize> {
             gpu.usage,
             gpu.temperature,
             gpu.power_percent,
+            gpu.power,
             gpu.warning,
             gpu.maximum,
         ];

@@ -89,6 +89,16 @@ fn reads_this_machine() {
         assert!(standby > 0 && standby + free <= system.memory.total);
         assert!(system.memory.modified.is_some());
     }
+    if cfg!(target_os = "linux") {
+        let (user, kernel) = (system.cpu.user.unwrap(), system.cpu.kernel.unwrap());
+        assert!(user >= 0.0 && kernel >= 0.0 && user + kernel <= 100.1);
+        let cached = system.memory.cached.expect("cached files");
+        assert!(cached > 0 && cached <= system.memory.total);
+        assert!(system.disks.iter().all(|disk| {
+            disk.response_ms
+                .is_none_or(|time| time.is_finite() && time >= 0.0)
+        }));
+    }
     assert!(!own.name.is_empty());
 }
 

@@ -21,6 +21,8 @@ use sysinfo::{
     UpdateKind, Users,
 };
 
+#[cfg(not(windows))]
+mod linux;
 #[cfg(any(target_os = "linux", test))]
 mod sockets;
 
@@ -327,6 +329,7 @@ struct PlatformSample {
     zones: Vec<ThermalZone>,
     board: Vec<BoardSensor>,
     kernel: Option<f32>,
+    user: Option<f32>,
     committed: Option<u64>,
     commit_limit: Option<u64>,
     paging: Option<f64>,
@@ -334,6 +337,8 @@ struct PlatformSample {
     modified: Option<u64>,
     free: Option<u64>,
     compressed: Option<u64>,
+    cached: Option<u64>,
+    pressure: Option<f32>,
     /// By the name `disk_key` returns.
     disks: HashMap<String, DiskActivity>,
 }
@@ -506,6 +511,7 @@ impl SystemCollector {
             performance_limit: platform.performance_limit,
             zones: platform.zones.clone(),
             kernel: platform.kernel,
+            user: platform.user,
         }
     }
 
@@ -530,6 +536,8 @@ impl SystemCollector {
             modified: platform.modified,
             free: platform.free,
             compressed: platform.compressed,
+            cached: platform.cached,
+            pressure: platform.pressure,
         }
     }
 

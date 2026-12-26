@@ -207,6 +207,9 @@ Dark, its 19 chart palettes and its 10 gauge styles. Choose them in Preferences.
 
 The menus share the title bar on Windows, and on Linux if that is chosen in Preferences.
 
+Since 26 December 2026 the drawer below the gauges has the rows of LnxMon on Linux. Looked at there with an AMD card. The fans
+of a card and of a processor were only tested with made-up files.
+
 ## WinMon's keys and habits
 
 On 2026-12-25 the desktop app was given the keys, menus and remembered choices of WinMon, and then what its lists still

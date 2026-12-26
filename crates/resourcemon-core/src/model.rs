@@ -91,6 +91,8 @@ pub struct CpuSample {
     pub total: Option<f32>,
     /// The part of `total` spent in the operating system itself.
     pub kernel: Option<f32>,
+    /// The part of `total` spent in programs. Only Linux tells.
+    pub user: Option<f32>,
     /// One entry per logical processor, or empty when unavailable.
     pub logical: Vec<f32>,
     /// The effective speed, which rises above the rated one while boosting.
@@ -139,6 +141,10 @@ pub struct MemorySample {
     pub free: Option<u64>,
     /// The memory that holds compressed pages, not their size before.
     pub compressed: Option<u64>,
+    /// Files that Linux keeps at hand. Windows counts them as `standby` and `modified`.
+    pub cached: Option<u64>,
+    /// The share of the last ten seconds in which something waited for memory. Only Linux tells.
+    pub pressure: Option<f32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -245,6 +251,8 @@ pub struct GpuSample {
     pub fan_rpm: Option<u32>,
     /// What the card draws, in percent of the most that it may. That can be exceeded for a moment.
     pub power_percent: Option<f32>,
+    /// The same in watts, where the driver tells that.
+    pub power: Option<f32>,
     /// How fast its 3D engine runs.
     pub clock_mhz: Option<f64>,
     /// The temperature from which the driver warns, and the highest one.

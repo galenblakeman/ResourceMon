@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     background::Task,
-    chart::usage_text,
+    chart::{Titles, usage_text},
     format,
     processes::{Recent, branch, on_selection, open_location, pin, small_chart},
     resources::Resource,
@@ -301,6 +301,8 @@ pub struct Activity {
     no_traffic_hint: bool,
     /// Programs that had a window since the start.
     windowed: HashSet<Arc<str>>,
+    /// Those of programs that ran since the start.
+    pub titles: Titles,
     start_load: StartLoad,
     /// The time of the last sample.
     elapsed: f64,
@@ -340,6 +342,7 @@ impl Default for Activity {
             traffic_minutes: 5,
             no_traffic_hint: false,
             windowed: HashSet::new(),
+            titles: Titles::new(),
             start_load: StartLoad::default(),
             elapsed: 0.0,
             day: None,
@@ -479,6 +482,17 @@ impl Activity {
         for process in all.iter().filter(|one| one.windowed == Some(true)) {
             if self.windowed.len() < MAX_PROGRAMS && !self.windowed.contains(&process.name) {
                 self.windowed.insert(process.name.clone());
+            }
+        }
+        for process in all {
+            if self.titles.len() < MAX_PROGRAMS
+                && !self.titles.contains_key(&process.name)
+                && let Some(title) = process
+                    .program
+                    .as_ref()
+                    .and_then(|one| one.title.as_deref())
+            {
+                self.titles.insert(process.name.clone(), title.into());
             }
         }
         let kept = [Tab::Services, Tab::Connections];

@@ -1420,6 +1420,7 @@ mod tests {
                 temperature: Some(35.7),
                 fan_rpm: Some(1_200),
                 power_percent: Some(8.25),
+                clock_mhz: Some(697.2),
                 warning: Some(83.0),
                 maximum: Some(93.0),
                 id: "0".into(),
@@ -1931,6 +1932,30 @@ mod tests {
         harness.drop_at(from - vec2(0.0, 60.0));
         harness.run();
         assert!(!harness.state().store.settings.gauge_details);
+    }
+
+    #[test]
+    fn processor_time_without_a_process_is_told() {
+        let mut snapshot = full(0.0, vec![process(1, "alpha", 5.0)]);
+        snapshot.system.cpu.total = Some(12.5);
+        let mut harness = harness(vec![snapshot]);
+        harness.run_steps(3);
+        harness.get_by_label_contains("CPU not attributed 7.5%");
+    }
+
+    #[test]
+    fn a_program_keeps_its_title_after_it_ended() {
+        let mut one = process(1, "alpha.exe", 5.0);
+        one.program = Some(Arc::new(resourcemon_core::Program {
+            title: Some("Alpha Editor".into()),
+            ..Default::default()
+        }));
+        let mut harness = harness(vec![full(0.0, vec![one]), full(1.0, vec![])]);
+        harness.run_steps(3);
+        assert_eq!(
+            &*harness.state().activity.titles["alpha.exe"],
+            "Alpha Editor"
+        );
     }
 
     #[test]

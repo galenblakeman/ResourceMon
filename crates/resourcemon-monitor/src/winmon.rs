@@ -152,6 +152,7 @@ struct Resources {
     gpu_memory_used_bytes: Option<u64>,
     gpu_memory_total_bytes: Option<u64>,
     gpu_shared_memory_used_bytes: Option<u64>,
+    gpu_graphics_clock_mhz: Option<f64>,
     gpu_thermals: Option<Vec<Thermal>>,
     network_name: Option<Arc<str>>,
     link_bits_per_second: Option<u64>,
@@ -452,6 +453,7 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
                 .and_then(|one| one.fan_rpm)
                 .map(|speed| speed as u32),
             power_percent: thermal.and_then(|one| one.power_percent),
+            clock_mhz: all.gpu_graphics_clock_mhz,
             warning: thermal.and_then(|one| one.warning_celsius),
             maximum: thermal.and_then(|one| one.max_celsius),
             name,

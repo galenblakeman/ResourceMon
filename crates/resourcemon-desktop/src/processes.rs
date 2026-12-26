@@ -40,7 +40,7 @@ const ROW: f32 = 36.0;
 /// Samples kept for the small charts.
 const RECENT: usize = 60;
 /// Readings of a second jump, so the list shows their mean over this many seconds, as WinMon does.
-const AVERAGE_SECONDS: f64 = 5.0;
+pub const AVERAGE_SECONDS: f64 = 5.0;
 /// Each is a window of its own.
 const MAX_POPOUTS: usize = 8;
 const HISTORY: f32 = 120.0;
@@ -132,6 +132,8 @@ pub struct ProcessPage {
     /// Whether Ask AI can be asked, and a question for it.
     pub can_ask: bool,
     pub asked: Option<String>,
+    /// The mean load of the processor over [`AVERAGE_SECONDS`], as the readings of processes are.
+    pub total_cpu: Option<f32>,
     /// What a new capture rule shall be about.
     pub watch: Option<(Metric, String)>,
     /// Whether the selected program is in the lists of connections and of usage.
@@ -553,9 +555,17 @@ impl ProcessPage {
                     text += &format!("  ·  {name} {}", format::count(value.into()));
                 }
             }
+            let known = processes.iter().any(|process| process.usage.cpu.is_some());
+            if let Some(all) = self.total_cpu.filter(|_| known) {
+                let rest = (all - total.cpu.unwrap_or(0.0)).max(0.0);
+                let percent = format::percent(Some(rest));
+                text += &format!("  ·  {}", tf!("CPU not attributed {percent}", percent));
+            }
             let text = RichText::new(text).small().weak();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add(Label::new(text).truncate());
+                ui.add(Label::new(text).truncate()).on_hover_text(tr(
+                    "Not attributed is processor time that no process in the list accounts for, such as that of the system itself and of processes that ended.",
+                ));
             });
         });
         let after = (

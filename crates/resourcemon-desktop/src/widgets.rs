@@ -275,11 +275,12 @@ pub fn default_button(ui: &mut Ui, text: &str) -> Response {
     button
 }
 
-/// A button with a chevron that hides or shows a part of the window. The labels are for showing and hiding it.
-pub fn collapse(ui: &mut Ui, [show, hide]: [&str; 2], collapsed: &mut bool) {
+/// A button with a chevron that hides or shows a part of the window. The labels are for showing and hiding it. The
+/// chevron points where the part goes: `upwards`, or else downwards.
+pub fn collapse(ui: &mut Ui, [show, hide]: [&str; 2], collapsed: &mut bool, upwards: bool) {
     let label = if *collapsed { show } else { hide };
     let response = icon_button(ui, label, |painter, center, color| {
-        let up = if *collapsed { 1.0 } else { -1.0 };
+        let up = if *collapsed == upwards { -1.0 } else { 1.0 };
         let points = [-4.0, 0.0, 4.0]
             .map(|x| center + vec2(x, if x == 0.0 { -2.0 } else { 2.0 } * up))
             .to_vec();
@@ -295,7 +296,7 @@ pub fn collapse(ui: &mut Ui, [show, hide]: [&str; 2], collapsed: &mut bool) {
 pub fn actions_switch(ui: &mut Ui, hidden: &mut bool) {
     let same = egui::UiBuilder::new().scope_id(egui::Id::unique("actions switch"));
     ui.scope_builder(same, |ui| {
-        collapse(ui, [tr("Show actions"), tr("Hide actions")], hidden);
+        collapse(ui, [tr("Show actions"), tr("Hide actions")], hidden, false);
     });
 }
 

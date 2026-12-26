@@ -123,10 +123,17 @@ fn reading(answer: &Value, value: &Value) -> String {
 
 pub fn machine(info: &SystemInfo, sample: &SystemSample, devices: &Devices) -> String {
     let rows = devices.shown().map(|resource| {
+        let mut detail = devices.detail(resource, sample);
+        if resource == resourcemon_monitor::devices::Resource::Gpu
+            && let Some(gpu) = devices.gpu(sample).filter(|gpu| gpu.clock_mhz.is_some())
+        {
+            // The clock took the place of the memory.
+            detail += &format!(" · {}", format::part(gpu.memory_used, gpu.memory_total));
+        }
         vec![
             clean(&devices.name(resource)),
             devices.text(resource, sample),
-            devices.detail(resource, sample),
+            detail,
         ]
     });
     let mut board = String::new();

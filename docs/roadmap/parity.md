@@ -7,7 +7,8 @@ Sources: WinMon's `docs/APP.md`, `docs/CLI.md`, `docs/MCP.md` and the names of i
 not come. **–** is not started. **n/a** means that WinMon does not have it there either.
 
 A feature counts as finished only when all of this is true. Many answers were compared with WinMon's on one PC, see the
-[roadmap](roadmap.md), but the windows of both were not looked at side by side, so none counts yet:
+[roadmap](roadmap.md), and on 2026-12-26 the main windows of both were, see [Looks](#looks). The other windows were not, and
+the owner has not used both side by side for a time, so none counts yet:
 
 - App, command line and MCP server give the same answer.
 - The answer was compared with WinMon's on the same PC.
@@ -59,6 +60,24 @@ A feature counts as finished only when all of this is true. Many answers were co
 | Import of WinMon's data | done | done | adapted | F | Incidents only, with their Windows events and disk traces. App: Open incident. CLI `import`. MCP reads them. No history. The one real file at hand has neither, so both were tested with made-up files |
 | Hardware tests | done | n/a | n/a | F | CPU and GPU load, memory, disk and network speed. The GPU part is for Windows only, with a small moving picture of its work. Cloudflare only, not M-Lab, which publishes addresses |
 | Ask AI | done | n/a | n/a | F | Seven providers, as in WinMon. Tested against stand-in servers only, not with a real model |
+
+## Looks
+
+On 2026-12-26 the main windows of both apps were photographed at one size, in the dark theme and at the same time. For WinMon
+that was the list Processes; its other lists were compared with the pictures in its documentation. Not compared: History,
+Preferences and the smaller windows, other themes, and the narrow and compact windows.
+
+| Area | WinMon | ResourceMon | Decision |
+| --- | --- | --- | --- |
+| Names in Top processes | Product names, and how many other programs there are | The same names, and how many other processes. A program that ended before the app started keeps its file name | match, new |
+| Names of protected programs | Known, such as Desktop Window Manager | The same, asked of Windows without opening the process | match, new |
+| GPU gauge | Clock and temperature | The same. The memory shows there only without a clock, and always among the details. `status` has both | match, new |
+| Processor time without a process | "0.5% unattributed", above the list | At the end of the counts, over the same five seconds as the list | match, new |
+| Pause, and the chevron of the chart | A drawing in the button; the chevron points up | The same. The areas of Top processes have edges too | match, new |
+| Height of rows | 36 points | 40 points | keep ours: easier to hit |
+| Network in Processes | Only in Connections | A column of its own | keep ours |
+| GPU use of a process without any | "—" | "0.0%". Windows lists only processes that use a GPU, so the others use none | keep ours |
+| Network among the details | Received in this session | Received since the adapter started | open |
 
 ## Interaction
 

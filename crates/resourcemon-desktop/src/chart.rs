@@ -157,7 +157,11 @@ pub struct Chart<'a> {
     pub seconds: f64,
     /// Moments to point out, with what happened then.
     pub marks: &'a [(f64, String)],
+    pub titles: &'a Titles,
 }
+
+/// The names that people know, by the file names of programs.
+pub type Titles = HashMap<Arc<str>, Arc<str>>;
 
 type Metric<'a> = Box<dyn Fn(&SystemSample) -> Option<f64> + 'a>;
 
@@ -717,9 +721,13 @@ impl<'a> Chart<'a> {
         let title = plot.text(at, Align2::LEFT_TOP, title.into(), self.palette.text);
         at.x = title.right() + 14.0;
         let names = slots.iter().enumerate();
-        let names = names.filter_map(|(slot, name)| Some((name.clone()?, self.slot_color(slot))));
-        for (name, color) in names.chain([(tr("Other processes").into(), weak)]) {
-            let name = shortened(&name);
+        let names = names.filter_map(|(slot, name)| {
+            let title = shortened(self.title(name.as_ref()?));
+            Some((title, self.slot_color(slot)))
+        });
+        let last = self.history.between(plot.from, plot.to).next_back();
+        let others = others(last, slots);
+        for (name, color) in names.chain([(others, weak)]) {
             let galley = plot.layout(name, self.palette.text);
             if at.x + 22.0 + galley.size().x > rect.right() - 4.0 && at.y < rect.top() + 10.0 {
                 at = rect.min + vec2(8.0, 24.0);
@@ -773,12 +781,21 @@ impl<'a> Chart<'a> {
                     }
                 }
                 painter.add(mesh);
+                if layer < TOP {
+                    let edge = part.iter().map(|(x, stack)| pos2(*x, y(stack[layer + 1])));
+                    let stroke = Stroke::new(1.0, self.slot_color(layer));
+                    painter.add(Shape::line(edge.collect(), stroke));
+                }
             }
         }
         Drawn {
             graphs: vec![plot.area],
             traces: Vec::new(),
         }
+    }
+
+    fn title(&self, name: &'a Arc<str>) -> &'a str {
+        self.titles.get(name).unwrap_or(name)
     }
 
     /// The colors of the resources, in their order.
@@ -981,20 +998,21 @@ impl<'a> Chart<'a> {
             }
             ChartKind::TopProcesses => {
                 let (key, _) = self.ranked();
-                let mut others = 0.0;
+                let mut rest = 0.0;
                 let mut values = [0.0; TOP];
                 for app in sample.apps.top.iter().chain(&sample.apps.rest) {
                     let slot = slots
                         .iter()
                         .position(|slot| slot.as_ref() == Some(&app.name));
                     let value = app.value(key).unwrap_or(0.0);
-                    *slot.map_or(&mut others, |slot| &mut values[slot]) += value;
+                    *slot.map_or(&mut rest, |slot| &mut values[slot]) += value;
                 }
                 let named = slots.iter().zip(values).enumerate();
                 let named = named.filter_map(|(slot, (name, value))| {
-                    Some((self.slot_color(slot), shortened(name.as_ref()?), value))
+                    let title = shortened(self.title(name.as_ref()?));
+                    Some((self.slot_color(slot), title, value))
                 });
-                let rest = (self.palette.weak, tr("Other processes").into(), others);
+                let rest = (self.palette.weak, others(Some(sample), slots), rest);
                 named
                     .chain([rest])
                     .map(|(color, name, value)| (color, name, usage_text(key, Some(value))))
@@ -1290,6 +1308,22 @@ fn scale(peak: f64) -> f64 {
 }
 
 /// Long names such as "Microsoft Defender Antimalware Service" would crowd out the others.
+/// Names the processes of a sample that have no color of their own, with their number.
+fn others(sample: Option<&SystemSample>, slots: &[Option<Arc<str>>]) -> String {
+    let apps = sample.into_iter().flat_map(|sample| {
+        let named = sample.apps.top.iter();
+        let named = named.filter(|app| !slots.iter().flatten().any(|slot| *slot == app.name));
+        named.chain(&sample.apps.rest)
+    });
+    match apps.map(|app| app.processes).sum::<u32>() {
+        0 => tr("Other processes").into(),
+        count => tf!(
+            "Other processes ({count})",
+            count = format::count(count.into())
+        ),
+    }
+}
+
 fn shortened(name: &str) -> String {
     if name.chars().count() <= 28 {
         return name.into();
@@ -1423,6 +1457,32 @@ mod tests {
     }
 
     #[test]
+    fn the_other_processes_are_counted() {
+        let process = |name: &str, cpu| resourcemon_core::ProcessSample {
+            name: name.into(),
+            usage: resourcemon_core::Usage {
+                cpu: Some(cpu),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let all = [
+            ("a", 9.0),
+            ("a", 1.0),
+            ("b", 2.0),
+            ("b", 2.0),
+            ("idle", 0.0),
+        ];
+        let sample = SystemSample {
+            apps: resourcemon_core::Apps::new(&all.map(|(name, cpu)| process(name, cpu))),
+            ..Default::default()
+        };
+        let slots = [Some("a".into()), None];
+        assert_eq!(others(Some(&sample), &slots), "Other processes (3)");
+        assert_eq!(others(None, &slots), "Other processes");
+    }
+
+    #[test]
     fn long_names_are_cut_between_characters() {
         assert_eq!(shortened("short"), "short");
         let long = shortened(&"é".repeat(60));
@@ -1453,6 +1513,7 @@ mod tests {
                 sort: SortKey::Cpu,
                 seconds: 300.0,
                 marks: &marks,
+                titles: &Titles::new(),
             };
             let at = chart.show(ui, vec2(656.0, 300.0), &mut Review::default());
             *chosen = at.or(*chosen);

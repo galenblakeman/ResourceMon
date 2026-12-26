@@ -20,12 +20,14 @@ use crate::{
     format,
     gauges::{self, Gauge},
     pictures,
+    processes::AVERAGE_SECONDS,
     resources::{Devices, Resource},
     settings::{HISTORY_MINUTES, PROCESS_TOP, Settings},
     theme,
     tour::{self, Place},
     widgets::{
-        Check, collapse, dialog_open, icon_button, magnifier, picture_button, search_button, tab,
+        Check, Draw, collapse, dialog_open, icon_button, magnifier, picture_button, search_button,
+        tab,
     },
 };
 use crate::{lang::tr, tf};
@@ -290,7 +292,7 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let labels = [tr("Show chart"), tr("Hide chart")];
-                collapse(ui, labels, &mut settings.chart_collapsed);
+                collapse(ui, labels, &mut settings.chart_collapsed, true);
                 let names = [tr("Ask AI"), tr("Auto captures"), tr("History")];
                 // The drawings, the chevron and what is between the buttons.
                 let room = names
@@ -352,6 +354,7 @@ impl App {
             sort: self.process_page.sort(),
             seconds,
             marks: &marks,
+            titles: &self.activity.titles,
         };
         let size = vec2(ui.available_width(), height);
         let area = Rect::from_min_size(ui.cursor().min, size);
@@ -394,12 +397,12 @@ impl App {
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let paused = self.review.paused();
-                let name = if paused {
-                    tr("Resume live")
+                let (name, picture): (_, Draw) = if paused {
+                    (tr("Resume live"), pictures::play)
                 } else {
-                    tr("Pause view")
+                    (tr("Pause view"), pictures::pause)
                 };
-                let button = ui.button(RichText::new(name).small());
+                let button = picture_button(ui, name, picture, [false; 3]);
                 let hint = ui.ctx().format_shortcut(&PAUSE);
                 toggled |= button.on_hover_text(hint).clicked();
                 ui.add(egui::Label::new(RichText::new(status).small()).truncate());
@@ -526,7 +529,12 @@ impl App {
             narrow = ui.available_width() < SEARCH_ROOM;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let labels = [tr("Show activity"), tr("Hide activity")];
-                collapse(ui, labels, &mut self.store.settings.activity_collapsed);
+                collapse(
+                    ui,
+                    labels,
+                    &mut self.store.settings.activity_collapsed,
+                    false,
+                );
                 if !narrow {
                     ui.add_space(8.0);
                     self.search_controls(ui, false);
@@ -620,6 +628,17 @@ impl App {
             if let Some(program) = page.selected_program() {
                 page.elsewhere = self.activity.knows(program, processes.unwrap_or_default());
             }
+            // Processes show means of a few seconds too, so that the difference means something.
+            let latest = self.readings.latest().map_or(0.0, |sample| sample.elapsed);
+            let recent = self
+                .readings
+                .history
+                .between(latest - AVERAGE_SECONDS, latest);
+            let recent = recent
+                .filter(|sample| latest - sample.elapsed < AVERAGE_SECONDS)
+                .filter_map(|sample| sample.cpu.total);
+            let (count, sum) = recent.fold((0.0, 0.0), |(n, sum), cpu| (n + 1.0, sum + cpu));
+            page.total_cpu = (count > 0.0).then_some(sum / count);
             page.show(ui, processes);
             settings.pinned = page.pinned();
             settings.actions_hidden = page.actions_hidden;

@@ -27,6 +27,7 @@ zero.
 | GPU memory in use | Whole adapter | yes | AMD, NVIDIA | no |
 | GPU temperature and fan | What the driver reports, as in Task Manager | yes | no | no |
 | GPU power | Percent of the most that the card may draw, from the driver. Not in watts: only NVIDIA's own library tells those, and it takes 19 MB of memory | yes | no | no |
+| GPU clock | Of the busiest engine that draws, from the driver | yes | no | no |
 | GPU at its temperature limit | From the temperature that the driver warns of, or else the highest one that it names | yes | no | no |
 | Disk temperature | The sensor of the whole drive, every 30 seconds | yes | no | no |
 | Disk health | Life used, spare blocks and warnings of NVMe drives | yes | no | no |

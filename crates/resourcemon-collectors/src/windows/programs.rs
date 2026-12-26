@@ -3,6 +3,9 @@
 
 use std::{collections::HashMap, ffi::c_void, mem::size_of, ptr, sync::Arc};
 
+use ntapi::ntexapi::{
+    NtQuerySystemInformation, SYSTEM_PROCESS_ID_INFORMATION, SystemProcessIdInformation,
+};
 use resourcemon_core::{Icon, ProcessKey, Program};
 use windows::{
     Win32::{
@@ -14,7 +17,9 @@ use windows::{
                 HDC, ReleaseDC,
             },
         },
-        Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
+        Storage::FileSystem::{
+            GetFileVersionInfoSizeW, GetFileVersionInfoW, QueryDosDeviceW, VerQueryValueW,
+        },
         System::Threading::{
             GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
             QueryFullProcessImageNameW,
@@ -92,12 +97,61 @@ pub fn read(path: &str) -> Program {
     }
 }
 
-/// The file a process runs. Windows allows this question for almost every process.
+/// The file a process runs.
 fn path(pid: u32) -> Option<String> {
-    // SAFETY: has no preconditions. The handle belongs to this function alone.
-    let process: Owned<HANDLE> =
-        unsafe { Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?) };
-    image(&process)
+    // SAFETY: has no preconditions.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
+    // SAFETY: the handle belongs to this function alone.
+    let process = process.map(|process| unsafe { Owned::new(process) });
+    process
+        .ok()
+        .and_then(|process| image(&process))
+        .or_else(|| dos_path(&unopened(pid)?, device))
+}
+
+/// The same for a process that may not be opened, such as the Desktop Window Manager. The path begins with a device.
+/// Windows does not document this question; without an answer, the file stays unknown.
+fn unopened(pid: u32) -> Option<String> {
+    // The longest path, as many bytes as the length can tell.
+    let mut buffer = vec![0_u16; 32_767];
+    let bytes = (buffer.len() * 2) as u16;
+    // SAFETY: the structure has only numbers and pointers, for which zero is valid.
+    let mut question: SYSTEM_PROCESS_ID_INFORMATION = unsafe { std::mem::zeroed() };
+    question.ProcessId = ptr::without_provenance_mut(pid as usize);
+    question.ImageName.MaximumLength = bytes;
+    question.ImageName.Buffer = buffer.as_mut_ptr();
+    // SAFETY: the pointer and the size describe `question`, whose buffer has the size that it names.
+    let status = unsafe {
+        NtQuerySystemInformation(
+            SystemProcessIdInformation,
+            (&raw mut question).cast(),
+            size_of::<SYSTEM_PROCESS_ID_INFORMATION>() as u32,
+            ptr::null_mut(),
+        )
+    };
+    let length = usize::from(question.ImageName.Length) / 2;
+    let path = String::from_utf16(buffer.get(..length)?).ok()?;
+    (status >= 0 && !path.is_empty()).then_some(path)
+}
+
+/// Replaces the device at the start of a path with its drive letter.
+fn dos_path(path: &str, device: impl Fn(char) -> Option<String>) -> Option<String> {
+    ('A'..='Z').find_map(|drive| {
+        let rest = path.strip_prefix(device(drive)?.as_str())?;
+        rest.starts_with('\\').then(|| format!("{drive}:{rest}"))
+    })
+}
+
+/// What a drive letter stands for, such as `\Device\HarddiskVolume3`.
+fn device(drive: char) -> Option<String> {
+    let mut buffer = [0_u16; 1_024];
+    let name = HSTRING::from(format!("{drive}:"));
+    // SAFETY: the name and the buffer outlive the call, which knows the buffer's size.
+    let length = unsafe { QueryDosDeviceW(&name, Some(&mut buffer)) } as usize;
+    // The first of several texts that each end with a zero.
+    let first = buffer.get(..length)?.split(|unit| *unit == 0).next()?;
+    let first = String::from_utf16(first).ok()?;
+    (!first.is_empty()).then_some(first)
 }
 
 /// The same for one certain process, not another one that has its ID by now.
@@ -334,6 +388,23 @@ mod tests {
     fn files_without_a_description_are_nameless() {
         let program = read(r"C:\no\such\file.exe");
         assert!(program.title.is_none() && program.icon.is_none());
+    }
+
+    #[test]
+    fn finds_programs_that_may_not_be_opened() {
+        let own = std::env::current_exe().unwrap();
+        let native = unopened(std::process::id()).unwrap();
+        assert!(native.starts_with(r"\Device\"), "{native}");
+        assert_eq!(dos_path(&native, device).unwrap(), own.to_str().unwrap());
+        assert_eq!(unopened(u32::MAX), None);
+
+        let device = |drive| (drive == 'C').then(|| r"\Device\HarddiskVolume3".to_owned());
+        let found = |path: &str| dos_path(path, device);
+        assert_eq!(
+            found(r"\Device\HarddiskVolume3\a.exe").unwrap(),
+            r"C:\a.exe"
+        );
+        assert_eq!(found(r"\Device\HarddiskVolume31\a.exe"), None);
     }
 
     #[test]

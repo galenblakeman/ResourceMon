@@ -1,6 +1,9 @@
 //! GPU adapters from DXGI, matched with the load that performance counters report for each.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use resourcemon_core::GpuSample;
 
@@ -17,6 +20,8 @@ pub fn id(luid: windows::Win32::Foundation::LUID) -> String {
 pub struct Loads {
     /// Each engine's load, summed over the processes using it.
     engines: HashMap<(Luid, u32, u32), f64>,
+    /// Those of them that draw.
+    graphics: HashSet<(Luid, u32, u32)>,
     memory: HashMap<Luid, f64>,
     shared: HashMap<Luid, f64>,
     /// Each process's busiest engine.
@@ -31,7 +36,11 @@ impl Loads {
             && let Some(adapter) = number(instance, "_phys_")
             && let Some(engine) = number(instance, "_eng_")
         {
-            *self.engines.entry((luid, adapter, engine)).or_default() += percent;
+            let engine = (luid, adapter, engine);
+            *self.engines.entry(engine).or_default() += percent;
+            if instance.ends_with("_engtype_3D") {
+                self.graphics.insert(engine);
+            }
         }
         if let Some(pid) = pid(instance) {
             let busiest = self.processes.entry(pid).or_default();
@@ -69,6 +78,15 @@ impl Loads {
         if let Some(luid) = luid(instance) {
             *self.shared.entry(luid).or_default() += bytes;
         }
+    }
+
+    /// The part and the number of the busiest engine that draws. Its clock is the one that people mean.
+    fn graphics(&self, adapter: Luid) -> Option<(u32, u32)> {
+        let engines = self.graphics.iter().filter(|(luid, ..)| *luid == adapter);
+        let load = |engine| self.engines.get(engine).copied().unwrap_or(0.0);
+        engines
+            .max_by(|a, b| load(a).total_cmp(&load(b)).then_with(|| b.cmp(a)))
+            .map(|(_, part, engine)| (*part, *engine))
     }
 
     /// The busiest engine, as Task Manager shows. Engines run in parallel, so adding them could pass 100%.
@@ -143,6 +161,9 @@ impl Adapters {
                     temperature: now.temperature,
                     fan_rpm: now.fan_rpm,
                     power_percent: now.power_percent,
+                    clock_mhz: sensors
+                        .zip(loads.graphics(adapter.luid))
+                        .and_then(|(one, engine)| one.clock_mhz(engine)),
                     warning: sensors.and_then(|one| one.warning),
                     maximum: sensors.and_then(|one| one.maximum),
                 }
@@ -157,9 +178,10 @@ mod sensors {
     use windows::{
         Wdk::Graphics::Direct3D::{
             D3DKMT_ADAPTER_PERFDATA, D3DKMT_ADAPTER_PERFDATACAPS, D3DKMT_CLOSEADAPTER,
-            D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO, D3DKMTCloseAdapter,
-            D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERPERFDATA,
-            KMTQAITYPE_ADAPTERPERFDATA_CAPS, KMTQUERYADAPTERINFOTYPE,
+            D3DKMT_NODE_PERFDATA, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO,
+            D3DKMTCloseAdapter, D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo,
+            KMTQAITYPE_ADAPTERPERFDATA, KMTQAITYPE_ADAPTERPERFDATA_CAPS, KMTQAITYPE_NODEPERFDATA,
+            KMTQUERYADAPTERINFOTYPE,
         },
         Win32::Foundation::LUID,
     };
@@ -233,6 +255,20 @@ mod sensors {
                 fan_rpm: self.has_fan.then_some(data.FanRPM),
                 power_percent: (0.0 < power && power <= 1_000.0).then_some(power),
             }
+        }
+
+        /// The clock of one engine, given as the part of the adapter and its number there.
+        pub fn clock_mhz(&self, (part, engine): (u32, u32)) -> Option<f64> {
+            let mut data = D3DKMT_NODE_PERFDATA {
+                NodeOrdinal: engine,
+                PhysicalAdapterIndex: part,
+                ..Default::default()
+            };
+            // SAFETY: this is the structure for this question.
+            let known = unsafe { self.ask(KMTQAITYPE_NODEPERFDATA, &mut data) };
+            // Drivers that do not know say zero.
+            let hertz = data.Frequency;
+            (known && (1..=1_000_000_000_000).contains(&hertz)).then_some(hertz as f64 / 1e6)
         }
 
         /// # Safety
@@ -321,6 +357,18 @@ mod tests {
         );
         assert_eq!(loads.usage(GPU), Some(0.0));
         assert_eq!(loads.usage((0, 2)), None, "no counter knows this adapter");
+    }
+
+    #[test]
+    fn the_clock_is_that_of_the_busiest_engine_that_draws() {
+        let mut loads = Loads::default();
+        assert_eq!(loads.graphics(GPU), None);
+        for (engine, kind, percent) in [(0, "3D", 1.0), (4, "3D", 9.0), (5, "Copy", 50.0)] {
+            let name = "pid_4_luid_0x00000000_0x0000E6F1_phys_0_eng";
+            loads.add_engine(&format!("{name}_{engine}_engtype_{kind}"), percent);
+        }
+        assert_eq!(loads.graphics(GPU), Some((0, 4)));
+        assert_eq!(loads.graphics((0, 2)), None);
     }
 
     #[test]

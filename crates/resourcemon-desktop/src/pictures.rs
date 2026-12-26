@@ -54,6 +54,19 @@ pub fn stop(painter: &Painter, center: Pos2, color: Color32) {
     painter.rect_filled(Rect::from_center_size(center, Vec2::splat(9.0)), 1, color);
 }
 
+pub fn pause(painter: &Painter, center: Pos2, color: Color32) {
+    for side in [-2.5, 2.5] {
+        let bar = Rect::from_center_size(center + vec2(side, 0.0), vec2(1.6, 10.0));
+        painter.rect_filled(bar, 0, color);
+    }
+}
+
+pub fn play(painter: &Painter, center: Pos2, color: Color32) {
+    let corners = [(-3.0, -5.0), (5.0, 0.0), (-3.0, 5.0)];
+    let corners = corners.map(|(x, y)| center + vec2(x, y)).to_vec();
+    painter.add(Shape::convex_polygon(corners, color, Stroke::NONE));
+}
+
 pub fn bulb(painter: &Painter, center: Pos2, color: Color32) {
     painter.circle_stroke(center - vec2(0.0, 1.5), 4.3, Stroke::new(1.3, color));
     let foot: &[(f32, f32)] = &[(6.0, 13.0), (10.0, 13.0)];

@@ -266,6 +266,7 @@ fn check(sample: &SystemSample) -> io::Result<()> {
         names.push(&network.id);
     }
     for gpu in &sample.gpus {
+        numbers.push(gpu.clock_mhz);
         let all = [
             gpu.usage,
             gpu.temperature,

@@ -248,6 +248,7 @@ fn gpu(gpu: &GpuSample) -> Value {
         "temperature_celsius": number(gpu.temperature),
         "fan_rpm": gpu.fan_rpm,
         "power_percent_of_limit": number(gpu.power_percent),
+        "graphics_clock_mhz": number(gpu.clock_mhz),
         "warning_temperature_celsius": number(gpu.warning),
         "maximum_temperature_celsius": number(gpu.maximum),
     })

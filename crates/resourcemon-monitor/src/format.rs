@@ -224,6 +224,11 @@ pub fn clock(mhz: Option<f64>) -> String {
     mhz.map_or_else(|| MISSING.into(), |mhz| format!("{:.2} GHz", mhz / 1_000.0))
 }
 
+/// The clock of a GPU, which is known more exactly than a processor's.
+pub fn gpu_clock(mhz: f64) -> String {
+    format!("{mhz:.0} MHz")
+}
+
 /// A time before now on a chart, given as negative seconds.
 pub fn ago(seconds: f64) -> String {
     let seconds = seconds.abs().round() as u64;

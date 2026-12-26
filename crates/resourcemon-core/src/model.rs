@@ -242,6 +242,8 @@ pub struct GpuSample {
     pub fan_rpm: Option<u32>,
     /// What the card draws, in percent of the most that it may. That can be exceeded for a moment.
     pub power_percent: Option<f32>,
+    /// How fast its 3D engine runs.
+    pub clock_mhz: Option<f64>,
     /// The temperature from which the driver warns, and the highest one.
     pub warning: Option<f32>,
     pub maximum: Option<f32>,

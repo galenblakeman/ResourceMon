@@ -267,11 +267,16 @@ impl Devices {
             }
             Resource::Gpu => {
                 let gpu = self.gpu(sample);
-                let memory = format::part(
-                    gpu.and_then(|gpu| gpu.memory_used),
-                    gpu.and_then(|gpu| gpu.memory_total),
+                let text = gpu.and_then(|gpu| gpu.clock_mhz).map_or_else(
+                    || {
+                        format::part(
+                            gpu.and_then(|gpu| gpu.memory_used),
+                            gpu.and_then(|gpu| gpu.memory_total),
+                        )
+                    },
+                    format::gpu_clock,
                 );
-                with_temperature(memory, gpu.and_then(|gpu| gpu.temperature))
+                with_temperature(text, gpu.and_then(|gpu| gpu.temperature))
             }
         }
     }
@@ -550,6 +555,9 @@ fn gpu_details(gpu: &GpuSample) -> Details {
     if gpu.usage.is_none() {
         details.push((tr("Utilization"), tr("Not reported").into()));
     }
+    if let Some(mhz) = gpu.clock_mhz {
+        details.push((tr("Clock"), format::gpu_clock(mhz)));
+    }
     // macOS shares memory between the GPU and the system, and reports neither.
     if gpu.memory_used.is_some() || gpu.memory_total.is_some() {
         let memory = format::part(gpu.memory_used, gpu.memory_total);
@@ -701,6 +709,7 @@ mod tests {
                 temperature: Some(60.0),
                 fan_rpm: Some(900),
                 power_percent: Some(49.6),
+                clock_mhz: Some(1_860.4),
                 warning: Some(83.0),
                 maximum: Some(88.0),
                 ..Default::default()
@@ -758,10 +767,16 @@ mod tests {
         assert_eq!(value(&disk, "Spare blocks"), "97%");
         assert!(names(&disk).contains(&"Response time"));
 
+        assert!(
+            devices
+                .detail(Resource::Gpu, &sample)
+                .starts_with("1860 MHz · ")
+        );
         let gpu = devices.details(Resource::Gpu, &info, &sample);
+        assert_eq!(value(&gpu, "Clock"), "1860 MHz");
         assert_eq!(value(&gpu, "Fan"), "900 RPM");
         assert_eq!(value(&gpu, "Power"), "50% of the limit");
-        assert_eq!(gpu.len(), 7);
+        assert_eq!(gpu.len(), 8);
         assert!(
             !names(&gpu).contains(&"Utilization"),
             "only when it is missing"

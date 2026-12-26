@@ -11,7 +11,7 @@ use resourcemon_core::{
 };
 
 use crate::{
-    chart::{Chart, ChartKind, Review},
+    chart::{Chart, ChartKind, Review, Titles},
     format,
     resources::{Devices, Resource},
     theme,
@@ -225,6 +225,7 @@ impl PopOut {
             sort: SortKey::Cpu,
             seconds,
             marks: &[],
+            titles: &Titles::new(),
         };
         let chosen = chart.show(ui, ui.available_size(), &mut self.review);
         if toggled && self.review.paused() {

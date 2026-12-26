@@ -22,7 +22,7 @@ use crate::{
     app::{OPEN, Readings},
     background::Task,
     captures::{self, EXTENSION, Incident},
-    chart::{Chart, ChartKind, Review, usage_text},
+    chart::{Chart, ChartKind, Review, Titles, usage_text},
     format,
     processes::recorded,
     reliability::{self, ReliabilityView},
@@ -594,6 +594,7 @@ impl HistoryWindow {
             sort: SortKey::Cpu,
             seconds: self.seconds(),
             marks: &marks,
+            titles: &Titles::new(),
         };
         let height = (ui.available_height() * 0.38).clamp(110.0, 260.0);
         let size = vec2(ui.available_width(), height);

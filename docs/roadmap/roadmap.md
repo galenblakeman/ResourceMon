@@ -210,7 +210,8 @@ The menus share the title bar on Windows, and on Linux if that is chosen in Pref
 
 On 2026-12-25 the desktop app was given the keys, menus and remembered choices of WinMon, and then what its lists still
 lacked, such as traffic in Connections and the load at startup. The remaining differences are on purpose, and are in
-[Parity](parity.md#interaction). The comparison was made from WinMon's code. Next: look at both side by side.
+[Parity](parity.md#interaction). The comparison was made from WinMon's code. The main windows
+were then photographed side by side, see [Looks](parity.md#looks). Next: the other windows, and other themes.
 
 ## Distribution
 

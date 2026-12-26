@@ -66,7 +66,8 @@ pub fn resources(history: &History, devices: &Devices, from: f64, to: f64) -> St
         secondary_disk_response_milliseconds,network_name,network_receive_bytes_per_second,\
         network_send_bytes_per_second,cpu_temperature_celsius,gpu_temperature_celsius,\
         disk_temperature_celsius,secondary_disk_temperature_celsius,cpu_package_power_watts,\
-        cpu_performance_limit_percent,gpu_power_percent,memory_paging_reads_per_second";
+        cpu_performance_limit_percent,gpu_power_percent,memory_paging_reads_per_second,\
+        gpu_clock_mhz";
     let width = columns.split(',').count();
     let mut table = Table::new(columns);
     let mut last: Option<f64> = None;
@@ -133,6 +134,7 @@ fn resource_row(sample: &SystemSample, devices: &Devices, since: Option<String>)
         number(cpu.performance_limit),
         number(gpu.and_then(|gpu| gpu.power_percent)),
         number(sample.memory.paging),
+        number(gpu.and_then(|gpu| gpu.clock_mhz)),
     ]);
     row
 }

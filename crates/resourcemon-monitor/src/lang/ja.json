@@ -95,6 +95,7 @@
   "By whole hours": "1 時間単位",
   "CPU above a limit": "CPU が上限を超過",
   "CPU and GPU": "CPU と GPU",
+  "CPU fan": "CPU ファン",
   "CPU held back": "CPU の性能制限",
   "CPU in the last 60 readings, all on one scale": "直近 60 回の測定値の CPU (すべて同じ目盛)",
   "CPU of the last readings. All rows have one scale.": "最近の測定値の CPU です。すべての行で同じ目盛りを使います。",

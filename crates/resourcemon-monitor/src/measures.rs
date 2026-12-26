@@ -5,11 +5,12 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use resourcemon_core::{DiskSample, SystemSample};
+use resourcemon_core::{BoardSensorKind, DiskSample, SystemSample};
 
 use crate::{
     devices::{Devices, Resource, Unit},
     format,
+    lang::tr,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -23,10 +24,13 @@ pub enum Part {
     Temperature,
     Receive,
     Send,
+    /// Whether it is held back or too hot, as 0 or 100, so that an average is the share of the time.
+    Limited,
+    Fan,
 }
 
 /// What is kept as one-minute averages, with the names that files use.
-pub const MEASURES: [(&str, Resource, Part); 19] = [
+pub const MEASURES: [(&str, Resource, Part); 22] = [
     ("cpu_percent", Resource::Cpu, Part::Level),
     ("memory_used_percent", Resource::Memory, Part::Level),
     (
@@ -86,6 +90,9 @@ pub const MEASURES: [(&str, Resource, Part); 19] = [
         Resource::SecondDisk,
         Part::Temperature,
     ),
+    ("cpu_limited_percent", Resource::Cpu, Part::Limited),
+    ("gpu_hot_percent", Resource::Gpu, Part::Limited),
+    ("cpu_fan_rpm", Resource::Cpu, Part::Fan),
 ];
 
 /// The place of a measure in [`MEASURES`], from its name or that of a resource.
@@ -119,6 +126,10 @@ pub fn readings<'a>(
     })
 }
 
+fn share(is_so: bool) -> f32 {
+    if is_so { 100.0 } else { 0.0 }
+}
+
 fn read(
     devices: &Devices,
     sample: &SystemSample,
@@ -128,11 +139,17 @@ fn read(
     match resource {
         Resource::Cpu => {
             let cpu = &sample.cpu;
-            let temperature = part == Part::Temperature;
-            let value = if temperature {
-                cpu.temperature
-            } else {
-                cpu.total
+            let value = match part {
+                Part::Temperature => cpu.temperature,
+                Part::Limited => cpu.is_limited().map(share),
+                Part::Fan => {
+                    let mut board = sample.board.iter();
+                    let fan = board.find(|one| {
+                        one.kind == BoardSensorKind::Fan && one.name.starts_with("CPU")
+                    });
+                    fan.map(|fan| fan.value)
+                }
+                _ => cpu.total,
             };
             (None, value.map(f64::from))
         }
@@ -168,6 +185,7 @@ fn read(
             let gpu = devices.gpu(sample);
             let value = gpu.and_then(|gpu| match part {
                 Part::Temperature => gpu.temperature,
+                Part::Limited => gpu.is_hot().map(share),
                 _ => gpu.usage,
             });
             let value = value.map(f64::from);
@@ -192,12 +210,16 @@ pub fn name(devices: &Devices, resource: Resource, part: Part) -> String {
         Part::Temperature => format!("{device} temperature"),
         Part::Receive => "Network receive".into(),
         Part::Send => "Network send".into(),
+        Part::Limited if resource == Resource::Gpu => tr("GPU at its temperature limit").into(),
+        Part::Limited => tr("CPU held back").into(),
+        Part::Fan => tr("CPU fan").into(),
     }
 }
 
 pub fn text(part: Part, value: f64) -> String {
     match part {
-        Part::Level | Part::Committed => Unit::Percent.text(value),
+        Part::Level | Part::Committed | Part::Limited => Unit::Percent.text(value),
+        Part::Fan => format!("{value:.0} RPM"),
         Part::Response => format!("{value:.1} ms"),
         Part::Paging => format!("{value:.0}/s"),
         Part::Temperature => format::temperature(Some(value as f32)),
@@ -231,6 +253,32 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), MEASURES.len());
+    }
+
+    #[test]
+    fn limits_are_shares_of_the_time_and_fans_have_a_speed() {
+        let read =
+            |sample: &SystemSample, name| value(&Devices::default(), sample, find(name).unwrap());
+        let mut sample = SystemSample::default();
+        for name in ["cpu_limited_percent", "gpu_hot_percent", "cpu_fan_rpm"] {
+            assert_eq!(read(&sample, name), None, "unknown is not zero");
+        }
+        sample.cpu.performance_limit = Some(80.0);
+        sample.gpus.push(resourcemon_core::GpuSample {
+            temperature: Some(60.0),
+            maximum: Some(88.0),
+            ..Default::default()
+        });
+        let fan = |name: &str, value| resourcemon_core::BoardSensor {
+            kind: BoardSensorKind::Fan,
+            name: name.into(),
+            value,
+        };
+        sample.board = vec![fan("Pump Fan", 9.0), fan("CPU Fan", 1_240.0)];
+        assert_eq!(read(&sample, "cpu_limited_percent"), Some(100.0));
+        assert_eq!(read(&sample, "gpu_hot_percent"), Some(0.0));
+        assert_eq!(read(&sample, "cpu_fan_rpm"), Some(1_240.0));
+        assert_eq!(text(Part::Fan, 1_240.4), "1240 RPM");
     }
 
     #[test]

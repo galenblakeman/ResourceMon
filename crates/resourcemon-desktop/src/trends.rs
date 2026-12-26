@@ -37,9 +37,9 @@ const COLUMN: f32 = 2.0;
 
 fn top(part: Part, peak: f64) -> f64 {
     match part {
-        Part::Level | Part::Committed => 100.0,
+        Part::Level | Part::Committed | Part::Limited => 100.0,
         Part::Temperature => peak.max(100.0),
-        Part::Response | Part::Paging => round_up(peak.max(1.0)),
+        Part::Response | Part::Paging | Part::Fan => round_up(peak.max(1.0)),
         _ => Unit::Rate.axis_top(peak),
     }
 }

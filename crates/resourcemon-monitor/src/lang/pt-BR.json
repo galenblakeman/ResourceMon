@@ -95,6 +95,7 @@
   "By whole hours": "Por horas inteiras",
   "CPU above a limit": "CPU acima de um limite",
   "CPU and GPU": "CPU e GPU",
+  "CPU fan": "Ventoinha da CPU",
   "CPU held back": "CPU limitada",
   "CPU in the last 60 readings, all on one scale": "CPU nas últimas 60 leituras, todas na mesma escala",
   "CPU of the last readings. All rows have one scale.": "CPU das últimas leituras. Todas as linhas usam a mesma escala.",

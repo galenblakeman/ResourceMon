@@ -199,7 +199,9 @@ struct StartupApps {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct DetailedHistory {
-    /// cpu, memory, disk, second-disk, network, gpu, or a metric name such as disk_response_milliseconds
+    /// cpu, memory, disk, second-disk, network, gpu, or a metric name such as disk_response_milliseconds,
+    /// cpu_temperature_celsius, cpu_fan_rpm, or cpu_limited_percent and gpu_hot_percent for the share of the time that
+    /// the CPU was held back and the GPU was at its temperature limit. A wrong name is answered with all of them
     metric: String,
     /// Such as 2026-01-31T08:30:00Z. At most one hour ago
     start_utc: String,
@@ -248,7 +250,7 @@ struct ResourceTrends {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct TrendSummary {
-    /// 1 to 14 different metrics, as in get_detailed_history
+    /// 1 to 22 different metrics, as in get_detailed_history
     metrics: Vec<String>,
     /// 1 to 168, default 24
     hours: Option<i64>,

@@ -28,6 +28,8 @@ pub fn select(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&m
     ComboBox::from_id_salt(name)
         .selected_text(selected)
         .width(200.0)
+        // All choices show without scrolling.
+        .height(400.0)
         .show_ui(ui, options)
         .response
         .accessible_name(name);

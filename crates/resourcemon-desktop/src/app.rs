@@ -3130,6 +3130,9 @@ mod tests {
         reset.click();
         harness.run();
         assert_eq!(harness.query_all_by_label_contains("busy.exe").count(), 0);
+        let period = Role::ComboBox;
+        harness.get_by_role_and_label(period, "Period").click();
+        harness.run();
         harness.get_by_label("7 days").click();
         wait(&mut harness, |harness| {
             harness.query_by_label_contains("Reading").is_none()
@@ -3259,6 +3262,27 @@ mod tests {
         harness.run_steps(3);
         assert_eq!(harness.state().store.settings.lists.traffic_minutes, 0);
         harness.get_by_label_contains("since the start");
+        // What was saved has other columns, and an order of its own.
+        harness
+            .get_by_role_and_label(period, "Traffic period")
+            .click();
+        harness.run_steps(3);
+        harness.get_by_label("Last 24 hours").click();
+        harness.run_steps(3);
+        harness.get_by_label("Share");
+        assert!(harness.query_by_label("UDP").is_none());
+        let lists = &harness.state().store.settings.lists;
+        assert_eq!((lists.traffic_minutes, lists.connection_sort), (1_440, 3));
+        harness
+            .get_by_role_and_label(period, "Traffic period")
+            .click();
+        harness.run_steps(3);
+        harness.get_by_label("Last 1 min").click();
+        wait(&mut harness, |harness| {
+            harness.query_by_label("own.exe").is_some()
+        });
+        harness.get_by_label("UDP");
+        assert_eq!(harness.state().store.settings.lists.connection_sort, 3);
     }
 
     #[test]

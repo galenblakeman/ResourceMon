@@ -126,7 +126,7 @@ See the services of Windows and the processes that run them. Windows only.
 
 1. Open Services and choose a status. The arrow before a row opens a process with several services or worker processes; Left
    and Right do that too.
-2. "Include worker processes" also counts what the processes use that a service started.
+2. "Workers" also counts what the processes use that a service started.
 3. Choose a service, then "More", to start, stop or restart it. Windows may ask for the permission of an administrator.
 
 Services that share a process share its readings too. What each of them uses is not known.
@@ -147,7 +147,9 @@ See which programs have TCP connections and UDP endpoints. Windows and Linux onl
 2. Choose "Properties" for the addresses and states.
 3. Pin programs to follow them.
 
-What each program received and sent, over a time you choose, needs the background service.
+What each program received and sent, over a time you choose, needs the background service. The last 12 hours, 24 hours and
+7 days show what was saved, also while ResourceMon was closed: received, sent, share, and a bar for each hour, or for each
+six hours of 7 days. A gap means that nothing was recorded.
 
 ### Startup apps
 

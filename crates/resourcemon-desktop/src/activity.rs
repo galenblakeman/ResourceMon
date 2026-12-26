@@ -32,7 +32,7 @@ use crate::{
     settings::ListChoices,
     theme,
     widgets::{
-        Check, Icons, Ranked, actions_bar, actions_strip, actions_switch, choose, common_actions,
+        Check, Icons, Ranked, actions_bar, actions_strip, actions_switch, common_actions,
         default_button, dialog_open, drawn_button, filters, heading_notes, nothing_matches, pick,
         pinned_background, pinned_note, row_lines, select, sort_heading,
     },
@@ -52,13 +52,17 @@ const GRAPH: f32 = 90.0;
 const START_SECONDS: f64 = 120.0;
 /// Programs whose windows or files are remembered.
 const MAX_PROGRAMS: usize = 4_096;
-/// Minutes over which traffic is added up, with 0 for since the start.
-const TRAFFIC_MINUTES: [(u32, &str); 4] = [
+/// Minutes over which traffic is added up, with 0 for since the start. Longer times than [`LIVE_MINUTES`] were saved.
+const TRAFFIC_MINUTES: [(u32, &str); 7] = [
     (1, mark("Last 1 min")),
     (5, mark("Last 5 min")),
     (30, mark("Last 30 min")),
     (0, mark("Since start")),
+    (12 * 60, mark("Last 12 hours")),
+    (24 * 60, mark("Last 24 hours")),
+    (7 * 24 * 60, mark("Last 7 days")),
 ];
+const LIVE_MINUTES: u32 = 30;
 /// Usage is saved once a minute.
 const SAVED_USAGE_INTERVAL: Duration = Duration::from_secs(60);
 /// The least time between two readings of what starts with Windows.
@@ -120,6 +124,7 @@ enum Found {
     Connections(Option<Connections>),
     /// Or why it could not be read.
     Usage(Result<UsageTotals, String>),
+    Traffic(Result<SavedTraffic, String>),
     Startup(Option<Startup>),
 }
 
@@ -144,6 +149,13 @@ impl List {
             read_at: None,
         }
     }
+
+    /// Forgets what was read, and what is being read, for something else.
+    fn start_again(&mut self) {
+        self.task = Task::default();
+        (self.found, self.read_at) = (None, None);
+        (self.items, self.note) = (Vec::new(), tr("Reading…").into());
+    }
 }
 
 /// Which time the usage is about.
@@ -157,8 +169,8 @@ enum Period {
 impl Period {
     const ALL: [(Self, &str); 6] = [
         (Self::Session, mark("Session")),
-        (Self::Hours(12), mark("12 hours")),
-        (Self::Hours(24), mark("24 hours")),
+        (Self::Hours(12), mark("Last 12 hours")),
+        (Self::Hours(24), mark("Last 24 hours")),
         (Self::Days(1), mark("Day")),
         (Self::Days(7), mark("7 days")),
         (Self::Days(30), mark("30 days")),
@@ -299,6 +311,10 @@ pub struct Activity {
     pub traffic: Traffic,
     /// One of [`TRAFFIC_MINUTES`].
     traffic_minutes: u32,
+    /// The order of connections with live traffic while saved traffic shows, or the other way round.
+    other_sort: Option<usize>,
+    /// Of which sample the processes in the list of saved traffic are.
+    saved_at: f64,
     no_traffic_hint: bool,
     /// Programs that had a window since the start.
     windowed: HashSet<Arc<str>>,
@@ -341,6 +357,8 @@ impl Default for Activity {
             processors: 1,
             traffic: Traffic::default(),
             traffic_minutes: 5,
+            other_sort: Some(0),
+            saved_at: 0.0,
             no_traffic_hint: false,
             windowed: HashSet::new(),
             titles: Titles::new(),
@@ -402,7 +420,11 @@ impl Activity {
     pub fn remember(&self, lists: &mut ListChoices) {
         let sort = |list: &List| list.page.sort.map_or(0, |column| column + 1);
         lists.service_sort = sort(&self.services);
-        lists.connection_sort = sort(&self.connections);
+        lists.connection_sort = if self.shows_saved_traffic() {
+            self.other_sort.map_or(0, |column| column + 1)
+        } else {
+            sort(&self.connections)
+        };
         lists.usage_sort = sort(&self.usage);
         self.state
             .unwrap_or_default()
@@ -424,6 +446,9 @@ impl Activity {
 
     /// Selects a program in a list, and brings it into view.
     pub fn look_for(&mut self, tab: Tab, name: &str) {
+        if tab == Tab::Connections && self.traffic_minutes > LIVE_MINUTES {
+            self.traffic_minutes = 5;
+        }
         if let Some(list) = self.list(tab) {
             list.page.pinned_only = false;
             list.page.wanted = Some(name.to_owned());
@@ -535,7 +560,7 @@ impl Activity {
             recorded.sample.elapsed,
             self.state,
             self.workers,
-            self.traffic_minutes,
+            self.live_minutes(),
         );
         if self.past.as_ref().is_none_or(|past| past.about != about) {
             let found = self.recorded(tab, recorded, around);
@@ -567,7 +592,8 @@ impl Activity {
                 self.service_options(ui);
             }
             Tab::Connections => {
-                self.connection_options(ui);
+                self.switch_traffic(false);
+                self.connection_options(ui, false);
             }
             Tab::Usage => {
                 filters(ui, |ui| {
@@ -656,10 +682,17 @@ impl Activity {
             Tab::Startup => self.startup_options(ui),
             Tab::Usage => self.usage_options(ui),
             Tab::Connections => {
-                if self.traffic_hint(ui) {
+                let saved = self.traffic_minutes > LIVE_MINUTES;
+                self.switch_traffic(saved);
+                if !saved && self.traffic_hint(ui) {
                     return Some(Event::CountTraffic);
                 }
-                let changed = self.connection_options(ui);
+                let changed = self.connection_options(ui, true);
+                let saved = self.traffic_minutes > LIVE_MINUTES;
+                self.switch_traffic(saved);
+                if saved {
+                    return self.show_saved_traffic(ui, around, top, icons, changed);
+                }
                 self.graph_traffic();
                 changed
             }
@@ -682,7 +715,7 @@ impl Activity {
         let flow = Flow {
             traffic: &self.traffic,
             until: self.elapsed,
-            seconds: traffic_seconds(self.traffic_minutes),
+            seconds: traffic_seconds(self.live_minutes()),
             live: true,
         };
         let list = match tab {
@@ -835,9 +868,7 @@ impl Activity {
         let list = &mut self.usage;
         if changed {
             // What is still being read belongs to another period.
-            list.task = Task::default();
-            list.read_at = None;
-            (list.items, list.note) = (Vec::new(), tr("Reading…").into());
+            list.start_again();
         }
         let due = |interval| {
             let read_at = list.read_at;
@@ -866,12 +897,90 @@ impl Activity {
             list.task.start(ui.ctx(), move || {
                 let read = || {
                     let (from, to) = hours?;
-                    let folder = folder.ok_or(tr("There is no folder for saved usage."))?;
-                    let reader = Reader::open(&folder, crate::keeper::beside().as_deref())?;
-                    let reader = reader.ok_or(tr("Nothing is saved yet."))?;
-                    reader.usage(from, to)
+                    saved_usage(folder.as_deref())?.usage(from, to)
                 };
                 Ok(Found::Usage(read()))
+            });
+        }
+        list.page.show(ui, &list.items, top, icons, &list.note)
+    }
+
+    /// Whether the list has the columns of saved traffic.
+    fn shows_saved_traffic(&self) -> bool {
+        self.connections.page.bars
+    }
+
+    /// The time for live traffic, also while saved traffic is chosen.
+    fn live_minutes(&self) -> u32 {
+        if self.traffic_minutes > LIVE_MINUTES {
+            5
+        } else {
+            self.traffic_minutes
+        }
+    }
+
+    /// Makes the list one of saved traffic, or one of connections.
+    fn switch_traffic(&mut self, saved: bool) {
+        if saved == self.shows_saved_traffic() {
+            return;
+        }
+        let list = &mut self.connections;
+        list.page.bars = saved;
+        list.page.columns = if saved {
+            &SAVED_TRAFFIC_COLUMNS
+        } else {
+            &CONNECTION_COLUMNS
+        };
+        std::mem::swap(&mut list.page.sort, &mut self.other_sort);
+        list.start_again();
+    }
+
+    fn show_saved_traffic(
+        &mut self,
+        ui: &mut Ui,
+        around: &Around,
+        top: usize,
+        icons: &mut Icons,
+        changed: bool,
+    ) -> Option<Event> {
+        let list = &mut self.connections;
+        if changed {
+            list.start_again();
+        }
+        let found = list.task.take().and_then(Result::ok);
+        // The names, the icons and what is running follow the processes.
+        if found.is_some() || self.saved_at.to_bits() != self.elapsed.to_bits() {
+            self.saved_at = self.elapsed;
+            list.found = found.or(list.found.take());
+            if let Some(Found::Traffic(found)) = &list.found {
+                (list.items, list.note) = match found {
+                    Ok(saved) => {
+                        list.page.graph = Some((Resource::Network, saved.known.len()));
+                        saved_traffic(saved, around.processes)
+                    }
+                    Err(problem) => (Vec::new(), problem.clone()),
+                };
+                mark_apps(&mut list.items, &self.windowed);
+            }
+        }
+        // At the first start, the file may only just be made.
+        let interval = match list.found {
+            Some(Found::Traffic(Err(_))) => Duration::from_secs(5),
+            _ => SAVED_USAGE_INTERVAL,
+        };
+        let read_at = list.read_at;
+        if !list.task.running() && read_at.is_none_or(|at| at.elapsed() >= interval) {
+            list.read_at = Some(Instant::now());
+            let folder = around.folder.map(Path::to_owned);
+            let hours = self.traffic_minutes / 60;
+            list.task.start(ui.ctx(), move || {
+                let reader = saved_usage(folder.as_deref());
+                let found = reader.and_then(|reader| {
+                    SavedTraffic::read(dates::last_hours(hours), |hour| {
+                        reader.usage(hour, hour + 1)
+                    })
+                });
+                Ok(Found::Traffic(found))
             });
         }
         list.page.show(ui, &list.items, top, icons, &list.note)
@@ -883,10 +992,9 @@ impl Activity {
         let mut reset = false;
         filters(ui, |ui| {
             self.usage.page.sort_option(ui);
-            ui.label(RichText::new(tr("Period")).strong());
-            for (period, name) in Period::ALL {
-                choose(ui, &mut self.period, period, tr(name));
-            }
+            self.usage.page.apps_option(ui, &self.windowed);
+            let periods = Period::ALL.map(|(period, name)| (period, tr(name)));
+            pick(ui, tr("Period"), &mut self.period, &periods);
             if matches!(self.period, Period::Days(_)) && !matches!(before.0, Period::Days(_)) {
                 self.ending = dates::today();
             }
@@ -919,7 +1027,6 @@ impl Activity {
                     *ending = ending.saturating_add(day);
                 }
             }
-            self.usage.page.apps_option(ui, &self.windowed);
             self.usage.page.counts_here(ui);
         });
         if self.growing > 0 {
@@ -995,7 +1102,7 @@ impl Activity {
         Flow {
             traffic: &self.traffic,
             until,
-            seconds: traffic_seconds(self.traffic_minutes),
+            seconds: traffic_seconds(self.live_minutes()),
             live,
         }
     }
@@ -1015,10 +1122,15 @@ impl Activity {
         set_up
     }
 
-    /// Returns whether they changed.
-    fn connection_options(&mut self, ui: &mut Ui) -> bool {
-        let before = self.traffic_minutes;
-        let known = self.traffic.known();
+    /// Returns whether they changed. Saved traffic can only be chosen while the list is `live`.
+    fn connection_options(&mut self, ui: &mut Ui, live: bool) -> bool {
+        let before = if live {
+            self.traffic_minutes
+        } else {
+            self.live_minutes()
+        };
+        let mut minutes = before;
+        let known = self.traffic.known() || self.shows_saved_traffic();
         self.connections.page.hidden = if known { 0 } else { 4 };
         filters(ui, |ui| {
             self.connections.page.sort_option(ui);
@@ -1029,18 +1141,31 @@ impl Activity {
                 let chosen = all.find(|(minutes, _)| *minutes == before);
                 let chosen = chosen.map_or("", |(_, name)| tr(name));
                 select(ui, tr("Traffic period"), chosen.into(), |ui| {
-                    for (minutes, name) in TRAFFIC_MINUTES {
-                        ui.selectable_value(&mut self.traffic_minutes, minutes, tr(name));
+                    let (saved, now): (Vec<_>, Vec<_>) = TRAFFIC_MINUTES
+                        .into_iter()
+                        .partition(|(time, _)| *time > LIVE_MINUTES);
+                    for (time, name) in now {
+                        ui.selectable_value(&mut minutes, time, tr(name));
+                    }
+                    if live {
+                        ui.separator();
+                        ui.weak(tr("Background")).on_hover_text(tr(SAVED_HELP));
+                        for (time, name) in saved {
+                            ui.selectable_value(&mut minutes, time, tr(name));
+                        }
                     }
                 });
             }
             self.connections.page.counts_here(ui);
         });
-        before != self.traffic_minutes
+        if minutes != before {
+            self.traffic_minutes = minutes;
+        }
+        minutes != before
     }
 
     fn graph_traffic(&mut self) {
-        let seconds = traffic_seconds(self.traffic_minutes).unwrap_or(TRAFFIC_SPAN);
+        let seconds = traffic_seconds(self.live_minutes()).unwrap_or(TRAFFIC_SPAN);
         let points = (seconds / TRAFFIC_STEP) as usize;
         let known = self.traffic.known();
         self.connections.page.graph = known.then_some((Resource::Network, points));
@@ -1051,24 +1176,25 @@ impl Activity {
         let before = (self.state, self.workers);
         filters(ui, |ui| {
             self.services.page.sort_option(ui);
-            ui.label(RichText::new(tr("Status")).strong());
-            for (state, name) in [
+            ui.add(Check::new(&mut self.workers, tr("Workers")))
+                .on_hover_text(tr("Also count the processes that a service started"));
+            self.services.page.pinned_option(ui);
+            let states = [
                 (None, tr("All")),
                 (Some(RUNNING), tr("Running")),
                 (Some(STOPPED), tr("Stopped")),
-            ] {
-                choose(ui, &mut self.state, state, name);
-            }
-            ui.add(Check::new(
-                &mut self.workers,
-                tr("Include worker processes"),
-            ))
-            .on_hover_text(tr("Also count the processes that a service started"));
-            self.services.page.pinned_option(ui);
+            ];
+            pick(ui, tr("Status"), &mut self.state, &states);
             self.services.page.counts_here(ui);
         });
         before != (self.state, self.workers)
     }
+}
+
+fn saved_usage(folder: Option<&Path>) -> Result<Reader, String> {
+    let folder = folder.ok_or(tr("There is no folder for saved usage."))?;
+    let reader = Reader::open(folder, crate::keeper::beside().as_deref())?;
+    Ok(reader.ok_or(tr("Nothing is saved yet."))?)
 }
 
 fn traffic_seconds(minutes: u32) -> Option<f64> {
@@ -1179,6 +1305,8 @@ pub struct ListPage {
     open: HashSet<String>,
     /// The color of the small charts, and for how many values they have room.
     graph: Option<(Resource, usize)>,
+    /// Whether the small charts are bars, each chart with its own scale.
+    bars: bool,
     /// The service that is changing, and what to say about it.
     busy: Option<(String, &'static str)>,
     /// The item to select and bring into view once it is there.
@@ -1207,6 +1335,7 @@ impl ListPage {
             apps_only: false,
             open: HashSet::new(),
             graph: None,
+            bars: false,
             busy: None,
             wanted: None,
             actions_hidden: false,
@@ -1490,6 +1619,7 @@ impl ListPage {
                 if let Some((resource, _)) = graph {
                     header.col(|ui| {
                         let help = match resource {
+                            _ if self.bars => tr(BARS_HELP),
                             Resource::Network => tr(
                                 "Traffic in both directions over the chosen time. All rows have one scale.",
                             ),
@@ -1607,7 +1737,11 @@ impl ListPage {
         row_lines(ui, table.inner_rect, &lines);
         if let Some((_, points)) = graph {
             for (painter, color, values) in charts {
-                small_chart(&painter, values, points, peak, color);
+                if self.bars {
+                    small_bars(&painter, values, color);
+                } else {
+                    small_chart(&painter, values, points, peak, color);
+                }
             }
         }
         event
@@ -1751,6 +1885,28 @@ impl ListPage {
     }
 }
 
+/// Fills the painter's area with a bar for each value, the oldest at the left. Nothing is a thin line, and what is not
+/// known leaves a gap.
+fn small_bars(painter: &egui::Painter, values: &[f32], color: egui::Color32) {
+    let area = painter.clip_rect().shrink(1.0);
+    let step = area.width() / values.len().max(1) as f32;
+    let peak = values.iter().copied().fold(1.0, f32::max);
+    for (index, value) in values.iter().enumerate().filter(|(_, one)| one.is_finite()) {
+        let left = area.left() + step * index as f32;
+        let height = (area.height() * value / peak).max(1.0);
+        let bar = Rect::from_min_max(
+            egui::pos2(left, area.bottom() - height),
+            egui::pos2(left + (step - 1.0).max(1.0), area.bottom()),
+        );
+        let color = if *value > 0.0 {
+            color
+        } else {
+            color.gamma_multiply(0.4)
+        };
+        painter.rect_filled(bar, 0, color);
+    }
+}
+
 fn as_text(item: &Item) -> String {
     let lines = item.properties.iter();
     let lines = lines.map(|(name, value)| format!("{name}: {value}\n"));
@@ -1769,6 +1925,141 @@ const CONNECTION_COLUMNS: [Heading; 6] = [
     ("TCP", 60.0, ""),
     ("UDP", 60.0, ""),
 ];
+
+const SAVED_TRAFFIC_COLUMNS: [Heading; 3] = [
+    (mark("Received"), 84.0, SAVED_HELP),
+    (mark("Sent"), 84.0, SAVED_HELP),
+    (mark("Share"), 60.0, ""),
+];
+const SAVED_HELP: &str = mark(
+    "App traffic that background collection recorded, including while ResourceMon was closed.",
+);
+const BARS_HELP: &str = mark(
+    "Received and sent traffic in hourly bars, or six-hour bars for seven days. Each app has its own scale. A thin line means no traffic. A gap means nothing was recorded.",
+);
+
+/// What programs sent and received in some whole hours, as it was saved.
+struct SavedTraffic {
+    /// The first hour, counted since 1970.
+    from: i64,
+    /// Hours in a bar.
+    step: usize,
+    /// Whether traffic was counted in the time of each bar.
+    known: Vec<bool>,
+    /// Of the hours in which traffic was counted.
+    totals: UsageTotals,
+    /// Bytes in both directions in the time of each bar.
+    bars: HashMap<Arc<str>, Vec<f32>>,
+}
+
+impl SavedTraffic {
+    fn read(
+        (from, to): (i64, i64),
+        mut usage: impl FnMut(i64) -> Result<UsageTotals, String>,
+    ) -> Result<Self, String> {
+        let step = if to - from > 24 { 6 } else { 1 };
+        let hours = usize::try_from(to - from).unwrap_or_default();
+        let mut saved = Self {
+            from,
+            step,
+            known: vec![false; hours.div_ceil(step)],
+            totals: UsageTotals::default(),
+            bars: HashMap::new(),
+        };
+        for (at, hour) in (from..to).enumerate() {
+            let used = usage(hour)?;
+            let counted = used.programs.iter();
+            let counted = counted.filter_map(|(name, used)| Some((name, used.network()?)));
+            for (name, bytes) in counted {
+                saved.known[at / step] = true;
+                if bytes > 0.0 {
+                    let none = || vec![0.0; saved.known.len()];
+                    let bars = saved.bars.entry(name.clone()).or_insert_with(none);
+                    bars[at / step] += bytes as f32;
+                }
+            }
+            if used.programs.values().any(|used| used.network().is_some()) {
+                saved.totals.add(used);
+            }
+        }
+        for bars in saved.bars.values_mut() {
+            for (bar, known) in bars.iter_mut().zip(&saved.known) {
+                if !known {
+                    *bar = f32::NAN;
+                }
+            }
+        }
+        Ok(saved)
+    }
+
+    /// When most was sent and received, and how much.
+    fn busiest(&self, bars: &[f32]) -> Option<String> {
+        let known = bars.iter().enumerate().filter(|(_, bar)| **bar > 0.0);
+        let (at, bytes) = known.max_by(|a, b| a.1.total_cmp(b.1))?;
+        let start = |bar: usize| {
+            let hour = self.from + (bar * self.step) as i64;
+            measures::time(hour * 3_600_000)
+        };
+        Some(format!(
+            "{} {} – {}, {}",
+            format::day(start(at)),
+            format::hour(start(at)),
+            format::hour(start(at + 1)),
+            format::bytes(Some(*bytes as u64))
+        ))
+    }
+}
+
+fn saved_traffic(saved: &SavedTraffic, processes: &[ProcessSample]) -> (Vec<Item>, String) {
+    let running = running(processes);
+    let used = saved.totals.programs.iter();
+    let used: Vec<_> = used
+        .filter(|(name, _)| saved.bars.contains_key(*name))
+        .collect();
+    let sum = |bytes: fn(&Used) -> Option<f64>| -> f64 {
+        used.iter().filter_map(|(_, used)| bytes(used)).sum()
+    };
+    let (received, sent) = (sum(|used| used.received), sum(|used| used.sent));
+    if used.is_empty() {
+        let none = tr("Background collection recorded no app traffic for this period.");
+        return (Vec::new(), none.into());
+    }
+    let bytes = |value: Option<f64>| format::bytes(value.map(|bytes| bytes as u64));
+    let items = used.iter().map(|(name, used)| {
+        let share = used
+            .network()
+            .map(|bytes| bytes / (received + sent) * 100.0);
+        let values = [
+            (bytes(used.received), used.received),
+            (bytes(used.sent), used.sent),
+            (format::percent(share.map(|share| share as f32)), share),
+        ];
+        let bars = &saved.bars[*name];
+        let mut properties = vec![(tr("Process").to_owned(), name.to_string())];
+        for ((title, ..), (text, _)) in SAVED_TRAFFIC_COLUMNS.iter().zip(&values) {
+            properties.push((tr(title).to_owned(), text.clone()));
+        }
+        properties.extend(saved.busiest(bars).map(|when| (tr("Busiest").into(), when)));
+        Item {
+            cells: values
+                .map(|(text, value)| Cell {
+                    text,
+                    order: value.unwrap_or(-1.0),
+                })
+                .into(),
+            properties,
+            graph: bars.clone(),
+            ..used_by(name, used, None, running.get(&***name).copied())
+        }
+    });
+    let note = tf!(
+        "  ·  Received {received}, sent {sent} in {time}",
+        received = bytes(Some(received)),
+        sent = bytes(Some(sent)),
+        time = format::spent(Some(saved.totals.seconds))
+    );
+    (items.collect(), note.trim_start_matches("  ·  ").to_owned())
+}
 
 impl Flow<'_> {
     /// The rates and the bytes of a program, received and sent.
@@ -2127,11 +2418,17 @@ const USAGE_COLUMNS: [Heading; 7] = [
     (mark("Last active"), 80.0, ""),
 ];
 
-fn usage(totals: &UsageTotals, processes: &[ProcessSample], about: &str) -> (Vec<Item>, String) {
+/// How many processes each program has, and one of them.
+fn running(processes: &[ProcessSample]) -> HashMap<&str, (usize, &ProcessSample)> {
     let mut running: HashMap<&str, (usize, &ProcessSample)> = HashMap::new();
     for process in processes {
         running.entry(&process.name).or_insert((0, process)).0 += 1;
     }
+    running
+}
+
+fn usage(totals: &UsageTotals, processes: &[ProcessSample], about: &str) -> (Vec<Item>, String) {
+    let running = running(processes);
     let programs = totals.programs.iter();
     let items = programs.map(|(name, used)| {
         let running = running.get(&**name).copied();
@@ -2696,14 +2993,74 @@ mod tests {
             },
             page,
         );
-        harness.get_by_label("Day").click();
-        harness.run();
+        let choose = |harness: &mut Harness<Activity>, period| {
+            harness
+                .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Period")
+                .click();
+            harness.run();
+            harness.get_by_label(period).click();
+            harness.run();
+        };
+        choose(&mut harness, "Day");
         assert_eq!(harness.state().ending, dates::today());
         // Between periods of days the chosen one stays.
         harness.state_mut().ending = long_ago;
-        harness.get_by_label("7 days").click();
-        harness.run();
+        choose(&mut harness, "7 days");
         assert_eq!(harness.state().ending, long_ago);
+    }
+
+    #[test]
+    fn saved_traffic_tells_none_from_not_counted() {
+        let hour = |received: Option<f64>| UsageTotals {
+            seconds: 3_600.0,
+            programs: [
+                ("a.exe", received),
+                ("b.exe", received.map(|bytes| bytes * 3.0)),
+                ("quiet.exe", received.map(|_| 0.0)),
+            ]
+            .map(|(name, received)| {
+                let used = Used {
+                    received,
+                    sent: received.map(|_| 0.0),
+                    ..Default::default()
+                };
+                (name.into(), used)
+            })
+            .into(),
+            ..Default::default()
+        };
+        let read = |hours: i64| {
+            SavedTraffic::read((100, 100 + hours), |at| {
+                Ok(match at {
+                    100 => hour(Some(1_024.0)),
+                    101 => hour(Some(0.0)),
+                    // Nobody counted.
+                    102 => hour(None),
+                    _ => UsageTotals::default(),
+                })
+            })
+            .unwrap()
+        };
+        let saved = read(12);
+        assert_eq!(saved.known.len(), 12);
+        let (mut items, note) = saved_traffic(&saved, &[]);
+        items.sort_by(|a, b| a.key.cmp(&b.key));
+        assert_eq!(items.len(), 2, "without the quiet one");
+        let texts = items[0].cells.iter().map(|cell| &*cell.text);
+        assert_eq!(texts.collect::<Vec<_>>(), ["1.0 KiB", "0 B", "25.0%"]);
+        assert_eq!(items[0].graph[..2], [1_024.0, 0.0]);
+        assert!(items[0].graph[2..].iter().all(|bar| bar.is_nan()));
+        assert!(
+            items[0]
+                .properties
+                .iter()
+                .any(|(name, _)| name == "Busiest")
+        );
+        assert_eq!(note, "Received 4.0 KiB, sent 0 B in 2 h 00 min");
+        assert_eq!(read(168).known.len(), 28, "bars of six hours");
+        let nothing = SavedTraffic::read((0, 12), |_| Ok(hour(None))).unwrap();
+        assert!(saved_traffic(&nothing, &[]).0.is_empty());
+        assert!(SavedTraffic::read((0, 12), |_| Err("no".into())).is_err());
     }
 
     #[test]

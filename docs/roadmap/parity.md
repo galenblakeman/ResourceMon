@@ -149,7 +149,7 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Pins | For one run of a process, or for a program | By name, which survives a restart of the program. Decided by the owner | keep ours |
 | Past moment | Some actions still work on programs that run | All are off, as another program may have the number by then. Decided by the owner | keep ours |
 | Connections | Columns and a graph for traffic over 1, 5 or 30 minutes or since the start, "App only", and a hint how to count traffic (`ConnectionsView.xaml.cs`) | The same. The time that was observed is told instead of "≈" | match |
-| Traffic of 12 hours to 7 days | In Connections, from its service (`ConnectionsView.xaml.cs:252`) | Column "Network" in Usage, for the same times | keep ours |
+| Traffic of 12 hours to 7 days | In Connections, from its service (`ConnectionsView.xaml.cs:252`) | In Connections too, from what the app and the service saved; also the column "Network" in Usage | done |
 | Copy usage, copy traffic | In the menu | Export CSV, and Copy details for a row | keep ours |
 | Services | Several in one process can be expanded, and a CPU graph in each row (`ServicesView.xaml:140`, `:256`) | The same, also with Left and Right | match |
 | Service that is changing | Says so in its row (`ServicesView.xaml.cs:641`) | The same, and other changes wait | match |

@@ -939,7 +939,16 @@ fn slowness(
         return Err("--app is only for freeze and crash. For a slow app use details.".into());
     }
     match (at, file) {
-        (Some(at), _) => diagnosis::past(&Saved::open()?, at, now),
+        (Some(at), _) => {
+            let events = match now.duration_since(at) {
+                Ok(ago) if ago <= 90 * DAY => resourcemon_collectors::events(
+                    ago + diagnosis::NEARBY,
+                    ago.saturating_sub(diagnosis::NEARBY),
+                ),
+                _ => None,
+            };
+            diagnosis::past_with_events(&Saved::open()?, at, now, events.as_ref())
+        }
         (None, Some(file)) => diagnosis::incident(recording(file)?),
         (None, None) => {
             let (recent, last) = collect(5, |_, _| true)?;

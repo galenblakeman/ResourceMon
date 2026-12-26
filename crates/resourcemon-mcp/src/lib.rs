@@ -408,11 +408,13 @@ struct Diagnose {
     symptom: Option<String>,
     /// Only for freeze and crash: apps with this in their name
     app: Option<String>,
-    /// When it happened, such as 2026-01-31T08:30:00Z, at most seven days ago, or 90 days for freeze and crash.
-    /// Default: now, or the last failures
+    /// When it happened, such as 2026-01-31T08:30:00Z, at most 90 days ago. Readings older than seven days are only in
+    /// saved incidents, which are searched too. Default: now, or the last failures
     at_utc: Option<String>,
     /// An incident instead, as in read_incident_bundle
     file: Option<String>,
+    /// false leaves out the names of apps, modules and devices, for a report that the user passes on. Default true
+    include_names: Option<bool>,
 }
 
 fn within<T: PartialOrd + std::fmt::Display>(
@@ -829,6 +831,15 @@ where
     }
 
     async fn diagnose(&self, asked: Diagnose) -> Result<Value, String> {
+        let names = asked.include_names.unwrap_or(true);
+        let mut value = self.diagnosis(asked).await?;
+        if !names {
+            diagnosis::without_names(&mut value);
+        }
+        Ok(value)
+    }
+
+    async fn diagnosis(&self, asked: Diagnose) -> Result<Value, String> {
         let freezes = match asked.symptom.as_deref().map(str::trim) {
             None | Some("slow") if asked.app.is_some() => {
                 return Err(
@@ -886,7 +897,16 @@ where
         match (at, file) {
             (Some(_), Some(_)) => Err("Use either at_utc or file.".into()),
             (Some(at), None) => {
-                diagnosis::past(&self.saved()?, format::from_utc(&at)?, SystemTime::now())
+                let (at, now) = (format::from_utc(&at)?, SystemTime::now());
+                let ago = now.duration_since(at);
+                let ago = ago.map_err(|_| "at_utc is in the future.")?;
+                if ago > 90 * DAY {
+                    return Err("at_utc must be at most 90 days ago.".into());
+                }
+                let since = ago + diagnosis::NEARBY;
+                let events = Self::events(since, ago.saturating_sub(diagnosis::NEARBY)).await;
+                let events = events.ok();
+                diagnosis::past_with_events(&self.saved()?, at, now, events.as_ref())
             }
             (None, Some(file)) => diagnosis::incident(recording(&self.file(&file)?)?),
             (None, None) => {
@@ -1200,9 +1220,9 @@ where
     }
 
     /// The first tool for a computer that is slow, freezes or crashes. Tells which resources are at their limit now, or
-    /// were at a time or in an incident, with the programs that used them most. For freeze and crash also what the logs
-    /// of Windows say about apps that failed, and what else happened around the last time. Also whether the addresses
-    /// that the user chose answered then, if the app asked them. They are numbered.
+    /// were at a time or in an incident, with the programs that used them most. For a past time also what the logs of
+    /// Windows say about it, and for freeze and crash which apps failed and what else happened around the last time. Also
+    /// whether the addresses that the user chose answered then, if the app asked them. They are numbered.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn diagnose_system(&self, asked: Parameters<Diagnose>) -> CallToolResult {
         reply(self.diagnose(asked.0).await)
@@ -1705,6 +1725,10 @@ mod tests {
             ),
             (
                 "diagnose_system",
+                json!({ "at_utc": "2020-01-01T00:00:00Z" }),
+            ),
+            (
+                "diagnose_system",
                 json!({ "at_utc": "2026-01-01T00:00:00Z", "file": "a.rmincident" }),
             ),
             ("diagnose_system", json!({ "symptom": "noise" })),
@@ -1849,6 +1873,8 @@ mod tests {
             assert_eq!(found["matching"], 0, "{found}");
             assert!(found["resources_missing"].is_string(), "{found}");
         }
+        let asked = json!({ "symptom": "crash", "app": none, "include_names": false });
+        assert!(client.call("diagnose_system", asked).await.is_ok());
         // A freeze that goes on is looked at now.
         let asked = json!({ "symptom": "freeze" });
         let found = client.call("diagnose_system", asked).await.unwrap();

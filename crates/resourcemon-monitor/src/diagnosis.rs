@@ -25,6 +25,10 @@ const AROUND: f64 = 15.0;
 /// Above this share of its limit, a resource is worth a look.
 const NEAR: f64 = 0.8;
 const PROGRAMS: usize = 5;
+/// How far from a time an incident that holds it can have been saved. One that someone asked for takes five minutes.
+const HELD: Duration = Duration::from_secs(330);
+/// Incidents that are opened to find a time in them.
+const OPENED: usize = 4;
 
 /// What can slow a computer down, with the measure that is saved for longer and what ranks programs.
 /// Traffic is not among them, because how much a connection can carry is not known.
@@ -235,7 +239,72 @@ pub fn latest_minutes(now: SystemTime) -> (i64, i64) {
     (minute - 4, minute + 1)
 }
 
-/// What was busy around a time in the saved history of the app: its samples if it kept them, or its minutes.
+/// What was busy around a time that a saved incident holds.
+fn captured(saved: &Saved, at: SystemTime) -> Option<Value> {
+    let mut incidents = captures::list(&saved.captures()).ok()?;
+    incidents.retain(|incident| apart(incident.time, at) <= HELD);
+    incidents.sort_by_key(|incident| apart(incident.time, at));
+    incidents.into_iter().take(OPENED).find_map(|incident| {
+        let (header, history, devices) = captures::review(captures::open(&incident.path).ok()?);
+        let last = history.latest()?;
+        let away = (milliseconds(at) - milliseconds(last.time?)) as f64 / 1_000.0;
+        let at = last.elapsed + away;
+        let range = (at - AROUND, at + AROUND);
+        let processors = header.info.logical_processors;
+        let found = recorded("incident", &history, &devices, range, processors, None);
+        let mut value = found.ok()?;
+        value["file"] = json!(name(&incident.path.file_name()?.to_string_lossy()));
+        Some(value)
+    })
+}
+
+/// As [`past`], with what the system wrote down around that time. That is an answer too if nothing else was recorded.
+/// `events` is `None` if its logs cannot be read.
+pub fn past_with_events(
+    saved: &Saved,
+    at: SystemTime,
+    now: SystemTime,
+    events: Option<&Events>,
+) -> Result<Value, String> {
+    let around = events.map(|events| happened(events.list.iter(), at));
+    let nothing = around.as_ref().and_then(Value::as_array);
+    let nothing = nothing.is_none_or(Vec::is_empty);
+    let mut value = past(saved, at, now).or_else(|problem| {
+        if nothing {
+            return Err(problem);
+        }
+        let all = CHECKS.map(|(metric, ..)| metric);
+        let mut value = answer("the logs of the system", Vec::new(), all.into());
+        value["note"] = json!(problem);
+        value["from_utc"] = utc(at.checked_sub(NEARBY));
+        value["to_utc"] = utc(at.checked_add(NEARBY));
+        Ok(value)
+    })?;
+    value["events_around"] = around.unwrap_or_default();
+    Ok(value)
+}
+
+/// Leaves out what names apps, their files and devices, for an answer that is passed on to others.
+pub fn without_names(value: &mut Value) {
+    const NAMES: [&str; 8] = [
+        "name", "program", "app", "module", "label", "device", "pid", "file",
+    ];
+    match value {
+        Value::Array(list) => list.iter_mut().for_each(without_names),
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                if NAMES.contains(&key.as_str()) {
+                    *value = Value::Null;
+                } else {
+                    without_names(value);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What was busy around a time in the saved history of the app: its samples if it kept them, an incident, or its minutes.
 pub fn past(saved: &Saved, at: SystemTime, now: SystemTime) -> Result<Value, String> {
     let mut value = resources(saved, at, now)?;
     let minute = milliseconds(at).div_euclid(60_000);
@@ -262,6 +331,9 @@ fn resources(saved: &Saved, at: SystemTime, now: SystemTime) -> Result<Value, St
             None,
         );
     }
+    if let Some(value) = captured(saved, at) {
+        return Ok(value);
+    }
     let minute = milliseconds(at).div_euclid(60_000);
     let reader = saved.reader()?;
     let mut trends = Vec::new();
@@ -278,9 +350,29 @@ pub const NEARBY: Duration = Duration::from_secs(300);
 /// Without a time, failures of so many days count.
 pub const FAILURE_DAYS: u32 = 30;
 
+fn apart(a: SystemTime, b: SystemTime) -> Duration {
+    a.duration_since(b).unwrap_or_else(|error| error.duration())
+}
+
 /// Whether two times are at most [`NEARBY`] apart.
 fn near(a: SystemTime, b: SystemTime) -> bool {
-    a.duration_since(b).unwrap_or_else(|error| error.duration()) <= NEARBY
+    apart(a, b) <= NEARBY
+}
+
+/// How many failures and events are listed.
+const SHOWN: usize = 10;
+
+/// The events near a time.
+fn happened<'a>(events: impl Iterator<Item = &'a Event>, at: SystemTime) -> Value {
+    let around = events.filter(|event| near(event.time, at)).take(SHOWN);
+    let around = around.map(|event| {
+        json!({
+            "timestamp_utc": utc(Some(event.time)),
+            "kind": event.kind.key(),
+            "label": event.kind.name(),
+        })
+    });
+    around.collect()
 }
 
 /// Apps that crashed, or only those that stopped responding, and what else happened around the last time. `events` are
@@ -292,7 +384,6 @@ pub fn failures(
     events: &Events,
     resources: impl FnOnce(Option<SystemTime>) -> Result<Value, String>,
 ) -> Value {
-    const SHOWN: usize = 10;
     let filter = app.trim().to_lowercase();
     let in_time = |event: &&Event| at.is_none_or(|at| near(event.time, at));
     let matching = |event: &&Event| {
@@ -314,14 +405,7 @@ pub fn failures(
     // A question about one app is not answered with the computer.
     let moment = at.or(last).or(lost.filter(|_| filter.is_empty()));
     let around = events.list.iter().filter(|event| event.failure.is_none());
-    let around = around.filter(|event| moment.is_some_and(|moment| near(event.time, moment)));
-    let around = around.take(SHOWN).map(|event| {
-        json!({
-            "timestamp_utc": utc(Some(event.time)),
-            "kind": event.kind.key(),
-            "label": event.kind.name(),
-        })
-    });
+    let around = moment.map_or(json!([]), |moment| happened(around, moment));
     let page = Page {
         offset: 0,
         limit: SHOWN,
@@ -330,7 +414,7 @@ pub fn failures(
     let mut value = report::crashes(&found, "", page);
     value["symptom"] = json!(if freezes { "freeze" } else { "crash" });
     value["moment_utc"] = utc(moment);
-    value["events_around"] = around.collect();
+    value["events_around"] = around;
     value["unexpected_shutdowns"] = json!({ "count": shutdowns.len(), "last_utc": utc(lost) });
     (value["resources"], value["resources_missing"]) = match resources(moment) {
         Ok(resources) => (resources, Value::Null),
@@ -549,6 +633,72 @@ mod tests {
             older["findings"][0]["average"], 96.0,
             "older than the samples"
         );
+    }
+
+    #[test]
+    fn a_past_time_is_answered_from_an_incident_or_the_logs() {
+        let folder = tempfile::tempdir().unwrap();
+        let saved = Saved::at(&folder.path().join("settings.toml")).unwrap();
+        let now = SystemTime::now();
+        let long_ago = now - Duration::from_secs(20 * 86_400);
+        let samples: Vec<SystemSample> = (0..45)
+            .map(|second| {
+                let mut sample = SystemSample {
+                    elapsed: second.into(),
+                    time: Some(long_ago + SECOND * second),
+                    apps: Apps::new(&[process("busy.exe", 90.0)]),
+                    ..Default::default()
+                };
+                sample.cpu.total = Some(95.0);
+                sample
+            })
+            .collect();
+        let header = resourcemon_storage::Header {
+            saved: Some(long_ago + SECOND * 30),
+            interval_ms: 1_000,
+            ..Default::default()
+        };
+        header
+            .save(&saved.captures().join("a.rmincident"), &samples)
+            .unwrap();
+
+        let mut found = past(&saved, long_ago + SECOND * 20, now).unwrap();
+        assert_eq!(
+            (&found["source"], &found["file"]),
+            (&json!("incident"), &json!("a.rmincident"))
+        );
+        assert_eq!(found["findings"][0]["programs"][0]["name"], "busy.exe");
+        without_names(&mut found);
+        let told = found.to_string();
+        assert!(
+            !told.contains("busy.exe") && !told.contains("a.rm"),
+            "{told}"
+        );
+        assert_eq!(found["findings"][0]["resource"], "cpu");
+
+        // Near the incident, but not in it.
+        let later = long_ago + SECOND * 200;
+        assert!(past(&saved, later, now).is_err());
+        let events = |kind| Events {
+            list: vec![Event {
+                time: later,
+                kind,
+                source: "Test".into(),
+                id: 1,
+                failure: None,
+            }],
+            logs: Vec::new(),
+        };
+        let disk = events(EventKind::Disk);
+        let logged = past_with_events(&saved, later, now, Some(&disk)).unwrap();
+        assert_eq!(logged["events_around"][0]["kind"], "disk_error");
+        assert!(logged["note"].as_str().unwrap().contains("history"));
+        let both = past_with_events(&saved, long_ago, now, Some(&disk)).unwrap();
+        assert_eq!(both["source"], "incident");
+        assert_eq!(both["events_around"].as_array().unwrap().len(), 1);
+        let unread = past_with_events(&saved, long_ago, now, None).unwrap();
+        assert_eq!(unread["events_around"], Value::Null);
+        assert!(past_with_events(&saved, later, now, None).is_err());
     }
 
     #[test]

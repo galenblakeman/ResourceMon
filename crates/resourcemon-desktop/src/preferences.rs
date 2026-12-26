@@ -1305,10 +1305,11 @@ impl Preferences {
         let devices = Devices::new(monitoring, sample.unwrap_or(&empty));
         let part = self.captures;
         let mut removed = None;
-        let table = Grid::new("rules").striped(true).spacing([12.0, 6.0]);
+        let table = Grid::new("rules").spacing([12.0, 6.0]);
         // The window can be made narrower than this.
         let shown = ScrollArea::horizontal().id_salt("rules").show(ui, |ui| {
-            table.show(ui, |ui| {
+            let mut lines = Vec::new();
+            let table = table.show(ui, |ui| {
                 let titles = [tr("Rule"), tr("Limit"), tr("For"), tr("Only alert")];
                 // Alerts never do anything else.
                 let count = if part == CaptureTab::Alerts { 3 } else { 4 };
@@ -1323,15 +1324,19 @@ impl Preferences {
                         ui.label(title);
                     }
                 }
+                lines.push(ui.min_rect().bottom());
                 ui.end_row();
                 let rules = monitoring.rules.iter_mut().enumerate();
                 for (index, rule) in rules.filter(|(_, rule)| part.lists(rule.metric)) {
                     if rule_row(ui, rule, &devices) {
                         removed = Some(index);
                     }
+                    lines.push(ui.min_rect().bottom());
                     ui.end_row();
                 }
             });
+            let area = table.response.rect.expand(3.0).intersect(ui.clip_rect());
+            widgets::row_lines(ui, area, &lines);
         });
         if let Some(index) = removed {
             monitoring.rules.remove(index);

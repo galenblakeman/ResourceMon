@@ -34,8 +34,8 @@ use crate::{
     theme,
     widgets::{
         Check, Icons, Ranked, actions_bar, actions_strip, actions_switch, common_actions,
-        default_button, dialog_open, drawn_button, filters, heading_notes, nothing_matches, pick,
-        pinned_background, pinned_note, row_lines, select, sort_heading,
+        default_button, dialog_open, drawn_button, filters, heading_notes, lines_below,
+        nothing_matches, pick, pinned_background, pinned_note, row_lines, select, sort_heading,
     },
 };
 use crate::{
@@ -1630,7 +1630,7 @@ impl ListPage {
         if let Some(row) = scroll_to {
             table = table.scroll_to_row(ranked.place(row), None);
         }
-        let mut lines = Vec::new();
+        let (mut lines, mut chosen) = (Vec::new(), None);
         let table = table
             .header(26.0, |mut header| {
                 header.col(|ui| {
@@ -1679,7 +1679,8 @@ impl ListPage {
                     };
                     let item = shown[at];
                     let selected = self.selected.as_ref();
-                    line.set_selected(selected.is_some_and(|selected| selected.key == item.key));
+                    let is_selected = selected.is_some_and(|selected| selected.key == item.key);
+                    line.set_selected(is_selected);
                     line.col(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         ui.add_space(4.0);
@@ -1715,29 +1716,23 @@ impl ListPage {
                             charts.push((ui.painter().with_clip_rect(area), color, &item.graph));
                         });
                     }
-                    let busy = self.busy.as_ref().filter(|(name, _)| {
-                        let mut services = item.services.iter();
-                        services.any(|service| service.name == *name)
-                    });
                     for index in &columns {
-                        let text = match (busy, item.cells.get(*index)) {
-                            // The state is the first of a service.
-                            (Some((_, state)), _) if *index == 0 => state,
-                            (_, Some(cell)) => &*cell.text,
-                            (_, None) => format::MISSING,
-                        };
                         // Only services have a state, which is in the first column.
-                        let state = item.services.first().filter(|_| *index == 0);
+                        let state = self.state(item).filter(|_| *index == 0);
+                        let text = match (state, item.cells.get(*index)) {
+                            (Some((state, _)), _) => state,
+                            (None, Some(cell)) => &*cell.text,
+                            (None, None) => format::MISSING,
+                        };
                         line.col(|ui| {
                             let palette = theme::palette(ui);
-                            let color = state.map(|service| match service.state {
-                                RUNNING if busy.is_none() && ranked.is_pinned(at) => {
-                                    palette.header_accent
-                                }
-                                RUNNING if busy.is_none() => palette.accent_text,
-                                _ if ranked.is_pinned(at) => palette.header_weak,
-                                _ => palette.weak,
-                            });
+                            let color =
+                                state.map(|(_, running)| match (running, ranked.is_pinned(at)) {
+                                    (true, true) => palette.header_accent,
+                                    (true, false) => palette.accent_text,
+                                    (false, true) => palette.header_weak,
+                                    (false, false) => palette.weak,
+                                });
                             let color = on_selection(ui).or(color).unwrap_or(palette.text);
                             let text = RichText::new(text).color(color);
                             ui.with_layout(right, |ui| {
@@ -1747,6 +1742,9 @@ impl ListPage {
                     }
                     let response = line.response();
                     lines.push(response.rect.bottom());
+                    if is_selected {
+                        chosen = Some(response.rect.bottom());
+                    }
                     if ranked.is_pinned(at) {
                         pinned_area |= response.rect;
                     }
@@ -1763,6 +1761,8 @@ impl ListPage {
             });
         pinned_background(ui, below, table.inner_rect, pinned_area);
         row_lines(ui, table.inner_rect, &lines);
+        let accent = theme::palette(ui).accent;
+        lines_below(ui, table.inner_rect, chosen.as_slice(), accent);
         if let Some((_, points)) = graph {
             for (painter, color, values) in charts {
                 if self.bars {
@@ -1871,6 +1871,19 @@ impl ListPage {
         event
     }
 
+    /// What a service does now, and whether it just runs. `None` for anything else.
+    fn state<'a>(&'a self, item: &'a Item) -> Option<(&'a str, bool)> {
+        let first = item.services.first()?;
+        let changing = self.busy.as_ref().filter(|(name, _)| {
+            let mut services = item.services.iter();
+            services.any(|service| service.name == *name)
+        });
+        Some(match changing {
+            Some((_, state)) => (state, false),
+            None => (&item.cells.first()?.text, first.state == RUNNING),
+        })
+    }
+
     fn action_bar(&mut self, ui: &mut Ui, item: &Item, icons: &mut Icons) -> Option<Event> {
         if self.actions_hidden {
             actions_strip(ui, &item.name, &item.detail, &mut self.actions_hidden);
@@ -1885,7 +1898,17 @@ impl ListPage {
                 ui.ctx().copy_text(as_text(item));
             }
             self.properties |= properties;
-            icons.show_named(ui, item.program.as_deref(), &item.name, &item.detail);
+            let palette = theme::palette(ui);
+            let status = self.state(item).map(|(state, running)| {
+                let color = if running {
+                    palette.header_accent
+                } else {
+                    palette.header_weak
+                };
+                (state, color)
+            });
+            let program = item.program.as_deref();
+            icons.show_named(ui, program, &item.name, &item.detail, status);
         });
         event
     }
@@ -2382,6 +2405,13 @@ fn services(
     (items, note)
 }
 
+/// A state is written small in sentences and by the command line, but not where it stands alone.
+fn capital(word: &str) -> String {
+    let mut letters = word.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
+}
+
 fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Recent>) -> Item {
     let first = &group.services[0];
     let start = |service: &Service| {
@@ -2403,7 +2433,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
             tr("Service"),
             format!("{} ({})", service.title, service.name),
         );
-        add(tr("Status"), tr(service.state).to_owned());
+        add(tr("Status"), capital(tr(service.state)));
         add(tr("Starts"), start(service));
     }
     if let Some(host) = host {
@@ -2426,7 +2456,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
     };
     detail += &tf!(" · starts {start}", start = start(first));
     let mut cells = vec![Cell {
-        text: tr(first.state).to_owned(),
+        text: capital(tr(first.state)),
         order: f64::from(u8::from(first.state != STOPPED)),
     }];
     let of = |usage: &Usage| {
@@ -2466,7 +2496,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
             host: host.map(|host| host.key),
             // What the process uses cannot be told apart by service.
             cells: vec![Cell {
-                text: tr(service.state).to_owned(),
+                text: capital(tr(service.state)),
                 order: 0.0,
             }],
             services: vec![service.clone()],
@@ -2475,7 +2505,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
                     tr("Service").to_owned(),
                     format!("{} ({})", service.title, service.name),
                 ),
-                (tr("Status").to_owned(), tr(service.state).to_owned()),
+                (tr("Status").to_owned(), capital(tr(service.state))),
                 (tr("Starts").to_owned(), start(service)),
             ],
             child: true,
@@ -2926,6 +2956,7 @@ mod tests {
         let (items, note) = services(&all, &[], None, true, None);
         assert_eq!(items[0].name, "The a and 1 more");
         assert_eq!(items[0].cells[2].text, format::MISSING);
+        assert_eq!(items[0].cells[0].text, "Running");
         assert_eq!(items[1].detail, "c · starts automatic, or by an event");
         assert!(note.contains("Running 2"), "{note}");
         assert_eq!(services(&all, &[], Some(STOPPED), true, None).0.len(), 1);
@@ -2983,7 +3014,11 @@ mod tests {
         // While one changes, its rows say so, and nothing else can be asked for.
         harness.state_mut().0.busy = Some(("b".into(), "Stopping"));
         harness.run();
-        assert_eq!(harness.query_all_by_label("Stopping").count(), 2);
+        assert_eq!(
+            harness.query_all_by_label("Stopping").count(),
+            3,
+            "both rows and the bar below"
+        );
         harness.get_by_label("More").click();
         harness.run();
         let stop = harness.get_by_label("Stop service…");

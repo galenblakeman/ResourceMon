@@ -978,7 +978,7 @@ impl ProcessPage {
                 action = Some(Action::Properties);
             }
             let program = known.and_then(|process| process.program.as_deref());
-            self.icons.show_named(ui, program, &title, &details);
+            self.icons.show_named(ui, program, &title, &details, None);
         });
         action
     }

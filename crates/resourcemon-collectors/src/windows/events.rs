@@ -46,28 +46,6 @@ const SYSTEM: [Selector; 10] = [
     ("Microsoft-Windows-WindowsUpdateClient", &[19, 20]),
 ];
 
-fn kind(source: &str, id: u32, level: u32) -> Option<EventKind> {
-    Some(match (source, id) {
-        ("Application Error", 1000) => EventKind::Crash,
-        ("Application Hang", 1002) => EventKind::Hang,
-        ("Microsoft-Windows-Kernel-Power", 41) | ("EventLog", 6008) => EventKind::LostPower,
-        ("Microsoft-Windows-WHEA-Logger", _) => EventKind::Hardware,
-        ("disk", _) => EventKind::Disk,
-        // A storage reset, written by the driver of the disk. Parts of Windows use the number for something else.
-        (source, 129) if !source.starts_with("Microsoft-Windows-") => EventKind::Disk,
-        // The same number also says that a volume is healthy.
-        ("Ntfs", _) if (1..=3).contains(&level) => EventKind::FileSystem,
-        ("Display", 4101) => EventKind::Display,
-        ("Microsoft-Windows-Kernel-Processor-Power", 37) => EventKind::ProcessorLimited,
-        ("Service Control Manager", _) => EventKind::ServiceFailed,
-        ("Microsoft-Windows-Resource-Exhaustion-Detector", _) => EventKind::LowMemory,
-        ("Microsoft-Windows-WindowsUpdateClient", 20) => EventKind::UpdateFailed,
-        ("Microsoft-Windows-WindowsUpdateClient", 19) => EventKind::UpdateInstalled,
-        ("User32", 1074) => EventKind::ShutDown,
-        _ => return None,
-    })
-}
-
 struct Handle(EVT_HANDLE);
 
 impl Drop for Handle {
@@ -229,7 +207,7 @@ fn parse(xml: &str) -> Option<Event> {
     };
     let source = child(system, "Provider")?.attribute("Name")?;
     let id = text("EventID").trim().parse().ok()?;
-    let kind = kind(source, id, text("Level").trim().parse().unwrap_or(0))?;
+    let kind = EventKind::of(source, id, text("Level").trim().parse().unwrap_or(0))?;
     let failure = match kind {
         EventKind::Crash | EventKind::Hang => Some(failure(&event, kind)?),
         _ => None,

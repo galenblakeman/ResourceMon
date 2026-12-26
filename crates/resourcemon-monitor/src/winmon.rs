@@ -3,6 +3,7 @@
 //! Such a file can come from anyone, so it is checked as strictly as one of ResourceMon.
 
 use std::{
+    borrow::Cow,
     fs::File,
     io::{self, Error, ErrorKind, Read},
     path::Path,
@@ -12,8 +13,8 @@ use std::{
 
 use flate2::read::GzDecoder;
 use resourcemon_core::{
-    Apps, DiskSample, GpuSample, MemorySample, NetworkSample, ProcessKey, ProcessSample,
-    SystemInfo, SystemSample, ThermalZone,
+    Apps, DiskSample, DiskUser, Event, EventKind, Events, Failure, GpuSample, LogState,
+    MemorySample, NetworkSample, ProcessKey, ProcessSample, SystemInfo, SystemSample, ThermalZone,
 };
 use resourcemon_storage::{Header, Recording};
 use serde::Deserialize;
@@ -31,6 +32,65 @@ struct Incident {
     observations: Vec<Observation>,
     metric: String,
     selected_index: usize,
+    windows_events: Option<WindowsEvents>,
+    disk_trace: Option<DiskTrace>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct WindowsEvents {
+    events: Vec<WindowsEvent>,
+    coverage: Vec<Coverage>,
+    limit_reached: bool,
+}
+
+/// Its message is not taken over: ResourceMon keeps none.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct WindowsEvent {
+    timestamp: jiff::Timestamp,
+    provider: String,
+    event_id: u32,
+    level: u32,
+    crash_signature: Option<Signature>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Signature {
+    application: String,
+    application_version: String,
+    module: Option<String>,
+    module_version: Option<String>,
+    exception_code: Option<u32>,
+    offset: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Coverage {
+    log: String,
+    /// 0 is unknown and 1 complete. Others say why it was not read.
+    status: u8,
+}
+
+/// What WinMon counted for some seconds after a rule for a disk.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct DiskTrace {
+    volume: String,
+    start_utc: Option<jiff::Timestamp>,
+    end_utc: Option<jiff::Timestamp>,
+    events_lost: u64,
+    processes: Vec<DiskProcess>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct DiskProcess {
+    name: Arc<str>,
+    read_bytes: u64,
+    write_bytes: u64,
 }
 
 #[derive(Deserialize)]
@@ -193,6 +253,9 @@ fn read(from: impl Read) -> io::Result<Recording> {
             samples.push(convert(sample, elapsed));
         }
     }
+    if let Some(trace) = incident.disk_trace {
+        add_users(&mut samples, &trace);
+    }
     intervals.sort_by(f64::total_cmp);
     let interval = intervals.get(intervals.len() / 2).copied().unwrap_or(1.0);
     let selected = samples
@@ -206,12 +269,84 @@ fn read(from: impl Read) -> io::Result<Recording> {
         moment,
         interval_ms: (interval.clamp(0.1, 60.0) * 1_000.0).round() as u32,
         info,
-        events: None,
+        events: incident.windows_events.and_then(events),
     };
     // What ResourceMon would not have written itself is refused here.
     let mut checked = Vec::new();
     header.write(&mut checked, &samples)?;
     Recording::read(&checked[..])
+}
+
+/// `None` if WinMon did not look.
+fn events(from: WindowsEvents) -> Option<Events> {
+    if from.coverage.iter().all(|log| log.status == 0) {
+        return None;
+    }
+    let logs = from.coverage.into_iter().map(|log| LogState {
+        name: Cow::Owned(log.log),
+        complete: log.status == 1 && !from.limit_reached,
+        limited: from.limit_reached,
+        oldest: None,
+    });
+    let failure = |from: Signature| Failure {
+        app: from.application,
+        app_version: from.application_version,
+        module: from.module.unwrap_or_default(),
+        module_version: from.module_version.unwrap_or_default(),
+        code: from
+            .exception_code
+            .map_or_else(String::new, |code| format!("{code:x}")),
+        offset: from
+            .offset
+            .map_or_else(String::new, |offset| format!("{offset:x}")),
+    };
+    let list = from.events.into_iter().filter_map(|event| {
+        Some(Event {
+            time: SystemTime::try_from(event.timestamp).ok()?,
+            // WinMon keeps some that ResourceMon has no kind for.
+            kind: EventKind::of(&event.provider, event.event_id, event.level)?,
+            source: event.provider,
+            id: event.event_id,
+            failure: event.crash_signature.map(failure),
+        })
+    });
+    let mut events = Events {
+        logs: logs.collect(),
+        list: list.collect(),
+    };
+    events.tidy();
+    Some(events)
+}
+
+/// Spreads what WinMon counted evenly over the seconds it counted, as it keeps only the sum.
+fn add_users(samples: &mut [SystemSample], trace: &DiskTrace) {
+    let (Some(start), Some(end), 0) = (trace.start_utc, trace.end_utc, trace.events_lost) else {
+        return;
+    };
+    let (Ok(start), Ok(end)) = (SystemTime::try_from(start), SystemTime::try_from(end)) else {
+        return;
+    };
+    let seconds = end.duration_since(start).unwrap_or_default().as_secs_f32();
+    if seconds <= 0.0 {
+        return;
+    }
+    let users = trace.processes.iter().map(|process| DiskUser {
+        name: process.name.clone(),
+        read: process.read_bytes as f32 / seconds,
+        write: process.write_bytes as f32 / seconds,
+    });
+    let users = DiskUser::busiest(users);
+    let during = |sample: &&mut SystemSample| {
+        sample
+            .time
+            .is_some_and(|time| (start..=end).contains(&time))
+    };
+    for sample in samples.iter_mut().filter(during) {
+        let mut disks = sample.disks.iter_mut();
+        if let Some(disk) = disks.find(|disk| *disk.id == *trace.volume) {
+            disk.users = Some(users.clone());
+        }
+    }
 }
 
 fn convert(sample: Sample, elapsed: f64) -> SystemSample {
@@ -442,6 +577,77 @@ mod tests {
         };
         assert_eq!(app("cam.exe").value(SortKey::Cpu), Some(7.5));
         assert_eq!(app("vmmem").value(SortKey::Memory), None);
+    }
+
+    #[test]
+    fn events_and_disk_traces_come_along() {
+        let whole = |events: &str, trace: &str| {
+            let sample = SAMPLE.replace("GAP", "false");
+            let samples: Vec<String> = (0..4)
+                .map(|second| {
+                    let sample = sample.replace("CLOCK", &(second * 10_000_000).to_string());
+                    sample.replace("TT", &format!("{:02}", second + 10))
+                })
+                .collect();
+            let samples = samples.join(",");
+            read(
+                &packed(&format!(
+                    r#"{{"Version":3,"Frequency":10000000,"Observations":[{samples}],"Metric":"PrimaryDiskLatency",
+                "SelectedIndex":0,"WindowsEvents":{events},"DiskTrace":{trace}}}"#
+                ))[..],
+            )
+        };
+        let signature = r#"{"Kind":0,"Application":"a.exe","ApplicationVersion":"1.0","Module":"m.dll",
+            "ModuleVersion":"2.0","ExceptionCode":3221225477,"Offset":255}"#;
+        let event = |source: &str, id: u32, signature: &str| {
+            format!(
+                r#"{{"Timestamp":"2026-12-01T22:24:11Z","Provider":"{source}","EventId":{id},"Level":2,
+                "Message":"Secret","ProcessId":null,"CreationTicks":null,"CrashSignature":{signature}}}"#
+            )
+        };
+        let list = [
+            event("Application Error", 1000, signature),
+            event("disk", 7, "null"),
+            event("Something else", 5, "null"),
+        ];
+        let events = |application: u8, list: &str| {
+            format!(
+                r#"{{"Events":[{list}],"Coverage":[{{"Log":"Application","Status":{application}}},
+                {{"Log":"System","Status":0}}],"LimitReached":false}}"#
+            )
+        };
+        let trace = |lost: u32| {
+            format!(
+                r#"{{"Volume":"C:","Status":0,"StartUtc":"2026-12-01T22:24:11Z","EndUtc":"2026-12-01T22:24:13Z",
+                "ObservedOperations":9,"ObservedBytes":9000,"BoundaryOperations":0,"EventsLost":{lost},
+                "LimitsReached":false,"Processes":[{{"ProcessId":4,"Lifetime":9,"Name":"cam.exe",
+                "Operations":9,"ReadBytes":1000,"WriteBytes":8000}}]}}"#
+            )
+        };
+        let recording = whole(&events(1, &list.join(",")), &trace(0)).unwrap();
+        let found = recording.header.events.unwrap();
+        let kinds: Vec<EventKind> = found.list.iter().map(|event| event.kind).collect();
+        assert_eq!(kinds, [EventKind::Crash, EventKind::Disk]);
+        let failure = found.list[0].failure.as_ref().unwrap();
+        assert_eq!((&*failure.code, &*failure.offset), ("c0000005", "ff"));
+        assert!(found.logs[0].complete && !found.logs[1].complete);
+        assert!(!format!("{found:?}").contains("Secret"));
+        let users = recording
+            .samples
+            .iter()
+            .map(|sample| sample.disks[0].users.as_deref());
+        let users: Vec<_> = users.collect();
+        assert!(users[0].is_none() && users[3].is_none(), "not counted then");
+        let cam = &users[1].unwrap()[0];
+        assert_eq!(
+            (&*cam.name, cam.read, cam.write),
+            ("cam.exe", 500.0, 4_000.0)
+        );
+
+        let unknown = whole(&events(0, ""), &trace(1)).unwrap();
+        assert!(unknown.header.events.is_none(), "nobody looked");
+        let mut disks = unknown.samples.iter().flat_map(|sample| &sample.disks);
+        assert!(disks.all(|disk| disk.users.is_none()), "some were lost");
     }
 
     #[test]

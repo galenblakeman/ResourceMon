@@ -29,6 +29,29 @@ pub enum EventKind {
 }
 
 impl EventKind {
+    /// By who wrote the event on Windows, its number there, and its level: 1 is the worst, 4 only informs.
+    pub fn of(source: &str, id: u32, level: u32) -> Option<Self> {
+        Some(match (source, id) {
+            ("Application Error", 1000) => Self::Crash,
+            ("Application Hang", 1002) => Self::Hang,
+            ("Microsoft-Windows-Kernel-Power", 41) | ("EventLog", 6008) => Self::LostPower,
+            ("Microsoft-Windows-WHEA-Logger", _) => Self::Hardware,
+            ("disk", _) => Self::Disk,
+            // A storage reset, written by the driver of the disk. Parts of Windows use the number for something else.
+            (source, 129) if !source.starts_with("Microsoft-Windows-") => Self::Disk,
+            // The same number also says that a volume is healthy.
+            ("Ntfs", _) if (1..=3).contains(&level) => Self::FileSystem,
+            ("Display", 4101) => Self::Display,
+            ("Microsoft-Windows-Kernel-Processor-Power", 37) => Self::ProcessorLimited,
+            ("Service Control Manager", _) => Self::ServiceFailed,
+            ("Microsoft-Windows-Resource-Exhaustion-Detector", _) => Self::LowMemory,
+            ("Microsoft-Windows-WindowsUpdateClient", 20) => Self::UpdateFailed,
+            ("Microsoft-Windows-WindowsUpdateClient", 19) => Self::UpdateInstalled,
+            ("User32", 1074) => Self::ShutDown,
+            _ => return None,
+        })
+    }
+
     /// Whether it belongs in a list of problems. The others only explain them.
     pub fn is_problem(self) -> bool {
         matches!(

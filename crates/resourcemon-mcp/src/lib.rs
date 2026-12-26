@@ -645,7 +645,7 @@ where
             workers: asked.include_workers.unwrap_or(true),
         };
         let services = resourcemon_collectors::services();
-        let services = services.ok_or("This system has no Windows services.")?;
+        let services = services.ok_or("The services of this system could not be read.")?;
         let live = self.live.snapshot().await?;
         report::services(live.system.time, &services, list(&live), &asked, page)
     }
@@ -993,7 +993,7 @@ where
         // Reads many files, and other requests must not wait for them.
         let startup = tokio::task::spawn_blocking(resourcemon_collectors::startup).await;
         let startup = startup.map_err(|error| error.to_string())?;
-        let startup = startup.ok_or("ResourceMon can list these only on Windows yet.")?;
+        let startup = startup.ok_or("ResourceMon can list these only on Windows and Linux yet.")?;
         Ok(report::startup(&startup, &filter, windows_tasks, page))
     }
 
@@ -1177,7 +1177,7 @@ where
         reply(self.port(asked.0).await)
     }
 
-    /// Windows services with what their processes use. Services in one process are one group, because it cannot be told
+    /// Services of Windows or systemd with what their processes use. Services in one process are one group, because it cannot be told
     /// which of them uses what. Memory is private memory.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn list_services(&self, asked: Parameters<ListServices>) -> CallToolResult {
@@ -1276,7 +1276,7 @@ where
         reply(self.compare_incidents(&asked.0))
     }
 
-    /// What Windows starts when someone signs in, and whether it is switched on. How long each takes is not measured.
+    /// What starts when someone signs in, and whether it is switched on. How long each takes is not measured.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_startup_apps(&self, asked: Parameters<StartupApps>) -> CallToolResult {
         reply(Self::startup(asked.0).await)

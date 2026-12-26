@@ -104,7 +104,8 @@ impl Place {
             Self::List(tab) => {
                 let name = match tab {
                     Tab::Processes => tr("Show Processes"),
-                    Tab::Services => tr("Show Services"),
+                    Tab::Services if cfg!(windows) => tr("Show Services"),
+                    Tab::Services => tr("Show Jobs"),
                     Tab::Connections => tr("Show Connections"),
                     Tab::Usage => tr("Show Usage"),
                     Tab::Startup => tr("Show Startup apps"),

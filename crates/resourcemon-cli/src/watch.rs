@@ -899,9 +899,7 @@ impl Monitor {
 
     fn services(&self) -> Result<List, String> {
         let lists = self.lists()?;
-        let services = lists
-            .services
-            .ok_or("This system has no Windows services.")?;
+        let services = lists.services.ok_or("There is no list of services.")?;
         let asked = report::Services {
             sort: SERVICE_SORTS[self.service_sort],
             filter: &self.filters[Tab::Services as usize],
@@ -2311,7 +2309,7 @@ mod tests {
         assert!(screen(&mut monitor, 100, 30).contains("PAUSED"));
         monitor.key(KeyEvent::from(KeyCode::F(2)));
         assert!(
-            monitor.list.note.contains("no Windows services"),
+            monitor.list.note.contains("no list of services"),
             "none were kept"
         );
         monitor.key(KeyEvent::from(KeyCode::F(4)));

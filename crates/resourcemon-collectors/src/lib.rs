@@ -21,8 +21,12 @@ use sysinfo::{
     UpdateKind, Users,
 };
 
+#[cfg(target_os = "linux")]
+mod autostart;
 #[cfg(any(target_os = "linux", test))]
 mod sockets;
+#[cfg(target_os = "linux")]
+mod systemd;
 
 #[cfg(windows)]
 #[path = "windows/mod.rs"]
@@ -127,11 +131,14 @@ pub fn connections() -> Option<Connections> {
     None
 }
 
-/// All Windows services. Takes some milliseconds. `None` if Windows does not tell, and on other systems.
+/// All services of Windows or systemd. Takes some milliseconds, and on Linux a second at first. `None` if the system does
+/// not tell, and on macOS.
 pub fn services() -> Option<Vec<Service>> {
     #[cfg(windows)]
     return platform::services::read();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    return systemd::read();
+    #[cfg(not(any(windows, target_os = "linux")))]
     None
 }
 
@@ -143,7 +150,8 @@ pub enum ServiceAction {
     Restart,
 }
 
-/// Starts or stops a service, and waits up to a minute for it. Windows asks the user for permission if it needs that.
+/// Starts or stops a service, and waits for it: up to a minute on Windows, and three on Linux, where that includes the
+/// question for a password. The system asks the user for permission if it needs that.
 /// `host` is the process that runs the service now, so that nothing else is stopped if that changed. The program that
 /// calls this must call [`service_helper`] first when it starts.
 pub fn change_service(
@@ -153,10 +161,12 @@ pub fn change_service(
 ) -> Result<(), String> {
     #[cfg(windows)]
     return platform::service_control::ask(name, action, host);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    return systemd::change(name, action, host);
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (name, action, host);
-        Err("ResourceMon can do this only on Windows".into())
+        Err("ResourceMon can do this only on Windows and Linux".into())
     }
 }
 
@@ -206,11 +216,13 @@ pub fn no_traffic() -> &'static str {
     "ResourceMon can count the traffic of programs only on Windows."
 }
 
-/// What starts when someone signs in. Reads files, so it can take a second. `None` on systems other than Windows.
+/// What starts when someone signs in. Reads files, so it can take a second. `None` on macOS.
 pub fn startup() -> Option<Startup> {
     #[cfg(windows)]
     return Some(platform::startup::read());
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    return Some(autostart::read());
+    #[cfg(not(any(windows, target_os = "linux")))]
     None
 }
 

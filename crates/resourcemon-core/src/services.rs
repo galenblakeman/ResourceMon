@@ -1,4 +1,4 @@
-//! Windows services, with what their processes use.
+//! Services of Windows or systemd, with what their processes use.
 
 use std::collections::HashMap;
 
@@ -26,6 +26,9 @@ impl StartMode {
 
 pub const RUNNING: &str = "running";
 pub const STOPPED: &str = "stopped";
+/// Only systemd tells these two: it stopped with an error, and it did its work without a process that stays.
+pub const FAILED: &str = "failed";
+pub const EXITED: &str = "exited";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Service {
@@ -34,9 +37,9 @@ pub struct Service {
     /// [`RUNNING`], [`STOPPED`] or something between.
     pub state: &'static str,
     pub pid: Option<u32>,
-    /// `None` if Windows does not tell.
+    /// `None` if the system does not tell.
     pub start: Option<StartMode>,
-    /// Whether an event in Windows starts it too.
+    /// Whether an event starts it too, or a timer or socket of systemd.
     pub triggered: bool,
     /// Whether it can be stopped now.
     pub stoppable: bool,
@@ -51,6 +54,12 @@ pub struct ServiceGroup {
     /// What these processes use together. Memory is only what belongs to each alone, because shared pages would count
     /// once for every process.
     pub usage: Usage,
+}
+
+impl Service {
+    pub fn startable(&self) -> bool {
+        matches!(self.state, STOPPED | FAILED)
+    }
 }
 
 impl ServiceGroup {

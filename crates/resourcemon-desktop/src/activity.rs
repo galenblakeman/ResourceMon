@@ -14,10 +14,10 @@ use eframe::egui::{
 use egui_extras::{Column, TableBuilder};
 use resourcemon_collectors::ServiceAction;
 use resourcemon_core::{
-    Connections, Endpoints, History, Metric, Moment, Moments, OTHERS, ProcessKey, ProcessSample,
-    Program, Protocol, RUNNING, STOPPED, Service, ServiceGroup, SortKey, StartMode, Startup,
-    StartupApp, StartupSource, SystemInfo, SystemSample, TRAFFIC_SPAN, TRAFFIC_STEP, Traffic,
-    Usage, UsageMeter, UsageTotals, Used, by_program, service_groups,
+    Connections, Endpoints, FAILED, History, Metric, Moment, Moments, OTHERS, ProcessKey,
+    ProcessSample, Program, Protocol, RUNNING, STOPPED, Service, ServiceGroup, SortKey, StartMode,
+    Startup, StartupApp, StartupSource, SystemInfo, SystemSample, TRAFFIC_SPAN, TRAFFIC_STEP,
+    Traffic, Usage, UsageMeter, UsageTotals, Used, by_program, service_groups,
 };
 use resourcemon_monitor::{dates, measures};
 use resourcemon_storage::{Reader, USAGE_DAYS};
@@ -70,6 +70,13 @@ const STARTUP_INTERVAL: Duration = Duration::from_secs(30);
 /// More would make the dialog slow, and nobody reads them.
 const MAX_LISTED: usize = 500;
 
+/// The name of the list of services. On Linux it is the one of LnxMon.
+pub const SERVICES: &str = if cfg!(windows) {
+    mark("Services")
+} else {
+    mark("Jobs")
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Tab {
@@ -83,7 +90,7 @@ pub enum Tab {
 impl Tab {
     const ALL: [(Self, &str); 5] = [
         (Self::Processes, mark("Processes")),
-        (Self::Services, mark("Services")),
+        (Self::Services, SERVICES),
         (Self::Connections, mark("Connections")),
         (Self::Usage, mark("Usage")),
         (Self::Startup, mark("Startup apps")),
@@ -94,6 +101,9 @@ impl Tab {
         match self {
             Self::Processes => tr(
                 "Compare running processes by CPU, memory, GPU and I/O. Search, group or pin processes to track what is busy.",
+            ),
+            Self::Services if cfg!(target_os = "linux") => tr(
+                "Check systemd services and what their processes use. Start, stop or restart them.",
             ),
             Self::Services => tr(
                 "Check Windows service status and resource use, including hosting and worker processes. Start, stop or restart eligible live services.",
@@ -112,8 +122,9 @@ impl Tab {
     pub fn available() -> impl Iterator<Item = (Self, &'static str)> {
         Self::ALL.into_iter().filter(|(tab, _)| match tab {
             Self::Processes | Self::Usage => true,
-            Self::Services | Self::Startup => cfg!(windows),
-            Self::Connections => cfg!(any(windows, target_os = "linux")),
+            Self::Services | Self::Connections | Self::Startup => {
+                cfg!(any(windows, target_os = "linux"))
+            }
         })
     }
 }
@@ -403,7 +414,7 @@ impl Activity {
                 list.page.sort = sort.checked_sub(1);
             }
         }
-        let mut states = [RUNNING, STOPPED].into_iter();
+        let mut states = [RUNNING, STOPPED, FAILED].into_iter();
         self.state = states.find(|state| *state == lists.service_state);
         self.workers = lists.service_workers;
         self.startup_state = lists.startup_state.min(STARTUP_STATES.len() - 1);
@@ -789,12 +800,24 @@ impl Activity {
                 ServiceAction::Start => None,
                 ServiceAction::Stop => Some((
                     tf!("Stop {service}?", service = service.title),
-                    tr("Programs that need it can fail. Windows may ask for permission."),
+                    if cfg!(windows) {
+                        tr("Programs that need it can fail. Windows may ask for permission.")
+                    } else {
+                        tr("Programs that need it can fail. You may be asked for a password.")
+                    },
                     tr("Stop service"),
                 )),
                 ServiceAction::Restart => Some((
                     tf!("Restart {service}?", service = service.title),
-                    tr("Programs that need it can fail meanwhile. Windows may ask for permission."),
+                    if cfg!(windows) {
+                        tr(
+                            "Programs that need it can fail meanwhile. Windows may ask for permission.",
+                        )
+                    } else {
+                        tr(
+                            "Programs that need it can fail meanwhile. You may be asked for a password.",
+                        )
+                    },
                     tr("Restart service"),
                 )),
             };
@@ -1183,8 +1206,11 @@ impl Activity {
                 (None, tr("All")),
                 (Some(RUNNING), tr("Running")),
                 (Some(STOPPED), tr("Stopped")),
+                (Some(FAILED), tr("Failed")),
             ];
-            pick(ui, tr("Status"), &mut self.state, &states);
+            // Windows does not tell which of them failed.
+            let known = if cfg!(windows) { 3 } else { states.len() };
+            pick(ui, tr("Status"), &mut self.state, &states[..known]);
             self.services.page.counts_here(ui);
         });
         before != (self.state, self.workers)
@@ -1262,7 +1288,7 @@ pub enum Event {
 
 /// `live` tells whether this is how the service is now.
 fn service_menu(ui: &mut Ui, service: &Service, live: bool) -> Option<Event> {
-    let (stopped, running) = (live && service.state == STOPPED, live && service.stoppable);
+    let (stopped, running) = (live && service.startable(), live && service.stoppable);
     let mut event = None;
     for (name, enabled, action) in [
         (tr("Start service"), stopped, ServiceAction::Start),
@@ -2281,7 +2307,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
     detail += &tf!(" · starts {start}", start = start(first));
     let mut cells = vec![Cell {
         text: tr(first.state).to_owned(),
-        order: f64::from(u8::from(first.state != STOPPED)),
+        order: f64::from(u8::from(!first.startable())),
     }];
     let of = |usage: &Usage| {
         [SortKey::Cpu, SortKey::Memory, SortKey::Io].map(|key| {
@@ -2507,7 +2533,7 @@ const STARTUP_COLUMNS: [Heading; 3] = [
     (mark("Starts from"), 190.0, ""),
 ];
 
-/// Which startup apps to show, and what Windows says about those.
+/// Which startup apps to show, and what the system says about those.
 pub const STARTUP_STATES: [(&str, Option<Option<bool>>); 4] = [
     (mark("All"), None),
     (mark("Enabled"), Some(Some(true))),
@@ -2626,6 +2652,25 @@ mod tests {
         Harness,
         kittest::{NodeT, Queryable},
     };
+
+    #[test]
+    fn services_follow_the_processes_and_startup_is_last() {
+        let names: Vec<_> = Tab::available().map(|(_, name)| name).collect();
+        let expected: &[&str] = if cfg!(windows) {
+            &[
+                "Processes",
+                "Services",
+                "Connections",
+                "Usage",
+                "Startup apps",
+            ]
+        } else if cfg!(target_os = "linux") {
+            &["Processes", "Jobs", "Connections", "Usage", "Startup apps"]
+        } else {
+            &["Processes", "Usage"]
+        };
+        assert_eq!(names, expected);
+    }
 
     /// A service that does not exist, so that no mistake here can change a real one.
     #[test]

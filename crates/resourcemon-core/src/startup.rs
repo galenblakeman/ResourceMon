@@ -16,6 +16,9 @@ pub enum StartupSource {
     Task,
     /// A task that belongs to Windows itself.
     WindowsTask,
+    /// The `autostart` folders of Linux desktops.
+    UserAutostart,
+    SystemAutostart,
 }
 
 impl StartupSource {
@@ -30,6 +33,8 @@ impl StartupSource {
             Self::Packaged => "packaged app",
             Self::Task => "scheduled task",
             Self::WindowsTask => "scheduled task of Windows",
+            Self::UserAutostart => "autostart folder, this user",
+            Self::SystemAutostart => "autostart folder, all users",
         }
     }
 }
@@ -38,7 +43,7 @@ impl StartupSource {
 pub struct StartupApp {
     pub name: String,
     pub source: StartupSource,
-    /// `None` if Windows wrote something unknown.
+    /// `None` if something unknown is written there.
     pub enabled: Option<bool>,
     /// Can contain private paths and arguments, so it is shown only in the window, as command lines of processes are.
     pub command: String,

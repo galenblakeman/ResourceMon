@@ -85,7 +85,7 @@ enum Command {
         #[arg(long)]
         endpoints: bool,
     },
-    /// Windows services and what their processes use
+    /// Services of Windows or systemd, and what their processes use
     Services {
         /// cpu, memory, io or name
         #[arg(long, default_value = "cpu")]
@@ -146,7 +146,7 @@ enum Command {
         #[command(flatten)]
         source: Source,
     },
-    /// What Windows starts when someone signs in
+    /// What starts when someone signs in
     Startup {
         /// Only those with this in their name
         #[arg(long, default_value = "")]
@@ -434,7 +434,7 @@ enum Kind {
     Programs,
     /// Processes that run now
     Processes,
-    /// Windows services now
+    /// Services now
     Services,
     /// Connections now, with their addresses
     Connections,
@@ -696,7 +696,8 @@ fn port_owner(port: u16) -> Result<Value, String> {
 }
 
 fn windows_services() -> Result<Vec<Service>, String> {
-    resourcemon_collectors::services().ok_or("This system has no Windows services.".into())
+    resourcemon_collectors::services()
+        .ok_or("The services of this system could not be read.".into())
 }
 
 fn services(asked: &report::Services, top: usize) -> Result<Value, String> {
@@ -727,7 +728,7 @@ fn past_usage(
 
 fn startup(filter: &str, windows_tasks: bool) -> Result<Value, String> {
     let startup = resourcemon_collectors::startup();
-    let startup = startup.ok_or("ResourceMon can list these only on Windows yet.")?;
+    let startup = startup.ok_or("ResourceMon can list these only on Windows and Linux yet.")?;
     Ok(report::startup(&startup, filter, windows_tasks, first(0)))
 }
 

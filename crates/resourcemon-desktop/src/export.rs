@@ -10,7 +10,7 @@ use resourcemon_core::{History, ProcessSample};
 use resourcemon_monitor::csv;
 
 use crate::{
-    activity::{Activity, Tab},
+    activity::{Activity, SERVICES, Tab},
     background::Task,
     dialog, format, pictures,
     resources::Devices,
@@ -94,7 +94,7 @@ impl Export {
         for (tab, _) in Tab::available() {
             let name = match tab {
                 Tab::Processes => tr("Processes now"),
-                Tab::Services => tr("Services"),
+                Tab::Services => tr(SERVICES),
                 Tab::Connections => tr("Connections"),
                 Tab::Usage => tr("Usage"),
                 Tab::Startup => continue,

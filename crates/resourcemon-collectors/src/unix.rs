@@ -21,6 +21,8 @@ pub struct Platform {
     disk_times: RateTable,
     programs: HashMap<ProcessKey, Arc<Program>>,
     first_pass: bool,
+    /// The bytes in a page of memory. `None` on macOS.
+    page: Option<u64>,
 }
 
 /// Not written for these systems.
@@ -83,6 +85,7 @@ impl Platform {
             disk_times: RateTable::default(),
             programs: HashMap::new(),
             first_pass: true,
+            page: page_size(),
         }
     }
 
@@ -203,6 +206,7 @@ impl Platform {
                     name: whole_name(process.name(), process.exe())
                         .to_string_lossy()
                         .into(),
+                    private: self.page.and_then(|page| private(key.pid, page)),
                     usage: Usage {
                         cpu: (readable && !first_pass && cpu.is_finite())
                             .then(|| cpu.clamp(0.0, 100.0)),
@@ -286,6 +290,32 @@ fn busy_milliseconds(diskstats: &str) -> impl Iterator<Item = (&str, u64)> {
     })
 }
 
+/// What belongs to a process alone, without the files and the memory that it can share. Linux tells it of every process.
+fn private(pid: u32, page: u64) -> Option<u64> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok()?;
+    private_pages(&text)?.checked_mul(page)
+}
+
+/// From `/proc/<pid>/statm`: the pages in memory without those that are shared.
+fn private_pages(statm: &str) -> Option<u64> {
+    let mut fields = statm.split_ascii_whitespace().skip(1);
+    let resident: u64 = fields.next()?.parse().ok()?;
+    Some(resident.saturating_sub(fields.next()?.parse().ok()?))
+}
+
+/// From what the kernel tells each program when it starts.
+fn page_size() -> Option<u64> {
+    /// `AT_PAGESZ` in the kernel's headers.
+    const PAGE_SIZE: usize = 6;
+    const WORD: usize = size_of::<usize>();
+    let bytes = std::fs::read("/proc/self/auxv").ok()?;
+    let (words, _) = bytes.as_chunks::<WORD>();
+    let (pairs, _) = words.as_chunks::<2>();
+    let mut pairs = pairs.iter().map(|pair| pair.map(usize::from_ne_bytes));
+    let [_, size] = pairs.find(|[kind, _]| *kind == PAGE_SIZE)?;
+    Some(size as u64).filter(|size| size.is_power_of_two())
+}
+
 /// Reads who has which socket. Other users' processes keep theirs to themselves, so some have no owner.
 #[cfg(target_os = "linux")]
 pub fn connections() -> Option<Connections> {
@@ -348,6 +378,19 @@ mod tests {
         let text = " 259 0 nvme0n1 1 2 3 4 5 6 7 8 9 1234 11 0 0\n   7 0 loop0 1 2\nbroken";
         let found: Vec<_> = busy_milliseconds(text).collect();
         assert_eq!(found, [("nvme0n1", 1234)]);
+    }
+
+    #[test]
+    fn private_memory_leaves_out_what_is_shared() {
+        assert_eq!(private_pages("6706 4290 2804 16 0 1500 0"), Some(1_486));
+        assert_eq!(private_pages("0 0 0 0 0 0 0"), Some(0), "a kernel thread");
+        assert_eq!(private_pages("10 5 7"), Some(0), "read while it changed");
+        assert_eq!(private_pages("10 5"), None);
+        if cfg!(target_os = "linux") {
+            let page = page_size().unwrap();
+            assert!((4_096..=65_536).contains(&page));
+            assert!(private(std::process::id(), page).unwrap() > 0);
+        }
     }
 
     #[test]

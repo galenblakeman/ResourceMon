@@ -159,6 +159,8 @@ pub const ELSEWHERE: &[&str] = &[
     "disabled",
     "running",
     "stopped",
+    "failed",
+    "exited",
     "starting",
     "stopping",
     "resuming",
@@ -174,6 +176,8 @@ pub const ELSEWHERE: &[&str] = &[
     "packaged app",
     "scheduled task",
     "scheduled task of Windows",
+    "autostart folder, this user",
+    "autostart folder, all users",
     // Health of drives.
     "healthy",
     "warning",

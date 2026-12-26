@@ -2189,7 +2189,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     fn ctrl_tab_goes_through_the_lists_and_brings_them_back() {
         let mut harness = harness(vec![full(0.0, programs())]);
         harness.run_steps(3);

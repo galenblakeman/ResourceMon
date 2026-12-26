@@ -56,7 +56,7 @@ const TOPICS: [(&str, &[Suggestion]); 4] = [
             ),
             (
                 mark("Service hosts by memory"),
-                mark("Which Windows services are using the most private memory right now?"),
+                mark("Which services are using the most private memory right now?"),
             ),
             (
                 mark("Inspect startup apps"),

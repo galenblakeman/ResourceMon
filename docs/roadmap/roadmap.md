@@ -50,7 +50,7 @@ Each feature ships in the app, the command line and the MCP server before the ne
 | --- | --- | --- |
 | A. History | Stages 1 to 5 below | Done on Windows |
 | B. CLI and MCP foundation | Shared logic moves out of the window code. CLI: snapshots, processes, history, trends, incidents, export, as text and JSON. MCP: the same and capture rules, read-only | Done on Windows |
-| C. Activity | Services, Connections, Usage and Startup in all three, and the owner of a port in MCP | Done on Windows |
+| C. Activity | Services, Connections, Usage and Startup in all three, and the owner of a port in MCP | Done on Windows and Linux |
 | D. Live terminal and recording | CLI: interactive monitor, incident watch. MCP: record, watch and compare incidents, diagnose | Done on Windows |
 | E. Deep Windows data | Hardware info, Reliability, network probes, signatures, crashes and system events. With an optional service: network traffic by app, sensors, recording while the app is closed | Done on Windows. The service was tested installed, except for disk use by program |
 | F. Replacing WinMon | Memory growth, process controls. Guide, 10 languages, updates. CLI install and update. MCP guides for Claude Code and Codex | Started: what needs no decision of the owner is done on Windows |

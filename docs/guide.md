@@ -122,14 +122,18 @@ Choose a process, then More, Control. This works on Windows, and lasts until the
 
 ### Services
 
-See the services of Windows and the processes that run them. Windows only.
+See the services of Windows, or of systemd on Linux, and the processes that run them. On Linux the list is called Jobs.
+Windows and Linux only.
 
 1. Open Services and choose a status. The arrow before a row opens a process with several services or worker processes; Left
    and Right do that too.
 2. "Workers" also counts what the processes use that a service started.
-3. Choose a service, then "More", to start, stop or restart it. Windows may ask for the permission of an administrator.
+3. Choose a service, then "More", to start, stop or restart it. The system may ask for the permission of an administrator.
 
 Services that share a process share its readings too. What each of them uses is not known.
+
+On Linux, "exited" means that a service did its work and needs no process, and "failed" that it stopped with an error. The
+services of your own session and the queue of systemd are not listed.
 
 ### Usage
 
@@ -153,10 +157,12 @@ six hours of 7 days. A gap means that nothing was recorded.
 
 ### Startup apps
 
-See what starts with Windows. Windows only.
+See what starts when you sign in. Windows and Linux only.
 
 1. Choose a status to see only what is switched on or off. "Windows tasks" also lists what Windows runs for itself.
 2. "Change in Windows" opens the settings where startup apps are switched on and off.
+
+On Linux these are the files in the autostart folders of the desktop. One that is meant for another desktop is disabled.
 
 "Observed load" is what an app used in the first two minutes after ResourceMon started. If both start when you sign in, that
 is what the app costs you then.
@@ -309,7 +315,7 @@ the MCP server are in English.
 
 - A dash means that the system does not tell, or that a reading is not there yet. It never means zero.
 - Windows hides some facts about its own processes from programs without administrator rights.
-- Services, startup apps, crashes and process controls are only there on Windows, and connections on Windows and Linux.
+- Crashes and process controls are only there on Windows, and services, startup apps and connections on Windows and Linux.
 - On Windows, network traffic by program and the processor's temperature need the background service.
 - The fans, temperatures and voltages of the main board need the background service, the PawnIO driver and one of many MSI boards. They are in
   the details of the CPU gauge. A fan that has not turned since the service started is left out.

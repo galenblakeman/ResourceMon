@@ -181,3 +181,33 @@ fn finds_its_own_connections() {
             .any(|one| one.local == udp && one.protocol == resourcemon_core::Protocol::Udp)
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn systemd_tells_about_its_services() {
+    use resourcemon_core::RUNNING;
+
+    // Containers often run without it.
+    if !std::path::Path::new("/run/systemd/system").exists() {
+        return;
+    }
+    let services = resourcemon_collectors::services().expect("services");
+    let running = services.iter().filter(|one| one.state == RUNNING);
+    let hosts: Vec<u32> = running.filter_map(|one| one.pid).collect();
+    assert!(!hosts.is_empty(), "{services:?}");
+    assert!(services.iter().any(|one| one.start.is_some()));
+    let snapshot = SystemCollector::new().unwrap().collect();
+    let processes = snapshot.processes.expect("processes");
+    let known = processes
+        .iter()
+        .filter(|one| hosts.contains(&one.key.pid) && one.private.is_some());
+    // Some may have ended since.
+    assert!(known.count() * 2 > hosts.len());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn autostart_folders_can_be_read() {
+    let startup = resourcemon_collectors::startup().expect("startup apps");
+    assert!(startup.apps.iter().all(|app| !app.name.is_empty()));
+}

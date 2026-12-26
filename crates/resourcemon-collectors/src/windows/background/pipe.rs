@@ -55,7 +55,7 @@ const WHO: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;";
 pub struct Live {
     /// Of the program of the service. `None` if it is from before it told.
     pub version: Option<String>,
-    /// Seconds since the service started, for rates.
+    /// Seconds since the service started, until which traffic and disks are counted.
     pub elapsed: f64,
     /// Degrees Celsius.
     pub processor: Option<f32>,

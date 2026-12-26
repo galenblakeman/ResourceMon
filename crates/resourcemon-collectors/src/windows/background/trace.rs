@@ -11,9 +11,11 @@ use windows::{
             EVENT_TRACE_CONTROL_QUERY, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_FLAG,
             EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE,
             EVENT_TRACE_SYSTEM_LOGGER_MODE, EnableTraceEx2, OpenTraceW,
-            PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE,
-            ProcessTrace, StartTraceW, TRACE_LEVEL_INFORMATION, WNODE_FLAG_TRACED_GUID,
+            PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_RAW_TIMESTAMP,
+            PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE, ProcessTrace, StartTraceW,
+            TRACE_LEVEL_INFORMATION, WNODE_FLAG_TRACED_GUID,
         },
+        System::Performance::QueryPerformanceCounter,
     },
     core::{GUID, PCWSTR, PWSTR},
 };
@@ -35,6 +37,8 @@ pub struct Event<'a> {
     pub id: u16,
     /// For events of the kernel, whose `id` is zero.
     pub opcode: u8,
+    /// When it happened, see `clock`.
+    pub at: i64,
     data: &'a [u8],
 }
 
@@ -45,6 +49,7 @@ impl<'a> Event<'a> {
             provider,
             id,
             opcode,
+            at: 0,
             data,
         }
     }
@@ -56,6 +61,14 @@ impl<'a> Event<'a> {
     pub fn u64(&self, at: usize) -> Option<u64> {
         Some(u64::from_le_bytes(*self.data.get(at..)?.first_chunk()?))
     }
+}
+
+/// The time now, on the clock that stamps the events. Unlike the time of day, nobody sets it.
+pub fn clock() -> i64 {
+    let mut now = 0;
+    // SAFETY: the number outlives the call, which cannot fail on any Windows since XP.
+    let _ = unsafe { QueryPerformanceCounter(&mut now) };
+    now
 }
 
 /// Gets every event, on the thread of the session.
@@ -86,6 +99,8 @@ impl Properties {
         let settings = &mut properties.settings;
         settings.Wnode.BufferSize = size_of::<Self>() as u32;
         settings.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
+        // Stamps events with the performance counter, see `clock`.
+        settings.Wnode.ClientContext = 1;
         settings.LoggerNameOffset = std::mem::offset_of!(Self, name) as u32;
         // At most 4 MiB, handed over at least once a second.
         settings.BufferSize = 64;
@@ -168,8 +183,9 @@ impl<T: Count> Session<T> {
             Context: Arc::as_ptr(&session.counts).cast_mut().cast(),
             ..Default::default()
         };
-        file.Anonymous1.ProcessTraceMode =
-            PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+        file.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME
+            | PROCESS_TRACE_MODE_EVENT_RECORD
+            | PROCESS_TRACE_MODE_RAW_TIMESTAMP;
         file.Anonymous2.EventRecordCallback = Some(event::<T>);
         // SAFETY: the name outlives the call. The counts outlive the thread that uses them, see `drop`.
         let reader = unsafe { OpenTraceW(&mut file) };
@@ -193,8 +209,8 @@ impl<T: Count> Session<T> {
         thread.is_some_and(|thread| !thread.is_finished())
     }
 
-    /// Asks for the events that wait in the buffers, which come a moment later. Windows does so only once a second by
-    /// itself, and a reading each second would sometimes miss a batch and count two the next time.
+    /// Asks for the events that wait in the buffers. Windows does so only once a second by itself. Some still come only after
+    /// the next time, see `Counts`.
     pub fn hand_over(&self) -> bool {
         control(&self.name, EVENT_TRACE_CONTROL_FLUSH).is_some()
     }
@@ -242,6 +258,53 @@ unsafe extern "system" fn event<T: Count>(record: *mut EVENT_RECORD) {
         provider: header.ProviderId,
         id: header.EventDescriptor.Id,
         opcode: header.EventDescriptor.Opcode,
+        at: header.TimeStamp,
         data,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::Mutex,
+        time::{Duration, Instant},
+    };
+
+    use windows::Win32::System::Diagnostics::Etw::EVENT_TRACE_FLAG_THREAD;
+
+    use super::*;
+
+    /// The first and the last time.
+    struct Times(Mutex<Option<(i64, i64)>>);
+
+    impl Count for Times {
+        fn count(&self, event: &Event<'_>) {
+            let mut times = self.0.lock().unwrap();
+            let (first, last) = times.unwrap_or((event.at, event.at));
+            *times = Some((first.min(event.at), last.max(event.at)));
+        }
+    }
+
+    /// Only for administrators. Everyone else gets an error.
+    #[test]
+    fn events_have_the_time_of_our_clock() {
+        let before = clock();
+        let source = Source::Kernel(EVENT_TRACE_FLAG_THREAD);
+        let Ok(session) = Session::start("ResourceMon time test", &source, Times(Mutex::new(None)))
+        else {
+            return;
+        };
+        let began = Instant::now();
+        let mut times = None;
+        while times.is_none() && began.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(200));
+            session.hand_over();
+            times = *session.counts.0.lock().unwrap();
+        }
+        let (first, last) = times.expect("threads run all the time");
+        assert!(
+            before <= first && last <= clock(),
+            "{before} {first} {last}"
+        );
+    }
 }

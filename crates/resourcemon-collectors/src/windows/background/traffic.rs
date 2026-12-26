@@ -1,13 +1,13 @@
 //! Bytes that each process receives and sends, counted from the network events of Windows.
 
-use std::{
-    collections::HashMap,
-    sync::{Mutex, PoisonError},
-};
+use std::sync::{Mutex, PoisonError};
 
 use windows::core::GUID;
 
-use super::trace::{Count, Event, Session, Source};
+use super::{
+    counts::{Bytes, Counts},
+    trace::{Count, Event, Session, Source},
+};
 
 /// `Microsoft-Windows-Kernel-Network`.
 const PROVIDER: GUID = GUID::from_u128(0x7dd42a49_5329_4832_8dfd_43d979153a88);
@@ -15,7 +15,7 @@ const IPV4_AND_IPV6: u64 = 0x10 | 0x20;
 const MAX_PROCESSES: usize = 8_192;
 
 /// Received and sent, by process ID.
-type Totals = Mutex<HashMap<u32, (u64, u64)>>;
+type Totals = Mutex<Counts<u32>>;
 
 pub struct Traffic(Session<Totals>);
 
@@ -26,23 +26,24 @@ impl Traffic {
         Session::start(name, &source, Totals::default()).map(Self)
     }
 
-    /// Asks for what is not counted yet, see `Session`.
+    /// Asks for what is not counted yet.
     pub fn hand_over(&self) -> bool {
         self.0.hand_over()
     }
 
-    /// Bytes since the start. `None` once the counting has ended, which another administrator can cause.
-    pub fn read(&self) -> Option<HashMap<u32, (u64, u64)>> {
+    /// Bytes from the start until the last reading. `now` comes from `clock`. `None` once the counting has ended, which
+    /// another administrator can cause.
+    pub fn read(&self, now: i64) -> Option<Bytes<u32>> {
         let totals = &self.0.counts;
-        let totals = totals.lock().unwrap_or_else(PoisonError::into_inner);
-        self.0.runs().then(|| totals.clone())
+        let mut totals = totals.lock().unwrap_or_else(PoisonError::into_inner);
+        self.0.runs().then(|| totals.read(now, MAX_PROCESSES))
     }
 
     /// Forgets processes that have ended.
     pub fn keep(&self, runs: impl Fn(u32) -> bool) {
         let totals = &self.0.counts;
         let mut totals = totals.lock().unwrap_or_else(PoisonError::into_inner);
-        totals.retain(|pid, _| runs(*pid));
+        totals.keep(|pid| runs(*pid));
     }
 }
 
@@ -61,18 +62,17 @@ impl Count for Totals {
             return;
         };
         let mut totals = self.lock().unwrap_or_else(PoisonError::into_inner);
-        if totals.len() >= MAX_PROCESSES && !totals.contains_key(&pid) {
-            return;
-        }
-        let total = totals.entry(pid).or_default();
-        let side = if sent { &mut total.1 } else { &mut total.0 };
-        *side = side.saturating_add(bytes.into());
+        let bytes = u64::from(bytes);
+        let bytes = if sent { (0, bytes) } else { (bytes, 0) };
+        totals.add(event.at, pid, bytes, MAX_PROCESSES);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::HashMap;
+
+    use super::{super::clock, *};
 
     #[test]
     fn events_are_added_to_their_process() {
@@ -95,14 +95,14 @@ mod tests {
         totals.count(&Event::new(PROVIDER, 10, 0, &[1, 2, 3, 4, 5]));
         totals.count(&Event::new(GUID::zeroed(), 10, 0, &data(4, 100)));
         let expected = HashMap::from([(4, (7, 101)), (8, (5, 0))]);
-        assert_eq!(*totals.lock().unwrap(), expected);
+        assert_eq!(totals.lock().unwrap().read(1, 9), expected);
     }
 
     #[test]
     fn counting_works_or_says_why_not() {
         // Administrators get numbers, everyone else an error.
         match Traffic::start("ResourceMon test") {
-            Ok(traffic) => assert!(traffic.hand_over() && traffic.read().is_some()),
+            Ok(traffic) => assert!(traffic.hand_over() && traffic.read(clock()).is_some()),
             Err(error) => assert!(!error.is_empty()),
         }
     }

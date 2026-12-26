@@ -141,9 +141,12 @@ Decided by the owner on 24 December 2026:
   - **Disk use by program:** one program read 419,430,400 bytes past the cache, and all were counted. It wrote 905,969,664,
     and 0.2% more were counted, which are its other files. Windows threw no events away.
   - It took 10 ms of processor time per second and 27 MB of private memory, with disk use counted.
-  - **Speeds were uneven:** a steady 21 MB/s was shown as 5 to 40, and traffic of 4 MB/s once as 2. Totals and averages are
-    right. Windows hands events over once a second at times of its own, so a reading missed some and the next had too many. The
-    service now asks for them before each reading. That is **not checked** in an installed service yet.
+  - **Speeds were uneven:** a steady 21 MB/s was shown as 3 to 41, and traffic of 4 MB/s once as 2. Totals and averages are
+    right. Windows hands events over up to 2.2 seconds late, so they counted in the wrong second.
+  - A second build asked for the events before each reading. They then came at most 0.95 seconds late, and 21 MB/s was shown as 8
+    to 35. That was not enough.
+  - The service now sorts events by the time when they happened and publishes a second once it is complete, about one second
+    later. That is **not checked** in an installed service yet.
 
 ## The stages of phase A
 

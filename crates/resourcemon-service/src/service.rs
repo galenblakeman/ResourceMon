@@ -15,7 +15,7 @@ use resourcemon_storage::{Header, Storage};
 
 /// How often traffic and temperature are published.
 const PUBLISH: Duration = Duration::from_secs(1);
-/// Time for events to get from Windows to the counters.
+/// Time for events to get from Windows to the counters after they are asked for.
 const ARRIVE: Duration = Duration::from_millis(100);
 /// How often everything is read for the history, as in WinMon. Every second would take twice the processor time.
 const RECORD: Duration = Duration::from_secs(2);
@@ -87,6 +87,8 @@ struct Sources {
     processor: Option<Processor>,
     board: Option<Board>,
     notes: Vec<String>,
+    /// When the last reading was, in seconds. The counters are complete until then.
+    last: f64,
 }
 
 impl Sources {
@@ -112,6 +114,7 @@ impl Sources {
                 .map_err(|error| or_note("The sensors of the main board are not read", error))
                 .ok(),
             notes,
+            last: 0.0,
         }
     }
 
@@ -122,14 +125,14 @@ impl Sources {
         if let Some(disks) = &self.disks {
             disks.hand_over();
         }
-        let elapsed = began.elapsed().as_secs_f64();
+        let now = background::clock();
+        let elapsed = std::mem::replace(&mut self.last, began.elapsed().as_secs_f64());
         std::thread::sleep(ARRIVE);
         Live {
             version: Some(env!("CARGO_PKG_VERSION").into()),
-            // The counters belong to this time, so they come before the sensors, which may have to wait for their turn.
             elapsed,
-            traffic: self.traffic.as_ref().and_then(Traffic::read),
-            disks: self.disks.as_mut().and_then(Requests::read),
+            traffic: self.traffic.as_ref().and_then(|traffic| traffic.read(now)),
+            disks: self.disks.as_mut().and_then(|disks| disks.read(now)),
             processor: self.processor.as_ref().and_then(Processor::temperature),
             power: self.processor.as_mut().and_then(Processor::power),
             board: self.board.as_mut().map(Board::read).unwrap_or_default(),
@@ -272,6 +275,7 @@ mod tests {
             processor: None,
             board: None,
             notes: vec!["no driver".into()],
+            last: 0.0,
         };
         sources.keep(&[]);
         let live = sources.read(Instant::now());

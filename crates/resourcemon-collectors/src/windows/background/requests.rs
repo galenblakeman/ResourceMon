@@ -15,6 +15,7 @@ use windows::Win32::System::Diagnostics::Etw::{
 
 use super::{
     super::drives::{Extent, extents},
+    counts::{Bytes, Counts},
     trace::{Count, Event, Session, Source},
 };
 
@@ -25,17 +26,18 @@ const MAX_THREADS: usize = 65_536;
 /// A process counts once for each volume that it uses.
 pub const MAX_USERS: usize = 4_096;
 
-/// Bytes read and written, by the letter of the volume and process ID.
-pub type Bytes = HashMap<(char, u32), (u64, u64)>;
+/// Whose bytes: the letter of the volume and the process ID.
+type User = (char, u32);
 
-/// Since the start.
+/// From the start until the last reading.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DiskTotals {
     /// How much Windows had to throw away. While that grows, the bytes are too low.
     pub lost: u64,
     /// The letters of the volumes that can be told apart.
     pub volumes: String,
-    pub bytes: Bytes,
+    /// Read and written.
+    pub bytes: Bytes<User>,
 }
 
 #[derive(Default)]
@@ -43,7 +45,7 @@ struct State {
     /// The process of each thread.
     threads: HashMap<u32, u32>,
     volumes: Vec<(char, Extent)>,
-    bytes: Bytes,
+    bytes: Counts<User>,
 }
 
 type Totals = Mutex<State>;
@@ -51,6 +53,8 @@ type Totals = Mutex<State>;
 pub struct Requests {
     session: Session<Totals>,
     looked: Instant,
+    /// How much was lost until the last reading.
+    lost: u64,
 }
 
 impl Requests {
@@ -64,20 +68,21 @@ impl Requests {
         Ok(Self {
             session: Session::start(name, &source, Mutex::new(state))?,
             looked: Instant::now(),
+            lost: 0,
         })
     }
 
-    /// Asks for what is not counted yet, see `Session`.
+    /// Asks for what is not counted yet.
     pub fn hand_over(&self) -> bool {
         self.session.hand_over()
     }
 
-    /// `None` once the counting has ended, which another administrator can cause.
-    pub fn read(&mut self) -> Option<DiskTotals> {
+    /// `now` comes from `clock`. `None` once the counting has ended, which another administrator can cause.
+    pub fn read(&mut self, now: i64) -> Option<DiskTotals> {
         if !self.session.runs() {
             return None;
         }
-        let lost = self.session.lost()?;
+        let lost = std::mem::replace(&mut self.lost, self.session.lost()?);
         let again = self.looked.elapsed() >= LOOK_AGAIN;
         let found = again.then(extents);
         let mut state = lock(&self.session.counts);
@@ -88,14 +93,14 @@ impl Requests {
         Some(DiskTotals {
             lost,
             volumes: state.volumes.iter().map(|(letter, _)| letter).collect(),
-            bytes: state.bytes.clone(),
+            bytes: state.bytes.read(now, MAX_USERS),
         })
     }
 
     /// Forgets processes that have ended.
     pub fn keep(&self, runs: impl Fn(u32) -> bool) {
         let mut state = lock(&self.session.counts);
-        state.bytes.retain(|(_, pid), _| runs(*pid));
+        state.bytes.keep(|(_, pid)| runs(*pid));
     }
 }
 
@@ -134,17 +139,13 @@ impl Count for Totals {
                 let Some(&(letter, _)) = volume else {
                     return;
                 };
-                let user = (letter, pid);
-                if state.bytes.len() >= MAX_USERS && !state.bytes.contains_key(&user) {
-                    return;
-                }
-                let total = state.bytes.entry(user).or_default();
-                let side = if event.opcode == 10 {
-                    &mut total.0
+                let bytes = u64::from(bytes);
+                let bytes = if event.opcode == 10 {
+                    (bytes, 0)
                 } else {
-                    &mut total.1
+                    (0, bytes)
                 };
-                *side = side.saturating_add(bytes.into());
+                state.bytes.add(event.at, (letter, pid), bytes, MAX_USERS);
             }
             _ => {}
         }
@@ -161,7 +162,7 @@ mod tests {
 
     use windows::Win32::Storage::FileSystem::{FILE_FLAG_NO_BUFFERING, FILE_FLAG_WRITE_THROUGH};
 
-    use super::*;
+    use super::{super::clock, *};
 
     fn thread(pid: u32, thread: u32) -> Vec<u8> {
         [pid.to_le_bytes(), thread.to_le_bytes()].concat()
@@ -202,7 +203,7 @@ mod tests {
         see(THREAD, 1, &thread(9, 40));
         see(DISK, 10, &request(1, 3, 150, 40));
         let expected = HashMap::from([(('C', 4), (10, 5)), (('D', 8), (0, 7)), (('C', 9), (3, 0))]);
-        assert_eq!(totals.lock().unwrap().bytes, expected);
+        assert_eq!(totals.lock().unwrap().bytes.read(1, 9), expected);
     }
 
     /// Writes and reads past what Windows keeps in memory.
@@ -245,7 +246,8 @@ mod tests {
         // Events come at least once a second.
         assert!(requests.hand_over());
         std::thread::sleep(Duration::from_secs(3));
-        let totals = requests.read().unwrap();
+        requests.read(clock()).unwrap();
+        let totals = requests.read(clock()).unwrap();
         println!("lost {}, volumes {}", totals.lost, totals.volumes);
         let mut all: Vec<_> = totals.bytes.iter().collect();
         all.sort_by_key(|(_, (read, written))| std::cmp::Reverse(read + written));
@@ -266,6 +268,6 @@ mod tests {
         requests.keep(|_| false);
         // Others go on using the disk, but this process does not.
         let user = (letter, std::process::id());
-        assert!(!requests.read().unwrap().bytes.contains_key(&user));
+        assert!(!requests.read(clock()).unwrap().bytes.contains_key(&user));
     }
 }

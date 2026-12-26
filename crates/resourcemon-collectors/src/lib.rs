@@ -171,7 +171,7 @@ pub fn service_helper() -> Option<i32> {
 #[cfg(windows)]
 pub mod background {
     pub use super::platform::background::{
-        Board, Live, NAME, Processor, Publisher, Requests, Stop, Traffic,
+        Board, Live, NAME, Processor, Publisher, Requests, Stop, Traffic, clock,
         install::{Change, State, ask, beside, change, history, is_user, state},
         read, run,
     };

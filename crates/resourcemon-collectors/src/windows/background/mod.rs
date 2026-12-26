@@ -4,6 +4,7 @@
 #![allow(unsafe_code)]
 
 mod board;
+mod counts;
 mod driver;
 pub mod install;
 mod pipe;
@@ -42,6 +43,7 @@ pub use board::Board;
 pub use pipe::{Live, Publisher, Reader, Sensors, read};
 pub use processor::Processor;
 pub use requests::Requests;
+pub use trace::clock;
 pub use traffic::Traffic;
 
 pub const NAME: &str = "ResourceMonBackground";

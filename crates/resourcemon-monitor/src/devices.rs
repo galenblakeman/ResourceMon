@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use resourcemon_core::{
-    BoardSensor, BoardSensorKind, DiskSample, GpuSample, NetworkSample, ProcessSample, SortKey,
-    SystemInfo, SystemSample,
+    BoardSensor, BoardSensorKind, DiskSample, GpuSample, MemorySample, NetworkSample,
+    ProcessSample, SortKey, SystemInfo, SystemSample,
 };
 
 use serde::{Deserialize, Serialize};
@@ -386,175 +386,184 @@ impl Devices {
     }
 
     /// Everything known about a resource.
-    pub fn details(
-        &self,
-        resource: Resource,
-        info: &SystemInfo,
-        sample: &SystemSample,
-    ) -> Vec<(&'static str, String)> {
-        let number = |value: Option<usize>| value.map_or(format::MISSING.into(), |n| n.to_string());
+    pub fn details(&self, resource: Resource, info: &SystemInfo, sample: &SystemSample) -> Details {
         let missing = || vec![(tr("Device"), tr("Not connected").into())];
         match resource {
-            Resource::Cpu => {
-                let mut details = vec![
-                    (tr("Model"), info.cpu_model.clone()),
-                    (tr("Cores"), number(info.physical_cores)),
-                    (
-                        tr("Logical processors"),
-                        info.logical_processors.to_string(),
-                    ),
-                    (tr("Clock"), format::clock(sample.cpu.clock_mhz)),
-                    (tr("Kernel time"), format::percent(sample.cpu.kernel)),
-                    (tr("Uptime"), format::uptime(sample.uptime_seconds)),
-                ];
-                if sample.cpu.temperature.is_some() {
-                    details.push((
-                        tr("Temperature"),
-                        format::temperature(sample.cpu.temperature),
-                    ));
-                }
-                if sample.cpu.power.is_some() {
-                    details.push((tr("Package power"), format::watts(sample.cpu.power)));
-                }
-                if let Some(percent) = sample.cpu.performance_limit {
-                    let state = if percent < 100.0 {
-                        tf!("Held back to {percent}%", percent = format!("{percent:.0}"))
-                    } else {
-                        tr("None").into()
-                    };
-                    details.push((tr("Performance limit"), state));
-                }
-                if !sample.cpu.zones.is_empty() {
-                    let zones = sample.cpu.zones.iter().map(|zone| {
-                        format!("{} {}", zone.name, format::temperature(Some(zone.celsius)))
-                    });
-                    details.push((tr("System zones"), zones.collect::<Vec<_>>().join(", ")));
-                }
-                for (title, kind) in [
-                    (tr("Motherboard"), BoardSensorKind::Temperature),
-                    (tr("Fans"), BoardSensorKind::Fan),
-                    (tr("Voltages"), BoardSensorKind::Voltage),
-                ] {
-                    let sensors = board(sample, kind);
-                    if !sensors.is_empty() {
-                        details.push((title, sensors.join(", ")));
-                    }
-                }
-                details
-            }
-            Resource::Memory => {
-                let memory = sample.memory;
-                let name = if cfg!(windows) {
-                    tr("Page file")
-                } else {
-                    tr("Swap")
-                };
-                let swap = match memory.swap_total {
-                    0 => tr("Not configured").into(),
-                    total => format::part(memory.swap_used, Some(total)),
-                };
-                let mut details = vec![
-                    (tr("Used"), format::bytes(Some(memory.used))),
-                    (tr("Available"), format::bytes(Some(memory.available))),
-                    (tr("Total"), format::bytes(Some(memory.total))),
-                    (name, swap),
-                ];
-                if memory.committed.is_some() {
-                    let committed = format::part(memory.committed, memory.commit_limit);
-                    details.push((tr("Committed"), committed));
-                }
-                if let Some(reads) = memory.paging {
-                    details.push((tr("Paging reads"), format!("{reads:.0}/s")));
-                }
-                for (name, bytes) in [
-                    (tr("Standby"), memory.standby),
-                    (tr("Modified"), memory.modified),
-                    (tr("Free and zero"), memory.free),
-                    (tr("Compression store"), memory.compressed),
-                ] {
-                    if bytes.is_some() {
-                        details.push((name, format::bytes(bytes)));
-                    }
-                }
-                details
-            }
+            Resource::Cpu => cpu_details(info, sample),
+            Resource::Memory => memory_details(&sample.memory),
             Resource::Disk | Resource::SecondDisk => {
-                let Some(disk) = self.disk(resource, sample) else {
-                    return missing();
-                };
-                let mut details = vec![
-                    (tr("Volume"), disk.name.to_string()),
-                    (tr("Read"), format::rate(disk.read)),
-                    (tr("Write"), format::rate(disk.write)),
-                    (tr("Free"), format::bytes(Some(disk.available))),
-                    (tr("Capacity"), format::bytes(Some(disk.total))),
-                ];
-                if let Some(response) = disk.response_ms {
-                    details.push((tr("Response time"), format!("{response:.1} ms")));
-                }
-                if disk.temperature.is_some() {
-                    details.push((tr("Temperature"), format::temperature(disk.temperature)));
-                }
-                if let Some(health) = disk.health {
-                    let state = if health.warning {
-                        tr("Reports a problem")
-                    } else {
-                        tr("Good")
-                    };
-                    details.push((tr("Health"), state.into()));
-                    details.push((tr("Life used"), format!("{}%", health.used_percent)));
-                    details.push((tr("Spare blocks"), format!("{}%", health.spare_percent)));
-                }
-                details
+                let disk = self.disk(resource, sample);
+                disk.map_or_else(missing, disk_details)
             }
             Resource::Network => {
-                let Some(network) = self.network(sample) else {
-                    return missing();
-                };
-                vec![
-                    (tr("Adapter"), network.id.to_string()),
-                    (tr("Receive"), format::rate(network.receive)),
-                    (tr("Send"), format::rate(network.transmit)),
-                    (tr("Link"), format::link_speed(network.link_bits_per_second)),
-                    (tr("Received"), format::bytes(Some(network.total_received))),
-                    (tr("Sent"), format::bytes(Some(network.total_transmitted))),
-                ]
+                let network = self.network(sample);
+                network.map_or_else(missing, network_details)
             }
             Resource::Gpu => {
-                let Some(gpu) = self.gpu(sample) else {
-                    return vec![(tr("Adapter"), tr("No supported GPU found").into())];
-                };
-                let mut details = vec![(tr("Adapter"), gpu.name.to_string())];
-                if gpu.usage.is_none() {
-                    details.push((tr("Utilization"), tr("Not reported").into()));
-                }
-                // macOS shares memory between the GPU and the system, and reports neither.
-                if gpu.memory_used.is_some() || gpu.memory_total.is_some() {
-                    let memory = format::part(gpu.memory_used, gpu.memory_total);
-                    details.push((tr("Memory"), memory));
-                }
-                if gpu.temperature.is_some() {
-                    details.push((tr("Temperature"), format::temperature(gpu.temperature)));
-                }
-                if let Some(fan) = gpu.fan_rpm {
-                    details.push((tr("Fan"), format!("{fan} RPM")));
-                }
-                if let Some(percent) = gpu.power_percent {
-                    let percent = format!("{percent:.0}");
-                    details.push((tr("Power"), tf!("{percent}% of the limit", percent)));
-                }
-                for (name, celsius) in [
-                    (tr("Warns from"), gpu.warning),
-                    (tr("Highest temperature"), gpu.maximum),
-                ] {
-                    if celsius.is_some() {
-                        details.push((name, format::temperature(celsius)));
-                    }
-                }
-                details
+                let missing = || vec![(tr("Adapter"), tr("No supported GPU found").into())];
+                self.gpu(sample).map_or_else(missing, gpu_details)
             }
         }
     }
+}
+
+/// Names with their values.
+type Details = Vec<(&'static str, String)>;
+
+fn cpu_details(info: &SystemInfo, sample: &SystemSample) -> Details {
+    let number = |value: Option<usize>| value.map_or(format::MISSING.into(), |n| n.to_string());
+    let mut details = vec![
+        (tr("Model"), info.cpu_model.clone()),
+        (tr("Cores"), number(info.physical_cores)),
+        (
+            tr("Logical processors"),
+            info.logical_processors.to_string(),
+        ),
+        (tr("Clock"), format::clock(sample.cpu.clock_mhz)),
+        (tr("Kernel time"), format::percent(sample.cpu.kernel)),
+        (tr("Uptime"), format::uptime(sample.uptime_seconds)),
+    ];
+    if sample.cpu.temperature.is_some() {
+        details.push((
+            tr("Temperature"),
+            format::temperature(sample.cpu.temperature),
+        ));
+    }
+    if sample.cpu.power.is_some() {
+        details.push((tr("Package power"), format::watts(sample.cpu.power)));
+    }
+    if let Some(percent) = sample.cpu.performance_limit {
+        let state = if percent < 100.0 {
+            tf!("Held back to {percent}%", percent = format!("{percent:.0}"))
+        } else {
+            tr("None").into()
+        };
+        details.push((tr("Performance limit"), state));
+    }
+    if !sample.cpu.zones.is_empty() {
+        let zones = sample
+            .cpu
+            .zones
+            .iter()
+            .map(|zone| format!("{} {}", zone.name, format::temperature(Some(zone.celsius))));
+        details.push((tr("System zones"), zones.collect::<Vec<_>>().join(", ")));
+    }
+    for (title, kind) in [
+        (tr("Motherboard"), BoardSensorKind::Temperature),
+        (tr("Fans"), BoardSensorKind::Fan),
+        (tr("Voltages"), BoardSensorKind::Voltage),
+    ] {
+        let sensors = board(sample, kind);
+        if !sensors.is_empty() {
+            details.push((title, sensors.join(", ")));
+        }
+    }
+    details
+}
+
+fn memory_details(memory: &MemorySample) -> Details {
+    let name = if cfg!(windows) {
+        tr("Page file")
+    } else {
+        tr("Swap")
+    };
+    let swap = match memory.swap_total {
+        0 => tr("Not configured").into(),
+        total => format::part(memory.swap_used, Some(total)),
+    };
+    let mut details = vec![
+        (tr("Used"), format::bytes(Some(memory.used))),
+        (tr("Available"), format::bytes(Some(memory.available))),
+        (tr("Total"), format::bytes(Some(memory.total))),
+        (name, swap),
+    ];
+    if memory.committed.is_some() {
+        let committed = format::part(memory.committed, memory.commit_limit);
+        details.push((tr("Committed"), committed));
+    }
+    if let Some(reads) = memory.paging {
+        details.push((tr("Paging reads"), format!("{reads:.0}/s")));
+    }
+    for (name, bytes) in [
+        (tr("Standby"), memory.standby),
+        (tr("Modified"), memory.modified),
+        (tr("Free and zero"), memory.free),
+        (tr("Compression store"), memory.compressed),
+    ] {
+        if bytes.is_some() {
+            details.push((name, format::bytes(bytes)));
+        }
+    }
+    details
+}
+
+fn disk_details(disk: &DiskSample) -> Details {
+    let mut details = vec![
+        (tr("Volume"), disk.name.to_string()),
+        (tr("Read"), format::rate(disk.read)),
+        (tr("Write"), format::rate(disk.write)),
+        (tr("Free"), format::bytes(Some(disk.available))),
+        (tr("Capacity"), format::bytes(Some(disk.total))),
+    ];
+    if let Some(response) = disk.response_ms {
+        details.push((tr("Response time"), format!("{response:.1} ms")));
+    }
+    if disk.temperature.is_some() {
+        details.push((tr("Temperature"), format::temperature(disk.temperature)));
+    }
+    if let Some(health) = disk.health {
+        let state = if health.warning {
+            tr("Reports a problem")
+        } else {
+            tr("Good")
+        };
+        details.push((tr("Health"), state.into()));
+        details.push((tr("Life used"), format!("{}%", health.used_percent)));
+        details.push((tr("Spare blocks"), format!("{}%", health.spare_percent)));
+    }
+    details
+}
+
+fn network_details(network: &NetworkSample) -> Details {
+    vec![
+        (tr("Adapter"), network.id.to_string()),
+        (tr("Receive"), format::rate(network.receive)),
+        (tr("Send"), format::rate(network.transmit)),
+        (tr("Link"), format::link_speed(network.link_bits_per_second)),
+        (tr("Received"), format::bytes(Some(network.total_received))),
+        (tr("Sent"), format::bytes(Some(network.total_transmitted))),
+    ]
+}
+
+fn gpu_details(gpu: &GpuSample) -> Details {
+    let mut details = vec![(tr("Adapter"), gpu.name.to_string())];
+    if gpu.usage.is_none() {
+        details.push((tr("Utilization"), tr("Not reported").into()));
+    }
+    // macOS shares memory between the GPU and the system, and reports neither.
+    if gpu.memory_used.is_some() || gpu.memory_total.is_some() {
+        let memory = format::part(gpu.memory_used, gpu.memory_total);
+        details.push((tr("Memory"), memory));
+    }
+    if gpu.temperature.is_some() {
+        details.push((tr("Temperature"), format::temperature(gpu.temperature)));
+    }
+    if let Some(fan) = gpu.fan_rpm {
+        details.push((tr("Fan"), format!("{fan} RPM")));
+    }
+    if let Some(percent) = gpu.power_percent {
+        let percent = format!("{percent:.0}");
+        details.push((tr("Power"), tf!("{percent}% of the limit", percent)));
+    }
+    for (name, celsius) in [
+        (tr("Warns from"), gpu.warning),
+        (tr("Highest temperature"), gpu.maximum),
+    ] {
+        if celsius.is_some() {
+            details.push((name, format::temperature(celsius)));
+        }
+    }
+    details
 }
 
 impl Devices {
@@ -592,6 +601,8 @@ fn with_temperature(text: String, celsius: Option<f32>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use resourcemon_core::DiskHealth;
+
     use super::*;
 
     fn disk(id: &str, active: Option<f32>, read: Option<f64>) -> DiskSample {
@@ -613,6 +624,138 @@ mod tests {
             disks,
             ..Default::default()
         }
+    }
+
+    fn names(details: &[(&'static str, String)]) -> Vec<&'static str> {
+        details.iter().map(|(name, _)| *name).collect()
+    }
+
+    fn value<'a>(details: &'a [(&'static str, String)], name: &str) -> &'a str {
+        let found = details.iter().find(|(known, _)| *known == name);
+        &found.unwrap_or_else(|| panic!("no {name}")).1
+    }
+
+    #[test]
+    fn details_leave_out_what_is_not_known() {
+        let sample = SystemSample {
+            disks: vec![disk("C:", None, None)],
+            networks: vec![NetworkSample::default()],
+            gpus: vec![GpuSample::default()],
+            ..Default::default()
+        };
+        let devices = Devices::new(&Monitoring::default(), &sample);
+        let info = SystemInfo::default();
+        let details = |resource| devices.details(resource, &info, &sample);
+        assert_eq!(details(Resource::Cpu).len(), 6);
+        let memory = details(Resource::Memory);
+        assert_eq!(memory.len(), 4);
+        assert_eq!(memory[3].1, "Not configured");
+        assert_eq!(details(Resource::Disk).len(), 5);
+        assert_eq!(details(Resource::Network).len(), 6);
+        assert_eq!(
+            value(&details(Resource::Gpu), "Utilization"),
+            "Not reported"
+        );
+
+        let nothing = SystemSample::default();
+        let devices = Devices::default();
+        let details = |resource| devices.details(resource, &info, &nothing);
+        for resource in [Resource::Disk, Resource::SecondDisk, Resource::Network] {
+            assert_eq!(value(&details(resource), "Device"), "Not connected");
+        }
+        let gpu = details(Resource::Gpu);
+        assert_eq!(value(&gpu, "Adapter"), "No supported GPU found");
+    }
+
+    #[test]
+    fn details_tell_everything_that_is_known() {
+        let mut disk = disk("C:", Some(1.0), Some(1.0));
+        disk.response_ms = Some(1.25);
+        disk.temperature = Some(40.0);
+        disk.health = Some(DiskHealth {
+            used_percent: 3,
+            spare_percent: 97,
+            warning: true,
+        });
+        let sensor = |kind, name: &str, value| BoardSensor {
+            kind,
+            name: name.into(),
+            value,
+        };
+        let mut sample = SystemSample {
+            disks: vec![disk],
+            gpus: vec![GpuSample {
+                usage: Some(1.0),
+                memory_used: Some(1 << 30),
+                memory_total: Some(2 << 30),
+                temperature: Some(60.0),
+                fan_rpm: Some(900),
+                power_percent: Some(49.6),
+                warning: Some(83.0),
+                maximum: Some(88.0),
+                ..Default::default()
+            }],
+            memory: MemorySample {
+                swap_total: 2 << 30,
+                swap_used: Some(1 << 30),
+                committed: Some(1 << 30),
+                commit_limit: Some(4 << 30),
+                paging: Some(12.4),
+                standby: Some(1),
+                modified: Some(1),
+                free: Some(1),
+                compressed: Some(1),
+                ..Default::default()
+            },
+            board: vec![
+                sensor(BoardSensorKind::Fan, "CPU Fan", 1_240.0),
+                sensor(BoardSensorKind::Voltage, "+12V", 12.096),
+            ],
+            ..Default::default()
+        };
+        sample.cpu.temperature = Some(64.0);
+        sample.cpu.power = Some(88.0);
+        sample.cpu.performance_limit = Some(80.0);
+        sample.cpu.zones = vec![resourcemon_core::ThermalZone {
+            name: "TZ0".into(),
+            celsius: 30.0,
+        }];
+        let devices = Devices::new(&Monitoring::default(), &sample);
+        let info = SystemInfo::default();
+
+        let cpu = devices.details(Resource::Cpu, &info, &sample);
+        assert_eq!(value(&cpu, "Performance limit"), "Held back to 80%");
+        assert!(value(&cpu, "System zones").starts_with("TZ0 "));
+        assert_eq!(value(&cpu, "Fans"), "CPU Fan 1240 RPM");
+        assert_eq!(value(&cpu, "Voltages"), "+12V 12.10 V");
+        assert!(names(&cpu).contains(&"Temperature") && names(&cpu).contains(&"Package power"));
+        assert!(
+            !names(&cpu).contains(&"Motherboard"),
+            "it has no sensor for that"
+        );
+        sample.cpu.performance_limit = Some(100.0);
+        let cpu = devices.details(Resource::Cpu, &info, &sample);
+        assert_eq!(value(&cpu, "Performance limit"), "None");
+
+        let memory = devices.details(Resource::Memory, &info, &sample);
+        assert_eq!(value(&memory, "Paging reads"), "12/s");
+        assert_eq!(memory.len(), 10);
+        assert!(memory[3].1.contains("1.0") && memory[3].1.contains("2.0"));
+
+        let disk = devices.details(Resource::Disk, &info, &sample);
+        assert_eq!(value(&disk, "Health"), "Reports a problem");
+        assert_eq!(value(&disk, "Life used"), "3%");
+        assert_eq!(value(&disk, "Spare blocks"), "97%");
+        assert!(names(&disk).contains(&"Response time"));
+
+        let gpu = devices.details(Resource::Gpu, &info, &sample);
+        assert_eq!(value(&gpu, "Fan"), "900 RPM");
+        assert_eq!(value(&gpu, "Power"), "50% of the limit");
+        assert_eq!(gpu.len(), 7);
+        assert!(
+            !names(&gpu).contains(&"Utilization"),
+            "only when it is missing"
+        );
     }
 
     #[test]

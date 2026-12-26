@@ -1,0 +1,344 @@
+//! The program itself, on this machine's readings but with settings, history and incidents of its own.
+//! `update` is left out, because it asks the network and can install something.
+
+#![allow(clippy::unwrap_used)]
+
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+    time::{Duration, SystemTime},
+};
+
+use resourcemon_core::{Probes, SystemSample, Trend, milliseconds};
+use resourcemon_storage::{Header, Storage};
+use serde_json::Value;
+use tempfile::TempDir;
+
+fn start(folder: &Path, arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_resourcemon"))
+        .args(arguments)
+        .env("RESOURCEMON_SETTINGS", folder.join("settings.toml"))
+        // Otherwise the history of the background service would be read too.
+        .env("ProgramFiles", folder)
+        .output()
+        .unwrap()
+}
+
+fn text(folder: &Path, arguments: &[&str]) -> String {
+    let output = start(folder, arguments);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{arguments:?}: {error}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn json(folder: &Path, arguments: &[&str]) -> Value {
+    let text = text(folder, &[arguments, &["--json"]].concat());
+    serde_json::from_str(&text).unwrap()
+}
+
+/// What a command says when it fails, which it must.
+fn error(folder: &Path, arguments: &[&str]) -> String {
+    let output = start(folder, arguments);
+    assert!(!output.status.success(), "{arguments:?}");
+    assert!(output.stdout.is_empty(), "{arguments:?}");
+    String::from_utf8(output.stderr).unwrap()
+}
+
+fn sample(ago: u64, now: SystemTime, cpu: f32) -> SystemSample {
+    let mut sample = SystemSample {
+        elapsed: 1_000.0 - ago as f64,
+        time: now.checked_sub(Duration::from_secs(ago)),
+        ..Default::default()
+    };
+    sample.cpu.total = Some(cpu);
+    sample
+}
+
+/// Two minutes of processor use at 10%, but 99% a minute ago, as history and as the incident `a.rmincident`.
+fn with_history() -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("settings.toml"), "keep_history = true").unwrap();
+    let now = SystemTime::now();
+    let samples: Vec<SystemSample> = (0..120)
+        .rev()
+        .map(|ago| sample(ago, now, if ago == 60 { 99.0 } else { 10.0 }))
+        .collect();
+    let header = Header {
+        interval_ms: 1_000,
+        reason: "CPU above 90%".into(),
+        resource: "cpu".into(),
+        moment: Some(940.0),
+        ..Default::default()
+    };
+    let file = folder.path().join("captures").join("a.rmincident");
+    header.save(&file, &samples).unwrap();
+    let minute = milliseconds(now) / 60_000;
+    let storage = Storage::open(folder.path(), None, || {});
+    storage.record(header, samples);
+    let trend = Trend {
+        minute,
+        device: "".into(),
+        average: 12.0,
+        least: 10.0,
+        most: 99.0,
+        peak: 0,
+        seconds: 60.0,
+    };
+    storage.save_trends(vec![("cpu_percent", trend)]);
+    storage.save_probes(vec![Probes {
+        minute,
+        target: "gateway.example".into(),
+        replies: 3,
+        timeouts: 1,
+        total: 30.0,
+        slowest: Some(20.0),
+        ..Default::default()
+    }]);
+    // Everything is written once this returns.
+    drop(storage);
+    folder
+}
+
+#[test]
+fn each_resource_has_its_part_of_the_readings() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    std::thread::scope(|scope| {
+        for (command, part) in [
+            ("cpu", "cpu"),
+            ("memory", "memory"),
+            ("gpu", "gpus"),
+            ("disk", "disks"),
+            ("network", "networks"),
+        ] {
+            scope.spawn(move || {
+                let answer = json(folder, &[command]);
+                assert!(!answer[part].is_null(), "{command}: {answer}");
+                let others = ["cpu", "memory", "gpus", "disks", "networks"];
+                let others = others.iter().filter(|other| **other != part);
+                for other in others {
+                    assert!(answer[*other].is_null(), "{command} has {other} too");
+                }
+            });
+        }
+        scope.spawn(move || {
+            let status = json(folder, &["status", "--top", "1"]);
+            assert!(status["memory"]["total_bytes"].as_u64().unwrap() > 0);
+            assert_eq!(status["processes"].as_array().unwrap().len(), 1);
+            let text = text(folder, &["status", "--top", "1"]);
+            assert!(text.contains("Memory") && text.contains("1 of "), "{text}");
+        });
+    });
+}
+
+#[test]
+fn programs_can_be_found_and_measured() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let pid = std::process::id();
+    let own = pid.to_string();
+    let own = own.as_str();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let found = json(folder, &["processes", "--filter", own, "--top", "0"]);
+            let found = found["processes"].as_array().unwrap().clone();
+            assert!(found.iter().any(|one| one["pid"] == pid));
+        });
+        scope.spawn(move || {
+            let measured = json(folder, &["sample", "--seconds", "1", "--pid", own]);
+            assert_eq!(measured["requested_seconds"], 1);
+            let missing = ["sample", "--seconds", "1", "--pid", "4294967295"];
+            assert!(error(folder, &missing).contains("no process with that number"));
+        });
+        scope.spawn(move || {
+            let used = json(folder, &["usage", "--seconds", "1", "--top", "1"]);
+            assert_eq!(used["programs"].as_array().unwrap().len(), 1);
+            let wrong = error(folder, &["usage", "--sort", "size"]);
+            assert!(wrong.contains("cpu-time"), "{wrong}");
+        });
+        scope.spawn(move || {
+            let hardware = json(folder, &["hardware"]);
+            assert_eq!(hardware["architecture"], std::env::consts::ARCH);
+        });
+    });
+}
+
+#[test]
+#[cfg(windows)]
+fn windows_tells_about_services_connections_and_failures() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let port = port.as_str();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let running = ["services", "--state", "running", "--top", "3"];
+            let running = json(folder, &running);
+            let groups = running["groups"].as_array().unwrap();
+            assert_eq!(groups.len(), 3);
+            let mut services = groups
+                .iter()
+                .flat_map(|one| one["services"].as_array().unwrap());
+            assert!(services.all(|one| one["state"] == "running"));
+        });
+        scope.spawn(move || {
+            let own = std::process::id().to_string();
+            assert!(text(folder, &["port", port]).contains(&own));
+            let own = json(folder, &["connections", "--filter", &own]);
+            assert!(own["matching"].as_u64().unwrap() >= 1, "{own}");
+        });
+        scope.spawn(move || {
+            let none = "no program has this name";
+            let startup = json(folder, &["startup", "--filter", none]);
+            assert_eq!(startup["matching"], 0, "{startup}");
+            let crashes = json(folder, &["crashes", "--days", "1", "--filter", none]);
+            assert_eq!(crashes["matching"], 0, "{crashes}");
+            let reliability = json(folder, &["reliability", "--days", "1"]);
+            assert_eq!(reliability["logs"].as_array().unwrap().len(), 2);
+            let failures = ["diagnose", "--symptom", "crash", "--app", none];
+            assert_eq!(json(folder, &failures)["matching"], 0);
+        });
+    });
+}
+
+#[test]
+fn saved_history_is_shown() {
+    let folder = with_history();
+    let folder = folder.path();
+    let history = json(folder, &["history", "--metric", "cpu", "--duration", "5m"]);
+    assert_eq!(history["peak"], 99.0);
+    let moment = json(folder, &["moment"]);
+    assert_eq!(moment["value"], 99.0, "the peak, without a time");
+    let trends = json(folder, &["trends", "--duration", "1h"]);
+    assert_eq!(trends["points"][0]["average"], 12.0);
+    let answers = json(folder, &["network-reliability"]).to_string();
+    assert!(answers.contains(r#""timeouts":1"#), "{answers}");
+    let recorder = json(folder, &["recorder"]);
+    assert_eq!(recorder["saves_detailed_history"], true);
+    assert!(!recorder["newest_detail_utc"].is_null());
+    let growth = json(folder, &["memory-growth"]);
+    assert_eq!(growth["processes"].as_array().unwrap().len(), 0);
+    let usage = json(folder, &["usage-history", "--hours", "2"]);
+    assert_eq!(usage["programs"].as_array().unwrap().len(), 0);
+    assert!(text(folder, &["usage-history", "--days", "2"]).contains("0 programs"));
+    assert!(error(folder, &["history", "--duration", "2h"]).contains("at most one hour"));
+}
+
+#[test]
+fn without_history_a_command_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    for command in [
+        "trends",
+        "usage-history",
+        "network-reliability",
+        "memory-growth",
+    ] {
+        let error = error(folder, &[command]);
+        assert!(error.contains("not saved any history"), "{command}");
+    }
+    assert!(error(folder, &["moment"]).contains("does not save detailed history"));
+    assert_eq!(json(folder, &["rules"])["watching"], false);
+    assert!(error(folder, &["watch", "--json"]).contains("status --json"));
+    assert!(error(folder, &["watch"]).contains("needs a terminal"));
+}
+
+#[test]
+fn incidents_are_listed_compared_and_explained() {
+    let folder = with_history();
+    let folder = folder.path();
+    let file = folder.join("captures").join("a.rmincident");
+    let file = file.to_str().unwrap();
+    let missing = folder.join("none");
+    let missing = missing.to_str().unwrap();
+    let listed = json(folder, &["incidents"]);
+    assert_eq!(listed["incidents"].as_array().unwrap().len(), 1);
+    assert!(error(folder, &["incidents", missing]).contains("There is no folder"));
+
+    let incident = json(folder, &["incident", file]);
+    assert_eq!(incident["moment"]["value"], 99.0);
+    let compared = text(folder, &["compare", file, file]);
+    assert!(compared.contains("99.0%") && compared.contains("+0.0%"));
+    let slow = json(folder, &["diagnose", "--file", file]);
+    assert_eq!(slow["source"], "incident");
+    let with_app = ["diagnose", "--file", file, "--app", "a"];
+    assert!(error(folder, &with_app).contains("only for freeze and crash"));
+    let crash = ["diagnose", "--symptom", "crash", "--file", file];
+    assert!(error(folder, &crash).contains("An incident has no logs"));
+    assert!(error(folder, &["incident", missing]).contains("could not be opened"));
+    assert!(!start(folder, &["import", missing]).status.success());
+}
+
+#[test]
+fn a_recording_becomes_an_incident_that_is_never_replaced() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let file = folder.join("new.rmincident");
+    let arguments = ["record", file.to_str().unwrap(), "--seconds", "2"];
+    assert_eq!(json(folder, &arguments)["observations"], 2);
+    let saved = fs::read(&file).unwrap();
+    error(folder, &arguments);
+    assert_eq!(fs::read(&file).unwrap(), saved);
+    // Without a name it goes to the folder of the app.
+    text(folder, &["record", "--seconds", "1"]);
+    assert_eq!(fs::read_dir(folder.join("captures")).unwrap().count(), 1);
+}
+
+#[test]
+fn a_capture_ends_after_its_time() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let limit = ["--limit", "100", "--hold", "60"];
+    let arguments = [
+        &["capture", "--metric", "memory", "--duration", "2s"][..],
+        &limit,
+    ]
+    .concat();
+    let ended = json(folder, &arguments);
+    assert_eq!(ended["saved"], 0, "{ended}");
+    assert!(!ended["state"].is_null());
+    let missing = folder.join("none");
+    let missing = [&arguments[..], &["--folder", missing.to_str().unwrap()]].concat();
+    assert!(error(folder, &missing).contains("There is no folder"));
+}
+
+#[test]
+fn readings_go_to_csv_files() {
+    let folder = with_history();
+    let folder = folder.path();
+    let export = |kind: &str| -> String {
+        let file = folder.join(format!("{kind}.csv"));
+        let output = file.to_str().unwrap();
+        let arguments = ["export", "--kind", kind, "--output", output];
+        assert!(text(folder, &arguments).starts_with("Saved "));
+        fs::read_to_string(file).unwrap()
+    };
+    let resources = export("resources");
+    assert_eq!(resources.lines().count(), 121, "a head and each sample");
+    assert!(resources.contains("99"));
+    assert!(export("trends").contains("cpu_percent"));
+    assert!(export("processes").contains(&std::process::id().to_string()));
+    assert_eq!(export("programs").lines().count(), 1, "only the head");
+    let usage = export("usage");
+    assert_eq!(
+        usage.lines().count(),
+        2,
+        "the head and the time of no program"
+    );
+    assert!(usage.contains(",false,0,"), "{usage}");
+    if cfg!(windows) {
+        assert!(export("services").lines().count() > 10);
+        export("connections");
+    }
+
+    let file = folder.join("trends.csv");
+    fs::write(&file, "kept").unwrap();
+    let output = file.to_str().unwrap();
+    let arguments = ["export", "--kind", "trends", "--output", output];
+    assert!(error(folder, &arguments).contains("Add --force"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "kept");
+    text(folder, &[&arguments[..], &["--force"]].concat());
+    assert!(fs::read_to_string(&file).unwrap().contains("cpu_percent"));
+}

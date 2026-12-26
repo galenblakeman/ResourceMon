@@ -1299,6 +1299,26 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn common_exception_codes_have_a_name() {
+        for (code, name) in [
+            ("0xC0000005", "access violation"),
+            ("c0000374", "damaged heap"),
+            ("c0000409", "ended itself after an error"),
+            ("c00000fd", "stack overflow"),
+            ("c000001d", "illegal instruction"),
+            ("c0000094", "division by zero"),
+            ("c06d007e", "missing library"),
+            ("e06d7363", "C++ exception"),
+            ("0xe0434352", ".NET exception"),
+            ("80000003", "breakpoint"),
+        ] {
+            assert_eq!(exception(code), Some(name));
+        }
+        assert_eq!(exception("c0000006"), None);
+        assert_eq!(exception(""), None);
+    }
+
     fn sample(second: u64, cpu: Option<f32>) -> SystemSample {
         let mut sample = SystemSample {
             elapsed: second as f64,

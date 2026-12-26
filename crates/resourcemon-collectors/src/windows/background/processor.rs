@@ -30,6 +30,16 @@ enum Maker {
     Intel,
 }
 
+impl Maker {
+    /// The registers with the size of a step and with the energy.
+    fn energy(self) -> [u64; 2] {
+        match self {
+            Self::Amd => AMD_ENERGY,
+            Self::Intel => INTEL_ENERGY,
+        }
+    }
+}
+
 pub struct Processor {
     driver: Driver,
     maker: Maker,
@@ -57,27 +67,27 @@ impl Processor {
     /// Degrees Celsius.
     pub fn temperature(&self) -> Option<f32> {
         match self.maker {
-            Maker::Amd => {
-                let read = || self.driver.ask(s!("ioctl_read_smn"), AMD_TEMPERATURE);
-                amd(self.turns.take(100, read)??)
-            }
-            Maker::Intel => {
-                let read = |register| self.driver.ask(s!("ioctl_read_msr"), register);
-                intel(read(INTEL_PACKAGE)?, read(INTEL_TARGET)?)
-            }
+            Maker::Amd => self.smn(AMD_TEMPERATURE).and_then(amd),
+            Maker::Intel => intel(self.msr(INTEL_PACKAGE)?, self.msr(INTEL_TARGET)?),
         }
     }
 
     /// Watts of the whole package since the last time.
     pub fn power(&mut self) -> Option<f32> {
-        let [unit, energy] = match self.maker {
-            Maker::Amd => AMD_ENERGY,
-            Maker::Intel => INTEL_ENERGY,
-        };
-        let read = |register| self.driver.ask(s!("ioctl_read_msr"), register);
-        let (unit, now) = (read(unit)?, (read(energy)? as u32, Instant::now()));
+        let [unit, energy] = self.maker.energy();
+        let unit = self.msr(unit)?;
+        let now = (self.msr(energy)? as u32, Instant::now());
         let (before, at) = self.energy.replace(now)?;
         watts(unit, before, now.0, now.1 - at)
+    }
+
+    fn msr(&self, register: u64) -> Option<u64> {
+        self.driver.ask(s!("ioctl_read_msr"), register)
+    }
+
+    fn smn(&self, register: u64) -> Option<u64> {
+        let read = || self.driver.ask(s!("ioctl_read_smn"), register);
+        self.turns.take(100, read)?
     }
 }
 

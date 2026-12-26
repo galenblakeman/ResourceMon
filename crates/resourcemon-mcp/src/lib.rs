@@ -1806,6 +1806,28 @@ mod tests {
         sample
     }
 
+    /// Failures of programs that do not exist, so that the logs of this machine do not matter.
+    #[tokio::test]
+    #[cfg(windows)]
+    async fn failures_are_looked_up_in_the_logs() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut client = Client::new(folder.path()).await;
+        let none = "no program has this name";
+        let at = format::utc(SystemTime::now() - Duration::from_secs(60));
+        for asked in [
+            json!({ "symptom": "crash", "app": none }),
+            json!({ "symptom": "freeze", "app": none, "at_utc": at }),
+        ] {
+            let found = client.call("diagnose_system", asked).await.unwrap();
+            assert_eq!(found["matching"], 0, "{found}");
+            assert!(found["resources_missing"].is_string(), "{found}");
+        }
+        // A freeze that goes on is looked at now.
+        let asked = json!({ "symptom": "freeze" });
+        let found = client.call("diagnose_system", asked).await.unwrap();
+        assert!(found["resources"].is_object(), "{found}");
+    }
+
     #[tokio::test]
     async fn the_history_of_the_app_is_read_while_it_writes() {
         let folder = tempfile::tempdir().unwrap();

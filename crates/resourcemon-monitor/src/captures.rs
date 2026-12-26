@@ -669,6 +669,74 @@ mod tests {
     }
 
     #[test]
+    fn each_metric_has_its_reading_in_the_unit_of_its_limit() {
+        let disk = |id: &str, active, response| resourcemon_core::DiskSample {
+            id: id.into(),
+            total: 4 << 30,
+            available: 3 << 30,
+            active: Some(active),
+            response_ms: Some(response),
+            temperature: Some(active + 30.0),
+            ..Default::default()
+        };
+        let mut sample = sample(1, 25.0);
+        sample.cpu.temperature = Some(64.0);
+        sample.cpu.performance_limit = Some(80.0);
+        sample.memory.total = 200;
+        sample.memory.used = 50;
+        sample.memory.committed = Some(30);
+        sample.memory.commit_limit = Some(40);
+        sample.memory.paging = Some(7.0);
+        sample.disks = vec![disk("C:", 10.0, 1.5), disk("D:", 20.0, 2.5)];
+        sample.networks = vec![resourcemon_core::NetworkSample {
+            receive: Some(1e6),
+            transmit: Some(2e6),
+            ..Default::default()
+        }];
+        sample.gpus = vec![resourcemon_core::GpuSample {
+            usage: Some(35.0),
+            temperature: Some(90.0),
+            warning: Some(85.0),
+            ..Default::default()
+        }];
+        let devices = Devices::new(&Monitoring::default(), &sample);
+        let nothing = SystemSample::default();
+        for (metric, expected) in [
+            (Metric::Cpu, 25.0),
+            (Metric::Memory, 25.0),
+            (Metric::Committed, 75.0),
+            (Metric::Paging, 7.0),
+            (Metric::Disk, 10.0),
+            (Metric::SecondDisk, 20.0),
+            (Metric::DiskResponse, 1.5),
+            (Metric::SecondDiskResponse, 2.5),
+            (Metric::DiskSpace, 3.0),
+            (Metric::SecondDiskSpace, 3.0),
+            (Metric::Network, 16.0),
+            (Metric::Gpu, 35.0),
+            (Metric::CpuTemperature, 64.0),
+            (Metric::GpuTemperature, 90.0),
+            (Metric::DiskTemperature, 40.0),
+            (Metric::SecondDiskTemperature, 50.0),
+            (Metric::CpuLimited, 1.0),
+            (Metric::GpuHot, 1.0),
+        ] {
+            assert_eq!(
+                value(metric, &devices, &sample),
+                Some(expected),
+                "{metric:?}"
+            );
+            let missing = value(metric, &devices, &nothing);
+            if metric != Metric::Memory {
+                assert_eq!(missing, None, "{metric:?} is unavailable, not zero");
+            }
+        }
+        assert_eq!(value(Metric::ProgramCpu, &devices, &sample), None);
+        sample.disks[0].total = 0;
+        assert_eq!(value(Metric::DiskSpace, &devices, &sample), None);
+    }
+
+    #[test]
     fn a_busy_time_is_saved_with_what_came_before_and_after() {
         let folder = tempfile::tempdir().unwrap();
         let settings = settings(Rule::defaults());

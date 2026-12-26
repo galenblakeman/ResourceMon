@@ -6,6 +6,7 @@
 
 use std::{
     os::windows::process::CommandExt,
+    path::Path,
     process::Command,
     thread::sleep,
     time::{Duration, Instant},
@@ -63,18 +64,32 @@ pub fn ask(name: &str, action: ServiceAction, host: Option<ProcessKey>) -> Resul
     let (action, _) = action.ok_or("it is not known")?;
     let host = host.unwrap_or(ProcessKey { pid: 0, started: 0 });
     let (pid, started) = (host.pid.to_string(), host.started.to_string());
-    let status = Command::new(&program)
-        .args([ARGUMENT, action, name, &pid, &started])
+    let arguments = [ARGUMENT, action, name, &pid, &started];
+    told(run(&program, arguments).map_err(|error| error.to_string())?)
+}
+
+/// Runs a program without a window, and again with administrator rights if it lacks them. Returns its exit code.
+fn run(program: &Path, arguments: [&str; 5]) -> std::io::Result<u32> {
+    let status = Command::new(program)
+        .args(arguments)
         .creation_flags(CREATE_NO_WINDOW.0)
-        .status()
-        .map_err(|error| error.to_string())?;
-    let mut code = status.code().unwrap_or(-1) as u32;
-    if code == ERROR_ACCESS_DENIED.0 {
-        let arguments = format!("{ARGUMENT} {action} \"{name}\" {pid} {started}");
-        code = elevated(&program.to_string_lossy(), &arguments).unwrap_or_else(|error| {
-            WIN32_ERROR::from_error(&error).map_or(u32::MAX, |code| code.0)
-        });
+        .status()?;
+    let code = status.code().unwrap_or(-1) as u32;
+    if code != ERROR_ACCESS_DENIED.0 {
+        return Ok(code);
     }
+    let [argument, action, name, pid, started] = arguments;
+    let arguments = format!("{argument} {action} \"{name}\" {pid} {started}");
+    let done = elevated(&program.to_string_lossy(), &arguments);
+    Ok(
+        done.unwrap_or_else(|error| {
+            WIN32_ERROR::from_error(&error).map_or(u32::MAX, |code| code.0)
+        }),
+    )
+}
+
+/// What an exit code of [`helper`] means.
+fn told(code: u32) -> Result<(), String> {
     match WIN32_ERROR(code) {
         WIN32_ERROR(0) => Ok(()),
         ERROR_CANCELLED => Err("the permission was not given".into()),
@@ -149,14 +164,7 @@ fn execute(name: &str, action: ServiceAction, host: ProcessKey) -> windows::core
         unsafe { OpenServiceW(manager.0, PCWSTR(name.as_ptr()), access) }.map(Handle)
     };
     // What can be refused without any rights is refused before Windows asks for them.
-    let service = open(SERVICE_QUERY_STATUS)?;
-    let now = status(&service)?;
-    let right = if action == ServiceAction::Start {
-        now.dwCurrentState == SERVICE_STOPPED
-    } else {
-        runs(&now, host)
-    };
-    if !right {
+    if !fits(&status(&open(SERVICE_QUERY_STATUS)?)?, action, host) {
         return Err(ERROR_RETRY.into());
     }
     let service = open(match action {
@@ -165,21 +173,7 @@ fn execute(name: &str, action: ServiceAction, host: ProcessKey) -> windows::core
         ServiceAction::Restart => SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_STOP,
     })?;
     if action != ServiceAction::Start {
-        // SAFETY: has no preconditions. The handle belongs to `process` alone, which keeps the ID from being reused.
-        let process: Owned<HANDLE> = unsafe {
-            Owned::new(OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION,
-                false,
-                host.pid,
-            )?)
-        };
-        if end::created(*process)? != host.started || !runs(&status(&service)?, host) {
-            return Err(ERROR_RETRY.into());
-        }
-        let mut answer = SERVICE_STATUS::default();
-        // SAFETY: the handle allows this, and the answer outlives the call.
-        unsafe { ControlService(service.0, SERVICE_CONTROL_STOP, &mut answer) }?;
-        wait(&service, SERVICE_STOPPED)?;
+        stop(&service, host)?;
     }
     if action != ServiceAction::Stop {
         // SAFETY: the handle allows this.
@@ -187,6 +181,32 @@ fn execute(name: &str, action: ServiceAction, host: ProcessKey) -> windows::core
         wait(&service, SERVICE_RUNNING)?;
     }
     Ok(())
+}
+
+/// Whether a service is still as it was when someone chose this.
+fn fits(now: &SERVICE_STATUS_PROCESS, action: ServiceAction, host: ProcessKey) -> bool {
+    match action {
+        ServiceAction::Start => now.dwCurrentState == SERVICE_STOPPED,
+        ServiceAction::Stop | ServiceAction::Restart => runs(now, host),
+    }
+}
+
+fn stop(service: &Handle, host: ProcessKey) -> windows::core::Result<()> {
+    // SAFETY: has no preconditions. The handle belongs to `process` alone, which keeps the ID from being reused.
+    let process: Owned<HANDLE> = unsafe {
+        Owned::new(OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION,
+            false,
+            host.pid,
+        )?)
+    };
+    if end::created(*process)? != host.started || !runs(&status(service)?, host) {
+        return Err(ERROR_RETRY.into());
+    }
+    let mut answer = SERVICE_STATUS::default();
+    // SAFETY: the handle allows this, and the answer outlives the call.
+    unsafe { ControlService(service.0, SERVICE_CONTROL_STOP, &mut answer) }?;
+    wait(service, SERVICE_STOPPED)
 }
 
 fn runs(status: &SERVICE_STATUS_PROCESS, host: ProcessKey) -> bool {
@@ -252,6 +272,67 @@ mod tests {
         for name in ["", "a\" --x \"", "a\\b", "a/b"] {
             assert!(ask(name, ServiceAction::Start, None).is_err());
         }
+    }
+
+    #[test]
+    fn exit_codes_are_told_in_words() {
+        assert_eq!(told(0), Ok(()));
+        for (code, words) in [
+            (ERROR_CANCELLED, "the permission was not given"),
+            (ERROR_RETRY, "it changed in the meantime"),
+            (
+                ERROR_SERVICE_REQUEST_TIMEOUT,
+                "it did not finish within 30 seconds",
+            ),
+        ] {
+            assert_eq!(told(code.0), Err(words.into()));
+        }
+        let other = told(ERROR_INVALID_PARAMETER.0).unwrap_err();
+        assert!(
+            !other.is_empty() && !other.ends_with(['.', '\n']),
+            "{other}"
+        );
+    }
+
+    #[test]
+    fn a_service_must_be_as_it_was_when_someone_chose() {
+        let host = ProcessKey { pid: 7, started: 1 };
+        let now = |state, pid| SERVICE_STATUS_PROCESS {
+            dwCurrentState: state,
+            dwProcessId: pid,
+            ..Default::default()
+        };
+        let stopped = now(SERVICE_STOPPED, 0);
+        assert!(fits(&stopped, ServiceAction::Start, NOBODY));
+        assert!(!fits(&stopped, ServiceAction::Stop, NOBODY));
+        for state in [SERVICE_RUNNING, SERVICE_PAUSED] {
+            assert!(!fits(&now(state, 7), ServiceAction::Start, host));
+            assert!(fits(&now(state, 7), ServiceAction::Stop, host));
+            assert!(!fits(&now(state, 8), ServiceAction::Restart, host));
+        }
+    }
+
+    /// Only reads: the handles cannot start or stop anything.
+    #[test]
+    fn waiting_ends_when_the_state_is_reached_or_cannot_be() {
+        // SAFETY: no pointers are passed.
+        let manager = unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) };
+        let manager = Handle(manager.unwrap());
+        let open = |name: &str| {
+            let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            // SAFETY: the name ends with zero and outlives the call.
+            unsafe { OpenServiceW(manager.0, PCWSTR(name.as_ptr()), SERVICE_QUERY_STATUS) }
+                .map(Handle)
+        };
+        wait(&open("EventLog").unwrap(), SERVICE_RUNNING).unwrap();
+        let services = super::super::services::read().unwrap();
+        let stopped = services
+            .iter()
+            .filter(|one| one.state == resourcemon_core::STOPPED)
+            .find_map(|one| open(&one.name).ok())
+            .expect("some service is always stopped");
+        wait(&stopped, SERVICE_STOPPED).unwrap();
+        assert!(wait(&stopped, SERVICE_RUNNING).is_err(), "it gave up");
     }
 
     /// Nothing here changes a service: each request is refused before it is sent.

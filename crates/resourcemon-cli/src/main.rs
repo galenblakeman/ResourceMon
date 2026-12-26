@@ -14,8 +14,8 @@ use std::{
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{
-    Collector, Connections, Events, History, ProcessQuery, ProcessSample, Snapshot, SortKey,
-    milliseconds,
+    Collector, Connections, Events, History, ProcessQuery, ProcessSample, Service, Snapshot,
+    SortKey, milliseconds,
 };
 use resourcemon_monitor::{
     Devices, Monitoring, captures, csv, dates, diagnosis, format, hardware,
@@ -156,6 +156,13 @@ enum Command {
         #[arg(value_parser = clap::value_parser!(u16).range(1..))]
         port: u16,
     },
+    #[command(flatten)]
+    Kept(Kept),
+}
+
+/// The commands about what was recorded, and those that record. The help lists them after the others.
+#[derive(Subcommand)]
+enum Kept {
     /// Detailed history of the last hour, if the app saves it
     History {
         #[command(flatten)]
@@ -416,35 +423,33 @@ fn main() -> ExitCode {
     }
 }
 
+/// What a command found, and how to write it as text.
+type Answer = (Result<Value, String>, fn(&Value) -> String);
+
 fn run(cli: &Cli) -> Result<String, String> {
     let now = SystemTime::now();
     let monitor = Command::Watch(watch::Watch::default());
-    let (value, text): (Value, fn(&Value) -> String) = match cli
-        .command
-        .as_ref()
-        .unwrap_or(&monitor)
-    {
+    let answer: Answer = match cli.command.as_ref().unwrap_or(&monitor) {
         Command::Watch(_) if cli.json => {
             return Err("The monitor has no JSON. Use `resourcemon status --json`.".into());
         }
         Command::Watch(chosen) => return watch::run(chosen),
         Command::Status(chosen) => return status(chosen, cli.json),
-        Command::Cpu => (section("cpu")?, text::cpu),
-        Command::Memory => (section("memory")?, text::memory),
-        Command::Gpu => (section("gpus")?, text::gpus),
-        Command::Disk => (section("disks")?, text::disks),
-        Command::Network => (section("networks")?, text::networks),
-        Command::Processes(chosen) => (processes(&live()?, chosen), text::processes),
+        Command::Kept(kept) => return run_kept(kept, cli.json, now),
+        Command::Update { install } => (newer(*install), text::update),
+        Command::Cpu => (section("cpu"), text::cpu),
+        Command::Memory => (section("memory"), text::memory),
+        Command::Gpu => (section("gpus"), text::gpus),
+        Command::Disk => (section("disks"), text::disks),
+        Command::Network => (section("networks"), text::networks),
+        Command::Processes(chosen) => {
+            (live().map(|live| processes(&live, chosen)), text::processes)
+        }
         Command::Connections {
             filter,
             top,
             endpoints,
-        } => {
-            let connections = connections()?;
-            let page = first(*top);
-            let value = report::connections(&connections, &running()?, filter, page, *endpoints);
-            (value, text::connections)
-        }
+        } => (connected(filter, *top, *endpoints), text::connections),
         Command::Services {
             sort,
             filter,
@@ -452,163 +457,76 @@ fn run(cli: &Cli) -> Result<String, String> {
             top,
             without_workers,
         } => {
-            let services = resourcemon_collectors::services();
-            let services = services.ok_or("This system has no Windows services.")?;
-            let live = live()?;
             let asked = report::Services {
                 sort,
                 filter,
                 state: state.as_deref(),
                 workers: !without_workers,
             };
-            let processes = list(&live);
-            let page = first(*top);
-            let value = report::services(live.system.time, &services, processes, &asked, page)?;
-            (value, text::services)
+            (services(&asked, *top), text::services)
         }
-        Command::Usage { seconds, chosen } => (usage(*seconds, chosen)?, text::usage),
+        Command::Usage { seconds, chosen } => (usage(*seconds, chosen), text::usage),
         Command::UsageHistory {
             hours,
             days,
             ending,
             chosen,
-        } => {
-            let range = match hours {
-                Some(hours) => dates::last_hours(*hours),
-                None => {
-                    let last = ending.unwrap_or_else(dates::today);
-                    dates::days(dates::days_before(last, days - 1), last)?
-                }
-            };
-            let value = report::saved_usage(&Saved::open()?, range, &chosen.asked())?;
-            (value, text::usage)
-        }
+        } => (past_usage(*hours, *days, *ending, chosen), text::usage),
         Command::Startup {
             filter,
             windows_tasks,
-        } => {
-            let startup = resourcemon_collectors::startup();
-            let startup = startup.ok_or("ResourceMon can list these only on Windows yet.")?;
-            let value = report::startup(&startup, filter, *windows_tasks, first(0));
-            (value, text::startup)
-        }
-        Command::Hardware => {
-            let live = live()?;
-            let found = resourcemon_collectors::hardware();
-            let value = hardware::answer(&found, &live.info, &live.system);
-            (value, |answer| {
-                hardware::as_text(&hardware::sections(answer))
-            })
-        }
-        Command::Crashes { days, filter } => {
-            let value = report::crashes(&events(*days)?, filter, first(0));
-            (value, text::crashes)
-        }
+        } => (startup(filter, *windows_tasks), text::startup),
+        Command::Hardware => (found_hardware(), |answer| {
+            hardware::as_text(&hardware::sections(answer))
+        }),
+        Command::Crashes { days, filter } => (
+            events(*days).map(|events| report::crashes(&events, filter, first(0))),
+            text::crashes,
+        ),
         Command::Reliability { days } => (
-            report::reliability(&events(*days)?, first(0)),
+            events(*days).map(|events| report::reliability(&events, first(0))),
             text::reliability,
         ),
-        Command::NetworkReliability { duration } => {
-            let (from, to) = minutes(*duration, now);
-            let saved = Saved::open()?;
-            let answers = saved.reader()?.probes(from, to)?;
-            let value = report::network_reliability(&answers, &saved.settings, (from, to));
-            (value, text::network_reliability)
-        }
-        Command::MemoryGrowth => {
-            let saved = Saved::open()?;
-            let growing = saved.reader()?.growing()?;
-            let value = report::memory_growth(&growing, &running()?, &saved.settings, usize::MAX);
-            (value, text::memory_growth)
-        }
-        Command::Port { port } => (
-            report::port(&connections()?, &running()?, *port),
-            text::port,
+        Command::NetworkReliability { duration } => (
+            network_reliability(minutes(*duration, now)),
+            text::network_reliability,
         ),
-        Command::History { metric, duration } => {
-            let (history, devices) = detail(*duration, now)?;
-            let all = Page {
-                offset: 0,
-                limit: usize::MAX,
-                top: 0,
-            };
-            let range = (-duration.as_secs_f64(), 0.0);
-            let value = report::history(&history, &devices, metric.metric, range, all);
-            (report::now(value), text::history)
+        Command::MemoryGrowth => (memory_growth(), text::memory_growth),
+        Command::Port { port } => (port_owner(*port), text::port),
+    };
+    shown(answer, cli.json)
+}
+
+fn run_kept(kept: &Kept, as_json: bool, now: SystemTime) -> Result<String, String> {
+    let answer: Answer = match kept {
+        Kept::History { metric, duration } => {
+            (history(metric.metric, *duration, now), text::history)
         }
-        Command::Moment(chosen) => {
-            let (history, devices) = detail(MAX_DETAIL, now)?;
-            let at = chosen.at.at.map(|at| seconds_since(at, now));
-            let measure = chosen.metric.metric;
-            let moment = report::moment(&history, &devices, measure, at, chosen.at.top);
-            let moment = moment.ok_or("Nothing was recorded at that time.")?;
-            (report::now(moment), text::moment)
+        Kept::Moment(chosen) => (moment(chosen, now), text::moment),
+        Kept::Trends { metric, duration } => {
+            (trends(metric.metric, minutes(*duration, now)), text::trends)
         }
-        Command::Trends { metric, duration } => {
-            let (from, to) = minutes(*duration, now);
-            let measure = metric.metric;
-            let trends = Saved::open()?.reader()?.trends(MEASURES[measure].0, from)?;
-            let value = report::trends(measure, &trends, (from, to), to, usize::MAX);
-            (report::now(value), text::trends)
-        }
-        Command::Incidents { folder } => {
-            let folder = match folder {
-                Some(folder) if !folder.is_dir() => {
-                    return Err(format!("There is no folder {}.", folder.display()));
-                }
-                Some(folder) => folder.clone(),
-                None => Saved::open()?.captures(),
-            };
-            let value = report::incidents(&captures::list(&folder)?, usize::MAX);
-            (report::now(value), text::incidents)
-        }
-        Command::Update { install } => {
-            let newer = update::check()?;
-            if let (true, Some(version)) = (*install, newer) {
-                update::install(version, false)?;
-            }
-            let value = serde_json::json!({
-                "version": update::Version::current().to_string(),
-                "newer_version": newer.map(|version| version.to_string()),
-                "page": update::PAGE,
-                "installing": *install && newer.is_some(),
-            });
-            (report::now(value), text::update)
-        }
-        Command::Import { file } => {
-            let path = captures::import(file, &Saved::open()?.captures())?;
-            let value = serde_json::json!({ "file": path.display().to_string() });
-            let text = |value: &Value| format!("Saved {}\n", value["file"].as_str().unwrap_or(""));
-            (report::now(value), text)
-        }
-        Command::Incident { file, metric, at } => (incident(file, *metric, at)?, text::incident),
-        Command::Compare {
+        Kept::Incidents { folder } => (incidents(folder.as_deref()), text::incidents),
+        Kept::Incident { file, metric, at } => (incident(file, *metric, at), text::incident),
+        Kept::Import { file } => (import(file), |value| {
+            format!("Saved {}\n", value["file"].as_str().unwrap_or(""))
+        }),
+        Kept::Compare {
             first,
             second,
             metric,
-        } => {
-            let recordings = [recording(first)?, recording(second)?];
-            let value = report::compare_incidents(recordings, *metric)?;
-            (report::now(value), text::compare)
-        }
-        Command::Sample { seconds, pid } => (sample(*seconds, *pid)?, text::sample),
-        Command::Diagnose {
+        } => (compare(first, second, *metric), text::compare),
+        Kept::Sample { seconds, pid } => (sample(*seconds, *pid), text::sample),
+        Kept::Diagnose {
             symptom: Symptom::Slow,
             app,
             at,
             file,
-        } => {
-            if !app.is_empty() {
-                return Err(
-                    "--app is only for freeze and crash. For a slow app use details.".into(),
-                );
-            }
-            (
-                report::now(slowness(at.as_ref(), file.as_deref(), now)?),
-                text::diagnosis,
-            )
-        }
-        Command::Diagnose {
+        } => (
+            slowness(app, *at, file.as_deref(), now).map(report::now),
+            text::diagnosis,
+        ),
+        Kept::Diagnose {
             symptom,
             app,
             at,
@@ -618,49 +536,200 @@ fn run(cli: &Cli) -> Result<String, String> {
                 return Err("An incident has no logs. Use --file without a symptom.".into());
             }
             let freezes = *symptom == Symptom::Freeze;
-            (failures(freezes, app, *at, now)?, text::failures)
+            (failures(freezes, app, *at, now), text::failures)
         }
-        Command::Record {
+        Kept::Record {
             file,
             seconds,
             metric,
-        } => {
-            let path = match file {
-                Some(file) => recent::new_file(file)?.to_owned(),
-                None => recent::new_path(&Saved::open()?.captures())?,
-            };
-            let (recent, last) = collect(*seconds, |_, _| true)?;
-            let measure = metric.metric;
-            let value = recent::save(
-                &recent.history,
-                ALL,
-                measure,
-                &last.info,
-                INTERVAL,
-                &path,
-                resourcemon_collectors::events,
-            )?;
-            eprintln!("Saved {}", path.display());
-            (report::now(value), text::recorded)
-        }
-        Command::Capture(chosen) => (capture(chosen)?, text::captured),
-        Command::Rules => {
-            let rules = report::rules(&Saved::open()?.settings);
-            (report::now(rules), text::rules)
-        }
-        Command::Recorder => (report::recorder(&Saved::open()?, now)?, text::recorder),
-        Command::Export {
+        } => (
+            record(file.as_deref(), *seconds, metric.metric),
+            text::recorded,
+        ),
+        Kept::Capture(chosen) => (capture(chosen), text::captured),
+        Kept::Rules => (
+            Saved::open().map(|saved| report::now(report::rules(&saved.settings))),
+            text::rules,
+        ),
+        Kept::Recorder => (
+            Saved::open().and_then(|saved| report::recorder(&saved, now)),
+            text::recorder,
+        ),
+        Kept::Export {
             kind,
             duration,
             output,
             force,
         } => return export(*kind, *duration, output, *force, now),
     };
-    Ok(if cli.json { json(&value) } else { text(&value) })
+    shown(answer, as_json)
+}
+
+fn shown((value, text): Answer, as_json: bool) -> Result<String, String> {
+    let value = value?;
+    Ok(if as_json { json(&value) } else { text(&value) })
 }
 
 fn json(value: &Value) -> String {
     format!("{value:#}\n")
+}
+
+fn newer(install: bool) -> Result<Value, String> {
+    let newer = update::check()?;
+    if let (true, Some(version)) = (install, newer) {
+        update::install(version, false)?;
+    }
+    Ok(report::now(serde_json::json!({
+        "version": update::Version::current().to_string(),
+        "newer_version": newer.map(|version| version.to_string()),
+        "page": update::PAGE,
+        "installing": install && newer.is_some(),
+    })))
+}
+
+fn connected(filter: &str, top: usize, endpoints: bool) -> Result<Value, String> {
+    let connections = connections()?;
+    let page = first(top);
+    Ok(report::connections(
+        &connections,
+        &running()?,
+        filter,
+        page,
+        endpoints,
+    ))
+}
+
+fn port_owner(port: u16) -> Result<Value, String> {
+    Ok(report::port(&connections()?, &running()?, port))
+}
+
+fn windows_services() -> Result<Vec<Service>, String> {
+    resourcemon_collectors::services().ok_or("This system has no Windows services.".into())
+}
+
+fn services(asked: &report::Services, top: usize) -> Result<Value, String> {
+    let services = windows_services()?;
+    let live = live()?;
+    let page = first(top);
+    report::services(live.system.time, &services, list(&live), asked, page)
+}
+
+fn past_usage(
+    hours: Option<u32>,
+    days: u32,
+    ending: Option<dates::Date>,
+    chosen: &Programs,
+) -> Result<Value, String> {
+    let range = match hours {
+        Some(hours) => dates::last_hours(hours),
+        None => {
+            let last = ending.unwrap_or_else(dates::today);
+            dates::days(dates::days_before(last, days - 1), last)?
+        }
+    };
+    report::saved_usage(&Saved::open()?, range, &chosen.asked())
+}
+
+fn startup(filter: &str, windows_tasks: bool) -> Result<Value, String> {
+    let startup = resourcemon_collectors::startup();
+    let startup = startup.ok_or("ResourceMon can list these only on Windows yet.")?;
+    Ok(report::startup(&startup, filter, windows_tasks, first(0)))
+}
+
+fn found_hardware() -> Result<Value, String> {
+    let live = live()?;
+    let found = resourcemon_collectors::hardware();
+    Ok(hardware::answer(&found, &live.info, &live.system))
+}
+
+fn network_reliability((from, to): (i64, i64)) -> Result<Value, String> {
+    let saved = Saved::open()?;
+    let answers = saved.reader()?.probes(from, to)?;
+    Ok(report::network_reliability(
+        &answers,
+        &saved.settings,
+        (from, to),
+    ))
+}
+
+fn memory_growth() -> Result<Value, String> {
+    let saved = Saved::open()?;
+    let growing = saved.reader()?.growing()?;
+    Ok(report::memory_growth(
+        &growing,
+        &running()?,
+        &saved.settings,
+        usize::MAX,
+    ))
+}
+
+fn history(measure: usize, duration: Duration, now: SystemTime) -> Result<Value, String> {
+    let (history, devices) = detail(duration, now)?;
+    let range = (-duration.as_secs_f64(), 0.0);
+    let value = report::history(&history, &devices, measure, range, first(0));
+    Ok(report::now(value))
+}
+
+fn moment(chosen: &Moment, now: SystemTime) -> Result<Value, String> {
+    let (history, devices) = detail(MAX_DETAIL, now)?;
+    let at = chosen.at.at.map(|at| seconds_since(at, now));
+    let measure = chosen.metric.metric;
+    let moment = report::moment(&history, &devices, measure, at, chosen.at.top);
+    Ok(report::now(
+        moment.ok_or("Nothing was recorded at that time.")?,
+    ))
+}
+
+fn trends(measure: usize, (from, to): (i64, i64)) -> Result<Value, String> {
+    let trends = Saved::open()?.reader()?.trends(MEASURES[measure].0, from)?;
+    let value = report::trends(measure, &trends, (from, to), to, usize::MAX);
+    Ok(report::now(value))
+}
+
+/// The folder with incidents: another one that exists, or that of the app.
+fn captures_folder(other: Option<&Path>) -> Result<PathBuf, String> {
+    match other {
+        Some(folder) if !folder.is_dir() => {
+            Err(format!("There is no folder {}.", folder.display()))
+        }
+        Some(folder) => Ok(folder.to_owned()),
+        None => Ok(Saved::open()?.captures()),
+    }
+}
+
+fn incidents(folder: Option<&Path>) -> Result<Value, String> {
+    let incidents = captures::list(&captures_folder(folder)?)?;
+    Ok(report::now(report::incidents(&incidents, usize::MAX)))
+}
+
+fn import(file: &Path) -> Result<Value, String> {
+    let path = captures::import(file, &Saved::open()?.captures())?;
+    let value = serde_json::json!({ "file": path.display().to_string() });
+    Ok(report::now(value))
+}
+
+fn compare(first: &Path, second: &Path, metric: Option<usize>) -> Result<Value, String> {
+    let recordings = [recording(first)?, recording(second)?];
+    report::compare_incidents(recordings, metric).map(report::now)
+}
+
+fn record(file: Option<&Path>, seconds: u32, measure: usize) -> Result<Value, String> {
+    let path = match file {
+        Some(file) => recent::new_file(file)?.to_owned(),
+        None => recent::new_path(&Saved::open()?.captures())?,
+    };
+    let (recent, last) = collect(seconds, |_, _| true)?;
+    let value = recent::save(
+        &recent.history,
+        ALL,
+        measure,
+        &last.info,
+        INTERVAL,
+        &path,
+        resourcemon_collectors::events,
+    )?;
+    eprintln!("Saved {}", path.display());
+    Ok(report::now(value))
 }
 
 /// Seconds from `now` until a time, so negative before.
@@ -737,13 +806,7 @@ fn capture(chosen: &Capture) -> Result<Value, String> {
     let settings = Saved::open().map_or_else(|_| Monitoring::default(), |saved| saved.settings);
     let (metric, program, addresses) = (&chosen.metric, &chosen.program, settings.probed());
     let rule = recent::rule(metric, chosen.limit, chosen.hold, program, addresses)?;
-    let folder = match &chosen.folder {
-        Some(folder) if !folder.is_dir() => {
-            return Err(format!("There is no folder {}.", folder.display()));
-        }
-        Some(folder) => folder.clone(),
-        None => Saved::open()?.captures(),
-    };
+    let folder = captures_folder(chosen.folder.as_deref())?;
     let watch = Watch::new(
         folder.clone(),
         &settings,
@@ -842,12 +905,16 @@ fn events_between(since: Duration, until: Duration) -> Result<Events, String> {
 }
 
 fn slowness(
-    at: Option<&SystemTime>,
+    app: &str,
+    at: Option<SystemTime>,
     file: Option<&Path>,
     now: SystemTime,
 ) -> Result<Value, String> {
+    if !app.is_empty() {
+        return Err("--app is only for freeze and crash. For a slow app use details.".into());
+    }
     match (at, file) {
-        (Some(at), _) => diagnosis::past(&Saved::open()?, *at, now),
+        (Some(at), _) => diagnosis::past(&Saved::open()?, at, now),
         (None, Some(file)) => diagnosis::incident(recording(file)?),
         (None, None) => {
             let (recent, last) = collect(5, |_, _| true)?;
@@ -886,7 +953,7 @@ fn failures(
     let events = events_between(since, until)?;
     let resources = |moment| match moment {
         // A freeze that goes on is not in the logs yet.
-        _ if freezes && at.is_none() && app.is_empty() => slowness(None, None, now),
+        _ if freezes && at.is_none() && app.is_empty() => slowness(app, None, None, now),
         Some(moment) => diagnosis::past(&Saved::open()?, moment, now),
         None => Err("There is no moment to look at.".into()),
     };
@@ -969,8 +1036,15 @@ fn export(
             output.display()
         ));
     }
+    let text = exported(kind, duration, now)?;
+    settings::replace(output, text.as_bytes())
+        .map_err(|error| format!("{} could not be written: {error}.", output.display()))?;
+    Ok(format!("Saved {}.\n", output.display()))
+}
+
+fn exported(kind: Kind, duration: Duration, now: SystemTime) -> Result<String, String> {
     let range = (-duration.as_secs_f64(), 0.0);
-    let text = match kind {
+    Ok(match kind {
         Kind::Resources => {
             let (history, devices) = detail(duration, now)?;
             csv::resources(&history, &devices, range.0, range.1)
@@ -981,8 +1055,7 @@ fn export(
             csv::processes(list(&live), live.system.time)
         }
         Kind::Services => {
-            let services = resourcemon_collectors::services();
-            let services = services.ok_or("This system has no Windows services.")?;
+            let services = windows_services()?;
             let live = live()?;
             csv::services(&services, list(&live), live.system.time)
         }
@@ -1002,10 +1075,7 @@ fn export(
                 .map(|(key, _, _)| Ok((*key, reader.trends(key, from)?)));
             csv::trends(&all.collect::<Result<Vec<_>, String>>()?)
         }
-    };
-    settings::replace(output, text.as_bytes())
-        .map_err(|error| format!("{} could not be written: {error}.", output.display()))?;
-    Ok(format!("Saved {}.\n", output.display()))
+    })
 }
 
 #[cfg(test)]

@@ -199,23 +199,27 @@ fn module(row: &Row) -> MemoryModule {
     MemoryModule {
         slot: row.text("DeviceLocator"),
         bytes: row.positive("Capacity"),
-        // From the standard SMBIOS 3.7, section 7.18.2.
-        kind: match row.number("SMBIOSMemoryType") {
-            Some(20) => Some("DDR"),
-            Some(21) => Some("DDR2"),
-            Some(24) => Some("DDR3"),
-            Some(26) => Some("DDR4"),
-            Some(27) => Some("LPDDR"),
-            Some(28) => Some("LPDDR2"),
-            Some(29) => Some("LPDDR3"),
-            Some(30) => Some("LPDDR4"),
-            Some(34) => Some("DDR5"),
-            Some(35) => Some("LPDDR5"),
-            _ => None,
-        },
+        kind: row.number("SMBIOSMemoryType").and_then(memory_kind),
         speed: row.positive("ConfiguredClockSpeed"),
         maker: row.text("Manufacturer"),
         part: row.text("PartNumber"),
+    }
+}
+
+/// From the standard SMBIOS 3.7, section 7.18.2.
+fn memory_kind(number: u64) -> Option<&'static str> {
+    match number {
+        20 => Some("DDR"),
+        21 => Some("DDR2"),
+        24 => Some("DDR3"),
+        26 => Some("DDR4"),
+        27 => Some("LPDDR"),
+        28 => Some("LPDDR2"),
+        29 => Some("LPDDR3"),
+        30 => Some("LPDDR4"),
+        34 => Some("DDR5"),
+        35 => Some("LPDDR5"),
+        _ => None,
     }
 }
 
@@ -246,20 +250,7 @@ fn drive(disk: &Row, disks: &[Row], physical: &Rows, partitions: &Rows) -> Drive
             Some(4) => Some("SSD"),
             _ => None,
         },
-        bus: match disk.number("BusType") {
-            Some(1) => Some("SCSI"),
-            Some(3) => Some("ATA"),
-            Some(7) => Some("USB"),
-            Some(8) => Some("RAID"),
-            Some(9) => Some("iSCSI"),
-            Some(10) => Some("SAS"),
-            Some(11) => Some("SATA"),
-            Some(12) => Some("SD"),
-            Some(14 | 15) => Some("virtual"),
-            Some(16) => Some("Storage Spaces"),
-            Some(17) => Some("NVMe"),
-            _ => None,
-        },
+        bus: disk.number("BusType").and_then(bus),
         health: match known.and_then(|row| row.number("HealthStatus")) {
             Some(0) => Some("healthy"),
             Some(1) => Some("warning"),
@@ -267,6 +258,23 @@ fn drive(disk: &Row, disks: &[Row], physical: &Rows, partitions: &Rows) -> Drive
             _ => None,
         },
         letters,
+    }
+}
+
+fn bus(number: u64) -> Option<&'static str> {
+    match number {
+        1 => Some("SCSI"),
+        3 => Some("ATA"),
+        7 => Some("USB"),
+        8 => Some("RAID"),
+        9 => Some("iSCSI"),
+        10 => Some("SAS"),
+        11 => Some("SATA"),
+        12 => Some("SD"),
+        14 | 15 => Some("virtual"),
+        16 => Some("Storage Spaces"),
+        17 => Some("NVMe"),
+        _ => None,
     }
 }
 
@@ -400,6 +408,29 @@ mod tests {
             drive(&disks[1], &disks, &physical, &partitions).health,
             None
         );
+    }
+
+    #[test]
+    fn numbers_of_windows_become_names() {
+        let kinds = [20, 21, 24, 26, 27, 28, 29, 30, 34, 35, 2].map(memory_kind);
+        let names = "DDR DDR2 DDR3 DDR4 LPDDR LPDDR2 LPDDR3 LPDDR4 DDR5 LPDDR5";
+        assert_eq!(
+            kinds.map(|kind| kind.unwrap_or("")).join(" "),
+            format!("{names} ")
+        );
+        let buses = [1, 3, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 0].map(bus);
+        let names = "SCSI,ATA,USB,RAID,iSCSI,SAS,SATA,SD,virtual,virtual,Storage Spaces,NVMe";
+        assert_eq!(
+            buses.map(|bus| bus.unwrap_or("")).join(","),
+            format!("{names},")
+        );
+        let stick = module(&row(&[
+            ("DeviceLocator", "DIMM 1"),
+            ("Capacity", "17179869184"),
+            ("SMBIOSMemoryType", "34"),
+        ]));
+        assert_eq!(stick.slot.as_deref(), Some("DIMM 1"));
+        assert_eq!((stick.bytes, stick.kind), (Some(16 << 30), Some("DDR5")));
     }
 
     #[test]

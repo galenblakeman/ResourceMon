@@ -39,6 +39,7 @@ Windows on ARM (`aarch64-pc-windows-msvc`) leaves out some code for processors, 
 | Unit, with scripted collectors | beside the code | `cargo test --workspace` |
 | Interface, without a window | `resourcemon-desktop/src/app.rs` | the same |
 | The MCP server, with raw requests | `resourcemon-mcp/src/lib.rs` | the same |
+| The command line as a program, with its own settings and history | `resourcemon-cli/tests/commands.rs` | the same |
 | Real readings | `resourcemon-collectors/tests/native.rs` | the same |
 | Cost of one sampling pass, and what it read | `resourcemon-collectors/examples/measure.rs` | `cargo run --release --example measure` |
 | Cost of drawing the largest amounts | ignored test in `app.rs` | `cargo test --release -p resourcemon-desktop -- --ignored --nocapture` |

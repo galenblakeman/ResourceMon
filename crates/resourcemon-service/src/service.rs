@@ -9,7 +9,7 @@ use resourcemon_collectors::{
     SystemCollector,
     background::{self, Board, Live, Processor, Publisher, Requests, Stop, Traffic},
 };
-use resourcemon_core::{Collector, Sampler, Snapshot, SystemInfo, SystemSample};
+use resourcemon_core::{Collector, ProcessSample, Sampler, Snapshot, SystemInfo, SystemSample};
 use resourcemon_monitor::{Devices, Monitoring, recorder::Recorder};
 use resourcemon_storage::{Header, Storage};
 
@@ -74,70 +74,178 @@ impl Detail {
     }
 }
 
+/// What only the service can read. Each part can be missing, and a note tells why.
+struct Sources {
+    traffic: Option<Traffic>,
+    disks: Option<Requests>,
+    processor: Option<Processor>,
+    board: Option<Board>,
+    notes: Vec<String>,
+}
+
+impl Sources {
+    fn open() -> Self {
+        let mut notes = Vec::new();
+        let mut or_note = |what: &str, error: String| {
+            notes.push(format!(
+                "{what}: {}",
+                error.trim_end().trim_end_matches('.')
+            ));
+        };
+        Self {
+            traffic: Traffic::start("ResourceMon network traffic")
+                .map_err(|error| or_note("Traffic is not counted", error))
+                .ok(),
+            disks: Requests::start("ResourceMon disk use")
+                .map_err(|error| or_note("Disk use by program is not counted", error))
+                .ok(),
+            processor: Processor::open()
+                .map_err(|error| or_note("The processor's temperature is not read", error))
+                .ok(),
+            board: Board::open()
+                .map_err(|error| or_note("The sensors of the main board are not read", error))
+                .ok(),
+            notes,
+        }
+    }
+
+    fn read(&mut self, began: Instant) -> Live {
+        Live {
+            version: Some(env!("CARGO_PKG_VERSION").into()),
+            elapsed: began.elapsed().as_secs_f64(),
+            processor: self.processor.as_ref().and_then(Processor::temperature),
+            power: self.processor.as_mut().and_then(Processor::power),
+            board: self.board.as_mut().map(Board::read).unwrap_or_default(),
+            traffic: self.traffic.as_ref().and_then(Traffic::read),
+            disks: self.disks.as_mut().and_then(Requests::read),
+            notes: self.notes.clone(),
+        }
+    }
+
+    /// Forgets the processes that ended.
+    fn keep(&self, processes: &[ProcessSample]) {
+        let run: HashSet<u32> = processes.iter().map(|one| one.key.pid).collect();
+        if let Some(traffic) = &self.traffic {
+            traffic.keep(|pid| run.contains(&pid));
+        }
+        if let Some(disks) = &self.disks {
+            disks.keep(|pid| run.contains(&pid));
+        }
+    }
+}
+
+/// The history that the service writes.
+struct Record {
+    recorder: Recorder,
+    detail: Detail,
+    settings: Monitoring,
+}
+
+impl Record {
+    fn new(storage: Storage) -> Self {
+        Self {
+            recorder: Recorder::new(storage),
+            detail: Detail::default(),
+            settings: Monitoring::default(),
+        }
+    }
+
+    fn add(&mut self, snapshot: &Snapshot) {
+        let devices = Devices::new(&self.settings, &snapshot.system);
+        self.recorder.observe(&snapshot.system, &devices, RECORD);
+        self.detail.add(snapshot, &self.recorder.storage);
+        let processes = snapshot.processes.as_deref();
+        self.recorder
+            .count(&snapshot.system, processes, &snapshot.info, RECORD);
+    }
+
+    fn close(mut self) {
+        self.detail.save(&self.recorder.storage);
+        self.recorder.close();
+    }
+}
+
 fn work(stop: &Stop) -> Result<(), String> {
     let user = std::env::args().nth(2).unwrap_or_default();
     let began = Instant::now();
     let publisher = Publisher::start(&user)?;
-    let mut notes = Vec::new();
-    let mut or_note = |what: &str, error: String| {
-        notes.push(format!(
-            "{what}: {}",
-            error.trim_end().trim_end_matches('.')
-        ));
-    };
-    let traffic = Traffic::start("ResourceMon network traffic")
-        .map_err(|error| or_note("Traffic is not counted", error))
-        .ok();
-    let mut disks = Requests::start("ResourceMon disk use")
-        .map_err(|error| or_note("Disk use by program is not counted", error))
-        .ok();
-    let mut processor = Processor::open()
-        .map_err(|error| or_note("The processor's temperature is not read", error))
-        .ok();
-    let mut board = Board::open()
-        .map_err(|error| or_note("The sensors of the main board are not read", error))
-        .ok();
+    let mut sources = Sources::open();
     let folder = background::history().ok_or("there is no folder for history")?;
-    let mut recorder = Recorder::new(Storage::open(&folder, None, || {}));
-    let mut detail = Detail::default();
-    let settings = Monitoring::default();
+    let mut record = Record::new(Storage::open(&folder, None, || {}));
     let sampler = Sampler::start(RECORD, || Machine(SystemCollector::new().ok()), || {});
     let sampler = sampler.map_err(|error| error.to_string())?;
-    loop {
-        let mut live = Live {
-            version: Some(env!("CARGO_PKG_VERSION").into()),
-            elapsed: began.elapsed().as_secs_f64(),
-            processor: processor.as_ref().and_then(Processor::temperature),
-            power: processor.as_mut().and_then(Processor::power),
-            board: board.as_mut().map(Board::read).unwrap_or_default(),
-            traffic: traffic.as_ref().and_then(Traffic::read),
-            disks: disks.as_mut().and_then(Requests::read),
-            notes: notes.clone(),
-        };
-        live.notes.extend(recorder.storage.problem());
+    let mut publish = || {
+        let mut live = sources.read(began);
+        live.notes.extend(record.recorder.storage.problem());
         publisher.set(&live);
         sampler.drain(|snapshot| {
-            let devices = Devices::new(&settings, &snapshot.system);
-            recorder.observe(&snapshot.system, &devices, RECORD);
-            detail.add(&snapshot, &recorder.storage);
-            let processes = snapshot.processes.as_deref();
-            recorder.count(&snapshot.system, processes, &snapshot.info, RECORD);
-            if let Some(processes) = processes {
-                let run: HashSet<u32> = processes.iter().map(|one| one.key.pid).collect();
-                if let Some(traffic) = &traffic {
-                    traffic.keep(|pid| run.contains(&pid));
-                }
-                if let Some(disks) = &disks {
-                    disks.keep(|pid| run.contains(&pid));
-                }
+            record.add(&snapshot);
+            if let Some(processes) = &snapshot.processes {
+                sources.keep(processes);
             }
         });
-        if stop.wait(PUBLISH) {
-            break;
-        }
+    };
+    publish();
+    while !stop.wait(PUBLISH) {
+        publish();
     }
     drop(sampler);
-    detail.save(&recorder.storage);
-    recorder.close();
+    record.close();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::SystemTime;
+
+    use resourcemon_storage::Reader;
+
+    use super::*;
+
+    #[test]
+    fn samples_are_saved_together_and_the_rest_at_the_end() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut record = Record::new(Storage::open(folder.path(), None, || {}));
+        let now = SystemTime::now();
+        let count = TOGETHER + 2;
+        for number in 0..count {
+            let ago = RECORD * (count - number) as u32;
+            let mut snapshot = Snapshot::default();
+            snapshot.system.elapsed = number as f64 * RECORD.as_secs_f64();
+            snapshot.system.time = Some(now - ago);
+            snapshot.system.cpu.total = Some(number as f32);
+            record.add(&snapshot);
+        }
+        assert_eq!(record.detail.samples.len(), 2, "these wait");
+        record.close();
+        let reader = Reader::open(folder.path(), None).unwrap().unwrap();
+        let saved = reader.restore(now - Duration::from_secs(600), now).unwrap();
+        assert_eq!(saved.header.interval_ms, 2_000);
+        let cpu: Vec<_> = saved.samples.iter().map(|one| one.cpu.total).collect();
+        let expected: Vec<_> = (0..count).map(|number| Some(number as f32)).collect();
+        assert_eq!(cpu, expected);
+    }
+
+    #[test]
+    fn a_machine_that_cannot_be_read_gives_empty_readings() {
+        let snapshot = Machine(None).collect();
+        assert!(snapshot.processes.is_none());
+        assert_eq!(snapshot.system.cpu.total, None);
+    }
+
+    #[test]
+    fn without_sources_only_the_notes_are_published() {
+        let mut sources = Sources {
+            traffic: None,
+            disks: None,
+            processor: None,
+            board: None,
+            notes: vec!["no driver".into()],
+        };
+        sources.keep(&[]);
+        let live = sources.read(Instant::now());
+        assert_eq!(live.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        assert_eq!(live.notes, ["no driver"]);
+        assert!(live.processor.is_none() && live.traffic.is_none() && live.disks.is_none());
+    }
 }

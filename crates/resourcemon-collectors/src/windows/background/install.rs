@@ -6,7 +6,7 @@ use std::{
     fs::{self, File},
     io,
     os::windows::{ffi::OsStringExt, io::FromRawHandle},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use windows::{
@@ -127,7 +127,15 @@ pub fn ask(change: Change) -> Result<(), String> {
     let program = beside().ok_or_else(|| format!("{PROGRAM} is not beside this program"))?;
     let (word, _) = CHANGES[change as usize];
     let user = user().map_err(|error| text(&error))?;
-    match elevated(&program.to_string_lossy(), &format!("{word} {user}")) {
+    told(elevated(
+        &program.to_string_lossy(),
+        &format!("{word} {user}"),
+    ))
+}
+
+/// What the exit code of the program with administrator rights means.
+fn told(done: windows::core::Result<u32>) -> Result<(), String> {
+    match done {
         Ok(0) => Ok(()),
         Ok(code) => Err(text(&Error::from_hresult(HRESULT::from_win32(code)))),
         Err(error) if is(&error, ERROR_CANCELLED) => Err("the permission was not given".into()),
@@ -161,15 +169,27 @@ pub fn is_user(text: &str) -> bool {
 
 fn install(user: &str) -> windows::core::Result<()> {
     let folder = folder().ok_or(ERROR_INVALID_PARAMETER)?;
-    let program = folder.join(PROGRAM);
     let manager = manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
     if let Ok(service) = open(&manager, SERVICE_ALL_ACCESS) {
         stop(&service)?;
     }
-    directory(&folder, PROGRAMS)?;
-    directory(&folder.join("history"), &format!("{HISTORY}{user})"))?;
-    let access = Access::new(PROGRAMS)?;
-    let path = wide(&program.to_string_lossy());
+    place(&folder, PROGRAMS, &format!("{HISTORY}{user})"))?;
+    start(&register(&manager, &folder.join(PROGRAM), user)?)
+}
+
+/// Makes the folders and puts a copy of this program there.
+fn place(folder: &Path, programs: &str, history: &str) -> windows::core::Result<()> {
+    directory(folder, programs)?;
+    directory(&folder.join("history"), history)?;
+    let mut file = create(&folder.join(PROGRAM), programs)?;
+    io::copy(&mut File::open(std::env::current_exe()?)?, &mut file)?;
+    Ok(file.sync_all()?)
+}
+
+/// An empty file that nobody else can open until it is closed.
+fn create(path: &Path, access: &str) -> windows::core::Result<File> {
+    let access = Access::new(access)?;
+    let path = wide(&path.to_string_lossy());
     // SAFETY: the path ends with zero, and it and the descriptor outlive the call.
     let file = unsafe {
         CreateFileW(
@@ -183,11 +203,11 @@ fn install(user: &str) -> windows::core::Result<()> {
         )
     }?;
     // SAFETY: the handle belongs to the file alone.
-    let mut file = unsafe { File::from_raw_handle(file.0) };
-    io::copy(&mut File::open(std::env::current_exe()?)?, &mut file)?;
-    file.sync_all()?;
-    drop(file);
+    Ok(unsafe { File::from_raw_handle(file.0) })
+}
 
+/// Tells Windows about the service, or about its new program if it knows the service already.
+fn register(manager: &Handle, program: &Path, user: &str) -> windows::core::Result<Handle> {
     let command = wide(&format!("\"{}\" run {user}", program.display()));
     let (name, shown) = (wide(NAME), w!("ResourceMon Background"));
     // SAFETY: the texts end with zero and outlive the call.
@@ -208,10 +228,9 @@ fn install(user: &str) -> windows::core::Result<()> {
             None,
         )
     };
-    let service = match created {
-        Ok(service) => Handle(service),
+    match created {
         Err(error) if is(&error, ERROR_SERVICE_EXISTS) => {
-            let service = open(&manager, SERVICE_ALL_ACCESS)?;
+            let service = open(manager, SERVICE_ALL_ACCESS)?;
             // SAFETY: as above.
             unsafe {
                 ChangeServiceConfigW(
@@ -228,14 +247,17 @@ fn install(user: &str) -> windows::core::Result<()> {
                     shown,
                 )
             }?;
-            service
+            Ok(service)
         }
-        Err(error) => return Err(error),
-    };
-    configure(&service)?;
+        created => created.map(Handle),
+    }
+}
+
+fn start(service: &Handle) -> windows::core::Result<()> {
+    configure(service)?;
     // SAFETY: the handle allows this.
     unsafe { StartServiceW(service.0, None) }?;
-    wait(&service, SERVICE_RUNNING)
+    wait(service, SERVICE_RUNNING)
 }
 
 fn configure(service: &Handle) -> windows::core::Result<()> {
@@ -297,6 +319,11 @@ fn remove(with_history: bool) -> windows::core::Result<()> {
         Err(error) => return Err(error),
     }
     let folder = folder().ok_or(ERROR_INVALID_PARAMETER)?;
+    Ok(clear(&folder, with_history)?)
+}
+
+/// Deletes the program, and the folder too if the history shall go.
+fn clear(folder: &Path, with_history: bool) -> io::Result<()> {
     let gone = |result: io::Result<()>| match result {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
@@ -319,7 +346,7 @@ fn stop(service: &Handle) -> windows::core::Result<()> {
     }
 }
 
-fn directory(path: &std::path::Path, access: &str) -> windows::core::Result<()> {
+fn directory(path: &Path, access: &str) -> windows::core::Result<()> {
     let access = Access::new(access)?;
     let path = wide(&path.to_string_lossy());
     // SAFETY: the path ends with zero, and it and the descriptor outlive the call.
@@ -399,6 +426,42 @@ mod tests {
         for (place, (_, change)) in CHANGES.iter().enumerate() {
             assert_eq!(*change as usize, place);
         }
+    }
+
+    #[test]
+    fn a_refusal_is_told_apart_from_an_error() {
+        assert_eq!(told(Ok(0)), Ok(()));
+        let refused = told(Err(ERROR_CANCELLED.into())).unwrap_err();
+        assert_eq!(refused, "the permission was not given");
+        let wrong = Error::from(ERROR_INVALID_PARAMETER);
+        assert_eq!(told(Ok(ERROR_INVALID_PARAMETER.0)), Err(text(&wrong)));
+        assert_eq!(told(Err(wrong.clone())), Err(text(&wrong)));
+    }
+
+    /// In a folder of the test, with access that lets it be deleted again.
+    #[test]
+    fn the_program_is_copied_and_only_history_that_shall_go_is_deleted() {
+        let beside = tempfile::tempdir().unwrap();
+        let folder = beside.path().join("service");
+        let access = format!("D:P(A;OICI;FA;;;{})", user().unwrap());
+        place(&folder, &access, &access).unwrap();
+        let program = folder.join(PROGRAM);
+        let own = fs::metadata(std::env::current_exe().unwrap()).unwrap();
+        assert_eq!(fs::metadata(&program).unwrap().len(), own.len());
+        let saved = folder.join("history").join("saved");
+        fs::write(&saved, "kept").unwrap();
+        fs::write(&program, "older").unwrap();
+        place(&folder, &access, &access).unwrap();
+        assert_eq!(fs::metadata(&program).unwrap().len(), own.len());
+        assert!(saved.exists(), "a repair keeps the history");
+
+        clear(&folder, false).unwrap();
+        assert!(!program.exists() && saved.exists());
+        clear(&folder, true).unwrap();
+        assert!(!folder.exists());
+        clear(&folder, true).unwrap();
+        assert!(place(&folder, "nonsense", &access).is_err());
+        assert!(!folder.exists());
     }
 
     #[test]

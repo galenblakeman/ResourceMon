@@ -202,68 +202,83 @@ impl Live {
             ..Default::default()
         };
         for line in lines {
-            if let Some(celsius) = line.strip_prefix("processor ") {
-                let celsius: f32 = celsius.parse().ok()?;
-                live.processor = (0.0 < celsius && celsius < 150.0).then_some(celsius);
-            } else if let Some(watts) = line.strip_prefix("power ") {
-                let watts: f32 = watts.parse().ok()?;
-                live.power = (0.0..5_000.0).contains(&watts).then_some(watts);
-            } else if let Some((kind, rest)) = board(line) {
-                let (value, name) = rest.split_once(' ')?;
-                let value: f32 = value.parse().ok()?;
-                if live.board.len() == MAX_BOARD || name.len() > MAX_NAME {
-                    return None;
-                }
-                live.board.extend(kind.allows(value).then(|| BoardSensor {
-                    kind,
-                    name: name.into(),
-                    value,
-                }));
-            } else if let Some(note) = line.strip_prefix("note ") {
-                if live.notes.len() == MAX_NOTES {
-                    return None;
-                }
-                live.notes.push(note.to_owned());
-            } else if let Some(version) = line.strip_prefix("version ") {
-                live.version = (version.len() <= MAX_VERSION).then(|| version.to_owned());
-            } else if let Some(rest) = line.strip_prefix("disks ") {
-                let (lost, volumes) = rest.split_once(' ')?;
-                if volumes.len() > 26 || !volumes.chars().all(|c| c.is_ascii_uppercase()) {
-                    return None;
-                }
-                live.disks = Some(DiskTotals {
-                    lost: lost.parse().ok()?,
-                    volumes: volumes.to_owned(),
-                    bytes: HashMap::new(),
-                });
-            } else if let Some(rest) = line.strip_prefix("disk ") {
-                let mut parts = rest.split(' ');
-                let letter = parts.next()?.parse().ok()?;
-                let pid = parts.next()?.parse().ok()?;
-                let mut number = || parts.next()?.parse::<u64>().ok();
-                let bytes = (number()?, number()?);
-                let disks = live.disks.as_mut()?;
-                if disks.bytes.len() == MAX_USERS {
-                    return None;
-                }
-                disks.bytes.insert((letter, pid), bytes);
-            } else if line == "traffic" {
-                live.traffic = Some(HashMap::new());
-            } else if line.starts_with(|first: char| first.is_ascii_lowercase()) {
-                continue;
-            } else {
-                let mut numbers = line.split(' ');
-                let mut number = || numbers.next()?.parse::<u64>().ok();
-                let (pid, received, sent) = (number()?, number()?, number()?);
-                let traffic = live.traffic.as_mut()?;
-                if traffic.len() == MAX_PROCESSES {
-                    return None;
-                }
-                traffic.insert(u32::try_from(pid).ok()?, (received, sent));
-            }
+            live.add(line)?;
         }
         Some(live)
     }
+
+    fn add(&mut self, line: &str) -> Option<()> {
+        if let Some(celsius) = line.strip_prefix("processor ") {
+            let celsius: f32 = celsius.parse().ok()?;
+            self.processor = (0.0 < celsius && celsius < 150.0).then_some(celsius);
+        } else if let Some(watts) = line.strip_prefix("power ") {
+            let watts: f32 = watts.parse().ok()?;
+            self.power = (0.0..5_000.0).contains(&watts).then_some(watts);
+        } else if let Some((kind, rest)) = board(line) {
+            let (value, name) = rest.split_once(' ')?;
+            let value: f32 = value.parse().ok()?;
+            if self.board.len() == MAX_BOARD || name.len() > MAX_NAME {
+                return None;
+            }
+            self.board.extend(kind.allows(value).then(|| BoardSensor {
+                kind,
+                name: name.into(),
+                value,
+            }));
+        } else if let Some(note) = line.strip_prefix("note ") {
+            if self.notes.len() == MAX_NOTES {
+                return None;
+            }
+            self.notes.push(note.to_owned());
+        } else if let Some(version) = line.strip_prefix("version ") {
+            self.version = (version.len() <= MAX_VERSION).then(|| version.to_owned());
+        } else if let Some(rest) = line.strip_prefix("disks ") {
+            self.disks = Some(disk_totals(rest)?);
+        } else if let Some(rest) = line.strip_prefix("disk ") {
+            add_disk(self.disks.as_mut()?, rest)?;
+        } else if line == "traffic" {
+            self.traffic = Some(HashMap::new());
+        } else if !line.starts_with(|first: char| first.is_ascii_lowercase()) {
+            add_traffic(self.traffic.as_mut()?, line)?;
+        }
+        Some(())
+    }
+}
+
+fn disk_totals(rest: &str) -> Option<DiskTotals> {
+    let (lost, volumes) = rest.split_once(' ')?;
+    if volumes.len() > 26 || !volumes.chars().all(|c| c.is_ascii_uppercase()) {
+        return None;
+    }
+    Some(DiskTotals {
+        lost: lost.parse().ok()?,
+        volumes: volumes.to_owned(),
+        bytes: HashMap::new(),
+    })
+}
+
+fn add_disk(disks: &mut DiskTotals, rest: &str) -> Option<()> {
+    let mut parts = rest.split(' ');
+    let letter = parts.next()?.parse().ok()?;
+    let pid = parts.next()?.parse().ok()?;
+    let mut number = || parts.next()?.parse::<u64>().ok();
+    let bytes = (number()?, number()?);
+    if disks.bytes.len() == MAX_USERS {
+        return None;
+    }
+    disks.bytes.insert((letter, pid), bytes);
+    Some(())
+}
+
+fn add_traffic(traffic: &mut HashMap<u32, (u64, u64)>, line: &str) -> Option<()> {
+    let mut numbers = line.split(' ');
+    let mut number = || numbers.next()?.parse::<u64>().ok();
+    let (pid, received, sent) = (number()?, number()?, number()?);
+    if traffic.len() == MAX_PROCESSES {
+        return None;
+    }
+    traffic.insert(u32::try_from(pid).ok()?, (received, sent));
+    Some(())
 }
 
 /// How the lines about the main board begin, in the order of the kinds.

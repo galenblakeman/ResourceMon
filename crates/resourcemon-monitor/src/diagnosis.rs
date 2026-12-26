@@ -501,6 +501,57 @@ mod tests {
     }
 
     #[test]
+    fn a_past_time_is_answered_from_samples_or_from_minutes() {
+        let folder = tempfile::tempdir().unwrap();
+        let settings = folder.path().join("settings.toml");
+        let now = SystemTime::now();
+        let ago = |seconds| now - Duration::from_secs(seconds);
+        let saved = Saved::at(&settings).unwrap();
+        assert!(past(&saved, now + Duration::from_secs(60), now).is_err());
+        assert!(past(&saved, ago(60), now).is_err(), "nothing was saved yet");
+
+        let storage = resourcemon_storage::Storage::open(folder.path(), None, || {});
+        let trend = Trend {
+            minute: milliseconds(ago(7_200)).div_euclid(60_000),
+            device: "".into(),
+            average: 96.0,
+            least: 95.0,
+            most: 97.0,
+            peak: 0,
+            seconds: 60.0,
+        };
+        storage.save_trends(vec![("cpu_percent", trend)]);
+        let samples = (0..60).rev().map(|second| {
+            let mut sample = SystemSample {
+                elapsed: 100.0 - second as f64,
+                time: Some(ago(second)),
+                ..Default::default()
+            };
+            sample.cpu.total = Some(99.0);
+            sample
+        });
+        let header = resourcemon_storage::Header {
+            interval_ms: 1_000,
+            ..Default::default()
+        };
+        storage.record(header, samples.collect());
+        drop(storage);
+
+        let minutes = past(&saved, ago(7_200), now).unwrap();
+        assert_eq!(minutes["findings"][0]["average"], 96.0);
+        std::fs::write(&settings, "keep_history = true").unwrap();
+        let saved = Saved::at(&settings).unwrap();
+        let detailed = past(&saved, ago(30), now).unwrap();
+        assert_eq!(detailed["source"], "detailed history");
+        assert_eq!(detailed["findings"][0]["average"], 99.0);
+        let older = past(&saved, ago(7_200), now).unwrap();
+        assert_eq!(
+            older["findings"][0]["average"], 96.0,
+            "older than the samples"
+        );
+    }
+
+    #[test]
     fn answers_around_the_moment_are_added_without_their_address() {
         let folder = tempfile::tempdir().unwrap();
         let mut saved = Saved::at(&folder.path().join("settings.toml")).unwrap();

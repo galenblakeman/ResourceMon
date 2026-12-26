@@ -1,6 +1,6 @@
 #!/bin/bash
 # Writes the files that WinGet and Homebrew need for a version, from its packages. Publishes nothing.
-#   packaging/manifests.sh 7.1.0 release target/manifests
+#   packaging/manifests.sh 8.0.0 release target/manifests
 set -euo pipefail
 version=${1:?version}
 packages=${2:?the folder with the packages of the release}

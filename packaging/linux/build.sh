@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Makes a Debian package and an archive from the programs of a release build.
-#   packaging/linux/build.sh 7.1.0 x64|arm64 [folder of the programs]
+#   packaging/linux/build.sh 8.0.0 x64|arm64 [folder of the programs]
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 version=${1:?version}

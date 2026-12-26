@@ -59,14 +59,14 @@ Programs look for updates in the releases of `galenblakeman/ResourceMon`. While 
 4. Publish. From this moment, installed copies offer the version:
 
    ```sh
-   gh release create v7.2.0 release/* --title "ResourceMon 7.2.0" --notes-file notes.md
+   gh release create v8.0.0 release/* --title "ResourceMon 8.0.0" --notes-file notes.md
    ```
 
 5. For WinGet and Homebrew, write their files from the same packages, after the release is public:
 
    ```sh
-   packaging/manifests.sh 7.2.0 release target/manifests
-   winget validate --manifest target/manifests/winget/manifests/g/GalenBlakeman/ResourceMon/7.2.0
+   packaging/manifests.sh 8.0.0 release target/manifests
+   winget validate --manifest target/manifests/winget/manifests/g/GalenBlakeman/ResourceMon/8.0.0
    ```
 
    The first folder goes into a pull request to `microsoft/winget-pkgs`, and `Casks/resourcemon.rb` into the owner's Homebrew

@@ -3862,7 +3862,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "resourcemon-cli"
-version = "7.1.0"
+version = "8.0.0"
 dependencies = [
  "clap",
  "ratatui",
@@ -3878,7 +3878,7 @@ dependencies = [
 
 [[package]]
 name = "resourcemon-collectors"
-version = "7.1.0"
+version = "8.0.0"
 dependencies = [
  "memmap2",
  "ntapi",
@@ -3894,7 +3894,7 @@ dependencies = [
 
 [[package]]
 name = "resourcemon-core"
-version = "7.1.0"
+version = "8.0.0"
 dependencies = [
  "serde",
  "tracing",
@@ -3902,7 +3902,7 @@ dependencies = [
 
 [[package]]
 name = "resourcemon-desktop"
-version = "7.1.0"
+version = "8.0.0"
 dependencies = [
  "eframe",
  "egui_extras",
@@ -3939,7 +3939,7 @@ dependencies = [
 
 [[package]]
 name = "resourcemon-mcp"
-version = "7.1.0"
+version = "8.0.0"
 dependencies = [
  "resourcemon-collectors",
  "resourcemon-core",
@@ -3955,7 +3955,7 @@ dependencies = [
 
 [[package]]
 name = "resourcemon-monitor"
-version = "7.1.0"
+version = "8.0.0"
 dependencies = [
  "dirs",
  "flate2",
@@ -3973,7 +3973,7 @@ dependencies = [
 
 [[package]]
 name = "resourcemon-service"
-version = "7.1.0"
+version = "8.0.0"
 dependencies = [
  "resourcemon-collectors",
  "resourcemon-core",
@@ -3984,7 +3984,7 @@ dependencies = [
 
 [[package]]
 name = "resourcemon-storage"
-version = "7.1.0"
+version = "8.0.0"
 dependencies = [
  "flate2",
  "resourcemon-core",

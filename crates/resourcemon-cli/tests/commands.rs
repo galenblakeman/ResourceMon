@@ -344,3 +344,37 @@ fn readings_go_to_csv_files() {
     text(folder, &[&arguments[..], &["--force"]].concat());
     assert!(fs::read_to_string(&file).unwrap().contains("cpu_percent"));
 }
+
+/// Only here, because Windows needs unsafe code to interrupt another program.
+#[cfg(unix)]
+#[test]
+fn an_interrupted_capture_keeps_its_incident() {
+    use std::io::{BufRead, BufReader};
+
+    let folder = tempfile::tempdir().unwrap();
+    let limit = ["--metric", "memory", "--limit", "1", "--hold", "1"];
+    let mut capture = Command::new(env!("CARGO_BIN_EXE_resourcemon"))
+        .arg("capture")
+        .args(limit)
+        .env("RESOURCEMON_SETTINGS", folder.path().join("settings.toml"))
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(capture.stderr.take().unwrap()).lines();
+    lines.next().unwrap().unwrap();
+    let noticed = lines.next().unwrap().unwrap();
+    assert!(!noticed.starts_with("Saved"), "{noticed}");
+    let interrupt = ["-INT", &capture.id().to_string()].map(str::to_owned);
+    assert!(
+        Command::new("kill")
+            .args(interrupt)
+            .status()
+            .unwrap()
+            .success()
+    );
+    // Read on, so that it can write.
+    let rest: Vec<String> = lines.map(Result::unwrap).collect();
+    assert!(capture.wait().unwrap().success(), "{rest:?}");
+    let captures = fs::read_dir(folder.path().join("captures")).unwrap();
+    assert_eq!(captures.count(), 1, "{rest:?}");
+}

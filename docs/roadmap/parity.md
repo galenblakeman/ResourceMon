@@ -132,7 +132,7 @@ that is missing here; the owner has not decided about these yet. The gaps come f
 
 | Area | WinMon | ResourceMon | Decision |
 | --- | --- | --- | --- |
-| Ctrl+C while an incident is recorded | `incident watch` saves what it has, and ends with code 130 | `capture` is ended by Windows (code 0xC000013A), and the incident is lost | gap |
+| Ctrl+C while an incident is recorded | `incident watch` saves what it has, and ends with code 130 | `capture` saves it too, and ends with code 0, as after its time. A second Ctrl+C ends it at once, without saving, with code 130 | match |
 | Traffic by program in the monitor | Connections: receive and send, now and added up over 1, 5 or 30 minutes or since the start (`R`), and sorted by them | Connections: only the numbers of TCP and UDP. The app has the traffic | gap |
 | No service for traffic | Says so, and which command helps | A column of dashes, also after `processes --sort network`, which then sorts by nothing | gap |
 | Traffic as a command | `traffic`, and `history export --kind traffic` | `processes --sort network` and `usage`, without totals received and sent. No CSV file of it | gap |

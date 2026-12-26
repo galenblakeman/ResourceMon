@@ -143,7 +143,8 @@ F1 to F5 for its tabs. When you quit, it remembers your pins and what you change
 watch --reset` forgets them. `resourcemon help` lists the other commands, and `--json` gives answers for other programs.
 
 `resourcemon capture` watches for one thing, such as high CPU usage or the end of a program, and saves an incident file.
-It only asks addresses that you entered in Preferences.
+Ctrl+C stops it, and an incident that is still being recorded is saved with what there is. It only asks
+addresses that you entered in Preferences.
 
 ## AI agents
 

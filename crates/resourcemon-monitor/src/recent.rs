@@ -86,6 +86,16 @@ impl Recent {
         self.watch.as_ref().is_some_and(|watch| !watch.is_done())
     }
 
+    /// Ends the watch at once, and saves what there is of each capture. Waits for that.
+    pub fn finish_watch(&mut self, reason: &'static str) {
+        if let Some(watch) = &mut self.watch
+            && !watch.is_done()
+        {
+            watch.captures.close(&self.history);
+            watch.end(reason);
+        }
+    }
+
     /// Ends the watch at once. A capture that is not complete is not saved.
     pub fn stop_watch(&mut self, reason: &'static str) {
         if let Some(watch) = &mut self.watch
@@ -485,6 +495,22 @@ mod tests {
             1,
             "not complete, so not saved"
         );
+
+        recent.start_watch(start(1)).unwrap();
+        for second in 210..216 {
+            recent.observe(&snapshot(second, 95.0));
+        }
+        assert_eq!(recent.watch_status()["captures"][0]["state"], "recording");
+        recent.finish_watch("stopped");
+        assert!(!recent.is_watching());
+        let status = recent.watch_status();
+        assert_eq!(
+            (&status["state"], &status["saved"]),
+            (&json!("stopped"), &json!(1))
+        );
+        let file = status["captures"][0]["file"].as_str().unwrap();
+        let recording = Recording::open(&folder.path().join(file)).unwrap();
+        assert_eq!(recording.samples.last().unwrap().elapsed, 215.0);
     }
 
     #[test]

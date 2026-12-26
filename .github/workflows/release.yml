@@ -110,14 +110,21 @@ jobs:
             THIRD-PARTY.html
           if-no-files-found: error
           retention-days: 7
-      - if: runner.os != 'Windows'
+      # The job sign-macos signs the app in it and packs it again.
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-macos-${{ matrix.processor }}
+          path: target/packages/*.zip
+          if-no-files-found: error
+          retention-days: 7
+      - if: runner.os == 'Linux'
         uses: actions/upload-artifact@v7
         with:
           name: package-${{ matrix.target }}
           path: |
             target/packages/*.deb
             target/packages/*.tar.gz
-            target/packages/*.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -185,9 +192,94 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Compiles nothing, so that no dependency's build script can reach the certificate.
+  sign-macos:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, processor: arm64 }
+          - { os: macos-15-intel, processor: x64 }
+    name: sign-macos (${{ matrix.processor }})
+    runs-on: ${{ matrix.os }}
+    # Mostly waiting for Apple.
+    timeout-minutes: 60
+    environment: release
+    defaults:
+      run:
+        shell: bash
+    env:
+      PROCESSOR: ${{ matrix.processor }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-macos-${{ matrix.processor }}
+          path: unsigned
+      - name: Unpack the app that was tested
+        run: |
+          names=$(ls unsigned)
+          [[ $names =~ ^ResourceMon-([0-9]+\.[0-9]+\.[0-9]+)-macos-$PROCESSOR\.zip$ ]] || { echo "Unexpected packages: $names"; exit 1; }
+          echo "VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+          mkdir -p target/packages
+          ditto -x -k "unsigned/$names" target/packages
+      - name: Put the certificate and the notary key into a keychain of their own
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.APPLE_NOTARY_PRIVATE_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          umask 077
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          printf '%s' "${CERTIFICATE:?The secret APPLE_CERTIFICATE_P12_BASE64 is missing}" | base64 -D > "$RUNNER_TEMP/certificate.p12"
+          printf '%s\n' "${NOTARY_KEY:?The secret APPLE_NOTARY_PRIVATE_KEY is missing}" > "$RUNNER_TEMP/notary.p8"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign > /dev/null
+          # Without this, macOS asks in a window whether codesign may use the key.
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          security default-keychain -d user -s "$keychain"
+          xcrun notarytool store-credentials ResourceMon --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" > /dev/null
+      - name: Sign and notarize the app, and pack it
+        env:
+          SIGN_AS: ${{ vars.DEVELOPER_ID_APPLICATION }}
+          NOTARY_PROFILE: ResourceMon
+        run: |
+          : "${SIGN_AS:?The variable DEVELOPER_ID_APPLICATION is missing}"
+          packaging/macos/sign.sh "$VERSION" "$PROCESSOR"
+      - name: Remove the certificate and the keys
+        if: always()
+        run: |
+          security default-keychain -d user -s "$HOME/Library/Keychains/login.keychain-db" || true
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"
+      # After the keys are gone, because it runs the program.
+      - name: Check the app in the finished package
+        run: |
+          ditto -x -k "target/packages/ResourceMon-$VERSION-macos-$PROCESSOR.zip" "$RUNNER_TEMP/check"
+          app="$RUNNER_TEMP/check/ResourceMon.app"
+          codesign --verify --strict --deep "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose "$app"
+          "$app/Contents/MacOS/resourcemon" status
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-macos-${{ matrix.processor }}
+          path: target/packages/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
   # Runs no code of the project, so that the key is never near a build. Last, because it signs the finished installers.
   sign:
-    needs: [package, sign-windows]
+    needs: [package, sign-windows, sign-macos]
     if: vars.RESOURCEMON_UPDATE_KEY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15

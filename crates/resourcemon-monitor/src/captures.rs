@@ -99,6 +99,8 @@ impl ServiceReader {
     }
 }
 
+type Writing = JoinHandle<Result<PathBuf, String>>;
+
 #[derive(Default)]
 pub struct Captures {
     rules: Rules,
@@ -113,7 +115,7 @@ pub struct Captures {
     /// Whether someone asked for these captures, outside the app.
     pub on_request: bool,
     pending: Vec<Pending>,
-    writing: Vec<(u64, JoinHandle<Result<PathBuf, String>>)>,
+    writing: Vec<(u64, Writing)>,
     /// How many incidents were written.
     pub saved: u64,
     /// Newest first.
@@ -220,16 +222,21 @@ impl Captures {
             return;
         };
         self.write_until(wake, history, latest);
-        for (number, thread) in self
+        let written = self
             .writing
-            .extract_if(.., |(_, thread)| thread.is_finished())
-        {
-            let ended = || Err(tr("the work ended unexpectedly").into());
-            let result = thread.join().unwrap_or_else(|_| ended());
-            self.saved += u64::from(result.is_ok());
-            if let Some(note) = self.notes.iter_mut().find(|note| note.number == number) {
-                note.outcome = result.map_or_else(Outcome::Failed, Outcome::Saved);
-            }
+            .extract_if(.., |(_, thread)| thread.is_finished());
+        for (number, thread) in written.collect::<Vec<_>>() {
+            self.finish(number, thread);
+        }
+    }
+
+    /// Waits until a capture is written, and notes how that went.
+    fn finish(&mut self, number: u64, thread: Writing) {
+        let ended = || Err(tr("the work ended unexpectedly").into());
+        let result = thread.join().unwrap_or_else(|_| ended());
+        self.saved += u64::from(result.is_ok());
+        if let Some(note) = self.notes.iter_mut().find(|note| note.number == number) {
+            note.outcome = result.map_or_else(Outcome::Failed, Outcome::Saved);
         }
     }
 
@@ -261,8 +268,8 @@ impl Captures {
     /// Writes what is there of every capture, and waits for it.
     pub fn close(&mut self, history: &History) {
         self.write_until(|| {}, history, f64::INFINITY);
-        for (_, thread) in self.writing.drain(..) {
-            let _ = thread.join();
+        for (number, thread) in std::mem::take(&mut self.writing) {
+            self.finish(number, thread);
         }
     }
 

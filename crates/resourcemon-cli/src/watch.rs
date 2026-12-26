@@ -24,8 +24,8 @@ use ratatui::{
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{
     Connections, Hardware, Moment, Moments, ProcessQuery, ProcessSample, RUNNING, STOPPED, Sampler,
-    SamplerStatus, Service, Snapshot, SortKey, SystemSample, UsageMeter, UsageTotals, View,
-    arrange,
+    SamplerStatus, Service, Snapshot, SortKey, SystemSample, Traffic, UsageMeter, UsageTotals,
+    View, arrange,
 };
 use resourcemon_monitor::{
     Devices, Monitoring, Resource, format, hardware,
@@ -54,6 +54,20 @@ const MAX_PINS: usize = 200;
 const TOPS: [usize; 6] = [0, 5, 10, 15, 20, 50];
 /// For how many seconds before a past moment usage is added up.
 const PERIODS: [u32; 3] = [60, 300, 1_800];
+/// Ends the note of a list that would have traffic. The help says what is needed.
+const NO_TRAFFIC: &str = ". No traffic counted (press ?)";
+/// For how many seconds traffic is added up, with `None` for since the start.
+const TRAFFIC_PERIODS: [Option<f64>; 4] = [Some(60.0), Some(300.0), Some(1_800.0), None];
+/// The first is by how many there are, and has no column. The others have the number of their column.
+const CONNECTION_SORTS: [&str; 7] = [
+    "connections",
+    "tcp",
+    "udp",
+    "receive",
+    "send",
+    "received",
+    "sent",
+];
 
 const RESOURCES: [(Resource, &str, Color); 5] = [
     (Resource::Cpu, "CPU", Color::Indexed(208)),
@@ -66,11 +80,12 @@ const ACCENT: Color = Color::Indexed(44);
 
 const HELP: &str = "\
 F1 to F5, Tab    Processes, Services, Connections, Usage, Hardware
-1 to 9           Sort by the column with that number. Again: the other way round, for processes
+1 to 9           Sort by the column with that number. Again: the other way round for processes, and by the
+                 number of all connections for those
 /                Search. Enter keeps the text, Esc clears it
 Up, Down, Page Up, Page Down, Home, End
                  Choose a row
-Enter            Details of the row
+Enter            Details of the row, with the columns that do not fit
 Space            Pause, and go on
 [ and ]          One reading back or forward. { and } move a minute
 G                Processes: one row for each program
@@ -82,8 +97,12 @@ M                How many rows: all, 5, 10, 15, 20 or 50. Pinned ones come on to
 S                Services: all, running or stopped
 W                Services: with or without the processes they started
 R                Usage: start again from zero. Hardware: read it again
-U                Usage of a past moment: of the minute, 5 or 30 minutes before
+U                Usage of a past moment: of the minute, 5 or 30 minutes before.
+                 Connections: what was received and sent in that time, or since the monitor started
 Q                Quit
+
+What programs receive and send is only known with the background service for Windows, which the app
+installs in its Preferences.
 
 Nothing here changes the computer. Services and connections are kept for two minutes, usage and the
 busiest processes for 30. The list, its order, its pins and what it shows are remembered when you
@@ -95,7 +114,8 @@ pub struct Watch {
     #[arg(long, value_enum)]
     tab: Option<Tab>,
     /// What the first list is sorted by. Processes: cpu, memory, gpu, io, threads, handles, gpu-memory, name or pid.
-    /// Services: cpu, memory, io or name. Usage: cpu-time, io, gpu-time, processes or last-active
+    /// Services: cpu, memory, io or name. Connections: connections, tcp, udp, or with the background service receive,
+    /// send, received or sent. Usage: cpu-time, io, network, gpu-time, processes or last-active
     #[arg(long)]
     sort: Option<String>,
     /// Only rows with this in their name or process ID
@@ -198,6 +218,8 @@ struct Monitor {
     connections: Option<Connections>,
     moments: Moments,
     hardware: Vec<hardware::Section>,
+    /// What each program received and sent.
+    traffic: Traffic,
     paused: Option<Paused>,
     tab: Tab,
     query: ProcessQuery,
@@ -210,7 +232,11 @@ struct Monitor {
     pinned_services: HashSet<Arc<str>>,
     /// A place in [`PERIODS`].
     period: usize,
+    /// A place in [`TRAFFIC_PERIODS`].
+    traffic_period: usize,
     service_sort: usize,
+    /// A place in [`CONNECTION_SORTS`].
+    connection_sort: usize,
     usage_sort: usize,
     state: Option<&'static str>,
     workers: bool,
@@ -334,6 +360,7 @@ impl Monitor {
             connections: None,
             moments: Moments::default(),
             hardware: Vec::new(),
+            traffic: Traffic::default(),
             paused: None,
             tab: chosen.tab.unwrap_or(tab),
             query: ProcessQuery {
@@ -352,7 +379,10 @@ impl Monitor {
             pinned_only: std::array::from_fn(|tab| remembered["pinned_only"][tab] == true),
             pinned_services: pins("pinned_services"),
             period: 0,
+            // As in the app.
+            traffic_period: 1,
             service_sort: place(&SERVICE_SORTS, "service_sort"),
+            connection_sort: place(&CONNECTION_SORTS, "connection_sort"),
             usage_sort: place(&USAGE_SORTS, "usage_sort"),
             state: [RUNNING, STOPPED]
                 .into_iter()
@@ -387,7 +417,7 @@ impl Monitor {
                 }
                 Tab::Services => monitor.service_sort = place(&SERVICE_SORTS)?,
                 Tab::Usage => monitor.usage_sort = place(&USAGE_SORTS)?,
-                Tab::Connections => return Err("Connections have only one order.".into()),
+                Tab::Connections => monitor.connection_sort = place(&CONNECTION_SORTS)?,
                 Tab::Hardware => return Err("Hardware has only one order.".into()),
             }
         }
@@ -416,6 +446,7 @@ impl Monitor {
             "service_sort": SERVICE_SORTS[self.service_sort],
             "service_state": self.state,
             "service_workers": self.workers,
+            "connection_sort": CONNECTION_SORTS[self.connection_sort],
             "usage_sort": USAGE_SORTS[self.usage_sort],
             "rows": self.tops,
             "pinned_only": self.pinned_only,
@@ -463,6 +494,9 @@ impl Monitor {
 
     fn observe(&mut self, snapshot: Snapshot) {
         self.recent.observe(&snapshot);
+        let processes = snapshot.processes.as_deref();
+        self.traffic
+            .observe(snapshot.system.elapsed, processes, INTERVAL);
         if self.paused.is_none() {
             // Not during a pause, so that what is looked at stays.
             if self.moments.due(snapshot.system.elapsed) {
@@ -618,9 +652,9 @@ impl Monitor {
             .clone_from(&self.filters[Tab::Processes as usize]);
         query.pinned_only = self.pinned_only[Tab::Processes as usize];
         query.top = Some(self.tops[Tab::Processes as usize]).filter(|top| *top > 0);
-        let rows = arrange(processes, &query).shown;
+        let arranged = arrange(processes, &query);
         let grouped = query.view == View::Grouped;
-        let rows = rows.iter().map(|row| {
+        let rows = arranged.shown.iter().map(|row| {
             let process = &processes[row.members[0]];
             let pinned = if query.pinned.contains(&process.name) {
                 "* "
@@ -660,7 +694,20 @@ impl Monitor {
         });
         let rows: Vec<Entry> = rows.collect();
         let note = format!("{} of {} processes", rows.len(), processes.len());
-        self.process_list(rows, grouped, note)
+        let mut list = self.process_list(rows, grouped, note);
+        if query.windowed_only {
+            list.note += ", only apps";
+        }
+        if query.pinned_only {
+            list.note += ", only pinned";
+        }
+        if let Some(top) = query.top.filter(|_| arranged.others.is_some()) {
+            list.note += &format!(", top {top}");
+        }
+        if query.sort == SortKey::Network && !self.traffic.known() {
+            list.note += NO_TRAFFIC;
+        }
+        list
     }
 
     fn process_list(&self, rows: Vec<Entry>, grouped: bool, note: String) -> List {
@@ -786,19 +833,64 @@ impl Monitor {
             .ok_or("Connections cannot be read on this system yet.")?;
         let filter = &self.filters[Tab::Connections as usize];
         let answer = report::connections(connections, &lists.processes, filter, Self::all(), false);
-        let rows = text::connection_rows(&answer)
-            .into_iter()
-            .map(|cells| Entry {
-                id: cells[0].clone(),
-                program: Some(cells[0].as_str().into()),
-                cells,
+        let known = self.traffic.known();
+        let live = (!self.is_past()).then_some(&*lists.processes);
+        let until = self.shown().map_or(0.0, |sample| sample.elapsed);
+        let seconds = TRAFFIC_PERIODS[self.traffic_period];
+        let programs = answer["programs"].as_array().into_iter().flatten();
+        let rows = programs.zip(text::connection_rows(&answer));
+        let mut rows: Vec<([Option<f64>; 6], Entry)> = rows
+            .map(|(program, mut cells)| {
+                let name = program["name"].as_str();
+                let flow = name.map_or([None; 4], |name| {
+                    self.traffic.of(name, live, until, seconds)
+                });
+                // The processes can be many, so they come last and give way first.
+                let pids = cells.remove(1);
+                if known {
+                    let bytes = |bytes: Option<f64>| format::bytes(bytes.map(|bytes| bytes as u64));
+                    cells.extend(flow[..2].iter().map(|rate| format::rate(*rate)));
+                    cells.extend(flow[2..].iter().map(|total| bytes(*total)));
+                }
+                cells.push(pids);
+                let [receive, send, received, sent] = flow;
+                let counts = [program["tcp"].as_f64(), program["udp"].as_f64()];
+                let values = [counts[0], counts[1], receive, send, received, sent];
+                let entry = Entry {
+                    id: cells[0].clone(),
+                    program: Some(cells[0].as_str().into()),
+                    cells,
+                };
+                (values, entry)
+            })
+            .collect();
+        let sorted = Some(self.connection_sort).filter(|sort| *sort > 0 && (known || *sort < 3));
+        if let Some(sort) = sorted {
+            let value = |values: &[Option<f64>; 6]| values[sort - 1].unwrap_or(-1.0);
+            rows.sort_by(|(a, _), (b, _)| value(b).total_cmp(&value(a)));
+        }
+        let mut head = vec!["Program", "1 TCP", "2 UDP"];
+        if known {
+            head.extend(["3 Receive/s", "4 Send/s", "5 Received", "6 Sent"]);
+        }
+        head.push("PID");
+        let mut note = format!("{} TCP, {} UDP", answer["tcp"], answer["udp"]);
+        if let Some(total) = self.traffic.total(None, until, seconds) {
+            let [received, sent] = total.map(|bytes| format::bytes(Some(bytes as u64)));
+            let time = seconds.map_or("since the start".into(), |seconds| {
+                let covered = self.traffic.covered(until, seconds);
+                format!("in {}", format::spent(Some(covered)))
             });
+            note += &format!(", ↓{received} ↑{sent} {time}");
+        } else if !known {
+            note += NO_TRAFFIC;
+        }
         Ok(List {
-            head: ["Program", "PID", "TCP", "UDP"].map(String::from).into(),
-            left: 2,
-            sorted: None,
-            rows: rows.collect(),
-            note: format!("{} TCP and {} UDP in all", answer["tcp"], answer["udp"]),
+            head: head.into_iter().map(String::from).collect(),
+            left: 1,
+            sorted,
+            rows: rows.into_iter().map(|(_, entry)| entry).collect(),
+            note,
         })
     }
 
@@ -843,19 +935,23 @@ impl Monitor {
             "6 Last active",
         ];
         let seconds = answer["observed_seconds"].as_f64();
+        let mut note = if past.is_some() {
+            format!(
+                "Added up for the {} until then. Only the busiest programs were kept",
+                format::spent(seconds)
+            )
+        } else {
+            format!("Added up for {}", format::spent(seconds))
+        };
+        if asked.sort == "network" && !self.traffic.known() {
+            note += NO_TRAFFIC;
+        }
         Ok(List {
             head: head.map(String::from).into(),
             left: 1,
             sorted: Some([1, 3, 4, 5, 6, 7][self.usage_sort]),
             rows: rows.collect(),
-            note: if past.is_some() {
-                format!(
-                    "Added up for the {} until then. Only the busiest programs were kept",
-                    format::spent(seconds)
-                )
-            } else {
-                format!("Added up for {}", format::spent(seconds))
-            },
+            note,
         })
     }
 
@@ -992,12 +1088,13 @@ impl Monitor {
             || match self.tab {
                 Tab::Processes => self.process_letter(c),
                 Tab::Services => self.service_letter(c),
+                Tab::Connections => self.connection_letter(c),
                 Tab::Usage => self.usage_letter(c),
                 Tab::Hardware if c == 'r' => {
                     self.read_hardware();
                     true
                 }
-                Tab::Connections | Tab::Hardware => false,
+                Tab::Hardware => false,
             };
         if known {
             self.refresh();
@@ -1081,6 +1178,25 @@ impl Monitor {
                 };
             }
             'w' => self.workers ^= true,
+            _ => return false,
+        }
+        true
+    }
+
+    fn connection_letter(&mut self, c: char) -> bool {
+        match c {
+            '1'..='6' => {
+                let sort = c as usize - '0' as usize;
+                self.connection_sort = if sort == self.connection_sort {
+                    0
+                } else {
+                    sort
+                };
+                // The first row by number is often the last by traffic, and following it would hide the others.
+                self.selected = None;
+                self.table = TableState::default();
+            }
+            'u' => self.traffic_period = (self.traffic_period + 1) % TRAFFIC_PERIODS.len(),
             _ => return false,
         }
         true
@@ -1237,20 +1353,32 @@ impl Monitor {
             let text = format!("Search: {}{end}", self.filter());
             frame.render_widget(Paragraph::new(text).style(self.style(ACCENT)), search);
         }
-        self.draw_list(frame, list);
-        frame.render_widget(Paragraph::new(self.list.note.as_str()), note);
-        let hints = match (self.editing, self.tab) {
-            (true, _) => "Enter keeps the search  Esc clears it",
-            (_, Tab::Processes) => {
-                "? Keys  / Search  Enter Details  Space Pause  [ ] Step  G Group  A Apps  P Pin  Q Quit"
-            }
-            (_, Tab::Services) => {
-                "? Keys  / Search  Enter Details  Space Pause  S Status  W Workers  P Pin  Q Quit"
-            }
-            (_, Tab::Usage) => "? Keys  / Search  Enter Details  Space Pause  R Reset  Q Quit",
-            (_, Tab::Connections) => "? Keys  / Search  Enter Details  Space Pause  P Pin  Q Quit",
-            (_, Tab::Hardware) => "? Keys  / Search  Enter Details  R Read again  Q Quit",
+        let more = match self.draw_list(frame, list) {
+            _ if self.list.rows.is_empty() => String::new(),
+            0 => String::new(),
+            1 => " 1 more column: Enter".into(),
+            hidden => format!(" {hidden} more columns: Enter"),
         };
+        let widths = [Constraint::Fill(1), Constraint::Length(more.len() as u16)];
+        let [note, more_at] = Layout::horizontal(widths).areas(note);
+        frame.render_widget(Paragraph::new(self.list.note.as_str()), note);
+        frame.render_widget(Paragraph::new(more).style(self.style(ACCENT)), more_at);
+        // Those at the end give way first.
+        let hints: &[&str] = match (self.editing, self.tab) {
+            (true, _) => &["Enter keeps the search", "Esc clears it"],
+            (_, Tab::Processes) => &["Space Pause", "G Group", "A Apps", "P Pin", "[ ] Step"],
+            (_, Tab::Services) => &["Space Pause", "S Status", "W Workers", "P Pin"],
+            (_, Tab::Connections) if self.traffic.known() => &["Space Pause", "P Pin", "U Period"],
+            (_, Tab::Connections) => &["Space Pause", "P Pin"],
+            (_, Tab::Usage) => &["Space Pause", "R Reset"],
+            (_, Tab::Hardware) => &["R Read again"],
+        };
+        let always: &[&str] = if self.editing {
+            &[]
+        } else {
+            &["? Keys", "Q Quit", "/ Search", "Enter Details"]
+        };
+        let hints = line_of(always.iter().chain(hints), area.width.into());
         frame.render_widget(Paragraph::new(hints).style(self.style(ACCENT)), keys);
         self.draw_page(frame, area);
     }
@@ -1382,10 +1510,24 @@ impl Monitor {
         frame.render_widget(Paragraph::new(Line::from(tabs.collect::<Vec<_>>())), area);
     }
 
-    fn draw_list(&mut self, frame: &mut Frame, area: Rect) {
+    /// Returns how many columns do not fit.
+    fn draw_list(&mut self, frame: &mut Frame, area: Rect) -> usize {
         self.height = usize::from(area.height).saturating_sub(1).max(1);
+        let searched = !self.filter().trim().is_empty();
         let list = &self.list;
         let columns = fit(list, area.width.into());
+        let hidden = list.head.len() - columns.len();
+        // Without columns, the note says why there is no list.
+        if list.rows.is_empty() && !list.head.is_empty() {
+            let text = if searched {
+                "Nothing matches the search. Esc clears it."
+            } else {
+                "Nothing to show."
+            };
+            let below = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]);
+            let [_, below] = below.areas(area);
+            frame.render_widget(Paragraph::new(text), below);
+        }
         let cell = |place: usize, text: &str| {
             let align = if place < list.left {
                 Alignment::Left
@@ -1433,6 +1575,7 @@ impl Monitor {
             .column_spacing(2)
             .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
         frame.render_stateful_widget(table, area, &mut self.table);
+        hidden
     }
 
     fn draw_page(&self, frame: &mut Frame, area: Rect) {
@@ -1479,6 +1622,20 @@ fn fit(list: &List, width: usize) -> Vec<(usize, usize)> {
     columns
 }
 
+/// As many of the parts as fit, with nothing cut off.
+fn line_of<'a>(parts: impl Iterator<Item = &'a &'a str>, width: usize) -> String {
+    let mut line = String::new();
+    for part in parts {
+        let gap = if line.is_empty() { "" } else { "  " };
+        if line.len() + gap.len() + part.len() > width {
+            break;
+        }
+        line += gap;
+        line += part;
+    }
+    line
+}
+
 fn gauge(share: Option<f64>, width: usize) -> String {
     let full = share.map_or(0, |share| (share * width as f64).round() as usize);
     let (full, empty) = (full.min(width), width - full.min(width));
@@ -1503,7 +1660,9 @@ mod tests {
     use std::time::SystemTime;
 
     use ratatui::backend::TestBackend;
-    use resourcemon_core::{Apps, Collector, ProcessKey, ProcessSample, SystemInfo, Usage};
+    use resourcemon_core::{
+        Apps, Collector, Connection, ProcessKey, ProcessSample, Protocol, SystemInfo, Usage,
+    };
 
     use super::*;
 
@@ -1794,6 +1953,35 @@ mod tests {
     }
 
     #[test]
+    fn it_tells_what_it_leaves_out() {
+        let mut monitor = monitor(&Watch::default());
+        let processes = vec![process(1, "a", 5.0), process(2, "b", 3.0)];
+        monitor.observe(snapshot(1, processes));
+        let text = screen(&mut monitor, 80, 24);
+        assert!(text.contains("2 of 2 processes ") && text.contains(" more columns: Enter"));
+        assert!(!screen(&mut monitor, 200, 24).contains(" more column"));
+        press(&mut monitor, "pna");
+        let text = screen(&mut monitor, 80, 24);
+        assert!(
+            text.contains("1 of 2 processes, only apps, only pinned"),
+            "{text}"
+        );
+        press(&mut monitor, "↓pna");
+        monitor.tops[0] = 1;
+        monitor.refresh();
+        assert_eq!(monitor.list.note, "1 of 2 processes, top 1");
+        press(&mut monitor, "/none");
+        let text = screen(&mut monitor, 80, 24);
+        assert!(text.contains("Nothing matches the search.") && !text.contains(" more column"));
+        press(&mut monitor, "\u{1b}n");
+        let text = screen(&mut monitor, 80, 24);
+        assert!(
+            text.contains("Nothing to show.") && text.contains("only pinned"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn past_services_come_back_and_pinned_ones_come_first() {
         let mut monitor = monitor(&Watch {
             tab: Some(Tab::Services),
@@ -1830,6 +2018,83 @@ mod tests {
         press(&mut monitor, "n");
         assert_eq!(monitor.list.rows.len(), 1);
         assert_eq!(monitor.choices()["pinned_services"], json!([last]));
+    }
+
+    fn connections() -> Option<Connections> {
+        let one = |pid, protocol| Connection {
+            protocol,
+            local: ([127, 0, 0, 1], 80).into(),
+            remote: None,
+            state: None,
+            pid: Some(pid),
+        };
+        let list = [(1, Protocol::Tcp), (1, Protocol::Tcp), (2, Protocol::Udp)];
+        Some(Connections {
+            list: list.map(|(pid, protocol)| one(pid, protocol)).into(),
+            ipv4: true,
+            ipv6: true,
+        })
+    }
+
+    #[test]
+    fn connections_tell_what_was_received_and_sent() {
+        let mut monitor = monitor(&Watch {
+            tab: Some(Tab::Connections),
+            sort: Some("sent".into()),
+            ..Default::default()
+        });
+        monitor.sources.connections = connections;
+        let first = |monitor: &Monitor| monitor.list.rows[0].cells.clone();
+        monitor.observe(snapshot(
+            0,
+            vec![process(1, "many", 1.0), process(2, "busy", 1.0)],
+        ));
+        assert_eq!(monitor.list.head, ["Program", "1 TCP", "2 UDP", "PID"]);
+        assert_eq!(first(&monitor), ["many", "2", "0", "1"], "as nobody counts");
+        assert!(monitor.list.note.ends_with(NO_TRAFFIC));
+        monitor.key(KeyEvent::from(KeyCode::F(1)));
+        assert!(!monitor.list.note.contains(NO_TRAFFIC));
+        press(&mut monitor, "5");
+        assert!(
+            monitor.list.note.ends_with(NO_TRAFFIC),
+            "it is sorted by that"
+        );
+        monitor.key(KeyEvent::from(KeyCode::F(3)));
+        for second in 1..=400 {
+            let mut busy = process(2, "busy", 1.0);
+            busy.usage.received = Some(1024.0);
+            busy.usage.sent = Some(if second > 390 { 0.0 } else { 2048.0 });
+            monitor.observe(snapshot(second, vec![process(1, "many", 1.0), busy]));
+        }
+        let cells = first(&monitor);
+        assert_eq!(cells[..5], ["busy", "0", "1", "1.0 KB/s", "0 B/s"]);
+        assert_eq!(monitor.list.sorted, Some(6));
+        assert!(
+            monitor.list.note.contains("in 4 min 56 s"),
+            "{}",
+            monitor.list.note
+        );
+        press(&mut monitor, "uu");
+        assert_eq!(first(&monitor)[5], "400.0 KiB");
+        assert!(monitor.list.note.ends_with("since the start"));
+        press(&mut monitor, " [[[[[[[[[[[[[[[");
+        assert_eq!(first(&monitor)[4], "2.0 KB/s", "as it was then");
+        press(&mut monitor, " 1");
+        assert_eq!(first(&monitor)[0], "many");
+        press(&mut monitor, "2");
+        assert_eq!(first(&monitor)[0], "busy");
+        press(&mut monitor, "2");
+        assert_eq!(
+            (first(&monitor)[0].as_str(), monitor.list.sorted),
+            ("many", None)
+        );
+        press(&mut monitor, "3");
+        assert_eq!(monitor.choices()["connection_sort"], "receive");
+        assert_eq!(
+            monitor.table.selected(),
+            Some(0),
+            "a new order begins at its top"
+        );
     }
 
     #[test]
@@ -1920,7 +2185,11 @@ mod tests {
             monitor.read();
             monitor.refresh();
             for (width, height) in [(1, 1), (60, 14), (80, 24), (120, 24), (250, 70)] {
-                screen(&mut monitor, width, height);
+                let text = screen(&mut monitor, width, height);
+                assert!(
+                    width == 1 || text.contains("? Keys  Q Quit  / Search"),
+                    "{text}"
+                );
             }
             press(&mut monitor, "\n");
             assert_eq!(monitor.page.is_some(), !monitor.list.rows.is_empty());

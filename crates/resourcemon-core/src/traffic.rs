@@ -130,6 +130,32 @@ impl Traffic {
         Some(total)
     }
 
+    /// What a program receives and sends in a second, and the bytes of both as in [`Self::total`]. The rates are those of
+    /// its `live` processes, or without them those of the step at `until`.
+    pub fn of(
+        &self,
+        name: &str,
+        live: Option<&[ProcessSample]>,
+        until: f64,
+        seconds: Option<f64>,
+    ) -> [Option<f64>; 4] {
+        let mut rates = [None; 2];
+        if let Some(processes) = live {
+            for process in processes.iter().filter(|process| *process.name == *name) {
+                let more = [process.usage.received, process.usage.sent];
+                for (rate, more) in rates.iter_mut().zip(more) {
+                    *rate = more.map_or(*rate, |more| Some(rate.unwrap_or(0.0) + more));
+                }
+            }
+        } else if let Some(bytes) = self.total(Some(name), until, Some(TRAFFIC_STEP)) {
+            let covered = self.covered(until, TRAFFIC_STEP);
+            rates = bytes.map(|bytes| (covered > 0.0).then_some(bytes / covered));
+        }
+        let total = self.total(Some(name), until, seconds);
+        let [received, sent] = [0, 1].map(|at| total.map(|total| total[at]));
+        [rates[0], rates[1], received, sent]
+    }
+
     /// How many of these seconds were observed.
     pub fn covered(&self, until: f64, seconds: f64) -> f64 {
         self.between(until, seconds).map(|step| step.seconds).sum()
@@ -199,6 +225,13 @@ mod tests {
         assert_eq!(traffic.total(Some("a"), 49.0, None), Some([500.0, 1_000.0]));
         assert_eq!(traffic.covered(99.0, 60.0), 60.0);
         assert_eq!(traffic.rates("a", 99.0, 60.0), [30.0; 12]);
+        let then = traffic.of("a", None, 99.0, None).map(Option::unwrap);
+        assert_eq!(then[..2], [10.0, 20.0]);
+        assert_eq!(then[2..], traffic.total(Some("a"), 99.0, None).unwrap());
+        let both = [process("a", Some(1.0)), process("a", Some(2.0))];
+        let now = traffic.of("a", Some(&both), 99.0, None).map(Option::unwrap);
+        assert_eq!(now[..2], [3.0, 6.0]);
+        assert_eq!(traffic.of("a", Some(&[]), 99.0, None)[0], None);
     }
 
     #[test]

@@ -7,6 +7,10 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, SystemTime},
 };
@@ -27,6 +31,7 @@ use resourcemon_monitor::{
 };
 use resourcemon_storage::{KEPT_DAYS, Recording};
 use serde_json::Value;
+use signal_hook::{consts::TERM_SIGNALS, flag};
 use tracing_subscriber::EnvFilter;
 
 const INTERVAL: Duration = Duration::from_secs(1);
@@ -275,7 +280,7 @@ struct Processes {
 
 #[derive(Args)]
 struct Programs {
-    /// cpu-time, io, gpu-time, processes or last-active
+    /// cpu-time, io, network, gpu-time, processes or last-active
     #[arg(long, default_value = "cpu-time")]
     sort: String,
     /// Only programs with this in their name
@@ -339,7 +344,8 @@ struct Capture {
     /// The program, the Windows service or the address that the metric is about. An address can also be its number
     #[arg(long, default_value = "")]
     program: String,
-    /// How long to wait, such as 10m or 1d. An incident that is not complete then is still finished
+    /// How long to wait, such as 10m or 1d. An incident that is not complete then is still finished. After Ctrl+C it is
+    /// saved as it is
     #[arg(long, default_value = "1h", value_parser = duration)]
     duration: Duration,
     /// Stop after this many incidents
@@ -819,15 +825,19 @@ fn capture(chosen: &Capture) -> Result<Value, String> {
             ask: resourcemon_collectors::probe,
         },
     )?;
+    let stopped = stopped().map_err(|error| error.to_string())?;
     let mut watch = Some(watch);
     let (mut told, mut noticed) = (0, 0);
     eprintln!(
-        "Watching. Incidents go to {}. Ctrl+C stops.",
+        "Watching. Incidents go to {}. Ctrl+C stops and saves what there is.",
         folder.display()
     );
     let (recent, _) = collect(u32::MAX, |recent, _| {
         if let Some(watch) = watch.take() {
             return recent.start_watch(watch).is_ok();
+        }
+        if stopped.load(Ordering::Relaxed) {
+            recent.finish_watch("stopped");
         }
         let status = recent.watch_status();
         let seen = status["noticed"].as_u64().unwrap_or(0);
@@ -849,6 +859,16 @@ fn capture(chosen: &Capture) -> Result<Value, String> {
         recent.is_watching()
     })?;
     Ok(report::now(recent.watch_status()))
+}
+
+/// Becomes true when someone stops this program. The second time ends it at once, with the usual code for that.
+fn stopped() -> io::Result<Arc<AtomicBool>> {
+    let stopped = Arc::new(AtomicBool::new(false));
+    for signal in TERM_SIGNALS {
+        flag::register_conditional_shutdown(*signal, 130, stopped.clone())?;
+        flag::register(*signal, stopped.clone())?;
+    }
+    Ok(stopped)
 }
 
 /// The devices that the app shows, or its defaults when its settings cannot be read.

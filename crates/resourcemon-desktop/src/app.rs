@@ -2394,6 +2394,29 @@ mod tests {
     }
 
     #[test]
+    fn counts_are_beside_the_filters_where_they_fit() {
+        for (tab, filter, fits_narrow) in [
+            (Tab::Services, "Pinned only", false),
+            (Tab::Connections, "Pinned only", true),
+            (Tab::Usage, "Period", false),
+            (Tab::Startup, "Status", false),
+        ] {
+            let mut store = Store::open(None);
+            store.settings.activity = tab;
+            let mut harness = harness_in(store, vec![full(0.0, programs())]);
+            for (width, beside) in [(1_100.0, true), (460.0, fits_narrow)] {
+                harness.set_size(vec2(width, 900.0));
+                harness.run_steps(3);
+                let filter = harness.get_by_label(filter).rect();
+                let counts = harness.get_by_label_contains(" shown").rect();
+                let same_row = (filter.center().y - counts.center().y).abs() < 4.0;
+                assert_eq!(same_row, beside, "{tab:?} {width}: {filter} {counts}");
+                assert!(!filter.intersects(counts), "{tab:?} {width}");
+            }
+        }
+    }
+
+    #[test]
     fn a_frozen_program_says_so() {
         let mut processes = programs();
         processes[3].hung = Some(true);

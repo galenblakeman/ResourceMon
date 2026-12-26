@@ -19,7 +19,7 @@ use std::{
 use resourcemon_core::{BoardSensor, BoardSensorKind};
 use windows::{
     Win32::{
-        Foundation::{ERROR_PIPE_CONNECTED, HANDLE},
+        Foundation::{ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE},
         Storage::FileSystem::{
             FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAGS_AND_ATTRIBUTES, PIPE_ACCESS_OUTBOUND,
             SECURITY_IDENTIFICATION,
@@ -40,6 +40,8 @@ use super::{
 
 const PIPE: &str = r"\\.\pipe\ResourceMonBackground";
 const FIRST: &str = "resourcemon 1";
+/// The error when nobody waits at the pipe just now.
+const BUSY: i32 = ERROR_PIPE_BUSY.0 as i32;
 const MAX_PROCESSES: usize = 8_192;
 const MAX_NOTES: usize = 8;
 /// Sensors of the main board, and letters in the name of one.
@@ -306,12 +308,21 @@ pub fn read() -> Option<Live> {
 }
 
 fn read_from(name: &str, trust: impl Fn(u32) -> bool) -> Option<Live> {
-    // Whoever is at the other end learns who asks, but cannot act for them.
-    let pipe = OpenOptions::new()
-        .read(true)
-        .security_qos_flags(SECURITY_IDENTIFICATION.0)
-        .open(name)
-        .ok()?;
+    let mut tries = 0;
+    let pipe = loop {
+        // Whoever is at the other end learns who asks, but cannot act for them.
+        let opened = OpenOptions::new()
+            .read(true)
+            .security_qos_flags(SECURITY_IDENTIFICATION.0)
+            .open(name);
+        match opened {
+            Ok(pipe) => break pipe,
+            // Someone else was a moment faster, and there is a place for the next one soon.
+            Err(error) if error.raw_os_error() == Some(BUSY) && tries < 50 => tries += 1,
+            Err(_) => return None,
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
     let mut server = 0;
     // SAFETY: the handle is open, and the number outlives the call.
     unsafe { GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut server) }.ok()?;
@@ -520,6 +531,23 @@ mod tests {
         assert_eq!(rates, Some(expected));
         assert_eq!(reader.take(live(4.0, 5, 900)).2, None, "events were lost");
         assert!(reader.take(live(5.0, 5, 901)).2.is_some());
+    }
+
+    #[test]
+    fn nobody_is_turned_away_when_many_ask_at_once() {
+        const NAME: &str = r"\\.\pipe\ResourceMonBusyTest";
+        let _publisher = Publisher::at(NAME, "D:P(A;;GA;;;WD)").unwrap();
+        let missed: usize = std::thread::scope(|scope| {
+            let readers = [(); 6].map(|()| {
+                scope.spawn(|| {
+                    (0..50)
+                        .filter(|_| read_from(NAME, |_| true).is_none())
+                        .count()
+                })
+            });
+            readers.map(|reader| reader.join().unwrap()).iter().sum()
+        });
+        assert_eq!(missed, 0, "of 300");
     }
 
     #[test]

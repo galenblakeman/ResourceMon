@@ -86,7 +86,7 @@ impl Mac {
         disk_temperature: Option<f32>,
     ) -> PlatformSample {
         let (user, kernel) = self.processor_time.shares();
-        let memory = macos_readings::memory();
+        let (cached, compressed) = macos_readings::memory();
         let sensors = self.sensors.read();
         // Apple silicon has one, which is the only one that the sensors are about.
         if let [gpu] = &mut sample.gpus[..] {
@@ -97,9 +97,9 @@ impl Mac {
         PlatformSample {
             user,
             kernel,
-            cached: memory.cached,
-            compressed: memory.compressed,
-            pressure_level: memory.pressure,
+            cached,
+            compressed,
+            pressure_level: sensors.pressure.or_else(macos_readings::memory_pressure),
             board: sensors.fans,
             temperature: sensors.cpu_temperature,
             clock_mhz: sensors.cpu_clock_mhz,

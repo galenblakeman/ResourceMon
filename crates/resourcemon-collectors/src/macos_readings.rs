@@ -1,5 +1,5 @@
-//! Readings that `sysinfo` leaves out on macOS: from the system's own programs, and from two libraries whose interface
-//! is safe. See `docs/adr/0012-readings-on-macos.md`.
+//! Readings that `sysinfo` leaves out on macOS: from libraries whose interface is safe, and from the system's own
+//! programs. See `docs/adr/0012-readings-on-macos.md`.
 
 use std::{
     collections::HashMap,
@@ -22,6 +22,8 @@ const SENSOR_INTERVAL: Duration = Duration::from_millis(1_900);
 const SENSOR_AGE: Duration = Duration::from_secs(5);
 /// Over less time than this, the energy that the GPU used is often counted as none.
 const POWER_TIME: Duration = Duration::from_millis(200);
+/// `ioreg` looks through all devices of the Mac, which costs more than the rest of a pass.
+const RESPONSE_INTERVAL: f64 = 4.9;
 const DISK_CLASS: &str = "IOBlockStorageDriver";
 
 /// The time that the processors spent in programs and in the system itself.
@@ -49,45 +51,23 @@ fn average(shares: impl ExactSizeIterator<Item = f32>) -> Option<f32> {
     percent.is_finite().then(|| percent.clamp(0.0, 100.0))
 }
 
-#[derive(Debug, Default, PartialEq)]
-pub struct Memory {
-    pub cached: Option<u64>,
-    pub compressed: Option<u64>,
-    pub pressure: Option<MemoryPressure>,
-}
-
-pub fn memory() -> Memory {
-    let answer = |program, arguments: &[&str]| {
-        let (text, succeeded) = output(program, arguments)?;
-        succeeded.then_some(text)
-    };
-    let pages = answer("/usr/bin/vm_stat", &[]).unwrap_or_default();
-    let level = answer(
-        "/usr/sbin/sysctl",
-        &["-n", "kern.memorystatus_vm_pressure_level"],
-    );
-    Memory {
-        pressure: level.and_then(|level| pressure(&level)),
-        ..pages_in_use(&pages)
-    }
-}
-
 /// Files that are kept at hand and what programs gave up for now, and the memory that compressed pages take.
-fn pages_in_use(vm_stat: &str) -> Memory {
-    let size = vm_stat
-        .split_once("page size of ")
-        .and_then(|(_, rest)| rest.split_once(' ')?.0.parse::<u64>().ok());
-    let bytes = |name: &str| {
-        let value = vm_stat.lines().find_map(|line| line.strip_prefix(name))?;
-        let pages: u64 = value.trim().strip_suffix('.')?.parse().ok()?;
-        pages.checked_mul(size?)
+pub fn memory() -> (Option<u64>, Option<u64>) {
+    let Ok(memory) = systemstat::System::new().memory() else {
+        return (None, None);
     };
-    let files = bytes("File-backed pages:");
-    Memory {
-        cached: files.and_then(|files| files.checked_add(bytes("Pages purgeable:")?)),
-        compressed: bytes("Pages occupied by compressor:"),
-        pressure: None,
-    }
+    let pages = memory.platform_memory;
+    (
+        pages.external.0.checked_add(pages.purgeable.0),
+        Some(pages.compressor.0),
+    )
+}
+
+/// How short memory is, for when the sensors do not tell: on an Intel Mac, and until their first answer.
+pub fn memory_pressure() -> Option<MemoryPressure> {
+    let name = "kern.memorystatus_vm_pressure_level";
+    let (level, succeeded) = output("/usr/sbin/sysctl", &["-n", name])?;
+    succeeded.then(|| pressure(&level)).flatten()
 }
 
 fn pressure(level: &str) -> Option<MemoryPressure> {
@@ -109,6 +89,11 @@ pub fn free_space(folder: &Path) -> Option<u64> {
 #[derive(Default)]
 pub struct DiskTimes {
     requests: RateTable,
+    /// The average milliseconds of a request, by disk, from the last time that `ioreg` was asked.
+    response: HashMap<String, f64>,
+    /// How often it was asked, up to twice, and the seconds since then.
+    asked: u8,
+    waited: f64,
     /// The folder of each volume, with the disk below it.
     volumes: HashMap<String, String>,
     /// The disk that is built in.
@@ -134,12 +119,14 @@ impl DiskTimes {
             self.own = own_disk(&tree).map(str::to_owned);
         }
         // Without what is below the disks, this has a tenth of the size.
-        let response = self.response(&list(&["-d1"]).unwrap_or_default(), seconds);
+        if let Some(waited) = self.due(seconds) {
+            self.response = self.response(&list(&["-d1"]).unwrap_or_default(), waited);
+        }
         let volumes = self.volumes.iter();
         volumes
             .map(|(folder, disk)| {
                 let activity = DiskActivity {
-                    response_ms: response.get(disk).copied(),
+                    response_ms: self.response.get(disk).copied(),
                     temperature: warmth.filter(|_| self.own.as_ref() == Some(disk)),
                     ..Default::default()
                 };
@@ -148,7 +135,18 @@ impl DiskTimes {
             .collect()
     }
 
-    /// The average milliseconds of a request since the last pass, by disk. One without a request has nothing to time.
+    /// The seconds since `ioreg` was asked, if it is time to ask again. The first two passes both ask, as it takes two
+    /// answers to tell anything, and the command line has no more passes.
+    fn due(&mut self, seconds: f64) -> Option<f64> {
+        self.waited += seconds;
+        if self.asked == 2 && self.waited < RESPONSE_INTERVAL {
+            return None;
+        }
+        self.asked = (self.asked + 1).min(2);
+        Some(std::mem::take(&mut self.waited))
+    }
+
+    /// The average milliseconds of a request since the last answer, by disk. One without a request has nothing to time.
     fn response(&mut self, ioreg: &str, seconds: f64) -> HashMap<String, f64> {
         self.requests.begin(seconds);
         counters(ioreg)
@@ -227,6 +225,7 @@ pub struct Sensors {
     /// The average of the sensors in the cores, in degrees Celsius, as in MacMon.
     pub cpu_temperature: Option<f32>,
     pub cpu_clock_mhz: Option<f64>,
+    pub pressure: Option<MemoryPressure>,
     pub gpu_temperature: Option<f32>,
 }
 
@@ -328,6 +327,12 @@ fn sensors(metrics: &macmon::Metrics, since: Duration) -> Sensors {
         cpu_temperature: metrics.temp.cpu_temp_avg,
         cpu_clock_mhz: clock_mhz(metrics.cpu_tiers.iter().flat_map(|tier| &tier.cores)),
         gpu_temperature: metrics.temp.gpu_temp_avg,
+        pressure: match metrics.memory.pressure_level {
+            Some(0) => Some(MemoryPressure::Normal),
+            Some(1) => Some(MemoryPressure::Warning),
+            Some(2) => Some(MemoryPressure::Critical),
+            _ => None,
+        },
     }
 }
 
@@ -342,20 +347,6 @@ mod tests {
         assert_eq!(average([f32::NAN].into_iter()), None, "no time passed");
         let mut time = ProcessorTime::default();
         assert_eq!(time.shares(), (None, None), "it needs two passes");
-    }
-
-    #[test]
-    fn memory_is_read_from_vm_stat() {
-        let text = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n\
-            Pages free:                 107551.\nPages purgeable:                 4.\n\
-            File-backed pages:               6.\nPages stored in compressor:     90.\n\
-            Pages occupied by compressor:    3.\n";
-        let memory = pages_in_use(text);
-        assert_eq!(memory.cached, Some(10 * 16_384));
-        assert_eq!(memory.compressed, Some(3 * 16_384));
-        assert_eq!(pages_in_use(""), Memory::default());
-        let without_size = text.replace("page size of", "");
-        assert_eq!(pages_in_use(&without_size), Memory::default());
     }
 
     #[test]
@@ -389,6 +380,55 @@ mod tests {
         for unknown in ["", "0", "3", "none"] {
             assert_eq!(pressure(unknown), None, "{unknown}");
         }
+    }
+
+    #[test]
+    fn the_sensors_tell_the_pressure() {
+        let told = |pressure_level| {
+            let mut metrics = macmon::Metrics::default();
+            metrics.memory.pressure_level = pressure_level;
+            sensors(&metrics, Duration::ZERO).pressure
+        };
+        assert_eq!(told(Some(0)), Some(MemoryPressure::Normal));
+        assert_eq!(told(Some(1)), Some(MemoryPressure::Warning));
+        assert_eq!(told(Some(2)), Some(MemoryPressure::Critical));
+        assert_eq!(told(Some(3)), None);
+        assert_eq!(told(None), None);
+    }
+
+    #[test]
+    fn memory_is_that_of_vm_stat() {
+        let (text, _) = output("/usr/bin/vm_stat", &[]).expect("vm_stat");
+        let (_, size) = text.split_once("page size of ").expect("a size");
+        let size: u64 = size.split(' ').next().unwrap().parse().expect("a number");
+        let bytes = |name: &str| {
+            let line = text.lines().find_map(|line| line.strip_prefix(name));
+            let pages = line.expect(name).trim().trim_end_matches('.');
+            pages.parse::<u64>().expect("a number") * size
+        };
+        let (cached, compressed) = memory();
+        // Other programs use memory in the meantime.
+        let near = |one: Option<u64>, other| one.expect("known").abs_diff(other) < 512 << 20;
+        let files = bytes("File-backed pages:") + bytes("Pages purgeable:");
+        assert!(near(cached, files), "{cached:?} and {files}");
+        let compressor = bytes("Pages occupied by compressor:");
+        assert!(
+            near(compressed, compressor),
+            "{compressed:?} and {compressor}"
+        );
+    }
+
+    #[test]
+    fn disks_are_asked_twice_and_then_every_five_seconds() {
+        let mut times = DiskTimes::default();
+        assert_eq!(times.due(0.0), Some(0.0));
+        assert_eq!(times.due(1.0), Some(1.0));
+        for _ in 0..4 {
+            assert_eq!(times.due(1.0), None);
+        }
+        assert_eq!(times.due(1.0), Some(5.0), "over all that time");
+        assert_eq!(times.due(1.0), None);
+        assert_eq!(times.due(10.0), Some(11.0), "slow passes always ask");
     }
 
     fn disk(id: &str, statistics: &str) -> String {

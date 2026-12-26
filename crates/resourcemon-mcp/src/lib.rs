@@ -188,7 +188,7 @@ struct UsageHistory {
 struct StartupApps {
     /// Part of a name, at most 256 characters
     filter: Option<String>,
-    /// Also list the scheduled tasks that belong to Windows. Default false
+    /// Also list the scheduled tasks that belong to Windows, or what macOS starts for itself. Default false
     include_windows_tasks: Option<bool>,
     /// Where to go on, from next_offset
     offset: Option<usize>,
@@ -645,7 +645,11 @@ where
             workers: asked.include_workers.unwrap_or(true),
         };
         let services = resourcemon_collectors::services();
-        let services = services.ok_or("This system has no Windows services.")?;
+        let services = services.ok_or(if cfg!(target_os = "macos") {
+            "The jobs of launchd could not be read."
+        } else {
+            "This system has no Windows services."
+        })?;
         let live = self.live.snapshot().await?;
         report::services(live.system.time, &services, list(&live), &asked, page)
     }
@@ -993,7 +997,7 @@ where
         // Reads many files, and other requests must not wait for them.
         let startup = tokio::task::spawn_blocking(resourcemon_collectors::startup).await;
         let startup = startup.map_err(|error| error.to_string())?;
-        let startup = startup.ok_or("ResourceMon can list these only on Windows yet.")?;
+        let startup = startup.ok_or("ResourceMon can list these only on Windows and macOS yet.")?;
         Ok(report::startup(&startup, &filter, windows_tasks, page))
     }
 
@@ -1163,6 +1167,7 @@ where
     }
 
     /// TCP connections and UDP ports of this computer by program. How much each one transfers is not measured.
+    /// On macOS only those of this user's programs.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_network_connections(
         &self,
@@ -1177,8 +1182,9 @@ where
         reply(self.port(asked.0).await)
     }
 
-    /// Windows services with what their processes use. Services in one process are one group, because it cannot be told
-    /// which of them uses what. Memory is private memory.
+    /// Windows services, or on macOS the jobs of launchd, with what their processes use. Services in one process are one
+    /// group, because it cannot be told which of them uses what. Memory is private memory where the system tells it. Many
+    /// jobs of launchd run only when they are needed, so a stopped one is no problem by itself.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn list_services(&self, asked: Parameters<ListServices>) -> CallToolResult {
         reply(self.services(asked.0).await)
@@ -1205,7 +1211,8 @@ where
         reply(self.sample(asked.0).await)
     }
 
-    /// The readings of one metric that this server collected in the last minutes. Does not start to collect.
+    /// The readings of one metric that this server collected in the last minutes. Does not start to collect. A reading
+    /// also tells which processes started and ended since the one before.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_performance_history(
         &self,
@@ -1276,7 +1283,8 @@ where
         reply(self.compare_incidents(&asked.0))
     }
 
-    /// What Windows starts when someone signs in, and whether it is switched on. How long each takes is not measured.
+    /// What Windows or macOS starts when someone signs in, and whether it is switched on. How long each takes is not
+    /// measured. On macOS, apps under Login Items are missing, because the system does not tell them.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_startup_apps(&self, asked: Parameters<StartupApps>) -> CallToolResult {
         reply(Self::startup(asked.0).await)

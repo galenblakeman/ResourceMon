@@ -9,9 +9,9 @@ use resourcemon_core::{
     App, BoardSensorKind, Connections, DiskSample, DiskUser, Endpoints, Event, EventKind, Events,
     Failure, GROWTH_BYTES, GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods,
     ProbeOutcome, Probes, ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service,
-    ServiceGroup, Signature, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo,
-    SystemSample, TRAFFIC_SPAN, Traffic, Trend, UsageTotals, Used, arrange, by_program, compare,
-    disk_use, milliseconds, port_owners, service_groups,
+    ServiceGroup, Signature, SortKey, StartMode, Startup, StartupApp, SystemInfo, SystemSample,
+    TRAFFIC_SPAN, Traffic, Trend, UsageTotals, Used, arrange, by_program, compare, disk_use,
+    milliseconds, port_owners, service_groups,
 };
 use resourcemon_storage::{Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -362,6 +362,7 @@ pub fn details(
     value["parent_name"] = json!(parent.map(|parent| name(&parent.name)));
     value["publisher"] = json!(program.and_then(|p| p.publisher.as_deref()).map(name));
     value["version"] = json!(program.and_then(|p| p.version.as_deref()).map(name));
+    value["file_version"] = json!(program.and_then(|p| p.file_version.as_deref()).map(name));
     let children = processes.iter().filter(|child| {
         child.parent == Some(pid)
             && child.key != found.key
@@ -402,6 +403,8 @@ pub fn services(
         groups.sort_by(|a, b| value(b).total_cmp(&value(a)));
     }
     let shown = groups.iter().skip(page.offset).take(page.limit);
+    // Only Windows tells it. Elsewhere this is all memory of the processes, which is something else.
+    let private = processes.iter().any(|process| process.private.is_some());
     let shown = shown.map(|group| {
         let services = group.services.iter().map(|service| {
             json!({
@@ -420,7 +423,8 @@ pub fn services(
             "process": host.map(|host| name(&host.name)),
             "processes": group.processes.len(),
             "cpu_percent": number(group.usage.cpu),
-            "private_memory_bytes": group.usage.memory,
+            "private_memory_bytes": group.usage.memory.filter(|_| private),
+            "memory_bytes": group.usage.memory.filter(|_| !private),
             "read_bytes_per_second": number(group.usage.read),
             "write_bytes_per_second": number(group.usage.write),
         })
@@ -452,7 +456,7 @@ pub fn startup(startup: &Startup, filter: &str, windows_tasks: bool, page: Page)
     let filter = filter.trim().to_lowercase();
     let mut apps: Vec<&StartupApp> = startup.apps.iter().collect();
     apps.retain(|app| {
-        (windows_tasks || app.source != StartupSource::WindowsTask)
+        (windows_tasks || !app.source.is_of_system())
             && (filter.is_empty() || app.name.to_lowercase().contains(&filter))
     });
     let count = |state| apps.iter().filter(|app| app.enabled == state).count();
@@ -650,6 +654,7 @@ pub fn connections(
     now(json!({
         "ipv4_available": connections.ipv4,
         "ipv6_available": connections.ipv6,
+        "own_programs_only": connections.own_only,
         "tcp": count(Protocol::Tcp),
         "udp": count(Protocol::Udp),
         "matching": programs.len(),
@@ -699,6 +704,7 @@ pub fn port(connections: &Connections, processes: &[ProcessSample], port: u16) -
         "port": port,
         "ipv4_available": connections.ipv4,
         "ipv6_available": connections.ipv6,
+        "own_programs_only": connections.own_only,
         "owners": owners.collect::<Vec<_>>(),
     }))
 }
@@ -779,6 +785,17 @@ pub fn history(
                 "outcome": outcome,
                 "milliseconds": number(milliseconds),
             });
+        }
+        // Left out where nothing happened, because most samples would only say that.
+        if let Some(changes) = &sample.changes {
+            for (key, changed) in [("started", &changes.started), ("ended", &changes.ended)] {
+                if !changed.named.is_empty() {
+                    let named = changed.named.iter();
+                    let named = named.map(|(of, pid)| json!({ "name": name(of), "pid": pid }));
+                    point[key] =
+                        json!({ "processes": named.collect::<Vec<_>>(), "others": changed.others });
+                }
+            }
         }
         if top > 0 {
             let mut apps: Vec<_> = sample.apps.top.iter().filter(wanted).collect();
@@ -1437,6 +1454,8 @@ pub fn now(value: Value) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use resourcemon_core::StartupSource;
+
     use std::{sync::Arc, time::Duration};
 
     use resourcemon_core::{Connection, ProbeReading, ProcessKey, Program, Usage};
@@ -1586,7 +1605,15 @@ mod tests {
             (&Value::Null, &Value::Null)
         );
 
+        assert!(value["points"][0].get("started").is_none());
         let mut answered = sample(100, Some(1.0));
+        answered.changes = Some(resourcemon_core::Changes {
+            started: resourcemon_core::Changed {
+                named: [("new.exe".into(), 7)].into(),
+                others: 2,
+            },
+            ..Default::default()
+        });
         answered.probe = Some(ProbeReading {
             target: 1,
             outcome: ProbeOutcome::Reply(8.0),
@@ -1596,6 +1623,9 @@ mod tests {
         let network = history(&kept, &devices, receive, (99.0, 100.0), page(0, 5), "");
         assert_eq!(network["address_answers"][0]["average_milliseconds"], 8.0);
         assert_eq!(network["points"][1]["address_answer"]["outcome"], "reply");
+        let started = json!({ "processes": [{ "name": "new.exe", "pid": 7 }], "others": 2 });
+        assert_eq!(network["points"][1]["started"], started);
+        assert!(network["points"][1].get("ended").is_none());
         assert!(
             value.get("address_answers").is_none(),
             "only for the network"
@@ -1745,6 +1775,7 @@ mod tests {
             list,
             ipv4: true,
             ipv6: false,
+            own_only: false,
         };
         let processes = [ProcessSample {
             key: ProcessKey { pid: 7, started: 1 },

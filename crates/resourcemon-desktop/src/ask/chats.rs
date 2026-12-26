@@ -6,7 +6,7 @@ use resourcemon_core::milliseconds;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{provider::Tokens, talk::Reading};
+use super::{provider::Tokens, seen::Seen, talk::Reading};
 use crate::settings::replace;
 use crate::{lang::tr, tf};
 
@@ -33,6 +33,8 @@ pub struct Turn {
     pub read: Vec<String>,
     #[serde(skip)]
     pub readings: Vec<Reading>,
+    #[serde(skip)]
+    pub seen: Seen,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

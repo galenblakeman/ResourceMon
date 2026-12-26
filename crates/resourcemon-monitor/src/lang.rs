@@ -174,6 +174,11 @@ pub const ELSEWHERE: &[&str] = &[
     "packaged app",
     "scheduled task",
     "scheduled task of Windows",
+    "LaunchAgents, this user",
+    "LaunchAgents, all users",
+    "LaunchDaemons",
+    "LaunchAgents of macOS",
+    "LaunchDaemons of macOS",
     // Health of drives.
     "healthy",
     "warning",

@@ -485,8 +485,13 @@ pub fn collapse(ui: &mut Ui, [show, hide]: [&str; 2], collapsed: &mut bool, upwa
 
 /// Draws a line below each row of a table, given the area where it scrolls and the lower edge of each row.
 pub fn row_lines(ui: &Ui, table: Rect, rows: &[f32]) {
+    lines_below(ui, table, rows, theme::palette(ui).border);
+}
+
+/// As [`row_lines`], in any color.
+pub fn lines_below(ui: &Ui, table: Rect, rows: &[f32], color: Color32) {
     let painter = ui.painter().with_clip_rect(table);
-    let line = Stroke::new(1.0, theme::palette(ui).border);
+    let line = Stroke::new(1.0, color);
     // In the middle of the space between two rows.
     let below = ui.spacing().item_spacing.y / 2.0;
     for bottom in rows {
@@ -764,17 +769,42 @@ impl Icons {
         program: Option<&Program>,
         name: &str,
         details: &str,
+        status: Option<(&str, Color32)>,
     ) {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             self.show(ui, program, 24.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let name = RichText::new(name).font(theme::semibold(14.0));
-                ui.add(Label::new(name).truncate());
+                let name = Label::new(name).truncate();
+                if let Some((status, color)) = status {
+                    ui.horizontal(|ui| named_badge(ui, name, status, color));
+                } else {
+                    ui.add(name);
+                }
                 ui.add(Label::new(RichText::new(details).small().weak()).truncate());
             });
         });
     }
+}
+
+/// A name with a frame beside it that holds a dot and a status. The name gets shorter to leave room for it.
+fn named_badge(ui: &mut Ui, name: Label, status: &str, color: Color32) {
+    let font = egui::FontId::proportional(11.0);
+    let text = ui.painter().layout_no_wrap(status.to_owned(), font, color);
+    let size = text.size() + vec2(27.0, 2.0);
+    let spacing = ui.spacing().item_spacing.x;
+    ui.scope(|ui| {
+        ui.set_max_width((ui.available_width() - size.x - spacing).max(0.0));
+        ui.add(name);
+    });
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, status));
+    let line = Stroke::new(1.0, color);
+    let painter = ui.painter();
+    painter.rect_stroke(rect, 4, line, egui::StrokeKind::Inside);
+    painter.circle_filled(rect.left_center() + vec2(10.5, 0.0), 3.5, color);
+    painter.galley(rect.min + vec2(20.0, 1.0), text, color);
 }
 
 #[cfg(test)]

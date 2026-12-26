@@ -12,11 +12,12 @@ use eframe::egui::{
     text::{LayoutJob, TextWrapping},
     vec2,
 };
-use resourcemon_core::{App, History, SortKey, SystemSample};
+use resourcemon_core::{App, History, Moment, Protocol, SortKey, SystemSample, by_program};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     format, pictures,
+    processes::recorded_text,
     resources::{Devices, Resource},
     theme::{self, Palette},
     widgets::{QUARTERS, Unit, drawn_button, labels_width, round_up},
@@ -1627,8 +1628,54 @@ fn between(line: &[Pos2], lower: impl IntoIterator<Item = f32>, color: Color32) 
     mesh
 }
 
+/// The readings of a chosen moment as text, with its programs, and with their connections as long as those are kept.
+fn as_text(
+    chart: &Chart<'_>,
+    resources: &[Resource],
+    sample: &SystemSample,
+    moment: Option<&Moment>,
+    when: &str,
+) -> String {
+    let mut text = format!("ResourceMon, {when}\n");
+    for resource in resources {
+        let name = chart.devices.name(*resource);
+        let value = chart.devices.text(*resource, sample);
+        let detail = chart.devices.detail(*resource, sample);
+        text += &format!("{name}: {value} ({detail})\n");
+    }
+    let programs = recorded_text(sample, chart.sort);
+    if !programs.is_empty() {
+        text += &format!("\n{programs}");
+    }
+    let found = moment.and_then(|moment| Some((moment, moment.connections.as_ref()?)));
+    if let Some((moment, connections)) = found {
+        // The lists are kept less often than the readings.
+        let time = moment.time.map(format::time).unwrap_or_default();
+        let time = tf!("Recorded at {when}", when = time);
+        text += &format!(
+            "\n{} · {time}\n{}\tTCP\tUDP\n",
+            tr("Connections"),
+            tr("Program")
+        );
+        for program in by_program(&connections.list, &moment.processes()) {
+            let name = program.name.as_deref();
+            let name = name.unwrap_or(tr("Closed, or owner not known"));
+            let [tcp, udp] = [Protocol::Tcp, Protocol::Udp].map(|one| program.count(one));
+            text += &format!("{name}\t{tcp}\t{udp}\n");
+        }
+    }
+    text
+}
+
 /// The readings of a chosen moment, beside its line. Returns whether to go back to the present.
-pub fn card(ui: &Ui, rect: Rect, chart: &Chart<'_>, sample: &SystemSample, until: f64) -> bool {
+pub fn card(
+    ui: &Ui,
+    rect: Rect,
+    chart: &Chart<'_>,
+    sample: &SystemSample,
+    moment: Option<&Moment>,
+    until: f64,
+) -> bool {
     let palette = chart.palette;
     let part = (sample.elapsed - (until - chart.seconds)) / chart.seconds;
     let x = rect.left() + rect.width() * part as f32;
@@ -1674,13 +1721,7 @@ pub fn card(ui: &Ui, rect: Rect, chart: &Chart<'_>, sample: &SystemSample, until
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if drawn_button(ui, true, tr("Copy readings"), pictures::copy).clicked() {
-                        let mut text = format!("ResourceMon, {when}\n");
-                        for resource in &resources {
-                            let name = chart.devices.name(*resource);
-                            let value = chart.devices.text(*resource, sample);
-                            let detail = chart.devices.detail(*resource, sample);
-                            text += &format!("{name}: {value} ({detail})\n");
-                        }
+                        let text = as_text(chart, &resources, sample, moment, &when);
                         ui.ctx().copy_text(text);
                     }
                     drawn_button(ui, true, tr("Resume live"), pictures::play).clicked()
@@ -1817,6 +1858,58 @@ mod tests {
         let slots = [Some("a".into()), None];
         assert_eq!(others(Some(&sample), &slots), "Other processes (3)");
         assert_eq!(others(None, &slots), "Other processes");
+    }
+
+    #[test]
+    fn copied_readings_have_the_programs_and_their_connections() {
+        let process = |pid: u32, name: &str, cpu: f32| resourcemon_core::ProcessSample {
+            key: resourcemon_core::ProcessKey { pid, started: 1 },
+            name: name.into(),
+            usage: resourcemon_core::Usage {
+                cpu: Some(cpu),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let processes = [process(1, "idle", 1.0), process(2, "busy", 9.0)];
+        let sample = SystemSample {
+            apps: resourcemon_core::Apps::new(&processes),
+            ..Default::default()
+        };
+        let connection = |pid| resourcemon_core::Connection {
+            protocol: Protocol::Tcp,
+            local: "192.0.2.1:80".parse().unwrap(),
+            remote: None,
+            state: None,
+            pid,
+        };
+        let mut moment = Moment::new(0.0, Some(SystemTime::now()), &processes);
+        moment.connections = Some(resourcemon_core::Connections {
+            list: vec![connection(Some(2)), connection(Some(2)), connection(None)],
+            ..Default::default()
+        });
+        let chart = Chart {
+            history: &History::new(Duration::ZERO),
+            devices: &Devices::default(),
+            palette: &Palette::default(),
+            kind: ChartKind::Overlay,
+            shown: &[],
+            focus: Resource::Cpu,
+            sort: SortKey::Cpu,
+            seconds: 60.0,
+            marks: &[],
+            titles: &Titles::new(),
+        };
+        let text = |moment| as_text(&chart, &[Resource::Cpu], &sample, moment, "12:00:00");
+        let alone = text(None);
+        assert!(alone.starts_with("ResourceMon, 12:00:00\nCPU: "), "{alone}");
+        assert!(
+            alone.ends_with("\n\nProgram\tCPU\nbusy\t9.0%\nidle\t1.0%\n"),
+            "{alone}"
+        );
+        let whole = text(Some(&moment));
+        let connections = "\nProgram\tTCP\tUDP\nbusy\t2\t0\nClosed, or owner not known\t1\t0\n";
+        assert!(whole.ends_with(connections), "{whole}");
     }
 
     #[test]

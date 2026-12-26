@@ -21,6 +21,8 @@ mod hardware;
 mod history;
 mod keeper;
 mod logs;
+#[cfg(target_os = "macos")]
+mod menu;
 mod palettes;
 mod picture;
 mod pictures;
@@ -58,6 +60,8 @@ fn copy_name(settings: Option<&std::path::Path>) -> String {
     format!("{:x}", name.finish())
 }
 
+const TITLE: &str = concat!("ResourceMon ", env!("CARGO_PKG_VERSION"));
+
 /// The window as it was the last time.
 fn viewport(settings: &settings::Settings, glass: bool) -> egui::ViewportBuilder {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"));
@@ -76,6 +80,10 @@ fn viewport(settings: &settings::Settings, glass: bool) -> egui::ViewportBuilder
     };
     if cfg!(target_os = "linux") && settings.menu_in_title {
         viewport = viewport.with_decorations(false);
+    }
+    // Windows has the version in the row of the menus. For a Mac see `start`.
+    if cfg!(target_os = "linux") {
+        viewport = viewport.with_title(TITLE);
     }
     if settings.on_top {
         viewport = viewport.with_always_on_top();
@@ -118,6 +126,9 @@ fn start(
         place(creation, store.settings.position);
     }
     let ctx = &creation.egui_ctx;
+    // Not when the window is created, because the app menu would get the same name.
+    #[cfg(target_os = "macos")]
+    ctx.send_viewport_cmd(egui::ViewportCommand::Title(TITLE.into()));
     Ok(Box::new(app::App::new(ctx, store, sampler, tray, glass)))
 }
 
@@ -153,6 +164,11 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     objc2_foundation::NSProcessInfo::processInfo()
         .setProcessName(&objc2_foundation::NSString::from_str("ResourceMon"));
+    // The system would otherwise put items for tabs into the menu View.
+    #[cfg(target_os = "macos")]
+    if let Some(main) = objc2_foundation::MainThreadMarker::new() {
+        objc2_app_kit::NSWindow::setAllowsAutomaticWindowTabbing(false, main);
+    }
     let options = eframe::NativeOptions {
         viewport: viewport(settings, glass),
         renderer: eframe::Renderer::Glow,
@@ -189,6 +205,8 @@ mod tests {
         assert_eq!(full.min_inner_size, Some(settings::MIN_WINDOW.into()));
         assert_eq!((full.transparent, full.window_level), (Some(true), None));
         assert!(full.icon.is_some_and(|icon| !icon.is_empty()));
+        let version = |title: String| title.ends_with(env!("CARGO_PKG_VERSION"));
+        assert_eq!(full.title.is_some_and(version), cfg!(target_os = "linux"));
         settings.compact = true;
         settings.on_top = true;
         let compact = viewport(&settings, false);

@@ -32,6 +32,7 @@ pub fn read() -> Connections {
         list,
         ipv4: complete[0],
         ipv6: complete[1],
+        own_only: false,
     }
 }
 

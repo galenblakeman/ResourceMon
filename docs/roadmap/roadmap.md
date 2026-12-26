@@ -215,6 +215,24 @@ The menus share the title bar on Windows, and on Linux unless that is turned off
 Since 26 December 2026 the drawer below the gauges has the rows of LnxMon on Linux. Looked at there with an AMD card. The fans
 of a card and of a processor were only tested with made-up files.
 
+## Themes with a design of their own
+
+Done on 26 December 2026: Orbital, Helix, Photon and LCARS. WinMon does not have them. Besides colors, each has a `Design` in
+`finishes.rs`: a font, the shape of corners, a gauge, and how the chart's lines and the panels are drawn.
+
+| Theme | Design |
+| --- | --- |
+| Orbital | Saira Semi Condensed, cut corners, the gauge Orbit, crosses instead of a grid, names at the ends of the lines |
+| Helix | Exo 2, round buttons, the gauge Rings, lines that glow, light from above |
+| Photon | Oxanium, square corners, the gauge Light trail, lines in steps |
+| LCARS | Antonio, buttons in blocks of color, the gauge Blocks, small multiples as columns. In windows of at least 860 points, the ranges of the chart and the names of the lists are blocks on the left |
+
+- The gauge of a theme is only its default: every gauge and palette can be used in every theme.
+- Characters that a font lacks, such as Japanese, come from the system's font.
+- Cost, with five release builds running at the same time for 25 seconds: 21 to 26 ms of processor time per second and 106 to
+  110 MB of private memory, against 24 ms and 107 MB with Dark.
+- Looked at on Windows only, and only in English. There are no light versions.
+
 ## WinMon's keys and habits
 
 On 2026-12-25 the desktop app was given the keys, menus and remembered choices of WinMon, and then what its lists still

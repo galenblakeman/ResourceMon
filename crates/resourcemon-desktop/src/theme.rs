@@ -5,7 +5,12 @@ use std::sync::Arc;
 use eframe::egui::{
     self, Color32, ColorImage, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id,
     Mesh, Painter, Pos2, Rect, Rgba, Shadow, Shape, Stroke, Style, TextStyle, TextureHandle,
-    TextureOptions, TextureWrapMode, Theme, Vec2, Visuals, pos2,
+    TextureOptions, TextureWrapMode, Theme, Vec2, Visuals,
+    epaint::{
+        PathShape, PathStroke,
+        text::{FontTweak, VariationCoords},
+    },
+    pos2,
 };
 
 use resourcemon_collectors::ContrastColors;
@@ -13,7 +18,9 @@ use resourcemon_collectors::ContrastColors;
 use resourcemon_monitor::Resource;
 
 use crate::{
-    finishes::{Colors, DARK, FINISHES, Finish, LIGHT, PALETTES, Texture},
+    finishes::{
+        Colors, Corners, DARK, Design, FINISHES, Finish, LIGHT, PALETTES, Texture, Typeface,
+    },
     settings::{self, ChartPalette},
 };
 
@@ -60,6 +67,7 @@ pub struct Palette {
     pub title_weak: Color32,
     /// The middle of the reflection across a header.
     sheen: Option<Color32>,
+    glow: Option<Color32>,
     /// The lines of brushed metal.
     grain: Option<TextureHandle>,
     picture: Option<Picture>,
@@ -93,6 +101,7 @@ pub struct Palette {
     /// The chosen one of several choices beside each other.
     pub segment: Color32,
     pub segment_text: Color32,
+    pub design: Design,
 }
 
 impl Palette {
@@ -135,6 +144,7 @@ impl Palette {
                 light,
             ),
             sheen: sheen(finish).map(header),
+            glow: (finish.texture == Texture::Glow).then_some(finish.highlight),
             grain: None,
             picture: None,
             card: finish.plot,
@@ -165,7 +175,50 @@ impl Palette {
             selected_text: finish.selected_text,
             segment: finish.segment,
             segment_text: finish.segment_text,
+            design: finish.design,
         }
+    }
+
+    /// The corners of a control, which are `usual` in themes without a design of their own.
+    pub fn corners(&self, usual: u8) -> CornerRadius {
+        match self.design.corners {
+            Corners::Usual => CornerRadius::same(usual),
+            Corners::Cut => cut(7),
+            // Menus and dialogs are higher than a button.
+            Corners::Round => CornerRadius::same(if usual > 4 { 10 } else { 14 }),
+            Corners::Square => CornerRadius::ZERO,
+        }
+    }
+
+    /// The colors of a button that draws itself: its background, its line and what is on it.
+    pub fn button(&self, ui: &egui::Ui, response: &egui::Response) -> (Color32, Stroke, Color32) {
+        let look = ui.style().interact(response);
+        let Some([color, ..]) = self.design.blocks else {
+            return (look.weak_bg_fill, look.bg_stroke, look.fg_stroke.color);
+        };
+        let line = if response.has_focus() {
+            Stroke::new(2.0, self.text)
+        } else {
+            Stroke::NONE
+        };
+        (lit(color, response), line, on(color))
+    }
+
+    /// Paints the light from above that some themes have on their background.
+    pub fn paint_glow(&self, painter: &Painter, area: Rect) {
+        let Some(glow) = self.glow.filter(|_| !self.has_picture()) else {
+            return;
+        };
+        let mut mesh = Mesh::default();
+        let below = area.top() + area.height() * 0.5;
+        for (y, color) in [(area.top(), glow), (below, self.background)] {
+            for x in [area.left(), area.right()] {
+                mesh.colored_vertex(pos2(x, y), color);
+            }
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 2, 3);
+        painter.add(mesh);
     }
 
     /// Puts a picture behind the window. `opacity` is in percent.
@@ -253,7 +306,7 @@ impl Palette {
 /// WinMon's reflection. Page names cross it here, so it is dimmed where they would be hard to read.
 fn sheen(finish: &Finish) -> Option<Color32> {
     let strength = match finish.texture {
-        Texture::Plain => return None,
+        Texture::Plain | Texture::Glow => return None,
         Texture::Brushed => 1.0 / 5.0,
         Texture::Sheen => 1.0 / 3.0,
     };
@@ -473,6 +526,7 @@ pub fn contrast_finish(colors: &ContrastColors) -> Finish {
         accent: Some(color(colors.link)),
         texture: Texture::Plain,
         glass: None,
+        design: Design::PLAIN,
     }
 }
 
@@ -546,6 +600,15 @@ pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
 }
 
+/// Text of a size for one of two lines in a row. The lines of some fonts are too high for two of them.
+pub fn snug(ui: &egui::Ui, text: impl Into<egui::RichText>, size: f32) -> egui::RichText {
+    let text = text.into().size(size);
+    match palette(ui).design.font {
+        Typeface::System => text,
+        _ => text.line_height(Some(1.33 * size)),
+    }
+}
+
 /// The system's own font as a regular and a semibold file. Linux has no fixed one, so it keeps the bundled font.
 const SYSTEM_FONTS: [&str; 2] = if cfg!(windows) {
     ["segoeui.ttf", "seguisb.ttf"]
@@ -568,8 +631,58 @@ fn system_font(name: &str) -> Option<FontData> {
     Some(font)
 }
 
-/// Loads fonts. Call it once, before the first text is drawn.
+/// A color of a block, a little lighter under the pointer.
+pub fn lit(color: Color32, response: &egui::Response) -> Color32 {
+    let part = if response.hovered() { 0.25 } else { 0.0 };
+    color.lerp_to_gamma(Color32::WHITE, part)
+}
+
+/// The regular and the semibold font of a theme, from `assets/fonts`.
+fn typeface(typeface: Typeface) -> Option<[FontData; 2]> {
+    // Fonts of different makers look as large as each other only at different sizes.
+    let weights = |font: &'static [u8], scale, down| {
+        Some([400.0, 600.0].map(|weight| {
+            FontData::from_static(font).tweak(FontTweak {
+                scale,
+                y_offset_factor: down,
+                coords: VariationCoords::new([(b"wght", weight)]),
+                ..Default::default()
+            })
+        }))
+    };
+    match typeface {
+        Typeface::System => None,
+        Typeface::Saira => Some(
+            [
+                FontData::from_static(include_bytes!(
+                    "../assets/fonts/SairaSemiCondensed-Regular.ttf"
+                )),
+                FontData::from_static(include_bytes!(
+                    "../assets/fonts/SairaSemiCondensed-SemiBold.ttf"
+                )),
+            ]
+            .map(|font| {
+                font.tweak(FontTweak {
+                    scale: 1.06,
+                    ..Default::default()
+                })
+            }),
+        ),
+        Typeface::Exo => weights(include_bytes!("../assets/fonts/Exo2.ttf"), 1.0, 0.0),
+        Typeface::Oxanium => weights(include_bytes!("../assets/fonts/Oxanium.ttf"), 1.0, 0.2),
+        Typeface::Antonio => weights(include_bytes!("../assets/fonts/Antonio.ttf"), 1.1, 0.0),
+    }
+}
+
+/// Loads the fonts of themes without one of their own. Call it once, before the first text is drawn.
 pub fn install_fonts(ctx: &egui::Context) {
+    set_fonts(ctx, Typeface::System);
+}
+
+/// Puts the font of a theme before the others, which have the characters that it lacks.
+fn set_fonts(ctx: &egui::Context, chosen: Typeface) {
+    ctx.data_mut(|data| data.insert_temp(typeface_id(), chosen));
+    let mut own = typeface(chosen).into_iter().flatten();
     let mut fonts = FontDefinitions::default();
     let mut bundled = fonts.families[&FontFamily::Proportional].clone();
     // It has the arrows that the others lack.
@@ -581,9 +694,66 @@ pub fn install_fonts(ctx: &egui::Context) {
             names.insert(0, path.into());
             fonts.font_data.insert(path.into(), font.into());
         }
+        if let Some(font) = own.next() {
+            let name = format!("theme {family}");
+            names.insert(0, name.clone());
+            fonts.font_data.insert(name, font.into());
+        }
         fonts.families.insert(family, names);
     }
     ctx.set_fonts(fonts);
+}
+
+fn typeface_id() -> Id {
+    Id::unique("typeface")
+}
+
+/// Marks corners that [`CutCorners`] cuts. No other rectangle has corners like these.
+pub fn cut(size: u8) -> CornerRadius {
+    CornerRadius {
+        ne: size,
+        sw: size,
+        ..CornerRadius::ZERO
+    }
+}
+
+/// Turns rectangles with the corners of [`cut`] into polygons, so that also the controls of egui can have them.
+struct CutCorners;
+
+impl egui::Plugin for CutCorners {
+    fn debug_name(&self) -> &'static str {
+        "cut corners"
+    }
+
+    fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+        for shape in &mut output.shapes {
+            cut_corners(&mut shape.shape);
+        }
+    }
+}
+
+fn cut_corners(shape: &mut Shape) {
+    match shape {
+        Shape::Vec(shapes) => shapes.iter_mut().for_each(cut_corners),
+        Shape::Rect(rect) if rect.corner_radius.ne > 0 => {
+            let (area, size) = (rect.rect, rect.corner_radius.ne);
+            if rect.corner_radius != cut(size) || !area.is_positive() {
+                return;
+            }
+            let size = f32::from(size).min(area.size().min_elem() / 2.0);
+            let corners = vec![
+                area.left_top(),
+                area.right_top() - Vec2::new(size, 0.0),
+                area.right_top() + Vec2::new(0.0, size),
+                area.right_bottom(),
+                area.left_bottom() + Vec2::new(size, 0.0),
+                area.left_bottom() - Vec2::new(0.0, size),
+            ];
+            let stroke = PathStroke::from(rect.stroke).with_kind(rect.stroke_kind);
+            *shape = PathShape::convex_polygon(corners, rect.fill, stroke).into();
+        }
+        _ => {}
+    }
 }
 
 /// What decides the look besides the settings.
@@ -605,6 +775,11 @@ impl Surroundings {
 pub fn select(ctx: &egui::Context, settings: &settings::Settings, around: &Surroundings) {
     let theme = settings.theme;
     let contrast = around.contrast.as_ref().map(contrast_finish);
+    ctx.add_plugin(CutCorners);
+    let font = contrast.as_ref().unwrap_or(finish(theme, true)).design.font;
+    if ctx.data(|data| data.get_temp(typeface_id())) != Some(font) {
+        set_fonts(ctx, font);
+    }
     for (dark, preference) in [(false, Theme::Light), (true, Theme::Dark)] {
         // A theme with a name has one look, whatever the system prefers.
         let named = Some(finish(theme, dark))
@@ -668,7 +843,7 @@ fn apply(style: &mut Style, palette: &Palette, mut visuals: Visuals) {
     style.spacing.button_padding = Vec2::new(10.0, 6.0);
     style.spacing.interact_size.y = 28.0;
 
-    let radius = CornerRadius::same(6);
+    let radius = palette.corners(6);
     visuals.panel_fill = palette.background;
     visuals.window_fill = palette.control;
     visuals.window_stroke = Stroke::new(1.0, palette.border);
@@ -776,6 +951,12 @@ mod tests {
                     };
                     check("text", palette.text, background);
                     check("weak", palette.weak, background);
+                    if let Some(glow) = palette.glow {
+                        check("weak in the light", palette.weak, glow);
+                    }
+                    for block in palette.design.blocks.into_iter().flatten() {
+                        check("block", on(block), block);
+                    }
                     check("running", palette.accent_text, background);
                     check("running, pinned", palette.header_accent, header[0]);
                     for header in header {
@@ -875,6 +1056,22 @@ mod tests {
         let green = readable(Color32::from_rgb(0x73, 0xFF, 0x35), &white, true);
         assert!(contrast(green, Color32::WHITE) >= 4.45);
         assert!(green.g() > green.r() && green.r() > green.b(), "{green:?}");
+    }
+
+    #[test]
+    fn only_the_corners_of_a_cut_are_cut() {
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(100.0, 10.0));
+        let mut round: Shape =
+            eframe::egui::epaint::RectShape::filled(area, 4, DARK.surface).into();
+        cut_corners(&mut round);
+        assert!(matches!(round, Shape::Rect(_)));
+        let mut shape = eframe::egui::epaint::RectShape::filled(area, cut(7), DARK.surface).into();
+        cut_corners(&mut shape);
+        let Shape::Path(path) = shape else {
+            panic!("not cut")
+        };
+        // No more than half of the height.
+        assert_eq!(path.points[1..3], [pos2(95.0, 0.0), pos2(100.0, 5.0)]);
     }
 
     #[test]

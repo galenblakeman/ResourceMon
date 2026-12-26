@@ -6,8 +6,8 @@ A small, fast system monitor for Windows, macOS and Linux, written in Rust. It i
 ![Dashboard with six gauges, a chart of the last two minutes and the tabs of the lists](docs/images/dashboard.png)
 
 It shows CPU, memory, GPU, disk and network activity with live charts, and searchable lists of processes, services,
-connections, usage and startup apps. It has WinMon's themes, chart palettes and gauges, a compact view, and small windows that
-follow one program. A History window has longer trends, saved incidents, alerts and CSV export, and built-in tests measure the
+connections, usage and startup apps. It has WinMon's themes, chart palettes and gauges, four themes with a design of their own (Orbital, Helix, Photon and
+LCARS), a compact view, and small windows that follow one program. A History window has longer trends, saved incidents, alerts and CSV export, and built-in tests measure the
 hardware. The window and its guide are in 10 languages; nine of them were translated by a model and not checked by speakers.
 
 It runs without administrator rights. Your readings stay on your computer: one-minute averages and what each program used are

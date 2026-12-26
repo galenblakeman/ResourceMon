@@ -616,6 +616,7 @@ impl App {
                 .frame(Frame::new().fill(palette.background))
                 .show(ui, |ui| {
                     let area = ui.max_rect();
+                    palette.paint_glow(ui.painter(), area);
                     palette.paint_grain(&ui.painter().with_clip_rect(area), area);
                     palette.paint_picture(ui.painter(), area, false);
                     self.problems(ui);
@@ -1804,6 +1805,41 @@ mod tests {
             harness.get_by_label(&format!("Show {name}")).click();
             harness.run();
             assert!(harness.query_by_label_contains(contents).is_some());
+        }
+    }
+
+    #[test]
+    fn themes_with_a_design_of_their_own_keep_every_choice() {
+        let mut harness = harness(vec![full(0.0, vec![process(1, "one", 1.0)])]);
+        for theme in [Theme::Orbital, Theme::Helix, Theme::Photon, Theme::Lcars] {
+            harness.state_mut().store.settings.theme = theme;
+            let settings = harness.state().store.settings.clone();
+            theme::select(&harness.ctx, &settings, &Surroundings::default());
+            // LCARS has its blocks only at the first width.
+            for width in [1_100.0, 600.0] {
+                harness.set_size(Vec2::new(width, 900.0));
+                harness.run();
+                for (kind, _, _) in ChartKind::ALL {
+                    harness.state_mut().store.settings.chart = kind;
+                    harness.run();
+                }
+                for (name, minutes) in [("Last 10 minutes", 10), ("Last 2 minutes", 2)] {
+                    harness.get_by_label(name).click();
+                    harness.run();
+                    assert_eq!(harness.state().store.settings.chart_minutes, minutes);
+                }
+                for (name, list) in [("Services", Tab::Services), ("Processes", Tab::Processes)] {
+                    harness
+                        .get_by_role_and_label(Role::RadioButton, name)
+                        .click();
+                    harness.run();
+                    assert_eq!(harness.state().store.settings.activity, list);
+                }
+                for name in ["Pause view", "Resume live"] {
+                    harness.get_by_label(name).click();
+                    harness.run();
+                }
+            }
         }
     }
 
@@ -4078,6 +4114,26 @@ mod tests {
                 harness.step();
             }
             println!("gauges {name}: {:.2?} a frame", started.elapsed() / 50);
+        }
+        for theme in [
+            Theme::Dark,
+            Theme::Orbital,
+            Theme::Helix,
+            Theme::Photon,
+            Theme::Lcars,
+        ] {
+            let settings = &mut harness.state_mut().store.settings;
+            (settings.theme, settings.gauges) = (theme, Gauges::Theme);
+            let settings = settings.clone();
+            theme::select(&harness.ctx, &settings, &Surroundings::default());
+            harness.run_steps(3);
+            let started = std::time::Instant::now();
+            harness.run_steps(50);
+            println!(
+                "theme {}: {:.2?} a frame",
+                theme.name(),
+                started.elapsed() / 50
+            );
         }
         for view in ["Grouped", "Tree", "Individual"] {
             harness.get_by_label(view).click();

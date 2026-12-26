@@ -1768,8 +1768,9 @@ impl ListPage {
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
                             ui.add_space(2.0);
-                            ui.add(Label::new(&item.name).selectable(false).truncate());
-                            let detail = RichText::new(&item.detail).size(10.0);
+                            let name = theme::snug(ui, &*item.name, 14.0);
+                            ui.add(Label::new(name).selectable(false).truncate());
+                            let detail = theme::snug(ui, &*item.detail, 10.0);
                             ui.add(Label::new(detail).selectable(false).truncate());
                         });
                     });

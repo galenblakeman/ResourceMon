@@ -19,7 +19,13 @@ const SOURCE: &str = "github.com/galenblakeman/ResourceMon";
 /// Made by `build.rs`.
 const PACKAGES: &str = include_str!(concat!(env!("OUT_DIR"), "/packages.txt"));
 /// What is in the programs and not a package. `packaging/third-party.hbs` has the same.
-const PARTS: [[&str; 4]; 2] = [
+const PARTS: [[&str; 4]; 3] = [
+    [
+        "Saira Semi Condensed, Exo 2, Oxanium, Antonio",
+        "SairaSemiCondensed-Regular.ttf, SairaSemiCondensed-SemiBold.ttf, Exo2.ttf, Oxanium.ttf, Antonio.ttf",
+        "OFL-1.1",
+        "https://openfontlicense.org",
+    ],
     [
         "PawnIO modules",
         "AMDFamily17.bin, IntelMSR.bin, LpcIO.bin",

@@ -29,6 +29,7 @@ mod pictures;
 mod popout;
 mod preferences;
 mod processes;
+mod rail;
 mod reliability;
 #[cfg(windows)]
 mod service;

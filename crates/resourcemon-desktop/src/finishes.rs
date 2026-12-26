@@ -1,9 +1,10 @@
-//! WinMon's themes and chart palettes, copied from its `ThemeFinishes.cs`, `ApplicationTheme.cs` and `ChartPalettes.cs`.
+//! WinMon's themes and chart palettes, copied from its `ThemeFinishes.cs`, `ApplicationTheme.cs` and `ChartPalettes.cs`, and
+//! the themes with a design of their own, which WinMon does not have.
 
 use eframe::egui::Color32;
 
 use crate::lang::mark;
-use crate::settings::{ChartPalette, Theme};
+use crate::settings::{ChartPalette, Gauges, Theme};
 
 pub struct Finish {
     pub theme: Theme,
@@ -31,6 +32,88 @@ pub struct Finish {
     pub accent: Option<Color32>,
     pub texture: Texture,
     pub glass: Option<Glass>,
+    pub design: Design,
+}
+
+/// What a theme changes besides colors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Design {
+    pub font: Typeface,
+    pub corners: Corners,
+    /// What the gauges of the theme are. Any others can be chosen with it.
+    pub gauges: Gauges,
+    pub lines: Lines,
+    pub frames: Frames,
+    /// Colors that fill buttons, which then have dark text.
+    pub blocks: Option<[Color32; 4]>,
+}
+
+impl Design {
+    /// That of WinMon.
+    pub const PLAIN: Self = Self {
+        font: Typeface::System,
+        corners: Corners::Usual,
+        gauges: Gauges::Bowl,
+        lines: Lines::Plain,
+        frames: Frames::None,
+        blocks: None,
+    };
+}
+
+impl Default for Design {
+    fn default() -> Self {
+        Self::PLAIN
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typeface {
+    System,
+    Saira,
+    Exo,
+    Oxanium,
+    Antonio,
+}
+
+/// The corners of buttons, menus and dialogs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Corners {
+    /// A little round.
+    Usual,
+    /// Straight cuts at the upper right and the lower left.
+    Cut,
+    /// Half circles at both ends of a button.
+    Round,
+    Square,
+}
+
+/// How charts draw their lines and what is behind them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lines {
+    Plain,
+    /// Over crosses instead of a grid, with a name at the end of each line of Overlay.
+    Named,
+    /// With a glow around them.
+    Glowing,
+    /// Glowing too, and only level or upright.
+    Steps,
+    /// Thicker, without a grid, and as columns in Small multiples.
+    Columns,
+}
+
+/// What is around each gauge, the chart and the lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Frames {
+    /// Only lines between them.
+    None,
+    /// A panel with cut corners for each.
+    Cut,
+    /// Marks at the corners of the chart and of the lists.
+    Brackets,
+    /// A bright line above the chart and above the lists.
+    Edge,
+    /// Blocks of color on the left, which hold the choices of the chart and of the lists.
+    Rail,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +123,8 @@ pub enum Texture {
     Brushed,
     /// A soft reflection across headers.
     Sheen,
+    /// Light that comes from above, in the highlight color, on the background of the window.
+    Glow,
 }
 
 /// What Windows draws behind the window, and how opaque the surfaces over it are.
@@ -67,7 +152,7 @@ const fn hex(rgb: u32) -> Color32 {
 pub const LIGHT: &Finish = &FINISHES[0];
 pub const DARK: &Finish = &FINISHES[1];
 
-pub static FINISHES: [Finish; 14] = [
+pub static FINISHES: [Finish; 18] = [
     Finish {
         theme: Theme::Light,
         palette: ChartPalette::Classic,
@@ -89,6 +174,7 @@ pub static FINISHES: [Finish; 14] = [
         accent: Some(hex(0x1469B5)),
         texture: Texture::Plain,
         glass: None,
+        design: Design::PLAIN,
     },
     Finish {
         theme: Theme::Dark,
@@ -111,6 +197,7 @@ pub static FINISHES: [Finish; 14] = [
         accent: None,
         texture: Texture::Plain,
         glass: None,
+        design: Design::PLAIN,
     },
     Finish {
         theme: Theme::Candy,
@@ -133,6 +220,7 @@ pub static FINISHES: [Finish; 14] = [
         accent: Some(hex(0xBF155D)),
         texture: Texture::Plain,
         glass: None,
+        design: Design::PLAIN,
     },
     Finish {
         theme: Theme::Copper,
@@ -155,6 +243,7 @@ pub static FINISHES: [Finish; 14] = [
         accent: None,
         texture: Texture::Brushed,
         glass: None,
+        design: Design::PLAIN,
     },
     Finish {
         theme: Theme::Crystal,
@@ -182,6 +271,7 @@ pub static FINISHES: [Finish; 14] = [
             header: 229,
             chrome: 215,
         }),
+        design: Design::PLAIN,
     },
     Finish {
         theme: Theme::Evergreen,
@@ -204,6 +294,7 @@ pub static FINISHES: [Finish; 14] = [
         accent: Some(hex(0x87B782)),
         texture: Texture::Plain,
         glass: None,
+        design: Design::PLAIN,
     },
     Finish {
         theme: Theme::Frost,
@@ -231,6 +322,7 @@ pub static FINISHES: [Finish; 14] = [
             header: 230,
             chrome: 212,
         }),
+        design: Design::PLAIN,
     },
     Finish {
         theme: Theme::Gunmetal,
@@ -253,6 +345,7 @@ pub static FINISHES: [Finish; 14] = [
         accent: None,
         texture: Texture::Brushed,
         glass: None,
+        design: Design::PLAIN,
     },
     Finish {
         theme: Theme::Midnight,
@@ -275,6 +368,7 @@ pub static FINISHES: [Finish; 14] = [
         accent: Some(hex(0x477DAE)),
         texture: Texture::Plain,
         glass: None,
+        design: Design::PLAIN,
     },
     Finish {
         theme: Theme::Porcelain,
@@ -297,6 +391,7 @@ pub static FINISHES: [Finish; 14] = [
         accent: Some(hex(0x365F85)),
         texture: Texture::Plain,
         glass: None,
+        design: Design::PLAIN,
     },
     Finish {
         theme: Theme::Prism,
@@ -324,6 +419,7 @@ pub static FINISHES: [Finish; 14] = [
             header: 224,
             chrome: 216,
         }),
+        design: Design::PLAIN,
     },
     Finish {
         theme: Theme::Sapphire,
@@ -351,6 +447,7 @@ pub static FINISHES: [Finish; 14] = [
             header: 224,
             chrome: 208,
         }),
+        design: Design::PLAIN,
     },
     Finish {
         theme: Theme::Slate,
@@ -378,6 +475,7 @@ pub static FINISHES: [Finish; 14] = [
             header: 205,
             chrome: 190,
         }),
+        design: Design::PLAIN,
     },
     Finish {
         theme: Theme::Wildberry,
@@ -400,6 +498,127 @@ pub static FINISHES: [Finish; 14] = [
         accent: Some(hex(0xE36B9D)),
         texture: Texture::Plain,
         glass: None,
+        design: Design::PLAIN,
+    },
+    Finish {
+        theme: Theme::Orbital,
+        palette: ChartPalette::Orbital,
+        light: false,
+        surface: hex(0x0B1013),
+        raised: hex(0x243138),
+        chrome: hex(0x182126),
+        header: hex(0x141C21),
+        plot: hex(0x0E1417),
+        selected: hex(0x33251A),
+        selected_text: hex(0xFFC48D),
+        segment: hex(0xFFA04A),
+        segment_text: hex(0x14100A),
+        text: hex(0xE3E9EA),
+        muted: hex(0x9FB0B7),
+        line: hex(0x2D3A40),
+        track: hex(0x3A4A51),
+        highlight: hex(0xFFFFFF),
+        accent: Some(hex(0xFFA04A)),
+        texture: Texture::Plain,
+        glass: None,
+        design: Design {
+            font: Typeface::Saira,
+            corners: Corners::Cut,
+            gauges: Gauges::Orbit,
+            lines: Lines::Named,
+            frames: Frames::Cut,
+            blocks: None,
+        },
+    },
+    Finish {
+        theme: Theme::Helix,
+        palette: ChartPalette::Helix,
+        light: false,
+        surface: hex(0x071728),
+        raised: hex(0x12304A),
+        chrome: hex(0x12293C),
+        header: hex(0x0D2338),
+        plot: hex(0x091B2E),
+        selected: hex(0x1C4A66),
+        selected_text: hex(0xF2FAFF),
+        segment: hex(0xBDF1FF),
+        segment_text: hex(0x05202F),
+        text: hex(0xDDEEF8),
+        muted: hex(0xA9C6DC),
+        line: hex(0x1F4361),
+        track: hex(0x1D3C5A),
+        highlight: hex(0x0F3353),
+        accent: Some(hex(0x7FE6FF)),
+        texture: Texture::Glow,
+        glass: None,
+        design: Design {
+            font: Typeface::Exo,
+            corners: Corners::Round,
+            gauges: Gauges::Rings,
+            lines: Lines::Glowing,
+            frames: Frames::Brackets,
+            blocks: None,
+        },
+    },
+    Finish {
+        theme: Theme::Photon,
+        palette: ChartPalette::Photon,
+        light: false,
+        surface: hex(0x000000),
+        raised: hex(0x071820),
+        chrome: hex(0x071820),
+        header: hex(0x04090D),
+        plot: hex(0x000000),
+        selected: hex(0x4A2208),
+        selected_text: hex(0xFFD2AD),
+        segment: hex(0x19E3FF),
+        segment_text: hex(0x00161C),
+        text: hex(0xDCEDF4),
+        muted: hex(0x8FAAB8),
+        line: hex(0x1E3542),
+        track: hex(0x1E3542),
+        highlight: hex(0xFFFFFF),
+        accent: Some(hex(0x19E3FF)),
+        texture: Texture::Plain,
+        glass: None,
+        design: Design {
+            font: Typeface::Oxanium,
+            corners: Corners::Square,
+            gauges: Gauges::Trail,
+            lines: Lines::Steps,
+            frames: Frames::Edge,
+            blocks: None,
+        },
+    },
+    Finish {
+        theme: Theme::Lcars,
+        palette: ChartPalette::Lcars,
+        light: false,
+        surface: hex(0x000000),
+        raised: hex(0x241E2C),
+        chrome: hex(0x1C1822),
+        header: hex(0x000000),
+        plot: hex(0x000000),
+        selected: hex(0xFF9A3C),
+        selected_text: hex(0x000000),
+        segment: hex(0xFFF4E2),
+        segment_text: hex(0x000000),
+        text: hex(0xF3E9DC),
+        muted: hex(0xB9ADC4),
+        line: hex(0x3A3442),
+        track: hex(0x2E2935),
+        highlight: hex(0xFFFFFF),
+        accent: Some(hex(0xFF9A3C)),
+        texture: Texture::Plain,
+        glass: None,
+        design: Design {
+            font: Typeface::Antonio,
+            corners: Corners::Round,
+            gauges: Gauges::Blocks,
+            lines: Lines::Columns,
+            frames: Frames::Rail,
+            blocks: Some([hex(0xCBA2F0), hex(0x9DB4FF), hex(0xFFCF87), hex(0xEE8278)]),
+        },
     },
 ];
 
@@ -411,7 +630,7 @@ pub struct Colors {
     pub light: [Color32; 7],
 }
 
-pub static PALETTES: [Colors; 19] = [
+pub static PALETTES: [Colors; 23] = [
     Colors {
         palette: ChartPalette::Classic,
         name: mark("Classic"),
@@ -828,6 +1047,94 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x443BBA),
             hex(0xB32F21),
             hex(0x17668D),
+        ],
+    },
+    Colors {
+        palette: ChartPalette::Orbital,
+        name: mark("Orbital"),
+        dark: [
+            hex(0xFFA04A),
+            hex(0x8CCBE0),
+            hex(0xF0705C),
+            hex(0x5FC7AE),
+            hex(0xF0EBDD),
+            hex(0xCDB67E),
+            hex(0xC9A2F0),
+        ],
+        light: [
+            hex(0xFFA04A),
+            hex(0x8CCBE0),
+            hex(0xF0705C),
+            hex(0x5FC7AE),
+            hex(0xF0EBDD),
+            hex(0xCDB67E),
+            hex(0xC9A2F0),
+        ],
+    },
+    Colors {
+        palette: ChartPalette::Helix,
+        name: mark("Helix"),
+        dark: [
+            hex(0x7FE6FF),
+            hex(0x6FA8FF),
+            hex(0xFFC85A),
+            hex(0x58E0BC),
+            hex(0xEDF8FF),
+            hex(0xBBA8FF),
+            hex(0xFF9E8A),
+        ],
+        light: [
+            hex(0x7FE6FF),
+            hex(0x6FA8FF),
+            hex(0xFFC85A),
+            hex(0x58E0BC),
+            hex(0xEDF8FF),
+            hex(0xBBA8FF),
+            hex(0xFF9E8A),
+        ],
+    },
+    Colors {
+        palette: ChartPalette::Photon,
+        name: mark("Photon"),
+        dark: [
+            hex(0x19E3FF),
+            hex(0x4C93FF),
+            hex(0xFF8A2B),
+            hex(0xF4FCFF),
+            hex(0xCB86FF),
+            hex(0xFFD84D),
+            hex(0xFF7FA8),
+        ],
+        light: [
+            hex(0x19E3FF),
+            hex(0x4C93FF),
+            hex(0xFF8A2B),
+            hex(0xF4FCFF),
+            hex(0xCB86FF),
+            hex(0xFFD84D),
+            hex(0xFF7FA8),
+        ],
+    },
+    Colors {
+        palette: ChartPalette::Lcars,
+        name: "LCARS",
+        dark: [
+            hex(0xFF9A3C),
+            hex(0x9DB4FF),
+            hex(0xFFCF87),
+            hex(0xCBA2F0),
+            hex(0x7FD6C9),
+            hex(0xEE8278),
+            hex(0xFFF4E2),
+        ],
+        light: [
+            hex(0xFF9A3C),
+            hex(0x9DB4FF),
+            hex(0xFFCF87),
+            hex(0xCBA2F0),
+            hex(0x7FD6C9),
+            hex(0xEE8278),
+            hex(0xFFF4E2),
         ],
     },
 ];

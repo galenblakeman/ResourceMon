@@ -166,7 +166,7 @@ fn list(ui: &mut Ui, global: &str) {
                         Frame::new()
                             .fill(palette.control)
                             .stroke(line)
-                            .corner_radius(4)
+                            .corner_radius(palette.corners(4))
                             .inner_margin(Margin::symmetric(7, 1))
                             .show(ui, |ui| {
                                 let keys = RichText::new(keys).font(theme::semibold(14.0));

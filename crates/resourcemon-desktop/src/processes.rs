@@ -909,8 +909,9 @@ impl ProcessPage {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.add_space(2.0);
             // Selecting text would swallow clicks on the row.
+            let title = theme::snug(ui, title, 14.0);
             ui.add(Label::new(title).selectable(false).truncate());
-            let mut details = RichText::new(details).size(10.0);
+            let mut details = theme::snug(ui, details, 10.0);
             if on_selection(ui).is_none() {
                 details = details.weak();
             }

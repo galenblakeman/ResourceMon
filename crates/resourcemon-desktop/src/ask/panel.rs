@@ -660,7 +660,7 @@ fn card(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     let palette = theme::palette(ui);
     Frame::new()
         .stroke(Stroke::new(1.0, palette.accent))
-        .corner_radius(4)
+        .corner_radius(palette.corners(4))
         .inner_margin(8)
         .outer_margin(vec2(0.0, 6.0))
         .show(ui, |ui| {
@@ -681,7 +681,7 @@ fn said(
     Frame::new()
         .fill(palette.header)
         .stroke(Stroke::new(1.0, palette.border))
-        .corner_radius(4)
+        .corner_radius(palette.corners(4))
         .inner_margin(8)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());

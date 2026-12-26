@@ -16,7 +16,8 @@ use resourcemon_core::{App, History, Moment, Protocol, SortKey, SystemSample, by
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    format, pictures,
+    finishes::Lines,
+    format, gauges, pictures,
     processes::recorded_text,
     resources::{Devices, Resource},
     theme::{self, Palette},
@@ -41,6 +42,10 @@ const COLUMN: f32 = 2.0;
 
 /// Between the labels on the left and the chart.
 const GAP: f32 = 8.0;
+
+/// The least distance between two names beside the ends of lines, and how far they are from the chart.
+const NAME_APART: f32 = 16.0;
+const LEADER: f32 = 26.0;
 
 /// The lowest row with room for its scale below its name.
 const WITH_SCALE: f32 = 28.0;
@@ -364,7 +369,10 @@ impl<'a> Chart<'a> {
             top: self.top(plot, devices.unit(resource), &metric),
             color: self.palette.chart.of(resource),
             look: look_of(resource),
-            width: LINE,
+            width: match self.palette.design.lines {
+                Lines::Columns => 2.5,
+                _ => LINE,
+            },
             wash,
             banded: true,
             metric,
@@ -374,12 +382,15 @@ impl<'a> Chart<'a> {
     /// Every resource in one plot. Percentages share its scale, and each rate has its own.
     fn overlay(&self, plot: &mut Plot<'_>) -> Drawn<'a> {
         plot.make_room([percent(1.0)]);
+        let named = self.room_for_names(plot);
         plot.guides(plot.area, percent);
         // More than two of them stack into a gray film.
         let wash = if self.shown.len() <= 2 { 0.10 } else { 0.0 };
         let mut traces = Vec::new();
         let mut label = plot.area.right_top() + vec2(-4.0, 4.0);
-        for resource in self.shown {
+        for (index, resource) in self.shown.iter().enumerate() {
+            let shines = index == 0 && self.palette.design.lines == Lines::Glowing;
+            let wash = if shines { 0.3 } else { wash };
             let trace = self.trace(plot, plot.area, *resource, wash);
             if self.devices.unit(*resource) == Unit::Rate {
                 let name = self.devices.name(*resource);
@@ -395,9 +406,93 @@ impl<'a> Chart<'a> {
             plot.line(self.history, &trace);
             traces.push(trace);
         }
+        if named {
+            self.name_lines(plot, &traces);
+        } else {
+            self.end_lines(plot, &traces);
+        }
         Drawn {
             graphs: vec![plot.area],
             traces,
+        }
+    }
+
+    /// Moves the right edge for names beside the ends of the lines, if the theme has them and they fit.
+    fn room_for_names(&self, plot: &mut Plot<'_>) -> bool {
+        let high = plot.area.height() >= NAME_APART * self.shown.len() as f32;
+        if self.palette.design.lines != Lines::Named || plot.area.width() < 560.0 || !high {
+            return false;
+        }
+        // As much as the longest value needs, so that the edge does not move with each reading.
+        let width = |resource: &Resource| {
+            let value = gauges::widest(self.devices.unit(*resource));
+            let text = format!("{} {value}", self.devices.name(*resource));
+            plot.layout(text, self.palette.weak).size().x
+        };
+        let widest = self.shown.iter().map(width).fold(0.0, f32::max);
+        plot.area.max.x -= widest + LEADER;
+        true
+    }
+
+    /// Marks where the lines are now, in the themes in which they glow.
+    fn end_lines(&self, plot: &Plot<'_>, traces: &[Trace<'_>]) {
+        let last = self.history.between(plot.from, plot.to).next_back();
+        for (index, trace) in traces.iter().enumerate() {
+            let Some(value) = last.and_then(&trace.metric) else {
+                continue;
+            };
+            let at = pos2(plot.area.right(), trace.y(value));
+            let line = Stroke::new(1.5, trace.color);
+            match self.palette.design.lines {
+                Lines::Glowing if index == 0 => {
+                    plot.painter.circle_filled(at, 3.0, self.palette.text);
+                    plot.painter.circle_stroke(at, 7.0, line);
+                }
+                Lines::Steps => {
+                    let end = Rect::from_center_size(at, Vec2::splat(6.0));
+                    let middle = egui::StrokeKind::Middle;
+                    plot.painter.rect(end, 0, self.palette.text, line, middle);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Writes the name and the last value of each line beside its end.
+    fn name_lines(&self, plot: &Plot<'_>, traces: &[Trace<'_>]) {
+        let Some(last) = self.history.between(plot.from, plot.to).next_back() else {
+            return;
+        };
+        let ends = self
+            .shown
+            .iter()
+            .zip(traces)
+            .filter_map(|(resource, trace)| {
+                Some((*resource, trace.color, trace.y((trace.metric)(last)?)))
+            });
+        let mut ends: Vec<_> = ends.collect();
+        ends.sort_by(|(.., a), (.., b)| a.total_cmp(b));
+        let mut places: Vec<f32> = ends.iter().map(|(.., y)| *y).collect();
+        let half = NAME_APART / 2.0;
+        apart(
+            &mut places,
+            NAME_APART,
+            [plot.area.top() + half, plot.area.bottom() - half],
+        );
+        let x = plot.area.right();
+        for ((resource, color, y), place) in ends.into_iter().zip(places) {
+            let line = vec![
+                pos2(x + 4.0, y),
+                pos2(x + 14.0, place),
+                pos2(x + LEADER - 6.0, place),
+            ];
+            let stroke = Stroke::new(1.0, color.gamma_multiply(0.7));
+            plot.painter.add(Shape::line(line, stroke));
+            plot.painter.circle_filled(pos2(x, y), 3.0, color);
+            let name = self.devices.name(resource);
+            let text = format!("{name} {}", self.devices.text(resource, last));
+            let color = self.palette.readout.of(resource);
+            plot.text(pos2(x + LEADER, place), Align2::LEFT_CENTER, text, color);
         }
     }
 
@@ -477,6 +572,8 @@ impl<'a> Chart<'a> {
             self.lane(plot, area, *resource, trace.top);
             if self.kind == ChartKind::Heatmap {
                 plot.heat(self.history, &trace);
+            } else if self.palette.design.lines == Lines::Columns {
+                plot.columns(self.history, &trace);
             } else {
                 plot.line(self.history, &trace);
             }
@@ -1237,19 +1334,41 @@ impl Plot<'_> {
         self.area.min.x += labels_width(&self.painter, labels).min(88.0) - GAP;
     }
 
-    /// The background with lines at every quarter of the time.
-    fn surface(&self, area: Rect) {
+    fn background(&self, area: Rect) {
         self.painter.rect_filled(area, 0, self.palette.card);
         if self.picture {
             self.palette.paint_picture(&self.painter, area, true);
         }
+    }
+
+    /// The background with a small cross at every eighth of the time and quarter of the height.
+    fn crosses(&self, area: Rect) {
+        self.background(area);
+        let line = Stroke::new(1.0, self.palette.track);
+        self.painter.hline(area.x_range(), area.bottom(), line);
+        for across in 0..=8_u8 {
+            for up in 0..=4_u8 {
+                let part = vec2(f32::from(across) / 8.0, f32::from(up) / 4.0);
+                let at = area.min + part * area.size();
+                self.painter.hline(at.x - 3.5..=at.x + 3.5, at.y, line);
+                self.painter.vline(at.x, at.y - 3.5..=at.y + 3.5, line);
+            }
+        }
+    }
+
+    /// The background with lines at every quarter of the time.
+    fn surface(&self, area: Rect) {
+        self.background(area);
         let line = Stroke::new(1.0, self.palette.border);
+        self.painter.hline(area.x_range(), area.bottom(), line);
+        if self.palette.design.lines == Lines::Columns {
+            return;
+        }
         for quarter in 0..=4_u8 {
             let x = area.left() + area.width() * f32::from(quarter) / 4.0;
             self.painter.vline(x, area.y_range(), line);
         }
         self.painter.hline(area.x_range(), area.top(), line);
-        self.painter.hline(area.x_range(), area.bottom(), line);
     }
 
     /// Fine lines inside a small graph.
@@ -1264,8 +1383,14 @@ impl Plot<'_> {
 
     /// A surface with lines at every quarter of its height, and what `text` says for that part of the scale.
     fn guides(&self, area: Rect, text: impl Fn(f32) -> String) {
-        self.surface(area);
-        self.grid(area, 1.0);
+        if self.palette.design.lines == Lines::Named {
+            self.crosses(area);
+        } else {
+            self.surface(area);
+            if self.palette.design.lines != Lines::Columns {
+                self.grid(area, 1.0);
+            }
+        }
         // A low chart has room for fewer labels.
         let every = match area.height() {
             ..32.0 => 4,
@@ -1344,7 +1469,13 @@ impl Plot<'_> {
             .painter
             .with_clip_rect(clip.intersect(self.painter.clip_rect()));
         // Two points for every two pixels is as much as a line can show.
-        let resolution = (self.to - self.from) / f64::from(area.width()) * 2.0;
+        let mut resolution = (self.to - self.from) / f64::from(area.width()) * 2.0;
+        let lines = self.palette.design.lines;
+        if lines == Lines::Steps {
+            // Shorter steps would not look like steps.
+            resolution *= 4.0;
+        }
+        let glows = matches!(lines, Lines::Glowing | Lines::Steps) && trace.look == Look::Solid;
         let place = |[at, value]: [f64; 2]| pos2(self.x_in(area, at), trace.y(value));
         let thinned = if trace.banded { 0.0 } else { resolution };
         for run in history.runs(self.from, self.to, thinned, &trace.metric) {
@@ -1352,14 +1483,24 @@ impl Plot<'_> {
                 Some((highs, lows)) => (highs, lows),
                 None => (run, Vec::new()),
             };
-            let line: Vec<Pos2> = run.into_iter().map(place).collect();
+            let mut line: Vec<Pos2> = run.into_iter().map(place).collect();
+            let mut lows: Vec<Pos2> = lows.into_iter().map(place).collect();
+            if lines == Lines::Steps {
+                (line, lows) = (steps(&line), steps(&lows));
+            }
             if trace.look != Look::Band && !lows.is_empty() {
-                let lows = lows.into_iter().map(|low| place(low).y);
+                let lows = lows.into_iter().map(|low| low.y);
                 painter.add(between(&line, lows, trace.color.gamma_multiply(0.3)));
             }
             if trace.wash > 0.0 {
                 let color = trace.color.gamma_multiply(trace.wash);
-                painter.add(below(&line, area.bottom(), color));
+                let bottom = std::iter::repeat(area.bottom());
+                let end = if lines == Lines::Glowing {
+                    Color32::TRANSPARENT
+                } else {
+                    color
+                };
+                painter.add(shaded(&line, bottom, [color, end]));
             }
             if trace.look == Look::Band {
                 continue;
@@ -1368,8 +1509,35 @@ impl Plot<'_> {
                 let outline = Stroke::new(4.0, self.palette.card.gamma_multiply(0.7));
                 painter.add(Shape::line(line.clone(), outline));
             }
+            for (width, color) in glow(trace.width, trace.color).into_iter().filter(|_| glows) {
+                painter.add(Shape::line(line.clone(), Stroke::new(width, color)));
+            }
             let stroke = Stroke::new(trace.width, trace.color);
             painter.extend(trace.look.shapes(line, stroke));
+        }
+    }
+
+    /// A column for every few readings, as high as the highest of them.
+    fn columns(&self, history: &History, trace: &Trace<'_>) {
+        const PITCH: f32 = 10.0;
+        let area = trace.area;
+        let painter = self
+            .painter
+            .with_clip_rect(area.intersect(self.painter.clip_rect()));
+        let pitch = (self.to - self.from) / f64::from(area.width() / PITCH);
+        for run in history.runs(self.from, self.to, 0.0, &trace.metric) {
+            // Readings can be further apart than the columns would be.
+            let apart = (run[run.len() - 1][0] - run[0][0]) / (run.len() - 1).max(1) as f64;
+            let width = pitch * (1.05 * apart / pitch).ceil().max(1.0);
+            let column = |point: &[f64; 2]| (point[0] / width).floor();
+            for readings in run.chunk_by(|a, b| column(a) == column(b)) {
+                let from = column(&readings[0]) * width;
+                let high = readings.iter().map(|point| point[1]).fold(0.0, f64::max);
+                let [left, right] = [from, from + width].map(|at| self.x_in(area, at));
+                let top = trace.y(high).min(area.bottom() - 1.0);
+                let bar = Rect::from_x_y_ranges(left..=right - 2.0, top..=area.bottom());
+                painter.rect_filled(bar, 0, trace.color);
+            }
         }
     }
 
@@ -1473,6 +1641,20 @@ impl Trace<'_> {
     fn y(&self, value: f64) -> f32 {
         let level = (value / self.top).clamp(0.0, 1.0) as f32;
         self.area.bottom() - self.area.height() * level
+    }
+}
+
+/// Moves sorted places apart until each has `gap` to the next one, and all of them into a range that is large enough.
+fn apart(places: &mut [f32], gap: f32, [first, last]: [f32; 2]) {
+    let mut least = first;
+    for place in places.iter_mut() {
+        *place = place.max(least);
+        least = *place + gap;
+    }
+    let mut most = last;
+    for place in places.iter_mut().rev() {
+        *place = place.min(most);
+        most = *place - gap;
     }
 }
 
@@ -1608,6 +1790,20 @@ fn bins(run: &[[f64; 2]], width: f64) -> Option<(Vec<[f64; 2]>, Vec<[f64; 2]>)> 
     )
 }
 
+/// The widths and colors of what to draw below a line so that it glows, the widest first.
+pub fn glow(width: f32, color: Color32) -> [(f32, Color32); 2] {
+    [(5.0, 0.09), (2.6, 0.2)].map(|(wider, part)| (width * wider, color.gamma_multiply(part)))
+}
+
+/// A line that keeps each value until the next one.
+fn steps(line: &[Pos2]) -> Vec<Pos2> {
+    let first = line.first().copied();
+    let rest = line
+        .windows(2)
+        .flat_map(|pair| [pos2(pair[1].x, pair[0].y), pair[1]]);
+    first.into_iter().chain(rest).collect()
+}
+
 /// The area between a line and the bottom of its plot.
 pub fn below(line: &[Pos2], bottom: f32, color: Color32) -> Mesh {
     between(line, std::iter::repeat(bottom), color)
@@ -1615,10 +1811,15 @@ pub fn below(line: &[Pos2], bottom: f32, color: Color32) -> Mesh {
 
 /// The area between a line and what is below each of its points.
 fn between(line: &[Pos2], lower: impl IntoIterator<Item = f32>, color: Color32) -> Mesh {
+    shaded(line, lower, [color; 2])
+}
+
+/// The same with one color at the line and another one below.
+fn shaded(line: &[Pos2], lower: impl IntoIterator<Item = f32>, [upper, end]: [Color32; 2]) -> Mesh {
     let mut mesh = Mesh::default();
     for ((index, point), bottom) in (0_u32..).zip(line).zip(lower) {
-        mesh.colored_vertex(*point, color);
-        mesh.colored_vertex(pos2(point.x, bottom), color);
+        mesh.colored_vertex(*point, upper);
+        mesh.colored_vertex(pos2(point.x, bottom), end);
         if index > 0 {
             let corner = index * 2;
             mesh.add_triangle(corner - 2, corner - 1, corner);
@@ -1736,6 +1937,26 @@ pub fn card(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_at_the_ends_of_lines_do_not_touch() {
+        let mut places = [10.0, 12.0, 60.0, 98.0, 99.0];
+        apart(&mut places, 16.0, [8.0, 100.0]);
+        assert_eq!(places, [10.0, 26.0, 60.0, 84.0, 100.0]);
+    }
+
+    #[test]
+    fn steps_are_level_or_upright() {
+        let line = [pos2(0.0, 5.0), pos2(8.0, 9.0), pos2(16.0, 2.0)];
+        let steps = steps(&line);
+        assert_eq!((steps[0], steps[4]), (line[0], line[2]));
+        assert!(
+            steps
+                .windows(2)
+                .all(|two| two[0].x == two[1].x || two[0].y == two[1].y)
+        );
+        assert!(super::steps(&[]).is_empty());
+    }
 
     #[test]
     fn cells_stay_inside_and_apart() {

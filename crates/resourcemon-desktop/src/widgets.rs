@@ -3,16 +3,16 @@
 use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 
 use eframe::egui::{
-    self, Align, Align2, Button, Color32, ColorImage, ComboBox, CornerRadius, Frame, Label, Layout,
-    Rect, Response, RichText, Role, Sense, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo,
-    pos2, vec2,
+    self, Align, Align2, Button, Color32, ColorImage, ComboBox, Frame, Label, Layout, Rect,
+    Response, RichText, Role, Sense, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo, pos2,
+    vec2,
 };
 use egui_extras::TableRow;
 use resourcemon_core::Program;
 
 pub use resourcemon_monitor::{Unit, round_up};
 
-use crate::theme;
+use crate::{finishes::Corners, theme};
 use crate::{lang::tr, pictures, tf};
 
 const MAX_ICONS: usize = 512;
@@ -54,7 +54,7 @@ pub fn tab(ui: &mut Ui, name: &str, selected: bool, size: f32) -> Response {
     response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, name));
     if response.hovered() && !selected {
         let fill = palette.text.gamma_multiply(0.06);
-        ui.painter().rect_filled(rect, 4, fill);
+        ui.painter().rect_filled(rect, palette.corners(4), fill);
     }
     let corner = Align2::CENTER_CENTER.align_size_within_rect(text.size(), rect);
     ui.painter().galley(corner.min, text, color);
@@ -65,7 +65,8 @@ pub fn tab(ui: &mut Ui, name: &str, selected: bool, size: f32) -> Response {
     if response.has_focus() {
         let line = Stroke::new(1.0, palette.accent);
         let inside = egui::StrokeKind::Inside;
-        ui.painter().rect_stroke(rect, 4, line, inside);
+        ui.painter()
+            .rect_stroke(rect, palette.corners(4), line, inside);
     }
     response
 }
@@ -147,7 +148,11 @@ impl egui::Widget for Check<'_> {
             Stroke::new(1.0, line)
         };
         let painter = ui.painter();
-        painter.rect(place, 3, fill, line, egui::StrokeKind::Inside);
+        let corners = match palette.design.corners {
+            Corners::Usual | Corners::Round => 3,
+            Corners::Cut | Corners::Square => 0,
+        };
+        painter.rect(place, corners, fill, line, egui::StrokeKind::Inside);
         if now {
             let tick = [vec2(-4.5, 0.0), vec2(-1.5, 3.0), vec2(4.5, -3.5)];
             let tick = tick.map(|at| place.center() + at).to_vec();
@@ -184,14 +189,14 @@ pub fn page_row(
         (false, false) => (Color32::TRANSPARENT, palette.text),
     };
     let painter = ui.painter();
-    painter.rect_filled(area, 4, fill);
+    painter.rect_filled(area, palette.corners(4), fill);
     if selected {
         let bar = Rect::from_min_size(area.min + vec2(0.0, 6.0), vec2(3.0, height - 12.0));
         painter.rect_filled(bar, 1.5, palette.accent);
     }
     if button.has_focus() {
         let line = Stroke::new(1.0, palette.accent);
-        painter.rect_stroke(area, 4, line, egui::StrokeKind::Inside);
+        painter.rect_stroke(area, palette.corners(4), line, egui::StrokeKind::Inside);
     }
     draw(painter, area.left_center() + vec2(20.0, 0.0), color);
     (button, color)
@@ -206,18 +211,75 @@ pub fn pick<T: PartialEq + Copy>(
 ) -> Response {
     ui.label(RichText::new(name).strong());
     let chosen = choices.iter().find(|(one, _)| one == value);
-    ComboBox::from_id_salt(name)
+    let list = ComboBox::from_id_salt(name)
         .selected_text(chosen.map_or("", |(_, text)| text))
         .width(90.0)
         // All choices show without scrolling.
-        .height(400.0)
-        .show_ui(ui, |ui| {
+        .height(400.0);
+    let list = as_block(ui, |ui| {
+        list.show_ui(ui, |ui| {
             for (one, text) in choices {
                 ui.selectable_value(value, *one, *text);
             }
         })
-        .response
-        .accessible_name(name)
+    });
+    list.response.accessible_name(name)
+}
+
+/// Shows a drop-down list in the colors that buttons have in the theme.
+pub fn as_block<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let Some([_, color, ..]) = theme::palette(ui).design.blocks else {
+        return contents(ui);
+    };
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        let states = [&mut widgets.inactive, &mut widgets.open];
+        for (look, part) in states
+            .into_iter()
+            .zip([0.0, 0.25])
+            .chain([(&mut widgets.hovered, 0.25), (&mut widgets.active, 0.25)])
+        {
+            look.weak_bg_fill = color.lerp_to_gamma(Color32::WHITE, part);
+            look.fg_stroke.color = theme::on(color);
+        }
+        contents(ui)
+    })
+    .inner
+}
+
+/// A choice in a block of color, with its name in the lower right corner.
+pub fn block(
+    ui: &mut Ui,
+    area: Rect,
+    name: &str,
+    color: Color32,
+    selected: Option<bool>,
+) -> Response {
+    let palette = theme::palette(ui);
+    let id = ui.scope_id().with(("block", name));
+    let response = ui.interact(area, id, Sense::click());
+    response.widget_info(|| match selected {
+        Some(selected) => WidgetInfo::selected(Role::RadioButton, true, selected, name),
+        None => WidgetInfo::labeled(Role::Button, true, name),
+    });
+    let color = if selected == Some(true) {
+        palette.segment
+    } else {
+        theme::lit(color, &response)
+    };
+    let painter = ui.painter().with_clip_rect(area);
+    painter.rect_filled(area, 0, color);
+    let font = egui::FontId::proportional(14.0);
+    let mut text = egui::text::LayoutJob::simple_singleline(name.into(), font, theme::on(color));
+    text.wrap = egui::text::TextWrapping::truncate_at_width(area.width() - 16.0);
+    let text = painter.layout_job(text);
+    let corner = area.right_bottom() - vec2(9.0, 3.0) - text.size();
+    painter.galley(corner, text, theme::on(color));
+    if response.has_focus() {
+        let line = Stroke::new(2.0, theme::on(color));
+        painter.rect_stroke(area.shrink(2.0), 0, line, egui::StrokeKind::Inside);
+    }
+    response
 }
 
 /// The row of filters above a list, on the background of a header and as wide as the list.
@@ -248,6 +310,8 @@ pub fn chip(ui: &mut Ui, name: &str, selected: bool) -> Response {
     let palette = theme::palette(ui);
     let (fill, color, line) = if selected {
         (palette.segment, palette.segment_text, palette.segment_text)
+    } else if let Some([color, ..]) = palette.design.blocks {
+        (color, theme::on(color), color)
     } else {
         (Color32::TRANSPARENT, palette.text, palette.border)
     };
@@ -255,7 +319,7 @@ pub fn chip(ui: &mut Ui, name: &str, selected: bool) -> Response {
     let button = Button::new(text)
         .fill(fill)
         .stroke(Stroke::new(1.0, line))
-        .corner_radius(4)
+        .corner_radius(palette.corners(4))
         .min_size(vec2(0.0, ui.spacing().interact_size.y.min(26.0)));
     let response = ui.add(button);
     response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, name));
@@ -311,26 +375,29 @@ pub fn picture_button(
     let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
-    let look = ui.style().interact(&response);
-    let (mut fill, mut line) = (look.weak_bg_fill, look.bg_stroke);
-    if accent {
+    let (mut fill, mut line, ink) = palette.button(ui, &response);
+    if accent && let Some([.., last]) = palette.design.blocks {
+        fill = last;
+    } else if accent {
         fill = fill.lerp_to_gamma(palette.accent, 0.18);
         line = Stroke::new(1.0, palette.accent);
     }
     let painter = ui.painter();
-    painter.rect(rect, 4, fill, line, egui::StrokeKind::Inside);
-    draw(
-        painter,
-        pos2(rect.left() + 15.0, rect.center().y),
-        palette.text,
+    painter.rect(
+        rect,
+        palette.corners(4),
+        fill,
+        line,
+        egui::StrokeKind::Inside,
     );
+    draw(painter, pos2(rect.left() + 15.0, rect.center().y), ink);
     if !short {
         let at = pos2(rect.left() + 27.0, rect.center().y - text.size().y / 2.0);
-        painter.galley(at, text, palette.text);
+        painter.galley_with_override_text_color(at, text, ink);
     }
     if menu {
         let at = pos2(rect.right() - 11.0, rect.center().y);
-        chevron(painter, at, palette.text, 0.0);
+        chevron(painter, at, ink, 0.0);
     }
     if short {
         response.on_hover_text(name)
@@ -372,14 +439,14 @@ pub fn menu_button(ui: &mut Ui, text: &str, name: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
-    let look = ui.style().interact(&response);
+    let (fill, line, ink) = palette.button(ui, &response);
     let painter = ui.painter();
     let inside = egui::StrokeKind::Inside;
-    painter.rect(rect, 4, look.weak_bg_fill, look.bg_stroke, inside);
+    painter.rect(rect, palette.corners(4), fill, line, inside);
     let at = pos2(rect.left() + 8.0, rect.center().y - text.size().y / 2.0);
-    painter.galley(at, text, palette.text);
+    painter.galley_with_override_text_color(at, text, ink);
     let at = pos2(rect.right() - 11.0, rect.center().y);
-    chevron(painter, at, palette.text, 0.0);
+    chevron(painter, at, ink, 0.0);
     response
 }
 
@@ -622,15 +689,28 @@ pub fn actions_bar(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     let frame = Frame::new()
         .fill(palette.header)
         .stroke(Stroke::new(1.0, palette.border))
-        .corner_radius(4)
+        .corner_radius(palette.corners(4))
         .inner_margin(egui::Margin::symmetric(12, 6));
     let bar = frame.show(ui, |ui| {
         ui.visuals_mut().weak_text_color = Some(palette.header_weak);
         ui.set_height(34.0);
         ui.with_layout(Layout::right_to_left(Align::Center), content);
     });
-    let area = bar.response.rect;
-    let strip = Rect::from_min_size(area.min, vec2(3.0, area.height()));
+    accent_strip(ui, bar.response.rect);
+}
+
+/// A strip in the accent color at the left edge of a bar, as long as its corners allow.
+fn accent_strip(ui: &Ui, bar: Rect) {
+    let palette = theme::palette(ui);
+    let [above, below] = match palette.design.corners {
+        Corners::Usual | Corners::Square => [0.0; 2],
+        Corners::Cut => [0.0, 7.0],
+        Corners::Round => [12.0; 2],
+    };
+    let strip = Rect::from_min_max(
+        bar.left_top() + vec2(0.0, above),
+        bar.left_bottom() + vec2(3.0, -below),
+    );
     ui.painter().rect_filled(strip, 1, palette.accent);
 }
 
@@ -663,7 +743,7 @@ pub fn actions_strip(ui: &mut Ui, title: &str, details: &str, hidden: &mut bool)
     let strip = Frame::new()
         .fill(palette.header)
         .stroke(Stroke::new(1.0, palette.border))
-        .corner_radius(4)
+        .corner_radius(palette.corners(4))
         .inner_margin(egui::Margin::symmetric(12, 0));
     let strip = strip.show(ui, |ui| {
         ui.set_height(28.0);
@@ -675,9 +755,7 @@ pub fn actions_strip(ui: &mut Ui, title: &str, details: &str, hidden: &mut bool)
             });
         });
     });
-    let area = strip.response.rect;
-    let edge = Rect::from_min_size(area.min, vec2(3.0, area.height()));
-    ui.painter().rect_filled(edge, 1, palette.accent);
+    accent_strip(ui, strip.response.rect);
 }
 
 /// A square button with a drawing. Its label is shown as a hint and read by screen readers.
@@ -688,15 +766,12 @@ pub fn icon_button(
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
-    let look = ui.style().interact(&response);
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(4),
-        look.weak_bg_fill,
-        look.bg_stroke,
-        egui::StrokeKind::Inside,
-    );
-    draw(ui.painter(), rect.center(), look.fg_stroke.color);
+    let palette = theme::palette(ui);
+    let (fill, line, ink) = palette.button(ui, &response);
+    let inside = egui::StrokeKind::Inside;
+    ui.painter()
+        .rect(rect, palette.corners(4), fill, line, inside);
+    draw(ui.painter(), rect.center(), ink);
     response.on_hover_text(label)
 }
 

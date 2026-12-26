@@ -17,17 +17,19 @@ use crate::{
     app::{ASK, App, PAUSE, SEARCH},
     captures::{Captures, Outcome},
     chart::{self, Chart, ChartKind},
+    finishes::Frames,
     format,
     gauges::{self, Gauge},
     pictures,
     processes::AVERAGE_SECONDS,
+    rail,
     resources::{Devices, Resource, Row},
     settings::{HISTORY_MINUTES, PROCESS_TOP, Settings},
     theme,
     tour::{self, Place},
     widgets::{
-        Check, Draw, choose, collapse, dialog_open, icon_button, magnifier, picture_button,
-        search_button, tab,
+        Check, Draw, as_block, block, choose, collapse, dialog_open, icon_button, magnifier,
+        picture_button, search_button, tab,
     },
 };
 use crate::{lang::tr, tf};
@@ -95,11 +97,32 @@ impl App {
 
     pub fn dashboard(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        let top = ui.cursor().min;
-        self.gauge_strip(ui);
-        let area = ui.available_rect_before_wrap();
-        let gauges = Rect::from_min_max(top, pos2(area.right(), area.top()));
+        let palette = theme::palette(ui);
+        let whole = ui.available_rect_before_wrap();
+        let blocks = palette.design.blocks;
+        let blocks = blocks.filter(|_| palette.design.frames == Frames::Rail);
+        let Some((colors, (column, mut rest))) = blocks.zip(rail::place(whole)) else {
+            self.gauge_strip(ui);
+            let area = ui.available_rect_before_wrap();
+            let gauges = Rect::from_min_max(whole.min, pos2(area.right(), area.top()));
+            tour::place(ui.ctx(), Place::Gauges, gauges);
+            self.sections(ui, None);
+            return;
+        };
+        let strip = ui.scope_builder(UiBuilder::new().max_rect(rest), |ui| self.gauge_strip(ui));
+        let gauges = rest.with_max_y(strip.response.rect.bottom());
         tour::place(ui.ctx(), Place::Gauges, gauges);
+        let (accent, behind) = (palette.accent, palette.background);
+        rail::bands(ui.painter(), column, gauges, colors, accent, behind);
+        rest.min.y = gauges.bottom() + rail::BANDS;
+        ui.scope_builder(UiBuilder::new().max_rect(rest), |ui| {
+            self.sections(ui, Some(column));
+        });
+    }
+
+    /// The chart and the lists. `column` is where their choices have a place on the left, if they have one.
+    fn sections(&mut self, ui: &mut Ui, column: Option<egui::Rangef>) {
+        let area = ui.available_rect_before_wrap();
         let settings = &mut self.store.settings;
         let heights = split(area.height(), settings);
         if !settings.chart_collapsed && !settings.activity_collapsed {
@@ -111,12 +134,16 @@ impl App {
         }
         let chart = Rect::from_min_size(area.min, vec2(area.width(), heights[0]));
         let activity = Rect::from_min_max(pos2(area.left(), area.bottom() - heights[1]), area.max);
-        ui.scope_builder(UiBuilder::new().max_rect(chart), |ui| self.chart(ui));
-        ui.scope_builder(UiBuilder::new().max_rect(activity), |ui| self.activity(ui));
+        let beside = |area: Rect| Some(Rect::from_x_y_ranges(column?, area.y_range()));
+        let (left, below) = (beside(chart).map(rail::below_band), beside(activity));
+        framed(ui, chart, |ui| self.chart(ui, left));
+        framed(ui, activity, |ui| self.activity(ui, below));
     }
 
     pub fn gauge_strip(&mut self, ui: &mut Ui) {
         let palette = theme::palette(ui);
+        let frames = palette.design.frames;
+        let panels = frames == Frames::Cut;
         let settings = &mut self.store.settings;
         let empty = SystemSample::default();
         let sample = self.readings.latest().unwrap_or(&empty);
@@ -134,32 +161,47 @@ impl App {
                     detail: devices.detail(*resource, sample),
                     peak_text: &|sample| devices.peak_text(*resource, sample),
                 };
-                Frame::new()
-                    .inner_margin(vec2(9.0, 4.0))
-                    .show(column, |ui| {
-                        let info = &self.readings.info;
-                        let details = || devices.details(*resource, info, sample);
-                        let tile = ui.scope(|ui| {
-                            gauges::show(
-                                ui,
-                                &self.readings.history,
-                                settings.gauges,
-                                seconds,
-                                &gauge,
-                            );
-                        });
-                        tile.response.on_hover_ui(|ui| {
-                            for (name, value) in details() {
-                                ui.label(format!("{name}: {value}"));
-                            }
-                        });
+                // A panel needs room between it and what is in it.
+                let margin = match frames {
+                    Frames::Cut => vec2(12.0, 9.0),
+                    Frames::Edge => vec2(6.0, 7.0),
+                    _ => vec2(9.0, 4.0),
+                };
+                let below = column.painter().add(egui::Shape::Noop);
+                let tile = Frame::new().inner_margin(margin).show(column, |ui| {
+                    let info = &self.readings.info;
+                    let details = || devices.details(*resource, info, sample);
+                    let tile = ui.scope(|ui| {
+                        gauges::show(ui, &self.readings.history, settings.gauges, seconds, &gauge);
                     });
+                    tile.response.on_hover_ui(|ui| {
+                        for (name, value) in details() {
+                            ui.label(format!("{name}: {value}"));
+                        }
+                    });
+                });
+                if panels {
+                    let panel = tile.response.rect.shrink2(vec2(3.0, 2.0));
+                    let line = Stroke::new(1.0, palette.border);
+                    let inside = egui::StrokeKind::Inside;
+                    let panel = egui::epaint::RectShape::new(
+                        panel,
+                        theme::cut(10),
+                        palette.card,
+                        line,
+                        inside,
+                    );
+                    column.painter().set(below, panel);
+                }
             }
             let height = columns
                 .iter()
                 .map(|column| column.min_rect().bottom())
                 .fold(0.0, f32::max);
-            for column in &columns[1..] {
+            for column in columns.iter().skip(1) {
+                if frames != Frames::None {
+                    break;
+                }
                 let top = column.min_rect().left_top();
                 let line = Stroke::new(1.0, palette.border);
                 column.painter().vline(top.x, top.y..=height, line);
@@ -228,14 +270,16 @@ impl App {
         };
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
         grip(ui, handle, response.hovered() || response.has_focus());
-        let line = Stroke::new(1.0, palette.border);
-        ui.painter().hline(handle.x_range(), handle.bottom(), line);
+        if frames == Frames::None {
+            let line = Stroke::new(1.0, palette.border);
+            ui.painter().hline(handle.x_range(), handle.bottom(), line);
+        }
         if response.on_hover_text(label).clicked() {
             settings.gauge_details = !settings.gauge_details;
         }
     }
 
-    fn chart(&mut self, ui: &mut Ui) {
+    fn chart(&mut self, ui: &mut Ui, beside: Option<Rect>) {
         let palette = theme::palette(ui);
         let marks = self.captures.marks();
         let (mut open_history, mut picked) = (false, None);
@@ -252,11 +296,12 @@ impl App {
                 ChartKind::Focus => focus_on(settings.chart_focus),
                 other => tr(other.name()).into(),
             };
-            let kinds = egui::ComboBox::from_id_salt("chart type")
+            let list = egui::ComboBox::from_id_salt("chart type")
                 .selected_text(selected)
                 .width(150.0)
-                .height(400.0)
-                .show_ui(ui, |ui| {
+                .height(400.0);
+            let list = as_block(ui, |ui| {
+                list.show_ui(ui, |ui| {
                     // A list is never higher than 400 points, and all charts should show.
                     ui.spacing_mut().item_spacing.y = 1.0;
                     ui.spacing_mut().button_padding.y = 3.0;
@@ -279,8 +324,8 @@ impl App {
                         }
                     }
                 })
-                .response
-                .accessible_name(tr("Chart type"));
+            });
+            let kinds = list.response.accessible_name(tr("Chart type"));
             let options = icon_button(ui, tr("Chart options"), gear);
             let both = kinds.rect.union(options.rect);
             tour::place(ui.ctx(), Place::ChartType, both);
@@ -331,7 +376,17 @@ impl App {
         if settings.chart_collapsed {
             return;
         }
-        let height = (ui.available_height() - FOOTER).max(0.0);
+        let ranges = HISTORY_MINUTES.into_iter();
+        let ranges = ranges.filter(|minutes| *minutes <= settings.monitoring.history_minutes);
+        let ranges: Vec<u32> = ranges.collect();
+        let blocks = beside.and_then(|area| rail::stack(area, ranges.len() + 1));
+        // Beside the chart there is no room for what is below it while it is paused.
+        let footer = if blocks.is_some() && !self.review.paused() {
+            0.0
+        } else {
+            FOOTER
+        };
+        let height = (ui.available_height() - footer).max(0.0);
         let seconds = f64::from(settings.chart_minutes) * 60.0;
         let live = ui.input_mut(|input| {
             // Only while nothing else could want the key, such as an open menu or a text.
@@ -375,12 +430,42 @@ impl App {
             (true, None) => tf!("Paused at {clock}. Select a point to review it.", clock),
         };
 
+        let paused = self.review.paused();
+        let (pause, picture): (_, Draw) = if paused {
+            (tr("Resume live"), pictures::play)
+        } else {
+            (tr("Pause view"), pictures::pause)
+        };
+        let hint = ui.ctx().format_shortcut(&PAUSE);
+        if let (Some(blocks), Some([one, .., last])) = (&blocks, palette.design.blocks) {
+            for (minutes, area) in ranges.iter().zip(blocks) {
+                let (minutes, name) = (*minutes, format!("{minutes}m"));
+                let chosen = Some(settings.chart_minutes == minutes);
+                let button = block(ui, *area, &name, one, chosen)
+                    .on_hover_text(tf!("Show the last {minutes} minutes", minutes))
+                    .accessible_name(tf!("Last {minutes} minutes", minutes));
+                if button.clicked() {
+                    settings.chart_minutes = minutes;
+                }
+            }
+            let button = block(ui, blocks[ranges.len()], pause, last, None);
+            toggled |= button.on_hover_text(&hint).clicked();
+            tour::place(
+                ui.ctx(),
+                Place::Range,
+                blocks[0].union(blocks[ranges.len()]),
+            );
+        }
         let (footer, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), FOOTER), Sense::hover());
-        tour::place(ui.ctx(), Place::Range, footer);
+            ui.allocate_exact_size(vec2(ui.available_width(), footer), Sense::hover());
+        if blocks.is_none() {
+            tour::place(ui.ctx(), Place::Range, footer);
+        }
         let line = Stroke::new(1.0, palette.border);
         palette.paint_header(&ui.painter().with_clip_rect(footer), footer);
-        ui.painter().hline(footer.x_range(), footer.top(), line);
+        if footer.height() > 0.0 {
+            ui.painter().hline(footer.x_range(), footer.top(), line);
+        }
         let layout = Layout::right_to_left(Align::Center);
         let builder = UiBuilder::new()
             .max_rect(footer.shrink2(vec2(8.0, 4.0)))
@@ -389,24 +474,17 @@ impl App {
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.spacing_mut().interact_size.y = 22.0;
             ui.spacing_mut().button_padding = vec2(8.0, 2.0);
-            let ranges = HISTORY_MINUTES.into_iter().rev();
-            for minutes in ranges.filter(|minutes| *minutes <= settings.monitoring.history_minutes)
-            {
+            for minutes in ranges.into_iter().rev().filter(|_| blocks.is_none()) {
                 let name = format!("{minutes}m");
                 let button = choose(ui, &mut settings.chart_minutes, minutes, &name)
                     .on_hover_text(tf!("Show the last {minutes} minutes", minutes));
                 button.accessible_name(tf!("Last {minutes} minutes", minutes));
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let paused = self.review.paused();
-                let (name, picture): (_, Draw) = if paused {
-                    (tr("Resume live"), pictures::play)
-                } else {
-                    (tr("Pause view"), pictures::pause)
-                };
-                let button = picture_button(ui, name, picture, [false; 3]);
-                let hint = ui.ctx().format_shortcut(&PAUSE);
-                toggled |= button.on_hover_text(hint).clicked();
+                if blocks.is_none() {
+                    let button = picture_button(ui, pause, picture, [false; 3]);
+                    toggled |= button.on_hover_text(hint).clicked();
+                }
                 ui.add(egui::Label::new(RichText::new(status).small()).truncate());
             });
         });
@@ -440,8 +518,13 @@ impl App {
             palette.border
         };
         let line = Stroke::new(1.0, line);
-        ui.painter()
-            .rect(area, 4, palette.card, line, egui::StrokeKind::Inside);
+        ui.painter().rect(
+            area,
+            palette.corners(4),
+            palette.card,
+            line,
+            egui::StrokeKind::Inside,
+        );
         magnifier(
             ui.painter(),
             area.left_center() + vec2(14.0, 0.0),
@@ -499,27 +582,42 @@ impl App {
         if settings.activity == Tab::Startup {
             return;
         }
-        egui::ComboBox::from_id_salt("top")
+        let list = egui::ComboBox::from_id_salt("top")
             .selected_text(name(settings.process_top))
-            .width(80.0)
-            .show_ui(ui, |ui| {
+            .width(80.0);
+        let list = as_block(ui, |ui| {
+            list.show_ui(ui, |ui| {
                 for top in PROCESS_TOP {
                     ui.selectable_value(&mut settings.process_top, top, name(top));
                 }
             })
-            .response
-            .accessible_name(tr("Number of rows"));
+        });
+        list.response.accessible_name(tr("Number of rows"));
     }
 
-    fn activity(&mut self, ui: &mut Ui) {
+    fn activity(&mut self, ui: &mut Ui, beside: Option<Rect>) {
         let folder = self.store.path().and_then(Path::parent).map(Path::to_owned);
         self.searching = false;
         let (mut narrow, mut opened) = (false, false);
+        let blocks = beside.and_then(|area| rail::stack(area, Tab::available().count()));
+        let colors = theme::palette(ui).design.blocks.unwrap_or_default();
         header(ui, |ui| {
             let settings = &mut self.store.settings;
             let mut tabs = Rect::NOTHING;
-            for (list, name) in Tab::available() {
-                let tab = tab(ui, tr(name), settings.activity == list, 14.0);
+            for (index, (list, name)) in Tab::available().enumerate() {
+                let chosen = settings.activity == list;
+                let tab = if let Some(blocks) = &blocks {
+                    if chosen {
+                        let title = RichText::new(tr(name)).font(theme::semibold(18.0));
+                        // The block has the same name for screen readers.
+                        let title = egui::Label::new(title.color(theme::palette(ui).accent));
+                        ui.add(title.selectable(false));
+                    }
+                    let color = colors[(index + 2) % colors.len()];
+                    block(ui, blocks[index], tr(name), color, Some(chosen))
+                } else {
+                    tab(ui, tr(name), chosen, 14.0)
+                };
                 let tab = tab.on_hover_text(list.help());
                 tabs = tabs.union(tab.rect);
                 if settings.activity == list {
@@ -798,6 +896,66 @@ fn grip(ui: &Ui, handle: Rect, active: bool) {
     let bar = Align2::CENTER_CENTER.align_size_within_rect(vec2(32.0, 3.0), handle);
     let color = if active { palette.accent } else { palette.weak };
     ui.painter().rect_filled(bar, 1.5, color);
+}
+
+/// Shows the chart or the lists in the frame that the theme has for them.
+fn framed(ui: &mut Ui, area: Rect, contents: impl FnOnce(&mut Ui)) {
+    const CUT: u8 = 12;
+    let palette = theme::palette(ui);
+    let frames = palette.design.frames;
+    let area = match frames {
+        Frames::None | Frames::Edge | Frames::Rail => area,
+        Frames::Cut | Frames::Brackets => {
+            let mut area = area.shrink2(vec2(8.0, 0.0));
+            let window = ui.ctx().content_rect().bottom();
+            area.max.y = area.max.y.min(window - 6.0).max(area.min.y);
+            if !palette.has_picture() {
+                ui.painter().rect_filled(area, 0, palette.card);
+            }
+            area
+        }
+    };
+    ui.scope_builder(UiBuilder::new().max_rect(area), contents);
+    if frames == Frames::Edge {
+        let line = Stroke::new(2.0, palette.accent);
+        ui.painter().hline(area.x_range(), area.top() + 1.0, line);
+    }
+    if frames == Frames::Brackets {
+        const LONG: f32 = 16.0;
+        let inside = egui::StrokeKind::Inside;
+        let faint = Stroke::new(1.0, palette.border);
+        ui.painter().rect_stroke(area, 0, faint, inside);
+        let area = area.shrink(0.75);
+        let line = Stroke::new(1.5, palette.accent);
+        for (corner, x, y) in [
+            (area.left_top(), LONG, LONG),
+            (area.right_top(), -LONG, LONG),
+            (area.left_bottom(), LONG, -LONG),
+            (area.right_bottom(), -LONG, -LONG),
+        ] {
+            let points = vec![corner + vec2(x, 0.0), corner, corner + vec2(0.0, y)];
+            ui.painter().line(points, line);
+        }
+    }
+    if frames == Frames::Cut {
+        // What is in the panel does not know of its corners.
+        if !palette.has_picture() {
+            let size = f32::from(CUT) + 1.0;
+            for (corner, side) in [(area.right_top(), 1.0), (area.left_bottom(), -1.0)] {
+                let points = vec![
+                    corner,
+                    corner + side * vec2(0.0, size),
+                    corner - side * vec2(size, 0.0),
+                ];
+                let corner = egui::Shape::convex_polygon(points, palette.background, Stroke::NONE);
+                ui.painter().add(corner);
+            }
+        }
+        let line = Stroke::new(1.0, palette.border);
+        let inside = egui::StrokeKind::Inside;
+        ui.painter()
+            .rect_stroke(area, theme::cut(CUT), line, inside);
+    }
 }
 
 /// The bar above a section.

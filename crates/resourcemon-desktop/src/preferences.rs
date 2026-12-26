@@ -374,7 +374,9 @@ impl Preferences {
                             ui.add_enabled_ui(ready, |ui| button(ui, tr("Save"), pictures::save));
                         let line = Stroke::new(1.0, palette.accent);
                         let area = enabled.inner.rect;
-                        ui.painter().rect_stroke(area, 4, line, StrokeKind::Inside);
+                        let corners = palette.corners(4);
+                        ui.painter()
+                            .rect_stroke(area, corners, line, StrokeKind::Inside);
                         save |= enabled.inner.clicked();
                         if save && ready {
                             let refused = self.check();
@@ -738,17 +740,19 @@ impl Preferences {
             );
         }
         choice(ui, tr("Theme"), "", |ui| {
-            let name = |theme| tr(&format!("{theme:?}")).to_owned();
             let before = draft.theme;
-            select(ui, tr("Theme"), name(draft.theme), |ui| {
+            select(ui, tr("Theme"), draft.theme.name(), |ui| {
                 for theme in Theme::ALL {
-                    ui.selectable_value(&mut draft.theme, theme, name(theme));
+                    ui.selectable_value(&mut draft.theme, theme, theme.name());
                 }
             });
-            // Whoever had the palette of the theme gets the one of the new theme.
-            let old = theme::finish(before, ui.visuals().dark_mode).palette;
-            if draft.theme != before && draft.palette == old {
+            // Whoever had the palette or the gauges of the theme gets those of the new theme.
+            let old = theme::finish(before, ui.visuals().dark_mode);
+            if draft.theme != before && draft.palette == old.palette {
                 draft.palette = ChartPalette::Theme;
+            }
+            if draft.theme != before && draft.gauges == old.design.gauges {
+                draft.gauges = Gauges::Theme;
             }
         });
         let dark = ui.visuals().dark_mode;
@@ -828,7 +832,7 @@ impl Preferences {
         let frame = Frame::new()
             .fill(palette.background)
             .stroke((1.0, palette.border))
-            .corner_radius(4);
+            .corner_radius(palette.corners(4));
         frame.show(ui, |ui| {
             let devices = example_devices(&self.example);
             let shown: Vec<Resource> = devices.shown().collect();
@@ -1004,12 +1008,21 @@ impl Preferences {
 
     fn gauge_style(&mut self, ui: &mut Ui) {
         let draft = &mut self.draft;
+        let own = theme::finish(draft.theme, ui.visuals().dark_mode)
+            .design
+            .gauges;
+        let default = tf!("{name} (theme default)", name = tr(own.name()));
         choice(ui, tr("Gauge style"), "", |ui| {
             select(
                 ui,
                 tr("Gauge style"),
-                tr(draft.gauges.name()).into(),
+                if draft.gauges == Gauges::Theme {
+                    default.clone()
+                } else {
+                    tr(draft.gauges.name()).into()
+                },
                 |ui| {
+                    ui.selectable_value(&mut draft.gauges, Gauges::Theme, default);
                     for (gauges, name) in Gauges::ALL {
                         ui.selectable_value(&mut draft.gauges, gauges, tr(name));
                     }
@@ -1048,7 +1061,8 @@ impl Preferences {
                     detail: devices.detail(resource, sample),
                     peak_text: &|sample| devices.peak_text(resource, sample),
                 };
-                gauges::show(column, &self.example, draft.gauges, EXAMPLE_SECONDS, &gauge);
+                let style = draft.gauges.or(own);
+                gauges::show(column, &self.example, style, EXAMPLE_SECONDS, &gauge);
             }
         });
         ui.label(RichText::new(tr("Example readings")).small().weak());

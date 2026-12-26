@@ -51,10 +51,15 @@ pub enum Theme {
     Sapphire,
     Slate,
     Wildberry,
+    // With a design of their own.
+    Orbital,
+    Helix,
+    Photon,
+    Lcars,
 }
 
 impl Theme {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 19] = [
         Self::System,
         Self::Light,
         Self::Dark,
@@ -70,7 +75,18 @@ impl Theme {
         Self::Sapphire,
         Self::Slate,
         Self::Wildberry,
+        Self::Orbital,
+        Self::Helix,
+        Self::Photon,
+        Self::Lcars,
     ];
+
+    pub fn name(self) -> String {
+        match self {
+            Self::Lcars => "LCARS".into(),
+            theme => tr(&format!("{theme:?}")).into(),
+        }
+    }
 }
 
 /// How settings say to follow the system.
@@ -101,10 +117,14 @@ pub enum ChartPalette {
     Wildberry,
     Copper,
     Gunmetal,
+    Orbital,
+    Helix,
+    Photon,
+    Lcars,
 }
 
 impl ChartPalette {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 24] = [
         Self::Theme,
         Self::Classic,
         Self::Ocean,
@@ -125,6 +145,10 @@ impl ChartPalette {
         Self::Wildberry,
         Self::Copper,
         Self::Gunmetal,
+        Self::Orbital,
+        Self::Helix,
+        Self::Photon,
+        Self::Lcars,
     ];
 }
 
@@ -132,6 +156,8 @@ impl ChartPalette {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Gauges {
+    /// Those that belong to the theme.
+    Theme,
     Bowl,
     Needle,
     SegmentedArc,
@@ -141,13 +167,18 @@ pub enum Gauges {
     HistoryLine,
     HistoryBars,
     HistoryBackdrop,
+    Orbit,
+    Rings,
+    Trail,
+    Blocks,
     /// Numbers without a drawing.
     #[serde(alias = "values")]
     None,
 }
 
 impl Gauges {
-    pub const ALL: [(Self, &str); 10] = [
+    /// Without [`Self::Theme`], which has no name of its own.
+    pub const ALL: [(Self, &str); 14] = [
         (Self::Bowl, mark("Bowl")),
         (Self::Needle, mark("Needle")),
         (Self::SegmentedArc, mark("Segmented arc")),
@@ -157,12 +188,21 @@ impl Gauges {
         (Self::HistoryLine, mark("History line")),
         (Self::HistoryBars, mark("History bars")),
         (Self::HistoryBackdrop, mark("History backdrop")),
+        (Self::Orbit, mark("Orbit")),
+        (Self::Rings, mark("Rings")),
+        (Self::Trail, mark("Light trail")),
+        (Self::Blocks, mark("Blocks")),
         (Self::None, mark("None")),
     ];
 
     pub fn name(self) -> &'static str {
         let named = Self::ALL.iter().find(|(gauges, _)| *gauges == self);
         named.map_or("", |(_, name)| name)
+    }
+
+    /// These, or those of the theme.
+    pub fn or(self, theme: Self) -> Self {
+        if self == Self::Theme { theme } else { self }
     }
 }
 
@@ -317,7 +357,7 @@ impl Default for Settings {
             language: SYSTEM_LANGUAGE.into(),
             theme: Theme::System,
             palette: ChartPalette::Theme,
-            gauges: Gauges::Bowl,
+            gauges: Gauges::Theme,
             window: [1_000.0, 860.0],
             position: None,
             compact: false,

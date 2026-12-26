@@ -21,6 +21,8 @@ const AMD_ENERGY: [u64; 2] = [0xC001_0299, 0xC001_029B];
 const INTEL_ENERGY: [u64; 2] = [0x606, 0x611];
 /// Other tools read the same registers of AMD in two steps, and agree on this name to take turns.
 const TURN: PCWSTR = w!(r"Global\Access_PCI");
+/// Milliseconds. Another program was seen to keep its turn for 240, every 750.
+const LONGEST_TURN: u32 = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 // Windows on ARM has neither.
@@ -87,7 +89,7 @@ impl Processor {
 
     fn smn(&self, register: u64) -> Option<u64> {
         let read = || self.driver.ask(s!("ioctl_read_smn"), register);
-        self.turns.take(100, read)?
+        self.turns.take(LONGEST_TURN, read)?
     }
 }
 

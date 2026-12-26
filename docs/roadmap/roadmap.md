@@ -52,7 +52,7 @@ Each feature ships in the app, the command line and the MCP server before the ne
 | B. CLI and MCP foundation | Shared logic moves out of the window code. CLI: snapshots, processes, history, trends, incidents, export, as text and JSON. MCP: the same and capture rules, read-only | Done on Windows |
 | C. Activity | Services, Connections, Usage and Startup in all three, and the owner of a port in MCP | Done on Windows |
 | D. Live terminal and recording | CLI: interactive monitor, incident watch. MCP: record, watch and compare incidents, diagnose | Done on Windows |
-| E. Deep Windows data | Hardware info, Reliability, network probes, signatures, crashes and system events. With an optional service: network traffic by app, sensors, recording while the app is closed | Done on Windows. The service is not tested installed yet |
+| E. Deep Windows data | Hardware info, Reliability, network probes, signatures, crashes and system events. With an optional service: network traffic by app, sensors, recording while the app is closed | Done on Windows. The service was tested installed, except for disk use by program |
 | F. Replacing WinMon | Memory growth, process controls. Guide, 10 languages, updates. CLI install and update. MCP guides for Claude Code and Codex | Started: what needs no decision of the owner is done on Windows |
 
 Limits: the app under 100 MB and 1% of the processor when idle, the MCP server under 25 MB. WinMon retires only after a
@@ -127,8 +127,15 @@ Decided by the owner on 24 December 2026:
 - **Installers and updates** are written. The check of signatures has tests with a key made for them. The Linux package was made
   from stand-in programs. The Windows installer and the Mac app were not made yet: that needs the workflow "Packages", or Inno
   Setup and a Mac. Publishing waits for the owner, a signing key and a public place. See [Making a release](../releasing.md).
-- **Not checked:** the background service while it is installed. Its pipe and its merging of history have tests; counting
-  traffic and reading the processor need administrator rights.
+- **The background service, installed on one PC** on 25 December 2026, in a build from before it counted disk use:
+  - Two programs sent 160 MiB to each other at 3.9 MB/s. The list showed 3.9 MB/s, and once 4.9. Usage kept 296 of 320 MiB
+    after two such runs, as the first and last seconds of a program are not seen.
+  - The processor's temperature was within a degree or two of WinMon's and of the board's own sensor.
+  - With settings that had no history, `trends`, `usage-history` and `history` showed what the service had recorded.
+  - It took 9 ms of processor time per second and 24 MB of private memory.
+  - Two faults were found. One temperature in eight was missing, because the service waited 100 ms for its turn and another
+    program kept it for 220. That wait also came between the clock and the counters, which made speeds wrong by up to a
+    tenth. Both are changed, but **not checked** in an installed service yet. Neither is disk use by program.
 
 ## The stages of phase A
 

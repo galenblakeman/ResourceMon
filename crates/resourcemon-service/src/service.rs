@@ -116,12 +116,13 @@ impl Sources {
     fn read(&mut self, began: Instant) -> Live {
         Live {
             version: Some(env!("CARGO_PKG_VERSION").into()),
+            // The counters belong to this time, so they come before the sensors, which may have to wait for their turn.
             elapsed: began.elapsed().as_secs_f64(),
+            traffic: self.traffic.as_ref().and_then(Traffic::read),
+            disks: self.disks.as_mut().and_then(Requests::read),
             processor: self.processor.as_ref().and_then(Processor::temperature),
             power: self.processor.as_mut().and_then(Processor::power),
             board: self.board.as_mut().map(Board::read).unwrap_or_default(),
-            traffic: self.traffic.as_ref().and_then(Traffic::read),
-            disks: self.disks.as_mut().and_then(Requests::read),
             notes: self.notes.clone(),
         }
     }

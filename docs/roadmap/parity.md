@@ -134,7 +134,7 @@ that is missing here; the owner has not decided about these yet. The gaps come f
 | --- | --- | --- | --- |
 | Ctrl+C while an incident is recorded | `incident watch` saves what it has, and ends with code 130 | `capture` saves it too, and ends with code 0, as after its time. A second Ctrl+C ends it at once, without saving, with code 130 | match |
 | Traffic by program in the monitor | Connections: receive and send, now and added up over 1, 5 or 30 minutes or since the start (`R`), and sorted by them | Connections: the same with the background service, with `U` for the time and `1` to `6` for the order | match |
-| No service for traffic | Says so, and which command helps | A column of dashes, also after `processes --sort network`, which then sorts by nothing | gap |
+| No service for traffic | Says so, and which command helps | A line below the list says so, in `processes`, `status`, `usage` and the monitor, and that the app installs it | match |
 | Traffic as a command | `traffic`, and `history export --kind traffic` | `processes --sort network` and `usage`, without totals received and sent. No CSV file of it | gap |
 | Service for traffic | `network start`, `network install` | Only in the app's Preferences | gap |
 | Filters in the monitor | A line shows the state of each: apps only, pinned only, grouped, Top | Processes with only apps or only pinned ones say "14 of 481 processes", but not why | gap |

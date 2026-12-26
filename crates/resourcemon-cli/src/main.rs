@@ -280,7 +280,7 @@ struct Processes {
 
 #[derive(Args)]
 struct Programs {
-    /// cpu-time, io, gpu-time, processes or last-active
+    /// cpu-time, io, network, gpu-time, processes or last-active
     #[arg(long, default_value = "cpu-time")]
     sort: String,
     /// Only programs with this in their name

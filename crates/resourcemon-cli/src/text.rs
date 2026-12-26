@@ -456,6 +456,10 @@ pub fn usage(answer: &Value) -> String {
     if let Some(note) = answer["note"].as_str() {
         let _ = writeln!(text, "{note}");
     }
+    // Whether the service was there on past days is not known.
+    if !answer["start_utc"].is_string() && is_unknown(&answer["programs"], "received_bytes") {
+        text += NO_TRAFFIC;
+    }
     text
 }
 
@@ -672,6 +676,18 @@ fn sum(a: &Value, b: &Value) -> Option<f64> {
     }
 }
 
+/// Why the network column is empty.
+const NO_TRAFFIC: &str = if cfg!(windows) {
+    "Network by program needs the background service. The app installs it, in Preferences.\n"
+} else {
+    "Network by program cannot be read on this system.\n"
+};
+
+/// Whether nothing in a list has this reading.
+fn is_unknown(list: &Value, key: &str) -> bool {
+    items(list).all(|item| item[key].is_null())
+}
+
 pub fn processes(answer: &Value) -> String {
     let rows: Vec<Vec<String>> = items(&answer["processes"])
         .map(|process| {
@@ -705,6 +721,9 @@ pub fn processes(answer: &Value) -> String {
     ];
     let mut text = table(2, &head, rows);
     let _ = writeln!(text, "{shown} of {} processes", count(&answer["running"]));
+    if is_unknown(&answer["processes"], "received_bytes_per_second") {
+        text += NO_TRAFFIC;
+    }
     text
 }
 
@@ -1207,6 +1226,19 @@ mod tests {
         assert!(text.contains("average –"));
         let empty = json!({ "metric": "cpu_percent", "points": [point(Value::Null)] });
         assert!(history(&empty).lines().last().unwrap().ends_with("–"));
+    }
+
+    #[test]
+    fn lists_without_traffic_say_why() {
+        for received in [Value::Null, json!(0)] {
+            let process = json!({ "pid": 1, "received_bytes_per_second": received });
+            let program = json!({ "received_bytes": received });
+            let known = !received.is_null();
+            let answer = json!({ "processes": [process, { "pid": 2 }], "programs": [program] });
+            assert_eq!(processes(&answer).ends_with(NO_TRAFFIC), !known);
+            assert_eq!(usage(&answer).ends_with(NO_TRAFFIC), !known);
+        }
+        assert_eq!(processes(&json!({})), "No process matches.\n");
     }
 
     #[test]

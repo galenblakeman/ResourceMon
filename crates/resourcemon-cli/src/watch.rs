@@ -54,6 +54,12 @@ const MAX_PINS: usize = 200;
 const TOPS: [usize; 6] = [0, 5, 10, 15, 20, 50];
 /// For how many seconds before a past moment usage is added up.
 const PERIODS: [u32; 3] = [60, 300, 1_800];
+/// Ends the note of a list that would have traffic.
+const NO_TRAFFIC: &str = if cfg!(windows) {
+    ". Traffic needs the background service (press ?)"
+} else {
+    ". Traffic cannot be read on this system"
+};
 /// For how many seconds traffic is added up, with `None` for since the start.
 const TRAFFIC_PERIODS: [Option<f64>; 4] = [Some(60.0), Some(300.0), Some(1_800.0), None];
 /// The first is by how many there are, and has no column. The others have the number of their column.
@@ -99,6 +105,9 @@ U                Usage of a past moment: of the minute, 5 or 30 minutes before.
                  Connections: what was received and sent in that time, or since the monitor started
 Q                Quit
 
+What programs receive and send is only known with the background service for Windows, which the app
+installs in its Preferences.
+
 Nothing here changes the computer. Services and connections are kept for two minutes, usage and the
 busiest processes for 30. The list, its order, its pins and what it shows are remembered when you
 quit, but not searches.";
@@ -110,7 +119,7 @@ pub struct Watch {
     tab: Option<Tab>,
     /// What the first list is sorted by. Processes: cpu, memory, gpu, io, threads, handles, gpu-memory, name or pid.
     /// Services: cpu, memory, io or name. Connections: connections, tcp, udp, or with the background service receive,
-    /// send, received or sent. Usage: cpu-time, io, gpu-time, processes or last-active
+    /// send, received or sent. Usage: cpu-time, io, network, gpu-time, processes or last-active
     #[arg(long)]
     sort: Option<String>,
     /// Only rows with this in their name or process ID
@@ -689,7 +698,11 @@ impl Monitor {
         });
         let rows: Vec<Entry> = rows.collect();
         let note = format!("{} of {} processes", rows.len(), processes.len());
-        self.process_list(rows, grouped, note)
+        let mut list = self.process_list(rows, grouped, note);
+        if query.sort == SortKey::Network && !self.traffic.known() {
+            list.note += NO_TRAFFIC;
+        }
+        list
     }
 
     fn process_list(&self, rows: Vec<Entry>, grouped: bool, note: String) -> List {
@@ -864,6 +877,8 @@ impl Monitor {
                 format!("in {}", format::spent(Some(covered)))
             });
             note += &format!(", received {received} and sent {sent} {time}");
+        } else if !known {
+            note += NO_TRAFFIC;
         }
         Ok(List {
             head: head.into_iter().map(String::from).collect(),
@@ -915,19 +930,23 @@ impl Monitor {
             "6 Last active",
         ];
         let seconds = answer["observed_seconds"].as_f64();
+        let mut note = if past.is_some() {
+            format!(
+                "Added up for the {} until then. Only the busiest programs were kept",
+                format::spent(seconds)
+            )
+        } else {
+            format!("Added up for {}", format::spent(seconds))
+        };
+        if asked.sort == "network" && !self.traffic.known() {
+            note += NO_TRAFFIC;
+        }
         Ok(List {
             head: head.map(String::from).into(),
             left: 1,
             sorted: Some([1, 3, 4, 5, 6, 7][self.usage_sort]),
             rows: rows.collect(),
-            note: if past.is_some() {
-                format!(
-                    "Added up for the {} until then. Only the busiest programs were kept",
-                    format::spent(seconds)
-                )
-            } else {
-                format!("Added up for {}", format::spent(seconds))
-            },
+            note,
         })
     }
 
@@ -1957,6 +1976,15 @@ mod tests {
         ));
         assert_eq!(monitor.list.head, ["Program", "1 TCP", "2 UDP", "PID"]);
         assert_eq!(first(&monitor), ["many", "2", "0", "1"], "as nobody counts");
+        assert!(monitor.list.note.ends_with(NO_TRAFFIC));
+        monitor.key(KeyEvent::from(KeyCode::F(1)));
+        assert!(!monitor.list.note.contains(NO_TRAFFIC));
+        press(&mut monitor, "5");
+        assert!(
+            monitor.list.note.ends_with(NO_TRAFFIC),
+            "it is sorted by that"
+        );
+        monitor.key(KeyEvent::from(KeyCode::F(3)));
         for second in 1..=400 {
             let mut busy = process(2, "busy", 1.0);
             busy.usage.received = Some(1024.0);

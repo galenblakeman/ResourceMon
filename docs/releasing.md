@@ -45,11 +45,11 @@ and keeps them for a week. Publishing is a step of its own, by hand.
    To sign on your own Mac, name the certificate in `SIGN_AS`, and for notarizing the saved credentials in `NOTARY_PROFILE`: see
    `packaging/macos/sign.sh`.
 
-Programs look for updates in the releases of `galenblakeman/ResourceMon`. While that repository is private they find none.
+Programs look for updates in the releases of `galenblakeman/ResourceMon`, which must stay public for that.
 
 ## Each time
 
-1. Raise `version` in `Cargo.toml`, run `cargo check`, commit and push.
+1. Raise `version` in `Cargo.toml`, run `cargo check`, name the version in `README.md`, commit and push.
 2. Start the workflow "Packages" on `main`, and wait until each system is green.
 3. Download the result and try the installer over the older version:
 
@@ -59,7 +59,7 @@ Programs look for updates in the releases of `galenblakeman/ResourceMon`. While 
 4. Publish. From this moment, installed copies offer the version:
 
    ```sh
-   gh release create v8.0.0 release/* --title "ResourceMon 8.0.0" --notes-file notes.md
+   gh release create v8.0.0 release/* --target <commit of the run> --title "ResourceMon 8.0.0" --notes-file notes.md
    ```
 
 5. For WinGet and Homebrew, write their files from the same packages, after the release is public:

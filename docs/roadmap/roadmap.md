@@ -141,7 +141,7 @@ Decided by the owner on 24 December 2026:
 - **Installers and updates** are written. The check of signatures has tests with a key made for them. The workflow
   "Packages" passed on 2026-12-26 on all six systems: it installed, ran and removed the Windows and Debian packages, and signed
   the Windows installers and the Mac apps. Nobody has installed one on a real computer yet, and an update from one release to the next was not
-  tried. Publishing waits for the owner. See [Making a release](../releasing.md).
+  tried. 8.0.0 is the first published version. See [Making a release](../releasing.md).
 - **The background service, installed on one PC** on 25 December 2026, in a build from before it counted disk use:
   - Two programs sent 160 MiB to each other at 3.9 MB/s. The list showed 3.9 MB/s, and once 4.9. Usage kept 296 of 320 MiB
     after two such runs, as the first and last seconds of a program are not seen.
@@ -224,12 +224,11 @@ were then photographed side by side, see [Looks](parity.md#looks). The themes wi
 
 ## Distribution
 
-Nothing is published in this phase. Before a first release: include the notices of the dependencies and fonts, and
-sign the programs.
+8.0.0 is on GitHub, signed and with the notices of the dependencies and fonts. The other channels are open.
 
 | Channel | Needs |
 | --- | --- |
-| GitHub releases | CI artifacts, checksums, build provenance |
+| GitHub releases | Done, with checksums. Build provenance is missing |
 | WinGet | A signed installer at a stable address. `packaging/manifests.sh` writes the files |
 | Homebrew | A signed and notarized app, in the owner's existing tap. The same script writes the cask |
 | Linux | A Debian package first, as LnxMon has; then Flatpak, which must be tested because its sandbox hides processes |

@@ -1,6 +1,6 @@
 # 0010: One package for each system, and updates signed with a key of our own
 
-Status: accepted by the owner in principle, 25 December 2026. No version is published yet.
+Status: accepted by the owner in principle, 25 December 2026. 8.0.0 is the first published version.
 
 ## Context
 
@@ -24,7 +24,7 @@ WinMon has an installer for each of its three programs, and updates itself from 
 ## Consequences
 
 - A lost key means that installed copies can never be updated again. A stolen one lets the thief write updates.
-- The updating works only once the releases are public.
+- The updating works only while the releases are public.
 - Windows packages are also signed with the owner's certificate in Azure, before the update signature, which covers the finished
   file. The Mac app is signed with the owner's certificate from Apple and notarized. MacMon uses the same certificate and key, so
   revoking one stops both.

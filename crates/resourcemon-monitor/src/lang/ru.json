@@ -830,7 +830,7 @@
   "Show current disk latency and CPU temperature.": "Покажи текущую задержку диска и температуру процессора.",
   "Show current readings alongside hardware specs.": "Покажи текущие показатели и характеристики оборудования.",
   "Show details of the gauges": "Показать подробности индикаторов",
-  "Show in Connections": "Показать в Соединениях",
+  "Show in Connections": "Показать в Подключениях",
   "Show in Processes": "Показать в процессах",
   "Show in Usage": "Показать в Использовании",
   "Show live memory pressure.": "Покажи текущую нагрузку на память.",

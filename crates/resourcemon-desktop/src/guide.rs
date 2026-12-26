@@ -1,6 +1,6 @@
 //! The window with the guide. Its text is a file that people can also read without the app.
 
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 
 use eframe::egui::{
     Align, CentralPanel, Color32, Context, FontId, Frame, Key, Label, Layout, Margin, Panel,
@@ -10,7 +10,7 @@ use eframe::egui::{
 use crate::{
     activity::Tab,
     dashboard, dialog,
-    lang::tr,
+    lang::{self, tr},
     pictures,
     preferences::Section,
     theme,
@@ -18,6 +18,23 @@ use crate::{
 };
 
 const TEXT: &str = include_str!("../../../docs/guide.md");
+
+/// The paragraphs of the guide in another language, by their English wording without the marks around commands.
+fn translated(language: &str) -> &'static str {
+    match language {
+        "de" => include_str!("guide/de.json"),
+        "es" => include_str!("guide/es.json"),
+        "fr" => include_str!("guide/fr.json"),
+        "ja" => include_str!("guide/ja.json"),
+        "ko" => include_str!("guide/ko.json"),
+        "pl" => include_str!("guide/pl.json"),
+        "pt-BR" => include_str!("guide/pt-BR.json"),
+        "ru" => include_str!("guide/ru.json"),
+        "zh-Hans" => include_str!("guide/zh-Hans.json"),
+        _ => "{}",
+    }
+}
+
 /// Below this width, the topics are above the text instead of beside it.
 const BESIDE: f32 = 620.0;
 
@@ -153,6 +170,25 @@ pub struct Guide {
     pub open: bool,
     /// The group and the topic in it that show. They stay while the app runs.
     chosen: (usize, usize),
+    texts: Texts,
+}
+
+/// The guide in the language of the window.
+#[derive(Default)]
+struct Texts {
+    language: &'static str,
+    all: HashMap<String, String>,
+}
+
+impl Texts {
+    fn of(language: &'static str) -> Self {
+        let all = serde_json::from_str(translated(language)).unwrap_or_default();
+        Self { language, all }
+    }
+
+    fn get<'a>(&'a self, text: &'a str) -> &'a str {
+        self.all.get(text).map_or(text, |text| text)
+    }
 }
 
 impl Guide {
@@ -170,6 +206,9 @@ impl Guide {
 
     /// Whether the window stays open, and where to go.
     fn contents(&mut self, ui: &mut Ui) -> (bool, Option<Place>) {
+        if self.texts.language != lang::chosen() {
+            self.texts = Texts::of(lang::chosen());
+        }
         let palette = theme::palette(ui);
         let mut open = !ui.input(|input| input.key_pressed(Key::Escape) || told_to_close(input));
         let plain = Frame::new().fill(palette.surface);
@@ -201,7 +240,7 @@ impl Guide {
             // Each topic begins at its top.
             let scroll = ScrollArea::vertical().id_salt(self.chosen);
             let scroll = scroll.auto_shrink(false);
-            scroll.show(ui, |ui| topic.show(ui)).inner
+            scroll.show(ui, |ui| topic.show(ui, &self.texts)).inner
         });
         (open, text.inner)
     }
@@ -214,21 +253,25 @@ impl Guide {
                 ui.add_space(if group > 0 { 12.0 } else { 4.0 });
                 ui.horizontal(|ui| {
                     ui.add_space(4.0);
-                    let title = RichText::new(title).font(theme::semibold(13.0));
+                    let title = RichText::new(self.texts.get(title));
+                    let title = title.font(theme::semibold(13.0));
                     ui.add(Label::new(title.color(text)).selectable(false));
                 });
                 for (index, topic) in topics.iter().enumerate() {
                     let selected = self.chosen == (group, index);
-                    let (row, color) = page_row(ui, 34.0, &topic.title, |_, _, _| (), selected);
+                    let title = self.texts.get(&topic.title);
                     let font = if selected {
                         theme::semibold(13.0)
                     } else {
                         FontId::proportional(13.0)
                     };
-                    let room = row.rect.width() - 20.0;
-                    let mut name = LayoutJob::simple(topic.title.clone(), font, color, room);
-                    name.wrap.max_rows = 1;
+                    // In some languages a name needs two lines.
+                    let room = ui.available_width() - 20.0;
+                    let color = Color32::PLACEHOLDER;
+                    let name = LayoutJob::simple(title.to_owned(), font, color, room);
                     let name = ui.painter().layout_job(name);
+                    let height = name.size().y.max(17.0) + 17.0;
+                    let (row, color) = page_row(ui, height, title, |_, _, _| (), selected);
                     let at = row.rect.left_center() + vec2(12.0, -name.size().y / 2.0);
                     ui.painter().galley(at, name, color);
                     if row.clicked() {
@@ -242,22 +285,22 @@ impl Guide {
 
 impl Topic {
     /// Returns where to go, if the user chose that.
-    fn show(&self, ui: &mut Ui) -> Option<Place> {
+    fn show(&self, ui: &mut Ui, texts: &Texts) -> Option<Place> {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let title = RichText::new(&self.title).font(theme::semibold(21.0));
+        let title = RichText::new(texts.get(&self.title)).font(theme::semibold(21.0));
         ui.add(Label::new(title).wrap());
         ui.add_space(8.0);
         let mut steps = 0;
         for part in &self.parts {
             match part {
                 Part::Text(text) => {
-                    ui.add(Label::new(text).wrap());
+                    ui.add(Label::new(texts.get(text)).wrap());
                 }
                 Part::Point(text) => marked(ui, |ui| {
                     let (dot, _) = ui.allocate_exact_size(vec2(14.0, 18.0), Sense::hover());
                     let color = theme::palette(ui).accent;
                     ui.painter().circle_filled(dot.center(), 2.0, color);
-                    ui.add(Label::new(text).wrap());
+                    ui.add(Label::new(texts.get(text)).wrap());
                 }),
                 Part::Step(text) => {
                     steps += 1;
@@ -271,7 +314,7 @@ impl Topic {
                         // In the middle of the circle beside it.
                         ui.vertical(|ui| {
                             ui.add_space(2.0);
-                            ui.add(Label::new(text).wrap());
+                            ui.add(Label::new(texts.get(text)).wrap());
                         });
                     });
                 }
@@ -387,6 +430,65 @@ mod tests {
                 assert!(!text.contains(['*', '#', '[', '|']), "{text}");
             }
         }
+    }
+
+    /// After a change of the guide this tells what to translate again, in `src/guide`.
+    #[test]
+    fn every_language_has_the_whole_guide() {
+        let marked = TEXT.split_whitespace().collect::<Vec<_>>().join(" ");
+        let commands: Vec<_> = marked.split('\u{60}').skip(1).step_by(2).collect();
+        let commands = commands.iter().filter(|command| {
+            let first = command.split([' ', '-']).next().unwrap();
+            ["resourcemon", "claude", "codex", ""].contains(&first)
+        });
+        let commands: Vec<_> = commands.collect();
+        assert!(commands.len() > 15);
+        let topics = GROUPS.iter().flat_map(|group| &group.topics);
+        let mut all: Vec<&str> = GROUPS.iter().map(|group| &*group.title).collect();
+        for topic in topics {
+            all.push(&topic.title);
+            all.extend(topic.parts.iter().map(|part| match part {
+                Part::Text(text) | Part::Point(text) | Part::Step(text) => &**text,
+            }));
+        }
+        for (language, _) in &lang::LANGUAGES[1..] {
+            let texts = Texts::of(language);
+            lang::choose(language);
+            for text in &all {
+                let Some(translated) = texts.all.get(*text) else {
+                    panic!("{language} has no translation of {text:?}");
+                };
+                assert!(!translated.trim().is_empty(), "{language}: {text:?}");
+                for command in commands.iter().filter(|command| text.contains(**command)) {
+                    assert!(translated.contains(**command), "{language}: {command}");
+                }
+                // What the guide tells to choose must be called the same in the window.
+                for name in text.split('"').skip(1).step_by(2) {
+                    // A process of Windows, not the choice for the language.
+                    if name == "System" {
+                        continue;
+                    }
+                    let known = [
+                        name.to_owned(),
+                        format!("{name}…"),
+                        format!("{name} ({{count}})"),
+                    ];
+                    let known = known.iter().find(|name| tr(name) != **name);
+                    if let Some(called) = known.map(|name| tr(name)) {
+                        let called = called.split('(').next().unwrap().trim_end_matches('…');
+                        let called = called.trim().to_lowercase();
+                        let found = translated.to_lowercase().contains(&called);
+                        assert!(found, "{language}: {name:?} is {called:?} in the window");
+                    }
+                }
+            }
+            let unused = texts.all.keys().find(|text| !all.contains(&&***text));
+            assert_eq!(
+                unused, None,
+                "{language} has a text that is not in the guide"
+            );
+        }
+        lang::choose("en");
     }
 
     #[test]

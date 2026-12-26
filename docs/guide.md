@@ -328,7 +328,7 @@ them. They stay on this computer, and name no processes and no user folder.
 ### Language
 
 The window follows the language of the system: English, German, Spanish, French, Japanese, Korean, Polish, Brazilian Portuguese,
-Russian or Simplified Chinese. Choose another under "General" in Preferences. This guide, saved files, the command line and
+Russian or Simplified Chinese. Choose another under "General" in Preferences. Saved files, the command line and
 the MCP server are in English.
 
 ### Why something is missing

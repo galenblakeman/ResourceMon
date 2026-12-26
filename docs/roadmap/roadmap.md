@@ -131,7 +131,9 @@ Decided by the owner on 24 December 2026:
   drive and network tests ran; the one for graphics is for Windows only.
 - **Languages:** the window is in the 10 languages of WinMon. A test finds texts that a language lacks. A model made the
   translations from WinMon's words, and no speaker has read them. German, Russian and Japanese were looked at in the real app,
-  the others not. Messages of the operating system and numbers keep their form.
+  the others not. The guide is in the same languages since 26 December 2026. A test finds paragraphs without a translation,
+  changed commands and names that differ from the window's. One page of it was looked at in the app in each language. Messages of the operating system and
+  numbers keep their form.
 - **Menus in the title bar:** measured in the real window on Windows: size, edges, room to drag and the three buttons, also maximized
   and in the compact view. To try by hand: dragging, snapping, the menu of snap layouts, screens with different scaling, high
   contrast. In Xfce on X11 edges, corners, double-click and buttons worked. Every second drag was ignored, which is corrected but

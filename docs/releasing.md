@@ -26,8 +26,24 @@ and keeps them for a week. Publishing is a step of its own, by hand.
    - the secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` in the environment `release`.
 
    Windows can still warn about a new installer until enough people have used it.
-4. **A certificate for macOS**, without which it refuses to open the app. `packaging/macos/build.sh` signs with a certificate
-   that `SIGN_AS` names. Notarizing is not set up.
+4. **The certificate and the notary key for macOS**, without which it refuses to open a downloaded app. Both are the ones that
+   MacMon uses, so revoking one stops both projects. The job `sign-macos` signs the app that was tested, has Apple notarize it,
+   and packs it again. It needs in the environment `release`:
+
+   | Name | Value |
+   | --- | --- |
+   | Secret `APPLE_CERTIFICATE_P12_BASE64` | The certificate "Developer ID Application" with its private key, exported with a password, as Base64 |
+   | Secret `APPLE_CERTIFICATE_PASSWORD` | The password of that export |
+   | Secret `APPLE_NOTARY_KEY_ID` | The ID of a team key from App Store Connect with the role Developer |
+   | Secret `APPLE_NOTARY_ISSUER_ID` | The issuer ID above the list of these keys |
+   | Secret `APPLE_NOTARY_PRIVATE_KEY` | The contents of that key's `.p8` file |
+   | Variable `DEVELOPER_ID_APPLICATION` | The full name of the certificate |
+
+   Keep a copy of the `.p8` file, because Apple gives it only once, and delete the exported certificate. The certificate ends on
+   6 January 2028. Versions signed before then keep working, because their signatures have a timestamp.
+
+   To sign on your own Mac, name the certificate in `SIGN_AS`, and for notarizing the saved credentials in `NOTARY_PROFILE`: see
+   `packaging/macos/sign.sh`.
 
 Programs look for updates in the releases of `galenblakeman/ResourceMon`. While that repository is private they find none.
 

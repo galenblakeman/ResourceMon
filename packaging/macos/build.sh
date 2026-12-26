@@ -1,7 +1,6 @@
 #!/bin/bash
-# Makes ResourceMon.app from the programs of a release build, signs it, and packs it.
+# Makes ResourceMon.app from the programs of a release build. sign.sh then signs and packs it, and says how to use a certificate.
 #   packaging/macos/build.sh 7.1.0 x64|arm64
-# SIGN_AS names a "Developer ID Application" certificate. Without it the signature is only good for this Mac.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 version=${1:?version}
@@ -40,13 +39,4 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$app/Contents/Info.plist"
 
-identity=${SIGN_AS:--}
-options=(--force --sign "$identity")
-if [[ $identity != - ]]; then
-    options+=(--options runtime --timestamp)
-fi
-# The inner programs first: the signature of the app covers them.
-codesign "${options[@]}" "$app/Contents/MacOS/resourcemon" "$app/Contents/MacOS/resourcemon-mcp"
-codesign "${options[@]}" "$app"
-codesign --verify --strict --deep "$app"
-ditto -c -k --keepParent "$app" "$output/ResourceMon-$version-macos-$processor.zip"
+packaging/macos/sign.sh "$version" "$processor"

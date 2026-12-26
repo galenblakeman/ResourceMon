@@ -421,17 +421,17 @@ impl AskPanel {
         if self.asking {
             let name = around.ask.provider.name();
             ui.label(tf!("This chat was with another provider. Its questions and answers would go to {name} too.", name));
-            ui.horizontal(|ui| {
-                if ui.button(tr("Send the chat")).clicked() {
+            ui.horizontal_wrapped(|ui| {
+                if drawn_button(ui, true, tr("Send the chat"), pictures::send).clicked() {
                     self.send(ui, around);
                 }
-                if ui.button(tr("Start a new chat")).clicked() {
+                if drawn_button(ui, true, tr("Start a new chat"), pictures::new_chat).clicked() {
                     let question = std::mem::take(&mut self.question);
                     self.start_over(Chat::default());
                     self.question = question;
                     self.send(ui, around);
                 }
-                if ui.button(tr("Cancel")).clicked() {
+                if drawn_button(ui, true, tr("Cancel"), pictures::cancel).clicked() {
                     self.asking = false;
                 }
             });
@@ -521,14 +521,14 @@ impl AskPanel {
         let (mut open, mut delete, mut clear) = (None, None, false);
         let note = tr("Kept on this computer, without the readings that were used.");
         ui.label(RichText::new(note).small().weak());
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if !self.clearing {
                 self.clearing = ui.button(tr("Delete all")).clicked();
                 return;
             }
             ui.label(tr("Delete every chat?"));
             clear = ui.button(tr("Delete")).clicked();
-            if clear || ui.button(tr("Cancel")).clicked() {
+            if clear || drawn_button(ui, true, tr("Cancel"), pictures::cancel).clicked() {
                 self.clearing = false;
             }
         });

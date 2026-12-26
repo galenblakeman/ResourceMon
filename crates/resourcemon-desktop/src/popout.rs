@@ -12,10 +12,10 @@ use resourcemon_core::{
 
 use crate::{
     chart::{Chart, ChartKind, Review, Titles},
-    format,
+    format, pictures,
     resources::{Devices, Resource},
     theme,
-    widgets::{Check, choose, told_to_close},
+    widgets::{Check, Draw, choose, drawn_button, told_to_close},
 };
 use crate::{lang::tr, tf};
 
@@ -199,12 +199,13 @@ impl PopOut {
                         button.accessible_name(tf!("Last {minutes} minutes", minutes));
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        let name = if self.review.paused() {
-                            tr("Resume live")
+                        let (name, picture): (_, Draw) = if self.review.paused() {
+                            (tr("Resume live"), pictures::play)
                         } else {
-                            tr("Pause view")
+                            (tr("Pause view"), pictures::pause)
                         };
-                        toggled |= ui.button(name).on_hover_text("F8").clicked();
+                        let button = drawn_button(ui, true, name, picture);
+                        toggled |= button.on_hover_text("F8").clicked();
                         if let Some(when) = &still {
                             let when = match self.review.selected() {
                                 Some(_) => tf!("Reviewing · {when}", when),

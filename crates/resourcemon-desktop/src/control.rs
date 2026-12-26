@@ -13,8 +13,8 @@ use resourcemon_core::{ProcessKey, ProcessSample};
 
 use crate::{
     background::Task,
-    dialog, format, theme,
-    widgets::{Check, default_button},
+    dialog, format, pictures, theme,
+    widgets::{Check, default_button, drawn_button},
 };
 use crate::{lang::tr, tf};
 
@@ -331,14 +331,14 @@ impl Controls {
                     if ui.button(tr("Leave suspended and close")).clicked() {
                         self.suspended.clear();
                     }
-                    !ui.button(tr("Cancel")).clicked()
+                    !drawn_button(ui, true, tr("Cancel"), pictures::cancel).clicked()
                 })
                 .inner
             }
             Dialog::Notice(text) => {
                 ui.label(&*text);
                 ui.add_space(10.0);
-                !ui.button(tr("Close")).clicked()
+                !drawn_button(ui, true, tr("Close"), pictures::cancel).clicked()
             }
         }
     }

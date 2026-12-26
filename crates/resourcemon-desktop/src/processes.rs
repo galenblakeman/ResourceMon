@@ -22,13 +22,13 @@ use crate::{
     background::Task,
     chart::{below, usage_text},
     control::{Choice, Controls},
-    dialog, format,
+    dialog, format, pictures,
     popout::{self, PopOut},
     settings::ListChoices,
     theme, tour,
     widgets::{
         Check, Icons, Ranked, actions_bar, actions_strip, actions_switch, choose, common_actions,
-        default_button, dialog_open, filters, heading_notes, nothing_matches, pick,
+        default_button, dialog_open, drawn_button, filters, heading_notes, nothing_matches, pick,
         pinned_background, pinned_note, row_lines, sort_heading,
     },
 };
@@ -1090,7 +1090,7 @@ impl ProcessPage {
                     });
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        if ui.button(tr("Copy")).clicked() {
+                        if drawn_button(ui, true, tr("Copy"), pictures::copy).clicked() {
                             ui.ctx().copy_text(as_text(&properties));
                         }
                         default_button(ui, tr("Close")).clicked()

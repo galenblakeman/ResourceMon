@@ -16,10 +16,10 @@ use resourcemon_core::{App, History, SortKey, SystemSample};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    format,
+    format, pictures,
     resources::{Devices, Resource},
     theme::{self, Palette},
-    widgets::{QUARTERS, Unit, labels_width, round_up},
+    widgets::{QUARTERS, Unit, drawn_button, labels_width, round_up},
 };
 use crate::{
     lang::{mark, tr},
@@ -1673,7 +1673,7 @@ pub fn card(ui: &Ui, rect: Rect, chart: &Chart<'_>, sample: &SystemSample, until
                     });
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button(tr("Copy readings")).clicked() {
+                    if drawn_button(ui, true, tr("Copy readings"), pictures::copy).clicked() {
                         let mut text = format!("ResourceMon, {when}\n");
                         for resource in &resources {
                             let name = chart.devices.name(*resource);
@@ -1683,7 +1683,7 @@ pub fn card(ui: &Ui, rect: Rect, chart: &Chart<'_>, sample: &SystemSample, until
                         }
                         ui.ctx().copy_text(text);
                     }
-                    ui.button(tr("Resume live")).clicked()
+                    drawn_button(ui, true, tr("Resume live"), pictures::play).clicked()
                 })
                 .inner
             })

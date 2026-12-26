@@ -125,7 +125,7 @@ impl About {
                         .send_viewport_cmd_to(licenses_id(), ViewportCommand::Focus);
                     self.licenses = true;
                 }
-                let button = ui.button(tr("Open logs folder"));
+                let button = drawn_button(ui, true, tr("Open logs folder"), pictures::folder);
                 let help = tr("Open the folder containing ResourceMon diagnostic logs.");
                 if button.on_hover_text(help).clicked() {
                     let folder = self.logs.as_deref().filter(|folder| folder.is_dir());

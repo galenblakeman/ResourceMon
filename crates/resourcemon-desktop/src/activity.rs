@@ -26,14 +26,14 @@ use serde::{Deserialize, Serialize};
 use crate::{
     background::Task,
     chart::{Titles, usage_text},
-    dialog, format,
+    dialog, format, pictures,
     processes::{Recent, branch, on_selection, open_location, pin, small_chart},
     resources::Resource,
     settings::ListChoices,
     theme,
     widgets::{
         Check, Icons, Ranked, actions_bar, actions_strip, actions_switch, choose, common_actions,
-        default_button, dialog_open, filters, heading_notes, nothing_matches, pick,
+        default_button, dialog_open, drawn_button, filters, heading_notes, nothing_matches, pick,
         pinned_background, pinned_note, row_lines, select, sort_heading,
     },
 };
@@ -899,8 +899,7 @@ impl Activity {
                 let oldest = dates::days_before(today, USAGE_DAYS - 1);
                 let (day, ending) = (std::time::Duration::from_secs(86_400), &mut self.ending);
                 *ending = (*ending).clamp(oldest, today);
-                let earlier = egui::Button::new(tr("Earlier"));
-                if ui.add_enabled(*ending > oldest, earlier).clicked() {
+                if drawn_button(ui, *ending > oldest, tr("Earlier"), pictures::left).clicked() {
                     *ending = ending.saturating_sub(day);
                 }
                 let help = tr("Period ending on");
@@ -916,10 +915,7 @@ impl Activity {
                 {
                     *ending = day.clamp(oldest, today);
                 }
-                if ui
-                    .add_enabled(*ending < today, egui::Button::new(tr("Later")))
-                    .clicked()
-                {
+                if drawn_button(ui, *ending < today, tr("Later"), pictures::right).clicked() {
                     *ending = ending.saturating_add(day);
                 }
             }
@@ -1742,7 +1738,7 @@ impl ListPage {
             });
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button(tr("Copy")).clicked() {
+                if drawn_button(ui, true, tr("Copy"), pictures::copy).clicked() {
                     ui.ctx().copy_text(as_text(item));
                 }
                 default_button(ui, tr("Close")).clicked()

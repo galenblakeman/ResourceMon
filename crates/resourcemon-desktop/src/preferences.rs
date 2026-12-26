@@ -38,7 +38,7 @@ use crate::{
     theme::{self, Palette},
     tray,
     updates::Updates,
-    widgets::{self, Check, Draw, page_row, picture_button, tab, told_to_close},
+    widgets::{self, Check, Draw, drawn_button, page_row, picture_button, tab, told_to_close},
 };
 use crate::{
     lang::{self, mark, tr},
@@ -859,10 +859,7 @@ impl Preferences {
             tr("Files work in WinMon too."),
             |ui| {
                 let some = !self.draft.palettes.is_empty();
-                if ui
-                    .add_enabled(free && some, Button::new(tr("Export…")))
-                    .clicked()
-                {
+                if drawn_button(ui, free && some, tr("Export…"), pictures::save).clicked() {
                     let palettes = self.draft.palettes.clone();
                     self.problem = None;
                     self.files.with_dialog(ui.ctx(), move || {
@@ -975,7 +972,7 @@ impl Preferences {
             tr("Background picture"),
             tr("Replaces the glass of translucent themes."),
             |ui| {
-                if ui.add_enabled(shown, Button::new(tr("Remove"))).clicked() {
+                if drawn_button(ui, shown, tr("Remove"), pictures::cancel).clicked() {
                     self.draft.picture.clear();
                     self.picture = None;
                 }
@@ -1281,10 +1278,7 @@ impl Preferences {
         let folder = monitoring.incidents(beside);
         let shown = folder.display().to_string();
         choice(ui, tr("Save incidents to"), &shown, |ui| {
-            if ui
-                .add_enabled(folder.is_dir(), Button::new(tr("Open")))
-                .clicked()
-            {
+            if drawn_button(ui, folder.is_dir(), tr("Open"), pictures::folder).clicked() {
                 crate::processes::open(&folder);
             }
             let change = Button::new(tr("Change…"));

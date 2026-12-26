@@ -5,16 +5,17 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use eframe::egui::{Button, Context, Id, RichText, Ui, vec2};
+use eframe::egui::{Context, Id, RichText, Ui};
 use resourcemon_core::{History, ProcessSample};
 use resourcemon_monitor::csv;
 
 use crate::{
     activity::{Activity, Tab},
     background::Task,
-    dialog, format,
+    dialog, format, pictures,
     resources::Devices,
     settings, theme,
+    widgets::drawn_button,
 };
 use crate::{
     lang::{self, tr},
@@ -146,13 +147,11 @@ impl Export {
         }
         let mut open = true;
         ui.horizontal(|ui| {
-            let size = vec2(96.0, 30.0);
             let ready = !self.task.running();
-            let button = Button::new(tr("Export…")).min_size(size);
-            if ui.add_enabled(ready, button).clicked() {
+            if drawn_button(ui, ready, tr("Export…"), pictures::save).clicked() {
                 self.start(ui.ctx(), source);
             }
-            open = !ui.add(Button::new(tr("Cancel")).min_size(size)).clicked();
+            open = !drawn_button(ui, true, tr("Cancel"), pictures::cancel).clicked();
         });
         open
     }

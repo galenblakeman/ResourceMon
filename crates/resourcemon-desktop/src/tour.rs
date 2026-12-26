@@ -1,8 +1,8 @@
 //! The tour that points at the parts of the window, one after another. The window stays usable meanwhile.
 
 use eframe::egui::{
-    Area, Button, Context, Frame, Id, LayerId, Order, Pos2, Rect, RichText, Stroke, StrokeKind, Ui,
-    Vec2, pos2, vec2,
+    Area, Context, Frame, Id, LayerId, Order, Pos2, Rect, RichText, Stroke, StrokeKind, Ui, Vec2,
+    pos2, vec2,
 };
 
 use resourcemon_monitor::Resource;
@@ -11,8 +11,10 @@ use crate::{
     activity::Tab,
     chart::ChartKind,
     lang::{mark, tr},
+    pictures,
     settings::Settings,
     tf, theme,
+    widgets::drawn_button,
 };
 
 /// What a step points at.
@@ -259,7 +261,8 @@ pub fn steps(topic: Topic) -> Vec<Step> {
     }
 }
 
-const WIDTH: f32 = 320.0;
+/// Wide enough for the buttons in every language.
+const WIDTH: f32 = 400.0;
 const GAP: f32 = 10.0;
 
 fn id(place: Place) -> Id {
@@ -378,19 +381,25 @@ impl Tour {
                     ui.horizontal(|ui| {
                         let step = tf!("{step} of {count}", step = self.step + 1, count);
                         ui.label(RichText::new(step).weak());
-                        let back = ui.add_enabled(self.step > 0, Button::new(tr("Previous")));
+                        let some = self.step > 0;
+                        let back = drawn_button(ui, some, tr("Previous"), pictures::left);
                         if back.clicked() {
                             go = -1;
                         }
                         let last = self.step + 1 == count;
-                        let next = ui.button(if last { tr("Finish") } else { tr("Next") });
+                        let next = if last {
+                            ui.button(tr("Finish"))
+                        } else {
+                            drawn_button(ui, true, tr("Next"), pictures::right)
+                        };
                         if std::mem::take(&mut self.fresh) {
                             next.request_focus();
                         }
                         if next.clicked() {
                             go = 1;
                         }
-                        if !last && ui.button(tr("Close")).clicked() {
+                        if !last && drawn_button(ui, true, tr("Close"), pictures::cancel).clicked()
+                        {
                             open = false;
                         }
                     });
@@ -428,6 +437,30 @@ fn beside(screen: Rect, target: Rect, size: Vec2) -> Pos2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang;
+
+    #[test]
+    fn the_buttons_fit_in_the_card_in_every_language() {
+        let ctx = Context::default();
+        let run = |draw: &mut dyn FnMut(&mut Ui)| {
+            let mut output = ctx.run_ui(Default::default(), draw);
+            output.textures_delta.clear();
+        };
+        run(&mut |ui| theme::install_fonts(ui.ctx()));
+        for (id, _) in lang::LANGUAGES {
+            run(&mut |ui| {
+                lang::choose(id);
+                let row = ui.horizontal(|ui| {
+                    ui.label(tf!("{step} of {count}", step = 10, count = 10));
+                    for name in ["Previous", "Next", "Close"] {
+                        drawn_button(ui, true, tr(name), pictures::left);
+                    }
+                });
+                let width = row.response.rect.width();
+                assert!(width <= WIDTH - 24.0, "{id}: {width}");
+            });
+        }
+    }
 
     #[test]
     fn a_card_never_leaves_the_window() {

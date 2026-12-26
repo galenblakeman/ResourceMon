@@ -456,9 +456,9 @@ pub fn dialog_open(ctx: &egui::Context) -> bool {
     ctx.memory(|memory| memory.top_modal_layer().is_some())
 }
 
-/// The harmless answer of a dialog. Enter gives it, unless another control has the focus.
+/// The harmless answer of a dialog, Cancel or Close. Enter gives it, unless another control has the focus.
 pub fn default_button(ui: &mut Ui, text: &str) -> Response {
-    let button = ui.button(text);
+    let button = drawn_button(ui, true, text, pictures::cancel);
     if ui.memory(|memory| memory.focused().is_none()) {
         button.request_focus();
     }

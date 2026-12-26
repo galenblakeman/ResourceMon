@@ -6,7 +6,7 @@ use eframe::egui::{Context, Id, RichText, Ui};
 use resourcemon_collectors::background::{Change, Live, State, ask, beside, read, state};
 use resourcemon_monitor::{format, update::Version};
 
-use crate::{background::Task, dialog, theme};
+use crate::{background::Task, dialog, pictures, theme, widgets::drawn_button};
 use crate::{lang::tr, tf};
 
 const READ_EVERY: Duration = Duration::from_secs(2);
@@ -214,14 +214,16 @@ impl ServicePage {
                 ));
                 ui.horizontal(|ui| {
                     for (name, choice) in [
-                        (tr("Keep the history"), Some(Change::Remove)),
-                        (tr("Delete the history"), Some(Change::RemoveWithHistory)),
-                        (tr("Cancel"), None),
+                        (tr("Keep the history"), Change::Remove),
+                        (tr("Delete the history"), Change::RemoveWithHistory),
                     ] {
                         if ui.button(name).clicked() {
-                            change = choice;
+                            change = Some(choice);
                             self.asking = false;
                         }
+                    }
+                    if drawn_button(ui, true, tr("Cancel"), pictures::cancel).clicked() {
+                        self.asking = false;
                     }
                 });
             } else {

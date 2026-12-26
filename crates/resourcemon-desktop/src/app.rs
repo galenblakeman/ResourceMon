@@ -2499,7 +2499,8 @@ mod tests {
             (Tab::Services, "Pinned only", false),
             (Tab::Connections, "Pinned only", false),
             (Tab::Usage, "Period", false),
-            (Tab::Startup, "Status", false),
+            // Only Windows has a button there too.
+            (Tab::Startup, "Status", !cfg!(windows)),
         ] {
             let mut store = Store::open(None);
             store.settings.activity = tab;

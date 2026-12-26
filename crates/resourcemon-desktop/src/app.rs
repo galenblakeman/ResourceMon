@@ -136,6 +136,9 @@ pub struct App {
     changing_until: f64,
     /// The theme the native window was last told about, and whether it was dark.
     backdrop: Option<(Theme, bool)>,
+    /// How many windows there were when their titles were colored.
+    #[cfg(windows)]
+    titles: usize,
     title: Title,
     #[cfg(windows)]
     service: crate::service::Offer,
@@ -207,6 +210,8 @@ impl App {
             had_focus: false,
             lost_focus: f64::NEG_INFINITY,
             backdrop: None,
+            #[cfg(windows)]
+            titles: 0,
             title: Title::default(),
             #[cfg(windows)]
             service: Default::default(),
@@ -483,8 +488,17 @@ impl App {
         received
     }
 
-    fn set_backdrop(&mut self, dark: bool, _frame: &eframe::Frame) {
+    fn set_backdrop(&mut self, dark: bool, _windows: usize, _frame: &eframe::Frame) {
         let theme = (self.store.settings.theme, dark);
+        #[cfg(windows)]
+        if let Some(window) = _frame.winit_window()
+            && (self.backdrop, self.titles) != (Some(theme), _windows)
+        {
+            self.titles = _windows;
+            let contrast = self.around.contrast.as_ref().map(theme::contrast_finish);
+            let finish = contrast.as_ref();
+            theme::color_titles(window, finish.unwrap_or(theme::finish(theme.0, dark)));
+        }
         if self.backdrop == Some(theme) {
             return;
         }
@@ -1248,7 +1262,8 @@ impl eframe::App for App {
             ui.ctx(),
             cfg!(target_os = "linux") && self.store.settings.menu_in_title,
         );
-        self.set_backdrop(ui.visuals().dark_mode, frame);
+        let windows = ui.input(|input| input.raw.viewports.len());
+        self.set_backdrop(ui.visuals().dark_mode, windows, frame);
         dialog::follow(ui.ctx(), frame, self.presence == Presence::Shown);
         // With `RUST_LOG=resourcemon=trace`, the profiling script times startup and counts frames.
         tracing::trace!("frame");
@@ -1374,6 +1389,7 @@ mod tests {
                 transmit: Some(2e3),
                 total_received: 1,
                 total_transmitted: 2,
+                since_start: None,
                 link_bits_per_second: Some(1_000_000_000),
             }],
             gpus: vec![GpuSample {

@@ -634,6 +634,7 @@
   "Receive": "受信",
   "Receive/s": "受信/秒",
   "Received": "受信量",
+  "Received / sent since start": "起動後の受信 / 送信",
   "Recent history": "最近の履歴",
   "Record network latency": "ネットワーク遅延を記録",
   "Recorded at {when}": "{when} に記録",

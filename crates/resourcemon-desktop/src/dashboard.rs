@@ -26,8 +26,8 @@ use crate::{
     theme,
     tour::{self, Place},
     widgets::{
-        Check, Draw, collapse, dialog_open, icon_button, magnifier, picture_button, search_button,
-        tab,
+        Check, Draw, choose, collapse, dialog_open, icon_button, magnifier, picture_button,
+        search_button, tab,
     },
 };
 use crate::{lang::tr, tf};
@@ -377,6 +377,7 @@ impl App {
             ui.allocate_exact_size(vec2(ui.available_width(), FOOTER), Sense::hover());
         tour::place(ui.ctx(), Place::Range, footer);
         let line = Stroke::new(1.0, palette.border);
+        palette.paint_header(&ui.painter().with_clip_rect(footer), footer);
         ui.painter().hline(footer.x_range(), footer.top(), line);
         let layout = Layout::right_to_left(Align::Center);
         let builder = UiBuilder::new()
@@ -389,9 +390,8 @@ impl App {
             let ranges = HISTORY_MINUTES.into_iter().rev();
             for minutes in ranges.filter(|minutes| *minutes <= settings.monitoring.history_minutes)
             {
-                let text = RichText::new(format!("{minutes}m")).small();
-                let button = ui
-                    .selectable_value(&mut settings.chart_minutes, minutes, text)
+                let name = format!("{minutes}m");
+                let button = choose(ui, &mut settings.chart_minutes, minutes, &name)
                     .on_hover_text(tf!("Show the last {minutes} minutes", minutes));
                 button.accessible_name(tf!("Last {minutes} minutes", minutes));
             }

@@ -634,6 +634,7 @@
   "Receive": "Получение",
   "Receive/s": "Приём/с",
   "Received": "Получено",
+  "Received / sent since start": "Получено / отправлено с запуска",
   "Recent history": "Недавняя история",
   "Record network latency": "Записывать задержку сети",
   "Recorded at {when}": "Записано в {when}",

@@ -143,7 +143,7 @@ impl About {
 
 /// The contents above a line, and a button that closes. Returns whether the window stays open.
 fn window(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) -> bool {
-    let fill = theme::palette(ui).card;
+    let fill = theme::palette(ui).surface;
     let mut open = !ui.input(|input| input.key_pressed(Key::Escape) || told_to_close(input));
     Panel::bottom("close")
         .resizable(false)

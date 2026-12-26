@@ -113,7 +113,8 @@ Decided by the owner on 24 December 2026:
 - **Done:** slow memory growth in all three programs; suspending a process, its priority, processors and efficiency mode,
   and saving its memory; the guide, in the app and as a file, with the setup for Claude Code and Codex.
 - **Checked:** each change was made to a process of the tests and read back from Windows, and a suspended one was resumed
-  before closing. Memory growth was tested with made-up hours only, as real ones take 14 hours.
+  before closing. Memory growth was tested with made-up hours. By 2026-12-26 the app had looked at 406 real processes
+  for 17 hours and found none that kept growing.
 - **Not checked:** the dialog that chooses where a memory file goes, and the server with a real MCP client.
 - **MCP server compared with WinMon's** on 25 December 2026, tool by tool: see [parity](parity.md#mcp-server). What was worth
   having was added.
@@ -211,7 +212,7 @@ The menus share the title bar on Windows, and on Linux if that is chosen in Pref
 On 2026-12-25 the desktop app was given the keys, menus and remembered choices of WinMon, and then what its lists still
 lacked, such as traffic in Connections and the load at startup. The remaining differences are on purpose, and are in
 [Parity](parity.md#interaction). The comparison was made from WinMon's code. The main windows
-were then photographed side by side, see [Looks](parity.md#looks). Next: the other windows, and other themes.
+were then photographed side by side, see [Looks](parity.md#looks). The themes with names and the colors of the other windows followed on 2026-12-26.
 
 ## Distribution
 

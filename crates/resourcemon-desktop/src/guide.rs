@@ -17,7 +17,9 @@ pub fn id() -> ViewportId {
 pub fn show(ctx: &Context) -> bool {
     let title = tr("ResourceMon Guide");
     dialog::show(ctx, id(), title, [620.0, 640.0], [360.0, 300.0], |ui| {
-        let frame = Frame::new().fill(theme::palette(ui).card).inner_margin(14);
+        let frame = Frame::new()
+            .fill(theme::palette(ui).surface)
+            .inner_margin(14);
         CentralPanel::default().frame(frame).show(ui, |ui| {
             ui.label(RichText::new(tr("Guide")).font(theme::semibold(20.0)));
             ui.add_space(6.0);

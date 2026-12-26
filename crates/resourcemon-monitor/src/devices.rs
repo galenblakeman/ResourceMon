@@ -372,10 +372,10 @@ impl Devices {
             Resource::Network => {
                 let network = self.network(sample);
                 let link = network.and_then(|network| network.link_bits_per_second);
-                let received = network.map(|network| network.total_received);
+                let received = network.and_then(|network| Some(network.since_start?.0));
                 let name = network.map_or(format::MISSING.into(), |network| network.id.to_string());
                 [
-                    (tr("Received"), format::bytes(received)),
+                    (tr("Session"), format::bytes(received)),
                     (tr("Link"), format::link_speed(link)),
                     (tr("Adapter"), name),
                 ]
@@ -540,14 +540,20 @@ fn disk_details(disk: &DiskSample) -> Details {
 }
 
 fn network_details(network: &NetworkSample) -> Details {
-    vec![
+    let mut details = vec![
         (tr("Adapter"), network.id.to_string()),
         (tr("Receive"), format::rate(network.receive)),
         (tr("Send"), format::rate(network.transmit)),
         (tr("Link"), format::link_speed(network.link_bits_per_second)),
         (tr("Received"), format::bytes(Some(network.total_received))),
         (tr("Sent"), format::bytes(Some(network.total_transmitted))),
-    ]
+    ];
+    if let Some((received, sent)) = network.since_start {
+        let [received, sent] = [received, sent].map(|bytes| format::bytes(Some(bytes)));
+        let name = tr("Received / sent since start");
+        details.push((name, format!("{received} / {sent}")));
+    }
+    details
 }
 
 fn gpu_details(gpu: &GpuSample) -> Details {

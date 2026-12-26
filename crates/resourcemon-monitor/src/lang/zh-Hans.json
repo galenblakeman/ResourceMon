@@ -634,6 +634,7 @@
   "Receive": "接收",
   "Receive/s": "接收/秒",
   "Received": "已接收",
+  "Received / sent since start": "启动后接收 / 发送",
   "Recent history": "近期记录",
   "Record network latency": "记录网络延迟",
   "Recorded at {when}": "记录于 {when}",

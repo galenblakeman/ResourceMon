@@ -1642,11 +1642,12 @@ impl ListPage {
         let mut event = None;
         ui.add_space(4.0);
         let frame = Frame::new()
-            .fill(palette.card)
+            .fill(palette.header)
             .stroke(Stroke::new(1.0, palette.border))
             .corner_radius(4)
             .inner_margin(egui::Margin::symmetric(12, 6));
         let bar = frame.show(ui, |ui| {
+            ui.visuals_mut().weak_text_color = Some(palette.header_weak);
             ui.set_height(34.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 actions_switch(ui, &mut self.actions_hidden);

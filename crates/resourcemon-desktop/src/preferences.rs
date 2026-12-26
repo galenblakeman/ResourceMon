@@ -396,7 +396,7 @@ impl Preferences {
                         }
                     });
                 });
-            let frame = Frame::new().fill(palette.card).inner_margin(24);
+            let frame = Frame::new().fill(palette.surface).inner_margin(24);
             CentralPanel::default().frame(frame).show(ui, |ui| {
                 ScrollArea::vertical()
                     .id_salt(self.section as u8)
@@ -1671,6 +1671,7 @@ fn example() -> History {
             transmit: Some(1.5e5),
             total_received: 0,
             total_transmitted: 0,
+            since_start: None,
             link_bits_per_second: None,
         }];
         sample.gpus = vec![resourcemon_core::GpuSample {

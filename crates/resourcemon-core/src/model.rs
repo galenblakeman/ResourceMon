@@ -221,8 +221,11 @@ pub struct NetworkSample {
     pub id: Arc<str>,
     pub receive: Option<f64>,
     pub transmit: Option<f64>,
+    /// Since the adapter started.
     pub total_received: u64,
     pub total_transmitted: u64,
+    /// Received and sent since the program that took the sample first saw the adapter.
+    pub since_start: Option<(u64, u64)>,
     pub link_bits_per_second: Option<u64>,
 }
 
@@ -497,6 +500,7 @@ mod tests {
             transmit: Some(1.0),
             total_received: 0,
             total_transmitted: 0,
+            since_start: None,
             link_bits_per_second: None,
         };
         let sample = SystemSample {

@@ -428,16 +428,19 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
         temperature: all.secondary_disk_temperature_celsius,
         ..disk
     }));
-    converted
-        .networks
-        .extend(all.network_name.map(|id| NetworkSample {
+    converted.networks.extend(all.network_name.map(|id| {
+        NetworkSample {
             id,
             receive: all.receive_bytes_per_second,
             transmit: all.send_bytes_per_second,
             total_received: all.received_bytes_since_start.unwrap_or(0),
             total_transmitted: all.sent_bytes_since_start.unwrap_or(0),
+            since_start: all
+                .received_bytes_since_start
+                .zip(all.sent_bytes_since_start),
             link_bits_per_second: all.link_bits_per_second,
-        }));
+        }
+    }));
     let thermals = all.gpu_thermals.unwrap_or_default();
     converted.gpus.extend(all.gpu_name.map(|name| {
         let same = |one: &&Thermal| one.name.as_deref() == Some(&*name);

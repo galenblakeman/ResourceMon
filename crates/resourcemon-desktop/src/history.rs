@@ -361,7 +361,7 @@ impl HistoryWindow {
                         });
                     });
                 });
-            let frame = Frame::new().fill(palette.card).inner_margin(14);
+            let frame = Frame::new().fill(palette.surface).inner_margin(14);
             CentralPanel::default().frame(frame).show(ui, |ui| {
                 self.heading(ui, around);
                 match self.tab {

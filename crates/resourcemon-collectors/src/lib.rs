@@ -371,7 +371,7 @@ impl GraphicsWork {
 pub const PREVIEW: [u32; 2] = [256, 144];
 
 #[cfg(windows)]
-pub use platform::focus::{bring_to_front, place, work_area};
+pub use platform::focus::{bring_to_front, color_titles, place, work_area};
 #[cfg(windows)]
 pub use platform::fonts::system_font;
 #[cfg(windows)]
@@ -608,6 +608,7 @@ impl SystemCollector {
                     self.network_rates
                         .update(&id, interface.received, interface.transmitted);
                 NetworkSample {
+                    since_start: self.network_rates.since_first(&id),
                     id,
                     receive,
                     transmit,

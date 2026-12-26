@@ -634,6 +634,7 @@
   "Receive": "Recebimento",
   "Receive/s": "Recebimento/s",
   "Received": "Recebido",
+  "Received / sent since start": "Recebidos / enviados desde o início",
   "Recent history": "Histórico recente",
   "Record network latency": "Registrar latência de rede",
   "Recorded at {when}": "Gravado às {when}",

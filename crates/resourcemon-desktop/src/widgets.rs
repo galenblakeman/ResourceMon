@@ -35,7 +35,11 @@ pub fn select(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&m
 /// A tab, underlined while it is selected.
 pub fn tab(ui: &mut Ui, name: &str, selected: bool, size: f32) -> Response {
     let palette = theme::palette(ui);
-    let color = if selected { palette.text } else { palette.weak };
+    let color = if selected {
+        palette.text
+    } else {
+        palette.header_weak
+    };
     let font = if selected {
         theme::semibold(size)
     } else {
@@ -197,13 +201,13 @@ pub fn filters<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
         ui.set_min_height(32.0);
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.set_min_width(ui.available_width());
+        ui.visuals_mut().weak_text_color = Some(theme::palette(ui).header_weak);
         contents(ui)
     });
     // The list begins 8 points from the edges, and 4 below the names of the lists.
     let area = row.response.rect.expand2(vec2(8.0, 4.0));
     let palette = theme::palette(ui);
-    ui.painter()
-        .set(below, Shape::rect_filled(area, 0, palette.header));
+    ui.painter().set(below, palette.header_shape(area));
     ui.painter().hline(
         area.x_range(),
         area.bottom(),
@@ -213,19 +217,20 @@ pub fn filters<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
     row.inner
 }
 
-/// One of several choices beside each other. The chosen one has the accent around it.
+/// One of several choices beside each other. The chosen one is filled. Its height is that of other controls here.
 pub fn chip(ui: &mut Ui, name: &str, selected: bool) -> Response {
     let palette = theme::palette(ui);
-    let line = if selected {
-        palette.accent
+    let (fill, color, line) = if selected {
+        (palette.segment, palette.segment_text, palette.segment_text)
     } else {
-        palette.border
+        (Color32::TRANSPARENT, palette.text, palette.border)
     };
-    let text = RichText::new(name).size(12.0).color(palette.text);
+    let text = RichText::new(name).size(12.0).color(color);
     let button = Button::new(text)
+        .fill(fill)
         .stroke(Stroke::new(1.0, line))
-        .corner_radius(3)
-        .min_size(vec2(0.0, 26.0));
+        .corner_radius(4)
+        .min_size(vec2(0.0, ui.spacing().interact_size.y.min(26.0)));
     let response = ui.add(button);
     response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, name));
     response
@@ -453,7 +458,7 @@ pub fn actions_strip(ui: &mut Ui, title: &str, details: &str, hidden: &mut bool)
     let palette = theme::palette(ui);
     ui.add_space(4.0);
     let strip = Frame::new()
-        .fill(palette.card)
+        .fill(palette.header)
         .stroke(Stroke::new(1.0, palette.border))
         .corner_radius(4)
         .inner_margin(egui::Margin::symmetric(12, 0));

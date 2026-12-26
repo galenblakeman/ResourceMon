@@ -64,7 +64,7 @@ fn content(ui: &mut Ui, text: &str) -> bool {
     // Enter on a button presses that one.
     let free = ui.memory(|memory| memory.focused().is_none());
     open &= !(free && ui.input(|input| input.key_pressed(Key::Enter)));
-    let frame = Frame::new().fill(palette.card).inner_margin(24);
+    let frame = Frame::new().fill(palette.surface).inner_margin(24);
     Panel::bottom("growth actions")
         .resizable(false)
         .show_separator_line(false)

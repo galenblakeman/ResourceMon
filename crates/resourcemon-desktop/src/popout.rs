@@ -15,7 +15,7 @@ use crate::{
     format,
     resources::{Devices, Resource},
     theme,
-    widgets::{Check, told_to_close},
+    widgets::{Check, choose, told_to_close},
 };
 use crate::{lang::tr, tf};
 
@@ -148,7 +148,7 @@ impl PopOut {
             });
         ctx.show_viewport_immediate(self.viewport(), builder, |ui, _| {
             let palette = theme::palette(ui);
-            let frame = Frame::new().fill(palette.card);
+            let frame = Frame::new().fill(palette.surface);
             egui::CentralPanel::default().frame(frame).show(ui, |ui| {
                 self.contents(ui);
             });
@@ -194,8 +194,8 @@ impl PopOut {
             .show(ui, |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     for minutes in RANGES.into_iter().rev() {
-                        let button =
-                            ui.selectable_value(&mut self.minutes, minutes, format!("{minutes}m"));
+                        let name = format!("{minutes}m");
+                        let button = choose(ui, &mut self.minutes, minutes, &name);
                         button.accessible_name(tf!("Last {minutes} minutes", minutes));
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {

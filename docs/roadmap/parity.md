@@ -52,7 +52,7 @@ the owner has not used both side by side for a time, so none counts yet:
 | Hardware info | done | done | done | E | Windows; elsewhere only what the readings have. CLI `hardware`, and `F5` in the monitor. MCP `get_hardware_info`. No serial numbers and no temperatures |
 | Reliability, crashes, system events | done | done | done | E | Windows only. CLI `crashes`, `reliability`. MCP `list_crashes`, `get_system_events`. The History window lists and marks the events of the recording. Incident files keep them |
 | Network probes | adapted | done | done | E | Windows only, off at first. In the trends of the network and in detailed history. CLI `network-reliability`. MCP `get_network_reliability`. In capture rules and in the diagnosis |
-| Recording while the app is closed | done | done | done | E | Needs the optional service. Trends, usage and the last hour in detail were read from its history alone. It recorded ten hours of a night without a gap. It has not found memory growth yet, as that needs 14 hours |
+| Recording while the app is closed | done | done | done | E | Needs the optional service. Trends, usage and the last hour in detail were read from its history alone. It recorded ten hours of a night without a gap. It has saved the least memory of 434 processes in each of 13 hours, also across an update of the service. It takes 14 to tell growth |
 | Guide, setup of MCP clients | adapted | done | done | F | [One guide](../guide.md), and WinMon's six tours, both under Help in the app. They show the chart and the list that a step is about, and then put back what was there. WinMon also plays its tours by itself, reads them aloud, opens History for them, and lets you try a gauge style and a practice rule in them |
 | 10 languages | done | n/a | n/a | F | Those of WinMon. Translated by a model and not checked by a speaker. The guide, files, the command line and the MCP server stay in English |
 | Installers | adapted | adapted | adapted | F | One package with all programs: Windows installer, Debian package, Mac app. Written, but first built and tried by the workflow "Packages", which has not run yet. Only the Mac app was made once by hand, for a test. `packaging/manifests.sh` writes the files for WinGet and Homebrew, which are not submitted |
@@ -64,8 +64,9 @@ the owner has not used both side by side for a time, so none counts yet:
 ## Looks
 
 On 2026-12-26 the main windows of both apps were photographed at one size, in the dark theme and at the same time. For WinMon
-that was the list Processes; its other lists were compared with the pictures in its documentation. Not compared: History,
-Preferences and the smaller windows, other themes, and the narrow and compact windows.
+that was the list Processes; its other lists were compared with the pictures in its documentation. The twelve themes with
+names were compared with WinMon's own pictures of them, and light at 600 points. The colors of the other windows are from its code.
+Not compared: Preferences and the smaller windows in themes other than dark.
 
 | Area | WinMon | ResourceMon | Decision |
 | --- | --- | --- | --- |
@@ -82,7 +83,11 @@ Preferences and the smaller windows, other themes, and the narrow and compact wi
 | Height of rows | 36 points | 40 points | keep ours: easier to hit |
 | Network in Processes | Only in Connections | A column of its own | keep ours |
 | GPU use of a process without any | "—" | "0.0%". Windows lists only processes that use a GPU, so the others use none | keep ours |
-| Network among the details | Received in this session | Received since the adapter started | open |
+| Network among the details | Received in this session | The same. The hint also has what was sent, and both since the adapter started. The CLI and the MCP server give only the latter, as they have no session | match, new |
+| Choices beside each other | The chosen one is filled, in a color of its own for each theme (`RangeChip` in `App.xaml`) | The same colors, also for the range of the chart | match, new |
+| Bars | The bars below the chart, with the filters and of the selected process look like section headers | The same. The last one has no reflection | match, new |
+| Names of lists that are not chosen | Brighter in four themes (`ThemeFinishes.cs`) | As bright as is needed to read them in every theme, which a test checks | match, new |
+| Other windows | Their title and background have the surface color of the theme (`WindowTheme.cs`) | The same on Windows 11. Elsewhere the system draws the title | match, new |
 
 ## Interaction
 

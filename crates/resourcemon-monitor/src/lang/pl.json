@@ -634,6 +634,7 @@
   "Receive": "Odbiór",
   "Receive/s": "Odbiór/s",
   "Received": "Odebrano",
+  "Received / sent since start": "Odebrano / wysłano od uruchomienia",
   "Recent history": "Ostatnia historia",
   "Record network latency": "Rejestruj opóźnienie sieci",
   "Recorded at {when}": "Zapisano o {when}",

@@ -211,7 +211,7 @@ impl TestsWindow {
                     )
                     .show(ui, |ui| self.pages(ui));
                 let frame = Frame::new()
-                    .fill(palette.card)
+                    .fill(palette.surface)
                     .inner_margin(Margin::symmetric(24, 16));
                 CentralPanel::default().frame(frame).show(ui, |ui| {
                     let height = ui.available_height();

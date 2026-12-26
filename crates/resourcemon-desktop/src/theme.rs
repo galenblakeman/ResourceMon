@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use eframe::egui::{
     self, Color32, ColorImage, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id,
-    Mesh, Painter, Pos2, Rect, Rgba, Shadow, Stroke, Style, TextStyle, TextureHandle,
+    Mesh, Painter, Pos2, Rect, Rgba, Shadow, Shape, Stroke, Style, TextStyle, TextureHandle,
     TextureOptions, TextureWrapMode, Theme, Vec2, Visuals, pos2,
 };
 
@@ -60,10 +60,14 @@ pub struct Palette {
     grain: Option<TextureHandle>,
     picture: Option<Picture>,
     pub card: Color32,
+    /// Behind the contents of the other windows, which are never translucent.
+    pub surface: Color32,
     control: Color32,
     pub border: Color32,
     pub text: Color32,
     pub weak: Color32,
+    /// Quiet text on a header, whose reflection can be too bright for `weak`.
+    pub header_weak: Color32,
     /// Keyboard focus and the sort arrow.
     pub accent: Color32,
     /// Light or dark enough for text, on the background and on cards.
@@ -78,6 +82,9 @@ pub struct Palette {
     pub hover: Color32,
     pub selected: Color32,
     pub selected_text: Color32,
+    /// The chosen one of several choices beside each other.
+    pub segment: Color32,
+    pub segment_text: Color32,
 }
 
 impl Palette {
@@ -102,6 +109,8 @@ impl Palette {
                 gpu,
             }
         };
+        // What is behind the glass takes some of the contrast.
+        let quiet = if glass.is_some() { 5.4 } else { 4.75 };
         let readout = resources(&[(finish.surface, 4.75), (finish.plot, 3.5)]);
         let red = if light { 0xC4_2B_2C } else { 0xF0_6A_6B_u32 }.to_be_bytes();
         let red = Color32::from_rgb(red[1], red[2], red[3]);
@@ -112,10 +121,19 @@ impl Palette {
             grain: None,
             picture: None,
             card: finish.plot,
+            surface: finish.surface,
             control: finish.raised,
             border: finish.line,
             text: finish.text,
             weak: finish.muted,
+            header_weak: readable(
+                finish.muted,
+                &[
+                    (finish.header, quiet),
+                    (sheen(finish).unwrap_or(finish.header), quiet),
+                ],
+                light,
+            ),
             accent: finish.accent.unwrap_or(readout.cpu),
             readout,
             chart: resources(&[(finish.plot, 3.5)]),
@@ -125,6 +143,8 @@ impl Palette {
             hover: finish.raised.lerp_to_gamma(finish.text, 0.08),
             selected: finish.selected,
             selected_text: finish.selected_text,
+            segment: finish.segment,
+            segment_text: finish.segment_text,
         }
     }
 
@@ -162,9 +182,12 @@ impl Palette {
 
     /// Fills an area the way WinMon fills its section headers.
     pub fn paint_header(&self, painter: &Painter, area: Rect) {
+        painter.add(self.header_shape(area));
+    }
+
+    pub fn header_shape(&self, area: Rect) -> Shape {
         let Some(sheen) = self.sheen else {
-            painter.rect_filled(area, 0, self.header);
-            return;
+            return Shape::rect_filled(area, 0, self.header);
         };
         // Metal reflects from top to bottom, glass from side to side.
         let brushed = self.grain.is_some();
@@ -179,16 +202,20 @@ impl Palette {
             mesh.add_triangle(corner, corner + 1, corner + 2);
             mesh.add_triangle(corner + 1, corner + 2, corner + 3);
         }
-        painter.add(mesh);
-        self.paint_grain(painter, area);
+        let mut shapes = vec![Shape::from(mesh)];
+        shapes.extend(self.grain_shape(area));
+        Shape::Vec(shapes)
     }
 
     pub fn paint_grain(&self, painter: &Painter, area: Rect) {
-        if let Some(grain) = &self.grain {
-            let repeats = area.height() / GRAIN_HEIGHT as f32;
-            let part = Rect::from_min_max(Pos2::ZERO, pos2(1.0, repeats));
-            painter.image(grain.id(), area, part, Color32::WHITE);
-        }
+        painter.extend(self.grain_shape(area));
+    }
+
+    fn grain_shape(&self, area: Rect) -> Option<Shape> {
+        let grain = self.grain.as_ref()?;
+        let repeats = area.height() / GRAIN_HEIGHT as f32;
+        let part = Rect::from_min_max(Pos2::ZERO, pos2(1.0, repeats));
+        Some(Shape::image(grain.id(), area, part, Color32::WHITE))
     }
 }
 
@@ -377,7 +404,7 @@ pub fn finish(theme: settings::Theme, dark: bool) -> &'static Finish {
 }
 
 /// The finish that high contrast asks for, whatever theme is chosen.
-fn contrast_finish(colors: &ContrastColors) -> Finish {
+pub fn contrast_finish(colors: &ContrastColors) -> Finish {
     let color = |[red, green, blue]: [u8; 3]| Color32::from_rgb(red, green, blue);
     let (window, text) = (color(colors.window), color(colors.text));
     Finish {
@@ -391,6 +418,8 @@ fn contrast_finish(colors: &ContrastColors) -> Finish {
         plot: window,
         selected: color(colors.selected),
         selected_text: color(colors.selected_text),
+        segment: color(colors.selected),
+        segment_text: color(colors.selected_text),
         text,
         // Faint text would defeat the purpose.
         muted: text,
@@ -448,6 +477,19 @@ pub fn set_backdrop(window: &winit::window::Window, finish: &Finish, glass: bool
     window.set_system_backdrop(behind);
     window.set_title_background_color(Some(title));
     window.set_title_text_color(native(finish.text));
+}
+
+/// Gives the titles of the app's other windows the color of their contents.
+#[cfg(windows)]
+pub fn color_titles(window: &winit::window::Window, finish: &Finish) {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if let Ok(handle) = window.window_handle()
+        && let RawWindowHandle::Win32(handle) = handle.as_raw()
+    {
+        let rgb = |color: Color32| [color.r(), color.g(), color.b()];
+        let colors = [rgb(finish.surface), rgb(finish.text)];
+        resourcemon_collectors::color_titles(handle.hwnd.get(), colors, !finish.light);
+    }
 }
 
 const SEMIBOLD: &str = "semibold";
@@ -682,12 +724,14 @@ mod tests {
                     check("weak", palette.weak, background);
                     for header in header {
                         check("header", palette.text, header);
+                        check("quiet header", palette.header_weak, header);
                     }
                     check("control", palette.text, palette.control);
                     check("hover", palette.text, palette.hover);
                     check("card", palette.text, palette.card);
                     check("weak card", palette.weak, palette.card);
                     check("selected", palette.selected_text, palette.selected);
+                    check("segment", palette.segment_text, palette.segment);
                 }
             }
         }

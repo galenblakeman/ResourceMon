@@ -634,6 +634,7 @@
   "Receive": "수신",
   "Receive/s": "수신/초",
   "Received": "수신량",
+  "Received / sent since start": "시작 후 수신 / 송신",
   "Recent history": "최근 기록",
   "Record network latency": "네트워크 지연 시간 기록",
   "Recorded at {when}": "{when}에 기록됨",

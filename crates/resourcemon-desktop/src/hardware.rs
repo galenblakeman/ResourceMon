@@ -81,7 +81,7 @@ impl HardwareWindow {
                 let below = Margin::symmetric(24, 12);
                 Panel::bottom("close")
                     .resizable(false)
-                    .frame(Frame::new().fill(palette.card).inner_margin(below))
+                    .frame(Frame::new().fill(palette.surface).inner_margin(below))
                     .show(ui, |ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             open &=
@@ -106,7 +106,7 @@ impl HardwareWindow {
                         });
                     });
                 let frame = Frame::new()
-                    .fill(palette.card)
+                    .fill(palette.surface)
                     .inner_margin(Margin::symmetric(24, 12));
                 CentralPanel::default()
                     .frame(frame)

@@ -6,7 +6,7 @@
 use std::{collections::BTreeMap, time::SystemTime};
 
 use resourcemon_core::{
-    BoardSensorKind, Connections, DiskSample, DiskUser, Endpoints, Event, EventKind, Events,
+    App, BoardSensorKind, Connections, DiskSample, DiskUser, Endpoints, Event, EventKind, Events,
     Failure, GROWTH_BYTES, GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods,
     ProbeOutcome, Probes, ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service,
     ServiceGroup, Signature, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo,
@@ -673,16 +673,29 @@ fn peak<'a>(
         .max_by(|a, b| a.1.total_cmp(&b.1))
 }
 
+/// How many programs that match are told for each sample, unless more are asked for.
+const FOLLOWED: usize = 3;
+
 /// Every sample of one measure between two moments, a page at a time.
+/// With part of a name in `program`, the programs of each sample are only those that match.
 pub fn history(
     history: &History,
     devices: &Devices,
     measure: usize,
     (from, to): (f64, f64),
     page: Page,
+    program: &str,
 ) -> Value {
     let (metric, resource, part) = MEASURES[measure];
     let key = resource.sort_key();
+    let program = program.trim().to_lowercase();
+    let follows = !program.is_empty();
+    let wanted = |app: &&App| !follows || app.name.to_lowercase().contains(&program);
+    let top = if follows {
+        page.top.max(FOLLOWED)
+    } else {
+        page.top
+    };
     let reading = |sample: &SystemSample| measures::value(devices, sample, measure);
     let parts = history.unbroken(from, to);
     let samples = || parts.iter().flatten().copied();
@@ -714,12 +727,12 @@ pub fn history(
                 "milliseconds": number(milliseconds),
             });
         }
-        if page.top > 0 {
-            let mut apps: Vec<_> = sample.apps.top.iter().collect();
-            let value = |app: &&resourcemon_core::App| app.value(key).unwrap_or(-1.0);
+        if top > 0 {
+            let mut apps: Vec<_> = sample.apps.top.iter().filter(wanted).collect();
+            let value = |app: &&App| app.value(key).unwrap_or(-1.0);
             apps.sort_by(|a, b| value(b).total_cmp(&value(a)));
             let apps = apps.into_iter().filter(|app| app.value(key).is_some());
-            let programs = apps.take(page.top).map(|app| {
+            let programs = apps.take(top).map(|app| {
                 json!({
                     "name": name(&app.name),
                     "processes": app.processes,
@@ -743,6 +756,11 @@ pub fn history(
         "next_offset": next(page, count),
         "points": points.collect::<Vec<_>>(),
     });
+    if follows {
+        let known = |app: &App| wanted(&app) && app.value(key).is_some();
+        let known = samples().filter(|sample| sample.apps.top.iter().any(known));
+        answer["program_observations"] = json!(known.count());
+    }
     if network {
         answer["address_answers"] = address_answers(samples());
     }
@@ -1501,13 +1519,13 @@ mod tests {
             kept.push(sample(second, cpu), Duration::from_secs(1));
         }
         let devices = Devices::default();
-        let value = history(&kept, &devices, 0, (0.0, 99.0), page(39, 2));
+        let value = history(&kept, &devices, 0, (0.0, 99.0), page(39, 2), "");
         assert_eq!(value["observations"], 80);
         assert_eq!(value["peak"], 90.0);
         assert_eq!(value["points"][0]["after_gap"], false);
         assert_eq!(value["points"][1]["after_gap"], true);
         assert_eq!(value["next_offset"], 41);
-        let none = history(&kept, &devices, 0, (45.0, 50.0), page(0, 5));
+        let none = history(&kept, &devices, 0, (45.0, 50.0), page(0, 5), "");
         assert_eq!(
             (&none["average"], &none["peak"]),
             (&Value::Null, &Value::Null)
@@ -1520,7 +1538,7 @@ mod tests {
         });
         kept.push(answered, Duration::from_secs(1));
         let receive = measures::find("network_receive_bytes_per_second").unwrap();
-        let network = history(&kept, &devices, receive, (99.0, 100.0), page(0, 5));
+        let network = history(&kept, &devices, receive, (99.0, 100.0), page(0, 5), "");
         assert_eq!(network["address_answers"][0]["average_milliseconds"], 8.0);
         assert_eq!(network["points"][1]["address_answer"]["outcome"], "reply");
         assert!(
@@ -1534,6 +1552,34 @@ mod tests {
         assert!(moment(&kept, &devices, 0, Some(50.0), 3).is_none());
         let highest = moment(&kept, &devices, 0, None, 3).unwrap();
         assert_eq!(highest["value"], 90.0);
+    }
+
+    #[test]
+    fn a_program_is_followed_through_history() {
+        let mut kept = History::new(Duration::from_secs(60));
+        for second in 0..4 {
+            let mut sample = sample(second, Some(50.0));
+            let busy = (1..=6).map(|pid| started(pid, None, 1));
+            // The seventh is there half of the time, and uses least.
+            let quiet = (second % 2 == 0).then(|| {
+                let mut quiet = started(7, None, 1);
+                quiet.usage.cpu = Some(0.5);
+                quiet
+            });
+            sample.apps = resourcemon_core::Apps::new(&busy.chain(quiet).collect::<Vec<_>>());
+            kept.push(sample, Duration::from_secs(1));
+        }
+        let devices = Devices::default();
+        let ask = |program| history(&kept, &devices, 0, (0.0, 3.0), page(0, 5), program);
+        let value = ask("P7");
+        assert_eq!(value["program_observations"], 2);
+        assert_eq!(value["points"][0]["programs"][0]["value"], 0.5);
+        assert_eq!(value["points"][1]["programs"], json!([]));
+        assert_eq!(value["points"][1]["value"], 50.0, "of the whole computer");
+        assert_eq!(ask("absent")["program_observations"], 0);
+        let all = ask("");
+        assert!(all.get("program_observations").is_none());
+        assert!(all["points"][0].get("programs").is_none());
     }
 
     #[test]

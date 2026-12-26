@@ -672,7 +672,7 @@ fn memory_growth() -> Result<Value, String> {
 fn history(measure: usize, duration: Duration, now: SystemTime) -> Result<Value, String> {
     let (history, devices) = detail(duration, now)?;
     let range = (-duration.as_secs_f64(), 0.0);
-    let value = report::history(&history, &devices, measure, range, first(0));
+    let value = report::history(&history, &devices, measure, range, first(0), "");
     Ok(report::now(value))
 }
 

@@ -211,6 +211,9 @@ struct DetailedHistory {
     limit: Option<usize>,
     /// 0 to 5 programs for each sample, default 3
     top: Option<usize>,
+    /// Only programs with this in their name, at least 3 for each sample. A sample keeps the eight busiest for each
+    /// resource, so a program that is missing in it was not idle for sure
+    program: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -289,6 +292,9 @@ struct ReadIncident {
     limit: Option<usize>,
     /// 0 to 10 programs, default 3
     top: Option<usize>,
+    /// Only programs with this in their name, at least 3 for each sample. A sample keeps the eight busiest for each
+    /// resource, so a program that is missing in it was not idle for sure
+    program: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -319,6 +325,9 @@ struct PerformanceHistory {
     limit: Option<usize>,
     /// 0 to 5 programs for each sample, default 0
     top: Option<usize>,
+    /// Only programs with this in their name, at least 3 for each sample. A sample keeps the eight busiest for each
+    /// resource, so a program that is missing in it was not idle for sure
+    program: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -734,6 +743,7 @@ where
             limit: within("limit", asked.limit, 120, 1..=120)?,
             top: within("top", asked.top, 0, 0..=5)?,
         };
+        let program = filter(asked.program.clone())?;
         let settings = self.monitoring();
         let value = self.live.recent(|recent| {
             let latest = recent.history.latest()?;
@@ -743,7 +753,7 @@ where
                     .map_or(0.0, |time| seconds_since(SystemTime::now(), time));
             let range = (now - f64::from(seconds), f64::INFINITY);
             let devices = Devices::new(&settings, latest);
-            let value = report::history(&recent.history, &devices, measure, range, page);
+            let value = report::history(&recent.history, &devices, measure, range, page, &program);
             (value["observations"] != 0).then_some(value)
         });
         value.map(report::now).ok_or_else(|| {
@@ -1011,6 +1021,7 @@ where
             limit: within("limit", asked.limit, 30, 1..=30)?,
             top: within("top", asked.top, 3, 0..=5)?,
         };
+        let program = filter(asked.program.clone())?;
         let now = SystemTime::now();
         let start = format::from_utc(&asked.start_utc)?;
         let end = time_or(asked.end_utc.as_deref(), now)?;
@@ -1019,7 +1030,7 @@ where
         }
         let (history, devices) = self.saved()?.detail(start, now)?;
         let range = (seconds_since(start, now), seconds_since(end, now));
-        let mut value = report::history(&history, &devices, measure, range, page);
+        let mut value = report::history(&history, &devices, measure, range, page, &program);
         if value["observations"] == 0 {
             value["note"] =
                 json!("Nothing was recorded then. Detail is kept for at most one hour.");
@@ -1107,6 +1118,7 @@ where
     fn incident(&self, asked: &ReadIncident) -> Result<Value, String> {
         let limit = within("limit", asked.limit, 31, 1..=120)?;
         let top = within("top", asked.top, 3, 0..=10)?;
+        let program = filter(asked.program.clone())?;
         let recording = recording(&self.file(&asked.file)?)?;
         let (header, history, devices) = captures::review(recording);
         let (subject, moment) = report::subject(&header);
@@ -1136,7 +1148,7 @@ where
         let mut value = report::incident(&header);
         value["moment"] =
             report::moment(&history, &devices, measure, at, top).unwrap_or(Value::Null);
-        value["history"] = report::history(&history, &devices, measure, range, page);
+        value["history"] = report::history(&history, &devices, measure, range, page, &program);
         value["windows_events"] = report::incident_events(&header, 100);
         Ok(report::now(value))
     }
@@ -1813,6 +1825,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(history["average"], 95.0);
+        let followed = json!({ "metric": "memory", "program": "x".repeat(257) });
+        let followed = client.call("get_performance_history", followed).await;
+        assert!(followed.is_err(), "the name is too long");
         let of_file = json!({ "file": second });
         for asked in [json!({}), of_file] {
             let found = client.call("diagnose_system", asked).await.unwrap();
@@ -1942,6 +1957,9 @@ mod tests {
         let history = client.call("get_detailed_history", asked).await.unwrap();
         assert_eq!(history["peak"], 99.0);
         assert_eq!(history["points"].as_array().unwrap().len(), 5);
+        let asked = json!({ "metric": "cpu", "start_utc": start, "program": "absent" });
+        let followed = client.call("get_detailed_history", asked).await.unwrap();
+        assert_eq!(followed["program_observations"], 0);
         let moment = json!({ "metric": "cpu" });
         let moment = client.call("compare_around_moment", moment).await.unwrap();
         assert_eq!(moment["value"], 99.0);

@@ -1408,6 +1408,7 @@ mod tests {
                 logical: vec![40.0, 44.0],
                 clock_mhz: Some(4_300.0),
                 kernel: Some(9.0),
+                user: Some(33.0),
                 power: Some(65.4),
                 performance_limit: Some(87.0),
                 zones: vec![ThermalZone {
@@ -1455,6 +1456,7 @@ mod tests {
                 temperature: Some(35.7),
                 fan_rpm: Some(1_200),
                 power_percent: Some(8.25),
+                power: Some(21.4),
                 clock_mhz: Some(697.2),
                 warning: Some(83.0),
                 maximum: Some(93.0),
@@ -1996,7 +1998,12 @@ mod tests {
         let mut harness = self::harness(vec![empty()]);
         harness.state_mut().store.settings.gauge_details = true;
         harness.run();
-        for missing in ["VRAM: –", "Shared: –", "Latency: –", "Kernel: –"] {
+        let of_the_system = if cfg!(target_os = "linux") {
+            ["User: –", "Pressure: –"]
+        } else {
+            ["Shared: –", "Kernel: –"]
+        };
+        for missing in ["VRAM: –", "Latency: –"].into_iter().chain(of_the_system) {
             harness.get_by_label(missing);
         }
     }
@@ -2005,18 +2012,18 @@ mod tests {
     fn the_details_of_the_gauges_open_with_keys_and_the_mouse() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.run_steps(2);
-        assert!(harness.query_by_label("Queue: 2").is_none());
+        assert!(harness.query_by_label("Latency: 0.4 ms").is_none());
         harness.get_by_label("Show details of the gauges").focus();
         harness.run();
         harness.key_press(Key::ArrowDown);
         harness.run();
-        harness.get_by_label("Queue: 2");
+        harness.get_by_label("Latency: 0.4 ms");
         harness.key_press(Key::Home);
         harness.run();
-        assert!(harness.query_by_label("Queue: 2").is_none());
+        assert!(harness.query_by_label("Latency: 0.4 ms").is_none());
         harness.get_by_label("Show details of the gauges").click();
         harness.run();
-        harness.get_by_label("Queue: 2");
+        harness.get_by_label("Latency: 0.4 ms");
         // Pulled more than half of the way, it closes.
         let handle = harness.get_by_label("Hide details of the gauges").rect();
         let from = handle.center();
@@ -2059,6 +2066,8 @@ mod tests {
     fn gpu_memory_is_hidden_when_not_reported() {
         let mut snapshot = full(0.0, vec![]);
         snapshot.system.gpus[0].memory_total = None;
+        // On Linux that would take its place.
+        snapshot.system.gpus[0].memory_shared = None;
         let mut harness = harness(vec![snapshot]);
         harness.state_mut().store.settings.gauge_details = true;
         harness.run();

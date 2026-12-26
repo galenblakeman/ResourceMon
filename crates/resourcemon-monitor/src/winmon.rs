@@ -456,6 +456,7 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
                 .and_then(|one| one.fan_rpm)
                 .map(|speed| speed as u32),
             power_percent: thermal.and_then(|one| one.power_percent),
+            power: None,
             clock_mhz: all.gpu_graphics_clock_mhz,
             warning: thermal.and_then(|one| one.warning_celsius),
             maximum: thermal.and_then(|one| one.max_celsius),

@@ -162,7 +162,7 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Capture rule from a row | In the menu (`ServicesView.xaml.cs:706`) | The same. It fills in the form in Preferences and turns captures on there; Save decides | match |
 | Help on columns | Tooltips say what a number means (`UsageView.xaml.cs:294`) | The same | match |
 | Title bar and menus | Name, version, then the menus, also in the compact view. Compact and Keep on top are in View (`MainWindow.xaml`) | The same. The compact window grows while a menu is open, as menus cannot leave it here | match |
-| Details of the gauges | Three rows, pulled open by a handle | The same rows. Without a fan or watts: processes, threads, or the power of the GPU in percent | match |
+| Details of the gauges | Three rows, pulled open by a handle | The same rows. Without a fan or watts: processes, threads, or the power of the GPU in percent. On Linux the rows of LnxMon (`MainWindow.Meters.cs`), without the fan and watts of NVIDIA cards | match |
 | Chart list and header | Focus by resource in the list; History, Auto captures, Ask AI and a chevron (`MainWindow.xaml`) | The same. Only the drawings show in a narrow window | match |
 | Preferences | Order, two columns, check boxes, tabs of Appearance (`Preferences/SettingsWindow.cs`) | The same, with the tabs of Automatic captures, On and Off in the list of pages, and a button beside what it clears. One page about the background service stands for three of WinMon, and "Celsius" for limits stays | match |
 | History buttons | A drawing on each (`FlightRecorderWindow.cs`) | The same | match |

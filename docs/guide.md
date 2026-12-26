@@ -51,7 +51,9 @@ Follow a spike from the chart to the program behind it.
 ### The window at a glance
 
 The gauges at the top show what is busy now. The mark on a gauge is the peak of the last two minutes. Pull the grip below
-the gauges down for three more rows of readings each, such as the fan, the power and the queue of a disk.
+the gauges down for three more rows of readings each, such as the fan, the power and the latency of a disk. Rest the mouse on
+one to see what it means. On Linux they are those of LnxMon: time in programs and in the system, memory pressure, compressed
+and cached memory, and what the graphics card draws.
 
 The chart shows the last minutes. The lists are below it. Their tabs are for processes, services, connections, usage and
 startup apps.
@@ -332,4 +334,6 @@ the MCP server are in English.
 - On Windows, network traffic by program and the processor's temperature need the background service.
 - The fans, temperatures and voltages of the main board need the background service, the PawnIO driver and one of many MSI boards. They are in
   the details of the CPU gauge. A fan that has not turned since the service started is left out.
+- On Linux, the fan and power of a graphics card come from its driver in the kernel, such as AMD's. NVIDIA's own driver does
+  not tell them there. A CPU fan shows if the board's driver names it so, and the number of processes otherwise.
 - Temperatures can be shown in Fahrenheit: Preferences, Appearance, Temperature units. Files and the limits of captures stay in Celsius.

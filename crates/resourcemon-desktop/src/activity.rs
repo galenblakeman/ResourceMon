@@ -1532,7 +1532,16 @@ impl ListPage {
                             (_, Some(cell)) => &*cell.text,
                             (_, None) => format::MISSING,
                         };
+                        // Only services have a state, which is in the first column.
+                        let state = item.services.first().filter(|_| *index == 0);
                         line.col(|ui| {
+                            let palette = theme::palette(ui);
+                            let color = state.map(|service| match service.state {
+                                RUNNING if busy.is_none() => palette.accent_text,
+                                _ => palette.weak,
+                            });
+                            let color = on_selection(ui).or(color).unwrap_or(palette.text);
+                            let text = RichText::new(text).color(color);
                             ui.with_layout(right, |ui| {
                                 ui.add(Label::new(text).selectable(false).truncate());
                             });

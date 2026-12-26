@@ -87,6 +87,8 @@ Not compared: these windows in the other themes, and with a picture or glass beh
 | GPU use of a process without any | "—" | "0.0%". Windows lists only processes that use a GPU, so the others use none | keep ours |
 | Network among the details | Received in this session | The same. The hint also has what was sent, and both since the adapter started. The CLI and the MCP server give only the latter, as they have no session | match, new |
 | Space left of the charts | As wide as the widest label of the scale (`CpuGraph.Plot`) | The same, also in Longer trends and the performance tests | match, new |
+| Labels in Focus | In the color of the resource, Temperature in its own; the kernel's share is a filled band, dedicated GPU memory a dotted line (`CpuGraph.FocusDetails.cs`) | The same. The Temperature chart also has a short line before each name | match, new |
+| State of a service | Accent color while it runs, quiet otherwise (`ServicesView.xaml:318`) | The same in the list. The bar below has no badge with it | match, new |
 | Lines between rows | A thin line below each row of its lists, no shading (`ProcessRow.cs`, `ServicesView.xaml`) | The same, also in the tables of History | match, new |
 | Keyboard shortcuts | A window with groups, the keys at the right in a frame, and where to change the global one (`KeyboardShortcutsWindow.xaml`) | The same, with a few more keys. It opens in the compact view too | match, new |
 | Colors of dialogs and footers | Dialogs and the footer of Preferences like the window; bars and tables of the performance tests like a button; Save only with a colored border | The same | match, new |

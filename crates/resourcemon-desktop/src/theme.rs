@@ -70,6 +70,8 @@ pub struct Palette {
     pub header_weak: Color32,
     /// Keyboard focus and the sort arrow.
     pub accent: Color32,
+    /// The accent as text in a list, a little lighter in Midnight than WinMon's.
+    pub accent_text: Color32,
     /// Light or dark enough for text, on the background and on cards.
     pub readout: Resources,
     /// For lines and bars on cards, which need less contrast and so stay closer to the chart palette.
@@ -112,6 +114,7 @@ impl Palette {
         // What is behind the glass takes some of the contrast.
         let quiet = if glass.is_some() { 5.4 } else { 4.75 };
         let readout = resources(&[(finish.surface, 4.75), (finish.plot, 3.5)]);
+        let accent = finish.accent.unwrap_or(readout.cpu);
         let red = if light { 0xC4_2B_2C } else { 0xF0_6A_6B_u32 }.to_be_bytes();
         let red = Color32::from_rgb(red[1], red[2], red[3]);
         Self {
@@ -135,7 +138,8 @@ impl Palette {
                 ],
                 light,
             ),
-            accent: finish.accent.unwrap_or(readout.cpu),
+            accent,
+            accent_text: readable(accent, &[(finish.surface, 4.75)], light),
             readout,
             chart: resources(&[(finish.plot, 3.5)]),
             temperature: readable(colors[6], &[(finish.plot, 4.75)], light),
@@ -729,6 +733,7 @@ mod tests {
                     };
                     check("text", palette.text, background);
                     check("weak", palette.weak, background);
+                    check("running", palette.accent_text, background);
                     for header in header {
                         check("header", palette.text, header);
                         check("quiet header", palette.header_weak, header);

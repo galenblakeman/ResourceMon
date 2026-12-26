@@ -29,6 +29,8 @@ use crate::{
 const LABEL: f32 = 12.0;
 /// The width of the lines.
 const LINE: f32 = 1.5;
+/// How strongly the share of the kernel is filled.
+const KERNEL_BAND: f32 = 0.3;
 /// The least height between two temperatures beside a chart.
 const DEGREES_APART: f64 = 18.0;
 /// Programs that the Top processes chart shows on their own.
@@ -179,13 +181,23 @@ pub type Titles = HashMap<Arc<str>, Arc<str>>;
 
 type Metric<'a> = Box<dyn Fn(&SystemSample) -> Option<f64> + 'a>;
 
+/// How a series is drawn.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Solid,
+    Dashed,
+    Dotted,
+    /// Only the area below it is filled.
+    Band,
+}
+
 /// One series and where it is drawn.
 struct Trace<'a> {
     area: Rect,
     /// The value at the upper edge.
     top: f64,
     color: Color32,
-    dashed: bool,
+    look: Look,
     width: f32,
     /// How strongly to fill the area below the line.
     wash: f32,
@@ -348,7 +360,7 @@ impl<'a> Chart<'a> {
             area,
             top: self.top(plot, devices.unit(resource), &metric),
             color: self.palette.chart.of(resource),
-            dashed: resource == Resource::SecondDisk,
+            look: look_of(resource),
             width: LINE,
             wash,
             metric,
@@ -414,7 +426,7 @@ impl<'a> Chart<'a> {
                     area: plot.area,
                     top: span,
                     color: self.palette.chart.of(resource),
-                    dashed: resource == Resource::SecondDisk,
+                    look: look_of(resource),
                     width: LINE,
                     wash: 0.0,
                     metric: Box::new(move |sample| {
@@ -429,11 +441,11 @@ impl<'a> Chart<'a> {
         }
         let names: Vec<String> = warm.iter().map(|one| devices.name(*one)).collect();
         let legend = names.iter().zip(&traces);
-        let legend: Vec<(&str, Color32, bool)> = legend
-            .map(|(name, trace)| (name.as_str(), trace.color, trace.dashed))
+        let legend: Vec<(&str, Color32, Look)> = legend
+            .map(|(name, trace)| (name.as_str(), trace.color, trace.look))
             .collect();
         let at = plot.area.left_top() + vec2(8.0, 4.0);
-        plot.legend(at, plot.area.right(), &legend);
+        plot.legend(at, plot.area.right(), None, &legend);
         Drawn {
             graphs: vec![plot.area],
             traces,
@@ -538,25 +550,26 @@ impl<'a> Chart<'a> {
 
         let color = self.palette.chart.of(resource);
         let mut first = self.trace(plot, main, resource, 0.10);
-        first.dashed = false;
+        first.look = Look::Solid;
         let mut traces = Vec::new();
-        let mut legend: Vec<(&str, Color32, bool)> = Vec::new();
-        let second =
-            |metric: Metric<'a>, top: f64, dashed: bool, color: Color32, wash: f32| Trace {
-                area: main,
-                top,
-                color,
-                dashed,
-                width: LINE,
-                wash,
-                metric,
-            };
+        let mut legend: Vec<(&str, Color32, Look)> = Vec::new();
+        let named = self.palette.readout.of(resource);
+        let mut legend_text = named;
+        let second = |metric: Metric<'a>, top: f64, look: Look, color: Color32, wash: f32| Trace {
+            area: main,
+            top,
+            color,
+            look,
+            width: LINE,
+            wash,
+            metric,
+        };
         match resource {
             Resource::Cpu => {
                 let kernel: Metric = Box::new(|sample| sample.cpu.kernel.map(f64::from));
                 traces.push(first);
-                traces.push(second(kernel, 100.0, true, color, 0.12));
-                legend = vec![(tr("Total"), color, false), (tr("Kernel"), color, true)];
+                traces.push(second(kernel, 100.0, Look::Band, color, KERNEL_BAND));
+                legend = vec![(tr("Kernel"), color, Look::Band)];
             }
             Resource::Memory => {
                 let committed: Metric =
@@ -564,23 +577,26 @@ impl<'a> Chart<'a> {
                 let weak = self.palette.weak;
                 first.wash = 0.2;
                 traces.push(first);
-                traces.push(second(committed, 100.0, true, weak, 0.0));
-                legend = vec![(tr("In use"), color, false), (tr("Committed"), weak, true)];
+                traces.push(second(committed, 100.0, Look::Dashed, weak, 0.0));
+                legend = vec![
+                    (tr("In use"), color, Look::Solid),
+                    (tr("Committed"), weak, Look::Dashed),
+                ];
+                legend_text = self.palette.text;
             }
             Resource::Network => {
                 let receive: Metric = Box::new(|sample| devices.network(sample)?.receive);
                 let transmit: Metric = Box::new(|sample| devices.network(sample)?.transmit);
-                traces.push(second(receive, first.top, false, color, 0.10));
-                traces.push(second(transmit, first.top, true, color, 0.0));
-                legend = vec![("↓", color, false), ("↑", color, true)];
+                traces.push(second(receive, first.top, Look::Solid, color, 0.10));
+                traces.push(second(transmit, first.top, Look::Dashed, color, 0.0));
+                legend = vec![("↓", color, Look::Solid), ("↑", color, Look::Dashed)];
             }
             Resource::Gpu => {
                 let memory: Metric =
                     Box::new(|sample| devices.gpu(sample)?.memory_percent().map(f64::from));
-                let weak = self.palette.weak;
                 traces.push(first);
-                traces.push(second(memory, 100.0, true, weak, 0.0));
-                legend = vec![(tr("Use"), color, false), (tr("Memory"), weak, true)];
+                traces.push(second(memory, 100.0, Look::Dotted, color, 0.0));
+                legend = vec![(tr("Dedicated memory"), color, Look::Dotted)];
             }
             Resource::Disk | Resource::SecondDisk => traces.push(first),
         }
@@ -613,7 +629,7 @@ impl<'a> Chart<'a> {
                 area: main,
                 top: most - least,
                 color,
-                dashed: false,
+                look: Look::Solid,
                 width: 1.0,
                 wash: 0.0,
                 metric: Box::new(move |sample| {
@@ -624,7 +640,7 @@ impl<'a> Chart<'a> {
             let start = end - 26.0 - plot.layout(name.into(), color).size().x;
             if start > main.center().x {
                 let at = pos2(start, main.top() + 4.0);
-                plot.legend(at, end + 5.0, &[(name, color, false)]);
+                plot.legend(at, end + 5.0, None, &[(name, color, Look::Solid)]);
                 end = start;
             }
         }
@@ -644,21 +660,24 @@ impl<'a> Chart<'a> {
                     area,
                     name: detail.name.into(),
                     scale: Some(detail.scale),
-                    color: self.palette.text,
+                    color: named,
                 });
                 for (index, metric) in detail.metrics.into_iter().enumerate() {
                     traces.push(Trace {
                         area: area.shrink2(vec2(0.0, 3.0)),
                         top: detail.top,
                         color,
-                        dashed: index == 1,
+                        look: [Look::Solid, Look::Dashed][index],
                         width: LINE,
                         wash: 0.0,
                         metric,
                     });
                 }
             }
-            legend = vec![(tr("Read"), color, false), (tr("Write"), color, true)];
+            legend = vec![
+                (tr("Read"), color, Look::Solid),
+                (tr("Write"), color, Look::Dashed),
+            ];
         }
         for other in others {
             let area = row(height);
@@ -678,9 +697,10 @@ impl<'a> Chart<'a> {
             main.left_top() + vec2(6.0, 4.0),
             Align2::LEFT_TOP,
             name,
-            self.palette.readout.of(resource),
+            named,
         );
-        plot.legend(name.right_top() + vec2(14.0, 0.0), end, &legend);
+        let at = name.right_top() + vec2(14.0, 0.0);
+        plot.legend(at, end, Some(legend_text), &legend);
         Drawn {
             graphs: vec![plot.area],
             traces,
@@ -763,7 +783,7 @@ impl<'a> Chart<'a> {
                 area: graph,
                 top: 100.0,
                 color,
-                dashed: false,
+                look: Look::Solid,
                 width: LINE,
                 wash: 0.10,
                 metric: Box::new(move |sample| {
@@ -831,7 +851,8 @@ impl<'a> Chart<'a> {
         });
         let last = self.history.between(plot.from, plot.to).next_back();
         let others = others(last, slots);
-        for (name, color) in names.chain([(others, weak)]) {
+        let names = names.map(|(title, color)| (title, color, 0.75));
+        for (name, color, opacity) in names.chain([(others, weak, 0.4)]) {
             let galley = plot.layout(name, self.palette.text);
             if at.x + 22.0 + galley.size().x > rect.right() - 4.0 && at.y < rect.top() + 10.0 {
                 at = rect.min + vec2(8.0, 24.0);
@@ -839,7 +860,7 @@ impl<'a> Chart<'a> {
             }
             let swatch = Rect::from_min_size(at + vec2(0.0, 3.0), vec2(14.0, 10.0));
             plot.painter
-                .rect_filled(swatch, 1, color.gamma_multiply(0.75));
+                .rect_filled(swatch, 1, color.gamma_multiply(opacity));
             let width = galley.size().x;
             let place = at + vec2(18.0, 0.0);
             plot.painter.galley(place, galley, self.palette.text);
@@ -1275,24 +1296,34 @@ impl Plot<'_> {
         self.painter.galley(place.min, name, lane.color);
     }
 
-    /// Short samples of lines with their names. Leaves out those that do not fit.
-    fn legend(&self, mut at: Pos2, right: f32, items: &[(&str, Color32, bool)]) {
-        for (name, color, dashed) in items {
-            let galley = self.layout((*name).into(), self.palette.text);
+    /// Short samples of lines with their names, which have the color of the line if `text` is none.
+    /// Leaves out those that do not fit.
+    fn legend(
+        &self,
+        mut at: Pos2,
+        right: f32,
+        text: Option<Color32>,
+        items: &[(&str, Color32, Look)],
+    ) {
+        for (name, color, look) in items {
+            let text = text.unwrap_or(*color);
+            let galley = self.layout((*name).into(), text);
             let width = galley.size().x;
             if at.x + 20.0 + width > right - 5.0 {
                 return;
             }
             let line = [at + vec2(0.0, 8.0), at + vec2(16.0, 8.0)];
-            let stroke = Stroke::new(1.5, *color);
-            if *dashed {
+            if *look == Look::Band {
+                let swatch = Rect::from_min_size(at + vec2(0.0, 3.0), vec2(16.0, 10.0));
+                let fill = color.gamma_multiply(KERNEL_BAND);
+                let edge = Stroke::new(0.6, *color);
                 self.painter
-                    .extend(Shape::dashed_line(&line, stroke, 5.0, 3.0));
+                    .rect(swatch, 0, fill, edge, egui::StrokeKind::Inside);
             } else {
-                self.painter.line_segment(line, stroke);
+                self.painter
+                    .extend(look.shapes(line.to_vec(), Stroke::new(LINE, *color)));
             }
-            self.painter
-                .galley(at + vec2(20.0, 0.0), galley, self.palette.text);
+            self.painter.galley(at + vec2(20.0, 0.0), galley, text);
             at.x += width + 34.0;
         }
     }
@@ -1314,16 +1345,15 @@ impl Plot<'_> {
                 let color = trace.color.gamma_multiply(trace.wash);
                 painter.add(below(&line, area.bottom(), color));
             }
+            if trace.look == Look::Band {
+                continue;
+            }
             if self.picture {
                 let outline = Stroke::new(4.0, self.palette.card.gamma_multiply(0.7));
                 painter.add(Shape::line(line.clone(), outline));
             }
             let stroke = Stroke::new(trace.width, trace.color);
-            if trace.dashed {
-                painter.extend(Shape::dashed_line(&line, stroke, 5.0, 3.0));
-            } else {
-                painter.add(Shape::line(line, stroke));
-            }
+            painter.extend(trace.look.shapes(line, stroke));
         }
     }
 
@@ -1390,7 +1420,8 @@ impl Plot<'_> {
                 self.painter.vline(x, graph.y_range(), line);
             }
         }
-        for trace in drawn.traces.iter().filter(|_| chosen) {
+        let lines = drawn.traces.iter().filter(|trace| trace.look != Look::Band);
+        for trace in lines.filter(|_| chosen) {
             let x = self.x_in(trace.area, sample.elapsed);
             if let Some(value) = (trace.metric)(sample)
                 && trace.area.x_range().contains(x)
@@ -1400,6 +1431,25 @@ impl Plot<'_> {
                 self.painter.circle(at, 3.5, self.palette.card, line);
             }
         }
+    }
+}
+
+impl Look {
+    fn shapes(self, line: Vec<Pos2>, stroke: Stroke) -> Vec<Shape> {
+        match self {
+            Self::Solid => vec![Shape::line(line, stroke)],
+            Self::Dashed => Shape::dashed_line(&line, stroke, 5.0, 3.0),
+            Self::Dotted => Shape::dashed_line(&line, stroke, 1.5, 4.5),
+            Self::Band => Vec::new(),
+        }
+    }
+}
+
+/// Both disks can have the same color.
+fn look_of(resource: Resource) -> Look {
+    match resource {
+        Resource::SecondDisk => Look::Dashed,
+        _ => Look::Solid,
     }
 }
 
@@ -1777,6 +1827,56 @@ mod tests {
             }
             _ => None,
         })
+    }
+
+    #[test]
+    fn labels_of_the_focus_chart_have_the_colors_of_their_lines() {
+        let mut history = History::new(Duration::from_secs(60));
+        for second in 0..30 {
+            let mut sample = SystemSample {
+                elapsed: f64::from(second),
+                ..Default::default()
+            };
+            sample.cpu.kernel = Some(5.0);
+            sample.cpu.temperature = Some(60.0);
+            sample.memory.committed = Some(1);
+            sample.memory.commit_limit = Some(2);
+            history.push(sample, Duration::from_secs(1));
+        }
+        let colors = |focus: Resource| {
+            let mut harness = egui_kittest::Harness::new_ui(|ui: &mut Ui| {
+                let chart = Chart {
+                    history: &history,
+                    devices: &Devices::default(),
+                    palette: &theme::palette(ui),
+                    kind: ChartKind::Focus,
+                    shown: &[focus],
+                    focus,
+                    sort: SortKey::Cpu,
+                    seconds: 30.0,
+                    marks: &[],
+                    titles: &Titles::new(),
+                };
+                chart.show(ui, vec2(600.0, 300.0), &mut Review::default());
+            });
+            harness.run();
+            let palette = theme::palette_of(&harness.ctx, true);
+            let shapes = harness.output().shapes.iter();
+            let texts = shapes.filter_map(|shape| match &shape.shape {
+                Shape::Text(text) => {
+                    let color = text.galley.job.sections.first()?.format.color;
+                    Some((text.galley.text().to_owned(), color))
+                }
+                _ => None,
+            });
+            (palette, texts.collect::<HashMap<_, _>>())
+        };
+        let (palette, cpu) = colors(Resource::Cpu);
+        assert_eq!(cpu.get("CPU"), Some(&palette.readout.cpu));
+        assert_eq!(cpu.get("Kernel"), Some(&palette.readout.cpu));
+        assert_eq!(cpu.get("Temperature"), Some(&palette.temperature));
+        let (palette, memory) = colors(Resource::Memory);
+        assert_eq!(memory.get("In use"), Some(&palette.text));
     }
 
     #[test]

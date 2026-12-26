@@ -5,14 +5,14 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use eframe::egui::{Button, Context, Id, Modal, RichText, Ui, vec2};
+use eframe::egui::{Button, Context, Id, RichText, Ui, vec2};
 use resourcemon_core::{History, ProcessSample};
 use resourcemon_monitor::csv;
 
 use crate::{
     activity::{Activity, Tab},
     background::Task,
-    format,
+    dialog, format,
     resources::Devices,
     settings, theme,
 };
@@ -79,7 +79,7 @@ impl Export {
             Some(Err(error)) => self.message = Some(tf!("Not exported: {error}", error)),
             Some(Ok(None)) | None => {}
         }
-        let modal = Modal::new(Id::unique("export")).show(ctx, |ui| {
+        let modal = dialog::modal(ctx, Id::unique("export")).show(ctx, |ui| {
             ui.set_width(400.0);
             ui.label(RichText::new(tr("Export CSV")).font(theme::semibold(18.0)));
             ui.add_space(8.0);

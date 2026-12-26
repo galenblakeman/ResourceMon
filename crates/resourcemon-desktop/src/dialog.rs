@@ -1,8 +1,11 @@
 //! Opens the app's other windows in the middle of it.
 
 use eframe::egui::{
-    Context, Id, Rect, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2,
+    Context, Frame, Id, Margin, Modal, Rect, Ui, Vec2, ViewportBuilder, ViewportCommand,
+    ViewportId, pos2, vec2,
 };
+
+use crate::theme;
 
 /// Where the app is. In pixels, as points differ between screens.
 #[derive(Clone, Copy)]
@@ -65,6 +68,16 @@ pub fn follow(ctx: &Context, frame: &eframe::Frame, shown: bool) {
         }
     });
     ctx.data_mut(|data| data.insert_temp(Id::NULL, place));
+}
+
+/// A question or a note inside the window, in the color of the app's other windows.
+pub fn modal(ctx: &Context, id: Id) -> Modal {
+    let style = ctx.global_style();
+    let palette = theme::palette_of(ctx, style.visuals.dark_mode);
+    let frame = Frame::popup(&style)
+        .fill(palette.surface)
+        .inner_margin(Margin::symmetric(16, 10));
+    Modal::new(id).frame(frame)
 }
 
 /// Shows a window with this size in points and the smallest one. It is placed only when it opens.

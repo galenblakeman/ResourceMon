@@ -66,7 +66,9 @@ the owner has not used both side by side for a time, so none counts yet:
 On 2026-12-26 the main windows of both apps were photographed at one size, in the dark theme and at the same time. For WinMon
 that was the list Processes; its other lists were compared with the pictures in its documentation. The twelve themes with
 names were compared with WinMon's own pictures of them, and light at 600 points. The colors of the other windows are from its code.
-Not compared: Preferences and the smaller windows in themes other than dark.
+Preferences, the performance tests, Hardware Info, Memory growth, the guide, the shortcuts and About were photographed in
+Slate, Light, Copper, Candy and Porcelain, and compared with WinMon's code and its pictures of Preferences.
+Not compared: these windows in the other themes, and with a picture or glass behind the main window.
 
 | Area | WinMon | ResourceMon | Decision |
 | --- | --- | --- | --- |
@@ -85,6 +87,8 @@ Not compared: Preferences and the smaller windows in themes other than dark.
 | GPU use of a process without any | "—" | "0.0%". Windows lists only processes that use a GPU, so the others use none | keep ours |
 | Network among the details | Received in this session | The same. The hint also has what was sent, and both since the adapter started. The CLI and the MCP server give only the latter, as they have no session | match, new |
 | Space left of the charts | As wide as the widest label of the scale (`CpuGraph.Plot`) | The same, also in Longer trends and the performance tests | match, new |
+| Keyboard shortcuts | A window with groups, the keys at the right in a frame, and where to change the global one (`KeyboardShortcutsWindow.xaml`) | The same, with a few more keys. It opens in the compact view too | match, new |
+| Colors of dialogs and footers | Dialogs and the footer of Preferences like the window; bars and tables of the performance tests like a button; Save only with a colored border | The same | match, new |
 | Choices beside each other | The chosen one is filled, in a color of its own for each theme (`RangeChip` in `App.xaml`) | The same colors, also for the range of the chart | match, new |
 | Bars | The bars below the chart, with the filters and of the selected process look like section headers | The same. The last one has no reflection | match, new |
 | Names of lists that are not chosen | Brighter in four themes (`ThemeFinishes.cs`) | As bright as is needed to read them in every theme, which a test checks | match, new |

@@ -7,8 +7,9 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Button, CentralPanel, Context, DragValue, Frame, Grid, Key, Layout, Panel, Rect,
-    RichText, ScrollArea, Sense, TextEdit, TextureHandle, Ui, Vec2, ViewportId, vec2,
+    self, Align, Button, CentralPanel, Context, DragValue, Frame, Grid, Key, Layout, Margin, Panel,
+    Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextureHandle, Ui, Vec2,
+    ViewportId, vec2,
 };
 use resourcemon_core::{
     DiskSample, History, MAX_PROGRAMS, MAX_TARGETS, Metric, NetworkSample, Rule, SortKey,
@@ -356,24 +357,24 @@ impl Preferences {
                     });
             }
             let palette = theme::palette(ui);
-            Panel::left("sections")
-                .exact_size(216.0)
-                .resizable(false)
-                .frame(Frame::new().fill(palette.header).inner_margin(8))
-                .show(ui, |ui| self.sections(ui));
             Panel::bottom("save")
                 .resizable(false)
-                .frame(Frame::new().fill(palette.header).inner_margin(12))
+                .frame(
+                    Frame::new()
+                        .fill(palette.surface)
+                        .inner_margin(Margin::symmetric(20, 12)),
+                )
                 .show(ui, |ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         // A picture or palettes may still be on their way.
                         let ready = !self.files.running();
-                        let button = |ui: &mut Ui, name, draw, first| {
-                            picture_button(ui, name, draw, [false, false, first])
-                        };
-                        let enabled = ui.add_enabled_ui(ready, |ui| {
-                            button(ui, tr("Save"), pictures::save, true)
-                        });
+                        let button =
+                            |ui: &mut Ui, name, draw| picture_button(ui, name, draw, [false; 3]);
+                        let enabled =
+                            ui.add_enabled_ui(ready, |ui| button(ui, tr("Save"), pictures::save));
+                        let line = Stroke::new(1.0, palette.accent);
+                        let area = enabled.inner.rect;
+                        ui.painter().rect_stroke(area, 4, line, StrokeKind::Inside);
                         save |= enabled.inner.clicked();
                         if save && ready {
                             let refused = self.check();
@@ -385,7 +386,7 @@ impl Preferences {
                                 closed = Some(Closed::Saved(Box::new(settings)));
                             }
                         }
-                        if button(ui, tr("Cancel"), pictures::cancel, false).clicked() {
+                        if button(ui, tr("Cancel"), pictures::cancel).clicked() {
                             closed = Some(Closed::Cancelled);
                         }
                         if let Some(refused) = &self.refused {
@@ -396,6 +397,11 @@ impl Preferences {
                         }
                     });
                 });
+            Panel::left("sections")
+                .exact_size(216.0)
+                .resizable(false)
+                .frame(Frame::new().fill(palette.header).inner_margin(8))
+                .show(ui, |ui| self.sections(ui));
             let frame = Frame::new().fill(palette.surface).inner_margin(24);
             CentralPanel::default().frame(frame).show(ui, |ui| {
                 ScrollArea::vertical()

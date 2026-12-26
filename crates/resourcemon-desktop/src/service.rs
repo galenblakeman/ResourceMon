@@ -2,11 +2,11 @@
 
 use std::time::{Duration, Instant};
 
-use eframe::egui::{Context, Id, Modal, RichText, Ui};
+use eframe::egui::{Context, Id, RichText, Ui};
 use resourcemon_collectors::background::{Change, Live, State, ask, beside, read, state};
 use resourcemon_monitor::{format, update::Version};
 
-use crate::{background::Task, theme};
+use crate::{background::Task, dialog, theme};
 use crate::{lang::tr, tf};
 
 const READ_EVERY: Duration = Duration::from_secs(2);
@@ -68,7 +68,7 @@ impl Offer {
             Some(Err(problem)) => self.problem = Some(problem),
             None => {}
         }
-        let modal = Modal::new(Id::unique("service offer")).show(ctx, |ui| {
+        let modal = dialog::modal(ctx, Id::unique("service offer")).show(ctx, |ui| {
             ui.set_width(380.0);
             let title = tr("Update the background service?");
             ui.label(RichText::new(title).font(theme::semibold(18.0)));

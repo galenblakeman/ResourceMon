@@ -198,7 +198,7 @@ impl TestsWindow {
                     .resizable(false)
                     .frame(
                         Frame::new()
-                            .fill(palette.header)
+                            .fill(palette.control)
                             .inner_margin(Margin::symmetric(20, 14)),
                     )
                     .show(ui, |ui| open &= self.footer(ui, sample, interval));
@@ -207,7 +207,7 @@ impl TestsWindow {
                     .resizable(false)
                     .frame(
                         Frame::new()
-                            .fill(palette.header)
+                            .fill(palette.control)
                             .inner_margin(Margin::symmetric(10, 18)),
                     )
                     .show(ui, |ui| self.pages(ui));
@@ -290,6 +290,7 @@ impl TestsWindow {
             return open;
         }
         ui.horizontal(|ui| {
+            ui.visuals_mut().weak_text_color = Some(theme::palette(ui).header_weak);
             if let Some(run) = &self.run {
                 let seconds = run.started.elapsed().as_secs();
                 let step = run.progress.findings().step.clone();
@@ -838,7 +839,7 @@ fn processors(ui: &mut Ui, busy: &[f32]) {
                 });
                 let line = Stroke::new(1.0, palette.border);
                 let painter = ui.painter();
-                painter.rect(area, 4, palette.header, line, StrokeKind::Inside);
+                painter.rect(area, 4, palette.control, line, StrokeKind::Inside);
                 let inside = area.shrink2(vec2(8.0, 6.0));
                 let font = FontId::proportional(12.0);
                 painter.text(
@@ -846,7 +847,7 @@ fn processors(ui: &mut Ui, busy: &[f32]) {
                     Align2::LEFT_TOP,
                     index,
                     font.clone(),
-                    palette.weak,
+                    palette.header_weak,
                 );
                 painter.text(
                     inside.right_top(),
@@ -865,16 +866,17 @@ fn processors(ui: &mut Ui, busy: &[f32]) {
     });
 }
 
-/// Something with a border and the background of a header.
+/// Something with a border and the background of a control.
 fn card(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     let palette = theme::palette(ui);
     Frame::new()
-        .fill(palette.header)
+        .fill(palette.control)
         .stroke(Stroke::new(1.0, palette.border))
         .corner_radius(4)
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.visuals_mut().weak_text_color = Some(palette.header_weak);
             contents(ui);
         });
 }

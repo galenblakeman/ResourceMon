@@ -7,13 +7,13 @@ use std::{
     time::SystemTime,
 };
 
-use eframe::egui::{self, Button, Context, Grid, Modal, RichText, Ui, ViewportCommand};
+use eframe::egui::{self, Button, Context, Grid, RichText, Ui, ViewportCommand};
 use resourcemon_collectors::{Change, Priority, change};
 use resourcemon_core::{ProcessKey, ProcessSample};
 
 use crate::{
     background::Task,
-    format, theme,
+    dialog, format, theme,
     widgets::{Check, default_button},
 };
 use crate::{lang::tr, tf};
@@ -205,7 +205,7 @@ impl Controls {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
-        let modal = Modal::new(egui::Id::unique("control dialog")).show(ctx, |ui| {
+        let modal = dialog::modal(ctx, egui::Id::unique("control dialog")).show(ctx, |ui| {
             ui.set_width(420.0);
             let open = self.content(ui, &mut dialog);
             if let Some(problem) = &self.problem {

@@ -7,8 +7,8 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Button, Color32, ComboBox, Frame, Grid, Key, Label, Layout, Modal, Rect, RichText,
-    Role, ScrollArea, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
+    self, Align, Button, Color32, ComboBox, Frame, Grid, Key, Label, Layout, Rect, RichText, Role,
+    ScrollArea, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use egui_extras::{Column, TableBuilder};
 use resourcemon_collectors::Identity;
@@ -22,7 +22,7 @@ use crate::{
     background::Task,
     chart::{below, usage_text},
     control::{Choice, Controls},
-    format,
+    dialog, format,
     popout::{self, PopOut},
     settings::ListChoices,
     theme, tour,
@@ -1046,7 +1046,7 @@ impl ProcessPage {
         let Some(dialog) = &mut self.dialog else {
             return;
         };
-        let modal = Modal::new(egui::Id::unique("process dialog"));
+        let modal = dialog::modal(ui.ctx(), egui::Id::unique("process dialog"));
         let modal = modal.show(ui.ctx(), |ui| {
             ui.set_width(420.0);
             match dialog {

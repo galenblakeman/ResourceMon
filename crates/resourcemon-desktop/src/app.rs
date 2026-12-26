@@ -6,8 +6,8 @@ use std::{path::Path, sync::Arc};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use eframe::egui::{
-    self, Align, Button, Frame, Grid, Key, KeyboardShortcut, Layout, MenuBar, Modal, Modifiers,
-    Panel, RichText, ScrollArea, Stroke, Ui, Vec2, ViewportCommand, vec2,
+    self, Align, Button, Frame, Key, KeyboardShortcut, Layout, MenuBar, Modifiers, Panel, Stroke,
+    Ui, Vec2, ViewportCommand, vec2,
 };
 use resourcemon_core::{History, ProcessSample, Sampler, SamplerStatus, SystemInfo, SystemSample};
 use resourcemon_monitor::{probe, report};
@@ -32,6 +32,7 @@ use crate::{
     processes::ProcessPage,
     resources::Devices,
     settings::{self, Settings, Store, Theme},
+    shortcuts,
     theme::{self, Surroundings},
     title::{self, Title},
     tour::{self, Topic, Tour},
@@ -39,20 +40,19 @@ use crate::{
     updates::Updates,
 };
 use crate::{
-    dashboard::{NEXT_LIST, PREVIOUS_LIST},
     lang::tr,
     tf,
-    widgets::{Check, default_button, dialog_open},
+    widgets::{Check, dialog_open},
 };
 
-const GUIDE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F1);
-const PREFERENCES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
-const HISTORY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F7);
+pub const GUIDE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F1);
+pub const PREFERENCES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
+pub const HISTORY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F7);
 /// What opened History before it had WinMon's key. macOS hides the app with it.
 const HISTORY_TOO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::H);
 pub const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
-const EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
-const HARDWARE: KeyboardShortcut =
+pub const EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
+pub const HARDWARE: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::I);
 pub const ASK: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::A);
@@ -100,7 +100,7 @@ pub struct App {
     pub searching: bool,
     /// Whether a narrow window shows the row of the search.
     pub search_open: bool,
-    /// Whether the keyboard shortcuts are shown.
+    /// Whether the window with the keyboard shortcuts is open.
     shortcuts: bool,
     /// The CSV dialog, while it is open.
     export: Option<Export>,
@@ -392,6 +392,7 @@ impl App {
             || self.tests.is_some()
             || self.guide
             || self.growth
+            || self.shortcuts
             || self.about.is_some()
     }
 
@@ -586,7 +587,7 @@ impl App {
     fn show_tour(&mut self, ui: &Ui) {
         let ctx = ui.ctx();
         let Some(tour) = &mut self.tour else { return };
-        let free = !self.shortcuts && !egui::Popup::is_any_open(ctx);
+        let free = !egui::Popup::is_any_open(ctx);
         let escape = free && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
         if self.store.settings.compact || escape || !tour.show(ui, &mut self.store.settings) {
             let tour = self.tour.take();
@@ -643,7 +644,7 @@ impl App {
             });
         });
         // These are shown inside the window, where only the whole one has room for them.
-        if self.shortcuts || self.tour.is_some() || self.export.is_some() {
+        if self.tour.is_some() || self.export.is_some() {
             chosen = false;
         }
         if chosen != self.store.settings.compact {
@@ -829,6 +830,8 @@ impl App {
                 self.open_guide(ui.ctx());
             }
             if ui.button(tr("Keyboard shortcuts")).clicked() {
+                let id = shortcuts::id();
+                ui.ctx().send_viewport_cmd_to(id, ViewportCommand::Focus);
                 self.shortcuts = true;
             }
             if ui.button(tr("About ResourceMon")).clicked() {
@@ -866,105 +869,20 @@ impl App {
     fn dialogs(&mut self, ui: &mut Ui) {
         // The compact window has no room for it.
         #[cfg(windows)]
-        if !self.shortcuts && !self.store.settings.compact && self.service.show(ui.ctx()) {
+        if !self.store.settings.compact && self.service.show(ui.ctx()) {
             self.store.settings.service_offered = env!("CARGO_PKG_VERSION").into();
             self.store.save();
         }
-        if !self.shortcuts {
-            return;
-        }
-        let keys = [OPEN, history::SAVE, NEXT_LIST, PREVIOUS_LIST];
-        let [open, save, next, previous] = keys.map(|key| ui.ctx().format_shortcut(&key));
-        let modal = Modal::new(egui::Id::unique("dialog")).show(ui.ctx(), |ui| {
-            ui.set_width(340.0);
-            let title = tr("Keyboard shortcuts");
-            ui.label(RichText::new(title).font(theme::semibold(18.0)));
-            ui.add_space(8.0);
-                    let list = Grid::new("shortcuts").spacing([24.0, 6.0]);
-                    let area = ScrollArea::vertical().max_height(ui.ctx().content_rect().height() - 160.0);
-                    area.show(ui, |ui| list.show(ui, |ui| {
-                        let group = |ui: &mut Ui, name: &str| {
-                            ui.label(RichText::new(name).font(theme::semibold(14.0)));
-                            ui.end_row();
-                        };
-                        group(ui, tr("Main window"));
-                        for (shortcut, action) in [
-                            (GUIDE, tr("Open the guide")),
-                            (PREFERENCES, tr("Open Preferences")),
-                            (HISTORY, tr("Open the History window")),
-                            (EXPORT, tr("Export readings as CSV")),
-                            (OPEN, tr("Open incident…")),
-                            (HARDWARE, tr("Show what the computer is built from")),
-                            (ASK, tr("Open or close Ask AI")),
-                            (SEARCH, tr("Search the list")),
-                            (NEXT_LIST, tr("Go to the next activity panel tab")),
-                            (PREVIOUS_LIST, tr("Go to the previous activity panel tab")),
-                            (PAUSE, tr("Pause the chart, or return to live readings")),
-                        ] {
-                            ui.label(ui.ctx().format_shortcut(&shortcut));
-                            ui.label(action);
-                            ui.end_row();
-                        }
-                        let state = match self.tray.status() {
-                            tray::Status::Unavailable => tr(" (unavailable)"),
-                            tray::Status::Off | tray::Status::Ready => "",
-                        };
-                        let shortcut = &self.store.settings.shortcut;
-                        let off = shortcut == tray::OFF;
-                        ui.label(if off { tr("Off") } else { shortcut });
-                        ui.label(tf!("Show or hide the window from anywhere{state}", state));
-                        ui.end_row();
-                        for (heading, keys) in [
-                            (
-                                tr("Lists"),
-                                &[
-                                    (tr("Up, Down"), tr("Choose another row")),
-                                    (tr("Enter"), tr("Open Properties")),
-                                    (tr("Left, Right"), tr("Close or open a branch")),
-                                    (tr("Esc"), tr("Clear the activity panel search when focused")),
-                                ][..],
-                            ),
-                            (
-                                tr("When the main chart has focus"),
-                                &[
-                                    (tr("Left, Right"), tr("Select the previous or next sample")),
-                                    (tr("Ctrl+Left, Ctrl+Right"), tr("Jump to the previous or next marker")),
-                                    (tr("Home"), tr("Jump to the earliest visible sample")),
-                                    (tr("Esc, End"), tr("Return the chart to live readings")),
-                                ],
-                            ),
-                            (
-                                tr("History"),
-                                &[
-                                    (&open, tr("Open incident…")),
-                                    (&save, tr("Save 30 seconds on each side of the moment")),
-                                    (tr("Ctrl+Left, Ctrl+Right"), tr("Jump to the previous or next event on the focused timeline")),
-                                    (tr("Home, End"), tr("Go to the first or the last reading")),
-                                ],
-                            ),
-                            (
-                                tr("Preferences"),
-                                &[
-                                    (&next, tr("Go to the next section")),
-                                    (&previous, tr("Go to the previous section")),
-                                    (tr("Enter"), tr("Save")),
-                                ],
-                            ),
-                        ] {
-                            group(ui, heading);
-                            for (key, action) in keys {
-                                ui.label(*key);
-                                ui.label(*action);
-                                ui.end_row();
-                            }
-                        }
-                    }));
-            ui.add_space(8.0);
-            ui.vertical_centered(|ui| default_button(ui, tr("Close")).clicked())
-                .inner
-        });
-        if modal.inner || modal.should_close() {
-            self.shortcuts = false;
+        if self.shortcuts {
+            let state = match self.tray.status() {
+                tray::Status::Unavailable => tr(" (unavailable)"),
+                tray::Status::Off | tray::Status::Ready => "",
+            };
+            let shortcut = match self.store.settings.shortcut.as_str() {
+                tray::OFF => tr("Off"),
+                shortcut => shortcut,
+            };
+            self.shortcuts = shortcuts::show(ui.ctx(), &format!("{shortcut}{state}"));
         }
     }
 
@@ -2343,18 +2261,33 @@ mod tests {
         harness.key_press(Key::F8);
         harness.get_by_label("alpha").click();
         harness.run_steps(2);
-        harness.get_by_label("Help").click();
-        harness.run_steps(2);
-        harness.get_by_label("Keyboard shortcuts").click();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::E);
         harness.run_steps(4);
+        assert!(harness.state().export.is_some());
         harness.key_press(Key::ArrowDown);
         harness.run_steps(2);
         let selected = harness.state().process_page.selected_program();
         assert_eq!(selected.map(|name| &**name), Some("alpha"));
         harness.key_press(Key::Escape);
         harness.run_steps(3);
-        assert!(harness.query_by_label("Close").is_none());
+        assert!(harness.state().export.is_none());
         assert!(harness.state().review.paused(), "the moment stays");
+    }
+
+    #[test]
+    fn the_shortcuts_have_a_window_that_names_them_all() {
+        let mut harness = harness(vec![full(0.0, programs())]);
+        harness.run_steps(3);
+        harness.get_by_label("Help").click();
+        harness.run_steps(2);
+        harness.get_by_label("Keyboard shortcuts").click();
+        harness.run_steps(4);
+        for name in ["Global", "Main window", "Open Properties", "Ctrl+Shift+Tab"] {
+            assert!(harness.query_all_by_label(name).next().is_some(), "{name}");
+        }
+        harness.key_press(Key::Escape);
+        harness.run_steps(3);
+        assert!(!harness.state().shortcuts);
     }
 
     #[test]

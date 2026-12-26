@@ -62,7 +62,7 @@ pub struct Palette {
     pub card: Color32,
     /// Behind the contents of the other windows, which are never translucent.
     pub surface: Color32,
-    control: Color32,
+    pub control: Color32,
     pub border: Color32,
     pub text: Color32,
     pub weak: Color32,
@@ -130,6 +130,7 @@ impl Palette {
                 finish.muted,
                 &[
                     (finish.header, quiet),
+                    (finish.raised, 4.75),
                     (sheen(finish).unwrap_or(finish.header), quiet),
                 ],
                 light,
@@ -435,8 +436,12 @@ pub fn contrast_finish(colors: &ContrastColors) -> Finish {
 
 /// The colors in use.
 pub fn palette(ui: &egui::Ui) -> Arc<Palette> {
-    let id = Id::unique(("palette", ui.visuals().dark_mode));
-    ui.data(|data| data.get_temp(id)).unwrap_or_default()
+    palette_of(ui.ctx(), ui.visuals().dark_mode)
+}
+
+pub fn palette_of(ctx: &egui::Context, dark: bool) -> Arc<Palette> {
+    let id = Id::unique(("palette", dark));
+    ctx.data(|data| data.get_temp(id)).unwrap_or_default()
 }
 
 /// Whether Windows can blur what is behind a window: from Windows 11 version 22H2.
@@ -727,6 +732,7 @@ mod tests {
                         check("quiet header", palette.header_weak, header);
                     }
                     check("control", palette.text, palette.control);
+                    check("quiet control", palette.header_weak, palette.control);
                     check("hover", palette.text, palette.hover);
                     check("card", palette.text, palette.card);
                     check("weak card", palette.weak, palette.card);

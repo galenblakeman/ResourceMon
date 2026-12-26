@@ -8,8 +8,8 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Frame, Grid, Key, Label, Layout, Modal, Rect, RichText, ScrollArea, Sense,
-    TextEdit, Ui, UiBuilder, vec2,
+    self, Align, Frame, Grid, Key, Label, Layout, Rect, RichText, ScrollArea, Sense, TextEdit, Ui,
+    UiBuilder, vec2,
 };
 use egui_extras::{Column, TableBuilder};
 use resourcemon_collectors::ServiceAction;
@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     background::Task,
     chart::{Titles, usage_text},
-    format,
+    dialog, format,
     processes::{Recent, branch, on_selection, open_location, pin, small_chart},
     resources::Resource,
     settings::ListChoices,
@@ -766,17 +766,20 @@ impl Activity {
             let mut go = question.is_none();
             let mut stay = false;
             if let Some((title, risk, button)) = question {
-                let modal = Modal::new(egui::Id::unique("service question")).show(ui.ctx(), |ui| {
-                    ui.set_width(420.0);
-                    ui.label(RichText::new(title).font(theme::semibold(18.0)));
-                    ui.add_space(8.0);
-                    ui.label(risk);
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        stay = !default_button(ui, tr("Cancel")).clicked();
-                        go = ui.button(button).clicked();
-                    });
-                });
+                let modal = dialog::modal(ui.ctx(), egui::Id::unique("service question")).show(
+                    ui.ctx(),
+                    |ui| {
+                        ui.set_width(420.0);
+                        ui.label(RichText::new(title).font(theme::semibold(18.0)));
+                        ui.add_space(8.0);
+                        ui.label(risk);
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            stay = !default_button(ui, tr("Cancel")).clicked();
+                            go = ui.button(button).clicked();
+                        });
+                    },
+                );
                 stay &= !modal.should_close();
             }
             if go {
@@ -806,12 +809,13 @@ impl Activity {
             }
         }
         if let Some(problem) = &self.problem {
-            let modal = Modal::new(egui::Id::unique("service problem")).show(ui.ctx(), |ui| {
-                ui.set_width(420.0);
-                ui.label(problem);
-                ui.add_space(10.0);
-                default_button(ui, tr("Close")).clicked()
-            });
+            let modal =
+                dialog::modal(ui.ctx(), egui::Id::unique("service problem")).show(ui.ctx(), |ui| {
+                    ui.set_width(420.0);
+                    ui.label(problem);
+                    ui.add_space(10.0);
+                    default_button(ui, tr("Close")).clicked()
+                });
             if modal.inner || modal.should_close() {
                 self.problem = None;
             }
@@ -929,20 +933,21 @@ impl Activity {
             });
         }
         if self.resetting {
-            let modal = Modal::new(egui::Id::unique("reset usage")).show(ui.ctx(), |ui| {
-                ui.set_width(380.0);
-                ui.label(tr(
-                    "Clear all usage totals and start counting again from now?",
-                ));
-                ui.label(RichText::new(tr("Counts from now on. What is saved stays.")).weak());
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    let cancel = default_button(ui, tr("Cancel")).clicked();
-                    reset = ui.button(tr("Reset")).clicked();
-                    cancel || reset
-                })
-                .inner
-            });
+            let modal =
+                dialog::modal(ui.ctx(), egui::Id::unique("reset usage")).show(ui.ctx(), |ui| {
+                    ui.set_width(380.0);
+                    ui.label(tr(
+                        "Clear all usage totals and start counting again from now?",
+                    ));
+                    ui.label(RichText::new(tr("Counts from now on. What is saved stays.")).weak());
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        let cancel = default_button(ui, tr("Cancel")).clicked();
+                        reset = ui.button(tr("Reset")).clicked();
+                        cancel || reset
+                    })
+                    .inner
+                });
             self.resetting = !(modal.inner || modal.should_close());
         }
         if reset {
@@ -1659,7 +1664,7 @@ impl ListPage {
             self.properties = false;
             return;
         };
-        let modal = Modal::new(egui::Id::unique(("properties", self.first)));
+        let modal = dialog::modal(ui.ctx(), egui::Id::unique(("properties", self.first)));
         let modal = modal.show(ui.ctx(), |ui| {
             ui.set_width(460.0);
             ui.label(RichText::new(&item.name).font(theme::semibold(18.0)));

@@ -31,6 +31,7 @@ mod reliability;
 #[cfg(windows)]
 mod service;
 mod settings;
+mod shortcuts;
 mod theme;
 mod title;
 mod tour;

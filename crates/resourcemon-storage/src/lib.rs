@@ -10,4 +10,4 @@ mod merge;
 
 pub use database::{Bounds, Kinds};
 pub use recording::{Header, MAX_EVENTS, Recording};
-pub use storage::{Growing, KEPT_DAYS, Reader, Storage, USAGE_DAYS, background};
+pub use storage::{FILE, Growing, KEPT_DAYS, Reader, Storage, USAGE_DAYS, background};

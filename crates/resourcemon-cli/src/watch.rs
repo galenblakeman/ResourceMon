@@ -30,11 +30,13 @@ use resourcemon_core::{
 use resourcemon_monitor::{
     Devices, Monitoring, Resource, format, hardware,
     recent::Recent,
+    recorder::Recorder,
     report::{self, Page, SERVICE_SORTS, SORTS, USAGE_SORTS, UsageAsked},
     saved::Saved,
     settings,
 };
 
+use resourcemon_storage::Storage;
 use serde_json::{Value, json};
 
 use crate::{INTERVAL, first, text};
@@ -50,6 +52,8 @@ const SMALLEST: (u16, u16) = (60, 14);
 const MAX_FILTER: usize = 256;
 /// More pins than anyone sets, so that a broken file cannot fill the memory.
 const MAX_PINS: usize = 200;
+/// Programs that had a window, for lists that show only those.
+const MAX_APPS: usize = 4_096;
 /// How many rows M shows, one after the other. Zero is all.
 const TOPS: [usize; 6] = [0, 5, 10, 15, 20, 50];
 /// For how many seconds before a past moment usage is added up.
@@ -82,16 +86,16 @@ const HELP: &str = "\
 F1 to F5, Tab    Processes, Services, Connections, Usage, Hardware
 1 to 9           Sort by the column with that number. Again: the other way round for processes, and by the
                  number of all connections for those
-/                Search. Enter keeps the text, Esc clears it
+/                Search. Enter keeps the text, Esc goes back to the one before. Later, Esc clears it
 Up, Down, Page Up, Page Down, Home, End
                  Choose a row
 Enter            Details of the row, with the columns that do not fit
 Space            Pause, and go on
-[ and ]          One reading back or forward. { and } move a minute
+[ and ]          One reading back or forward. { and }, or Alt+Left and Alt+Right, move a minute
 G                Processes: one row for each program
 T                Processes: each below the one that started it
 Left, Right      Processes, in the tree: close or open the branch of the row
-A                Processes: only those with a window
+A                Processes, Connections, Usage: only programs with a window
 P, N             Pin the program or service of the row, and show only pinned ones
 M                How many rows: all, 5, 10, 15, 20 or 50. Pinned ones come on top of that
 S                Services: all, running or stopped
@@ -101,8 +105,10 @@ U                Usage of a past moment: of the minute, 5 or 30 minutes before.
                  Connections: what was received and sent in that time, or since the monitor started
 Q                Quit
 
-What programs receive and send is only known with the background service for Windows, which the app
-installs in its Preferences.
+What programs receive and send is only known with the background service for Windows. The command
+`resourcemon background install` installs it, and so do the Preferences of the app.
+
+The small charts show one reading for each column. Below each is its time and its scale.
 
 Nothing here changes the computer. Services and connections are kept for two minutes, usage and the
 busiest processes for 30. The list, its order, its pins and what it shows are remembered when you
@@ -127,7 +133,7 @@ pub struct Watch {
     /// Each process below the one that started it
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     tree: Option<bool>,
-    /// Only processes with a window
+    /// Only programs with a window, in processes, connections or usage
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     apps_only: Option<bool>,
     /// How many rows to show. 0 shows all
@@ -142,6 +148,9 @@ pub struct Watch {
     /// Without colors, as with the variable NO_COLOR
     #[arg(long)]
     no_color: bool,
+    /// Also save history, trends and usage, as the app does while it is open. Its preferences choose which of them
+    #[arg(long)]
+    record: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
@@ -229,6 +238,10 @@ struct Monitor {
     tops: [usize; 5],
     /// Tabs that show only what is pinned.
     pinned_only: [bool; 5],
+    /// Tabs that show only programs with a window.
+    apps_only: [bool; 5],
+    /// Programs that had a window, as the lists name them. Empty where that is not known.
+    windowed: HashSet<String>,
     pinned_services: HashSet<Arc<str>>,
     /// A place in [`PERIODS`].
     period: usize,
@@ -243,11 +256,14 @@ struct Monitor {
     list: List,
     selected: Option<String>,
     table: TableState,
-    editing: bool,
+    /// The search before the one that is typed now.
+    editing: Option<String>,
     /// A page over everything, with the first line that it shows.
     page: Option<(String, String, u16)>,
     /// Rows that fit, from the last drawing.
     height: usize,
+    /// Saves history, if that was asked for.
+    recorder: Option<Recorder>,
 }
 
 /// Runs until someone quits.
@@ -259,7 +275,9 @@ pub fn run(chosen: &Watch) -> Result<String, String> {
                 .into(),
         );
     }
+    let recorder = chosen.record.then(|| record(&Saved::open()?)).transpose()?;
     let (mut monitor, file) = open(chosen, Saved::open().ok())?;
+    monitor.recorder = recorder;
     let before = monitor.choices();
     let create = || SystemCollector::new().expect("this operating system is not supported");
     let sampler = Sampler::start(INTERVAL, create, || {}).map_err(|error| error.to_string())?;
@@ -270,12 +288,30 @@ pub fn run(chosen: &Watch) -> Result<String, String> {
         ready.then(event::read).transpose()
     });
     ratatui::restore();
+    monitor.stop_recording();
     let file = file.filter(|_| !chosen.no_save);
     let kept = file.map_or(Ok(()), |file| remember(&file, &before, &monitor.choices()));
     if let Err(error) = kept {
         eprintln!("What the monitor shows could not be remembered: {error}.");
     }
     ended.map(|()| String::new())
+}
+
+/// What saves history beside the app's own. Fails if it could not save anything.
+fn record(saved: &Saved) -> Result<Recorder, String> {
+    let settings = &saved.settings;
+    if !(settings.keep_history || settings.keep_trends || settings.keep_usage) {
+        return Err(
+            "Nothing is recorded, because the preferences of the app turn it all off.".into(),
+        );
+    }
+    let storage = Storage::open(&saved.folder, saved.beside.clone(), || {});
+    // It answers once the database is open, or not at all without one.
+    if storage.growing().recv().is_err() {
+        let problem = storage.notice();
+        return Err(problem.unwrap_or("History could not be saved.".into()));
+    }
+    Ok(Recorder::new(storage))
 }
 
 /// The monitor as it was the last time, and the file that remembers it.
@@ -367,7 +403,6 @@ impl Monitor {
                 view,
                 sort,
                 descending: is("descending").unwrap_or(true),
-                windowed_only: chosen.apps_only.or(is("apps_only")).unwrap_or(false),
                 pinned: pins("pinned_programs"),
                 ..Default::default()
             },
@@ -377,6 +412,8 @@ impl Monitor {
                 top.min(1_000) as usize
             }),
             pinned_only: std::array::from_fn(|tab| remembered["pinned_only"][tab] == true),
+            apps_only: std::array::from_fn(|tab| remembered["apps_only"][tab] == true),
+            windowed: HashSet::new(),
             pinned_services: pins("pinned_services"),
             period: 0,
             // As in the app.
@@ -391,11 +428,18 @@ impl Monitor {
             list: List::default(),
             selected: None,
             table: TableState::default(),
-            editing: false,
+            editing: None,
             page: None,
             height: 1,
+            recorder: None,
         };
         *monitor.filter() = chosen.filter.chars().take(MAX_FILTER).collect();
+        if let Some(only) = chosen.apps_only {
+            if matches!(monitor.tab, Tab::Services | Tab::Hardware) {
+                return Err("This list has no windows to choose by.".into());
+            }
+            monitor.apps_only[monitor.tab as usize] = only;
+        }
         if let Some(top) = chosen.top {
             monitor.tops[monitor.tab as usize] = top.into();
         }
@@ -442,7 +486,7 @@ impl Monitor {
             },
             "sort": sort.map(|(name, _)| name),
             "descending": self.query.descending,
-            "apps_only": self.query.windowed_only,
+            "apps_only": self.apps_only,
             "service_sort": SERVICE_SORTS[self.service_sort],
             "service_state": self.state,
             "service_workers": self.workers,
@@ -497,6 +541,12 @@ impl Monitor {
         let processes = snapshot.processes.as_deref();
         self.traffic
             .observe(snapshot.system.elapsed, processes, INTERVAL);
+        for process in processes.unwrap_or_default() {
+            if process.windowed == Some(true) && self.windowed.len() < MAX_APPS {
+                self.windowed.insert(text::clean(&process.name));
+            }
+        }
+        self.save(&snapshot, false);
         if self.paused.is_none() {
             // Not during a pause, so that what is looked at stays.
             if self.moments.due(snapshot.system.elapsed) {
@@ -512,6 +562,41 @@ impl Monitor {
             self.refresh();
         } else {
             self.waiting = Some(snapshot);
+        }
+    }
+
+    /// Saves what the preferences of the app choose. `now` also saves what would wait for the end of its minute.
+    fn save(&mut self, snapshot: &Snapshot, now: bool) {
+        let Some(recorder) = &mut self.recorder else {
+            return;
+        };
+        let (settings, info) = (&self.settings, &snapshot.info);
+        if !now {
+            if settings.keep_trends {
+                let devices = Devices::new(settings, &snapshot.system);
+                recorder.observe(&snapshot.system, &devices, INTERVAL);
+            }
+            if settings.keep_usage {
+                let processes = snapshot.processes.as_deref();
+                recorder.count(&snapshot.system, processes, info, INTERVAL);
+            }
+        }
+        if settings.keep_history {
+            recorder.save(&self.recent.history, info, INTERVAL, now);
+        }
+    }
+
+    /// Saves the rest, and tells what went wrong.
+    fn stop_recording(&mut self) {
+        // The newest one waits during a pause.
+        if let Some(last) = self.waiting.take().or(self.latest.take()) {
+            self.save(&last, true);
+        }
+        if let Some(recorder) = self.recorder.take() {
+            if let Some(problem) = recorder.storage.problem() {
+                eprintln!("{problem}");
+            }
+            recorder.close();
         }
     }
 
@@ -567,6 +652,13 @@ impl Monitor {
         };
         let pinned = |row: &Entry| row.program.as_ref().is_some_and(|name| pins.contains(name));
         let all = list.rows.len();
+        if self.apps_only[tab] {
+            // Where windows are not known, all programs stay, as in the app.
+            let app =
+                |row: &Entry| self.windowed.is_empty() || self.windowed.contains(&row.cells[0]);
+            list.rows.retain(app);
+            list.note += ", only apps";
+        }
         let (mut rows, mut others): (Vec<_>, Vec<_>) =
             std::mem::take(&mut list.rows).into_iter().partition(pinned);
         for row in &mut rows {
@@ -651,6 +743,7 @@ impl Monitor {
             .filter
             .clone_from(&self.filters[Tab::Processes as usize]);
         query.pinned_only = self.pinned_only[Tab::Processes as usize];
+        query.windowed_only = self.apps_only[Tab::Processes as usize];
         query.top = Some(self.tops[Tab::Processes as usize]).filter(|top| *top > 0);
         let arranged = arrange(processes, &query);
         let grouped = query.view == View::Grouped;
@@ -981,10 +1074,18 @@ impl Monitor {
         if control && key.code == KeyCode::Char('c') {
             return false;
         }
-        if self.editing {
+        let minute = match key.code {
+            KeyCode::Left => Some(-60),
+            KeyCode::Right => Some(60),
+            _ => None,
+        };
+        if self.editing.is_some() {
             self.edit(key.code, control);
         } else if self.page.is_some() {
             self.turn(key.code);
+        } else if let Some(steps) = minute.filter(|_| key.modifiers.contains(KeyModifiers::ALT)) {
+            self.pause(steps);
+            self.refresh();
         } else {
             return self.command(key.code);
         }
@@ -993,11 +1094,8 @@ impl Monitor {
 
     fn edit(&mut self, key: KeyCode, control: bool) {
         match key {
-            KeyCode::Enter => self.editing = false,
-            KeyCode::Esc => {
-                self.editing = false;
-                self.filter().clear();
-            }
+            KeyCode::Enter => self.editing = None,
+            KeyCode::Esc => *self.filter() = self.editing.take().unwrap_or_default(),
             KeyCode::Backspace => {
                 self.filter().pop();
             }
@@ -1105,7 +1203,7 @@ impl Monitor {
     fn common_letter(&mut self, c: char) -> bool {
         match c {
             '?' => self.page = Some(("Keys".into(), HELP.into(), 0)),
-            '/' => self.editing = true,
+            '/' => self.editing = Some(self.filter().clone()),
             ' ' => {
                 if self.paused.take().is_none() {
                     self.pause(0);
@@ -1123,13 +1221,16 @@ impl Monitor {
         true
     }
 
-    /// Pins, and how many rows there are.
+    /// Pins, apps, and how many rows there are.
     fn row_letter(&mut self, c: char) -> bool {
         let tab = self.tab as usize;
         let can_pin = !matches!(self.tab, Tab::Usage | Tab::Hardware);
         match c {
             'n' if can_pin => self.pinned_only[tab] ^= true,
             'p' if can_pin => self.toggle_pin(),
+            'a' if !matches!(self.tab, Tab::Services | Tab::Hardware) => {
+                self.apps_only[tab] ^= true
+            }
             'm' if self.tab != Tab::Hardware => {
                 let top = &mut self.tops[tab];
                 let place = TOPS.iter().position(|known| known == top);
@@ -1161,7 +1262,6 @@ impl Monitor {
             '1'..='9' => self.query.sort_by(SORTS[c as usize - '1' as usize].1),
             'g' => self.query.view = other(View::Grouped, self.query.view),
             't' => self.query.view = other(View::Tree, self.query.view),
-            'a' => self.query.windowed_only ^= true,
             _ => return false,
         }
         true
@@ -1330,7 +1430,7 @@ impl Monitor {
             return;
         }
         let wide = area.width >= WIDE.0 && area.height >= WIDE.1;
-        let searching = self.editing || !self.filter().is_empty();
+        let searching = self.editing.is_some() || !self.filter().is_empty();
         let rows = [
             Constraint::Length(1),
             Constraint::Length(if wide { 7 } else { 5 }),
@@ -1349,7 +1449,7 @@ impl Monitor {
         }
         self.draw_tabs(frame, tabs);
         if searching {
-            let end = if self.editing { "_" } else { "" };
+            let end = if self.editing.is_some() { "_" } else { "" };
             let text = format!("Search: {}{end}", self.filter());
             frame.render_widget(Paragraph::new(text).style(self.style(ACCENT)), search);
         }
@@ -1364,16 +1464,18 @@ impl Monitor {
         frame.render_widget(Paragraph::new(self.list.note.as_str()), note);
         frame.render_widget(Paragraph::new(more).style(self.style(ACCENT)), more_at);
         // Those at the end give way first.
-        let hints: &[&str] = match (self.editing, self.tab) {
-            (true, _) => &["Enter keeps the search", "Esc clears it"],
+        let hints: &[&str] = match (self.editing.is_some(), self.tab) {
+            (true, _) => &["Enter keeps the search", "Esc goes back"],
             (_, Tab::Processes) => &["Space Pause", "G Group", "A Apps", "P Pin", "[ ] Step"],
             (_, Tab::Services) => &["Space Pause", "S Status", "W Workers", "P Pin"],
-            (_, Tab::Connections) if self.traffic.known() => &["Space Pause", "P Pin", "U Period"],
-            (_, Tab::Connections) => &["Space Pause", "P Pin"],
-            (_, Tab::Usage) => &["Space Pause", "R Reset"],
+            (_, Tab::Connections) if self.traffic.known() => {
+                &["Space Pause", "A Apps", "P Pin", "U Period"]
+            }
+            (_, Tab::Connections) => &["Space Pause", "A Apps", "P Pin"],
+            (_, Tab::Usage) => &["Space Pause", "A Apps", "R Reset"],
             (_, Tab::Hardware) => &["R Read again"],
         };
-        let always: &[&str] = if self.editing {
+        let always: &[&str] = if self.editing.is_some() {
             &[]
         } else {
             &["? Keys", "Q Quit", "/ Search", "Enter Details"]
@@ -1384,7 +1486,13 @@ impl Monitor {
     }
 
     fn draw_title(&self, frame: &mut Frame, area: Rect) {
-        let name = concat!("ResourceMon ", env!("CARGO_PKG_VERSION"));
+        let mut name = concat!("ResourceMon ", env!("CARGO_PKG_VERSION")).to_owned();
+        if let Some(recorder) = &self.recorder {
+            name += match recorder.storage.problem() {
+                Some(_) => ", recording failed",
+                None => ", recording",
+            };
+        }
         let time = self
             .shown()
             .and_then(|sample| sample.time)
@@ -1423,6 +1531,18 @@ impl Monitor {
         )
     }
 
+    /// The volume or adapter that a reading is of.
+    fn device(&self, resource: Resource) -> Option<String> {
+        let sample = self.shown()?;
+        let devices = Devices::new(&self.settings, sample);
+        let id = match resource {
+            Resource::Disk => &devices.disk(resource, sample)?.id,
+            Resource::Network => &devices.network(sample)?.id,
+            _ => return None,
+        };
+        Some(text::clean(id.trim_end_matches('\\')))
+    }
+
     /// The top of a scale for the last minute.
     fn top(&self, devices: &Devices, resource: Resource) -> f64 {
         let now = self.shown().map_or(0.0, |sample| sample.elapsed);
@@ -1435,8 +1555,11 @@ impl Monitor {
         let areas: [Rect; 5] = Layout::horizontal([Constraint::Fill(1); 5]).areas(area);
         for ((resource, name, color), area) in RESOURCES.into_iter().zip(areas) {
             let style = self.style(color);
+            let device = self.device(resource);
+            let name = device.map_or(name.into(), |device| format!("{name} ({device})"));
             let block = Block::bordered()
                 .title(name)
+                .title_bottom(self.scale(resource, area.width.saturating_sub(2)))
                 .border_style(style)
                 .title_style(style);
             let inner = block.inner(area);
@@ -1464,6 +1587,16 @@ impl Monitor {
         }
     }
 
+    /// What the chart covers: a second for each column, and from zero to where.
+    fn scale(&self, resource: Resource, columns: u16) -> String {
+        let Some(sample) = self.shown() else {
+            return String::new();
+        };
+        let devices = Devices::new(&self.settings, sample);
+        let scale = devices.unit(resource).scale(self.top(&devices, resource));
+        format!("{columns}s, {scale}")
+    }
+
     /// The last seconds, one for each column, in thousandths of the scale. Missing ones stay missing.
     fn last(&self, resource: Resource, columns: usize) -> Vec<Option<u64>> {
         let Some(sample) = self.shown() else {
@@ -1489,7 +1622,12 @@ impl Monitor {
             Line::from(vec![
                 Span::styled(format!("{name:8} "), self.style(color)),
                 Span::styled(gauge(share, 16), self.style(color)),
+                // The name comes last, so that it gives way first.
                 Span::raw(format!(" {value:>11}  {detail}")),
+                Span::raw(
+                    self.device(resource)
+                        .map_or(String::new(), |device| format!("  {device}")),
+                ),
             ])
         });
         frame.render_widget(Paragraph::new(lines.to_vec()), area);
@@ -1900,8 +2038,124 @@ mod tests {
             !monitor.key(KeyEvent::from(KeyCode::Char('q'))),
             "now it quits"
         );
+        press(&mut monitor, "/x\u{1b}");
+        assert_eq!(monitor.filter(), "q", "the search before");
         press(&mut monitor, "\u{1b}");
         assert_eq!(monitor.list.rows.len(), 2);
+    }
+
+    #[test]
+    fn connections_and_usage_can_be_only_of_apps() {
+        let mut monitor = monitor(&Watch {
+            tab: Some(Tab::Connections),
+            apps_only: Some(true),
+            ..Default::default()
+        });
+        monitor.sources.connections = connections;
+        let names = |monitor: &Monitor| -> Vec<String> {
+            let rows = monitor.list.rows.iter();
+            rows.map(|row| row.cells[0].clone()).collect()
+        };
+        let hidden = |number| ProcessSample {
+            windowed: None,
+            ..process(number, &format!("p{number}"), 1.0)
+        };
+        monitor.observe(snapshot(1, vec![hidden(1), hidden(2)]));
+        assert_eq!(names(&monitor).len(), 2, "nobody knows about windows");
+        monitor.observe(snapshot(
+            2,
+            vec![process(1, "p1", 1.0), process(2, "p2", 1.0)],
+        ));
+        assert_eq!(names(&monitor), ["p1"]);
+        assert!(monitor.list.note.contains(", only apps, 1 of 2 rows"));
+        monitor.key(KeyEvent::from(KeyCode::F(4)));
+        assert_eq!(names(&monitor).len(), 2, "each list has its own choice");
+        press(&mut monitor, "a");
+        assert_eq!(names(&monitor), ["p1"]);
+        monitor.key(KeyEvent::from(KeyCode::F(2)));
+        press(&mut monitor, "a");
+        assert_eq!(monitor.apps_only, [false, false, true, true, false]);
+        let wrong = Watch {
+            tab: Some(Tab::Services),
+            apps_only: Some(true),
+            ..Default::default()
+        };
+        let sources = monitor.sources;
+        assert!(Monitor::new(&wrong, &Value::Null, Monitoring::default(), sources).is_err());
+    }
+
+    #[test]
+    fn charts_tell_their_device_and_scale() {
+        use resourcemon_core::{DiskSample, NetworkSample};
+        let mut monitor = monitor(&Watch::default());
+        let mut first = snapshot(1, Vec::new());
+        first.system.disks = vec![DiskSample {
+            id: "C:\\".into(),
+            ..Default::default()
+        }];
+        first.system.networks = vec![NetworkSample {
+            id: "Ethernet".into(),
+            receive: Some(1_500_000.0),
+            ..Default::default()
+        }];
+        monitor.observe(first);
+        let wide = screen(&mut monitor, 125, 30);
+        for text in [
+            "Disk (C:)",
+            "Network (Ethernet)",
+            "23s, 0–100%",
+            "23s, 0–2 MB/s",
+        ] {
+            assert!(wide.contains(text), "{text}: {wide}");
+        }
+        let narrow = screen(&mut monitor, 80, 24);
+        assert!(
+            narrow.contains("  C:") && narrow.contains("  Ethernet"),
+            "{narrow}"
+        );
+    }
+
+    #[test]
+    fn it_records_what_the_preferences_choose() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut saved = Saved::at(&folder.path().join("settings.toml")).unwrap();
+        let off = Monitoring {
+            keep_trends: false,
+            keep_usage: false,
+            ..Monitoring::default()
+        };
+        let on = std::mem::replace(&mut saved.settings, off);
+        assert!(record(&saved).is_err(), "nothing is to be kept");
+        saved.settings = on;
+        saved.settings.keep_history = true;
+        let mut one = monitor(&Watch::default());
+        one.settings = saved.settings.clone();
+        one.recorder = Some(record(&saved).unwrap());
+        let second = record(&saved).err().unwrap();
+        assert!(second.contains("another ResourceMon"), "{second}");
+        let start = SystemTime::now() - Duration::from_secs(150);
+        let at = |second: u32| {
+            let mut snapshot = snapshot(second, vec![process(1, "a", 5.0)]);
+            snapshot.system.time = Some(start + Duration::from_secs(second.into()));
+            snapshot
+        };
+        for second in 1..=130 {
+            one.observe(at(second));
+        }
+        press(&mut one, " ");
+        one.observe(at(131));
+        assert!(screen(&mut one, 80, 24).contains(", recording "));
+        one.stop_recording();
+        let reader = saved.reader().unwrap();
+        let samples = reader.restore(start, SystemTime::now()).unwrap().samples;
+        assert_eq!(
+            samples.len(),
+            131,
+            "also the one that came during the pause"
+        );
+        assert!(reader.trends("cpu_percent", 0).unwrap().len() >= 2);
+        let used = reader.usage(0, i64::MAX).unwrap();
+        assert!(used.programs.contains_key("a"));
     }
 
     #[test]
@@ -1931,6 +2185,14 @@ mod tests {
         monitor.key(KeyEvent::from(KeyCode::F(1)));
         press(&mut monitor, " ");
         assert_eq!(monitor.list.rows[0].cells[0], "p6");
+        for second in 7..=90 {
+            monitor.observe(snapshot(second, Vec::new()));
+        }
+        let minute = |code| KeyEvent::new(code, KeyModifiers::ALT);
+        monitor.key(minute(KeyCode::Left));
+        assert_eq!(monitor.shown().unwrap().elapsed, 30.0);
+        monitor.key(minute(KeyCode::Right));
+        assert_eq!(monitor.shown().unwrap().elapsed, 90.0);
     }
 
     #[test]
@@ -2148,19 +2410,19 @@ mod tests {
 
         let second = start(&Watch::default());
         assert!(second.tab == Tab::Services && second.query.view == View::Tree);
-        assert!(second.query.windowed_only && !second.workers);
+        assert!(second.apps_only[0] && !second.workers);
         assert!(second.query.pinned.contains("secret"), "a pin stays");
         assert_eq!(second.tops, [5, 0, 0, 0, 0]);
         assert_eq!((second.service_sort, second.state), (3, Some(RUNNING)));
         assert_eq!(second.query.sort, SortKey::Cpu, "that was only an option");
         let other = start(&Watch {
-            tab: Some(Tab::Usage),
+            tab: Some(Tab::Processes),
             tree: Some(false),
             apps_only: Some(false),
             ..Default::default()
         });
-        assert!(other.tab == Tab::Usage && other.query.view == View::Individual);
-        assert!(!other.query.windowed_only);
+        assert!(other.tab == Tab::Processes && other.query.view == View::Individual);
+        assert_eq!(other.apps_only, [false; 5]);
 
         fs::write(&file, r#"{"tab": 5, "sort": "none", "view": []}"#).unwrap();
         assert!(start(&Watch::default()).tab == Tab::Processes);

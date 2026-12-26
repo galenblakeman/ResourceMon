@@ -140,7 +140,11 @@ in the panel deletes them.
 
 `resourcemon` alone opens a monitor in the terminal. Press ? there for its keys, such as T for a tree of processes, and
 F1 to F5 for its tabs. With the background service, Connections shows what each program received and sent. When you quit, it remembers your pins and what you changed with a key, but not searches. `resourcemon
-watch --reset` forgets them. `resourcemon help` lists the other commands, and `--json` gives answers for other programs.
+watch --reset` forgets them, and `resourcemon watch --record` saves history while the app is closed. `resourcemon help` lists the other commands, and `--json` gives answers for other programs.
+
+`resourcemon traffic` adds up what each program receives and sends for 20 seconds. It needs the background service, which
+`resourcemon background install` installs. `--file` lets `history`, `moment`, `trends`, `usage-history` and `export` read a
+copy of `history.db` from another computer.
 
 `resourcemon capture` watches for one thing, such as high CPU usage or the end of a program, and saves an incident file.
 Ctrl+C stops it, and an incident that is still being recorded is saved with what there is. It only asks

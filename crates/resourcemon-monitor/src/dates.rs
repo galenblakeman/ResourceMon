@@ -21,9 +21,14 @@ pub fn today() -> Date {
         .date()
 }
 
+/// The local day of a time.
+pub fn day(time: SystemTime) -> Option<Date> {
+    let time = Timestamp::try_from(time).ok()?;
+    Some(time.to_zoned_datetime(TimeZone::system()).date())
+}
+
 pub fn is_today(time: SystemTime) -> bool {
-    let time = Timestamp::try_from(time);
-    time.is_ok_and(|time| time.to_zoned_datetime(TimeZone::system()).date() == today())
+    day(time) == Some(today())
 }
 
 pub fn days_before(date: Date, days: u32) -> Date {
@@ -32,7 +37,12 @@ pub fn days_before(date: Date, days: u32) -> Date {
 
 /// The last hours, with the present one.
 pub fn last_hours(hours: u32) -> (i64, i64) {
-    let end = milliseconds(SystemTime::now()).div_euclid(HOUR) + 1;
+    hours_until(SystemTime::now(), hours)
+}
+
+/// Whole hours up to and with the one of a time.
+pub fn hours_until(time: SystemTime, hours: u32) -> (i64, i64) {
+    let end = milliseconds(time).div_euclid(HOUR) + 1;
     (end - i64::from(hours), end)
 }
 

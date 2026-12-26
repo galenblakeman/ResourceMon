@@ -6,9 +6,9 @@ use std::{
 };
 
 use resourcemon_core::{History, SystemSample};
-use resourcemon_storage::Reader;
+use resourcemon_storage::{FILE, Reader};
 
-use crate::{Devices, Monitoring, settings};
+use crate::{Devices, Monitoring, measures::time, settings};
 
 /// The longest time of detailed history that is kept.
 pub const MAX_DETAIL: Duration = Duration::from_secs(3_600);
@@ -18,6 +18,8 @@ pub struct Saved {
     pub folder: PathBuf,
     /// The folder of the background service.
     pub beside: Option<PathBuf>,
+    /// Another history than that of the app and the service.
+    pub file: Option<PathBuf>,
     pub settings: Monitoring,
 }
 
@@ -38,8 +40,39 @@ impl Saved {
         Ok(Self {
             folder,
             beside: None,
+            file: None,
             settings,
         })
+    }
+
+    /// The history in another place, such as a copy from another computer: the file, or the folder that has it.
+    pub fn elsewhere(self, place: &Path) -> Result<Self, String> {
+        let file = if place.is_dir() {
+            place.join(FILE)
+        } else {
+            place.to_owned()
+        };
+        if !file.is_file() {
+            return Err(format!("There is no history file {}.", file.display()));
+        }
+        Ok(Self {
+            file: Some(file),
+            ..self
+        })
+    }
+
+    /// Until when the history goes: now, or for another file its newest reading.
+    pub fn end(&self) -> Result<SystemTime, String> {
+        if self.file.is_none() {
+            return Ok(SystemTime::now());
+        }
+        let bounds = self.reader()?.bounds()?;
+        let minute = bounds.minutes.map(|(_, last)| last.saturating_mul(60_000));
+        let newest = bounds
+            .newest
+            .max(minute)
+            .ok_or("There is nothing in this history.")?;
+        Ok(time(newest))
     }
 
     pub fn captures(&self) -> PathBuf {
@@ -47,6 +80,9 @@ impl Saved {
     }
 
     pub fn reader(&self) -> Result<Reader, String> {
+        if let Some(file) = &self.file {
+            return Reader::open_file(file);
+        }
         let reader = Reader::open(&self.folder, self.beside.as_deref())?;
         reader.ok_or_else(|| "ResourceMon has not saved any history yet.".into())
     }
@@ -59,7 +95,7 @@ impl Saved {
         let background = background
             .flatten()
             .is_some_and(|saved| saved.newest.is_some());
-        if !self.settings.keep_history && !background {
+        if !self.settings.keep_history && !background && self.file.is_none() {
             let off = "The ResourceMon app does not save detailed history. Turn on \"Keep history across \
                 restarts\" in its preferences, or use the one-minute trends.";
             return Err(off.into());

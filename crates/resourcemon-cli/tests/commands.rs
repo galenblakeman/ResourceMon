@@ -235,6 +235,88 @@ fn saved_history_is_shown() {
 }
 
 #[test]
+fn another_history_is_read_from_its_end() {
+    let folder = tempfile::tempdir().unwrap();
+    let copy = folder.path().join("copy.db");
+    let own = tempfile::tempdir().unwrap();
+    let own = own.path();
+    {
+        // As if it came from a computer that was last on two days ago.
+        let old = folder.path().join("old");
+        let then = SystemTime::now() - Duration::from_secs(172_800);
+        let storage = Storage::open(&old, None, || {});
+        let minute = milliseconds(then) / 60_000 - 1;
+        let trend = Trend {
+            minute,
+            device: "".into(),
+            average: 12.0,
+            least: 10.0,
+            most: 99.0,
+            peak: 0,
+            seconds: 60.0,
+        };
+        storage.save_trends(vec![("cpu_percent", trend)]);
+        drop(storage);
+        fs::copy(old.join("history.db"), &copy).unwrap();
+        let folder = [
+            "trends",
+            "--duration",
+            "1h",
+            "--file",
+            old.to_str().unwrap(),
+        ];
+        assert_eq!(json(own, &folder)["points"][0]["average"], 12.0);
+    }
+    let file = ["--file", copy.to_str().unwrap()];
+    fn joined<'a>(one: &[&'a str], two: &[&'a str]) -> Vec<&'a str> {
+        [one, two].concat()
+    }
+    let with = |arguments: &[&'static str]| joined(arguments, &file);
+    let trends = json(own, &with(&["trends", "--duration", "1h"]));
+    assert_eq!(trends["points"][0]["average"], 12.0);
+    let usage = json(own, &with(&["usage-history", "--hours", "1"]));
+    let end = usage["end_utc"].as_str().unwrap();
+    let today = json(own, &with(&["usage-history"]));
+    assert!(today["end_utc"].as_str().unwrap() >= end, "{today}");
+    assert!(error(own, &with(&["history"])).contains("no detailed history"));
+    let output = own.join("trends.csv");
+    let output = output.to_str().unwrap();
+    text(
+        own,
+        &joined(&["export", "--kind", "trends", "-o", output], &file),
+    );
+    assert!(fs::read_to_string(output).unwrap().contains("cpu_percent"));
+    let live = joined(
+        &["export", "--kind", "processes", "-o", output, "--force"],
+        &file,
+    );
+    assert!(error(own, &live).contains("not from a file"));
+    let missing = ["trends", "--file", "none.db"];
+    assert!(error(own, &missing).contains("There is no history file"));
+    fs::write(&copy, "something else").unwrap();
+    assert!(error(own, &with(&["trends"])).contains("could not be read"));
+}
+
+#[test]
+fn the_service_and_traffic_tell_whether_they_are_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let wrong = error(folder, &["traffic", "--sort", "size"]);
+    assert!(wrong.contains("received, sent, receive, send"), "{wrong}");
+    let traffic = json(folder, &["traffic", "--seconds", "1"]);
+    // Only a computer with the service counts it.
+    let counted = traffic["observed_seconds"].as_f64().unwrap() > 0.0;
+    assert_eq!(traffic["traffic_note"].is_null(), counted, "{traffic}");
+    if cfg!(windows) {
+        let service = json(folder, &["background"]);
+        assert!(service["state"].is_string(), "{service}");
+        assert!(text(folder, &["background"]).starts_with("The background service"));
+    } else {
+        assert!(error(folder, &["background"]).contains("only on Windows"));
+    }
+}
+
+#[test]
 fn without_history_a_command_says_so() {
     let folder = tempfile::tempdir().unwrap();
     let folder = folder.path();

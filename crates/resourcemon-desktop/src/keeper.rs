@@ -9,15 +9,13 @@ use std::{
 use eframe::egui::Context;
 use resourcemon_core::{History, ProbeOutcome, ProcessSample, SystemInfo, SystemSample};
 use resourcemon_monitor::{probe::Prober, recorder::Recorder};
-use resourcemon_storage::{Growing, Header, Kinds, Recording, Storage};
+use resourcemon_storage::{Growing, Recording, Storage};
 
 use crate::{
     resources::Devices,
     settings::{Monitoring, Store},
 };
 
-/// Seconds of samples that a crash can lose.
-const SAVE_EVERY: f64 = 60.0;
 /// After this long the background service has saved what it read until the app started.
 const SETTLED: f64 = 75.0;
 
@@ -25,8 +23,6 @@ const SETTLED: f64 = 75.0;
 pub struct Keeper {
     /// `None` when there is no folder for settings either.
     recorder: Option<Recorder>,
-    /// Samples up to this moment are saved. Those of earlier runs are negative.
-    saved: Option<f64>,
     /// Processes whose memory kept growing until the last whole hour. Some may have ended since.
     pub growing: Growing,
     finding: Option<Receiver<Growing>>,
@@ -157,23 +153,9 @@ impl Keeper {
 
     /// Saves the new samples if a minute has passed, or `now`.
     pub fn save(&mut self, history: &History, info: &SystemInfo, settings: &Monitoring, now: bool) {
-        let (Some(recorder), Some(latest)) = (&self.recorder, history.latest()) else {
-            return;
-        };
-        let latest = latest.elapsed;
-        let saved = self.saved.unwrap_or(-1e-6);
-        if !settings.keep_history || latest <= saved || (!now && latest - saved < SAVE_EVERY) {
-            return;
+        if let (Some(recorder), true) = (&mut self.recorder, settings.keep_history) {
+            recorder.save(history, info, settings.interval(), now);
         }
-        let new = history.between(saved, latest);
-        let new = new.filter(|sample| sample.elapsed > saved).cloned();
-        let header = Header {
-            interval_ms: settings.interval_ms,
-            info: info.clone(),
-            ..Default::default()
-        };
-        recorder.storage.record(header, new.collect());
-        self.saved = Some(latest);
     }
 
     /// Follows a change of settings.
@@ -186,11 +168,7 @@ impl Keeper {
             self.growing.clear();
         }
         if before.keep_history && !after.keep_history {
-            recorder.storage.clear(Kinds {
-                recordings: true,
-                ..Default::default()
-            });
-            self.saved = None;
+            recorder.stop_samples();
         }
         if before.probed() != after.probed() {
             if let Some(prober) = &mut self.prober {

@@ -185,7 +185,7 @@ pub fn no_traffic() -> &'static str {
         match state() {
             Some(State::Missing) => {
                 "The traffic of programs is not counted, because the background service of ResourceMon is not \
-                installed. The user can install it in the preferences of the app."
+                installed. The user can install it in the preferences of the app, or with `resourcemon background install`."
             }
             Some(State::Stopped) => {
                 "The traffic of programs is not counted, because the background service of ResourceMon is stopped."

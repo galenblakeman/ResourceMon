@@ -3,18 +3,20 @@
 use std::time::Duration;
 
 use resourcemon_core::{
-    LowMeter, ProcessSample, SystemInfo, SystemSample, Trends, UsageMeter, milliseconds,
+    History, LowMeter, ProcessSample, SystemInfo, SystemSample, Trends, UsageMeter, milliseconds,
 };
-use resourcemon_storage::Storage;
+use resourcemon_storage::{Header, Kinds, Storage};
 
 use crate::{Devices, measures};
 
-/// Seconds of usage that a crash can lose.
+/// Seconds of samples and usage that a crash can lose.
 const SAVE_EVERY: f64 = 60.0;
 
 pub struct Recorder {
     pub storage: Storage,
     trends: Trends,
+    /// Samples up to this moment are saved. Those of earlier runs are negative.
+    saved: Option<f64>,
     /// What programs used and is not saved yet.
     usage: UsageMeter,
     /// The hour since 1970 that `usage` belongs to.
@@ -27,10 +29,40 @@ impl Recorder {
         Self {
             storage,
             trends: Trends::default(),
+            saved: None,
             usage: UsageMeter::default(),
             hour: 0,
             lows: LowMeter::default(),
         }
+    }
+
+    /// Saves the new samples if a minute has passed, or `now`.
+    pub fn save(&mut self, history: &History, info: &SystemInfo, interval: Duration, now: bool) {
+        let Some(latest) = history.latest().map(|sample| sample.elapsed) else {
+            return;
+        };
+        let saved = self.saved.unwrap_or(-1e-6);
+        if latest <= saved || (!now && latest - saved < SAVE_EVERY) {
+            return;
+        }
+        let new = history.between(saved, latest);
+        let new = new.filter(|sample| sample.elapsed > saved).cloned();
+        let header = Header {
+            interval_ms: interval.as_millis() as u32,
+            info: info.clone(),
+            ..Default::default()
+        };
+        self.storage.record(header, new.collect());
+        self.saved = Some(latest);
+    }
+
+    /// Deletes all samples, because they are not to be kept any more.
+    pub fn stop_samples(&mut self) {
+        self.storage.clear(Kinds {
+            recordings: true,
+            ..Default::default()
+        });
+        self.saved = None;
     }
 
     /// Takes one new sample into the averages of its minute.

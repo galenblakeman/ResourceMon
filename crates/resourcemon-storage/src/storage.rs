@@ -30,6 +30,8 @@ pub const USAGE_DAYS: u32 = 35;
 const KEPT_SAMPLES: Duration = Duration::from_secs(3_600);
 /// Work that may wait. There is a little each minute, so more means that the disk does not answer.
 const QUEUE: usize = 32;
+/// The name of the database in its folder.
+pub const FILE: &str = "history.db";
 const ELSEWHERE: &str = "another ResourceMon that is running saves it";
 
 /// Processes whose memory kept growing, the largest growth first.
@@ -213,12 +215,21 @@ pub struct Reader {
 impl Reader {
     /// `None` if nothing was ever saved, neither in this folder nor in the one `beside`.
     pub fn open(folder: &Path, beside: Option<&Path>) -> Result<Option<Self>, String> {
-        let path = folder.join("history.db");
-        let own = path.exists().then(|| Database::open_to_read(&path));
-        let own = own.transpose();
-        let own = own.map_err(|error| format!("History could not be read: {error}."))?;
+        let path = folder.join(FILE);
+        let own = path.exists().then(|| Self::open_file(&path)).transpose()?;
+        let own = own.and_then(|reader| reader.own);
         let beside = merge::beside(beside);
         Ok((own.is_some() || beside.is_some()).then_some(Self { own, beside }))
+    }
+
+    /// Only this database, wherever it is.
+    pub fn open_file(path: &Path) -> Result<Self, String> {
+        let own = Database::open_to_read(path);
+        let own = own.map_err(|error| format!("History could not be read: {error}."))?;
+        Ok(Self {
+            own: Some(own),
+            beside: None,
+        })
     }
 
     fn both(&self) -> [Option<&Database>; 2] {
@@ -343,7 +354,7 @@ fn open(folder: &Path) -> Result<((Database, File), Option<String>), String> {
         // Some network folders have no locks. History matters more there.
         Err(TryLockError::Error(error)) => tracing::warn!("no lock for history: {error}"),
     }
-    let (database, aside) = Database::open(&folder.join("history.db"))?;
+    let (database, aside) = Database::open(&folder.join(FILE))?;
     let aside = aside.map(|path| path.display().to_string());
     Ok(((database, lock), aside))
 }

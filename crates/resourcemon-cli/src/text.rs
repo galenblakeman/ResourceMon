@@ -463,6 +463,75 @@ pub fn usage(answer: &Value) -> String {
     text
 }
 
+pub fn traffic(answer: &Value) -> String {
+    if let Some(note) = answer["traffic_note"].as_str() {
+        return format!("{note}\n");
+    }
+    let rows: Vec<Vec<String>> = items(&answer["programs"])
+        .map(|program| {
+            vec![
+                name(&program["name"]),
+                size(&program["received_bytes"]),
+                size(&program["sent_bytes"]),
+                rate(&program["received_bytes_per_second"]),
+                rate(&program["sent_bytes_per_second"]),
+            ]
+        })
+        .collect();
+    let mut text = String::new();
+    if rows.is_empty() {
+        text += "No program received or sent anything.\n";
+    } else {
+        let shown = rows.len();
+        let head = ["Program", "Received", "Sent", "Receive/s", "Send/s"];
+        text += &table(1, &head, rows);
+        let _ = writeln!(text, "{shown} of {} programs", count(&answer["matching"]));
+    }
+    let _ = writeln!(
+        text,
+        "All programs received {} and sent {} in {}.",
+        size(&answer["received_bytes"]),
+        size(&answer["sent_bytes"]),
+        format::spent(answer["observed_seconds"].as_f64()),
+    );
+    text
+}
+
+/// Amounts that were added up are not whole numbers in JSON.
+fn size(value: &Value) -> String {
+    format::bytes(value.as_f64().map(|bytes| bytes as u64))
+}
+
+/// The background service.
+pub fn background(answer: &Value) -> String {
+    let mut text = match answer["state"].as_str() {
+        Some("running") => "The background service runs.\n",
+        Some("stopped") => {
+            "The background service is installed, but does not run. `resourcemon background install` starts it.\n"
+        }
+        Some(_) => {
+            "The background service is not installed. `resourcemon background install` does that.\n"
+        }
+        None => "Not known whether the background service is installed.\n",
+    }
+    .to_owned();
+    if answer["answers"] == true {
+        let yes = |value: &Value| if value == true { "yes" } else { "no" }.to_owned();
+        text += &pairs(&[
+            ("Version", name(&answer["version"])),
+            ("Traffic by program", yes(&answer["counts_traffic"])),
+            ("Disk use by program", yes(&answer["counts_disk_use"])),
+            ("Processor temperature", yes(&answer["reads_processor"])),
+        ]);
+    } else if answer["state"] == "running" {
+        text += "It does not answer this user.\n";
+    }
+    for note in items(&answer["notes"]) {
+        let _ = writeln!(text, "{}", sentence(note));
+    }
+    text
+}
+
 pub fn startup(answer: &Value) -> String {
     let rows = items(&answer["apps"]).map(|app| {
         let state = match app["enabled"].as_bool() {
@@ -678,7 +747,7 @@ fn sum(a: &Value, b: &Value) -> Option<f64> {
 
 /// Why the network column is empty.
 const NO_TRAFFIC: &str = if cfg!(windows) {
-    "Network by program needs the background service. The app installs it, in Preferences.\n"
+    "Network by program needs the background service. `resourcemon background` tells more.\n"
 } else {
     "Network by program cannot be read on this system.\n"
 };
@@ -1245,6 +1314,30 @@ mod tests {
             assert_eq!(usage(&answer).ends_with(NO_TRAFFIC), !known);
         }
         assert_eq!(processes(&json!({})), "No process matches.\n");
+    }
+
+    #[test]
+    fn traffic_and_the_service_tell_what_they_know() {
+        let missing = json!({ "traffic_note": "Nobody counts.", "programs": [] });
+        assert_eq!(traffic(&missing), "Nobody counts.\n");
+        let answer = json!({
+            "observed_seconds": 20.0, "received_bytes": 2048.0, "sent_bytes": 0.0, "matching": 3,
+            "programs": [{
+                "name": "a", "received_bytes": 1024.0, "sent_bytes": 0.0,
+                "received_bytes_per_second": 1000.0, "sent_bytes_per_second": null,
+            }],
+        });
+        let text = traffic(&answer);
+        assert!(text.contains("1 of 3 programs"), "{text}");
+        assert!(
+            text.contains("received 2.0 KiB and sent 0 B in 20.0 s"),
+            "{text}"
+        );
+        let state = |state: Value| background(&json!({ "state": state, "answers": false }));
+        assert!(state(json!("stopped")).contains("does not run"));
+        assert!(state(json!("missing")).contains("not installed"));
+        assert!(state(json!("running")).contains("does not answer this user"));
+        assert!(state(Value::Null).starts_with("Not known"));
     }
 
     #[test]

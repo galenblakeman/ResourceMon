@@ -89,6 +89,11 @@ impl Traffic {
         }
     }
 
+    /// Every program that received or sent anything since the start.
+    pub fn programs(&self) -> impl Iterator<Item = &Arc<str>> {
+        self.all.keys()
+    }
+
     /// Whether anything was ever counted.
     pub fn known(&self) -> bool {
         !self.steps.is_empty()

@@ -3,15 +3,15 @@
 //! Amounts are plain numbers in the unit that their name ends with, times are universal, and `null` means that a
 //! reading is unavailable. Command lines, user names and paths are never part of an answer.
 
-use std::{collections::BTreeMap, time::SystemTime};
+use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
 
 use resourcemon_core::{
     App, BoardSensorKind, Connections, DiskSample, DiskUser, Endpoints, Event, EventKind, Events,
     Failure, GROWTH_BYTES, GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods,
     ProbeOutcome, Probes, ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service,
     ServiceGroup, Signature, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo,
-    SystemSample, Trend, UsageTotals, Used, arrange, by_program, compare, disk_use, milliseconds,
-    port_owners, service_groups,
+    SystemSample, TRAFFIC_SPAN, Traffic, Trend, UsageTotals, Used, arrange, by_program, compare,
+    disk_use, milliseconds, port_owners, service_groups,
 };
 use resourcemon_storage::{Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -563,6 +563,56 @@ pub fn saved_usage(
         value["note"] = json!("The app saved nothing about that time.");
     }
     Ok(value)
+}
+
+/// What traffic can be sorted by.
+pub const TRAFFIC_SORTS: [&str; 4] = ["received", "sent", "receive", "send"];
+
+/// What each program received and sent since `traffic` began. `processes` are those of now.
+pub fn traffic(
+    traffic: &Traffic,
+    processes: &[ProcessSample],
+    until: f64,
+    asked: &UsageAsked,
+) -> Result<Value, String> {
+    let sort = TRAFFIC_SORTS.iter().position(|name| *name == asked.sort);
+    let sort =
+        sort.ok_or_else(|| format!("Traffic can be sorted by {}.", TRAFFIC_SORTS.join(", ")))?;
+    let filter = asked.filter.trim().to_lowercase();
+    let programs = traffic.programs();
+    let programs = programs.filter(|name| name.to_lowercase().contains(&filter));
+    let mut programs: Vec<(&Arc<str>, [Option<f64>; 4])> = programs
+        .map(|name| {
+            let [receive, send, received, sent] = traffic.of(name, Some(processes), until, None);
+            (name, [received, sent, receive, send])
+        })
+        .collect();
+    let value = |values: &[Option<f64>; 4]| values[sort].unwrap_or(-1.0);
+    programs.sort_by(|a, b| {
+        value(&b.1)
+            .total_cmp(&value(&a.1))
+            .then_with(|| a.0.cmp(b.0))
+    });
+    let page = asked.page;
+    let shown = programs.iter().skip(page.offset).take(page.limit);
+    let shown = shown.map(|(program, [received, sent, receive, send])| {
+        json!({
+            "name": name(program),
+            "received_bytes": number(received.map(f64::round)),
+            "sent_bytes": number(sent.map(f64::round)),
+            "received_bytes_per_second": number(*receive),
+            "sent_bytes_per_second": number(*send),
+        })
+    });
+    let all = traffic.total(None, until, None);
+    Ok(now(json!({
+        "observed_seconds": number(Some(traffic.covered(until, TRAFFIC_SPAN))),
+        "received_bytes": number(all.map(|all| all[0].round())),
+        "sent_bytes": number(all.map(|all| all[1].round())),
+        "matching": programs.len(),
+        "next_offset": next(page, programs.len()),
+        "programs": shown.collect::<Vec<_>>(),
+    })))
 }
 
 /// How many connections of one program are listed.

@@ -19,7 +19,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{
     Collector, Connections, Events, History, ProcessQuery, ProcessSample, Service, Snapshot,
-    SortKey, milliseconds,
+    SortKey, Traffic, milliseconds,
 };
 use resourcemon_monitor::{
     Devices, Monitoring, captures, csv, dates, diagnosis, format, hardware,
@@ -111,6 +111,26 @@ enum Command {
         #[command(flatten)]
         chosen: Programs,
     },
+    /// What each program receives and sends during some seconds. Needs the background service for Windows
+    Traffic {
+        /// How many seconds to observe
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=60))]
+        seconds: u32,
+        /// received, sent, receive or send. The last two are speeds
+        #[arg(long, default_value = "received")]
+        sort: String,
+        /// Only programs with this in their name
+        #[arg(long, default_value = "")]
+        filter: String,
+        /// How many to show. 0 shows all
+        #[arg(long, default_value_t = 20)]
+        top: usize,
+    },
+    /// The background service for Windows, which counts traffic and records while the app is closed
+    Background {
+        #[command(subcommand)]
+        change: Option<Background>,
+    },
     /// What each program used on past days, as the app saved it
     UsageHistory {
         /// The last hours instead of days
@@ -123,6 +143,8 @@ enum Command {
         ending: Option<dates::Date>,
         #[command(flatten)]
         chosen: Programs,
+        #[command(flatten)]
+        source: Source,
     },
     /// What Windows starts when someone signs in
     Startup {
@@ -175,6 +197,8 @@ enum Kept {
         /// How far back, such as 90s, 10m or 1h
         #[arg(long, default_value = "1h", value_parser = duration)]
         duration: Duration,
+        #[command(flatten)]
+        source: Source,
     },
     /// What changed around a moment of the last hour
     Moment(Moment),
@@ -185,6 +209,8 @@ enum Kept {
         /// How far back, such as 6h or 7d
         #[arg(long, default_value = "1d", value_parser = duration)]
         duration: Duration,
+        #[command(flatten)]
+        source: Source,
     },
     /// Saved incidents, newest first
     Incidents {
@@ -263,7 +289,42 @@ enum Kept {
         /// Replace the file if there is one
         #[arg(long)]
         force: bool,
+        #[command(flatten)]
+        source: Source,
     },
+}
+
+#[derive(Clone, Copy, Subcommand)]
+enum Background {
+    /// Install, update, repair or start it. Windows asks for the permission of an administrator
+    Install,
+    /// Remove it. Windows asks for the permission of an administrator
+    Remove {
+        /// Also delete what it recorded
+        #[arg(long)]
+        with_history: bool,
+    },
+}
+
+/// Where saved history comes from.
+#[derive(Args)]
+struct Source {
+    /// Another history.db, such as a copy from another computer, or the folder with it. Times count back from its
+    /// newest reading
+    #[arg(long = "file", value_name = "PATH")]
+    file: Option<PathBuf>,
+}
+
+impl Source {
+    /// The history, and until when it goes.
+    fn open(&self) -> Result<(Saved, SystemTime), String> {
+        let mut saved = Saved::open()?;
+        if let Some(file) = &self.file {
+            saved = saved.elsewhere(file)?;
+        }
+        let end = saved.end()?;
+        Ok((saved, end))
+    }
 }
 
 #[derive(Args)]
@@ -314,6 +375,8 @@ struct Moment {
     metric: Metric,
     #[command(flatten)]
     at: At,
+    #[command(flatten)]
+    source: Source,
 }
 
 #[derive(Args)]
@@ -375,7 +438,7 @@ enum Kind {
     Services,
     /// Connections now, with their addresses
     Connections,
-    /// What each program used, by whole hours, saved by the app
+    /// What each program used, received and sent, by whole hours, saved by the app
     Usage,
     /// One-minute averages
     Trends,
@@ -472,12 +535,30 @@ fn run(cli: &Cli) -> Result<String, String> {
             (services(&asked, *top), text::services)
         }
         Command::Usage { seconds, chosen } => (usage(*seconds, chosen), text::usage),
+        Command::Traffic {
+            seconds,
+            sort,
+            filter,
+            top,
+        } => {
+            let asked = UsageAsked {
+                sort,
+                filter,
+                page: first(*top),
+            };
+            (traffic(*seconds, &asked), text::traffic)
+        }
+        Command::Background { change } => (background(*change), text::background),
         Command::UsageHistory {
             hours,
             days,
             ending,
             chosen,
-        } => (past_usage(*hours, *days, *ending, chosen), text::usage),
+            source,
+        } => (
+            past_usage(*hours, *days, *ending, chosen, source),
+            text::usage,
+        ),
         Command::Startup {
             filter,
             windows_tasks,
@@ -505,13 +586,17 @@ fn run(cli: &Cli) -> Result<String, String> {
 
 fn run_kept(kept: &Kept, as_json: bool, now: SystemTime) -> Result<String, String> {
     let answer: Answer = match kept {
-        Kept::History { metric, duration } => {
-            (history(metric.metric, *duration, now), text::history)
-        }
-        Kept::Moment(chosen) => (moment(chosen, now), text::moment),
-        Kept::Trends { metric, duration } => {
-            (trends(metric.metric, minutes(*duration, now)), text::trends)
-        }
+        Kept::History {
+            metric,
+            duration,
+            source,
+        } => (history(metric.metric, *duration, source), text::history),
+        Kept::Moment(chosen) => (moment(chosen), text::moment),
+        Kept::Trends {
+            metric,
+            duration,
+            source,
+        } => (trends(metric.metric, *duration, source), text::trends),
         Kept::Incidents { folder } => (incidents(folder.as_deref()), text::incidents),
         Kept::Incident { file, metric, at } => (incident(file, *metric, at), text::incident),
         Kept::Import { file } => (import(file), |value| {
@@ -566,7 +651,8 @@ fn run_kept(kept: &Kept, as_json: bool, now: SystemTime) -> Result<String, Strin
             duration,
             output,
             force,
-        } => return export(*kind, *duration, output, *force, now),
+            source,
+        } => return export(*kind, *duration, output, *force, source),
     };
     shown(answer, as_json)
 }
@@ -625,15 +711,18 @@ fn past_usage(
     days: u32,
     ending: Option<dates::Date>,
     chosen: &Programs,
+    source: &Source,
 ) -> Result<Value, String> {
+    let (saved, end) = source.open()?;
     let range = match hours {
-        Some(hours) => dates::last_hours(hours),
+        Some(hours) => dates::hours_until(end, hours),
         None => {
-            let last = ending.unwrap_or_else(dates::today);
+            let last = ending.or_else(|| dates::day(end));
+            let last = last.unwrap_or_else(dates::today);
             dates::days(dates::days_before(last, days - 1), last)?
         }
     };
-    report::saved_usage(&Saved::open()?, range, &chosen.asked())
+    report::saved_usage(&saved, range, &chosen.asked())
 }
 
 fn startup(filter: &str, windows_tasks: bool) -> Result<Value, String> {
@@ -669,16 +758,16 @@ fn memory_growth() -> Result<Value, String> {
     ))
 }
 
-fn history(measure: usize, duration: Duration, now: SystemTime) -> Result<Value, String> {
-    let (history, devices) = detail(duration, now)?;
+fn history(measure: usize, duration: Duration, source: &Source) -> Result<Value, String> {
+    let (history, devices, _) = detail(duration, source)?;
     let range = (-duration.as_secs_f64(), 0.0);
     let value = report::history(&history, &devices, measure, range, first(0), "");
     Ok(report::now(value))
 }
 
-fn moment(chosen: &Moment, now: SystemTime) -> Result<Value, String> {
-    let (history, devices) = detail(MAX_DETAIL, now)?;
-    let at = chosen.at.at.map(|at| seconds_since(at, now));
+fn moment(chosen: &Moment) -> Result<Value, String> {
+    let (history, devices, end) = detail(MAX_DETAIL, &chosen.source)?;
+    let at = chosen.at.at.map(|at| seconds_since(at, end));
     let measure = chosen.metric.metric;
     let moment = report::moment(&history, &devices, measure, at, chosen.at.top);
     Ok(report::now(
@@ -686,8 +775,10 @@ fn moment(chosen: &Moment, now: SystemTime) -> Result<Value, String> {
     ))
 }
 
-fn trends(measure: usize, (from, to): (i64, i64)) -> Result<Value, String> {
-    let trends = Saved::open()?.reader()?.trends(MEASURES[measure].0, from)?;
+fn trends(measure: usize, duration: Duration, source: &Source) -> Result<Value, String> {
+    let (saved, end) = source.open()?;
+    let (from, to) = minutes(duration, end);
+    let trends = saved.reader()?.trends(MEASURES[measure].0, from)?;
     let value = report::trends(measure, &trends, (from, to), to, usize::MAX);
     Ok(report::now(value))
 }
@@ -786,6 +877,69 @@ fn collect(
         }
     }
     Ok((recent, last))
+}
+
+fn traffic(seconds: u32, asked: &UsageAsked) -> Result<Value, String> {
+    let mut traffic = Traffic::default();
+    // A wrong name should not take a minute to notice.
+    report::traffic(&traffic, &[], 0.0, asked)?;
+    let (_, last) = collect(seconds, |_, snapshot| {
+        let processes = snapshot.processes.as_deref();
+        traffic.observe(snapshot.system.elapsed, processes, INTERVAL);
+        true
+    })?;
+    let mut value = report::traffic(&traffic, list(&last), last.system.elapsed, asked)?;
+    if !traffic.known() {
+        value["traffic_note"] = resourcemon_collectors::no_traffic().into();
+    }
+    Ok(value)
+}
+
+#[cfg(windows)]
+fn background(change: Option<Background>) -> Result<Value, String> {
+    use resourcemon_collectors::background::{Change, State, ask, read, state};
+    let wanted = change.map(|change| match change {
+        Background::Install => Change::Install,
+        Background::Remove { with_history: true } => Change::RemoveWithHistory,
+        Background::Remove { .. } => Change::Remove,
+    });
+    if let Some(wanted) = wanted {
+        eprintln!("Windows asks for the permission of an administrator.");
+        ask(wanted).map_err(|error| {
+            let error = error.trim_end().trim_end_matches('.');
+            format!("The service was not changed: {error}.")
+        })?;
+    }
+    let mut live = read();
+    if wanted == Some(Change::Install) {
+        // It answers a moment after it starts.
+        for _ in 0..10 {
+            if live.is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(500));
+            live = read();
+        }
+    }
+    let live = live.as_ref();
+    Ok(report::now(serde_json::json!({
+        "state": state().map(|state| match state {
+            State::Missing => "missing",
+            State::Stopped => "stopped",
+            State::Running => "running",
+        }),
+        "answers": live.is_some(),
+        "version": live.and_then(|live| live.version.clone()),
+        "counts_traffic": live.map(|live| live.traffic.is_some()),
+        "counts_disk_use": live.map(|live| live.disks.is_some()),
+        "reads_processor": live.map(|live| live.processor.is_some()),
+        "notes": live.map(|live| live.notes.clone()).unwrap_or_default(),
+    })))
+}
+
+#[cfg(not(windows))]
+fn background(_: Option<Background>) -> Result<Value, String> {
+    Err("ResourceMon has a background service only on Windows.".into())
 }
 
 fn sample(seconds: u32, pid: Option<u32>) -> Result<Value, String> {
@@ -1020,16 +1174,18 @@ fn status(chosen: &Processes, as_json: bool) -> Result<String, String> {
     Ok(format!("{machine}\n{}", text::processes(&processes)))
 }
 
-fn detail(duration: Duration, now: SystemTime) -> Result<(History, Devices), String> {
+/// The readings of some time until the end of a history, and that end.
+fn detail(duration: Duration, source: &Source) -> Result<(History, Devices, SystemTime), String> {
     if duration > MAX_DETAIL {
         return Err("Detailed history covers at most one hour. Use trends for more.".into());
     }
-    let since = now.checked_sub(duration).unwrap_or(SystemTime::UNIX_EPOCH);
-    let (history, devices) = Saved::open()?.detail(since, now)?;
+    let (saved, end) = source.open()?;
+    let since = end.checked_sub(duration).unwrap_or(SystemTime::UNIX_EPOCH);
+    let (history, devices) = saved.detail(since, end)?;
     if history.is_empty() {
         return Err("The app saved no detailed history in this time.".into());
     }
-    Ok((history, devices))
+    Ok((history, devices, end))
 }
 
 fn recording(file: &Path) -> Result<Recording, String> {
@@ -1062,7 +1218,7 @@ fn export(
     duration: Duration,
     output: &Path,
     force: bool,
-    now: SystemTime,
+    source: &Source,
 ) -> Result<String, String> {
     if output.exists() && !force {
         return Err(format!(
@@ -1070,20 +1226,24 @@ fn export(
             output.display()
         ));
     }
-    let text = exported(kind, duration, now)?;
+    let live = [Kind::Processes, Kind::Services, Kind::Connections];
+    if source.file.is_some() && live.contains(&kind) {
+        return Err("This is read from the computer now, not from a file.".into());
+    }
+    let text = exported(kind, duration, source)?;
     settings::replace(output, text.as_bytes())
         .map_err(|error| format!("{} could not be written: {error}.", output.display()))?;
     Ok(format!("Saved {}.\n", output.display()))
 }
 
-fn exported(kind: Kind, duration: Duration, now: SystemTime) -> Result<String, String> {
+fn exported(kind: Kind, duration: Duration, source: &Source) -> Result<String, String> {
     let range = (-duration.as_secs_f64(), 0.0);
     Ok(match kind {
         Kind::Resources => {
-            let (history, devices) = detail(duration, now)?;
+            let (history, devices, _) = detail(duration, source)?;
             csv::resources(&history, &devices, range.0, range.1)
         }
-        Kind::Programs => csv::programs(&detail(duration, now)?.0, range.0, range.1),
+        Kind::Programs => csv::programs(&detail(duration, source)?.0, range.0, range.1),
         Kind::Processes => {
             let live = live()?;
             csv::processes(list(&live), live.system.time)
@@ -1093,17 +1253,21 @@ fn exported(kind: Kind, duration: Duration, now: SystemTime) -> Result<String, S
             let live = live()?;
             csv::services(&services, list(&live), live.system.time)
         }
-        Kind::Connections => csv::connections(&connections()?, &running()?, Some(now)),
+        Kind::Connections => {
+            csv::connections(&connections()?, &running()?, Some(SystemTime::now()))
+        }
         Kind::Usage => {
             let hours = duration.as_secs().div_ceil(3_600) as u32;
-            let (from, to) = dates::last_hours(hours);
-            let totals = Saved::open()?.reader()?.usage(from, to)?;
+            let (saved, end) = source.open()?;
+            let (from, to) = dates::hours_until(end, hours);
+            let totals = saved.reader()?.usage(from, to)?;
             let hour = |hour: i64| Some(time(hour * 3_600_000));
             csv::usage(&totals, hour(from), hour(to))
         }
         Kind::Trends => {
-            let reader = Saved::open()?.reader()?;
-            let from = minutes(duration, now).0;
+            let (saved, end) = source.open()?;
+            let reader = saved.reader()?;
+            let from = minutes(duration, end).0;
             let all = MEASURES
                 .iter()
                 .map(|(key, _, _)| Ok((*key, reader.trends(key, from)?)));

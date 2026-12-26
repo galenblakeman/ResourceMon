@@ -128,23 +128,24 @@ ResourceMon 7.1.0 with the changes that were not committed then. The monitors we
 100 and 120 columns. Only read in the guide, help or code of WinMon, and not tried: starting and installing its service,
 recording history from its monitor, other history files, its commands for settings, apps only outside Processes, and
 sorting Connections. **match** and **keep ours** mean the same as above. **gap** means that WinMon does something useful
-that is missing here; the owner has not decided about these yet. They come first. Those that lost data, hid traffic or
-left out something without saying so were closed on the same day, and are below them.
+that is missing here. There are none left: those that lost data, hid traffic or left out something without saying so were
+closed on the same day, and the other nine on 2026-12-26. These nine come first. They were tried in consoles of 80 and 130
+columns and with the real service, except `background install` and `background remove`, which need an administrator.
 
 | Area | WinMon | ResourceMon | Decision |
 | --- | --- | --- | --- |
-| Traffic as a command | `traffic`, and `history export --kind traffic` | `processes --sort network` and `usage`, without totals received and sent. No CSV file of it | gap |
-| Service for traffic | `network start`, `network install` | Only in the app's Preferences | gap |
-| Esc while searching | Goes back to the search before | Clears it | gap |
-| Apps only | In Processes, Connections and Usage | In Processes | gap |
-| Which disk and adapter | Named in the monitor | Not named there. `status` names the disks | gap |
-| Scale of the small charts | Told below each, such as "60s, 0–100%" | Not told | gap |
-| History without the app | `watch --keep-history`, `--record-trends` | Only the app or the service records | gap |
-| Another history file | `--file` for history, trends and usage | Only the one of the app. Incidents can be anywhere | gap |
-| A minute back | Alt+Left, Alt+Right | `{` and `}`. Alt+Left does nothing, so both could work | gap |
+| Traffic as a command | `traffic`, and `history export --kind traffic` | `traffic`, with the same orders and the same 20 seconds. `export --kind usage` has received and sent by program, by whole hours | match |
+| Service for traffic | `network start`, `network install` | `background` tells its state, `background install` installs, updates or starts it, and `background remove` removes it. Windows asks for permission | match |
+| Esc while searching | Goes back to the search before | The same | match |
+| Apps only | In Processes, Connections and Usage | The same, and each list remembers its own choice | match |
+| Which disk and adapter | Named in the monitor | The same | match |
+| Scale of the small charts | Told below each, such as "60s, 0–100%" | In the frame below each, such as "24s, 0–100%" | match |
+| History without the app | `watch --keep-history`, `--record-trends`, in files of its own | `watch --record`, in the history of the app. The preferences of the app choose what is kept. Refused while the app records, so that nothing counts twice | adapted |
+| Another history file | `--file` for history, trends and usage | `--file` for `history`, `moment`, `trends`, `usage-history` and `export`. Times count back from the newest reading in it | match |
+| A minute back | Alt+Left, Alt+Right | The same, and `{` and `}` | match |
 | Ctrl+C while an incident is recorded | `incident watch` saves what it has, and ends with code 130 | `capture` saves it too, and ends with code 0, as after its time. A second Ctrl+C ends it at once, without saving, with code 130 | match |
 | Traffic by program in the monitor | Connections: receive and send, now and added up over 1, 5 or 30 minutes or since the start (`R`), and sorted by them | Connections: the same with the background service, with `U` for the time and `1` to `6` for the order | match |
-| No service for traffic | Says so, and which command helps | A line below the list says so, in `processes`, `status`, `usage` and the monitor, and that the app installs it | match |
+| No service for traffic | Says so, and which command helps | A line below the list says so, in `processes`, `status`, `usage` and the monitor, and that `resourcemon background` helps | match |
 | Filters in the monitor | A line shows the state of each: apps only, pinned only, grouped, Top | The line below each list says them, such as "14 of 481 processes, only apps" | match |
 | Nothing found in the monitor | "No matching processes." | "Nothing matches the search. Esc clears it.", or "Nothing to show." if something else leaves all out | match |
 | Keys at the bottom, 80 columns | All fit | Those that fit, with `?` and `Q` first | match |

@@ -55,6 +55,8 @@ Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
 Name: "pl"; MessagesFile: "compiler:Languages\Polish.isl"
 Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+; Not part of Inno Setup's own languages. From its repository at version 6.7.3, Files/Languages/Unofficial, under InnoSetup-license.txt.
+Name: "zhhans"; MessagesFile: "ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked

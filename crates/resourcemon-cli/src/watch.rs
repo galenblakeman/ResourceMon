@@ -3,16 +3,18 @@
 use std::{
     borrow::Cow,
     collections::HashSet,
+    fmt::Display,
     fs,
     io::{self, IsTerminal},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
 use clap::{Args, ValueEnum};
 use ratatui::{
-    DefaultTerminal, Frame,
+    Frame, Terminal,
+    backend::Backend,
     crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     layout::{Alignment, Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -231,7 +233,27 @@ pub fn run(chosen: &Watch) -> Result<String, String> {
                 .into(),
         );
     }
-    let saved = Saved::open().ok();
+    let (mut monitor, file) = open(chosen, Saved::open().ok())?;
+    let before = monitor.choices();
+    let create = || SystemCollector::new().expect("this operating system is not supported");
+    let sampler = Sampler::start(INTERVAL, create, || {}).map_err(|error| error.to_string())?;
+    // This also gives the terminal back after a panic.
+    let mut terminal = ratatui::try_init().map_err(|error| error.to_string())?;
+    let ended = monitor.run(&mut terminal, &sampler, || {
+        let ready = event::poll(Duration::from_millis(100))?;
+        ready.then(event::read).transpose()
+    });
+    ratatui::restore();
+    let file = file.filter(|_| !chosen.no_save);
+    let kept = file.map_or(Ok(()), |file| remember(&file, &before, &monitor.choices()));
+    if let Err(error) = kept {
+        eprintln!("What the monitor shows could not be remembered: {error}.");
+    }
+    ended.map(|()| String::new())
+}
+
+/// The monitor as it was the last time, and the file that remembers it.
+fn open(chosen: &Watch, saved: Option<Saved>) -> Result<(Monitor, Option<PathBuf>), String> {
     let file = saved.as_ref().map(|saved| saved.folder.join(REMEMBERED));
     if let Some(file) = file.as_deref().filter(|file| chosen.reset && file.exists()) {
         fs::remove_file(file).map_err(|error| format!("Nothing was forgotten: {error}."))?;
@@ -243,20 +265,7 @@ pub fn run(chosen: &Watch) -> Result<String, String> {
         connections: resourcemon_collectors::connections,
         hardware: resourcemon_collectors::hardware,
     };
-    let mut monitor = Monitor::new(chosen, &remembered, settings, sources)?;
-    let before = monitor.choices();
-    let create = || SystemCollector::new().expect("this operating system is not supported");
-    let sampler = Sampler::start(INTERVAL, create, || {}).map_err(|error| error.to_string())?;
-    // This also gives the terminal back after a panic.
-    let mut terminal = ratatui::try_init().map_err(|error| error.to_string())?;
-    let ended = monitor.run(&mut terminal, &sampler);
-    ratatui::restore();
-    if let Some(file) = file.as_deref().filter(|_| !chosen.no_save)
-        && let Err(error) = remember(file, &before, &monitor.choices())
-    {
-        eprintln!("What the monitor shows could not be remembered: {error}.");
-    }
-    ended.map(|()| String::new())
+    Ok((Monitor::new(chosen, &remembered, settings, sources)?, file))
 }
 
 /// Something else in the file than expected is as good as nothing.
@@ -415,7 +424,13 @@ impl Monitor {
         })
     }
 
-    fn run(&mut self, terminal: &mut DefaultTerminal, sampler: &Sampler) -> Result<(), String> {
+    /// Draws and follows keys until someone quits. `next` waits a moment for an event of the terminal.
+    fn run<B: Backend<Error: Display>>(
+        &mut self,
+        terminal: &mut Terminal<B>,
+        sampler: &Sampler,
+        mut next: impl FnMut() -> io::Result<Option<Event>>,
+    ) -> Result<(), String> {
         let mut changed = true;
         loop {
             if changed {
@@ -423,19 +438,16 @@ impl Monitor {
                 drawn.map_err(|error| error.to_string())?;
             }
             changed = false;
-            let wait = Duration::from_millis(100);
-            if event::poll(wait).map_err(|error| error.to_string())? {
-                match event::read().map_err(|error| error.to_string())? {
-                    // Windows also tells when a key comes up again.
-                    Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        if !self.key(key) {
-                            return Ok(());
-                        }
-                        changed = true;
+            match next().map_err(|error| error.to_string())? {
+                // Windows also tells when a key comes up again.
+                Some(Event::Key(key)) if key.kind != KeyEventKind::Release => {
+                    if !self.key(key) {
+                        return Ok(());
                     }
-                    Event::Resize(..) => changed = true,
-                    _ => {}
+                    changed = true;
                 }
+                Some(Event::Resize(..)) => changed = true,
+                _ => {}
             }
             let mut waiting = Vec::new();
             let status = sampler.drain(|snapshot| waiting.push(snapshot));
@@ -975,10 +987,29 @@ impl Monitor {
     }
 
     fn letter(&mut self, c: char) {
-        match (c, self.tab) {
-            ('?', _) => self.page = Some(("Keys".into(), HELP.into(), 0)),
-            ('/', _) => self.editing = true,
-            (' ', _) => {
+        let known = self.common_letter(c)
+            || self.row_letter(c)
+            || match self.tab {
+                Tab::Processes => self.process_letter(c),
+                Tab::Services => self.service_letter(c),
+                Tab::Usage => self.usage_letter(c),
+                Tab::Hardware if c == 'r' => {
+                    self.read_hardware();
+                    true
+                }
+                Tab::Connections | Tab::Hardware => false,
+            };
+        if known {
+            self.refresh();
+        }
+    }
+
+    /// Keys of every list. Returns whether this is one, as those below.
+    fn common_letter(&mut self, c: char) -> bool {
+        match c {
+            '?' => self.page = Some(("Keys".into(), HELP.into(), 0)),
+            '/' => self.editing = true,
+            ' ' => {
                 if self.paused.take().is_none() {
                     self.pause(0);
                 } else if let Some(newest) = self.waiting.take() {
@@ -986,67 +1017,83 @@ impl Monitor {
                     self.read();
                 }
             }
-            ('[', _) => self.pause(-1),
-            (']', _) => self.pause(1),
-            ('{', _) => self.pause(-60),
-            ('}', _) => self.pause(60),
-            ('1'..='9', Tab::Processes) => {
-                let key = SORTS[c as usize - '1' as usize].1;
-                self.query.sort_by(key);
-            }
-            ('1'..='4', Tab::Services) => self.service_sort = c as usize - '1' as usize,
-            ('1'..='6', Tab::Usage) => self.usage_sort = c as usize - '1' as usize,
-            ('g', Tab::Processes) => {
-                self.query.view = match self.query.view {
-                    View::Grouped => View::Individual,
-                    _ => View::Grouped,
-                };
-            }
-            ('t', Tab::Processes) => {
-                self.query.view = match self.query.view {
-                    View::Tree => View::Individual,
-                    _ => View::Tree,
-                };
-            }
-            ('a', Tab::Processes) => self.query.windowed_only ^= true,
-            ('n', Tab::Processes | Tab::Services | Tab::Connections) => {
-                self.pinned_only[self.tab as usize] ^= true;
-            }
-            ('m', Tab::Processes | Tab::Services | Tab::Connections | Tab::Usage) => {
-                let top = &mut self.tops[self.tab as usize];
+            '[' => self.pause(-1),
+            ']' => self.pause(1),
+            '{' => self.pause(-60),
+            '}' => self.pause(60),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Pins, and how many rows there are.
+    fn row_letter(&mut self, c: char) -> bool {
+        let tab = self.tab as usize;
+        let can_pin = !matches!(self.tab, Tab::Usage | Tab::Hardware);
+        match c {
+            'n' if can_pin => self.pinned_only[tab] ^= true,
+            'p' if can_pin => self.toggle_pin(),
+            'm' if self.tab != Tab::Hardware => {
+                let top = &mut self.tops[tab];
                 let place = TOPS.iter().position(|known| known == top);
                 *top = TOPS[place.map_or(0, |place| place + 1) % TOPS.len()];
             }
-            ('u', Tab::Usage) => self.period = (self.period + 1) % PERIODS.len(),
-            ('r', Tab::Hardware) => self.read_hardware(),
-            ('p', Tab::Processes | Tab::Services | Tab::Connections) => {
-                let row = self
-                    .table
-                    .selected()
-                    .and_then(|place| self.list.rows.get(place));
-                let pinned: &mut HashSet<Arc<str>> = match self.tab {
-                    Tab::Services => &mut self.pinned_services,
-                    _ => &mut self.query.pinned,
-                };
-                if let Some(program) = row.and_then(|row| row.program.clone())
-                    && !pinned.remove(&program)
-                    && pinned.len() < MAX_PINS
-                {
-                    pinned.insert(program);
-                }
-            }
-            ('s', Tab::Services) => {
+            _ => return false,
+        }
+        true
+    }
+
+    fn toggle_pin(&mut self) {
+        let place = self.table.selected();
+        let row = place.and_then(|place| self.list.rows.get(place));
+        let pinned = match self.tab {
+            Tab::Services => &mut self.pinned_services,
+            _ => &mut self.query.pinned,
+        };
+        if let Some(program) = row.and_then(|row| row.program.clone())
+            && !pinned.remove(&program)
+            && pinned.len() < MAX_PINS
+        {
+            pinned.insert(program);
+        }
+    }
+
+    fn process_letter(&mut self, c: char) -> bool {
+        let other = |view, now| if now == view { View::Individual } else { view };
+        match c {
+            '1'..='9' => self.query.sort_by(SORTS[c as usize - '1' as usize].1),
+            'g' => self.query.view = other(View::Grouped, self.query.view),
+            't' => self.query.view = other(View::Tree, self.query.view),
+            'a' => self.query.windowed_only ^= true,
+            _ => return false,
+        }
+        true
+    }
+
+    fn service_letter(&mut self, c: char) -> bool {
+        match c {
+            '1'..='4' => self.service_sort = c as usize - '1' as usize,
+            's' => {
                 self.state = match self.state {
                     None => Some(RUNNING),
                     Some(RUNNING) => Some(STOPPED),
                     Some(_) => None,
                 };
             }
-            ('w', Tab::Services) => self.workers ^= true,
-            ('r', Tab::Usage) => self.recent.meter = UsageMeter::default(),
-            _ => return,
+            'w' => self.workers ^= true,
+            _ => return false,
         }
-        self.refresh();
+        true
+    }
+
+    fn usage_letter(&mut self, c: char) -> bool {
+        match c {
+            '1'..='6' => self.usage_sort = c as usize - '1' as usize,
+            'u' => self.period = (self.period + 1) % PERIODS.len(),
+            'r' => self.recent.meter = UsageMeter::default(),
+            _ => return false,
+        }
+        true
     }
 
     fn open(&mut self, tab: Tab) {
@@ -1455,8 +1502,8 @@ fn without_number(head: &str) -> &str {
 mod tests {
     use std::time::SystemTime;
 
-    use ratatui::{Terminal, backend::TestBackend};
-    use resourcemon_core::{Apps, ProcessKey, ProcessSample, SystemInfo, Usage};
+    use ratatui::backend::TestBackend;
+    use resourcemon_core::{Apps, Collector, ProcessKey, ProcessSample, SystemInfo, Usage};
 
     use super::*;
 
@@ -1555,6 +1602,115 @@ mod tests {
         assert_eq!(monitor.selected.as_deref(), Some("1 1"));
         monitor.observe(snapshot(4, Vec::new()));
         assert_eq!(monitor.selected, None);
+    }
+
+    struct Script(u32);
+
+    impl Collector for Script {
+        fn collect(&mut self) -> Snapshot {
+            self.0 += 1;
+            assert!(self.0 < 4, "the collector of this test fails");
+            snapshot(self.0, vec![process(1, "a", 5.0)])
+        }
+    }
+
+    #[test]
+    fn it_runs_until_someone_quits_or_readings_end() {
+        let hour = Duration::from_secs(3_600);
+        let sampler = Sampler::start(hour, || Script(0), || {}).unwrap();
+        let mut one = monitor(&Watch::default());
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let mut release = KeyEvent::from(KeyCode::Char('q'));
+        release.kind = KeyEventKind::Release;
+        let press = |c| Event::Key(KeyEvent::from(KeyCode::Char(c)));
+        let mut events = vec![
+            press('q'),
+            Event::Resize(100, 30),
+            Event::Key(release),
+            press('g'),
+        ];
+        let ended = one.run(&mut terminal, &sampler, || Ok(events.pop()));
+        assert_eq!(ended, Ok(()));
+        assert!(events.is_empty(), "the key that came up did not quit");
+        assert!(one.query.view == View::Grouped);
+
+        let failed = one.run(&mut terminal, &sampler, || Err(io::Error::other("gone")));
+        assert_eq!(failed, Err("gone".into()));
+        let short = Duration::from_millis(1);
+        let sampler = Sampler::start(short, || Script(0), || {}).unwrap();
+        let mut two = monitor(&Watch::default());
+        let ended = two.run(&mut terminal, &sampler, || {
+            std::thread::sleep(short);
+            Ok(None)
+        });
+        assert!(ended.unwrap_err().contains("stopped unexpectedly"));
+        assert_eq!(two.list.rows.len(), 1, "what came before stays");
+    }
+
+    #[test]
+    fn it_opens_as_it_was_and_can_forget_that() {
+        let folder = tempfile::tempdir().unwrap();
+        let saved = || Saved::at(&folder.path().join("settings.toml")).ok();
+        let file = folder.path().join(REMEMBERED);
+        fs::write(&file, r#"{"view": "tree"}"#).unwrap();
+        let (one, remembering) = open(&Watch::default(), saved()).unwrap();
+        assert!(one.query.view == View::Tree);
+        assert_eq!(remembering.as_ref(), Some(&file));
+        let reset = Watch {
+            reset: true,
+            ..Default::default()
+        };
+        let (one, _) = open(&reset, saved()).unwrap();
+        assert!(one.query.view == View::Individual && !file.exists());
+        open(&reset, saved()).unwrap();
+        assert!(open(&Watch::default(), None).unwrap().1.is_none());
+        let wrong = Watch {
+            sort: Some("size".into()),
+            ..Default::default()
+        };
+        assert!(open(&wrong, saved()).is_err());
+    }
+
+    #[test]
+    fn each_list_has_its_own_letters() {
+        let mut one = monitor(&Watch::default());
+        one.observe(snapshot(1, vec![process(1, "a", 5.0)]));
+        press(&mut one, "t");
+        assert!(one.query.view == View::Tree);
+        press(&mut one, "tuw");
+        assert!(one.query.view == View::Individual && one.workers);
+        assert_eq!(one.period, 0, "that is a letter of another list");
+
+        one.key(KeyEvent::from(KeyCode::F(2)));
+        press(&mut one, "3w");
+        assert_eq!((one.service_sort, one.workers), (2, false));
+        for state in [Some(RUNNING), Some(STOPPED), None] {
+            press(&mut one, "s");
+            assert_eq!(one.state, state);
+        }
+
+        one.key(KeyEvent::from(KeyCode::F(4)));
+        press(&mut one, "2unp");
+        assert_eq!((one.usage_sort, one.period), (1, 1));
+        assert_eq!(one.pinned_only, [false; 5], "usage has no pins");
+        for top in [5, 10, 15, 20, 50, 0] {
+            press(&mut one, "m");
+            assert_eq!(one.tops[Tab::Usage as usize], top);
+        }
+        assert!(
+            one.recent.meter.totals.seconds > 0.0 || !one.recent.meter.totals.programs.is_empty()
+        );
+        press(&mut one, "r");
+        assert!(one.recent.meter.totals.programs.is_empty());
+
+        one.key(KeyEvent::from(KeyCode::F(5)));
+        one.hardware.clear();
+        press(&mut one, "mn");
+        assert!(one.hardware.is_empty());
+        press(&mut one, "r");
+        assert!(!one.hardware.is_empty(), "it was read again");
+        press(&mut one, "?");
+        assert_eq!(one.page.as_ref().unwrap().0, "Keys");
     }
 
     #[test]

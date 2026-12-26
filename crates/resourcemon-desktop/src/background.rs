@@ -54,6 +54,14 @@ impl<T: Send + 'static> Task<T> {
         }
     }
 
+    /// Work that has ended already.
+    #[cfg(test)]
+    pub fn done(result: Result<T, String>) -> Self {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        sender.send(result).unwrap();
+        Self(Some(receiver))
+    }
+
     pub fn running(&self) -> bool {
         self.0.is_some()
     }

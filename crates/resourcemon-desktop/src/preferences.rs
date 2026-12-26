@@ -1581,3 +1581,51 @@ fn example_devices(example: &History) -> Devices {
     let sample = example.latest().cloned().unwrap_or_default();
     Devices::new(&Settings::default().monitoring, &sample)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_comes_from_files_reaches_the_draft() {
+        let settings = Settings::default();
+        let mut window = Preferences::new(&settings, None, tray::Status::Off);
+        let ctx = Context::default();
+        let receive = |window: &mut Preferences, done| {
+            window.files = Task::done(done);
+            window.receive_files(&ctx);
+            assert!(!window.files.running());
+        };
+        receive(&mut window, Ok(Done::Nothing));
+        assert!(window.draft == settings);
+        receive(&mut window, Ok(Done::Folder("captures".into())));
+        assert_eq!(window.draft.monitoring.capture_folder, "captures");
+        receive(&mut window, Ok(Done::Picture("a.png".into())));
+        assert_eq!(window.draft.picture, "a.png");
+        assert_eq!(window.pictures, ["a.png"], "it can be removed again");
+        assert!(
+            window.picture.is_none(),
+            "there is no folder to read it from"
+        );
+        receive(&mut window, Err("no such file".into()));
+        assert_eq!(window.problem.take().as_deref(), Some("no such file"));
+
+        let mine = CustomPalette {
+            name: "Mine".into(),
+            colors: Colors::from_resources([eframe::egui::Color32::RED; 6]),
+        };
+        receive(&mut window, Ok(Done::Palettes(vec![mine.clone(); 2])));
+        assert!(window.problem.is_none());
+        let names: Vec<_> = window.draft.palettes.iter().map(|one| &*one.name).collect();
+        assert_eq!((names.len(), names[0]), (2, "Mine"));
+        assert_ne!(names[0], names[1]);
+        assert_eq!(window.draft.custom_palette, names[1]);
+        receive(&mut window, Ok(Done::Palettes(vec![mine; MAX_PALETTES])));
+        assert_eq!(window.draft.palettes.len(), MAX_PALETTES);
+        assert!(
+            window
+                .problem
+                .is_some_and(|text| text.contains("There is room for"))
+        );
+    }
+}

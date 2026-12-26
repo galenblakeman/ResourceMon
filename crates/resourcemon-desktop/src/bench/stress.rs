@@ -339,6 +339,25 @@ fn burn(number: u64, times: Times, counts: &Counts) {
     }
 }
 
+/// Counts what was drawn, if all of it was in the time that counts.
+fn add_pixels(
+    (work, pixels): (GraphicsWork, u64),
+    started: Instant,
+    ended: Instant,
+    times: Times,
+    counts: &Counts,
+) {
+    if started >= times.from && ended <= times.until {
+        counts.pixels[work as usize].fetch_add(pixels, Ordering::Relaxed);
+    }
+}
+
+fn show_picture(pixels: &[u8], progress: &Progress) {
+    let size = PREVIEW.map(|side| side as usize);
+    let picture = Arc::new(ColorImage::from_rgba_unmultiplied(size, pixels));
+    progress.update(|findings| findings.picture = Some(picture));
+}
+
 fn draw(
     id: &str,
     chosen: Option<GraphicsWork>,
@@ -351,17 +370,11 @@ fn draw(
         let now = Instant::now();
         let work = chosen.unwrap_or_else(|| times.work(now));
         let seconds = (now - times.start).as_secs_f32();
-        let finished = load.draw(work, seconds).map_err(End::Failed)?;
-        if let Some((work, pixels)) = finished
-            && now >= times.from
-            && Instant::now() <= times.until
-        {
-            counts.pixels[work as usize].fetch_add(pixels, Ordering::Relaxed);
+        if let Some(finished) = load.draw(work, seconds).map_err(End::Failed)? {
+            add_pixels(finished, now, Instant::now(), times, counts);
         }
         if let Some(pixels) = load.picture() {
-            let size = PREVIEW.map(|side| side as usize);
-            let picture = Arc::new(ColorImage::from_rgba_unmultiplied(size, &pixels));
-            progress.update(|findings| findings.picture = Some(picture));
+            show_picture(&pixels, progress);
         }
     }
     progress.update(|findings| findings.picture = None);
@@ -443,6 +456,41 @@ mod tests {
             let ended = run(&progress, &setup, &feed);
             assert!(matches!(ended, Err(End::Failed(text)) if text.contains("95 °C")));
         });
+    }
+
+    #[test]
+    fn only_what_was_drawn_in_time_counts() {
+        let (times, counts) = (Times::new(30), Counts::default());
+        let at = |seconds| times.start + Duration::from_secs(seconds);
+        for (started, ended) in [(1, 6), (6, 7), (29, 31)] {
+            let finished = (GraphicsWork::Geometry, 10);
+            add_pixels(finished, at(started), at(ended), times, &counts);
+        }
+        let pixels = counts.pixels.map(AtomicU64::into_inner);
+        let mut expected = [0; 3];
+        expected[GraphicsWork::Geometry as usize] = 10;
+        assert_eq!(pixels, expected);
+    }
+
+    #[test]
+    fn the_picture_is_the_one_that_was_drawn() {
+        let progress = Progress::default();
+        let count = PREVIEW[0] * PREVIEW[1];
+        show_picture(&[10, 20, 30, 255].repeat(count as usize), &progress);
+        let picture = progress.findings().picture.clone().unwrap();
+        assert_eq!(picture.resolution(), PREVIEW.map(|side| side as usize));
+        assert_eq!(
+            picture.pixels()[5],
+            eframe::egui::Color32::from_rgb(10, 20, 30)
+        );
+    }
+
+    #[test]
+    fn a_missing_adapter_ends_the_test() {
+        let (progress, counts) = (Progress::default(), Counts::default());
+        let ended = draw("none", None, Times::new(1), &counts, &progress);
+        assert!(matches!(ended, Err(End::Failed(_))));
+        assert!(progress.findings().picture.is_none());
     }
 
     #[test]

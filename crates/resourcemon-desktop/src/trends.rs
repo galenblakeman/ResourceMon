@@ -506,6 +506,69 @@ mod tests {
     }
 
     #[test]
+    fn keys_and_clicks_choose_a_minute_of_the_graph() {
+        use egui_kittest::{
+            Harness,
+            kittest::{NodeT, Queryable},
+        };
+        let lost = Probes {
+            minute: 995,
+            timeouts: 2,
+            ..Default::default()
+        };
+        let view = TrendView {
+            trends: [900, 990, 1_000].map(|minute| trend(minute, "")).into(),
+            until: 1_000,
+            selected: Some(1),
+            probes: vec![lost],
+            ..TrendView::default()
+        };
+        let mut harness = Harness::new_ui_state(
+            |ui, view: &mut TrendView| view.graph(ui, 200.0, Part::Level),
+            view,
+        );
+        harness.run();
+        let graph = harness.get_by_label_contains("Trend graph. ");
+        let chosen = describe(&trend(990, ""), Part::Level);
+        assert!(graph.accesskit_node().label().unwrap().ends_with(&chosen));
+        graph.focus();
+        harness.run();
+        for (key, selected) in [
+            (Key::ArrowRight, 2),
+            (Key::ArrowRight, 2),
+            (Key::Home, 0),
+            (Key::ArrowLeft, 0),
+            (Key::End, 2),
+            (Key::ArrowLeft, 1),
+        ] {
+            harness.key_press(key);
+            harness.run();
+            assert_eq!(harness.state().selected, Some(selected), "{key:?}");
+        }
+        let state = harness.state_mut();
+        (state.days, state.selected) = (7, None);
+        harness.run();
+        let graph = harness.get_by_label("Trend graph. No minute is selected");
+        // The newest minute is at the right edge. The middle is days away from any.
+        let right = graph.rect().right_center() - vec2(8.5, 0.0);
+        graph.click();
+        harness.run();
+        assert_eq!(harness.state().selected, None);
+        harness.hover_at(right);
+        harness.run();
+        for pressed in [true, false] {
+            harness.event(eframe::egui::Event::PointerButton {
+                pos: right,
+                button: eframe::egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+        }
+        harness.run();
+        assert!(harness.state().selected.is_some());
+    }
+
+    #[test]
     fn lines_break_at_missing_minutes_and_other_devices() {
         let minutes = [(1, "a"), (2, "a"), (3, "a"), (4, "a"), (9, "a"), (10, "b")];
         let trends = minutes.map(|(minute, device)| trend(minute, device));

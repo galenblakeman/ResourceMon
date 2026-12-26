@@ -1210,6 +1210,54 @@ mod tests {
     }
 
     #[test]
+    fn a_diagnosis_tells_what_was_busy_and_what_is_not_known() {
+        let answer = json!({
+            "source": "now",
+            "findings": [{
+                "label": "CPU", "level": "at limit", "average": 95.0, "peak": 99.0, "limit": 90.0,
+                "unit": "percent", "programs": [{ "name": "a.exe" }, { "name": "b\u{1b}.exe" }],
+            }, { "label": "app is not responding" }],
+            "normal": [{ "label": "Memory" }],
+            "unavailable": ["gpu"],
+            "network_answers": [
+                { "target": 1, "replies": 3, "timeouts": 1, "average_milliseconds": 20.4 },
+                { "target": 2, "replies": 0, "timeouts": 4 },
+            ],
+        });
+        let text = diagnosis(&answer);
+        for part in [
+            "from readings of now",
+            ": at limit. Average 95.0 ",
+            "Used most by a.exe, b?.exe",
+            "\nNormal: Memory",
+            "\nNot available: gpu",
+            "Address 1: 1 of 4 answers missing, 20 ms on average",
+            "Address 2: 4 of 4 answers missing\n",
+        ] {
+            assert!(text.contains(part), "no {part:?} in {text}");
+        }
+        let nothing = diagnosis(&json!({ "source": "incident" }));
+        assert!(nothing.contains("from incident") && nothing.contains("Nothing that was measured"));
+        assert!(!nothing.contains("Normal:") && !nothing.contains("Address"));
+
+        let failed = failures(&json!({
+            "unexpected_shutdowns": { "count": 0 },
+            "resources": answer,
+            "next_check": "Look again.",
+        }));
+        assert!(!failed.contains("Unexpected shutdowns") && failed.contains("a.exe"));
+        assert!(failed.ends_with("Look again.\n"));
+        let failed = failures(&json!({
+            "unexpected_shutdowns": { "count": 2 },
+            "moment_utc": "2026-01-01T00:00:00Z",
+            "events_around": [{ "label": "Disk error" }],
+            "resources_missing": "Nothing was recorded.",
+        }));
+        assert!(failed.contains("Unexpected shutdowns: 2") && failed.contains("Disk error"));
+        assert!(failed.contains("Resources: Nothing was recorded."));
+    }
+
+    #[test]
     fn changes_have_a_sign() {
         let answer = json!({
             "metric": "cpu_percent",

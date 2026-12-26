@@ -265,6 +265,26 @@ impl App {
 
     /// Does what was asked for in the notification area, and hides a minimized window if settings say so.
     fn follow_tray(&mut self, ctx: &egui::Context, _frame: &eframe::Frame) {
+        let events = self.tray.events();
+        let _returned = self.follow_events(ctx, &events, self.tray.has_icon());
+        // For the focus command, winit presses Alt to be allowed to the front. That works only the first time.
+        #[cfg(windows)]
+        if _returned
+            && let Some(window) = _frame.winit_window()
+            && let Ok(handle) = window.window_handle()
+            && let RawWindowHandle::Win32(handle) = handle.as_raw()
+        {
+            resourcemon_collectors::bring_to_front(handle.hwnd.get());
+        }
+    }
+
+    /// Returns whether the window is back and belongs in front of the others.
+    fn follow_events(
+        &mut self,
+        ctx: &egui::Context,
+        events: &[tray::Event],
+        has_icon: bool,
+    ) -> bool {
         let (minimized, focused) = ctx.input(|input| {
             let viewport = input.viewport();
             (
@@ -273,7 +293,7 @@ impl App {
             )
         });
         let mut show = false;
-        for event in self.tray.events() {
+        for event in events {
             match event {
                 tray::Event::Show => show = true,
                 tray::Event::Toggle
@@ -285,14 +305,8 @@ impl App {
                 tray::Event::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
             }
         }
-        let closing = ctx.input(|input| input.viewport().close_requested());
-        if closing && !self.process_page.controls.may_close() {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        if self.stays_open(ctx) {
             show |= minimized || self.presence == Presence::Hidden;
-            // The question does not fit there.
-            if self.store.settings.compact {
-                self.set_compact(ctx, false);
-            }
         }
         if show {
             self.presence = Presence::Returning;
@@ -304,22 +318,92 @@ impl App {
             ctx.request_repaint();
         } else if self.presence == Presence::Returning && !minimized {
             self.presence = Presence::Shown;
-            // For the focus command, winit presses Alt to be allowed to the front. That works only the first time.
-            #[cfg(windows)]
-            if let Some(window) = _frame.winit_window()
-                && let Ok(handle) = window.window_handle()
-                && let RawWindowHandle::Win32(handle) = handle.as_raw()
-            {
-                resourcemon_collectors::bring_to_front(handle.hwnd.get());
-            }
+            return true;
         } else if self.presence == Presence::Shown
             && minimized
             && self.store.settings.to_tray
-            && self.tray.has_icon()
+            && has_icon
         {
             self.presence = Presence::Hidden;
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
+        false
+    }
+
+    /// Whether the window was told to close, but something has to be asked first.
+    fn stays_open(&mut self, ctx: &egui::Context) -> bool {
+        let closing = ctx.input(|input| input.viewport().close_requested());
+        if !closing || self.process_page.controls.may_close() {
+            return false;
+        }
+        ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        // The question does not fit there.
+        if self.store.settings.compact {
+            self.set_compact(ctx, false);
+        }
+        true
+    }
+
+    /// Follows new readings outside the dashboard.
+    fn received(&mut self, ctx: &egui::Context) {
+        let usage = self.readings.history.latest();
+        let usage = percent(usage.and_then(|sample| sample.cpu.total));
+        self.tray.describe(format!("ResourceMon - CPU {usage}"));
+        if let (Some(tests), Some(sample)) = (&self.tests, self.readings.latest()) {
+            tests.observe(sample);
+        }
+        if self.presence == Presence::Hidden && self.has_windows() {
+            ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+        }
+        let contrast = resourcemon_collectors::high_contrast();
+        if contrast != self.around.contrast {
+            self.around.contrast = contrast;
+            self.restyle(ctx);
+        }
+    }
+
+    /// Whether there are others, which are drawn with this one and stay on the screen when it is hidden.
+    fn has_windows(&self) -> bool {
+        self.process_page.has_popouts()
+            || self.preferences.is_some()
+            || self.history.is_some()
+            || self.hardware.is_some()
+            || self.tests.is_some()
+            || self.guide
+    }
+
+    /// Remembers where the window is and how large.
+    fn remember_place(&mut self, ctx: &egui::Context) {
+        ctx.input(|input| {
+            if input.time < self.changing_until {
+                return;
+            }
+            let viewport = input.viewport();
+            let resized = [viewport.maximized, viewport.minimized, viewport.fullscreen]
+                .iter()
+                .all(|state| *state != Some(true));
+            if cfg!(windows)
+                && resized
+                && self.presence == Presence::Shown
+                && let Some(rect) = viewport.outer_rect
+            {
+                let corner = rect.min * input.pixels_per_point();
+                self.store.settings.position =
+                    Some([corner.x, corner.y].map(|at| at.round() as i32));
+            }
+            // The size to restore is the one chosen by hand, not a maximized or hidden one.
+            if resized
+                && let Some(rect) = viewport.inner_rect
+                && rect.width() >= settings::MIN_WINDOW[0]
+            {
+                let settings = &mut self.store.settings;
+                if settings.compact {
+                    settings.compact_width = rect.width();
+                } else if rect.height() >= settings::MIN_WINDOW[1] {
+                    settings.window = rect.size().into();
+                }
+            }
+        });
     }
 
     /// Takes in waiting snapshots. Also runs while the window is hidden, so history has no hole afterwards.
@@ -1164,64 +1248,14 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.receive(ctx) {
-            let usage = self.readings.history.latest();
-            let usage = percent(usage.and_then(|sample| sample.cpu.total));
-            self.tray.describe(format!("ResourceMon - CPU {usage}"));
-            if let (Some(tests), Some(sample)) = (&self.tests, self.readings.latest()) {
-                tests.observe(sample);
-            }
-            // These windows are drawn with this one, and stay on the screen when it is hidden.
-            if self.presence == Presence::Hidden
-                && (self.process_page.has_popouts()
-                    || self.preferences.is_some()
-                    || self.history.is_some()
-                    || self.hardware.is_some()
-                    || self.tests.is_some()
-                    || self.guide)
-            {
-                ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
-            }
-            let contrast = resourcemon_collectors::high_contrast();
-            if contrast != self.around.contrast {
-                self.around.contrast = contrast;
-                self.restyle(ctx);
-            }
+            self.received(ctx);
         }
         self.updates.follow(ctx, self.store.settings.check_updates);
         #[cfg(windows)]
         self.service
             .follow(ctx, &self.store.settings.service_offered);
         self.follow_tray(ctx, _frame);
-        ctx.input(|input| {
-            if input.time < self.changing_until {
-                return;
-            }
-            let viewport = input.viewport();
-            let resized = [viewport.maximized, viewport.minimized, viewport.fullscreen]
-                .iter()
-                .all(|state| *state != Some(true));
-            if cfg!(windows)
-                && resized
-                && self.presence == Presence::Shown
-                && let Some(rect) = viewport.outer_rect
-            {
-                let corner = rect.min * input.pixels_per_point();
-                self.store.settings.position =
-                    Some([corner.x, corner.y].map(|at| at.round() as i32));
-            }
-            // The size to restore is the one chosen by hand, not a maximized or hidden one.
-            if resized
-                && let Some(rect) = viewport.inner_rect
-                && rect.width() >= settings::MIN_WINDOW[0]
-            {
-                let settings = &mut self.store.settings;
-                if settings.compact {
-                    settings.compact_width = rect.width();
-                } else if rect.height() >= settings::MIN_WINDOW[1] {
-                    settings.window = rect.size().into();
-                }
-            }
-        });
+        self.remember_place(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
@@ -3136,6 +3170,156 @@ mod tests {
         };
         assert!(service.alert_only && !address.alert_only);
         assert_eq!((&*address.program, address.seconds), ("192.0.2.1", 3));
+    }
+
+    /// What the window is told when `run` finds it like this.
+    fn told(
+        viewport: egui::ViewportInfo,
+        run: impl FnOnce(&egui::Context),
+    ) -> Vec<ViewportCommand> {
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput::default();
+        input.viewports.insert(egui::ViewportId::ROOT, viewport);
+        ctx.begin_pass(input);
+        run(&ctx);
+        let mut output = ctx.end_pass();
+        output.textures_delta.clear();
+        let mut commands = output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .clone();
+        // egui itself sends this one first.
+        commands.retain(|command| !matches!(command, ViewportCommand::SetTheme(_)));
+        commands
+    }
+
+    #[test]
+    fn the_notification_area_hides_and_shows_the_window() {
+        use ViewportCommand::{Close, Minimized, Visible};
+        use tray::Event::{Exit, Show, Toggle};
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        let app = harness.state_mut();
+        let window = |minimized, focused| egui::ViewportInfo {
+            minimized: Some(minimized),
+            focused: Some(focused),
+            ..Default::default()
+        };
+        let follow = |app: &mut App, window, events: &[tray::Event], icon| {
+            let mut returned = false;
+            let commands = told(window, |ctx| {
+                returned = app.follow_events(ctx, events, icon)
+            });
+            (commands, returned)
+        };
+        app.store.settings.to_tray = true;
+        let (commands, _) = follow(app, window(true, false), &[], false);
+        assert_eq!(commands, [], "without an icon nobody could bring it back");
+        app.store.settings.to_tray = false;
+        assert_eq!(follow(app, window(true, false), &[], true).0, []);
+        app.store.settings.to_tray = true;
+        let (commands, _) = follow(app, window(true, false), &[], true);
+        assert_eq!(commands, [Visible(false)]);
+        assert_eq!(app.presence, Presence::Hidden);
+
+        let (commands, returned) = follow(app, window(true, false), &[Toggle], true);
+        assert!(commands.starts_with(&[Visible(true), Minimized(false)]));
+        assert_eq!((app.presence, returned), (Presence::Returning, false));
+        let (_, returned) = follow(app, window(true, false), &[], true);
+        assert!(!returned, "it is still minimized");
+        let (_, returned) = follow(app, window(false, false), &[], true);
+        assert_eq!((app.presence, returned), (Presence::Shown, true));
+
+        let (commands, _) = follow(app, window(false, true), &[Toggle], true);
+        assert_eq!(commands, [Minimized(true)], "it was in front");
+        let (commands, _) = follow(app, window(false, false), &[Show], true);
+        assert!(commands.contains(&Visible(true)));
+        assert_eq!(follow(app, window(false, true), &[Exit], true).0, [Close]);
+    }
+
+    #[test]
+    fn a_hidden_window_comes_back_to_ask_before_it_closes() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        let app = harness.state_mut();
+        let closing = || egui::ViewportInfo {
+            events: vec![egui::ViewportEvent::Close],
+            ..Default::default()
+        };
+        let commands = told(closing(), |ctx| {
+            app.follow_events(ctx, &[], true);
+        });
+        assert_eq!(commands, [], "nothing keeps it open");
+        // No process has this ID, so nothing can be resumed by mistake.
+        let nobody = ProcessKey { pid: 1, started: 1 };
+        app.process_page.controls = crate::control::Controls::holding(nobody);
+        app.presence = Presence::Hidden;
+        app.store.settings.compact = true;
+        let commands = told(closing(), |ctx| {
+            app.follow_events(ctx, &[], true);
+        });
+        assert!(commands.contains(&ViewportCommand::CancelClose));
+        assert!(commands.contains(&ViewportCommand::Visible(true)));
+        assert!(!app.store.settings.compact, "the question needs room");
+    }
+
+    #[test]
+    fn other_windows_are_drawn_while_this_one_is_hidden() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let app = harness.state_mut();
+        app.around.contrast = resourcemon_collectors::high_contrast();
+        let drawn = [ViewportCommand::RequestPaintWhileHidden];
+        let received = |app: &mut App| told(Default::default(), |ctx| app.received(ctx));
+        app.guide = true;
+        assert_eq!(received(app), [], "it is not hidden");
+        app.presence = Presence::Hidden;
+        assert_eq!(received(app), drawn);
+        app.guide = false;
+        assert_eq!(received(app), [], "there is no other window");
+        app.open_preferences();
+        assert_eq!(received(app), drawn);
+    }
+
+    #[test]
+    fn only_a_size_chosen_by_hand_is_remembered() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        let app = harness.state_mut();
+        let window = |width: f32, height: f32| egui::ViewportInfo {
+            inner_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(width, height),
+            )),
+            outer_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(30.4, 50.0),
+                Vec2::ZERO,
+            )),
+            ..Default::default()
+        };
+        told(window(900.0, 700.0), |ctx| app.remember_place(ctx));
+        assert_eq!(app.store.settings.window, [900.0, 700.0]);
+        assert_eq!(
+            app.store.settings.position,
+            cfg!(windows).then_some([30, 50])
+        );
+        for other in [
+            window(10.0, 700.0),
+            window(900.0, 10.0),
+            egui::ViewportInfo {
+                maximized: Some(true),
+                ..window(2_000.0, 1_000.0)
+            },
+        ] {
+            told(other, |ctx| app.remember_place(ctx));
+            assert_eq!(app.store.settings.window, [900.0, 700.0]);
+        }
+        app.store.settings.compact = true;
+        told(window(800.0, 100.0), |ctx| app.remember_place(ctx));
+        assert_eq!(app.store.settings.compact_width, 800.0);
+        assert_eq!(app.store.settings.window, [900.0, 700.0]);
+        app.changing_until = f64::MAX;
+        told(window(850.0, 100.0), |ctx| app.remember_place(ctx));
+        assert_eq!(
+            app.store.settings.compact_width, 800.0,
+            "the app is changing it"
+        );
     }
 
     #[test]

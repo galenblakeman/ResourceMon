@@ -512,23 +512,7 @@ impl Activity {
         top: usize,
         icons: &mut Icons,
     ) -> Option<Event> {
-        match tab {
-            Tab::Services => {
-                self.service_options(ui);
-            }
-            Tab::Connections => {
-                self.connection_options(ui);
-            }
-            Tab::Usage => {
-                filters(ui, |ui| self.usage.page.apps_option(ui, &self.windowed));
-            }
-            _ => {}
-        }
-        if tab == Tab::Connections {
-            self.graph_traffic();
-        } else {
-            self.services.page.graph = None;
-        }
+        self.past_options(ui, tab);
         let about = (
             tab,
             recorded.sample.elapsed,
@@ -558,6 +542,26 @@ impl Activity {
         }
         self.past = Some(past);
         event
+    }
+
+    fn past_options(&mut self, ui: &mut Ui, tab: Tab) {
+        match tab {
+            Tab::Services => {
+                self.service_options(ui);
+            }
+            Tab::Connections => {
+                self.connection_options(ui);
+            }
+            Tab::Usage => {
+                filters(ui, |ui| self.usage.page.apps_option(ui, &self.windowed));
+            }
+            _ => {}
+        }
+        if tab == Tab::Connections {
+            self.graph_traffic();
+        } else {
+            self.services.page.graph = None;
+        }
     }
 
     fn recorded(
@@ -1509,37 +1513,8 @@ impl ListPage {
 
     /// `whole` is without what has a button beside it.
     fn menu(&mut self, ui: &mut Ui, item: &Item, whole: bool) -> Option<Event> {
-        let mut event = None;
-        if whole && ui.button(tr("Properties")).clicked() {
-            self.properties = true;
-            ui.close();
-        }
-        if whole && ui.button(tr("Copy details")).clicked() {
-            ui.ctx().copy_text(as_text(item));
-            ui.close();
-        }
-        if let Some(program) = &item.program
-            && ui.button(tr("Open file location")).clicked()
-        {
-            open_location(&program.path);
-            ui.close();
-        }
-        if let Some(name) = &item.process
-            && ui.button(tr("Show in Processes")).clicked()
-        {
-            event = Some(Event::ShowInProcesses(name.clone()));
-            ui.close();
-        }
-        if let Some(name) = item.process.as_ref().filter(|_| !self.recorded) {
-            if ui.button(tr("Pop-out monitor")).clicked() {
-                event = Some(Event::PopOut(name.clone(), item.host));
-                ui.close();
-            }
-            if self.can_ask && ui.button(tr("Ask AI…")).clicked() {
-                event = Some(Event::Ask(item.name.clone()));
-                ui.close();
-            }
-        }
+        self.look_closer(ui, item, whole);
+        let mut event = self.process_entries(ui, item);
         let watched = match item.services.as_slice() {
             [service] => Some((Metric::ServiceStop, service.name.clone())),
             [] => item
@@ -1576,6 +1551,45 @@ impl ListPage {
                 ui.menu_button(&service.title, |ui| {
                     event = service_menu(ui, service, live).or(event.take());
                 });
+            }
+        }
+        event
+    }
+
+    /// Entries that need nothing from the application.
+    fn look_closer(&mut self, ui: &mut Ui, item: &Item, whole: bool) {
+        if whole && ui.button(tr("Properties")).clicked() {
+            self.properties = true;
+            ui.close();
+        }
+        if whole && ui.button(tr("Copy details")).clicked() {
+            ui.ctx().copy_text(as_text(item));
+            ui.close();
+        }
+        if let Some(program) = &item.program
+            && ui.button(tr("Open file location")).clicked()
+        {
+            open_location(&program.path);
+            ui.close();
+        }
+    }
+
+    fn process_entries(&self, ui: &mut Ui, item: &Item) -> Option<Event> {
+        let mut event = None;
+        if let Some(name) = &item.process
+            && ui.button(tr("Show in Processes")).clicked()
+        {
+            event = Some(Event::ShowInProcesses(name.clone()));
+            ui.close();
+        }
+        if let Some(name) = item.process.as_ref().filter(|_| !self.recorded) {
+            if ui.button(tr("Pop-out monitor")).clicked() {
+                event = Some(Event::PopOut(name.clone(), item.host));
+                ui.close();
+            }
+            if self.can_ask && ui.button(tr("Ask AI…")).clicked() {
+                event = Some(Event::Ask(item.name.clone()));
+                ui.close();
             }
         }
         event
@@ -2621,6 +2635,103 @@ mod tests {
         assert!(at(Tab::Startup, 150.0).is_none());
         let (items, _) = at(Tab::Usage, 60.0).unwrap();
         assert_eq!(items[0].key, "host.exe");
+
+        let mut icons = Icons::default();
+        let mut harness = Harness::new_ui_state(
+            |ui, (tab, second): &mut (Tab, f64)| {
+                if ui.ctx().cumulative_pass_nr() == 0 {
+                    theme::install_fonts(ui.ctx());
+                    return;
+                }
+                let recorded = Recorded {
+                    history: &history,
+                    sample: history.nearest(*second).unwrap(),
+                    seconds: 60.0,
+                };
+                activity.show_past(ui, *tab, recorded, &around, 0, &mut icons);
+            },
+            (Tab::Services, 152.0),
+        );
+        for (tab, second, text) in [
+            (Tab::Services, 152.0, "The host"),
+            (Tab::Services, 60.0, "This list was not kept"),
+            (Tab::Connections, 152.0, "This list was not kept"),
+            (Tab::Usage, 60.0, "host.exe"),
+            (Tab::Startup, 152.0, "This list is not kept in history"),
+        ] {
+            *harness.state_mut() = (tab, second);
+            harness.run_steps(3);
+            let found = harness.query_all_by_label_contains(text).count();
+            assert!(found > 0, "{tab:?} at {second}: no {text:?}");
+        }
+        drop(harness);
+        assert!(
+            !activity.services.page.recorded,
+            "live lists are not affected"
+        );
+    }
+
+    #[test]
+    fn a_menu_offers_only_what_fits_the_item() {
+        let program = Item {
+            process: Some("a.exe".into()),
+            host: Some(ProcessKey { pid: 1, started: 1 }),
+            ..item("A program", 1.0)
+        };
+        let mut page = ListPage::new("Name", &[("Value", 50.0, "")], 0).with_pins();
+        page.can_ask = true;
+        let mut harness = Harness::new_ui_state(
+            |ui, (page, item, event): &mut (ListPage, Item, Option<Event>)| {
+                if let Some(chosen) = page.menu(ui, item, true) {
+                    *event = Some(chosen);
+                }
+            },
+            (page, program, None),
+        );
+        let click = |harness: &mut Harness<'_, (ListPage, Item, Option<Event>)>, name: &str| {
+            harness.get_by_label(name).click();
+            harness.run();
+            harness.state_mut().2.take()
+        };
+        let event = click(&mut harness, "Show in Processes");
+        assert!(matches!(event, Some(Event::ShowInProcesses(name)) if &*name == "a.exe"));
+        let event = click(&mut harness, "Pop-out monitor");
+        assert!(matches!(event, Some(Event::PopOut(_, Some(host))) if host.pid == 1));
+        let event = click(&mut harness, "Ask AI…");
+        assert!(matches!(event, Some(Event::Ask(about)) if about == "A program"));
+        let event = click(&mut harness, "Add auto capture rule");
+        assert!(matches!(event, Some(Event::Watch(Metric::ProgramExit, name)) if name == "a.exe"));
+        assert!(click(&mut harness, "Pin").is_none());
+        harness.get_by_label("Unpin");
+        assert!(!harness.state().0.properties);
+        click(&mut harness, "Properties");
+        assert!(harness.state().0.properties);
+        assert!(harness.query_by_label("Open file location").is_none());
+
+        harness.state_mut().0.recorded = true;
+        harness.run();
+        harness.get_by_label("Show in Processes");
+        assert!(harness.query_by_label("Pop-out monitor").is_none());
+        assert!(harness.query_by_label("Ask AI…").is_none());
+        let service = |name: &str| Service {
+            name: name.into(),
+            title: format!("The {name}"),
+            state: RUNNING,
+            pid: Some(1),
+            start: None,
+            triggered: false,
+            stoppable: true,
+        };
+        harness.state_mut().1.services = vec![service("one")];
+        harness.run();
+        let stop = harness.get_by_label("Stop service…");
+        assert!(stop.accesskit_node().is_disabled(), "that was in the past");
+        let event = click(&mut harness, "Add auto capture rule");
+        assert!(matches!(event, Some(Event::Watch(Metric::ServiceStop, name)) if name == "one"));
+        harness.state_mut().1.services.push(service("two"));
+        harness.run();
+        harness.get_by_label_contains("The two");
+        assert!(harness.query_by_label("Add auto capture rule").is_none());
     }
 
     #[test]

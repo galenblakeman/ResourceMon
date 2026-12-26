@@ -1026,29 +1026,8 @@ impl ProcessPage {
                     self.controls.choose(process, choice);
                 }
             }
-            Action::End | Action::EndTree => {
-                let keys: Vec<ProcessKey> = match (&action, &selected) {
-                    (Action::EndTree, Selected::Process(process)) => {
-                        descendants(processes, process.key)
-                    }
-                    _ => members.iter().map(|process| process.key).collect(),
-                };
-                let named = keys.into_iter().filter_map(|key| {
-                    let process = processes.iter().find(|process| process.key == key)?;
-                    Some((key, format!("{} (PID {})", process.title(), key.pid)))
-                });
-                let title = match &selected {
-                    Selected::Process(process) => process.title(),
-                    Selected::Program(name) => {
-                        face(members.iter().copied()).map_or(&**name, |face| face.title())
-                    }
-                };
-                self.dialog = Some(Dialog::End {
-                    title: title.to_owned(),
-                    processes: named.collect(),
-                    problem: None,
-                });
-            }
+            Action::End => self.dialog = Some(ask_to_end(&selected, processes, false)),
+            Action::EndTree => self.dialog = Some(ask_to_end(&selected, processes, true)),
         }
     }
 
@@ -1229,6 +1208,30 @@ fn members<'a>(selected: &Selected, processes: &'a [ProcessSample]) -> Vec<&'a P
     processes.iter().filter(chosen).collect()
 }
 
+/// The question before processes end. `tree` includes those that the selected one started.
+fn ask_to_end(selected: &Selected, processes: &[ProcessSample], tree: bool) -> Dialog {
+    let members = members(selected, processes);
+    let keys: Vec<ProcessKey> = match selected {
+        Selected::Process(process) if tree => descendants(processes, process.key),
+        _ => members.iter().map(|process| process.key).collect(),
+    };
+    let named = keys.into_iter().filter_map(|key| {
+        let process = processes.iter().find(|process| process.key == key)?;
+        Some((key, format!("{} (PID {})", process.title(), key.pid)))
+    });
+    let title = match selected {
+        Selected::Process(process) => process.title(),
+        Selected::Program(name) => {
+            face(members.iter().copied()).map_or(&**name, |face| face.title())
+        }
+    };
+    Dialog::End {
+        title: title.to_owned(),
+        processes: named.collect(),
+        problem: None,
+    }
+}
+
 /// The columns to show: those with readings on this system, as many as fit beside the names.
 fn columns<'a>(
     usages: impl Iterator<Item = &'a Usage> + Clone,
@@ -1249,8 +1252,6 @@ fn columns<'a>(
     columns
 }
 
-/// Everything known about a process, or about all processes of a program.
-/// The private part of one process is only in the answer when it is handed over.
 /// What is only read for the process that someone looks at.
 #[derive(Default)]
 struct Facts {
@@ -1259,6 +1260,60 @@ struct Facts {
     signature: Option<Signature>,
 }
 
+/// What only one process has.
+fn process_properties(
+    process: &ProcessSample,
+    running: bool,
+    processes: &[ProcessSample],
+    facts: Option<&Facts>,
+) -> Vec<(&'static str, String)> {
+    let status = if running { tr("Running") } else { tr("Ended") };
+    let mut list = vec![
+        (tr("Name"), process.title().to_owned()),
+        (tr("Process"), process.name.to_string()),
+        ("PID", process.key.pid.to_string()),
+        (tr("Status"), status.into()),
+    ];
+    if let Some(started) = resourcemon_collectors::started(process.key) {
+        list.push((tr("Started"), format::date_and_time(started)));
+    }
+    if let Some(pid) = process.parent {
+        // An ID that was used again belongs to a process that started later than the child.
+        let parent = processes
+            .iter()
+            .find(|parent| parent.key.pid == pid && parent.key.started <= process.key.started);
+        let parent = parent.map_or(tr("has ended"), |parent| parent.title());
+        list.push((tr("Started by"), format!("{parent} (PID {pid})")));
+    }
+    if let Some(private) = process.private {
+        list.push((tr("Private memory"), format::bytes(Some(private))));
+    }
+    let private = |value: fn(&Identity) -> &Option<String>| match facts {
+        Some(facts) => value(&facts.identity)
+            .clone()
+            .unwrap_or(tr("Not available").into()),
+        None => tr("Reading…").into(),
+    };
+    list.push((tr("User"), private(|identity| &identity.user)));
+    list.push((
+        tr("Command line"),
+        private(|identity| &identity.command_line),
+    ));
+    list
+}
+
+fn signature_text(signature: &Signature) -> String {
+    match signature {
+        Signature::Valid(Some(signer)) => tf!("Valid, by {signer}", signer),
+        Signature::Valid(None) => tr("Valid").into(),
+        Signature::Missing => tr("Not signed").into(),
+        Signature::Invalid => tr("Not valid: changed, or signed by someone unknown").into(),
+        Signature::Unknown => tr("Not available").into(),
+    }
+}
+
+/// Everything known about a process, or about all processes of a program.
+/// The private part of one process is only in the answer when it is handed over.
 fn properties(
     selected: &Selected,
     processes: &[ProcessSample],
@@ -1272,40 +1327,7 @@ fn properties(
     let mut list = Vec::new();
     let program = match selected {
         Selected::Process(process) => {
-            list.push((tr("Name"), process.title().to_owned()));
-            list.push((tr("Process"), process.name.to_string()));
-            list.push(("PID", process.key.pid.to_string()));
-            let status = if members.is_empty() {
-                tr("Ended")
-            } else {
-                tr("Running")
-            };
-            list.push((tr("Status"), status.into()));
-            if let Some(started) = resourcemon_collectors::started(process.key) {
-                list.push((tr("Started"), format::date_and_time(started)));
-            }
-            if let Some(pid) = process.parent {
-                // An ID that was used again belongs to a process that started later than the child.
-                let parent = processes.iter().find(|parent| {
-                    parent.key.pid == pid && parent.key.started <= process.key.started
-                });
-                let parent = parent.map_or(tr("has ended"), |parent| parent.title());
-                list.push((tr("Started by"), format!("{parent} (PID {pid})")));
-            }
-            if let Some(private) = process.private {
-                list.push((tr("Private memory"), format::bytes(Some(private))));
-            }
-            let private = |value: fn(&Identity) -> &Option<String>| match facts {
-                Some(facts) => value(&facts.identity)
-                    .clone()
-                    .unwrap_or(tr("Not available").into()),
-                None => tr("Reading…").into(),
-            };
-            list.push((tr("User"), private(|identity| &identity.user)));
-            list.push((
-                tr("Command line"),
-                private(|identity| &identity.command_line),
-            ));
+            list = process_properties(process, !members.is_empty(), processes, facts);
             if members.is_empty() {
                 usage = process.usage.clone();
             }
@@ -1328,14 +1350,7 @@ fn properties(
         let known = texts.into_iter();
         list.extend(known.filter_map(|(name, text)| Some((name, text?))));
         if let Some(signature) = facts.and_then(|facts| facts.signature.as_ref()) {
-            let text = match signature {
-                Signature::Valid(Some(signer)) => tf!("Valid, by {signer}", signer),
-                Signature::Valid(None) => tr("Valid").into(),
-                Signature::Missing => tr("Not signed").into(),
-                Signature::Invalid => tr("Not valid: changed, or signed by someone unknown").into(),
-                Signature::Unknown => tr("Not available").into(),
-            };
-            list.push((tr("Signature"), text));
+            list.push((tr("Signature"), signature_text(signature)));
         }
     }
     for (key, name, _) in COLUMNS {
@@ -1591,6 +1606,132 @@ mod tests {
         let popout = &page.popouts[0];
         assert_eq!(popout.cpu(), [6.0, 3.0], "nothing is added after the end");
         assert!(!popout.running());
+    }
+
+    fn named(pid: u32, name: &str, parent: Option<u32>) -> ProcessSample {
+        ProcessSample {
+            name: name.into(),
+            parent,
+            ..process(pid, Some(1.0))
+        }
+    }
+
+    /// Only actions that ask or tell. Ending, and opening a folder, are left out.
+    #[test]
+    fn actions_ask_before_they_end_anything_and_tell_the_rest_of_the_app() {
+        let all = [
+            named(1, "a.exe", None),
+            named(2, "b.exe", Some(1)),
+            named(3, "a.exe", Some(2)),
+        ];
+        let mut page = ProcessPage::default();
+        let act = |page: &mut ProcessPage, selected: &Selected, action: fn() -> Action| {
+            page.selected = Some(selected.clone());
+            let mut output = egui::Context::default().run_ui(Default::default(), |ui| {
+                page.act(ui, action(), &all);
+            });
+            output.textures_delta.clear();
+            output.platform_output.commands
+        };
+        let program = Selected::Program("a.exe".into());
+        let first = Selected::Process(Box::new(all[0].clone()));
+        let pids = |page: &ProcessPage| -> Vec<u32> {
+            let Some(Dialog::End { processes, .. }) = &page.dialog else {
+                panic!("nobody was asked");
+            };
+            processes.iter().map(|(key, _)| key.pid).collect()
+        };
+        act(&mut page, &program, || Action::End);
+        assert_eq!(pids(&page), [1, 3]);
+        act(&mut page, &first, || Action::End);
+        assert_eq!(pids(&page), [1]);
+        act(&mut page, &first, || Action::EndTree);
+        assert_eq!(pids(&page), [3, 2, 1], "those that it started come first");
+
+        act(&mut page, &first, || Action::Ask);
+        assert!(page.asked.take().unwrap().contains("a.exe (PID 1)"));
+        act(&mut page, &program, || Action::Ask);
+        assert!(!page.asked.take().unwrap().contains("PID"));
+        act(&mut page, &program, || Action::Watch);
+        assert_eq!(page.watch, Some((Metric::ProgramExit, "a.exe".into())));
+        act(&mut page, &program, || Action::ShowIn(Tab::Usage));
+        assert_eq!(page.leave_for, Some((Tab::Usage, "a.exe".into())));
+        act(&mut page, &program, || Action::Pin);
+        assert!(page.query.pinned.contains("a.exe"));
+        let copied = act(&mut page, &program, || Action::Copy);
+        assert!(matches!(&copied[..], [egui::OutputCommand::CopyText(text)]
+            if text.contains("Processes: 2 × a.exe")));
+        act(&mut page, &program, || Action::Properties);
+        assert!(matches!(page.dialog, Some(Dialog::Properties(..))));
+        page.selected = None;
+        page.dialog = None;
+        let mut output = egui::Context::default().run_ui(Default::default(), |ui| {
+            page.act(ui, Action::End, &all);
+        });
+        output.textures_delta.clear();
+        assert!(page.dialog.is_none(), "nothing is selected");
+    }
+
+    #[test]
+    fn properties_tell_what_is_known_and_what_is_not() {
+        let mut child = named(2, "b.exe", Some(1));
+        child.private = Some(1 << 20);
+        child.usage.read = Some(1e6);
+        child.usage.write = Some(0.0);
+        child.program = Some(std::sync::Arc::new(resourcemon_core::Program {
+            path: "C:\\b.exe".into(),
+            ..Default::default()
+        }));
+        let parent = named(1, "a.exe", None);
+        let selected = Selected::Process(Box::new(child.clone()));
+        let of = |processes: &[ProcessSample], facts: Option<&Facts>, name: &str| {
+            let list = properties(&selected, processes, facts);
+            let found = list.into_iter().find(|(known, _)| *known == name);
+            found.map(|(_, text)| text)
+        };
+        let both = [parent.clone(), child.clone()];
+        assert_eq!(of(&both, None, "Status").as_deref(), Some("Running"));
+        assert_eq!(of(&both, None, "User").as_deref(), Some("Reading…"));
+        assert_eq!(
+            of(&both, None, "Private memory").as_deref(),
+            Some("1.0 MiB")
+        );
+        assert_eq!(of(&both, None, "File").as_deref(), Some("C:\\b.exe"));
+        assert_eq!(of(&both, None, "Signature"), None);
+        assert!(of(&both, None, "Transfers").unwrap().contains("read"));
+        let known = |processes: &[_]| of(processes, None, "Started by").unwrap();
+        assert_eq!(known(&both), "a.exe (PID 1)");
+        assert_eq!(known(&[]), "has ended (PID 1)");
+        assert_eq!(of(&[], None, "Status").as_deref(), Some("Ended"));
+        let mut later = parent;
+        later.key.started = 9;
+        assert_eq!(
+            known(&[later]),
+            "has ended (PID 1)",
+            "the ID was used again"
+        );
+        for (signature, text) in [
+            (
+                Signature::Valid(Some("Someone".into())),
+                "Valid, by Someone",
+            ),
+            (Signature::Valid(None), "Valid"),
+            (Signature::Missing, "Not signed"),
+            (
+                Signature::Invalid,
+                "Not valid: changed, or signed by someone unknown",
+            ),
+            (Signature::Unknown, "Not available"),
+        ] {
+            let facts = Facts {
+                signature: Some(signature),
+                ..Default::default()
+            };
+            let shown = of(&both, Some(&facts), "Signature");
+            assert_eq!(shown.as_deref(), Some(text));
+            let user = of(&both, Some(&facts), "User");
+            assert_eq!(user.as_deref(), Some("Not available"));
+        }
     }
 
     #[test]

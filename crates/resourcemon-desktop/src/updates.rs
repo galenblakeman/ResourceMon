@@ -117,6 +117,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_check_tells_what_it_found_and_only_the_user_hears_of_failures() {
+        let ctx = egui::Context::default();
+        let found = |check, asked| {
+            let mut updates = Updates {
+                check: Task::done(check),
+                asked,
+                ..Updates::default()
+            };
+            updates.follow(&ctx, false);
+            assert!(!updates.check.running());
+            (updates.offer, updates.note)
+        };
+        let newer = Some(Version::current());
+        assert_eq!(found(Ok(newer), true), (newer, String::new()));
+        assert_eq!(found(Ok(None), true).1, "You have the newest version.");
+        assert_eq!(found(Err("offline".into()), true).1, "offline");
+        assert_eq!(found(Err("offline".into()), false).1, "");
+    }
+
+    #[test]
+    fn the_app_closes_only_for_an_installer_that_started() {
+        for (result, closes) in [(Ok(()), true), (Err("refused".into()), false)] {
+            let ctx = egui::Context::default();
+            let mut updates = Updates {
+                install: Task::done(result),
+                ..Updates::default()
+            };
+            ctx.begin_pass(egui::RawInput::default());
+            updates.follow(&ctx, false);
+            let mut output = ctx.end_pass();
+            output.textures_delta.clear();
+            let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+            assert_eq!(commands.contains(&ViewportCommand::Close), closes);
+            assert_eq!(updates.note, if closes { "" } else { "refused" });
+        }
+    }
+
+    #[test]
     fn a_new_version_is_offered_and_never_installed_by_itself() {
         let shown = |offer| {
             let updates = Updates {

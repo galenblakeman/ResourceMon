@@ -53,6 +53,69 @@ fn copy_name(settings: Option<&std::path::Path>) -> String {
     format!("{:x}", name.finish())
 }
 
+/// The window as it was the last time.
+fn viewport(settings: &settings::Settings, glass: bool) -> egui::ViewportBuilder {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"));
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_app_id("ResourceMon")
+        .with_icon(icon.unwrap_or_default())
+        // Only possible when the window is created. Themes without glass paint over all of it.
+        .with_transparent(glass);
+    viewport = if settings.compact {
+        // The first frame corrects the height.
+        viewport.with_inner_size([settings.compact_width, 150.0])
+    } else {
+        viewport
+            .with_inner_size(settings.window)
+            .with_min_inner_size(settings::MIN_WINDOW)
+    };
+    if cfg!(target_os = "linux") && settings.menu_in_title {
+        viewport = viewport.with_decorations(false);
+    }
+    if settings.on_top {
+        viewport = viewport.with_always_on_top();
+    }
+    viewport
+}
+
+#[cfg(windows)]
+fn place(creation: &eframe::CreationContext<'_>, position: Option<[i32; 2]>) {
+    if let Some(place) = position
+        && let Ok(handle) = creation.window_handle()
+        && let RawWindowHandle::Win32(handle) = handle.as_raw()
+    {
+        resourcemon_collectors::place(handle.hwnd.get(), place);
+    }
+}
+
+type Failure = Box<dyn std::error::Error + Send + Sync>;
+
+/// Begins to collect, and fills the window.
+fn start(
+    creation: &eframe::CreationContext<'_>,
+    store: settings::Store,
+    #[cfg(windows)] single: Option<resourcemon_collectors::Single>,
+    glass: bool,
+) -> Result<Box<dyn eframe::App>, Failure> {
+    let ctx = creation.egui_ctx.clone();
+    let sampler = Sampler::start(
+        store.settings.monitoring.interval(),
+        || SystemCollector::new().expect("this operating system is not supported"),
+        move || ctx.request_repaint(),
+    )?;
+    #[cfg_attr(not(windows), expect(unused_mut))]
+    let mut tray = tray::Tray::new(&creation.egui_ctx, &store.settings.shortcut);
+    #[cfg(windows)]
+    {
+        if let Some(single) = single {
+            single.listen(tray.show())?;
+        }
+        place(creation, store.settings.position);
+    }
+    let ctx = &creation.egui_ctx;
+    Ok(Box::new(app::App::new(ctx, store, sampler, tray, glass)))
+}
+
 fn main() -> eframe::Result {
     if let Some(code) = resourcemon_collectors::service_helper() {
         std::process::exit(code);
@@ -76,62 +139,47 @@ fn main() -> eframe::Result {
     settings.compact = settings.starts_compact();
     settings.speak();
     let glass = theme::glass_supported();
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"));
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_app_id("ResourceMon")
-        .with_icon(icon.unwrap_or_default())
-        // Only possible when the window is created. Themes without glass paint over all of it.
-        .with_transparent(glass);
-    viewport = if settings.compact {
-        // The first frame corrects the height.
-        viewport.with_inner_size([settings.compact_width, 150.0])
-    } else {
-        viewport
-            .with_inner_size(settings.window)
-            .with_min_inner_size(settings::MIN_WINDOW)
-    };
-    if cfg!(target_os = "linux") && settings.menu_in_title {
-        viewport = viewport.with_decorations(false);
-    }
-    if settings.on_top {
-        viewport = viewport.with_always_on_top();
-    }
     let options = eframe::NativeOptions {
-        viewport,
+        viewport: viewport(settings, glass),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
     eframe::run_native(
         "ResourceMon",
         options,
-        Box::new(|creation| {
-            let ctx = creation.egui_ctx.clone();
-            let sampler = Sampler::start(
-                store.settings.monitoring.interval(),
-                || SystemCollector::new().expect("this operating system is not supported"),
-                move || ctx.request_repaint(),
-            )?;
-            #[cfg_attr(not(windows), expect(unused_mut))]
-            let mut tray = tray::Tray::new(&creation.egui_ctx, &store.settings.shortcut);
-            #[cfg(windows)]
-            {
-                if let Some(single) = single {
-                    single.listen(tray.show())?;
-                }
-                if let Some(place) = store.settings.position
-                    && let Ok(handle) = creation.window_handle()
-                    && let RawWindowHandle::Win32(handle) = handle.as_raw()
-                {
-                    resourcemon_collectors::place(handle.hwnd.get(), place);
-                }
-            }
-            Ok(Box::new(app::App::new(
-                &creation.egui_ctx,
+        Box::new(move |creation| {
+            start(
+                creation,
                 store,
-                sampler,
-                tray,
+                #[cfg(windows)]
+                single,
                 glass,
-            )))
+            )
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_opens_as_it_was() {
+        let mut settings = settings::Settings {
+            window: [900.0, 700.0],
+            compact_width: 640.0,
+            ..Default::default()
+        };
+        let full = viewport(&settings, true);
+        assert_eq!(full.inner_size, Some(egui::vec2(900.0, 700.0)));
+        assert_eq!(full.min_inner_size, Some(settings::MIN_WINDOW.into()));
+        assert_eq!((full.transparent, full.window_level), (Some(true), None));
+        assert!(full.icon.is_some_and(|icon| !icon.is_empty()));
+        settings.compact = true;
+        settings.on_top = true;
+        let compact = viewport(&settings, false);
+        assert_eq!(compact.inner_size.map(|size| size.x), Some(640.0));
+        assert_eq!(compact.min_inner_size, None);
+        assert_eq!(compact.window_level, Some(egui::WindowLevel::AlwaysOnTop));
+    }
 }

@@ -180,6 +180,51 @@ mod tests {
     }
 
     #[test]
+    fn problems_are_a_table_and_none_are_said_to_be_none() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let crash = Event {
+            time: SystemTime::now(),
+            kind: EventKind::Crash,
+            source: "Application Error".into(),
+            id: 1000,
+            failure: Some(Failure {
+                app: "a.exe".into(),
+                ..Default::default()
+            }),
+        };
+        let events = Events {
+            list: vec![crash],
+            ..Default::default()
+        };
+        // These days were read already, so nothing is read here.
+        let view = ReliabilityView {
+            found: Some((events, 7)),
+            ..Default::default()
+        };
+        let mut harness =
+            Harness::new_ui_state(|ui, view: &mut ReliabilityView| view.show(ui), view);
+        harness.run();
+        for text in ["Recorded by", "Details", "a.exe", "Application Error 1000"] {
+            harness.get_by_label_contains(text);
+        }
+        harness.state_mut().reading = Task::done(Ok((Events::default(), 7)));
+        harness.run();
+        harness.get_by_label("Nothing was found in the records that were read.");
+        assert!(harness.query_by_label("Details").is_none());
+        let view = harness.state_mut();
+        view.found = None;
+        view.reading = Task::done(Err("not here".into()));
+        harness.run();
+        harness.get_by_label("not here");
+        assert!(
+            !harness.state().reading.running(),
+            "it does not try for ever"
+        );
+        harness.state_mut().refresh();
+        assert!(harness.state().problem.is_none());
+    }
+
+    #[test]
     fn details_leave_out_what_is_not_known() {
         let mut event = Event {
             time: SystemTime::now(),

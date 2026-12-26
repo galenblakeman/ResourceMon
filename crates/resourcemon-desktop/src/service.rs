@@ -255,6 +255,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_the_service_says_of_itself_decides_about_the_offer() {
+        let ctx = Context::default();
+        let asked = |look| {
+            let mut offer = Offer {
+                look: Task::done(look),
+                ..Offer::default()
+            };
+            offer.follow(&ctx, "");
+            assert!(!offer.look.running());
+            (offer.done, offer.open)
+        };
+        let live = |version: &str| {
+            Some(Live {
+                version: Some(version.into()),
+                ..Live::default()
+            })
+        };
+        assert_eq!(asked(Ok(live("0.0.1"))), (true, true));
+        assert_eq!(asked(Ok(live("99.0.0"))), (true, false));
+        assert_eq!(asked(Ok(None)), (false, false), "it may start later");
+        assert_eq!(asked(Err("busy".into())), (false, false));
+    }
+
+    #[test]
     fn an_older_service_is_offered_an_update_once() {
         let live = |version: Option<&str>| Live {
             version: version.map(Into::into),

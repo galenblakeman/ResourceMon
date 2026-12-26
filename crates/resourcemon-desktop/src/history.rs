@@ -252,7 +252,10 @@ impl HistoryWindow {
             moment,
             interval_ms: self.interval_ms,
             info: (*self.info).clone(),
-            events: self.file.as_ref().and(self.part_of_events(&samples)),
+            events: self.file.as_ref().and_then(|_| {
+                let events = self.events.as_ref()?.as_ref().ok()?;
+                part_of_events(events, &samples)
+            }),
         };
         let from_file = self.file.is_some();
         let folder = folder.map(Path::to_owned);
@@ -284,16 +287,6 @@ impl HistoryWindow {
             saved.map_err(|error| tf!("The incident was not saved: {error}", error))?;
             Ok(Done::Saved(path))
         });
-    }
-
-    /// The events in the time of some samples.
-    fn part_of_events(&self, samples: &[SystemSample]) -> Option<Events> {
-        let mut events = self.events.as_ref()?.as_ref().ok()?.clone();
-        let (first, last) = (samples.first()?.time?, samples.last()?.time?);
-        events
-            .list
-            .retain(|event| (first..=last).contains(&event.time));
-        Some(events)
     }
 
     fn receive(&mut self) {
@@ -1040,12 +1033,52 @@ fn disk_users(ui: &mut Ui, used: Option<&DiskUse>) {
         });
 }
 
+/// The events in the time of some samples.
+fn part_of_events(events: &Events, samples: &[SystemSample]) -> Option<Events> {
+    let mut events = events.clone();
+    let (first, last) = (samples.first()?.time?, samples.last()?.time?);
+    events
+        .list
+        .retain(|event| (first..=last).contains(&event.time));
+    Some(events)
+}
+
 #[cfg(test)]
 mod tests {
     use egui_kittest::{Harness, kittest::Queryable};
     use resourcemon_core::EventKind;
 
     use super::*;
+
+    #[test]
+    fn a_part_of_a_recording_has_only_its_own_events() {
+        let time = |second| SystemTime::UNIX_EPOCH + Duration::from_secs(second);
+        let sample = |clock: Option<u64>| SystemSample {
+            time: clock.map(time),
+            ..Default::default()
+        };
+        let events = Events {
+            list: [9, 10, 20, 21]
+                .map(|at| Event {
+                    time: time(at),
+                    kind: EventKind::Disk,
+                    source: "disk".into(),
+                    id: 7,
+                    failure: None,
+                })
+                .into(),
+            ..Default::default()
+        };
+        let part = |samples: &[SystemSample]| part_of_events(&events, samples);
+        let kept = part(&[sample(Some(10)), sample(None), sample(Some(20))]).unwrap();
+        let kept: Vec<_> = kept.list.iter().map(|event| event.time).collect();
+        assert_eq!(kept, [time(10), time(20)]);
+        assert!(part(&[]).is_none());
+        assert!(
+            part(&[sample(None), sample(Some(20))]).is_none(),
+            "nobody knows when"
+        );
+    }
 
     #[test]
     fn who_used_a_disk_is_listed_with_the_rest() {

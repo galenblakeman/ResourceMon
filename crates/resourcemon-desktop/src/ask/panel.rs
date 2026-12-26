@@ -698,7 +698,7 @@ mod tests {
     use egui_kittest::{Harness, kittest::Queryable};
     use resourcemon_core::Metric;
 
-    use super::*;
+    use super::{super::talk::Answer, *};
 
     struct State {
         panel: AskPanel,
@@ -794,6 +794,67 @@ mod tests {
             panic!("no rule");
         };
         assert!(rule.on && harness.state().panel.rule.is_none());
+    }
+
+    #[test]
+    fn an_answer_arrives_in_parts() {
+        let same = || (Provider::Claude, Connection::default(), true);
+        let asking = |said| {
+            let mut panel = AskPanel::default();
+            panel.chat.turns = vec![Turn {
+                answer: String::new(),
+                ..turn("Claude · x")
+            }];
+            panel.talk = Some((same(), Talk::scripted(said)));
+            panel.receive();
+            panel
+        };
+        let reading = || Reading {
+            tool: "list_processes".into(),
+            arguments: "{}".into(),
+            result: "busy.exe".into(),
+        };
+        let answer = |note| {
+            Event::Done(Box::new(Answer {
+                messages: Some(vec![json!("sent")]),
+                readings: vec![reading()],
+                tokens: Tokens::default(),
+                requests: 2,
+                note,
+            }))
+        };
+        let text = |text: &str| Event::Text(text.into());
+        let rule = Rule::new(Metric::Cpu, 90.0, 30);
+        let panel = asking(vec![
+            Event::Reads("list_processes".into()),
+            Event::Proposed(Box::new(rule)),
+            text("It is "),
+            text("busy."),
+            answer(None),
+        ]);
+        let turn = &panel.chat.turns[0];
+        assert_eq!((&*turn.answer, turn.requests), ("It is busy.", 2));
+        assert_eq!(turn.read, ["list_processes"]);
+        assert!(panel.talk.is_none() && panel.reads.is_none() && panel.rule.is_some());
+        assert!(panel.sent == Some((same(), vec![json!("sent")])));
+        assert_eq!(panel.chats.map(|chats| chats.len()), Some(1), "it is kept");
+
+        let panel = asking(vec![text("Half"), answer(Some(REFUSED))]);
+        let turn = &panel.chat.turns[0];
+        assert_eq!((&*turn.answer, &*turn.note), ("", REFUSED));
+
+        // It ended without a last word.
+        let panel = asking(vec![text("Half"), Event::Review(vec![reading()])]);
+        assert_eq!(panel.chat.turns[0].answer, "Half");
+        assert!(panel.chat.turns[0].note.contains("ended unexpectedly"));
+        assert!(
+            panel.review.is_none(),
+            "nobody waits for the review any more"
+        );
+
+        let panel = asking(vec![Event::Failed("No connection.".into())]);
+        assert!(panel.chat.turns.is_empty());
+        assert_eq!(panel.problem.as_deref(), Some("No connection."));
     }
 
     #[test]

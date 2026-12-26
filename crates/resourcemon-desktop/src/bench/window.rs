@@ -671,3 +671,50 @@ fn line(
         painter.add(Shape::line(points.to_vec(), stroke));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    use super::{super::Series, *};
+
+    #[test]
+    fn a_chart_names_its_lines_and_tells_values_under_the_pointer() {
+        let with = |name, color, points: &[[f64; 2]]| Series {
+            points: points.into(),
+            ..Series::new(name, color, color == 5)
+        };
+        let lines = vec![
+            with("CPU", 0, &[[0.0, 10.0], [10.0, 90.0]]),
+            with("GPU", 5, &[[5.0, 0.25]]),
+            with("Nothing", 1, &[]),
+        ];
+        let findings = Findings {
+            lines: vec![("CPU score".into(), "7 million".into())],
+            plots: vec![
+                Plot::new("Load", "%", "s", lines),
+                Plot::new("Empty", "MB/s", "", vec![with("None", 0, &[])]),
+            ],
+            ..Default::default()
+        };
+        let mut ready = false;
+        let mut harness = Harness::new_ui(move |ui| {
+            if !std::mem::replace(&mut ready, true) {
+                theme::install_fonts(ui.ctx());
+                return;
+            }
+            show(ui, &findings);
+        });
+        harness.run_steps(3);
+        for label in ["CPU score", "7 million", "Load (%)", "CPU", "GPU"] {
+            harness.get_by_label(label);
+        }
+        assert!(harness.query_by_label("Nothing").is_none());
+        assert!(harness.query_by_label("Empty chart").is_none());
+        let chart = harness.get_by_label("Load chart").rect();
+        harness.hover_at(chart.right_center() - vec2(13.0, 0.0));
+        harness.run_steps(30);
+        harness.get_by_label("CPU: 90.0 %");
+        harness.get_by_label("GPU: 0.2 %");
+    }
+}

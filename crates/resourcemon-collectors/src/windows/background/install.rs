@@ -170,11 +170,11 @@ pub fn is_user(text: &str) -> bool {
 fn install(user: &str) -> windows::core::Result<()> {
     let folder = folder().ok_or(ERROR_INVALID_PARAMETER)?;
     let manager = manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
-    if let Ok(service) = open(&manager, SERVICE_ALL_ACCESS) {
-        stop(&service)?;
-    }
+    // Its program cannot be replaced while it runs.
+    open(&manager, SERVICE_ALL_ACCESS).map_or(Ok(()), |older| stop(&older))?;
     place(&folder, PROGRAMS, &format!("{HISTORY}{user})"))?;
-    start(&register(&manager, &folder.join(PROGRAM), user)?)
+    let service = register(&manager, &folder.join(PROGRAM), user);
+    service.and_then(|service| start(&service))
 }
 
 /// Makes the folders and puts a copy of this program there.
@@ -308,18 +308,24 @@ fn configure(service: &Handle) -> windows::core::Result<()> {
 }
 
 fn remove(with_history: bool) -> windows::core::Result<()> {
-    let manager = manager(SC_MANAGER_CONNECT)?;
-    match open(&manager, SERVICE_ALL_ACCESS) {
-        Ok(service) => {
-            stop(&service)?;
-            // SAFETY: the handle allows this.
-            unsafe { DeleteService(service.0) }?;
-        }
-        Err(error) if is(&error, ERROR_SERVICE_DOES_NOT_EXIST) => {}
-        Err(error) => return Err(error),
-    }
+    unregister()?;
     let folder = folder().ok_or(ERROR_INVALID_PARAMETER)?;
     Ok(clear(&folder, with_history)?)
+}
+
+fn unregister() -> windows::core::Result<()> {
+    let manager = manager(SC_MANAGER_CONNECT)?;
+    match open(&manager, SERVICE_ALL_ACCESS) {
+        Ok(service) => delete(&service),
+        Err(error) if is(&error, ERROR_SERVICE_DOES_NOT_EXIST) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn delete(service: &Handle) -> windows::core::Result<()> {
+    stop(service)?;
+    // SAFETY: the handle allows this.
+    unsafe { DeleteService(service.0) }
 }
 
 /// Deletes the program, and the folder too if the history shall go.

@@ -58,6 +58,15 @@ pub struct Controls {
 }
 
 impl Controls {
+    /// As if this process had been suspended here.
+    #[cfg(test)]
+    pub fn holding(process: ProcessKey) -> Self {
+        Self {
+            suspended: vec![(process, "held".into())],
+            ..Self::default()
+        }
+    }
+
     /// Forgets processes that have ended.
     pub fn observe(&mut self, processes: &[ProcessSample]) {
         self.suspended

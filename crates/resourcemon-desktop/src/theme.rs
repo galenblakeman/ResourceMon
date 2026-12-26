@@ -411,23 +411,38 @@ pub fn glass_supported() -> bool {
     resourcemon_collectors::windows_build().is_some_and(|build| build >= 22_621)
 }
 
+#[cfg(windows)]
+fn native(color: Color32) -> winit::platform::windows::Color {
+    winit::platform::windows::Color::from_rgb(color.r(), color.g(), color.b())
+}
+
+/// What Windows draws behind the window, and the color of its title.
+#[cfg(windows)]
+fn backdrop(
+    finish: &Finish,
+    glass: bool,
+) -> (
+    winit::platform::windows::BackdropType,
+    winit::platform::windows::Color,
+) {
+    use crate::finishes::Blur;
+    use winit::platform::windows::{BackdropType, Color};
+    let shown = finish.glass.as_ref().filter(|_| glass);
+    // A title with its own color would hide the blur.
+    match shown.map(|glass| glass.blur) {
+        Some(Blur::Mica) => (BackdropType::MainWindow, Color::SYSTEM_DEFAULT),
+        Some(Blur::Acrylic) => (BackdropType::TransientWindow, Color::SYSTEM_DEFAULT),
+        None => (BackdropType::None, native(finish.chrome)),
+    }
+}
+
 /// Sets what Windows draws behind the window and its title.
 #[cfg(windows)]
 pub fn set_backdrop(window: &winit::window::Window, finish: &Finish, glass: bool) {
-    use crate::finishes::Blur;
-    use winit::platform::windows::{BackdropType, Color, WindowExtWindows};
-    let native = |color: Color32| Color::from_rgb(color.r(), color.g(), color.b());
-    let shown = finish.glass.as_ref().filter(|_| glass);
-    window.set_system_backdrop(match shown.map(|glass| glass.blur) {
-        Some(Blur::Mica) => BackdropType::MainWindow,
-        Some(Blur::Acrylic) => BackdropType::TransientWindow,
-        None => BackdropType::None,
-    });
-    // A title with its own color would hide the blur.
-    window.set_title_background_color(Some(match shown {
-        Some(_) => Color::SYSTEM_DEFAULT,
-        None => native(finish.chrome),
-    }));
+    use winit::platform::windows::WindowExtWindows;
+    let (behind, title) = backdrop(finish, glass);
+    window.set_system_backdrop(behind);
+    window.set_title_background_color(Some(title));
     window.set_title_text_color(native(finish.text));
 }
 
@@ -617,6 +632,22 @@ mod tests {
             _ => [0x00, 0x50],
         }
         .map(Color32::from_gray)
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_title_has_its_own_color_only_without_blur() {
+        use winit::platform::windows::{BackdropType, Color};
+        for (theme, behind) in [
+            (settings::Theme::Crystal, BackdropType::MainWindow),
+            (settings::Theme::Frost, BackdropType::TransientWindow),
+        ] {
+            let finish = finish(theme, true);
+            assert_eq!(backdrop(finish, true), (behind, Color::SYSTEM_DEFAULT));
+            let plain = (BackdropType::None, native(finish.chrome));
+            assert_eq!(backdrop(finish, false), plain);
+        }
+        assert_eq!(backdrop(DARK, true).0, BackdropType::None);
     }
 
     fn check(name: &str, text: Color32, surface: Color32, least: f32, problems: &mut Vec<String>) {

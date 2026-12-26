@@ -167,20 +167,31 @@ fn execute(name: &str, action: ServiceAction, host: ProcessKey) -> windows::core
     if !fits(&status(&open(SERVICE_QUERY_STATUS)?)?, action, host) {
         return Err(ERROR_RETRY.into());
     }
-    let service = open(match action {
+    change(&open(access(action))?, action, host)
+}
+
+fn access(action: ServiceAction) -> u32 {
+    match action {
         ServiceAction::Start => SERVICE_QUERY_STATUS | SERVICE_START,
         ServiceAction::Stop => SERVICE_QUERY_STATUS | SERVICE_STOP,
         ServiceAction::Restart => SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_STOP,
-    })?;
+    }
+}
+
+fn change(service: &Handle, action: ServiceAction, host: ProcessKey) -> windows::core::Result<()> {
     if action != ServiceAction::Start {
-        stop(&service, host)?;
+        stop(service, host)?;
     }
     if action != ServiceAction::Stop {
-        // SAFETY: the handle allows this.
-        unsafe { StartServiceW(service.0, None) }?;
-        wait(&service, SERVICE_RUNNING)?;
+        start(service)?;
     }
     Ok(())
+}
+
+fn start(service: &Handle) -> windows::core::Result<()> {
+    // SAFETY: the handle allows this.
+    unsafe { StartServiceW(service.0, None) }?;
+    wait(service, SERVICE_RUNNING)
 }
 
 /// Whether a service is still as it was when someone chose this.
@@ -191,7 +202,8 @@ fn fits(now: &SERVICE_STATUS_PROCESS, action: ServiceAction, host: ProcessKey) -
     }
 }
 
-fn stop(service: &Handle, host: ProcessKey) -> windows::core::Result<()> {
+/// The process of a service, if it still runs there. While the handle is open, no other process gets the ID.
+fn held(service: &Handle, host: ProcessKey) -> windows::core::Result<Owned<HANDLE>> {
     // SAFETY: has no preconditions. The handle belongs to `process` alone, which keeps the ID from being reused.
     let process: Owned<HANDLE> = unsafe {
         Owned::new(OpenProcess(
@@ -203,6 +215,11 @@ fn stop(service: &Handle, host: ProcessKey) -> windows::core::Result<()> {
     if end::created(*process)? != host.started || !runs(&status(service)?, host) {
         return Err(ERROR_RETRY.into());
     }
+    Ok(process)
+}
+
+fn stop(service: &Handle, host: ProcessKey) -> windows::core::Result<()> {
+    let _process = held(service, host)?;
     let mut answer = SERVICE_STATUS::default();
     // SAFETY: the handle allows this, and the answer outlives the call.
     unsafe { ControlService(service.0, SERVICE_CONTROL_STOP, &mut answer) }?;
@@ -312,24 +329,53 @@ mod tests {
         }
     }
 
-    /// Only reads: the handles cannot start or stop anything.
+    /// A handle that can only read, so that it cannot start or stop anything.
+    fn look_at(name: &str) -> windows::core::Result<Handle> {
+        // SAFETY: no pointers are passed.
+        let manager =
+            Handle(unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) }?);
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: the name ends with zero and outlives the call.
+        unsafe { OpenServiceW(manager.0, PCWSTR(name.as_ptr()), SERVICE_QUERY_STATUS) }.map(Handle)
+    }
+
+    #[test]
+    fn a_process_that_does_not_run_the_service_is_not_held() {
+        let service = look_at("EventLog").unwrap();
+        let retry = Error::from(ERROR_RETRY);
+        let pid = std::process::id();
+        // SAFETY: has no preconditions. This program has the ID and goes on running.
+        let own = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
+        // SAFETY: the handle belongs to this value alone.
+        let own = unsafe { Owned::new(own.unwrap()) };
+        let started = end::created(*own).unwrap();
+        for started in [started, started + 1] {
+            let refused = held(&service, ProcessKey { pid, started }).unwrap_err();
+            assert_eq!(refused.code(), retry.code());
+        }
+        assert!(held(&service, NOBODY).is_err());
+    }
+
+    #[test]
+    fn only_the_rights_that_an_action_needs_are_asked_for() {
+        let [start, stop, restart] = ACTIONS.map(|(_, action)| access(action));
+        assert_eq!((start & SERVICE_STOP, stop & SERVICE_START), (0, 0));
+        assert_eq!(restart, start | stop);
+        assert!(
+            [start, stop]
+                .iter()
+                .all(|one| one & SERVICE_QUERY_STATUS != 0)
+        );
+    }
+
     #[test]
     fn waiting_ends_when_the_state_is_reached_or_cannot_be() {
-        // SAFETY: no pointers are passed.
-        let manager = unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) };
-        let manager = Handle(manager.unwrap());
-        let open = |name: &str| {
-            let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
-            // SAFETY: the name ends with zero and outlives the call.
-            unsafe { OpenServiceW(manager.0, PCWSTR(name.as_ptr()), SERVICE_QUERY_STATUS) }
-                .map(Handle)
-        };
-        wait(&open("EventLog").unwrap(), SERVICE_RUNNING).unwrap();
+        wait(&look_at("EventLog").unwrap(), SERVICE_RUNNING).unwrap();
         let services = super::super::services::read().unwrap();
         let stopped = services
             .iter()
             .filter(|one| one.state == resourcemon_core::STOPPED)
-            .find_map(|one| open(&one.name).ok())
+            .find_map(|one| look_at(&one.name).ok())
             .expect("some service is always stopped");
         wait(&stopped, SERVICE_STOPPED).unwrap();
         assert!(wait(&stopped, SERVICE_RUNNING).is_err(), "it gave up");

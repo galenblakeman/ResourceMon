@@ -290,3 +290,66 @@ impl AskPage {
         ui.label(RichText::new(note).small().weak());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    use super::*;
+
+    /// A provider without a key, so that no store of passwords is asked.
+    #[test]
+    fn a_model_comes_from_the_list_or_is_typed() {
+        let mut ask = Ask {
+            provider: Provider::Ollama,
+            ..Default::default()
+        };
+        let address = Provider::Ollama.checked(&ask.connection().address).unwrap();
+        let place = (Provider::Ollama, address);
+        let model = |ask: &mut Ask, name: &str| {
+            let connection = ask.connections.entry(Provider::Ollama).or_default();
+            connection.model = name.into();
+        };
+        model(&mut ask, "mine");
+        let page = AskPage {
+            models: Some((place.clone(), vec!["other".into()])),
+            ..Default::default()
+        };
+        let mut harness = Harness::builder()
+            .with_size(vec2(600.0, 700.0))
+            .build_ui_state(
+                |ui, (page, ask): &mut (AskPage, Ask)| page.show(ui, ask),
+                (page, ask),
+            );
+        harness.run();
+        harness.get_by_label("The chosen model is missing from the list.");
+        harness
+            .get_by_role_and_label(eframe::egui::Role::ComboBox, "Model")
+            .click();
+        harness.run();
+        harness.get_by_label("other").click();
+        harness.run();
+        assert_eq!(harness.state().1.connection().model, "other");
+        assert!(harness.query_by_label_contains("is missing from").is_none());
+
+        harness.get_by_label("Enter the name of a model").click();
+        harness.run();
+        assert!(harness.state().0.by_hand);
+        harness.get_by_label("Choose from the list").click();
+        harness.run();
+        assert!(!harness.state().0.by_hand);
+
+        let (page, ask) = harness.state_mut();
+        page.models = Some((place, Vec::new()));
+        model(ask, "");
+        harness.run();
+        harness.get_by_label("There are no models yet. Load one in the program first.");
+        harness.state_mut().0.models = None;
+        harness.run();
+        assert!(
+            harness
+                .query_by_label_contains("There are no models")
+                .is_none()
+        );
+    }
+}

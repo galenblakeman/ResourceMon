@@ -22,19 +22,23 @@ const TOGETHER: usize = 30;
 
 pub fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let done = match &arguments[..] {
-        [word, user] if word == "run" && background::is_user(user) => {
-            background::run(work).map_err(|error| (1, error))
-        }
-        _ => background::change(&arguments),
-    };
-    match done {
+    match requested(&arguments) {
         Ok(()) => ExitCode::SUCCESS,
         Err((code, error)) => {
             eprintln!("{}.", error.trim_end().trim_end_matches('.'));
             // The app needs the whole number.
             std::process::exit(code)
         }
+    }
+}
+
+/// Runs as the service, or changes it. An error comes with an exit code.
+fn requested(arguments: &[String]) -> Result<(), (i32, String)> {
+    match arguments {
+        [word, user] if word == "run" && background::is_user(user) => {
+            background::run(work).map_err(|error| (1, error))
+        }
+        _ => background::change(arguments),
     }
 }
 
@@ -224,6 +228,22 @@ mod tests {
         let cpu: Vec<_> = saved.samples.iter().map(|one| one.cpu.total).collect();
         let expected: Vec<_> = (0..count).map(|number| Some(number as f32)).collect();
         assert_eq!(cpu, expected);
+    }
+
+    /// Only requests that are refused, never a word of a change together with a real user.
+    #[test]
+    fn a_request_without_a_real_user_is_refused() {
+        for words in [
+            &[][..],
+            &["run", "BU"],
+            &["install", "BU"],
+            &["format", "S-1-5-18"],
+        ] {
+            let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+            let (code, error) = requested(&words).unwrap_err();
+            assert_eq!(code, 87, "{words:?}");
+            assert!(!error.is_empty());
+        }
     }
 
     #[test]

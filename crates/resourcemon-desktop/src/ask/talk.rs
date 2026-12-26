@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use super::{
     Connection, Data, Provider, keys,
-    provider::{Client, End, Frame, NeedsKey, Tokens, results},
+    provider::{Call, Client, End, Frame, NeedsKey, Tokens, results},
     tools::{Tool, Tools},
 };
 use crate::{
@@ -164,6 +164,22 @@ impl Talk {
         }
     }
 
+    /// One that says this and then ends.
+    #[cfg(test)]
+    pub fn scripted(said: Vec<Event>) -> Self {
+        let (sender, events) = mpsc::sync_channel(EVENTS);
+        for event in said {
+            sender
+                .try_send(event)
+                .unwrap_or_else(|_| panic!("too many events"));
+        }
+        Self {
+            events,
+            allow: mpsc::sync_channel(1).0,
+            stop: Arc::default(),
+        }
+    }
+
     /// Answers a review.
     pub fn allow(&self, allowed: bool) {
         // Fails only when the thread has ended, which shows as an event.
@@ -235,19 +251,8 @@ impl Thread {
             }
             let goes_on = reply.end == End::Calls && may_call;
             if !goes_on {
-                answer.note = match reply.end {
-                    End::Refused => Some(REFUSED),
-                    End::Cut => Some(tr("The answer was too long and is cut off.")),
-                    _ if !wrote => {
-                        return Err(
-                            tr("The model gave no answer. Try again, or another model.").into()
-                        );
-                    }
-                    _ if client.without_tools && question.data != Data::Off => Some(tr(
-                        "This model cannot read data, so this answer uses no readings.",
-                    )),
-                    _ => None,
-                };
+                let blind = client.without_tools && question.data != Data::Off;
+                answer.note = note(reply.end, wrote, blind)?;
                 if reply.end == End::Answered {
                     messages.push(reply.message);
                     answer.messages = Some(messages);
@@ -261,42 +266,54 @@ impl Thread {
                 if self.stop.load(Ordering::Relaxed) {
                     return Err(tr("Stopped.").into());
                 }
-                let result = match (&call.arguments, &mut tools) {
-                    (None, _) | (_, None) => Err("The arguments are not a JSON object.".into()),
-                    (Some(arguments), _) if call.name == PROPOSE => self.propose(arguments),
-                    _ if answer.readings.len() >= MAX_READINGS => Err(
-                        "Not read: this question has used all its readings. Answer from those."
-                            .into(),
-                    ),
-                    (Some(arguments), Some(tools)) => {
-                        self.tell(Event::Reads(call.name.clone()));
-                        let result = tools.call(&call.name, arguments);
-                        if let Ok(result) = &result {
-                            answer.readings.push(Reading {
-                                tool: call.name,
-                                arguments: arguments.to_string(),
-                                result: result.clone(),
-                            });
-                        }
-                        result
-                    }
-                };
-                done.push((call.id, result));
+                let id = call.id.clone();
+                done.push((id, self.read(call, &mut tools, &mut answer.readings)));
             }
             let fresh = &answer.readings[before..];
-            if question.data == Data::Review && provider.is_cloud() && !fresh.is_empty() {
-                self.tell(Event::Review(fresh.to_vec()));
-                if !self.allowed.recv().map_err(|_| tr("Stopped."))? {
-                    answer.readings.truncate(before);
-                    for (_, result) in &mut done {
-                        if result.is_ok() {
-                            *result = Err("The user did not allow this to be sent.".into());
-                        }
-                    }
-                }
+            if question.data == Data::Review
+                && provider.is_cloud()
+                && !fresh.is_empty()
+                && !self.may_send(fresh)?
+            {
+                answer.readings.truncate(before);
+                withhold(&mut done);
             }
             messages.extend(results(provider, &done));
         }
+    }
+
+    /// Does what the model asked for, and keeps what was read.
+    fn read(
+        &self,
+        call: Call,
+        tools: &mut Option<Tools>,
+        readings: &mut Vec<Reading>,
+    ) -> Result<String, String> {
+        let (Some(arguments), Some(tools)) = (&call.arguments, tools) else {
+            return Err("The arguments are not a JSON object.".into());
+        };
+        if call.name == PROPOSE {
+            return self.propose(arguments);
+        }
+        if readings.len() >= MAX_READINGS {
+            return Err(
+                "Not read: this question has used all its readings. Answer from those.".into(),
+            );
+        }
+        self.tell(Event::Reads(call.name.clone()));
+        let result = tools.call(&call.name, arguments)?;
+        readings.push(Reading {
+            tool: call.name,
+            arguments: arguments.to_string(),
+            result: result.clone(),
+        });
+        Ok(result)
+    }
+
+    /// Waits until the user has looked at the readings.
+    fn may_send(&self, readings: &[Reading]) -> Result<bool, String> {
+        self.tell(Event::Review(readings.to_vec()));
+        self.allowed.recv().map_err(|_| tr("Stopped.").into())
     }
 
     /// Shows a rule to the user, who alone can turn it on.
@@ -309,6 +326,30 @@ impl Thread {
         let rule = recent::rule(text("metric"), limit, seconds, text("program"), &[])?;
         self.tell(Event::Proposed(Box::new(rule)));
         Ok("The user now sees this rule with a button to turn it on. It is not on yet.".into())
+    }
+}
+
+/// What the user should know about an answer that ended like this. `blind` if its model cannot use tools.
+fn note(end: End, wrote: bool, blind: bool) -> Result<Option<&'static str>, String> {
+    Ok(match end {
+        End::Refused => Some(REFUSED),
+        End::Cut => Some(tr("The answer was too long and is cut off.")),
+        _ if !wrote => {
+            return Err(tr("The model gave no answer. Try again, or another model.").into());
+        }
+        _ if blind => Some(tr(
+            "This model cannot read data, so this answer uses no readings.",
+        )),
+        _ => None,
+    })
+}
+
+/// Takes back what was read. What failed is not a secret.
+fn withhold(results: &mut [(String, Result<String, String>)]) {
+    for (_, result) in results {
+        if result.is_ok() {
+            *result = Err("The user did not allow this to be sent.".into());
+        }
     }
 }
 
@@ -478,6 +519,25 @@ mod tests {
         let (events, _) = ask(Data::Off, vec![claude_text("Half", "max_tokens")], |_| true);
         let answer = done(&events);
         assert!(answer.messages.is_none() && answer.note.is_some());
+    }
+
+    #[test]
+    fn the_end_of_an_answer_is_explained() {
+        assert_eq!(note(End::Answered, true, false), Ok(None));
+        assert_eq!(note(End::Refused, false, false), Ok(Some(REFUSED)));
+        let blind = note(End::Answered, true, true).unwrap().unwrap();
+        assert!(blind.contains("uses no readings"));
+        assert!(
+            note(End::Answered, false, true).is_err(),
+            "nothing was written"
+        );
+        let mut results = [
+            ("a".into(), Ok("secret".into())),
+            ("b".into(), Err("wrong".into())),
+        ];
+        withhold(&mut results);
+        assert!(!format!("{results:?}").contains("secret"));
+        assert_eq!(results[1].1, Err("wrong".into()));
     }
 
     #[test]

@@ -289,6 +289,9 @@ fn gaps(answer: &Value) -> String {
             let _ = writeln!(text, "{name} connections could not be read completely.");
         }
     }
+    if answer["own_programs_only"] == true {
+        text += "The system tells only about the connections of your own programs.\n";
+    }
     text
 }
 
@@ -378,7 +381,10 @@ pub fn service_rows(answer: &Value) -> Vec<Vec<String>> {
                 .as_u64()
                 .map_or(String::new(), |pid| pid.to_string()),
             percent(&group["cpu_percent"]),
-            bytes(&group["private_memory_bytes"]),
+            bytes(match &group["private_memory_bytes"] {
+                Value::Null => &group["memory_bytes"],
+                private => private,
+            }),
             format::rate(sum(
                 &group["read_bytes_per_second"],
                 &group["write_bytes_per_second"],
@@ -395,7 +401,7 @@ pub fn services(answer: &Value) -> String {
     }
     let shown = rows.len();
     let head = [
-        "Service", "Name", "State", "Start", "PID", "CPU", "Private", "I/O",
+        "Service", "Name", "State", "Start", "PID", "CPU", "Memory", "I/O",
     ];
     let mut text = table(4, &head, rows);
     let _ = writeln!(

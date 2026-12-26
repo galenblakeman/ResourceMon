@@ -58,7 +58,8 @@ startup apps.
 
 On Windows, starting ResourceMon again brings the running window to the front, and it opens where you left it. The menus are
 in the title bar there; drag the window by the free room between them. On Linux you can turn that on under "Appearance" in
-Preferences.
+Preferences. On a Mac the menus are at the top of the screen. The menu ResourceMon there has "About ResourceMon" and
+Preferences, which macOS calls Settings.
 
 ### Charts and history
 
@@ -79,6 +80,8 @@ programs".
 View, History shows more than the chart.
 
 - "Find peak" jumps to the highest moment, and "Compare periods" shows what changed around it.
+- Below the chart you see which processes started and ended since the reading before the moment. Saved readings do not keep
+  that, and a process that ran only between two readings is missing.
 - "Windows events" lists the crashes, errors, updates and shutdowns that Windows wrote down in that time, and marks them in
   the chart. Ctrl+Left and Ctrl+Right go from mark to mark.
 - "Longer trends" has one-minute averages of seven days.
@@ -120,10 +123,10 @@ Choose a process, then More, Control. This works on Windows, and lasts until the
 
 "End process", under More, ends a program at once. Work that is not saved is lost.
 
-### Services
+### Services and jobs
 
-See the services of Windows, or of systemd on Linux, and the processes that run them. On Linux the list is called Jobs.
-Windows and Linux only.
+See the services of Windows, of systemd on Linux, or the jobs of launchd on a Mac, and the processes that run them. On Linux
+and on a Mac the tab is called Jobs.
 
 1. Open Services and choose a status. The arrow before a row opens a process with several services or worker processes; Left
    and Right do that too.
@@ -135,6 +138,10 @@ Services that share a process share its readings too. What each of them uses is 
 On Linux, "exited" means that a service did its work and needs no process, and "failed" that it stopped with an error. The
 services of your own session and the queue of systemd are not listed.
 
+On a Mac the tab lists the jobs of the user who is signed in and, with "system/" before their names, those of
+macOS. Many run only when they are needed. macOS does not tell what the processes of the system use, and ResourceMon cannot
+start or stop jobs.
+
 ### Usage
 
 See what each program used in total, also those that ended.
@@ -145,11 +152,13 @@ See what each program used in total, also those that ended.
 
 ### Connections
 
-See which programs have TCP connections and UDP endpoints. Windows and Linux only.
+See which programs have TCP connections and UDP endpoints. A Mac tells only about your own programs.
 
 1. Open Connections and search for a program or an address.
 2. Choose "Properties" for the addresses and states.
 3. Pin programs to follow them.
+4. Right-click a program, or open "More", and choose "Copy traffic history" for its totals, a timeline and the remote
+   addresses of the last two minutes. Look through it before you share it, as it contains addresses.
 
 What each program received and sent, over a time you choose, needs the background service. The last 12 hours, 24 hours and
 7 days show what was saved, also while ResourceMon was closed: received, sent, share, and a bar for each hour, or for each
@@ -157,12 +166,15 @@ six hours of 7 days. A gap means that nothing was recorded.
 
 ### Startup apps
 
-See what starts when you sign in. Windows and Linux only.
+See what starts when you sign in.
 
 1. Choose a status to see only what is switched on or off. "Windows tasks" also lists what Windows runs for itself.
 2. "Change in Windows" opens the settings where startup apps are switched on and off.
 
 On Linux these are the files in the autostart folders of the desktop. One that is meant for another desktop is disabled.
+
+On a Mac the list has the agents and daemons of launchd, and "Items of macOS" adds those of the system. macOS does not tell
+programs which apps are in Login Items: "Open Login Items" opens the settings that show them.
 
 "Observed load" is what an app used in the first two minutes after ResourceMon started. If both start when you sign in, that
 is what the app costs you then.
@@ -171,7 +183,8 @@ is what the app costs you then.
 
 Copy a moment, or save readings to a file.
 
-1. Choose a moment in the chart, then "Copy readings" in the box beside it.
+1. Choose a moment in the chart, then "Copy readings" in the box beside it. That includes the busiest programs, and for the
+   last two minutes how many connections each program had.
 2. "Export CSV…" in the File menu saves what a list shows.
 
 The file of the connections contains their addresses. Services and connections can be saved as they are now or as kept for
@@ -258,6 +271,11 @@ provider you see the readings and allow them before they are sent. The list belo
 readings" does not ask, and "No readings" sends none. Readings can contain names of programs, devices and network addresses, but
 never command lines or user names.
 
+Below an answer are charts of the readings that it used, and buttons that show their moment in History or a program that it
+names in Processes. A moment that is no longer in the detailed history opens in Longer trends. The drawing at the top of
+each question and answer copies it. "Retry" asks again when an answer stopped or was cut off, and the old answer stays
+until there is a new one. Earlier chats are kept without readings, so they lose the charts and buttons when the app closes.
+
 The model can only read. If you ask it to watch for something, it can suggest a capture rule, which you turn on yourself.
 Answers can be wrong, so check them against the readings listed below each one. Chats stay on this computer, and "History"
 in the panel deletes them.
@@ -294,7 +312,7 @@ saved, so the app must have run. `claude mcp remove resourcemon` or `codex mcp r
 
 ### Updates
 
-A copy from a release asks GitHub once a day whether a new version is out, and shows "Update to" in the menu bar. Nothing is
+A copy from a release asks GitHub once a day whether a new version is out, and shows "Update to" at the top of the window. Nothing is
 installed before you press "Install and restart" under Help, "About ResourceMon". On Windows, the update is installed only if
 ResourceMon signed it. On a Mac and Linux, the app opens the download page. Turn the daily question off under "Updates" in Preferences.
 On the command line: `resourcemon update` and, on Windows, `resourcemon update --install`. Copies built from source never ask
@@ -315,7 +333,8 @@ the MCP server are in English.
 
 - A dash means that the system does not tell, or that a reading is not there yet. It never means zero.
 - Windows hides some facts about its own processes from programs without administrator rights.
-- Crashes and process controls are only there on Windows, and services, startup apps and connections on Windows and Linux.
+- Crashes and process controls are only there on Windows.
+- macOS tells little about programs of other users and of the system, so their readings and connections are missing.
 - On Windows, network traffic by program and the processor's temperature need the background service.
 - The fans, temperatures and voltages of the main board need the background service, the PawnIO driver and one of many MSI boards. They are in
   the details of the CPU gauge. A fan that has not turned since the service started is left out.

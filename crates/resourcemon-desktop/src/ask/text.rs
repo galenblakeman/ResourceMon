@@ -6,7 +6,7 @@ use eframe::egui::{
     text::{LayoutJob, TextFormat},
 };
 
-use crate::theme;
+use crate::{theme, widgets::row_lines};
 
 pub fn show(ui: &mut Ui, text: &str) {
     let mut lines = text.lines().peekable();
@@ -86,7 +86,8 @@ fn numbered(line: &str) -> Option<(&str, &str)> {
 
 fn table(ui: &mut Ui, index: usize, rows: &[&str]) {
     let is_line = |row: &&&str| !row.chars().all(|letter| "|-: ".contains(letter));
-    Grid::new(("table", index)).striped(true).show(ui, |ui| {
+    let mut lines = Vec::new();
+    let table = Grid::new(("table", index)).show(ui, |ui| {
         for (number, row) in rows.iter().filter(is_line).enumerate() {
             for cell in row.trim_matches('|').split('|') {
                 if number == 0 {
@@ -95,9 +96,12 @@ fn table(ui: &mut Ui, index: usize, rows: &[&str]) {
                     inline(ui, cell.trim());
                 }
             }
+            lines.push(ui.min_rect().bottom());
             ui.end_row();
         }
     });
+    let area = table.response.rect.expand(2.0).intersect(ui.clip_rect());
+    row_lines(ui, area, &lines);
 }
 
 fn inline(ui: &mut Ui, text: &str) {

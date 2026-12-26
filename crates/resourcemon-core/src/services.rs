@@ -1,4 +1,4 @@
-//! Services of Windows or systemd, with what their processes use.
+//! Services of Windows or systemd and jobs of launchd, with what their processes use.
 
 use std::collections::HashMap;
 
@@ -52,7 +52,7 @@ pub struct ServiceGroup {
     /// Places in the list of processes: the one that runs the services, then those that it started.
     pub processes: Vec<usize>,
     /// What these processes use together. Memory is only what belongs to each alone, because shared pages would count
-    /// once for every process.
+    /// once for every process. Where the system does not tell that, it is all memory.
     pub usage: Usage,
 }
 
@@ -128,9 +128,13 @@ pub fn service_groups(
             }
         }
     }
+    let tells_private = processes.iter().any(|process| process.private.is_some());
     for group in &mut groups {
         for at in &group.processes {
             group.usage.add(&processes[*at].usage);
+        }
+        if !tells_private {
+            continue;
         }
         let private = group
             .processes
@@ -206,5 +210,12 @@ mod tests {
         assert!(groups[0].matches("the c", &processes));
         assert!(groups[0].matches("12", &processes));
         assert!(!groups[1].matches("p1", &processes));
+        let shared = processes.map(|process| ProcessSample {
+            private: None,
+            ..process
+        });
+        let groups = service_groups(&services, &shared, true);
+        assert_eq!(groups[0].usage.memory, Some(3_000));
+        assert_eq!(groups[1].usage.memory, None);
     }
 }

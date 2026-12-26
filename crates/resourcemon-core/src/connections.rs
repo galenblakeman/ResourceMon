@@ -39,6 +39,8 @@ pub struct Connections {
     /// Whether each kind could be read completely.
     pub ipv4: bool,
     pub ipv6: bool,
+    /// Whether the system told only about the programs of this user.
+    pub own_only: bool,
 }
 
 /// The connections of all processes with one name.

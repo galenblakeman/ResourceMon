@@ -54,10 +54,17 @@ const TOPICS: [(&str, &[Suggestion]); 4] = [
                 mark("Top apps in the last 24 hours"),
                 mark("What apps used the most CPU in the last 24 hours?"),
             ),
-            (
-                mark("Service hosts by memory"),
-                mark("Which services are using the most private memory right now?"),
-            ),
+            if cfg!(target_os = "macos") {
+                (
+                    mark("Jobs by memory"),
+                    mark("Which jobs of launchd are using the most memory right now?"),
+                )
+            } else {
+                (
+                    mark("Service hosts by memory"),
+                    mark("Which services are using the most private memory right now?"),
+                )
+            },
             (
                 mark("Inspect startup apps"),
                 mark("Which apps launch automatically when I sign in?"),

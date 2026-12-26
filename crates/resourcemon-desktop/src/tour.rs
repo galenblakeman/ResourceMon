@@ -154,7 +154,11 @@ pub fn steps(topic: Topic) -> Vec<Step> {
             ),
             Step::new(
                 Place::Menus,
-                mark("Menus"),
+                if cfg!(target_os = "macos") {
+                    mark("Menus at the top of the screen")
+                } else {
+                    mark("Menus")
+                },
                 mark(
                     "Preferences has themes, automatic captures and what is monitored. The guide under Help explains the rest, and \
              this tour is there too.",

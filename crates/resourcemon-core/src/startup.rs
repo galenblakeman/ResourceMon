@@ -19,6 +19,13 @@ pub enum StartupSource {
     /// The `autostart` folders of Linux desktops.
     UserAutostart,
     SystemAutostart,
+    /// Files of launchd on macOS. Agents run for a user, daemons for the system.
+    UserAgent,
+    MachineAgent,
+    Daemon,
+    /// Those that belong to macOS itself.
+    MacOsAgent,
+    MacOsDaemon,
 }
 
 impl StartupSource {
@@ -35,7 +42,20 @@ impl StartupSource {
             Self::WindowsTask => "scheduled task of Windows",
             Self::UserAutostart => "autostart folder, this user",
             Self::SystemAutostart => "autostart folder, all users",
+            Self::UserAgent => "LaunchAgents, this user",
+            Self::MachineAgent => "LaunchAgents, all users",
+            Self::Daemon => "LaunchDaemons",
+            Self::MacOsAgent => "LaunchAgents of macOS",
+            Self::MacOsDaemon => "LaunchDaemons of macOS",
         }
+    }
+
+    /// Whether it belongs to the system itself, which has hundreds.
+    pub fn is_of_system(self) -> bool {
+        matches!(
+            self,
+            Self::WindowsTask | Self::MacOsAgent | Self::MacOsDaemon
+        )
     }
 }
 
@@ -43,14 +63,14 @@ impl StartupSource {
 pub struct StartupApp {
     pub name: String,
     pub source: StartupSource,
-    /// `None` if something unknown is written there.
+    /// `None` if the system does not tell.
     pub enabled: Option<bool>,
     /// Can contain private paths and arguments, so it is shown only in the window, as command lines of processes are.
     pub command: String,
     pub program: Option<Arc<Program>>,
 }
 
-/// Everything that starts by itself, in the order of names, with the tasks of Windows last.
+/// Everything that starts by itself, in the order of names, with what belongs to the system last.
 #[derive(Debug, Clone, Default)]
 pub struct Startup {
     pub apps: Vec<StartupApp>,

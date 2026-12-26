@@ -6,6 +6,7 @@ mod keys;
 mod page;
 mod panel;
 mod provider;
+mod seen;
 mod suggestions;
 mod talk;
 mod text;

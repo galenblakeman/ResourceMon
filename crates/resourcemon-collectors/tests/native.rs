@@ -142,6 +142,7 @@ fn the_identity_of_a_process_is_read_only_for_the_right_one() {
     #[cfg(windows)]
     {
         use resourcemon_core::Signature;
+        assert!(identity.session.is_some() && identity.elevated.is_some());
         assert_eq!(resourcemon_collectors::signature(own), Signature::Missing);
         assert_eq!(
             resourcemon_collectors::signature(another),
@@ -149,11 +150,33 @@ fn the_identity_of_a_process_is_read_only_for_the_right_one() {
         );
     }
     let none = resourcemon_collectors::identity(another);
-    assert!(none.command_line.is_none() && none.user.is_none());
+    assert!(none.command_line.is_none() && none.user.is_none() && none.session.is_none());
 }
 
 #[test]
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn lists_the_jobs_and_startup_items_of_macos() {
+    use resourcemon_core::{RUNNING, StartupSource};
+
+    let jobs = resourcemon_collectors::services().expect("jobs");
+    let mut names: Vec<_> = jobs.iter().map(|job| &job.name).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), jobs.len(), "pins and rules go by name");
+    for system in [true, false] {
+        let mut some = jobs.iter();
+        assert!(some.any(|job| {
+            job.name.starts_with("system/") == system && job.state == RUNNING && job.pid.is_some()
+        }));
+    }
+    let startup = resourcemon_collectors::startup().expect("startup items");
+    let of = |source| startup.apps.iter().filter(move |app| app.source == source);
+    assert!(of(StartupSource::MacOsDaemon).count() > 50);
+    assert!(of(StartupSource::MacOsDaemon).any(|app| app.enabled == Some(true)));
+    assert!(of(StartupSource::MacOsAgent).any(|app| app.program.is_some()));
+}
+
+#[test]
 fn finds_its_own_connections() {
     use std::net::{TcpListener, TcpStream, UdpSocket};
 

@@ -329,6 +329,7 @@ pub fn connections() -> Option<Connections> {
     Some(Connections {
         ipv4: ipv4.iter().all(Option::is_some),
         ipv6: ipv6.iter().all(Option::is_some),
+        own_only: false,
         list: ipv4
             .into_iter()
             .chain(ipv6)

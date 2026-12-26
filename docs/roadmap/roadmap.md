@@ -50,7 +50,7 @@ Each feature ships in the app, the command line and the MCP server before the ne
 | --- | --- | --- |
 | A. History | Stages 1 to 5 below | Done on Windows |
 | B. CLI and MCP foundation | Shared logic moves out of the window code. CLI: snapshots, processes, history, trends, incidents, export, as text and JSON. MCP: the same and capture rules, read-only | Done on Windows |
-| C. Activity | Services, Connections, Usage and Startup in all three, and the owner of a port in MCP | Done on Windows and Linux |
+| C. Activity | Services, Connections, Usage and Startup in all three, and the owner of a port in MCP | Done on Windows, Linux and macOS |
 | D. Live terminal and recording | CLI: interactive monitor, incident watch. MCP: record, watch and compare incidents, diagnose | Done on Windows |
 | E. Deep Windows data | Hardware info, Reliability, network probes, signatures, crashes and system events. With an optional service: network traffic by app, sensors, recording while the app is closed | Done on Windows. The service was tested installed, except for disk use by program |
 | F. Replacing WinMon | Memory growth, process controls. Guide, 10 languages, updates. CLI install and update. MCP guides for Claude Code and Codex | Started: what needs no decision of the owner is done on Windows |
@@ -75,7 +75,8 @@ Decided by the owner on 24 December 2026:
   history is short on purpose, because whole lists are large.
 - **Saved usage** is kept by the hour, so that days follow the local calendar. Where a time zone is not a whole hour
   from universal time, a day begins up to 45 minutes off.
-- **macOS** has only Usage of these four lists, and it was looked at there. Linux also has Connections, which had as many
+- **macOS** has all four since 26 December 2026: Services lists the jobs of launchd there, without starting or stopping them. On
+  one Mac there were as many connections as `lsof` lists. See [ADR 0011](../adr/0011-lists-on-macos.md). Linux has Usage and Connections, which had as many
   sockets as `ss`.
 
 ## Phase D
@@ -123,6 +124,7 @@ Decided by the owner on 24 December 2026:
   WinMon's incidents: only one was found, a CPU temperature capture of 1 December. ResourceMon opens it, and shows the same
   processor use at the same moment.
 - **Ask AI** ran in the real app against a stand-in for a model server, with real readings. It was not tried with a real model or key.
+  Copy, Retry, charts and buttons to History and Processes came on 26 December 2026, checked in tests and drawn images only.
 - **Hardware tests** ran on one PC: the processor and graphics adapter stayed at 100%, and the app still got a reading every
   second. Results were not compared with WinMon's side by side. On an M2 Pro and on a laptop with Linux the processor, memory,
   drive and network tests ran; the one for graphics is for Windows only.
@@ -205,7 +207,7 @@ Dark, its 19 chart palettes and its 10 gauge styles. Choose them in Preferences.
 | Cost | None measurable: 13 to 15 ms of processor time per second and 88 to 89 MB with the bowl and history gauges, against 14 ms and 87 MB without. Themes make no difference either. Measured with the display off, so the cost of blending in Windows itself is not included. |
 | macOS, Linux, Windows before 11 22H2 | The same colors without transparency. On a Mac, System, Light, Dark and seven of the named themes were looked at. Copper, Evergreen, Gunmetal, Porcelain and Slate were not. On Linux, Light, Dark, Crystal, Frost, Midnight and Porcelain were. |
 
-The menus share the title bar on Windows, and on Linux if that is chosen in Preferences.
+The menus share the title bar on Windows, and on Linux if that is chosen in Preferences. On a Mac they are at the top of the screen.
 
 ## WinMon's keys and habits
 

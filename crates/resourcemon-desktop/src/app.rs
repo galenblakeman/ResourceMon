@@ -5,6 +5,8 @@ use std::{path::Path, sync::Arc};
 #[cfg(windows)]
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
+#[cfg(target_os = "macos")]
+use crate::menu::Command;
 use eframe::egui::{
     self, Align, Button, Frame, Key, KeyboardShortcut, Layout, MenuBar, Modifiers, Panel, Stroke,
     Ui, Vec2, ViewportCommand, vec2,
@@ -15,7 +17,7 @@ use resourcemon_storage::Storage;
 
 use crate::{
     about::{self, About},
-    activity::Activity,
+    activity::{Activity, Tab},
     ask::{self, Ask, AskPanel, Asked},
     bench::TestsWindow,
     captures::Captures,
@@ -324,6 +326,13 @@ impl App {
                 }
                 tray::Event::Toggle => show = true,
                 tray::Event::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
+                #[cfg(target_os = "macos")]
+                tray::Event::Menu(command) => {
+                    self.follow_menu(ctx, *command);
+                    // The other windows are drawn with this one, which may be away.
+                    show |= *command != Command::Quit
+                        && (minimized || self.presence == Presence::Hidden);
+                }
             }
         }
         if self.stays_open(ctx) {
@@ -349,6 +358,55 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
         false
+    }
+
+    /// Does what was chosen at the top of the screen.
+    #[cfg(target_os = "macos")]
+    fn follow_menu(&mut self, ctx: &egui::Context, command: Command) {
+        // These are shown inside the window, where only the whole one has room for them.
+        let inside = matches!(command, Command::Export | Command::Tour(_));
+        if inside && self.store.settings.compact {
+            self.set_compact(ctx, false);
+        }
+        if inside {
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
+        }
+        match command {
+            Command::About => self.open_about(ctx),
+            Command::CheckForUpdates => {
+                self.open_about(ctx);
+                self.updates.ask(ctx);
+            }
+            Command::Preferences => self.raise_preferences(ctx),
+            Command::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Command::OpenIncident => self.choose_incident(ctx),
+            Command::Export => self.open_export(),
+            Command::Full | Command::Compact => {
+                let compact = command == Command::Compact;
+                if compact != self.store.settings.compact {
+                    self.set_compact(ctx, compact);
+                }
+            }
+            Command::OnTop => self.set_on_top(ctx, !self.store.settings.on_top),
+            Command::History => self.open_history(ctx),
+            Command::Hardware => self.open_hardware(ctx),
+            Command::Tests => self.open_tests(ctx),
+            Command::Tour(topic) => self.start_tour(topic),
+            Command::Guide => self.open_guide(ctx),
+            Command::Shortcuts => self.open_shortcuts(ctx),
+        }
+    }
+
+    fn start_tour(&mut self, topic: Topic) {
+        if let Some(tour) = self.tour.take() {
+            tour.end(&mut self.store.settings);
+        }
+        self.tour = Some(Tour::new(topic, &mut self.store.settings));
+    }
+
+    fn open_shortcuts(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd_to(shortcuts::id(), ViewportCommand::Focus);
+        self.shortcuts = true;
     }
 
     /// Whether the window was told to close, but something has to be asked first.
@@ -527,22 +585,27 @@ impl App {
         if !dialog_open(ui.ctx()) && !covered {
             self.activity_keys(ui.ctx());
         }
-        Panel::top("menus")
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::new().inner_margin(vec2(4.0, 2.0)))
-            .show(ui, |ui| {
-                if self.title.is_shown() {
-                    ui.set_min_height(title::HEIGHT - 4.0);
-                }
-                let area = ui.max_rect().expand2(vec2(4.0, 2.0));
-                palette.paint_header(&ui.painter().with_clip_rect(area), area);
-                let free = self.menus(ui);
-                let area = area.x_range();
-                let row = ui.min_rect().expand2(vec2(4.0, 2.0)).y_range();
-                let row = egui::Rect::from_x_y_ranges(area, row);
-                self.title.show(ui, row, free);
-            });
+        if self.has_menu_row() {
+            Panel::top("menus")
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(Frame::new().inner_margin(vec2(4.0, 2.0)))
+                .show(ui, |ui| {
+                    if self.title.is_shown() {
+                        ui.set_min_height(title::HEIGHT - 4.0);
+                    }
+                    let area = ui.max_rect().expand2(vec2(4.0, 2.0));
+                    palette.paint_header(&ui.painter().with_clip_rect(area), area);
+                    let free = self.menus(ui);
+                    let area = area.x_range();
+                    let row = ui.min_rect().expand2(vec2(4.0, 2.0)).y_range();
+                    let row = egui::Rect::from_x_y_ranges(area, row);
+                    self.title.show(ui, row, free);
+                });
+        } else {
+            // For the keys.
+            self.menus(ui);
+        }
         if self.show_ask(ui) {
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(palette.background))
@@ -598,6 +661,16 @@ impl App {
         }
     }
 
+    /// Without menus in the window, the row is there only for a new version.
+    fn has_menu_row(&self) -> bool {
+        !self.shows_menus_above() || self.updates.offer().is_some()
+    }
+
+    fn shows_menus_above(&self) -> bool {
+        let settings = &self.store.settings;
+        self.tray.shows_menus(settings.compact, settings.on_top)
+    }
+
     /// Returns where the row is free, from left to right.
     fn menus(&mut self, ui: &mut Ui) -> [f32; 2] {
         let mut free = [0.0; 2];
@@ -627,12 +700,22 @@ impl App {
         }
         let (compact, mut on_top) = (self.store.settings.compact, self.store.settings.on_top);
         let mut chosen = compact;
-        MenuBar::new().ui(ui, |ui| {
-            self.title.show_name(ui);
-            let first = ui.cursor().left();
-            self.menu_lists(ui, &mut open_preferences, &mut chosen, &mut on_top);
-            let lists = ui.min_rect().with_min_x(first);
-            tour::place(ui.ctx(), tour::Place::Menus, lists);
+        let above = self.shows_menus_above();
+        if above {
+            // The tour can only point at the edge that is nearest to them.
+            let edge =
+                egui::Rect::from_min_size(ui.max_rect().min, vec2(ui.available_width(), 1.0));
+            tour::place(ui.ctx(), tour::Place::Menus, edge);
+        }
+        let needed = self.has_menu_row();
+        let row = |ui: &mut Ui| {
+            if !above {
+                self.title.show_name(ui);
+                let first = ui.cursor().left();
+                self.menu_lists(ui, &mut open_preferences, &mut chosen, &mut on_top);
+                let lists = ui.min_rect().with_min_x(first);
+                tour::place(ui.ctx(), tour::Place::Menus, lists);
+            }
             free[0] = ui.cursor().left();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.title.reserve(ui);
@@ -644,7 +727,10 @@ impl App {
                 }
                 free[1] = ui.cursor().right();
             });
-        });
+        };
+        if needed {
+            MenuBar::new().ui(ui, row);
+        }
         // These are shown inside the window, where only the whole one has room for them.
         if self.tour.is_some() || self.export.is_some() {
             chosen = false;
@@ -656,12 +742,16 @@ impl App {
             self.set_on_top(ui.ctx(), on_top);
         }
         if open_preferences {
-            if self.preferences.is_some() {
-                raise(ui.ctx(), "preferences");
-            }
-            self.open_preferences();
+            self.raise_preferences(ui.ctx());
         }
         free
+    }
+
+    fn raise_preferences(&mut self, ctx: &egui::Context) {
+        if self.preferences.is_some() {
+            raise(ctx, "preferences");
+        }
+        self.open_preferences();
     }
 
     fn open_preferences(&mut self) -> &mut Preferences {
@@ -730,6 +820,7 @@ impl App {
             settings: path.as_deref(),
             history: &self.readings.history,
             devices: &self.devices,
+            processes: self.readings.processes.as_deref().unwrap_or_default(),
             ask,
         };
         let shown = panel.show(ui, |ui| self.ask.show(ui, around));
@@ -748,6 +839,14 @@ impl App {
                 if let Some(preferences) = &mut self.preferences {
                     preferences.add_rule(&rule);
                 }
+            }
+            Some(Asked::History(moment, measure)) => self.show_moment(ui.ctx(), moment, measure),
+            Some(Asked::Processes(name)) => {
+                self.go(ui.ctx(), guide::Place::List(Tab::Processes));
+                self.search.clear();
+                self.process_page.look_for(&name);
+                // It would hide them.
+                self.ask.open = beside;
             }
             None => {}
         }
@@ -815,10 +914,7 @@ impl App {
                 for (topic, name) in Topic::ALL {
                     if ui.button(tr(name)).clicked() {
                         ui.close();
-                        if let Some(tour) = self.tour.take() {
-                            tour.end(&mut self.store.settings);
-                        }
-                        self.tour = Some(Tour::new(topic, &mut self.store.settings));
+                        self.start_tour(topic);
                     }
                     if topic == Topic::Basics {
                         ui.separator();
@@ -832,9 +928,7 @@ impl App {
                 self.open_guide(ui.ctx());
             }
             if ui.button(tr("Keyboard shortcuts")).clicked() {
-                let id = shortcuts::id();
-                ui.ctx().send_viewport_cmd_to(id, ViewportCommand::Focus);
-                self.shortcuts = true;
+                self.open_shortcuts(ui.ctx());
             }
             if ui.button(tr("About ResourceMon")).clicked() {
                 self.open_about(ui.ctx());
@@ -1017,6 +1111,15 @@ impl App {
         self.open_history(ctx);
         if let Some(history) = &mut self.history {
             history.open_path(ctx, path);
+        }
+    }
+
+    /// Shows a moment in the History window, in milliseconds since 1970.
+    fn show_moment(&mut self, ctx: &egui::Context, moment: i64, measure: usize) {
+        self.open_history(ctx);
+        if let Some(mut history) = self.history.take() {
+            history.show_moment(&self.around_history(), moment, measure);
+            self.history = Some(history);
         }
     }
 
@@ -1363,6 +1466,7 @@ mod tests {
                 memory_shared: Some(1 << 30),
             }],
             apps: Apps::new(&processes),
+            changes: None,
             board: vec![BoardSensor {
                 kind: BoardSensorKind::Fan,
                 name: "CPU Fan".into(),
@@ -2189,7 +2293,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(windows, target_os = "linux"))]
     fn ctrl_tab_goes_through_the_lists_and_brings_them_back() {
         let mut harness = harness(vec![full(0.0, programs())]);
         harness.run_steps(3);
@@ -2499,8 +2602,8 @@ mod tests {
             (Tab::Services, "Pinned only", false),
             (Tab::Connections, "Pinned only", false),
             (Tab::Usage, "Period", false),
-            // Only Windows has a button there too.
-            (Tab::Startup, "Status", !cfg!(windows)),
+            // Windows and macOS have a button there too.
+            (Tab::Startup, "Status", cfg!(target_os = "linux")),
         ] {
             let mut store = Store::open(None);
             store.settings.activity = tab;
@@ -2552,6 +2655,24 @@ mod tests {
         second.get_by_label("Pinned only").click();
         second.run();
         second.get_by_label("Close branch");
+    }
+
+    #[test]
+    fn a_moment_of_an_answer_opens_in_the_recording_or_in_the_trends() {
+        let now = SystemTime::now();
+        let mut snapshot = full(1.0, vec![process(1, "alpha", 5.0)]);
+        snapshot.system.time = Some(now);
+        let mut harness = harness(vec![snapshot]);
+        harness.run_steps(3);
+        let ctx = harness.ctx.clone();
+        let now = resourcemon_core::milliseconds(now);
+        for (ago, recorded) in [(3_600_000, false), (0, true)] {
+            harness.state_mut().show_moment(&ctx, now - ago, 1);
+            harness.run_steps(3);
+            // There is none in this test, which only that tab says.
+            let trends = harness.query_by_label("There is no folder to keep trends in.");
+            assert_eq!(trends.is_none(), recorded);
+        }
     }
 
     #[test]
@@ -3380,6 +3501,41 @@ mod tests {
             harness.key_press(Key::Escape);
             harness.run();
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn the_menus_of_the_screen_do_what_those_of_the_window_do() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.follow_menu(&ctx, Command::Compact);
+        assert!(app.store.settings.compact);
+        // Exporting needs the whole window.
+        app.follow_menu(&ctx, Command::Export);
+        assert!(!app.store.settings.compact && app.export.is_some());
+        app.export = None;
+        app.follow_menu(&ctx, Command::OnTop);
+        assert!(app.store.settings.on_top);
+        app.follow_menu(&ctx, Command::OnTop);
+        assert!(!app.store.settings.on_top);
+        app.follow_menu(&ctx, Command::Tour(Topic::Charts));
+        assert!(app.tour.take().is_some());
+        for command in [
+            Command::About,
+            Command::Guide,
+            Command::Hardware,
+            Command::History,
+            Command::Preferences,
+            Command::Shortcuts,
+            Command::Tests,
+        ] {
+            app.follow_menu(&ctx, command);
+        }
+        assert!(app.about.is_some() && app.guide.open && app.hardware.is_some());
+        assert!(app.history.is_some() && app.preferences.is_some());
+        assert!(app.shortcuts && app.tests.is_some());
     }
 
     #[test]

@@ -72,5 +72,9 @@ tempfile = "3"
 [target.'cfg(not(windows))'.dependencies]
 sysinfo = { version = "0.40.5", default-features = false, features = ["component", "gpu", "network"] }
 
+# Only reads files, without unsafe code of ours.
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = { version = "1", default-features = false }
+
 [lints]
 workspace = true

@@ -393,7 +393,8 @@ pub fn save(
         saved: last.time,
         reason: format!(
             "Recorded for {:.0} s on request",
-            last.elapsed - first.elapsed
+            // Each sample stands for the time since the one before it.
+            last.elapsed - first.elapsed + interval.as_secs_f64()
         ),
         resource: MEASURES[measure].1.key().into(),
         moment: None,

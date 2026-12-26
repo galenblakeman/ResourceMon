@@ -20,7 +20,7 @@ use super::{End, Findings, Plot, Progress, disk, memory, network, stress};
 use crate::{
     background::Task,
     theme,
-    widgets::{Check, tab},
+    widgets::{Check, tab, told_to_close},
 };
 use crate::{lang::tr, tf};
 
@@ -156,7 +156,7 @@ impl TestsWindow {
         ctx.show_viewport_immediate(Self::id(), builder, |ui, _| {
             let palette = theme::palette(ui);
             let mut open = true;
-            if ui.input(|input| input.viewport().close_requested()) {
+            if ui.input(told_to_close) {
                 if self.run.is_some() {
                     ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
                     self.closing = true;

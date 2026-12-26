@@ -1357,7 +1357,9 @@ pub fn crashes(events: &Events, filter: &str, page: Page) -> Value {
 /// The rules of the app for captures and alerts.
 pub fn rules(settings: &Monitoring) -> Value {
     let devices = Devices::new(settings, &SystemSample::default());
-    let rules = settings.rules.iter().map(|rule| {
+    let rules = settings.rules.iter();
+    let rules = rules.filter(|rule| captures::is_measured(rule.metric));
+    let rules = rules.map(|rule| {
         let limited = rule.metric.has_limit();
         json!({
             "metric": rule.metric,
@@ -1706,6 +1708,9 @@ mod tests {
         assert_eq!(value["watching"], false);
         assert_eq!(value["rules"][0]["metric"], "cpu");
         assert_eq!(value["rules"][0]["unit"], "%");
+        let rules = value["rules"].as_array().unwrap();
+        let paging = rules.iter().any(|rule| rule["metric"] == "paging");
+        assert_eq!(paging, cfg!(windows), "only what this system measures");
     }
 
     #[test]

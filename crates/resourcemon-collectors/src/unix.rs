@@ -236,21 +236,15 @@ impl Platform {
     }
 }
 
-/// The mean current speed. macOS only knows a fixed one, which says nothing about now.
-/// Names that Linux drivers for AMD, Intel and ARM give the sensor of the whole processor, and those of Macs.
+/// Names that Linux drivers for AMD, Intel and ARM give the sensor of the whole processor.
+/// Not "PMU tdie" of Macs: on an M2 Pro it stayed at 27 °C while the cores rose to 37 °C.
 fn is_processor(label: &str) -> bool {
     let label = label.to_lowercase();
-    let known = [
-        "tctl",
-        "package id",
-        "cpu_thermal",
-        "cpu-thermal",
-        "cpu die",
-        "pmu tdie",
-    ];
+    let known = ["tctl", "package id", "cpu_thermal", "cpu-thermal"];
     known.iter().any(|name| label.contains(name))
 }
 
+/// The mean current speed. macOS only knows a fixed one, which says nothing about now.
 fn clock_mhz(system: &mut System) -> Option<f64> {
     if !cfg!(target_os = "linux") {
         return None;

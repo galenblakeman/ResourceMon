@@ -150,6 +150,9 @@ pub struct DiskSample {
     pub name: Arc<str>,
     pub total: u64,
     pub available: u64,
+    /// Nothing can be written to it, as to most disk images. The system volume of macOS is one too.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
     pub read: Option<f64>,
     pub write: Option<f64>,
     /// Share of the time the device was busy.

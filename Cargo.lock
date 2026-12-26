@@ -3853,6 +3853,7 @@ dependencies = [
  "global-hotkey",
  "image",
  "keyring",
+ "objc2-foundation 0.3.2",
  "resourcemon-collectors",
  "resourcemon-core",
  "resourcemon-mcp",

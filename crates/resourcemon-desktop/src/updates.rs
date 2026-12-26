@@ -68,6 +68,14 @@ impl Updates {
         }
     }
 
+    /// Checks because the user wants to know.
+    #[cfg(target_os = "macos")]
+    pub fn ask(&mut self, ctx: &egui::Context) {
+        if !self.check.running() && !self.install.running() {
+            self.start(ctx, true);
+        }
+    }
+
     fn start(&mut self, ctx: &egui::Context, asked: bool) {
         self.next = Instant::now() + AGAIN;
         self.asked = asked;

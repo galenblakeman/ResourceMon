@@ -25,6 +25,9 @@ pub enum Event {
     /// Show the window, or minimize it if it is in front already.
     Toggle,
     Exit,
+    /// An item of the menus at the top of the screen.
+    #[cfg(target_os = "macos")]
+    Menu(crate::menu::Command),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -42,6 +45,8 @@ pub struct Tray {
     icon: Option<TrayIcon>,
     /// Show and Exit.
     items: Option<[MenuItem; 2]>,
+    #[cfg(target_os = "macos")]
+    menu: Option<crate::menu::MacMenu>,
     tooltip: String,
     keys: Option<GlobalHotKeyManager>,
     wanted: Option<HotKey>,
@@ -81,6 +86,12 @@ impl Tray {
         }
         let (chosen, leaving) = (send.clone(), exit.id().clone());
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+            // Both kinds of menus send their events to the same place.
+            #[cfg(target_os = "macos")]
+            if let Some(command) = crate::menu::Command::find(&event.id) {
+                chosen(Event::Menu(command));
+                return;
+            }
             chosen(if event.id == leaving {
                 Event::Exit
             } else {
@@ -112,6 +123,8 @@ impl Tray {
         let mut tray = Self {
             icon: icon.ok(),
             items: Some([show, exit]),
+            #[cfg(target_os = "macos")]
+            menu: install_menu(),
             keys: keys.and_then(Result::ok),
             events: Some(events),
             #[cfg(windows)]
@@ -125,11 +138,25 @@ impl Tray {
     }
 
     /// Shows the menu in the language of this thread.
-    pub fn translate(&self) {
+    pub fn translate(&mut self) {
         if let Some([show, exit]) = &self.items {
             show.set_text(tr("Show ResourceMon"));
             exit.set_text(tr("Exit"));
         }
+        #[cfg(target_os = "macos")]
+        if self.menu.is_some() {
+            self.menu = install_menu();
+        }
+    }
+
+    /// Whether the menus are at the top of the screen instead of in the window. Also puts their marks right.
+    pub fn shows_menus(&self, _compact: bool, _on_top: bool) -> bool {
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &self.menu {
+            menu.follow(_compact, _on_top);
+            return true;
+        }
+        false
     }
 
     /// Whether a hidden window could be brought back by the icon.
@@ -225,6 +252,14 @@ impl Tray {
             }
         }
     }
+}
+
+/// Without them, the window shows its own.
+#[cfg(target_os = "macos")]
+fn install_menu() -> Option<crate::menu::MacMenu> {
+    crate::menu::MacMenu::install()
+        .inspect_err(|error| tracing::warn!("no menus at the top of the screen: {error}"))
+        .ok()
 }
 
 #[cfg(target_os = "linux")]

@@ -58,7 +58,8 @@ startup apps.
 
 On Windows, starting ResourceMon again brings the running window to the front, and it opens where you left it. The menus are
 in the title bar there; drag the window by the free room between them. On Linux you can turn that on under "Appearance" in
-Preferences.
+Preferences. On a Mac the menus are at the top of the screen. The menu ResourceMon there has "About ResourceMon" and
+Preferences, which macOS calls Settings.
 
 ### Charts and history
 
@@ -288,7 +289,7 @@ saved, so the app must have run. `claude mcp remove resourcemon` or `codex mcp r
 
 ### Updates
 
-A copy from a release asks GitHub once a day whether a new version is out, and shows "Update to" in the menu bar. Nothing is
+A copy from a release asks GitHub once a day whether a new version is out, and shows "Update to" at the top of the window. Nothing is
 installed before you press "Install and restart" under Help, "About ResourceMon". On Windows, the update is installed only if
 ResourceMon signed it. On a Mac and Linux, the app opens the download page. Turn the daily question off under "Updates" in Preferences.
 On the command line: `resourcemon update` and, on Windows, `resourcemon update --install`. Copies built from source never ask

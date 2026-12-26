@@ -26,7 +26,7 @@ the owner has not used both side by side for a time, so none counts yet:
 | Signature of a program | done | n/a | done | E | Windows only. In Properties. MCP `get_process_signature`. Without a check whether a certificate was revoked, as that would need the network |
 | Charts, gauges, themes and palettes | done | adapted | n/a | A, D | |
 | Compact view, tray, shortcut, pop-out monitors | done | n/a | n/a | A | |
-| Menus in the title bar | done | n/a | n/a | F | Windows. On Linux a preference, off at first and tried in Xfce on X11, where every second drag was ignored. That is corrected, but not tried again. A Mac keeps its own title |
+| Menus in the title bar | done | n/a | n/a | F | Windows. On Linux a preference, off at first and tried in Xfce on X11, where every second drag was ignored. That is corrected, but not tried again. A Mac keeps its own title, with the version in it, and has the menus at the top of the screen as MacMon does |
 | Detailed history, across restarts | done | done | done | B | MCP `get_detailed_history` |
 | Longer trends | done | done | done | B | MCP `get_resource_trends`, `get_resource_trend_summary` |
 | State of the recording | done | done | done | B | MCP `get_recorder_status` |

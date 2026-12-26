@@ -1,0 +1,215 @@
+//! The menus at the top of the screen on a Mac. Elsewhere, and in the tests, the window draws them itself.
+
+use eframe::egui::KeyboardShortcut;
+use tray_icon::menu::{
+    CheckMenuItem, IsMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem, Result, Submenu,
+    accelerator::Accelerator,
+};
+
+use crate::{
+    app::{EXPORT, GUIDE, HARDWARE, HISTORY, OPEN, PREFERENCES},
+    lang::tr,
+    tour::Topic,
+};
+
+/// What an item asks for. The system does the others itself, such as Hide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    About,
+    CheckForUpdates,
+    Preferences,
+    Quit,
+    OpenIncident,
+    Export,
+    Full,
+    Compact,
+    OnTop,
+    History,
+    Hardware,
+    Tests,
+    Tour(Topic),
+    Guide,
+    Shortcuts,
+}
+
+impl Command {
+    fn all() -> impl Iterator<Item = Self> {
+        let topics = Topic::ALL.iter().map(|(topic, _)| Self::Tour(*topic));
+        [
+            Self::About,
+            Self::CheckForUpdates,
+            Self::Preferences,
+            Self::Quit,
+            Self::OpenIncident,
+            Self::Export,
+            Self::Full,
+            Self::Compact,
+            Self::OnTop,
+            Self::History,
+            Self::Hardware,
+            Self::Tests,
+            Self::Guide,
+            Self::Shortcuts,
+        ]
+        .into_iter()
+        .chain(topics)
+    }
+
+    fn id(self) -> MenuId {
+        MenuId::new(format!("{self:?}"))
+    }
+
+    /// `None` for items of other menus.
+    pub fn find(id: &MenuId) -> Option<Self> {
+        Self::all().find(|command| command.id() == *id)
+    }
+
+    fn item(self, text: &str, shortcut: Option<KeyboardShortcut>) -> MenuItem {
+        MenuItem::with_id(self.id(), text, true, shortcut.and_then(accelerator))
+    }
+
+    fn check(self, text: &str) -> CheckMenuItem {
+        CheckMenuItem::with_id(self.id(), text, true, false, None)
+    }
+}
+
+fn accelerator(shortcut: KeyboardShortcut) -> Option<Accelerator> {
+    let modifiers = shortcut.modifiers;
+    let command = if modifiers.command { "Cmd+" } else { "" };
+    let shift = if modifiers.shift { "Shift+" } else { "" };
+    let key = shortcut.logical_key.name();
+    format!("{command}{shift}{key}").parse().ok()
+}
+
+pub struct MacMenu {
+    /// The system shows it only as long as it exists.
+    _menu: Menu,
+    full: CheckMenuItem,
+    compact: CheckMenuItem,
+    on_top: CheckMenuItem,
+}
+
+impl MacMenu {
+    /// Replaces the menus of the app, in the language of this thread. Call it on the thread of the window.
+    pub fn install() -> Result<Self> {
+        let line = PredefinedMenuItem::separator;
+        // The system shows the name of the app instead of this one.
+        let app = Submenu::with_items(
+            "ResourceMon",
+            true,
+            &[
+                &Command::About.item(tr("About ResourceMon"), None),
+                &Command::CheckForUpdates.item(tr("Check for updates"), None),
+                &line(),
+                &Command::Preferences.item(tr("Preferences…"), Some(PREFERENCES)),
+                &line(),
+                &PredefinedMenuItem::services(Some(tr("Services"))),
+                &line(),
+                &PredefinedMenuItem::hide(Some(tr("Hide ResourceMon"))),
+                &PredefinedMenuItem::hide_others(Some(tr("Hide others"))),
+                &PredefinedMenuItem::show_all(Some(tr("Show all"))),
+                &line(),
+                // Not the system's own, which would not let the app ask first.
+                &MenuItem::with_id(
+                    Command::Quit.id(),
+                    tr("Quit ResourceMon"),
+                    true,
+                    "Cmd+Q".parse().ok(),
+                ),
+            ],
+        )?;
+        let file = Submenu::with_items(
+            tr("File"),
+            true,
+            &[
+                &Command::OpenIncident.item(tr("Open incident…"), Some(OPEN)),
+                &Command::Export.item(tr("Export CSV…"), Some(EXPORT)),
+                &line(),
+                &PredefinedMenuItem::close_window(Some(tr("Close window"))),
+            ],
+        )?;
+        let full = Command::Full.check(tr("Full view"));
+        let compact = Command::Compact.check(tr("Compact view"));
+        let on_top = Command::OnTop.check(tr("Keep on top"));
+        let history = Command::History.item(tr("History"), Some(HISTORY));
+        let view = Submenu::with_items(
+            tr("View"),
+            true,
+            &[&full, &compact, &line(), &on_top, &line(), &history],
+        )?;
+        let tools = Submenu::with_items(
+            tr("Tools"),
+            true,
+            &[
+                &Command::Hardware.item(tr("Hardware Info"), Some(HARDWARE)),
+                &Command::Tests.item(tr("Performance tests"), None),
+            ],
+        )?;
+        let window = Submenu::with_items(
+            tr("Window"),
+            true,
+            &[
+                &PredefinedMenuItem::minimize(Some(tr("Minimize"))),
+                &PredefinedMenuItem::maximize(Some(tr("Zoom"))),
+            ],
+        )?;
+        let tour = Submenu::new(tr("Guided tour"), true);
+        for (topic, name) in Topic::ALL {
+            tour.append(&Command::Tour(topic).item(tr(name), None))?;
+            if topic == Topic::Basics {
+                tour.append(&line())?;
+            }
+        }
+        let help = Submenu::with_items(
+            tr("Help"),
+            true,
+            &[
+                &tour,
+                &line(),
+                &Command::Guide.item(tr("Guide"), Some(GUIDE)),
+                &Command::Shortcuts.item(tr("Keyboard shortcuts"), None),
+            ],
+        )?;
+        let menus: [&dyn IsMenuItem; 6] = [&app, &file, &view, &tools, &window, &help];
+        let menu = Menu::with_items(&menus)?;
+        menu.init_for_nsapp();
+        // The system adds the list of windows to one, and a search to the other.
+        window.set_as_windows_menu_for_nsapp();
+        help.set_as_help_menu_for_nsapp();
+        Ok(Self {
+            _menu: menu,
+            full,
+            compact,
+            on_top,
+        })
+    }
+
+    /// Checks what is so now. A click changes the mark of its item by itself, also of one that was chosen already.
+    pub fn follow(&self, compact: bool, on_top: bool) {
+        for (item, checked) in [
+            (&self.full, !compact),
+            (&self.compact, compact),
+            (&self.on_top, on_top),
+        ] {
+            if item.is_checked() != checked {
+                item.set_checked(checked);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_item_is_found_again_and_every_key_is_understood() {
+        for command in Command::all() {
+            assert_eq!(Command::find(&command.id()), Some(command));
+        }
+        assert_eq!(Command::find(&MenuId::new("7")), None);
+        for shortcut in [EXPORT, GUIDE, HARDWARE, HISTORY, OPEN, PREFERENCES] {
+            assert!(accelerator(shortcut).is_some(), "{shortcut:?}");
+        }
+    }
+}

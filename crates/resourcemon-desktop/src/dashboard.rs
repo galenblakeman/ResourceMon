@@ -736,7 +736,7 @@ fn chart_options(ui: &mut Ui, settings: &mut Settings, devices: &Devices, resour
 }
 
 /// A gear wheel.
-fn gear(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+pub fn gear(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
     let line = Stroke::new(1.5, color);
     painter.circle_stroke(center, 4.5, line);
     painter.circle_stroke(center, 1.5, Stroke::new(1.0, color));

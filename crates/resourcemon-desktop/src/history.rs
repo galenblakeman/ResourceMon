@@ -350,7 +350,7 @@ impl HistoryWindow {
             self.keys(ui, around);
             Panel::bottom("close")
                 .resizable(false)
-                .frame(Frame::new().fill(palette.header).inner_margin(10))
+                .frame(Frame::new().fill(palette.solid_header()).inner_margin(10))
                 .show(ui, |ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let close = drawn_button(ui, true, tr("Close"), pictures::cancel);

@@ -123,22 +123,25 @@ Decided by the owner on 24 December 2026:
   updates: yes. Starting and stopping services: yes. The background service of phase E: yes, also on the owner's computer.
   WinMon's incidents: only one was found, a CPU temperature capture of 1 December. ResourceMon opens it, and shows the same
   processor use at the same moment.
-- **Ask AI** ran in the real app against a stand-in for a model server, with real readings. It was not tried with a real model or key.
+- **Ask AI** ran in the real app against a stand-in for a model server, with real readings. The owner then
+  confirmed it with a real provider; which of the seven was not noted.
   Copy, Retry, charts and buttons to History and Processes came on 26 December 2026, checked in tests and drawn images only.
 - **Hardware tests** ran on one PC: the processor and graphics adapter stayed at 100%, and the app still got a reading every
   second. Results were not compared with WinMon's side by side. On an M2 Pro and on a laptop with Linux the processor, memory,
   drive and network tests ran; the one for graphics is for Windows only.
 - **Languages:** the window is in the 10 languages of WinMon. A test finds texts that a language lacks. A model made the
   translations from WinMon's words, and no speaker has read them. German, Russian and Japanese were looked at in the real app,
-  the others not. Messages of the operating system and numbers keep their form.
+  the others not. The guide is in the same languages since 26 December 2026. A test finds paragraphs without a translation,
+  changed commands and names that differ from the window's. One page of it was looked at in the app in each language. Messages of the operating system and
+  numbers keep their form.
 - **Menus in the title bar:** measured in the real window on Windows: size, edges, room to drag and the three buttons, also maximized
   and in the compact view. To try by hand: dragging, snapping, the menu of snap layouts, screens with different scaling, high
   contrast. In Xfce on X11 edges, corners, double-click and buttons worked. Every second drag was ignored, which is corrected but
   not tried again there. Snapping on Linux, and Wayland, were not tried.
-- **Installers and updates** are written. The check of signatures has tests with a key made for them. The Linux package was made
-  from stand-in programs. The Windows installer was not made yet: that needs the workflow "Packages", or Inno Setup. The Mac app was made once on
-  a Mac, for a test: with a stand-in for the notices of the dependencies, and without a certificate, so macOS refuses to open it
-  elsewhere. Publishing waits for the owner, a signing key and a public place. See [Making a release](../releasing.md).
+- **Installers and updates** are written. The check of signatures has tests with a key made for them. The workflow
+  "Packages" passed on 2026-12-26 on all six systems: it installed, ran and removed the Windows and Debian packages, and signed
+  the Windows installers and the Mac apps. Nobody has installed one on a real computer yet, and an update from one release to the next was not
+  tried. 8.0.0 is the first published version. See [Making a release](../releasing.md).
 - **The background service, installed on one PC** on 25 December 2026, in a build from before it counted disk use:
   - Two programs sent 160 MiB to each other at 3.9 MB/s. The list showed 3.9 MB/s, and once 4.9. Usage kept 296 of 320 MiB
     after two such runs, as the first and last seconds of a program are not seen.
@@ -224,12 +227,11 @@ were then photographed side by side, see [Looks](parity.md#looks). The themes wi
 
 ## Distribution
 
-Nothing is published in this phase. Before a first release: include the notices of the dependencies and fonts, and
-sign the programs.
+8.0.0 is on GitHub, signed and with the notices of the dependencies and fonts. The other channels are open.
 
 | Channel | Needs |
 | --- | --- |
-| GitHub releases | CI artifacts, checksums, build provenance |
+| GitHub releases | Done, with checksums. Build provenance is missing |
 | WinGet | A signed installer at a stable address. `packaging/manifests.sh` writes the files |
 | Homebrew | A signed and notarized app, in the owner's existing tap. The same script writes the cask |
 | Linux | A Debian package first, as LnxMon has; then Flatpak, which must be tested because its sandbox hides processes |

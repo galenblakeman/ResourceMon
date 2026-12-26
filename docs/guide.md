@@ -289,6 +289,9 @@ in the panel deletes them.
 F1 to F5 for its tabs. Tab changes them too, for terminals that keep F1 for their own help. With the background service, Connections shows what each program received and sent. When you quit, it remembers your pins and what you changed with a key, but not searches. `resourcemon
 watch --reset` forgets them, and `resourcemon watch --record` saves history while the app is closed. `resourcemon help` lists the other commands, and `--json` gives answers for other programs.
 
+The installer for Windows offers to let you run `resourcemon` in any folder, and the Debian package always does. On a Mac it is
+inside the app: `/Applications/ResourceMon.app/Contents/MacOS/resourcemon`.
+
 `resourcemon traffic` adds up what each program receives and sends for 20 seconds. It needs the background service, which
 `resourcemon background install` installs. `--file` lets `history`, `moment`, `trends`, `usage-history` and `export` read a
 copy of `history.db` from another computer.
@@ -301,6 +304,9 @@ addresses that you entered in Preferences.
 
 `resourcemon-mcp` lets an AI agent read what ResourceMon knows. The client starts it by itself. It never tells command
 lines, user names or paths, but it does tell the names of running programs, and the client passes them to its AI model.
+
+The file is beside the app. On Windows that is `%LOCALAPPDATA%\Programs\ResourceMon\resourcemon-mcp.exe`, on Linux
+`/usr/bin/resourcemon-mcp`, and on a Mac `/Applications/ResourceMon.app/Contents/MacOS/resourcemon-mcp`.
 
 For Claude Code, with the real path to the file:
 
@@ -329,7 +335,7 @@ them. They stay on this computer, and name no processes and no user folder.
 ### Language
 
 The window follows the language of the system: English, German, Spanish, French, Japanese, Korean, Polish, Brazilian Portuguese,
-Russian or Simplified Chinese. Choose another under "General" in Preferences. This guide, saved files, the command line and
+Russian or Simplified Chinese. Choose another under "General" in Preferences. Saved files, the command line and
 the MCP server are in English.
 
 ### Why something is missing

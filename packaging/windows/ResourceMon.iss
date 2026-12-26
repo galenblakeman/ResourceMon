@@ -1,5 +1,5 @@
 ; The installer for one user, which needs no administrator rights. Compile it from the root of the repository:
-;   ISCC /DVersion=7.1.0 /DArch=x64 packaging\windows\ResourceMon.iss
+;   ISCC /DVersion=8.0.0 /DArch=x64 packaging\windows\ResourceMon.iss
 ; It takes the programs from target\release and THIRD-PARTY.html from the root.
 
 #ifndef Version

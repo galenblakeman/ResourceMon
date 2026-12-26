@@ -267,6 +267,10 @@ impl Platform {
             zones,
             board,
             kernel,
+            // Only Linux tells these.
+            user: None,
+            cached: None,
+            pressure: None,
             committed,
             commit_limit,
             paging,

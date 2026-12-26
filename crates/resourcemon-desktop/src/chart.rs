@@ -20,7 +20,7 @@ use crate::{
     processes::recorded_text,
     resources::{Devices, Resource},
     theme::{self, Palette},
-    widgets::{QUARTERS, Unit, drawn_button, labels_width, round_up},
+    widgets::{QUARTERS, Unit, drawn_button, labels_width, pointed, round_up},
 };
 use crate::{
     lang::{mark, tr},
@@ -1078,7 +1078,7 @@ impl<'a> Chart<'a> {
                 return Some(next.clamp(plot.from, plot.to));
             }
         }
-        let pointer = response.hover_pos()?;
+        let pointer = pointed(&response)?;
         let (index, graph) = drawn
             .graphs
             .iter()

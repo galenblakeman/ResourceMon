@@ -1353,7 +1353,7 @@ mod tests {
         time::{Duration, SystemTime},
     };
 
-    use eframe::egui::{Role, Vec2};
+    use eframe::egui::{Event, PointerButton, Role, Vec2};
     use egui_kittest::{
         Harness,
         kittest::{NodeT, Queryable},
@@ -1683,6 +1683,25 @@ mod tests {
         harness.run();
         harness.get_by_label_contains("Reviewing · ");
         let chosen = harness.state().review.selected().unwrap();
+
+        // A finger leaves no pointer behind when it is lifted.
+        let chart = harness.get_by_label_contains("Chart of the last");
+        let at = chart.rect().center() - vec2(100.0, 0.0);
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let touch = [Event::PointerMoved(at), button(true)];
+        harness.input_mut().events.extend(touch);
+        harness.step();
+        let lift = [button(false), Event::PointerGone];
+        harness.input_mut().events.extend(lift);
+        harness.run();
+        assert!(harness.state().review.selected().unwrap() < chosen);
+        let chosen = harness.state().review.selected().unwrap();
+
         harness.key_press(Key::ArrowLeft);
         harness.run();
         assert_eq!(harness.state().review.selected(), Some(chosen - 1.0));

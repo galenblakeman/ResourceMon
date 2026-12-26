@@ -195,6 +195,11 @@ impl Palette {
         painter.image(picture.texture.id(), area, part, tint);
     }
 
+    /// The color of headers in a window without glass, where a translucent one would mix with black.
+    pub fn solid_header(&self) -> Color32 {
+        self.surface.blend(self.header)
+    }
+
     /// Whether lines need an outline to stand out.
     pub fn has_picture(&self) -> bool {
         self.picture.is_some()
@@ -756,6 +761,11 @@ mod tests {
             for glass in [false, true] {
                 let colors = named_colors(finish, ChartPalette::Theme);
                 let palette = Palette::new(finish, colors, glass);
+                let bar = palette.solid_header();
+                assert!(
+                    bar.is_opaque() && contrast(bar, finish.header) < 1.2,
+                    "{bar:?}"
+                );
                 for behind in behind(finish) {
                     let background = behind.blend(palette.background);
                     let mut header = vec![behind.blend(palette.header)];

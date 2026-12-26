@@ -1,6 +1,6 @@
 #!/bin/bash
 # Signs target/packages/ResourceMon.app and packs it. build.sh ends with this, and the workflow repeats it with the certificate.
-#   packaging/macos/sign.sh 7.1.0 x64|arm64
+#   packaging/macos/sign.sh 8.0.0 x64|arm64
 # SIGN_AS names a "Developer ID Application" certificate. Without it the signature is only good for this Mac.
 # NOTARY_PROFILE names what "xcrun notarytool store-credentials" saved. With it, Apple checks the app before it is packed.
 set -euo pipefail

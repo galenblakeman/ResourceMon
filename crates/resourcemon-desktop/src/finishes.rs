@@ -12,8 +12,7 @@ pub struct Finish {
     pub light: bool,
     pub surface: Color32,
     pub raised: Color32,
-    /// The title bar, which only Windows lets us color.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    /// The title bar.
     pub chrome: Color32,
     pub header: Color32,
     /// Behind charts and process data.
@@ -49,6 +48,7 @@ pub struct Glass {
     pub blur: Blur,
     pub surface: u8,
     pub header: u8,
+    pub chrome: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,6 +180,7 @@ pub static FINISHES: [Finish; 14] = [
             blur: Blur::Mica,
             surface: 240,
             header: 229,
+            chrome: 215,
         }),
     },
     Finish {
@@ -228,6 +229,7 @@ pub static FINISHES: [Finish; 14] = [
             blur: Blur::Acrylic,
             surface: 226,
             header: 230,
+            chrome: 212,
         }),
     },
     Finish {
@@ -320,6 +322,7 @@ pub static FINISHES: [Finish; 14] = [
             blur: Blur::Mica,
             surface: 238,
             header: 224,
+            chrome: 216,
         }),
     },
     Finish {
@@ -346,6 +349,7 @@ pub static FINISHES: [Finish; 14] = [
             blur: Blur::Acrylic,
             surface: 228,
             header: 224,
+            chrome: 208,
         }),
     },
     Finish {
@@ -372,6 +376,7 @@ pub static FINISHES: [Finish; 14] = [
             blur: Blur::Acrylic,
             surface: 210,
             header: 205,
+            chrome: 190,
         }),
     },
     Finish {

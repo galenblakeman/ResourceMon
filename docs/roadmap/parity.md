@@ -26,7 +26,7 @@ the owner has not used both side by side for a time, so none counts yet:
 | Signature of a program | done | n/a | done | E | Windows only. In Properties. MCP `get_process_signature`. Without a check whether a certificate was revoked, as that would need the network |
 | Charts, gauges, themes and palettes | done | adapted | n/a | A, D | |
 | Compact view, tray, shortcut, pop-out monitors | done | n/a | n/a | A | |
-| Menus in the title bar | done | n/a | n/a | F | Windows. On Linux a preference, off at first and tried in Xfce on X11, where every second drag was ignored. That is corrected, but not tried again. A Mac keeps its own title |
+| Menus in the title bar | done | n/a | n/a | F | Windows. On Linux a preference, on at first and tried in Xfce on X11, where every second drag was ignored. That is corrected, but not tried again. A Mac keeps its own title |
 | Detailed history, across restarts | done | done | done | B | MCP `get_detailed_history` |
 | Longer trends | done | done | done | B | MCP `get_resource_trends`, `get_resource_trend_summary` |
 | State of the recording | done | done | done | B | MCP `get_recorder_status` |
@@ -157,7 +157,7 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Startup load | Column "Observed load" (`StartupLoad.cs`) | The same. Only the app can tell, as it must run from the start; the command line cannot | match |
 | Capture rule from a row | In the menu (`ServicesView.xaml.cs:706`) | The same. It fills in the form in Preferences and turns captures on there; Save decides | match |
 | Help on columns | Tooltips say what a number means (`UsageView.xaml.cs:294`) | The same | match |
-| Title bar and menus | Name, version, then the menus, also in the compact view. Compact and Keep on top are in View (`MainWindow.xaml`) | The same. The compact window grows while a menu is open, as menus cannot leave it here | match |
+| Title bar and menus | Name, version, then the menus, also in the compact view. Compact and Keep on top are in View (`MainWindow.xaml`) | The same, in the title color of the theme (`ThemeFinishes.cs`), closer to the color of headers where the menus would be hard to read. On Linux the app draws a line around the window, as the desktop draws none. The compact window grows while a menu is open, as menus cannot leave it here | match |
 | Details of the gauges | Three rows, pulled open by a handle | The same rows. Without a fan or watts: processes, threads, or the power of the GPU in percent | match |
 | Chart list and header | Focus by resource in the list; History, Auto captures, Ask AI and a chevron (`MainWindow.xaml`) | The same. Only the drawings show in a narrow window | match |
 | Preferences | Order, two columns, check boxes, tabs of Appearance (`Preferences/SettingsWindow.cs`) | The same, with the tabs of Automatic captures, On and Off in the list of pages, and a button beside what it clears. One page about the background service stands for three of WinMon, and "Celsius" for limits stays | match |

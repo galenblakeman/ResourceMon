@@ -536,7 +536,12 @@ impl App {
                     ui.set_min_height(title::HEIGHT - 4.0);
                 }
                 let area = ui.max_rect().expand2(vec2(4.0, 2.0));
-                palette.paint_header(&ui.painter().with_clip_rect(area), area);
+                let painter = ui.painter().with_clip_rect(area);
+                if self.title.is_shown() {
+                    palette.paint_title(&painter, area);
+                } else {
+                    palette.paint_header(&painter, area);
+                }
                 let free = self.menus(ui);
                 let area = area.x_range();
                 let row = ui.min_rect().expand2(vec2(4.0, 2.0)).y_range();

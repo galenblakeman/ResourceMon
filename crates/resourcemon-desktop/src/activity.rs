@@ -1692,28 +1692,8 @@ impl Flow<'_> {
     /// The rates and the bytes of a program, received and sent.
     fn of(&self, name: Option<&str>, processes: &[ProcessSample]) -> [Option<f64>; 4] {
         let Some(name) = name else { return [None; 4] };
-        let mut rates = [None; 2];
-        if self.live {
-            for process in processes.iter().filter(|process| *process.name == *name) {
-                let more = [process.usage.received, process.usage.sent];
-                for (rate, more) in rates.iter_mut().zip(more) {
-                    *rate = more.map_or(*rate, |more| Some(rate.unwrap_or(0.0) + more));
-                }
-            }
-        } else if let Some(bytes) = self
-            .traffic
-            .total(Some(name), self.until, Some(TRAFFIC_STEP))
-        {
-            let seconds = self.traffic.covered(self.until, TRAFFIC_STEP);
-            rates = bytes.map(|bytes| (seconds > 0.0).then_some(bytes / seconds));
-        }
-        let total = self.traffic.total(Some(name), self.until, self.seconds);
-        [
-            rates[0],
-            rates[1],
-            total.map(|total| total[0]),
-            total.map(|total| total[1]),
-        ]
+        let live = self.live.then_some(processes);
+        self.traffic.of(name, live, self.until, self.seconds)
     }
 
     /// What all programs received and sent, and how much of the time is known.

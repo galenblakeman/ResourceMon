@@ -133,7 +133,7 @@ that is missing here; the owner has not decided about these yet. The gaps come f
 | Area | WinMon | ResourceMon | Decision |
 | --- | --- | --- | --- |
 | Ctrl+C while an incident is recorded | `incident watch` saves what it has, and ends with code 130 | `capture` saves it too, and ends with code 0, as after its time. A second Ctrl+C ends it at once, without saving, with code 130 | match |
-| Traffic by program in the monitor | Connections: receive and send, now and added up over 1, 5 or 30 minutes or since the start (`R`), and sorted by them | Connections: only the numbers of TCP and UDP. The app has the traffic | gap |
+| Traffic by program in the monitor | Connections: receive and send, now and added up over 1, 5 or 30 minutes or since the start (`R`), and sorted by them | Connections: the same with the background service, with `U` for the time and `1` to `6` for the order | match |
 | No service for traffic | Says so, and which command helps | A column of dashes, also after `processes --sort network`, which then sorts by nothing | gap |
 | Traffic as a command | `traffic`, and `history export --kind traffic` | `processes --sort network` and `usage`, without totals received and sent. No CSV file of it | gap |
 | Service for traffic | `network start`, `network install` | Only in the app's Preferences | gap |
@@ -143,7 +143,7 @@ that is missing here; the owner has not decided about these yet. The gaps come f
 | Columns that do not fit | Left and Right scroll to them, and a hint says so | Left out without a hint. Enter shows them, and sorting by one brings it back | gap |
 | Esc while searching | Goes back to the search before | Clears it | gap |
 | Apps only | In Processes, Connections and Usage | In Processes | gap |
-| Sorting Connections | By traffic, TCP or UDP | Always by the number of connections | gap |
+| Sorting Connections | By traffic, TCP or UDP | The same. The same key again goes back to the number of connections | match |
 | Which disk and adapter | Named in the monitor | Not named there. `status` names the disks | gap |
 | Scale of the small charts | Told below each, such as "60s, 0–100%" | Not told | gap |
 | History without the app | `watch --keep-history`, `--record-trends` | Only the app or the service records | gap |

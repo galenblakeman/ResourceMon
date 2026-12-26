@@ -24,8 +24,8 @@ use ratatui::{
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{
     Connections, Hardware, Moment, Moments, ProcessQuery, ProcessSample, RUNNING, STOPPED, Sampler,
-    SamplerStatus, Service, Snapshot, SortKey, SystemSample, UsageMeter, UsageTotals, View,
-    arrange,
+    SamplerStatus, Service, Snapshot, SortKey, SystemSample, Traffic, UsageMeter, UsageTotals,
+    View, arrange,
 };
 use resourcemon_monitor::{
     Devices, Monitoring, Resource, format, hardware,
@@ -54,6 +54,18 @@ const MAX_PINS: usize = 200;
 const TOPS: [usize; 6] = [0, 5, 10, 15, 20, 50];
 /// For how many seconds before a past moment usage is added up.
 const PERIODS: [u32; 3] = [60, 300, 1_800];
+/// For how many seconds traffic is added up, with `None` for since the start.
+const TRAFFIC_PERIODS: [Option<f64>; 4] = [Some(60.0), Some(300.0), Some(1_800.0), None];
+/// The first is by how many there are, and has no column. The others have the number of their column.
+const CONNECTION_SORTS: [&str; 7] = [
+    "connections",
+    "tcp",
+    "udp",
+    "receive",
+    "send",
+    "received",
+    "sent",
+];
 
 const RESOURCES: [(Resource, &str, Color); 5] = [
     (Resource::Cpu, "CPU", Color::Indexed(208)),
@@ -66,7 +78,8 @@ const ACCENT: Color = Color::Indexed(44);
 
 const HELP: &str = "\
 F1 to F5, Tab    Processes, Services, Connections, Usage, Hardware
-1 to 9           Sort by the column with that number. Again: the other way round, for processes
+1 to 9           Sort by the column with that number. Again: the other way round for processes, and by the
+                 number of all connections for those
 /                Search. Enter keeps the text, Esc clears it
 Up, Down, Page Up, Page Down, Home, End
                  Choose a row
@@ -82,7 +95,8 @@ M                How many rows: all, 5, 10, 15, 20 or 50. Pinned ones come on to
 S                Services: all, running or stopped
 W                Services: with or without the processes they started
 R                Usage: start again from zero. Hardware: read it again
-U                Usage of a past moment: of the minute, 5 or 30 minutes before
+U                Usage of a past moment: of the minute, 5 or 30 minutes before.
+                 Connections: what was received and sent in that time, or since the monitor started
 Q                Quit
 
 Nothing here changes the computer. Services and connections are kept for two minutes, usage and the
@@ -95,7 +109,8 @@ pub struct Watch {
     #[arg(long, value_enum)]
     tab: Option<Tab>,
     /// What the first list is sorted by. Processes: cpu, memory, gpu, io, threads, handles, gpu-memory, name or pid.
-    /// Services: cpu, memory, io or name. Usage: cpu-time, io, gpu-time, processes or last-active
+    /// Services: cpu, memory, io or name. Connections: connections, tcp, udp, or with the background service receive,
+    /// send, received or sent. Usage: cpu-time, io, gpu-time, processes or last-active
     #[arg(long)]
     sort: Option<String>,
     /// Only rows with this in their name or process ID
@@ -198,6 +213,8 @@ struct Monitor {
     connections: Option<Connections>,
     moments: Moments,
     hardware: Vec<hardware::Section>,
+    /// What each program received and sent.
+    traffic: Traffic,
     paused: Option<Paused>,
     tab: Tab,
     query: ProcessQuery,
@@ -210,7 +227,11 @@ struct Monitor {
     pinned_services: HashSet<Arc<str>>,
     /// A place in [`PERIODS`].
     period: usize,
+    /// A place in [`TRAFFIC_PERIODS`].
+    traffic_period: usize,
     service_sort: usize,
+    /// A place in [`CONNECTION_SORTS`].
+    connection_sort: usize,
     usage_sort: usize,
     state: Option<&'static str>,
     workers: bool,
@@ -334,6 +355,7 @@ impl Monitor {
             connections: None,
             moments: Moments::default(),
             hardware: Vec::new(),
+            traffic: Traffic::default(),
             paused: None,
             tab: chosen.tab.unwrap_or(tab),
             query: ProcessQuery {
@@ -352,7 +374,10 @@ impl Monitor {
             pinned_only: std::array::from_fn(|tab| remembered["pinned_only"][tab] == true),
             pinned_services: pins("pinned_services"),
             period: 0,
+            // As in the app.
+            traffic_period: 1,
             service_sort: place(&SERVICE_SORTS, "service_sort"),
+            connection_sort: place(&CONNECTION_SORTS, "connection_sort"),
             usage_sort: place(&USAGE_SORTS, "usage_sort"),
             state: [RUNNING, STOPPED]
                 .into_iter()
@@ -387,7 +412,7 @@ impl Monitor {
                 }
                 Tab::Services => monitor.service_sort = place(&SERVICE_SORTS)?,
                 Tab::Usage => monitor.usage_sort = place(&USAGE_SORTS)?,
-                Tab::Connections => return Err("Connections have only one order.".into()),
+                Tab::Connections => monitor.connection_sort = place(&CONNECTION_SORTS)?,
                 Tab::Hardware => return Err("Hardware has only one order.".into()),
             }
         }
@@ -416,6 +441,7 @@ impl Monitor {
             "service_sort": SERVICE_SORTS[self.service_sort],
             "service_state": self.state,
             "service_workers": self.workers,
+            "connection_sort": CONNECTION_SORTS[self.connection_sort],
             "usage_sort": USAGE_SORTS[self.usage_sort],
             "rows": self.tops,
             "pinned_only": self.pinned_only,
@@ -463,6 +489,9 @@ impl Monitor {
 
     fn observe(&mut self, snapshot: Snapshot) {
         self.recent.observe(&snapshot);
+        let processes = snapshot.processes.as_deref();
+        self.traffic
+            .observe(snapshot.system.elapsed, processes, INTERVAL);
         if self.paused.is_none() {
             // Not during a pause, so that what is looked at stays.
             if self.moments.due(snapshot.system.elapsed) {
@@ -786,19 +815,62 @@ impl Monitor {
             .ok_or("Connections cannot be read on this system yet.")?;
         let filter = &self.filters[Tab::Connections as usize];
         let answer = report::connections(connections, &lists.processes, filter, Self::all(), false);
-        let rows = text::connection_rows(&answer)
-            .into_iter()
-            .map(|cells| Entry {
-                id: cells[0].clone(),
-                program: Some(cells[0].as_str().into()),
-                cells,
+        let known = self.traffic.known();
+        let live = (!self.is_past()).then_some(&*lists.processes);
+        let until = self.shown().map_or(0.0, |sample| sample.elapsed);
+        let seconds = TRAFFIC_PERIODS[self.traffic_period];
+        let programs = answer["programs"].as_array().into_iter().flatten();
+        let rows = programs.zip(text::connection_rows(&answer));
+        let mut rows: Vec<([Option<f64>; 6], Entry)> = rows
+            .map(|(program, mut cells)| {
+                let name = program["name"].as_str();
+                let flow = name.map_or([None; 4], |name| {
+                    self.traffic.of(name, live, until, seconds)
+                });
+                // The processes can be many, so they come last and give way first.
+                let pids = cells.remove(1);
+                if known {
+                    let bytes = |bytes: Option<f64>| format::bytes(bytes.map(|bytes| bytes as u64));
+                    cells.extend(flow[..2].iter().map(|rate| format::rate(*rate)));
+                    cells.extend(flow[2..].iter().map(|total| bytes(*total)));
+                }
+                cells.push(pids);
+                let [receive, send, received, sent] = flow;
+                let counts = [program["tcp"].as_f64(), program["udp"].as_f64()];
+                let values = [counts[0], counts[1], receive, send, received, sent];
+                let entry = Entry {
+                    id: cells[0].clone(),
+                    program: Some(cells[0].as_str().into()),
+                    cells,
+                };
+                (values, entry)
+            })
+            .collect();
+        let sorted = Some(self.connection_sort).filter(|sort| *sort > 0 && (known || *sort < 3));
+        if let Some(sort) = sorted {
+            let value = |values: &[Option<f64>; 6]| values[sort - 1].unwrap_or(-1.0);
+            rows.sort_by(|(a, _), (b, _)| value(b).total_cmp(&value(a)));
+        }
+        let mut head = vec!["Program", "1 TCP", "2 UDP"];
+        if known {
+            head.extend(["3 Receive/s", "4 Send/s", "5 Received", "6 Sent"]);
+        }
+        head.push("PID");
+        let mut note = format!("{} TCP and {} UDP in all", answer["tcp"], answer["udp"]);
+        if let Some(total) = self.traffic.total(None, until, seconds) {
+            let [received, sent] = total.map(|bytes| format::bytes(Some(bytes as u64)));
+            let time = seconds.map_or("since the start".into(), |seconds| {
+                let covered = self.traffic.covered(until, seconds);
+                format!("in {}", format::spent(Some(covered)))
             });
+            note += &format!(", received {received} and sent {sent} {time}");
+        }
         Ok(List {
-            head: ["Program", "PID", "TCP", "UDP"].map(String::from).into(),
-            left: 2,
-            sorted: None,
-            rows: rows.collect(),
-            note: format!("{} TCP and {} UDP in all", answer["tcp"], answer["udp"]),
+            head: head.into_iter().map(String::from).collect(),
+            left: 1,
+            sorted,
+            rows: rows.into_iter().map(|(_, entry)| entry).collect(),
+            note,
         })
     }
 
@@ -992,12 +1064,13 @@ impl Monitor {
             || match self.tab {
                 Tab::Processes => self.process_letter(c),
                 Tab::Services => self.service_letter(c),
+                Tab::Connections => self.connection_letter(c),
                 Tab::Usage => self.usage_letter(c),
                 Tab::Hardware if c == 'r' => {
                     self.read_hardware();
                     true
                 }
-                Tab::Connections | Tab::Hardware => false,
+                Tab::Hardware => false,
             };
         if known {
             self.refresh();
@@ -1081,6 +1154,25 @@ impl Monitor {
                 };
             }
             'w' => self.workers ^= true,
+            _ => return false,
+        }
+        true
+    }
+
+    fn connection_letter(&mut self, c: char) -> bool {
+        match c {
+            '1'..='6' => {
+                let sort = c as usize - '0' as usize;
+                self.connection_sort = if sort == self.connection_sort {
+                    0
+                } else {
+                    sort
+                };
+                // The first row by number is often the last by traffic, and following it would hide the others.
+                self.selected = None;
+                self.table = TableState::default();
+            }
+            'u' => self.traffic_period = (self.traffic_period + 1) % TRAFFIC_PERIODS.len(),
             _ => return false,
         }
         true
@@ -1503,7 +1595,9 @@ mod tests {
     use std::time::SystemTime;
 
     use ratatui::backend::TestBackend;
-    use resourcemon_core::{Apps, Collector, ProcessKey, ProcessSample, SystemInfo, Usage};
+    use resourcemon_core::{
+        Apps, Collector, Connection, ProcessKey, ProcessSample, Protocol, SystemInfo, Usage,
+    };
 
     use super::*;
 
@@ -1830,6 +1924,74 @@ mod tests {
         press(&mut monitor, "n");
         assert_eq!(monitor.list.rows.len(), 1);
         assert_eq!(monitor.choices()["pinned_services"], json!([last]));
+    }
+
+    fn connections() -> Option<Connections> {
+        let one = |pid, protocol| Connection {
+            protocol,
+            local: ([127, 0, 0, 1], 80).into(),
+            remote: None,
+            state: None,
+            pid: Some(pid),
+        };
+        let list = [(1, Protocol::Tcp), (1, Protocol::Tcp), (2, Protocol::Udp)];
+        Some(Connections {
+            list: list.map(|(pid, protocol)| one(pid, protocol)).into(),
+            ipv4: true,
+            ipv6: true,
+        })
+    }
+
+    #[test]
+    fn connections_tell_what_was_received_and_sent() {
+        let mut monitor = monitor(&Watch {
+            tab: Some(Tab::Connections),
+            sort: Some("sent".into()),
+            ..Default::default()
+        });
+        monitor.sources.connections = connections;
+        let first = |monitor: &Monitor| monitor.list.rows[0].cells.clone();
+        monitor.observe(snapshot(
+            0,
+            vec![process(1, "many", 1.0), process(2, "busy", 1.0)],
+        ));
+        assert_eq!(monitor.list.head, ["Program", "1 TCP", "2 UDP", "PID"]);
+        assert_eq!(first(&monitor), ["many", "2", "0", "1"], "as nobody counts");
+        for second in 1..=400 {
+            let mut busy = process(2, "busy", 1.0);
+            busy.usage.received = Some(1024.0);
+            busy.usage.sent = Some(if second > 390 { 0.0 } else { 2048.0 });
+            monitor.observe(snapshot(second, vec![process(1, "many", 1.0), busy]));
+        }
+        let cells = first(&monitor);
+        assert_eq!(cells[..5], ["busy", "0", "1", "1.0 KB/s", "0 B/s"]);
+        assert_eq!(monitor.list.sorted, Some(6));
+        assert!(
+            monitor.list.note.contains("in 4 min 56 s"),
+            "{}",
+            monitor.list.note
+        );
+        press(&mut monitor, "uu");
+        assert_eq!(first(&monitor)[5], "400.0 KiB");
+        assert!(monitor.list.note.ends_with("since the start"));
+        press(&mut monitor, " [[[[[[[[[[[[[[[");
+        assert_eq!(first(&monitor)[4], "2.0 KB/s", "as it was then");
+        press(&mut monitor, " 1");
+        assert_eq!(first(&monitor)[0], "many");
+        press(&mut monitor, "2");
+        assert_eq!(first(&monitor)[0], "busy");
+        press(&mut monitor, "2");
+        assert_eq!(
+            (first(&monitor)[0].as_str(), monitor.list.sorted),
+            ("many", None)
+        );
+        press(&mut monitor, "3");
+        assert_eq!(monitor.choices()["connection_sort"], "receive");
+        assert_eq!(
+            monitor.table.selected(),
+            Some(0),
+            "a new order begins at its top"
+        );
     }
 
     #[test]

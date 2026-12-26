@@ -297,39 +297,118 @@ impl Devices {
         }
     }
 
-    /// The three rows below a gauge. What the system does not tell gives way to something related, or is a dash.
+    /// The three rows below a gauge: those of LnxMon on Linux, and those of WinMon elsewhere. What the system does not
+    /// tell gives way to something related, or is a dash.
     pub fn rows(
         &self,
         resource: Resource,
         sample: &SystemSample,
         processes: Option<&[ProcessSample]>,
-    ) -> [(&'static str, String); 3] {
-        let count = |number: Option<u64>| number.map_or(format::MISSING.into(), format::count);
-        let fan = |rpm: String| (tr("Fan"), format!("{rpm} RPM"));
+    ) -> [Row; 3] {
+        if cfg!(target_os = "linux") {
+            self.linux_rows(resource, sample, processes)
+        } else {
+            let rows = self.windows_rows(resource, sample, processes);
+            rows.map(|(name, value)| Row::new(name, value))
+        }
+    }
+
+    fn linux_rows(
+        &self,
+        resource: Resource,
+        sample: &SystemSample,
+        processes: Option<&[ProcessSample]>,
+    ) -> [Row; 3] {
         match resource {
             Resource::Cpu => {
-                let mut board = sample.board.iter();
-                // A connector without a fan reads zero.
-                let turning = board.find(|one| one.kind == BoardSensorKind::Fan && one.value > 0.0);
+                let (name, value) = fan_or_processes(sample, processes);
                 [
-                    turning.map_or_else(
-                        || {
-                            let all = processes.map(|all| all.len() as u64);
-                            (tr("Processes"), count(all))
-                        },
-                        |one| fan(format!("{:.0}", one.value)),
-                    ),
-                    if sample.cpu.power.is_some() {
-                        (tr("Power"), format::watts(sample.cpu.power))
-                    } else {
-                        let all = processes.into_iter().flatten();
-                        let threads = all.filter_map(|process| process.usage.threads);
-                        let threads = threads.map(u64::from).reduce(|sum, more| sum + more);
-                        (tr("Threads"), count(threads))
-                    },
-                    (tr("Kernel"), format::percent(sample.cpu.kernel)),
+                    Row::new(name, value),
+                    Row::new(tr("User"), format::percent(sample.cpu.user)).help(tr(
+                        "Processor time in programs, also in those with low priority",
+                    )),
+                    Row::new(tr("System"), format::percent(sample.cpu.kernel))
+                        .help(tr("Processor time in the kernel and for interrupts")),
                 ]
             }
+            Resource::Memory => {
+                let memory = &sample.memory;
+                [
+                    Row::new(tr("Pressure"), format::percent(memory.pressure)).help(tr(
+                        "The share of the last 10 seconds in which something waited for memory",
+                    )),
+                    Row::new(tr("Compressed"), format::bytes(memory.compressed))
+                        .help(tr("Memory that zswap and zram take")),
+                    Row::new(tr("Cached"), format::bytes(memory.cached)),
+                ]
+            }
+            Resource::Disk | Resource::SecondDisk => {
+                let disk = self.disk(resource, sample);
+                let read = format::rate(disk.and_then(|disk| disk.read));
+                let write = format::rate(disk.and_then(|disk| disk.write));
+                let both = format::rate(disk.and_then(DiskSample::throughput));
+                let parts = format!("{}: {read}\n{}: {write}", tr("Read"), tr("Write"));
+                [
+                    Row::new(tr("I/O"), both).help(parts),
+                    Row::new(tr("Latency"), latency(disk)).help(tr(
+                        "The average time of the requests that finished since the last reading",
+                    )),
+                    Row::new(tr("Free"), format::bytes(disk.map(|disk| disk.available))),
+                ]
+            }
+            Resource::Network => {
+                let network = self.network(sample);
+                let link = network.and_then(|network| network.link_bits_per_second);
+                let received = network.and_then(|network| Some(network.since_start?.0));
+                let name = network.map_or(format::MISSING.into(), |network| network.id.to_string());
+                [
+                    Row::new(tr("Session"), format::bytes(received))
+                        .help(tr("Received since ResourceMon first saw this interface")),
+                    Row::new(tr("Link"), format::link_speed(link)),
+                    Row::new(tr("Interface"), name),
+                ]
+            }
+            Resource::Gpu => {
+                let gpu = self.gpu(sample);
+                let power = Row::new(tr("Power"), format::watts(gpu.and_then(|gpu| gpu.power)));
+                let own = gpu.is_some_and(|gpu| gpu.memory_used.or(gpu.memory_total).is_some());
+                let shared = gpu.and_then(|gpu| gpu.memory_shared);
+                let memory = if own || shared.is_none() {
+                    let used = gpu.and_then(|gpu| gpu.memory_used);
+                    Row::new(tr("VRAM"), format::bytes(used))
+                } else {
+                    Row::new(tr("Shared"), format::bytes(shared))
+                };
+                match gpu.and_then(|gpu| gpu.fan_rpm) {
+                    Some(rpm) => [Row::new(tr("Fan"), format!("{rpm} RPM")), power, memory],
+                    None => {
+                        let name = gpu.map_or(format::MISSING.into(), |gpu| gpu.name.to_string());
+                        [power, memory, Row::new("GPU", name)]
+                    }
+                }
+            }
+        }
+    }
+
+    fn windows_rows(
+        &self,
+        resource: Resource,
+        sample: &SystemSample,
+        processes: Option<&[ProcessSample]>,
+    ) -> [(&'static str, String); 3] {
+        match resource {
+            Resource::Cpu => [
+                fan_or_processes(sample, processes),
+                if sample.cpu.power.is_some() {
+                    (tr("Power"), format::watts(sample.cpu.power))
+                } else {
+                    let all = processes.into_iter().flatten();
+                    let threads = all.filter_map(|process| process.usage.threads);
+                    let threads = threads.map(u64::from).reduce(|sum, more| sum + more);
+                    (tr("Threads"), count(threads))
+                },
+                (tr("Kernel"), format::percent(sample.cpu.kernel)),
+            ],
             Resource::Memory => {
                 let memory = &sample.memory;
                 let share = |part: Option<u64>, whole: Option<u64>| {
@@ -357,14 +436,10 @@ impl Devices {
             }
             Resource::Disk | Resource::SecondDisk => {
                 let disk = self.disk(resource, sample);
-                let response = disk.and_then(|disk| disk.response_ms);
                 let queue = disk.and_then(|disk| disk.queue);
                 let text = |number: Option<String>| number.unwrap_or(format::MISSING.into());
                 [
-                    (
-                        tr("Latency"),
-                        text(response.map(|ms| format!("{ms:.1} ms"))),
-                    ),
+                    (tr("Latency"), latency(disk)),
                     (tr("Queue"), text(queue.map(|queue| format!("{queue:.0}")))),
                     (tr("Free"), format::bytes(disk.map(|disk| disk.available))),
                 ]
@@ -390,7 +465,7 @@ impl Devices {
                 let shared = gpu.and_then(|gpu| gpu.memory_shared);
                 let shared = (tr("Shared"), format::bytes(shared));
                 match gpu.and_then(|gpu| gpu.fan_rpm) {
-                    Some(rpm) => [fan(rpm.to_string()), memory, shared],
+                    Some(rpm) => [(tr("Fan"), format!("{rpm} RPM")), memory, shared],
                     None => {
                         let power = gpu.and_then(|gpu| gpu.power_percent);
                         [memory, shared, (tr("Power"), format::percent(power))]
@@ -419,6 +494,53 @@ impl Devices {
                 self.gpu(sample).map_or_else(missing, gpu_details)
             }
         }
+    }
+}
+
+/// One of the readings below a gauge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub name: &'static str,
+    pub value: String,
+    /// What it means, where the name does not say it all. Empty otherwise.
+    pub help: String,
+}
+
+impl Row {
+    fn new(name: &'static str, value: String) -> Self {
+        let help = String::new();
+        Self { name, value, help }
+    }
+
+    fn help(mut self, help: impl Into<String>) -> Self {
+        self.help = help.into();
+        self
+    }
+}
+
+fn count(number: Option<u64>) -> String {
+    number.map_or(format::MISSING.into(), format::count)
+}
+
+fn latency(disk: Option<&DiskSample>) -> String {
+    let response = disk.and_then(|disk| disk.response_ms);
+    response.map_or(format::MISSING.into(), |ms| format!("{ms:.1} ms"))
+}
+
+/// The speed of the processor's fan, or how many processes there are where that is not known.
+fn fan_or_processes(
+    sample: &SystemSample,
+    processes: Option<&[ProcessSample]>,
+) -> (&'static str, String) {
+    let mut board = sample.board.iter();
+    // A connector without a fan reads zero.
+    let turning = board.find(|one| one.kind == BoardSensorKind::Fan && one.value > 0.0);
+    match turning {
+        Some(fan) => (tr("Fan"), format!("{:.0} RPM", fan.value)),
+        None => (
+            tr("Processes"),
+            count(processes.map(|all| all.len() as u64)),
+        ),
     }
 }
 
@@ -578,6 +700,8 @@ fn gpu_details(gpu: &GpuSample) -> Details {
     if let Some(percent) = gpu.power_percent {
         let percent = format!("{percent:.0}");
         details.push((tr("Power"), tf!("{percent}% of the limit", percent)));
+    } else if gpu.power.is_some() {
+        details.push((tr("Power"), format::watts(gpu.power)));
     }
     for (name, celsius) in [
         (tr("Warns from"), gpu.warning),
@@ -896,5 +1020,79 @@ mod tests {
                 "Voltages: +12V 12.10 V"
             ]
         );
+    }
+
+    #[test]
+    fn linux_has_the_rows_of_lnxmon() {
+        let mut one = disk("/", Some(1.0), Some(2e6));
+        one.write = Some(0.0);
+        one.response_ms = Some(0.5);
+        one.available = 3 << 30;
+        let mut sample = sample(vec![one]);
+        sample.cpu.user = Some(12.5);
+        sample.cpu.kernel = Some(3.5);
+        sample.memory.pressure = Some(1.5);
+        sample.memory.compressed = Some(1 << 30);
+        sample.memory.cached = Some(6 << 30);
+        sample.networks = vec![NetworkSample {
+            id: "enp5s0".into(),
+            since_start: Some((1 << 20, 5)),
+            link_bits_per_second: Some(1_000_000_000),
+            ..Default::default()
+        }];
+        sample.gpus = vec![GpuSample {
+            name: "Radeon".into(),
+            memory_shared: Some(1 << 30),
+            power: Some(13.0),
+            ..Default::default()
+        }];
+        let rows = |sample: &SystemSample, resource| {
+            let devices = Devices::new(&Monitoring::default(), sample);
+            let rows = devices.linux_rows(resource, sample, Some(&[]));
+            rows.map(|row| format!("{}: {}", row.name, row.value))
+        };
+        for (resource, expected) in [
+            (
+                Resource::Cpu,
+                ["Processes: 0", "User: 12.5%", "System: 3.5%"],
+            ),
+            (
+                Resource::Memory,
+                ["Pressure: 1.5%", "Compressed: 1.0 GiB", "Cached: 6.0 GiB"],
+            ),
+            (
+                Resource::Disk,
+                ["I/O: 2.0 MB/s", "Latency: 0.5 ms", "Free: 3.0 GiB"],
+            ),
+            (
+                Resource::Network,
+                ["Session: 1.0 MiB", "Link: 1.0 Gbps", "Interface: enp5s0"],
+            ),
+            (
+                Resource::Gpu,
+                ["Power: 13 W", "Shared: 1.0 GiB", "GPU: Radeon"],
+            ),
+        ] {
+            assert_eq!(rows(&sample, resource), expected);
+        }
+
+        // A card with a fan and memory of its own.
+        sample.gpus[0].fan_rpm = Some(900);
+        sample.gpus[0].memory_used = Some(2 << 30);
+        let gpu = ["Fan: 900 RPM", "Power: 13 W", "VRAM: 2.0 GiB"];
+        assert_eq!(rows(&sample, Resource::Gpu), gpu);
+        sample.board = vec![BoardSensor {
+            kind: BoardSensorKind::Fan,
+            name: "CPU Fan".into(),
+            value: 1_240.0,
+        }];
+        assert_eq!(rows(&sample, Resource::Cpu)[0], "Fan: 1240 RPM");
+
+        for resource in Resource::ALL {
+            let nothing = SystemSample::default();
+            for row in Devices::default().linux_rows(resource, &nothing, None) {
+                assert_eq!(row.value, format::MISSING, "{}", row.name);
+            }
+        }
     }
 }

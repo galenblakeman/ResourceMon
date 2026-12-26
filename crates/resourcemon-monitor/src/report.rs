@@ -134,6 +134,7 @@ fn cpu(info: &SystemInfo, sample: &SystemSample) -> Value {
         "logical_processors": info.logical_processors,
         "percent": number(cpu.total),
         "kernel_percent": number(cpu.kernel),
+        "user_percent": number(cpu.user),
         "clock_mhz": number(cpu.clock_mhz),
         "temperature_celsius": number(cpu.temperature),
         "package_power_watts": number(cpu.power),
@@ -177,6 +178,8 @@ fn memory(sample: &SystemSample) -> Value {
         "modified_bytes": memory.modified,
         "free_bytes": memory.free,
         "compression_store_bytes": memory.compressed,
+        "cached_bytes": memory.cached,
+        "pressure_percent": number(memory.pressure),
     })
 }
 
@@ -248,6 +251,7 @@ fn gpu(gpu: &GpuSample) -> Value {
         "temperature_celsius": number(gpu.temperature),
         "fan_rpm": gpu.fan_rpm,
         "power_percent_of_limit": number(gpu.power_percent),
+        "power_watts": number(gpu.power),
         "graphics_clock_mhz": number(gpu.clock_mhz),
         "warning_temperature_celsius": number(gpu.warning),
         "maximum_temperature_celsius": number(gpu.maximum),

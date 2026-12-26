@@ -161,6 +161,7 @@ impl Adapters {
                     temperature: now.temperature,
                     fan_rpm: now.fan_rpm,
                     power_percent: now.power_percent,
+                    power: None,
                     clock_mhz: sensors
                         .zip(loads.graphics(adapter.luid))
                         .and_then(|(one, engine)| one.clock_mhz(engine)),

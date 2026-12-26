@@ -21,7 +21,7 @@ use crate::{
     gauges::{self, Gauge},
     pictures,
     processes::AVERAGE_SECONDS,
-    resources::{Devices, Resource},
+    resources::{Devices, Resource, Row},
     settings::{HISTORY_MINUTES, PROCESS_TOP, Settings},
     theme,
     tour::{self, Place},
@@ -184,11 +184,12 @@ impl App {
                     ui.painter().vline(x, bottom..=area.bottom(), line);
                 }
                 let rows = devices.rows(*resource, sample, processes);
-                for (row, (name, value)) in rows.iter().enumerate() {
-                    let top = area.top() + row as f32 * DETAIL;
+                for (index, row) in rows.iter().enumerate() {
+                    let top = area.top() + index as f32 * DETAIL;
                     let place = Rect::from_x_y_ranges(*column, top..=top + DETAIL);
-                    if place.bottom() <= area.bottom() + 0.5 {
-                        detail(ui, place.shrink2(vec2(9.0, 0.0)), name, value);
+                    // Half open, the drawer shows as much of a row as there is room for.
+                    if place.top() < area.bottom() {
+                        detail(ui, place.shrink2(vec2(9.0, 0.0)), area, row);
                     }
                 }
             }
@@ -815,11 +816,14 @@ fn header(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// A name on the left and a value on the right, cut to the width of a gauge. A long name gives way to the value.
-fn detail(ui: &Ui, row: Rect, name: &str, value: &str) {
+/// A name on the left and a value on the right, cut to the width of a gauge and to the open part of the drawer. A long
+/// name gives way to the value.
+fn detail(ui: &Ui, row: Rect, drawer: Rect, content: &Row) {
+    let Row { name, value, help } = content;
+    let visible = row.intersect(drawer);
     let palette = theme::palette(ui);
     let id = ui.scope_id().with((row.left() as i32, row.top() as i32));
-    let response = ui.interact(row, id, Sense::hover());
+    let response = ui.interact(visible, id, Sense::hover());
     let layout = |text: &str, color: Color32, width: f32| {
         let mut job = LayoutJob::simple_singleline(text.into(), FontId::proportional(11.0), color);
         job.wrap = TextWrapping::truncate_at_width(width);
@@ -830,13 +834,18 @@ fn detail(ui: &Ui, row: Rect, name: &str, value: &str) {
     let name_text = layout(name, palette.weak, left);
     let room = row.width() - name_text.size().x - 8.0;
     let x = (row.right() - value_text.size().x).max(row.right() - room);
-    let painter = ui.painter().with_clip_rect(row);
+    let painter = ui.painter().with_clip_rect(visible);
     let top = row.center().y - name_text.size().y / 2.0;
     painter.galley(pos2(row.left(), top), name_text, palette.weak);
     painter.galley(pos2(x, top), value_text, palette.text);
     let text = format!("{name}: {value}");
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
-    response.on_hover_text(&text);
+    response.on_hover_ui(|ui| {
+        ui.label(&text);
+        if !help.is_empty() {
+            ui.label(help);
+        }
+    });
 }
 
 impl App {

@@ -1,24 +1,35 @@
 //! Processes, GPUs and swap from `sysinfo`, which reads procfs, sysfs and NVML on Linux and the kernel and
 //! IOKit on macOS.
 
-use std::{collections::HashMap, ffi::OsStr, path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    ffi::OsStr,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[cfg(target_os = "linux")]
 use resourcemon_core::{Connection, Connections, Protocol};
-use resourcemon_core::{GpuSample, ProcessKey, ProcessSample, Program, RateTable, Usage};
+use resourcemon_core::{GpuSample, ProcessKey, ProcessSample, Program, Usage};
 use sysinfo::{
     Components, CpuRefreshKind, Disk, Gpus, Networks, Pid, ProcessRefreshKind, ProcessesToUpdate,
     Signal, System, UpdateKind,
 };
 
-use crate::{DiskActivity, InterfaceCounters, PlatformSample, available};
+use crate::{
+    DiskActivity, InterfaceCounters, PlatformSample, available,
+    linux::{self, DiskTimes, ProcessorTime},
+};
 
 pub struct Platform {
     logical_processors: f32,
     gpus: Option<Gpus>,
     networks: Option<Networks>,
     sensors: Option<Components>,
-    disk_times: RateTable,
+    /// The fans of the processor, with their files.
+    fans: Vec<(String, PathBuf)>,
+    disk_times: DiskTimes,
+    processor_time: ProcessorTime,
     programs: HashMap<ProcessKey, Arc<Program>>,
     first_pass: bool,
     /// The bytes in a page of memory. `None` on macOS.
@@ -82,7 +93,9 @@ impl Platform {
             gpus: available("GPUs", Gpus::new()),
             networks: available("network interfaces", Networks::new()),
             sensors: available("temperatures", Components::new_with_refreshed_list()),
-            disk_times: RateTable::default(),
+            fans: linux::processor_fans(Path::new("/sys/class/hwmon")),
+            disk_times: DiskTimes::default(),
+            processor_time: ProcessorTime::default(),
             programs: HashMap::new(),
             first_pass: true,
             page: page_size(),
@@ -102,6 +115,9 @@ impl Platform {
                 .without_tasks(),
         );
         system.refresh_memory();
+        let read = |file: &str| std::fs::read_to_string(file).unwrap_or_default();
+        let (user, kernel) = self.processor_time.shares(&read("/proc/stat"), seconds);
+        let memory = read("/proc/meminfo");
         PlatformSample {
             processes: (updated > 0).then(|| self.processes(system, first_pass, seconds)),
             gpus: self.gpus(),
@@ -111,7 +127,12 @@ impl Platform {
             power: None,
             performance_limit: None,
             zones: Vec::new(),
-            board: Vec::new(),
+            board: linux::read_fans(&self.fans),
+            user,
+            kernel,
+            cached: linux::cached(&memory),
+            compressed: linux::compressed(&memory, Path::new("/sys/block")),
+            pressure: linux::pressure(&read("/proc/pressure/memory")),
             disks: self.disks(seconds),
             ..Default::default()
         }
@@ -132,20 +153,8 @@ impl Platform {
     fn disks(&mut self, seconds: f64) -> HashMap<String, DiskActivity> {
         // Linux only: macOS does not say how long a disk was busy.
         let text = std::fs::read_to_string("/proc/diskstats").unwrap_or_default();
-        self.disk_times.begin(seconds);
-        busy_milliseconds(&text)
-            .filter_map(|(name, busy)| {
-                let (rate, _) = self.disk_times.update(&name.into(), busy, 0);
-                let active = Some((rate? / 10.0).clamp(0.0, 100.0) as f32);
-                Some((
-                    name.to_owned(),
-                    DiskActivity {
-                        active,
-                        ..Default::default()
-                    },
-                ))
-            })
-            .collect()
+        let activity = self.disk_times.activity(&text, seconds);
+        activity.map(|(name, one)| (name.to_owned(), one)).collect()
     }
 
     pub fn networks(&mut self) -> Vec<InterfaceCounters> {
@@ -227,17 +236,21 @@ impl Platform {
         };
         gpus.refresh(true);
         gpus.iter()
-            .map(|gpu| GpuSample {
-                id: gpu.pci().to_string().into(),
-                name: gpu.model().or(gpu.vendor()).unwrap_or("GPU").into(),
-                usage: gpu
-                    .usage()
-                    .filter(|usage| usage.is_finite())
-                    .map(|usage| usage.clamp(0.0, 100.0)),
-                memory_shared: None,
-                memory_used: gpu.used_memory(),
-                memory_total: gpu.total_memory().filter(|total| *total > 0),
-                ..Default::default()
+            .map(|gpu| {
+                let mut sample = GpuSample {
+                    id: gpu.pci().to_string().into(),
+                    name: gpu.model().or(gpu.vendor()).unwrap_or("GPU").into(),
+                    usage: gpu
+                        .usage()
+                        .filter(|usage| usage.is_finite())
+                        .map(|usage| usage.clamp(0.0, 100.0)),
+                    memory_used: gpu.used_memory(),
+                    memory_total: gpu.total_memory().filter(|total| *total > 0),
+                    ..Default::default()
+                };
+                let device = Path::new("/sys/bus/pci/devices").join(&*sample.id);
+                linux::read_card(&device, &mut sample);
+                sample
             })
             .collect()
     }
@@ -278,16 +291,6 @@ pub fn disk_key(disk: &Disk) -> Option<String> {
     // Mapped devices are links to the kernel's name.
     let device = std::fs::canonicalize(disk.name()).ok()?;
     Some(device.file_name()?.to_str()?.to_owned())
-}
-
-/// Each device and how long it has been busy since the start, from `/proc/diskstats`.
-fn busy_milliseconds(diskstats: &str) -> impl Iterator<Item = (&str, u64)> {
-    diskstats.lines().filter_map(|line| {
-        let mut fields = line.split_ascii_whitespace();
-        let name = fields.nth(2)?;
-        // The tenth counter after the name.
-        Some((name, fields.nth(9)?.parse().ok()?))
-    })
 }
 
 /// What belongs to a process alone, without the files and the memory that it can share. Linux tells it of every process.
@@ -373,13 +376,6 @@ fn sockets_of(process: &Path) -> impl Iterator<Item = u64> + use<> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reads_busy_time_and_skips_short_lines() {
-        let text = " 259 0 nvme0n1 1 2 3 4 5 6 7 8 9 1234 11 0 0\n   7 0 loop0 1 2\nbroken";
-        let found: Vec<_> = busy_milliseconds(text).collect();
-        assert_eq!(found, [("nvme0n1", 1234)]);
-    }
 
     #[test]
     fn private_memory_leaves_out_what_is_shared() {

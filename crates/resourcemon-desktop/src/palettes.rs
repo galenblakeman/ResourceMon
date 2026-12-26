@@ -64,8 +64,8 @@ impl<'de> Deserialize<'de> for Hex {
 }
 
 impl Colors {
-    /// In the order of the built-in palettes, and without the temperature.
-    pub fn resources(&self) -> [Color32; 6] {
+    /// In the order of the built-in palettes.
+    pub fn all(&self) -> [Color32; 7] {
         let all = [
             self.cpu,
             self.memory,
@@ -73,11 +73,13 @@ impl Colors {
             self.network,
             self.gpu,
             self.second_disk,
+            self.temperature,
         ];
         all.map(|color| color.0)
     }
 
-    pub fn from_resources([cpu, memory, disk, network, gpu, second_disk]: [Color32; 6]) -> Self {
+    pub fn from_all(colors: [Color32; 7]) -> Self {
+        let [cpu, memory, disk, network, gpu, second_disk, temperature] = colors;
         Self {
             cpu: Hex(cpu),
             memory: Hex(memory),
@@ -85,7 +87,7 @@ impl Colors {
             network: Hex(network),
             gpu: Hex(gpu),
             second_disk: Hex(second_disk),
-            temperature: Hex(Color32::from_rgb(0xFF, 0x6B, 0x6B)),
+            temperature: Hex(temperature),
         }
     }
 
@@ -189,7 +191,7 @@ mod tests {
         let palettes = parse(&with_mark).unwrap();
         assert_eq!(palettes[0].name, "Sunset");
         let cpu = Color32::from_rgb(0xFF, 0x88, 0);
-        assert_eq!(palettes[0].colors.resources()[0], cpu);
+        assert_eq!(palettes[0].colors.all()[0], cpu);
 
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("export.winmon-palettes.json");

@@ -367,12 +367,12 @@ pub static FINISHES: [Finish; 14] = [
     },
 ];
 
-/// Colors in WinMon's order: CPU, memory, disk, network, GPU, second disk.
+/// Colors in WinMon's order: CPU, memory, disk, network, GPU, second disk, temperature.
 pub struct Colors {
     pub palette: ChartPalette,
     pub name: &'static str,
-    pub dark: [Color32; 6],
-    pub light: [Color32; 6],
+    pub dark: [Color32; 7],
+    pub light: [Color32; 7],
 }
 
 pub static PALETTES: [Colors; 19] = [
@@ -386,6 +386,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x9B4DCA),
             hex(0x00F0C8),
             hex(0xFFD044),
+            hex(0xA18CFF),
         ],
         light: [
             hex(0x36751B),
@@ -394,6 +395,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x9B4DCA),
             hex(0x007B83),
             hex(0x876300),
+            hex(0x7439B3),
         ],
     },
     Colors {
@@ -406,6 +408,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xFF89B5),
             hex(0x60E0BD),
             hex(0xE5D66A),
+            hex(0xB779FF),
         ],
         light: [
             hex(0x006C96),
@@ -414,6 +417,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xA02E62),
             hex(0x08765C),
             hex(0x776600),
+            hex(0x8C3A9B),
         ],
     },
     Colors {
@@ -426,6 +430,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xCC79A7),
             hex(0x3DCCA2),
             hex(0xFF8053),
+            hex(0xD8A3FF),
         ],
         light: [
             hex(0x0173B3),
@@ -434,6 +439,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x8C356B),
             hex(0x0A7A59),
             hex(0x973B00),
+            hex(0x8C3A9B),
         ],
     },
     Colors {
@@ -446,6 +452,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xA67FE0),
             hex(0x87CEFA),
             hex(0xECB925),
+            hex(0xFF83CA),
         ],
         light: [
             hex(0x008A6A),
@@ -454,6 +461,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x663791),
             hex(0x1280C3),
             hex(0x744E00),
+            hex(0xA33878),
         ],
     },
     Colors {
@@ -466,6 +474,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xC99AA4),
             hex(0xB4E3D3),
             hex(0xCDBA96),
+            hex(0x91A0FF),
         ],
         light: [
             hex(0x6E8C3F),
@@ -474,6 +483,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xA86478),
             hex(0x3E8F7A),
             hex(0x957A4E),
+            hex(0x664EB8),
         ],
     },
     Colors {
@@ -486,6 +496,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x4A7FE8),
             hex(0x8AD6CF),
             hex(0xB8C9A8),
+            hex(0xFF83CA),
         ],
         light: [
             hex(0x014421),
@@ -494,6 +505,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x0047AB),
             hex(0x1F8F87),
             hex(0x6B8752),
+            hex(0xA33878),
         ],
     },
     Colors {
@@ -506,6 +518,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xB7A8E2),
             hex(0xE7CCA3),
             hex(0xCAAF60),
+            hex(0x7EA9FF),
         ],
         light: [
             hex(0x428156),
@@ -514,6 +527,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x573669),
             hex(0x6F4E33),
             hex(0x706F33),
+            hex(0x3956B8),
         ],
     },
     Colors {
@@ -526,6 +540,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x4B6584),
             hex(0x80ED99),
             hex(0x845EC2),
+            hex(0xFFC266),
         ],
         light: [
             hex(0x00A8E8),
@@ -534,6 +549,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x4B6584),
             hex(0x80ED99),
             hex(0x845EC2),
+            hex(0x895B09),
         ],
     },
     Colors {
@@ -546,6 +562,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xB07AA1),
             hex(0x76B7B2),
             hex(0xEDC949),
+            hex(0xD28DFF),
         ],
         light: [
             hex(0x59A14F),
@@ -554,6 +571,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xB07AA1),
             hex(0x76B7B2),
             hex(0xEDC949),
+            hex(0x7439B3),
         ],
     },
     Colors {
@@ -566,6 +584,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xCC79A7),
             hex(0x56B4E9),
             hex(0xE69F00),
+            hex(0xFF83CA),
         ],
         light: [
             hex(0x007A57),
@@ -574,6 +593,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xB0588A),
             hex(0x298DCD),
             hex(0xB57A00),
+            hex(0x9A387E),
         ],
     },
     Colors {
@@ -586,6 +606,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xE7298A),
             hex(0x1B9E77),
             hex(0xE6AB02),
+            hex(0xCC9CFF),
         ],
         light: [
             hex(0x66A61E),
@@ -594,6 +615,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xE7298A),
             hex(0x1B9E77),
             hex(0xE6AB02),
+            hex(0x7439B3),
         ],
     },
     Colors {
@@ -606,6 +628,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x6F75C8),
             hex(0xB06CD8),
             hex(0xFDE725),
+            hex(0xF9A17C),
         ],
         light: [
             hex(0x1E8F70),
@@ -614,6 +637,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x3E4A8F),
             hex(0x5A0F6E),
             hex(0x8A7A00),
+            hex(0xB4365A),
         ],
     },
     Colors {
@@ -626,6 +650,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xFF6D00),
             hex(0xA100FF),
             hex(0xFFE600),
+            hex(0xFF86A5),
         ],
         light: [
             hex(0x0090C1),
@@ -634,6 +659,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xE55900),
             hex(0x9A00F0),
             hex(0xB07D00),
+            hex(0xAD3C61),
         ],
     },
     Colors {
@@ -646,6 +672,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xFFEA00),
             hex(0xD500F9),
             hex(0xFF9100),
+            hex(0x6DD0FF),
         ],
         light: [
             hex(0xF0153F),
@@ -654,6 +681,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xB07D00),
             hex(0xB800D9),
             hex(0xC24E00),
+            hex(0x2562B7),
         ],
     },
     Colors {
@@ -666,6 +694,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x6554FF),
             hex(0x00C896),
             hex(0xFF5630),
+            hex(0xA6ADFF),
         ],
         light: [
             hex(0xFF3D71),
@@ -674,6 +703,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x6554FF),
             hex(0x00C896),
             hex(0xFF5630),
+            hex(0x6941C6),
         ],
     },
     Colors {
@@ -686,6 +716,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xFF7DB8),
             hex(0x45E0C6),
             hex(0xFFD25E),
+            hex(0xA18CFF),
         ],
         light: [
             hex(0x1F6A2D),
@@ -694,6 +725,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0x910B43),
             hex(0x0E7A6C),
             hex(0x694100),
+            hex(0x7439B3),
         ],
     },
     Colors {
@@ -706,6 +738,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xFF5BA0),
             hex(0xAA7BD6),
             hex(0xFFD56C),
+            hex(0x6DD0FF),
         ],
         light: [
             hex(0x4D8A2E),
@@ -714,6 +747,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xC2195B),
             hex(0x7436A8),
             hex(0x724700),
+            hex(0x17668D),
         ],
     },
     Colors {
@@ -726,6 +760,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xFD9CB6),
             hex(0x97F4F0),
             hex(0xC9A9FF),
+            hex(0xFF9478),
         ],
         light: [
             hex(0x206B31),
@@ -734,6 +769,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xB52162),
             hex(0x1A7B87),
             hex(0x602994),
+            hex(0xB4365A),
         ],
     },
     Colors {
@@ -746,6 +782,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xF05FCE),
             hex(0x9A86FD),
             hex(0xFF6B4A),
+            hex(0x6DD0FF),
         ],
         light: [
             hex(0x297F3B),
@@ -754,6 +791,7 @@ pub static PALETTES: [Colors; 19] = [
             hex(0xB0257F),
             hex(0x443BBA),
             hex(0xB32F21),
+            hex(0x17668D),
         ],
     },
 ];

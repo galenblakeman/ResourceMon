@@ -648,7 +648,7 @@ mod tests {
         store.settings.custom_palette = "Mine".into();
         store.settings.palettes = vec![CustomPalette {
             name: "Mine".into(),
-            colors: Colors::from_resources([eframe::egui::Color32::GOLD; 6]),
+            colors: Colors::from_all([eframe::egui::Color32::GOLD; 7]),
         }];
         store.save();
         assert_eq!(store.problem, None);

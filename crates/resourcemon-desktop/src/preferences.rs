@@ -867,7 +867,7 @@ impl Preferences {
                 {
                     let finish = theme::finish(self.draft.theme, ui.visuals().dark_mode);
                     let colors = theme::chart_colors(finish, &self.draft);
-                    self.add_palette(tr("My palette"), Colors::from_resources(colors));
+                    self.add_palette(tr("My palette"), Colors::from_all(colors));
                 }
             },
         );
@@ -1619,7 +1619,7 @@ mod tests {
 
         let mine = CustomPalette {
             name: "Mine".into(),
-            colors: Colors::from_resources([eframe::egui::Color32::RED; 6]),
+            colors: Colors::from_all([eframe::egui::Color32::RED; 7]),
         };
         receive(&mut window, Ok(Done::Palettes(vec![mine.clone(); 2])));
         assert!(window.problem.is_none());

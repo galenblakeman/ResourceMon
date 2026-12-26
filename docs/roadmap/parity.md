@@ -72,6 +72,7 @@ Preferences and the smaller windows, other themes, and the narrow and compact wi
 | Names in Top processes | Product names, and how many other programs there are | The same names, and how many other processes. A program that ended before the app started keeps its file name | match, new |
 | Names of protected programs | Known, such as Desktop Window Manager | The same, asked of Windows without opening the process | match, new |
 | GPU gauge | Clock and temperature | The same. The memory shows there only without a clock, and always among the details. `status` has both | match, new |
+| Temperature in Focus | A thin line with its own scale on the right, for CPU, disks and GPU (`CpuGraph.Temperature.cs`) | The same, with WinMon's color for it in each palette. The hint tells it too. Its scale follows at once, WinMon's shrinks in steps | match, new |
 | Processor time without a process | "0.5% unattributed", above the list | At the end of the counts, over the same five seconds as the list | match, new |
 | Pause, and the chevron of the chart | A drawing in the button; the chevron points up | The same. The areas of Top processes have edges too | match, new |
 | Height of rows | 36 points | 40 points | keep ours: easier to hit |

@@ -70,6 +70,8 @@ pub struct Palette {
     pub readout: Resources,
     /// For lines and bars on cards, which need less contrast and so stay closer to the chart palette.
     pub chart: Resources,
+    /// For the temperature beside a resource, as a line and as text on cards.
+    pub temperature: Color32,
     /// The empty part of a gauge.
     pub track: Color32,
     pub critical: Color32,
@@ -79,8 +81,8 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// `colors` are those of the resources in the order of the built-in palettes.
-    pub fn new(finish: &Finish, colors: [Color32; 6], glass: bool) -> Self {
+    /// `colors` are in the order of the built-in palettes.
+    pub fn new(finish: &Finish, colors: [Color32; 7], glass: bool) -> Self {
         let light = finish.light;
         let glass = finish.glass.as_ref().filter(|_| glass);
         let see_through = |color, opacity: Option<u8>| match opacity {
@@ -89,7 +91,7 @@ impl Palette {
         };
         let header = |color| see_through(color, glass.map(|glass| glass.header));
         let resources = |surfaces: &[(Color32, f32)]| {
-            let [cpu, memory, disk, network, gpu, second_disk] =
+            let [cpu, memory, disk, network, gpu, second_disk, _] =
                 colors.map(|color| readable(color, surfaces, light));
             Resources {
                 cpu,
@@ -117,6 +119,7 @@ impl Palette {
             accent: finish.accent.unwrap_or(readout.cpu),
             readout,
             chart: resources(&[(finish.plot, 3.5)]),
+            temperature: readable(colors[6], &[(finish.plot, 4.75)], light),
             track: finish.track,
             critical: readable(red, &[(finish.surface, 4.75), (finish.plot, 4.75)], light),
             hover: finish.raised.lerp_to_gamma(finish.text, 0.08),
@@ -219,15 +222,15 @@ fn panel_opacity(chart: f32, light: bool, panel: Color32, faint: Color32) -> f32
         .unwrap_or(0.0)
 }
 
-/// The colors of resources in a theme, before they are made readable.
-pub fn chart_colors(finish: &Finish, settings: &settings::Settings) -> [Color32; 6] {
+/// The colors of resources and the temperature in a theme, before they are made readable.
+pub fn chart_colors(finish: &Finish, settings: &settings::Settings) -> [Color32; 7] {
     match settings.custom() {
-        Some(custom) => custom.colors.resources(),
+        Some(custom) => custom.colors.all(),
         None => named_colors(finish, settings.palette),
     }
 }
 
-fn named_colors(finish: &Finish, palette: ChartPalette) -> [Color32; 6] {
+fn named_colors(finish: &Finish, palette: ChartPalette) -> [Color32; 7] {
     let colors = colors(finish, palette);
     if finish.light {
         colors.light
@@ -252,7 +255,8 @@ fn colors(finish: &Finish, palette: ChartPalette) -> &'static Colors {
 pub fn swatches(ui: &egui::Ui, settings: &settings::Settings) -> [Color32; 6] {
     let finish = finish(settings.theme, ui.visuals().dark_mode);
     let colors = chart_colors(finish, settings);
-    colors.map(|color| readable(color, &[(finish.plot, 3.5)], finish.light))
+    let [resources @ .., _] = colors;
+    resources.map(|color| readable(color, &[(finish.plot, 3.5)], finish.light))
 }
 
 const GRAIN_HEIGHT: usize = 16;
@@ -713,6 +717,8 @@ mod tests {
                     check(&name, color, palette.background, 4.7, &mut problems);
                     check(&name, color, palette.card, 3.45, &mut problems);
                 }
+                let temperature = palette.temperature;
+                check(&name, temperature, palette.card, 4.7, &mut problems);
                 for color in all(palette.chart) {
                     check(&name, color, palette.card, 3.45, &mut problems);
                 }

@@ -9,7 +9,7 @@ beside the chart type leads to the choices for the chart. Pull the grip below th
 readings each, such as the fan, the power and the queue of a disk.
 
 The chart shows the last minutes. Choose another kind of chart at its left, and a longer time below it. "Overlay" puts
-everything in one chart, "Focus" shows one resource with its scale, and "Temperature" compares what the sensors say.
+everything in one chart, "Focus" shows one resource with its scale and temperature, and "Temperature" compares what the sensors say.
 
 The list below the chart has tabs for processes, services, connections, usage and startup apps. Choose a column to
 sort, or type in the search field. The pin before a process, service or program with connections keeps it at the top. "Export

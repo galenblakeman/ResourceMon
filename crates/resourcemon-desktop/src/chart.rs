@@ -27,6 +27,10 @@ use crate::{
 };
 
 const LABEL: f32 = 12.0;
+/// The width of the lines.
+const LINE: f32 = 1.5;
+/// The least height between two temperatures beside a chart.
+const DEGREES_APART: f64 = 18.0;
 /// Programs that the Top processes chart shows on their own.
 const TOP: usize = 5;
 /// The width of one column of the heatmap and of the Top processes chart.
@@ -172,6 +176,7 @@ struct Trace<'a> {
     top: f64,
     color: Color32,
     dashed: bool,
+    width: f32,
     /// How strongly to fill the area below the line.
     wash: f32,
     metric: Metric<'a>,
@@ -229,6 +234,13 @@ impl<'a> Chart<'a> {
             palette: self.palette,
             picture: self.palette.has_picture() && self.kind != ChartKind::Heatmap,
         };
+        let warmth = self.focused().filter(|_| self.kind == ChartKind::Focus);
+        let warmth = warmth.and_then(|resource| self.warmth(resource, &plot));
+        if let Some([_, most]) = warmth {
+            // Room for the scale. The highest temperature has the most digits.
+            let text = plot.layout(format::temperature(Some(most as f32)), self.palette.weak);
+            plot.area.max.x -= text.size().x + 4.0;
+        }
         if response.has_focus() {
             let line = Stroke::new(1.0, self.palette.accent);
             let inside = egui::StrokeKind::Inside;
@@ -251,7 +263,7 @@ impl<'a> Chart<'a> {
         } else if self.kind == ChartKind::Overlay {
             self.overlay(&plot)
         } else if self.kind == ChartKind::Focus {
-            self.focus(&plot)
+            self.focus(&plot, warmth)
         } else {
             self.lanes(&plot)
         };
@@ -324,6 +336,7 @@ impl<'a> Chart<'a> {
             top: self.top(plot, devices.unit(resource), &metric),
             color: self.palette.chart.of(resource),
             dashed: resource == Resource::SecondDisk,
+            width: LINE,
             wash,
             metric,
         }
@@ -388,6 +401,7 @@ impl<'a> Chart<'a> {
                     top: span,
                     color: self.palette.chart.of(resource),
                     dashed: resource == Resource::SecondDisk,
+                    width: LINE,
                     wash: 0.0,
                     metric: Box::new(move |sample| {
                         let celsius = devices.temperature(resource, sample)?;
@@ -448,12 +462,24 @@ impl<'a> Chart<'a> {
         });
     }
 
+    /// The resource that the Focus chart is about.
+    fn focused(&self) -> Option<Resource> {
+        let chosen = self.shown.iter().find(|one| **one == self.focus);
+        chosen.or(self.shown.first()).copied()
+    }
+
+    /// From where to where the scale for the temperature of a resource reaches, if any is known.
+    fn warmth(&self, resource: Resource, plot: &Plot<'_>) -> Option<[f64; 2]> {
+        let samples = self.history.between(plot.from, plot.to);
+        let known = samples.filter_map(|sample| self.devices.temperature(resource, sample));
+        degrees(known.map(f64::from))
+    }
+
     /// One large resource with what else is known about it, and the others in small rows below.
-    fn focus(&self, plot: &Plot<'_>) -> Drawn<'a> {
-        let resource = if self.shown.contains(&self.focus) {
-            self.focus
-        } else {
-            self.shown[0]
+    /// The temperature has a scale of its own on the right, from the first to the second value of `warmth`.
+    fn focus(&self, plot: &Plot<'_>, warmth: Option<[f64; 2]>) -> Drawn<'a> {
+        let Some(resource) = self.focused() else {
+            return Drawn::default();
         };
         let others: Vec<Resource> = self
             .shown
@@ -480,6 +506,7 @@ impl<'a> Chart<'a> {
                 top,
                 color,
                 dashed,
+                width: LINE,
                 wash,
                 metric,
             };
@@ -531,6 +558,40 @@ impl<'a> Chart<'a> {
             Unit::Rate => format::short(unit.text(top * f64::from(part))),
         });
 
+        let mut end = main.right();
+        if let Some([least, most]) = warmth {
+            let step = if disk { 5.0 } else { 10.0 };
+            for celsius in ticks([least, most], step, main.height().into()) {
+                let part = (celsius - least) / (most - least);
+                let y = main.bottom() - main.height() * part as f32;
+                let line = Stroke::new(1.0, self.palette.border);
+                let right = main.right();
+                plot.painter.hline(right..=right + 4.0, y, line);
+                let text = format::temperature(Some(celsius as f32));
+                let at = pos2(right + 7.0, y);
+                plot.text(at, Align2::LEFT_CENTER, text, self.palette.weak);
+            }
+            let color = self.palette.temperature;
+            traces.push(Trace {
+                area: main,
+                top: most - least,
+                color,
+                dashed: false,
+                width: 1.0,
+                wash: 0.0,
+                metric: Box::new(move |sample| {
+                    Some(f64::from(devices.temperature(resource, sample)?) - least)
+                }),
+            });
+            let name = tr("Temperature");
+            let start = end - 26.0 - plot.layout(name.into(), color).size().x;
+            if start > main.center().x {
+                let at = pos2(start, main.top() + 4.0);
+                plot.legend(at, end + 5.0, &[(name, color, false)]);
+                end = start;
+            }
+        }
+
         // The rows below: details of a disk at twice the height, then the other resources.
         let response: Metric<'a> =
             Box::new(move |sample| devices.disk(resource, sample)?.response_ms);
@@ -579,6 +640,7 @@ impl<'a> Chart<'a> {
                         top,
                         color,
                         dashed: index == 1,
+                        width: LINE,
                         wash: 0.0,
                         metric,
                     });
@@ -606,7 +668,7 @@ impl<'a> Chart<'a> {
             name,
             self.palette.readout.of(resource),
         );
-        plot.legend(name.right_top() + vec2(14.0, 0.0), main.right(), &legend);
+        plot.legend(name.right_top() + vec2(14.0, 0.0), end, &legend);
         Drawn {
             graphs: vec![plot.area],
             traces,
@@ -661,6 +723,7 @@ impl<'a> Chart<'a> {
                 top: 100.0,
                 color,
                 dashed: false,
+                width: LINE,
                 wash: 0.10,
                 metric: Box::new(move |sample| {
                     sample.cpu.logical.get(index).copied().map(Into::into)
@@ -863,7 +926,11 @@ impl<'a> Chart<'a> {
                         let celsius = self.devices.temperature(*resource, sample);
                         return format!("{name} {}", format::temperature(celsius));
                     }
-                    format!("{name} {}", self.devices.text(*resource, sample))
+                    let mut text = format!("{name} {}", self.devices.text(*resource, sample));
+                    if let Some(celsius) = self.focus_temperature(*resource, sample) {
+                        text += &format!(", {} {celsius}", tr("Temperature"));
+                    }
+                    text
                 };
                 self.shown.iter().map(value).collect::<Vec<_>>().join(", ")
             });
@@ -983,6 +1050,16 @@ impl<'a> Chart<'a> {
         clicked.then_some(mark.unwrap_or(sample.elapsed))
     }
 
+    /// The temperature that the Focus chart shows for its resource.
+    fn focus_temperature(&self, resource: Resource, sample: &SystemSample) -> Option<String> {
+        let shown = self.kind == ChartKind::Focus && self.focused() == Some(resource);
+        let celsius = self
+            .devices
+            .temperature(resource, sample)
+            .filter(|_| shown)?;
+        Some(format::temperature(Some(celsius)))
+    }
+
     /// What the hint lists for a moment. `graph` is the one under the pointer.
     fn values(
         &self,
@@ -1030,13 +1107,18 @@ impl<'a> Chart<'a> {
             _ => self
                 .shown
                 .iter()
-                .map(|resource| {
+                .flat_map(|resource| {
                     let color = self.palette.chart.of(*resource);
                     let mut value = self.devices.text(*resource, sample);
                     if *resource == Resource::Network {
                         value = format!("{value}  {}", self.devices.detail(*resource, sample));
                     }
-                    (color, self.devices.name(*resource), value)
+                    let warm = self.focus_temperature(*resource, sample);
+                    let name = tr("Temperature").into();
+                    let warm = warm.map(|text| (self.palette.temperature, name, text));
+                    [(color, self.devices.name(*resource), value)]
+                        .into_iter()
+                        .chain(warm)
                 })
                 .collect(),
         }
@@ -1178,7 +1260,7 @@ impl Plot<'_> {
                 let outline = Stroke::new(4.0, self.palette.card.gamma_multiply(0.7));
                 painter.add(Shape::line(line.clone(), outline));
             }
-            let stroke = Stroke::new(1.5, trace.color);
+            let stroke = Stroke::new(trace.width, trace.color);
             if trace.dashed {
                 painter.extend(Shape::dashed_line(&line, stroke, 5.0, 3.0));
             } else {
@@ -1294,6 +1376,36 @@ fn cells(area: Rect, count: usize) -> Vec<Rect> {
         .collect()
 }
 
+/// A scale in tens of degrees that leaves a little room around the temperatures, as in WinMon.
+fn degrees(celsius: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
+    let range = celsius.fold(None, |range: Option<[f64; 2]>, value| {
+        let [least, most] = range.unwrap_or([value; 2]);
+        Some([least.min(value), most.max(value)])
+    });
+    range.map(|[least, most]| {
+        let least = ((least - 3.0) / 10.0).floor() * 10.0;
+        [least.max(0.0), ((most + 3.0) / 10.0).ceil() * 10.0]
+    })
+}
+
+/// The temperatures to write beside a scale, so that they do not touch.
+fn ticks([least, most]: [f64; 2], step: f64, height: f64) -> Vec<f64> {
+    let span = most - least;
+    if height < DEGREES_APART {
+        return vec![most];
+    }
+    let apart = DEGREES_APART * span / height;
+    let usual = match span {
+        ..=60.0 => step,
+        ..=120.0 => 20.0,
+        _ => 50.0,
+    };
+    let step = usual.max((apart / step).ceil() * step);
+    let between = (1..).map(|index| least + step * f64::from(index));
+    let between = between.take_while(|celsius| *celsius <= most - apart);
+    [least, most].into_iter().chain(between).collect()
+}
+
 /// The top of an axis for stacked programs. Close steps keep the chart filled, and each has four short labels.
 fn scale(peak: f64) -> f64 {
     if peak <= 0.0 || !peak.is_finite() {
@@ -1307,7 +1419,6 @@ fn scale(peak: f64) -> f64 {
         .unwrap_or(peak)
 }
 
-/// Long names such as "Microsoft Defender Antimalware Service" would crowd out the others.
 /// Names the processes of a sample that have no color of their own, with their number.
 fn others(sample: Option<&SystemSample>, slots: &[Option<Arc<str>>]) -> String {
     let apps = sample.into_iter().flat_map(|sample| {
@@ -1324,6 +1435,7 @@ fn others(sample: Option<&SystemSample>, slots: &[Option<Arc<str>>]) -> String {
     }
 }
 
+/// Long names such as "Microsoft Defender Antimalware Service" would crowd out the others.
 fn shortened(name: &str) -> String {
     if name.chars().count() <= 28 {
         return name.into();
@@ -1454,6 +1566,59 @@ mod tests {
             let scale = scale(peak);
             assert!(scale >= peak && scale <= peak * 1.51, "{peak}: {scale}");
         }
+    }
+
+    #[test]
+    fn the_scale_of_a_temperature_leaves_room_and_its_numbers_do_not_touch() {
+        let scale = |values: &[f64]| degrees(values.iter().copied());
+        assert_eq!(scale(&[]), None);
+        assert_eq!(scale(&[41.0]), Some([30.0, 50.0]));
+        assert_eq!(scale(&[42.0, 68.0]), Some([30.0, 80.0]));
+        assert_eq!(scale(&[1.0]), Some([0.0, 10.0]));
+        assert_eq!(ticks([30.0, 50.0], 10.0, 200.0), [30.0, 50.0, 40.0]);
+        assert_eq!(ticks([30.0, 50.0], 10.0, 10.0), [50.0]);
+        for (range, step) in [
+            ([30.0, 50.0], 5.0),
+            ([0.0, 90.0], 10.0),
+            ([0.0, 150.0], 5.0),
+        ] {
+            for height in 18..400 {
+                let mut all = ticks(range, step, height.into());
+                all.sort_by(f64::total_cmp);
+                let points = f64::from(height) / (range[1] - range[0]);
+                let close = all.windows(2).any(|two| (two[1] - two[0]) * points < 17.99);
+                assert!(!close, "{range:?} at {height}: {all:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_focus_chart_tells_the_temperature_only_if_it_is_known() {
+        let mut history = History::new(Duration::from_secs(60));
+        let mut sample = SystemSample::default();
+        sample.cpu.total = Some(5.0);
+        history.push(sample.clone(), Duration::from_secs(1));
+        let (devices, palette) = (Devices::default(), Palette::default());
+        let shown = [Resource::Cpu, Resource::Memory];
+        let mut chart = Chart {
+            history: &history,
+            devices: &devices,
+            palette: &palette,
+            kind: ChartKind::Focus,
+            shown: &shown,
+            focus: Resource::Cpu,
+            sort: SortKey::Cpu,
+            seconds: 60.0,
+            marks: &[],
+            titles: &Titles::new(),
+        };
+        let slots = Default::default();
+        assert_eq!(chart.values(&sample, 0, &slots).len(), 2);
+        sample.cpu.temperature = Some(61.0);
+        let told = chart.values(&sample, 0, &slots);
+        assert_eq!((&*told[1].1, &*told[1].2), ("Temperature", "61 °C"));
+        chart.focus = Resource::Memory;
+        assert_eq!(chart.values(&sample, 0, &slots).len(), 2);
     }
 
     #[test]

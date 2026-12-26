@@ -2022,32 +2022,39 @@ mod tests {
         let mut harness = self::harness(vec![empty()]);
         harness.state_mut().store.settings.gauge_details = true;
         harness.run();
-        let of_the_system = if cfg!(target_os = "linux") {
-            ["User: –", "Pressure: –"]
+        let of_the_system = if cfg!(windows) {
+            ["VRAM: –", "Shared: –", "Kernel: –"]
+        } else if cfg!(target_os = "macos") {
+            ["Shared: –", "User: –", "Pressure: –"]
         } else {
-            ["Shared: –", "Kernel: –"]
+            ["VRAM: –", "User: –", "Pressure: –"]
         };
-        for missing in ["VRAM: –", "Latency: –"].into_iter().chain(of_the_system) {
+        for missing in ["Latency: –"].into_iter().chain(of_the_system) {
             harness.get_by_label(missing);
         }
     }
 
     #[test]
     fn the_details_of_the_gauges_open_with_keys_and_the_mouse() {
+        let latency = if cfg!(target_os = "macos") {
+            "Latency: 0.40 ms"
+        } else {
+            "Latency: 0.4 ms"
+        };
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.run_steps(2);
-        assert!(harness.query_by_label("Latency: 0.4 ms").is_none());
+        assert!(harness.query_by_label(latency).is_none());
         harness.get_by_label("Show details of the gauges").focus();
         harness.run();
         harness.key_press(Key::ArrowDown);
         harness.run();
-        harness.get_by_label("Latency: 0.4 ms");
+        harness.get_by_label(latency);
         harness.key_press(Key::Home);
         harness.run();
-        assert!(harness.query_by_label("Latency: 0.4 ms").is_none());
+        assert!(harness.query_by_label(latency).is_none());
         harness.get_by_label("Show details of the gauges").click();
         harness.run();
-        harness.get_by_label("Latency: 0.4 ms");
+        harness.get_by_label(latency);
         // Pulled more than half of the way, it closes.
         let handle = harness.get_by_label("Hide details of the gauges").rect();
         let from = handle.center();
@@ -2095,7 +2102,9 @@ mod tests {
         let mut harness = harness(vec![snapshot]);
         harness.state_mut().store.settings.gauge_details = true;
         harness.run();
-        harness.get_by_label("VRAM: –");
+        // The GPU of a Mac has no memory of its own.
+        let mac = cfg!(target_os = "macos");
+        harness.get_by_label(if mac { "Shared: –" } else { "VRAM: –" });
     }
 
     #[test]

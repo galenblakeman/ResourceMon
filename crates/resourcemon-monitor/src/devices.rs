@@ -3,8 +3,8 @@
 use std::{path::Path, sync::Arc};
 
 use resourcemon_core::{
-    BoardSensor, BoardSensorKind, DiskSample, GpuSample, MemorySample, NetworkSample,
-    ProcessSample, SortKey, SystemInfo, SystemSample,
+    BoardSensor, BoardSensorKind, DiskSample, GpuSample, MemoryPressure, MemorySample,
+    NetworkSample, ProcessSample, SortKey, SystemInfo, SystemSample,
 };
 
 use serde::{Deserialize, Serialize};
@@ -297,33 +297,34 @@ impl Devices {
         }
     }
 
-    /// The three rows below a gauge: those of LnxMon on Linux, and those of WinMon elsewhere. What the system does not
-    /// tell gives way to something related, or is a dash.
+    /// The three rows below a gauge: those of WinMon, and on Linux and macOS those of LnxMon and MacMon, which are
+    /// nearly the same. What the system does not tell gives way to something related, or is a dash.
     pub fn rows(
         &self,
         resource: Resource,
         sample: &SystemSample,
         processes: Option<&[ProcessSample]>,
     ) -> [Row; 3] {
-        if cfg!(target_os = "linux") {
-            self.linux_rows(resource, sample, processes)
-        } else {
+        if cfg!(windows) {
             let rows = self.windows_rows(resource, sample, processes);
             rows.map(|(name, value)| Row::new(name, value))
+        } else {
+            self.unix_rows(resource, sample, processes, cfg!(target_os = "macos"))
         }
     }
 
-    fn linux_rows(
+    fn unix_rows(
         &self,
         resource: Resource,
         sample: &SystemSample,
         processes: Option<&[ProcessSample]>,
+        mac: bool,
     ) -> [Row; 3] {
         match resource {
             Resource::Cpu => {
-                let (name, value) = fan_or_processes(sample, processes);
+                let (name, value) = fan_or_processes(sample, processes, mac);
                 [
-                    Row::new(name, value),
+                    Row::new(name, value).help(fans(sample)),
                     Row::new(tr("User"), format::percent(sample.cpu.user)).help(tr(
                         "Processor time in programs, also in those with low priority",
                     )),
@@ -333,12 +334,26 @@ impl Devices {
             }
             Resource::Memory => {
                 let memory = &sample.memory;
+                let compressed = Row::new(tr("Compressed"), format::bytes(memory.compressed));
+                let [pressure, compressed] = if mac {
+                    let level = memory.pressure_level.map(pressure_name);
+                    let level = level.unwrap_or(format::MISSING);
+                    [
+                        Row::new(tr("Pressure"), level.into())
+                            .help(tr("How macOS rates the demand for memory")),
+                        compressed.help(tr("Memory that compressed pages take")),
+                    ]
+                } else {
+                    [
+                        Row::new(tr("Pressure"), format::percent(memory.pressure)).help(tr(
+                            "The share of the last 10 seconds in which something waited for memory",
+                        )),
+                        compressed.help(tr("Memory that zswap and zram take")),
+                    ]
+                };
                 [
-                    Row::new(tr("Pressure"), format::percent(memory.pressure)).help(tr(
-                        "The share of the last 10 seconds in which something waited for memory",
-                    )),
-                    Row::new(tr("Compressed"), format::bytes(memory.compressed))
-                        .help(tr("Memory that zswap and zram take")),
+                    pressure,
+                    compressed,
                     Row::new(tr("Cached"), format::bytes(memory.cached)),
                 ]
             }
@@ -350,7 +365,7 @@ impl Devices {
                 let parts = format!("{}: {read}\n{}: {write}", tr("Read"), tr("Write"));
                 [
                     Row::new(tr("I/O"), both).help(parts),
-                    Row::new(tr("Latency"), latency(disk)).help(tr(
+                    Row::new(tr("Latency"), latency(disk, mac)).help(tr(
                         "The average time of the requests that finished since the last reading",
                     )),
                     Row::new(tr("Free"), format::bytes(disk.map(|disk| disk.available))),
@@ -370,10 +385,18 @@ impl Devices {
             }
             Resource::Gpu => {
                 let gpu = self.gpu(sample);
-                let power = Row::new(tr("Power"), format::watts(gpu.and_then(|gpu| gpu.power)));
+                let watts = gpu.and_then(|gpu| gpu.power);
+                let power = if mac {
+                    // Apple's draw little, so one decimal place would often be zero.
+                    let text = watts.map(|watts| format!("{watts:.2} W"));
+                    Row::new(tr("Power"), text.unwrap_or(format::MISSING.into()))
+                        .help(tr("Estimated from the energy used since the last reading"))
+                } else {
+                    Row::new(tr("Power"), format::watts(watts))
+                };
                 let own = gpu.is_some_and(|gpu| gpu.memory_used.or(gpu.memory_total).is_some());
                 let shared = gpu.and_then(|gpu| gpu.memory_shared);
-                let memory = if own || shared.is_none() {
+                let memory = if own || (shared.is_none() && !mac) {
                     let used = gpu.and_then(|gpu| gpu.memory_used);
                     Row::new(tr("VRAM"), format::bytes(used))
                 } else {
@@ -398,7 +421,7 @@ impl Devices {
     ) -> [(&'static str, String); 3] {
         match resource {
             Resource::Cpu => [
-                fan_or_processes(sample, processes),
+                fan_or_processes(sample, processes, false),
                 if sample.cpu.power.is_some() {
                     (tr("Power"), format::watts(sample.cpu.power))
                 } else {
@@ -439,7 +462,7 @@ impl Devices {
                 let queue = disk.and_then(|disk| disk.queue);
                 let text = |number: Option<String>| number.unwrap_or(format::MISSING.into());
                 [
-                    (tr("Latency"), latency(disk)),
+                    (tr("Latency"), latency(disk, false)),
                     (tr("Queue"), text(queue.map(|queue| format!("{queue:.0}")))),
                     (tr("Free"), format::bytes(disk.map(|disk| disk.available))),
                 ]
@@ -522,21 +545,50 @@ fn count(number: Option<u64>) -> String {
     number.map_or(format::MISSING.into(), format::count)
 }
 
-fn latency(disk: Option<&DiskSample>) -> String {
+fn latency(disk: Option<&DiskSample>, mac: bool) -> String {
+    // The disks of a Mac answer in a fraction of a millisecond.
+    let places = if mac { 2 } else { 1 };
     let response = disk.and_then(|disk| disk.response_ms);
-    response.map_or(format::MISSING.into(), |ms| format!("{ms:.1} ms"))
+    response.map_or(format::MISSING.into(), |ms| format!("{ms:.places$} ms"))
+}
+
+fn pressure_name(level: MemoryPressure) -> &'static str {
+    match level {
+        MemoryPressure::Normal => tr("Normal"),
+        MemoryPressure::Warning => tr("Warning"),
+        MemoryPressure::Critical => tr("Critical"),
+    }
+}
+
+/// Each fan with its speed, where there are several.
+fn fans(sample: &SystemSample) -> String {
+    let fans = board(sample, BoardSensorKind::Fan);
+    if fans.len() > 1 {
+        fans.join("\n")
+    } else {
+        String::new()
+    }
 }
 
 /// The speed of the processor's fan, or how many processes there are where that is not known.
 fn fan_or_processes(
     sample: &SystemSample,
     processes: Option<&[ProcessSample]>,
+    mac: bool,
 ) -> (&'static str, String) {
-    let mut board = sample.board.iter();
-    // A connector without a fan reads zero.
-    let turning = board.find(|one| one.kind == BoardSensorKind::Fan && one.value > 0.0);
-    match turning {
-        Some(fan) => (tr("Fan"), format!("{:.0} RPM", fan.value)),
+    let fans = sample.board.iter();
+    let mut fans = fans
+        .filter(|one| one.kind == BoardSensorKind::Fan)
+        .map(|fan| fan.value);
+    let speed = if mac {
+        // They cool all of the Mac, and stand still while it is cool.
+        fans.reduce(f32::max)
+    } else {
+        // A connector without a fan reads zero.
+        fans.find(|speed| *speed > 0.0)
+    };
+    match speed {
+        Some(speed) => (tr("Fan"), format!("{speed:.0} RPM")),
         None => (
             tr("Processes"),
             count(processes.map(|all| all.len() as u64)),
@@ -742,6 +794,8 @@ pub fn board(sample: &SystemSample, kind: BoardSensorKind) -> Vec<String> {
 
 fn with_temperature(text: String, celsius: Option<f32>) -> String {
     match celsius {
+        // The GPU of a Mac tells neither its clock nor memory of its own.
+        Some(_) if text == format::MISSING => format::temperature(celsius),
         Some(_) => format!("{text} · {}", format::temperature(celsius)),
         None => text,
     }
@@ -1048,7 +1102,7 @@ mod tests {
         }];
         let rows = |sample: &SystemSample, resource| {
             let devices = Devices::new(&Monitoring::default(), sample);
-            let rows = devices.linux_rows(resource, sample, Some(&[]));
+            let rows = devices.unix_rows(resource, sample, Some(&[]), false);
             rows.map(|row| format!("{}: {}", row.name, row.value))
         };
         for (resource, expected) in [
@@ -1090,9 +1144,69 @@ mod tests {
 
         for resource in Resource::ALL {
             let nothing = SystemSample::default();
-            for row in Devices::default().linux_rows(resource, &nothing, None) {
-                assert_eq!(row.value, format::MISSING, "{}", row.name);
+            for mac in [false, true] {
+                for row in Devices::default().unix_rows(resource, &nothing, None, mac) {
+                    assert_eq!(row.value, format::MISSING, "{}", row.name);
+                }
             }
         }
+    }
+
+    #[test]
+    fn a_temperature_stands_alone_without_another_reading() {
+        let mut sample = sample(Vec::new());
+        sample.gpus = vec![GpuSample {
+            temperature: Some(36.0),
+            ..Default::default()
+        }];
+        sample.cpu.temperature = Some(38.0);
+        sample.cpu.clock_mhz = None;
+        let devices = Devices::new(&Monitoring::default(), &sample);
+        assert_eq!(devices.detail(Resource::Gpu, &sample), "36 °C");
+        assert_eq!(devices.detail(Resource::Cpu, &sample), "38 °C");
+        sample.gpus[0].temperature = None;
+        assert_eq!(devices.detail(Resource::Gpu, &sample), format::MISSING);
+    }
+
+    #[test]
+    fn a_mac_has_the_rows_of_macmon() {
+        let mut sample = sample(Vec::new());
+        sample.memory.pressure_level = Some(MemoryPressure::Warning);
+        sample.memory.compressed = Some(1 << 30);
+        sample.memory.cached = Some(2 << 30);
+        sample.gpus = vec![GpuSample {
+            name: "Apple M2 Pro".into(),
+            memory_shared: Some(1 << 30),
+            power: Some(0.061),
+            ..Default::default()
+        }];
+        let rows = |sample: &SystemSample, resource| {
+            let devices = Devices::new(&Monitoring::default(), sample);
+            let rows = devices.unix_rows(resource, sample, Some(&[]), true);
+            rows.map(|row| format!("{}: {}", row.name, row.value))
+        };
+        let memory = [
+            "Pressure: Warning",
+            "Compressed: 1.0 GiB",
+            "Cached: 2.0 GiB",
+        ];
+        assert_eq!(rows(&sample, Resource::Memory), memory);
+        let gpu = ["Power: 0.06 W", "Shared: 1.0 GiB", "GPU: Apple M2 Pro"];
+        assert_eq!(rows(&sample, Resource::Gpu), gpu);
+        assert_eq!(
+            rows(&sample, Resource::Cpu)[0],
+            "Processes: 0",
+            "without a fan"
+        );
+        let fan = |name: &str, value| BoardSensor {
+            kind: BoardSensorKind::Fan,
+            name: name.into(),
+            value,
+        };
+        sample.board = vec![fan("Fan 1", 0.0), fan("Fan 2", 0.0)];
+        assert_eq!(rows(&sample, Resource::Cpu)[0], "Fan: 0 RPM", "they rest");
+        sample.board[1].value = 2_200.0;
+        assert_eq!(rows(&sample, Resource::Cpu)[0], "Fan: 2200 RPM");
+        assert_eq!(fans(&sample), "Fan 1 0 RPM\nFan 2 2200 RPM");
     }
 }

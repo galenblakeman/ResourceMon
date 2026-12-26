@@ -16,6 +16,8 @@ use sysinfo::{
     Signal, System, UpdateKind,
 };
 
+#[cfg(target_os = "macos")]
+use crate::macos_readings;
 use crate::{
     DiskActivity, InterfaceCounters, PlatformSample, available,
     linux::{self, DiskTimes, ProcessorTime},
@@ -30,6 +32,8 @@ pub struct Platform {
     fans: Vec<(String, PathBuf)>,
     disk_times: DiskTimes,
     processor_time: ProcessorTime,
+    #[cfg(target_os = "macos")]
+    mac: Mac,
     programs: HashMap<ProcessKey, Arc<Program>>,
     first_pass: bool,
     /// The bytes in a page of memory. `None` on macOS.
@@ -54,6 +58,54 @@ pub mod control {
 
     pub fn dump(_: ProcessKey, _: &std::fs::File, _: bool) -> Result<(), String> {
         Err(MISSING.into())
+    }
+}
+
+/// What macOS tells in its own ways.
+#[cfg(target_os = "macos")]
+struct Mac {
+    processor_time: macos_readings::ProcessorTime,
+    disk_times: macos_readings::DiskTimes,
+    sensors: macos_readings::SensorReader,
+}
+
+#[cfg(target_os = "macos")]
+impl Mac {
+    fn new() -> Self {
+        Self {
+            processor_time: Default::default(),
+            disk_times: Default::default(),
+            sensors: macos_readings::SensorReader::start(),
+        }
+    }
+
+    fn add(
+        &mut self,
+        mut sample: PlatformSample,
+        seconds: f64,
+        disk_temperature: Option<f32>,
+    ) -> PlatformSample {
+        let (user, kernel) = self.processor_time.shares();
+        let (cached, compressed) = macos_readings::memory();
+        let sensors = self.sensors.read();
+        // Apple silicon has one, which is the only one that the sensors are about.
+        if let [gpu] = &mut sample.gpus[..] {
+            gpu.power = sensors.gpu_power;
+            gpu.memory_shared = sensors.gpu_memory;
+            gpu.temperature = sensors.gpu_temperature;
+        }
+        PlatformSample {
+            user,
+            kernel,
+            cached,
+            compressed,
+            pressure_level: sensors.pressure.or_else(macos_readings::memory_pressure),
+            board: sensors.fans,
+            temperature: sensors.cpu_temperature,
+            clock_mhz: sensors.cpu_clock_mhz,
+            disks: self.disk_times.activity(seconds, disk_temperature),
+            ..sample
+        }
     }
 }
 
@@ -96,6 +148,8 @@ impl Platform {
             fans: linux::processor_fans(Path::new("/sys/class/hwmon")),
             disk_times: DiskTimes::default(),
             processor_time: ProcessorTime::default(),
+            #[cfg(target_os = "macos")]
+            mac: Mac::new(),
             programs: HashMap::new(),
             first_pass: true,
             page: page_size(),
@@ -118,12 +172,12 @@ impl Platform {
         let read = |file: &str| std::fs::read_to_string(file).unwrap_or_default();
         let (user, kernel) = self.processor_time.shares(&read("/proc/stat"), seconds);
         let memory = read("/proc/meminfo");
-        PlatformSample {
+        let sample = PlatformSample {
             processes: (updated > 0).then(|| self.processes(system, first_pass, seconds)),
             gpus: self.gpus(),
             swap_used: Some(system.used_swap()),
             clock_mhz: clock_mhz(system),
-            temperature: self.temperature(),
+            temperature: self.warmest(is_processor),
             power: None,
             performance_limit: None,
             zones: Vec::new(),
@@ -135,13 +189,19 @@ impl Platform {
             pressure: linux::pressure(&read("/proc/pressure/memory")),
             disks: self.disks(seconds),
             ..Default::default()
-        }
+        };
+        #[cfg(target_os = "macos")]
+        let sample = {
+            let disk = self.warmest(macos_readings::is_disk_sensor);
+            self.mac.add(sample, seconds, disk)
+        };
+        sample
     }
 
-    /// The warmest place of the processor.
-    fn temperature(&mut self) -> Option<f32> {
+    /// The highest temperature of the sensors with such a name.
+    fn warmest(&mut self, wanted: impl Fn(&str) -> bool) -> Option<f32> {
         let sensors = self.sensors.iter_mut().flat_map(|list| list.iter_mut());
-        let sensors = sensors.filter(|sensor| is_processor(sensor.label()));
+        let sensors = sensors.filter(|sensor| wanted(sensor.label()));
         let readings = sensors.filter_map(|sensor| {
             sensor.refresh();
             sensor.temperature()
@@ -151,7 +211,7 @@ impl Platform {
     }
 
     fn disks(&mut self, seconds: f64) -> HashMap<String, DiskActivity> {
-        // Linux only: macOS does not say how long a disk was busy.
+        // Linux only: macOS does not say how long a disk was busy, and `Mac` adds what it says.
         let text = std::fs::read_to_string("/proc/diskstats").unwrap_or_default();
         let activity = self.disk_times.activity(&text, seconds);
         activity.map(|(name, one)| (name.to_owned(), one)).collect()
@@ -272,7 +332,7 @@ fn is_processor(label: &str) -> bool {
     known.iter().any(|name| label.contains(name))
 }
 
-/// The mean current speed. macOS only knows a fixed one, which says nothing about now.
+/// The mean current speed. `sysinfo` only knows a fixed one on macOS, which says nothing about now.
 fn clock_mhz(system: &mut System) -> Option<f64> {
     if !cfg!(target_os = "linux") {
         return None;
@@ -283,10 +343,11 @@ fn clock_mhz(system: &mut System) -> Option<f64> {
     (running > 0).then(|| speeds().sum::<u64>() as f64 / running as f64)
 }
 
-/// The kernel's name of a volume's device, such as `nvme0n1p2` or `dm-0`.
+/// The kernel's name of a volume's device, such as `nvme0n1p2` or `dm-0`. On macOS the folder of the volume, because
+/// `sysinfo` does not tell the device.
 pub fn disk_key(disk: &Disk) -> Option<String> {
     if !cfg!(target_os = "linux") {
-        return None;
+        return Some(disk.mount_point().to_str()?.to_owned());
     }
     // Mapped devices are links to the kernel's name.
     let device = std::fs::canonicalize(disk.name()).ok()?;

@@ -92,6 +92,8 @@ Decided by the owner on 24 December 2026:
 - **Checked against WinMon on one PC:** the same groups of app failures with the same counts and times, the same numbers of
   shutdowns and updates in 7 days, and the same processor, board, memory, graphics, drives and network adapters. The signers
   of 15 running programs were those that PowerShell names.
+- **Compared again on 25 December 2026:** the same five groups of failed apps in 30 days, the same startup apps (31 on, 7 off,
+  1 unknown), and the same updates and shutdowns in 7 days. An incident saved over the time of a real crash kept that crash.
 - **One difference on purpose:** WinMon counts event 129 of the Hyper-V hypervisor, which only says that it started, as a disk
   error. ResourceMon counts that number only from drivers of drives.
 - **Network probes** ran for 24 seconds in the real app, against this computer and an address that never answers. Both were

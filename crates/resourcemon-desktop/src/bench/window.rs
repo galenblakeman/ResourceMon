@@ -15,7 +15,11 @@ use resourcemon_collectors::GraphicsWork;
 use resourcemon_core::{GpuSample, SystemSample};
 use resourcemon_monitor::{format, round_up};
 
-use super::{End, Findings, Plot, Progress, Series, disk, memory, network, stress};
+use super::{
+    End, Findings, Plot, Progress, Series, disk, memory,
+    network::{self, Provider},
+    stress,
+};
 use crate::{
     background::Task,
     dialog, pictures, theme,
@@ -66,8 +70,8 @@ impl Page {
         }
     }
 
-    fn about(self) -> &'static str {
-        match self {
+    fn about(self, provider: Provider) -> String {
+        let text = match self {
             Self::Stress => tr(
                 "Keeps every logical processor and one graphics adapter fully busy. The computer gets warm, and other \
                  programs get slow. Scores count what was done after the first seconds; compare only runs of the same kind.",
@@ -80,11 +84,9 @@ impl Page {
                 "Writes a temporary file and reads it again from start to end, past the cache of the system, and deletes it. \
                  Every pass writes the whole file, which wears a solid-state drive a little.",
             ),
-            Self::Network => tr(
-                "Measures latency, download and upload with Cloudflare's public speed test servers. Cloudflare sees your \
-                 internet address. A run can use up to 145 MB.",
-            ),
-        }
+            Self::Network => return provider.about(),
+        };
+        text.into()
     }
 }
 
@@ -118,6 +120,9 @@ pub struct TestsWindow {
     drive: Option<Arc<str>>,
     size: usize,
     passes: usize,
+    provider: Provider,
+    /// Whether the user agrees to what this provider does with their address. Not saved, as in WinMon.
+    agreed: bool,
     /// What the graphics adapter draws, and the same for the window.
     picture: Option<(Arc<ColorImage>, TextureHandle)>,
 }
@@ -140,6 +145,8 @@ impl Default for TestsWindow {
             drive: None,
             size: 1_024,
             passes: 3,
+            provider: Provider::MLab,
+            agreed: false,
             picture: None,
         }
     }
@@ -330,7 +337,8 @@ impl TestsWindow {
         sample.is_some_and(|sample| match self.page {
             Page::Stress => self.processor || self.adapter(sample).is_some(),
             Page::Disk => self.drive(sample).is_some(),
-            Page::Memory | Page::Network => true,
+            Page::Memory => true,
+            Page::Network => self.agreed,
         })
     }
 
@@ -413,7 +421,10 @@ impl TestsWindow {
                     Ok(disk::run(&shared, &setup))
                 });
             }
-            Page::Network => task.start(ctx, move || Ok(network::run(&shared))),
+            Page::Network => {
+                let provider = self.provider;
+                task.start(ctx, move || Ok(network::run(&shared, provider)));
+            }
         }
         self.outcomes[self.page as usize] = None;
         self.run = Some(Run {
@@ -429,7 +440,7 @@ impl TestsWindow {
         let top = ui.cursor().top();
         ui.label(RichText::new(self.page.title()).font(theme::semibold(26.0)));
         ui.add_space(2.0);
-        ui.label(RichText::new(self.page.about()).weak());
+        ui.label(RichText::new(self.page.about(self.provider)).weak());
         ui.add_space(10.0);
         let Some(sample) = sample else {
             ui.label(tr("Waiting for the first reading…"));
@@ -470,8 +481,17 @@ impl TestsWindow {
                 large(ui, &names, &findings);
             }
             Page::Network => {
+                let server = value(&findings, tr("Tested against")).map(str::to_owned);
+                self.network_choices(ui, server.as_deref());
+                ui.add_space(10.0);
                 let text = theme::palette(ui).text;
-                let names = [tr("Download"), tr("Upload"), tr("Latency")];
+                let names = [tr("Download"), tr("Upload"), self.provider.latency()];
+                // The choices have these.
+                let above = [tr("Provider"), tr("Tested against")];
+                let mut findings = findings.clone();
+                findings
+                    .lines
+                    .retain(|(name, _)| !above.contains(&name.as_str()));
                 large(ui, &names.map(|name| (name, text)), &findings);
             }
         }
@@ -549,9 +569,13 @@ impl TestsWindow {
         let size = vec2(ui.available_width(), 228.0);
         let (area, _) = ui.allocate_exact_size(size, Sense::hover());
         let line = Stroke::new(1.0, palette.border);
-        ui.painter()
-            .rect(area, 4, palette.background, line, StrokeKind::Inside);
-        let inside = area.shrink(8.0);
+        // What the adapter draws has this color at its edges.
+        let fill = match &self.picture {
+            Some(_) if graphics => Color32::from_rgb(7, 12, 15),
+            _ => palette.background,
+        };
+        ui.painter().rect(area, 4, fill, line, StrokeKind::Inside);
+        let inside = area.shrink(if graphics { 1.0 } else { 8.0 });
         if !graphics {
             let builder = eframe::egui::UiBuilder::new().max_rect(inside);
             ui.scope_builder(builder, |ui| processors(ui, &sample.cpu.logical));
@@ -720,6 +744,42 @@ impl TestsWindow {
                     ui.selectable_value(&mut self.passes, count, count.to_string());
                 }
             });
+        });
+    }
+
+    /// Who measures, and what the user agrees to with that.
+    fn network_choices(&mut self, ui: &mut Ui, server: Option<&str>) {
+        let idle = self.run.is_none();
+        let before = self.provider;
+        ui.horizontal_top(|ui| {
+            ui.add_enabled_ui(idle, |ui| {
+                field(ui, tr("Provider"), self.provider.name(), 220.0, |ui| {
+                    for provider in Provider::ALL {
+                        ui.selectable_value(&mut self.provider, provider, provider.name());
+                    }
+                });
+            });
+            ui.add_space(16.0);
+            ui.vertical(|ui| {
+                ui.label(tr("Tested against"));
+                ui.add_space(4.0);
+                ui.add(Label::new(server.unwrap_or(format::MISSING)).truncate());
+            });
+        });
+        if self.provider != before {
+            self.agreed = false;
+            self.outcomes[Page::Network as usize] = None;
+        }
+        ui.add_space(8.0);
+        let room = ui.available_width();
+        let check = Check::new(&mut self.agreed, self.provider.consent()).room(room);
+        ui.add_enabled(idle, check);
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            for (name, address) in self.provider.policies() {
+                ui.hyperlink_to(name, address);
+            }
         });
     }
 }

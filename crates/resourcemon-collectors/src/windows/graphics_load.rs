@@ -34,7 +34,7 @@ const TRIANGLES: u32 = 256 * 144 * 2;
 const PREVIEW_EVERY: Duration = Duration::from_millis(100);
 
 const SHADERS: &str = "
-cbuffer Scene : register(b0) { float seconds; };
+cbuffer Scene : register(b0) { float seconds; float scale; };
 Texture2D<float4> work : register(t0);
 
 float4 whole(uint vertex : SV_VertexID) : SV_Position
@@ -43,12 +43,51 @@ float4 whole(uint vertex : SV_VertexID) : SV_Position
     return float4(at * float2(2, -2) + float2(-1, 1), 0, 1);
 }
 
+// A ring with a net of wires that turns above a floor, as WinMon draws it.
 float4 arithmetic(float4 position : SV_Position) : SV_Target
 {
-    float3 value = frac(position.xyx * float3(0.00131, 0.00091, 0.00171) + seconds);
-    [loop] for (int i = 0; i < 96; ++i)
+    float2 at = position.xy * scale;
+    // Work for every pixel, also where nothing is.
+    float3 value = frac(at.xyx * float3(0.00131, 0.00091, 0.00171));
+    [loop] for (int i = 0; i < 48; ++i)
         value = frac(value.yzx * 1.39 + value * value + 0.17);
-    return float4(value, 1);
+
+    float2 screen = (at - float2(768, 432)) / 465;
+    float tilt = 0.52 + 0.10 * sin(seconds * 0.85);
+    float s = sin(tilt), c = cos(tilt);
+    float3 ray = float3(0, -s, c);
+    float3 origin = float3(screen.x, -screen.y * c + 2.5 * s, -screen.y * s - 2.5 * c);
+    float distance = 1.35;
+    [loop] for (int j = 0; j < 30; ++j)
+    {
+        float3 p = origin + ray * distance;
+        float across = length(p.xz) - 0.79;
+        float surface = length(float2(across, p.y)) - 0.26;
+        if (surface < 0.004)
+        {
+            float around = atan2(p.z, p.x) * (40 / 6.2831853) + seconds * 1.2;
+            float tube = atan2(p.y, across) * (16 / 6.2831853);
+            float wire = 1 - smoothstep(0.045, 0.15,
+                min(abs(frac(around + 0.5) - 0.5), abs(frac(tube + 0.5) - 0.5)));
+            float3 normal = normalize(float3(normalize(p.xz) * across, p.y).xzy);
+            float diffuse = saturate(dot(normal, float3(-0.45, 0.66, -0.60)));
+            float rim = 1 - saturate(dot(normal, -ray));
+            float3 skin = lerp(float3(0.020, 0.047, 0.068), float3(0.026, 0.148, 0.164), diffuse);
+            float3 net = lerp(float3(0.04, 0.48, 0.52), float3(0.20, 0.96, 0.91), diffuse);
+            return float4(lerp(skin, net, wire) + rim * rim * float3(0.025, 0.12, 0.15) + 0.007 * value, 1);
+        }
+        distance += surface;
+        if (distance > 3.65) break;
+    }
+    float2 ground = (origin + ray * ((origin.y + 0.35) / -ray.y)).xz;
+    float2 net = abs(frac(ground * 3 + 0.5) - 0.5);
+    float lines = 1 - smoothstep(0.008, 0.023, min(net.x, net.y));
+    float fade = exp2(-0.7 * dot(ground, ground));
+    float2 edge = 1 - smoothstep(0.62, 0.98, abs(at / float2(768, 432) - 1));
+    // The window has this color around the picture.
+    float3 background = float3(7, 12, 15) / 255;
+    return float4(background + edge.x * edge.y * (0.007 * value
+        + fade * (float3(0.016, 0.085, 0.098) + float3(0.018, 0.071, 0.085) * lines)), 1);
 }
 
 float4 grid(uint vertex : SV_VertexID) : SV_Position
@@ -63,7 +102,8 @@ float4 grid(uint vertex : SV_VertexID) : SV_Position
 
 float4 light(float4 position : SV_Position) : SV_Target
 {
-    return float4(0.5 + 0.5 * sin(position.x * 0.025 + seconds) * cos(position.yyy * 0.025), 1);
+    float2 at = position.xy * scale * 0.025;
+    return float4(float3(0.04, 0.6, 0.65) * (0.5 + 0.5 * sin(at.x + seconds) * cos(at.y)), 1);
 }
 
 float4 reads(float4 position : SV_Position) : SV_Target
@@ -347,18 +387,23 @@ impl GraphicsLoad {
         } else {
             3
         };
-        let scene = [seconds, 0.0, 0.0, 0.0];
-        // SAFETY: the scene has the 16 bytes of its buffer, and all objects belong to this device.
+        let scene = |scale: f32| [seconds, scale, 0.0, 0.0];
+        let (large, small) = (scene(1.0), scene(WIDTH as f32 / PREVIEW[0] as f32));
+        // SAFETY: both scenes have the 16 bytes of the buffer, and all objects belong to this device.
         unsafe {
-            let from = scene.as_ptr().cast::<c_void>();
-            self.context
-                .UpdateSubresource(&self.scene, 0, None, from, 0, 0);
+            let set = |scene: &[f32; 4]| {
+                let from = scene.as_ptr().cast::<c_void>();
+                self.context
+                    .UpdateSubresource(&self.scene, 0, None, from, 0, 0);
+            };
+            set(&large);
             self.context.VSSetShader(vertex, None);
             self.context.PSSetShader(pixel, None);
             for _ in 0..self.draws {
                 self.context.Draw(vertices, 0);
             }
             if preview {
+                set(&small);
                 self.draw_into(&self.preview.view, PREVIEW);
                 self.context.Draw(vertices, 0);
                 self.context

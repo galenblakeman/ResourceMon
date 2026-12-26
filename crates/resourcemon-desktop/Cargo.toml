@@ -50,6 +50,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["e
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
 # For the network test. The system encrypts, so that nothing has to be compiled for that; on Linux that is OpenSSL.
 ureq = { version = "3.6", default-features = false, features = ["json", "native-tls-no-default"] }
+# M-Lab's speed test runs over a WebSocket, which `ureq` does not have. `ureq` already brings `native-tls`.
+native-tls = "0.2"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [target.'cfg(unix)'.dependencies]
 # Files past the cache of the system, for the drive test.

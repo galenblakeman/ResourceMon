@@ -201,6 +201,8 @@ struct Trace<'a> {
     width: f32,
     /// How strongly to fill the area below the line.
     wash: f32,
+    /// Whether a line with more readings than it can show follows the highest ones, with a band down to the lowest.
+    banded: bool,
     metric: Metric<'a>,
 }
 
@@ -363,6 +365,7 @@ impl<'a> Chart<'a> {
             look: look_of(resource),
             width: LINE,
             wash,
+            banded: true,
             metric,
         }
     }
@@ -429,6 +432,7 @@ impl<'a> Chart<'a> {
                     look: look_of(resource),
                     width: LINE,
                     wash: 0.0,
+                    banded: false,
                     metric: Box::new(move |sample| {
                         let celsius = devices.temperature(resource, sample)?;
                         Some(f64::from(celsius) - least)
@@ -562,6 +566,7 @@ impl<'a> Chart<'a> {
             look,
             width: LINE,
             wash,
+            banded: true,
             metric,
         };
         match resource {
@@ -632,6 +637,7 @@ impl<'a> Chart<'a> {
                 look: Look::Solid,
                 width: 1.0,
                 wash: 0.0,
+                banded: false,
                 metric: Box::new(move |sample| {
                     Some(f64::from(devices.temperature(resource, sample)?) - least)
                 }),
@@ -670,6 +676,7 @@ impl<'a> Chart<'a> {
                         look: [Look::Solid, Look::Dashed][index],
                         width: LINE,
                         wash: 0.0,
+                        banded: true,
                         metric,
                     });
                 }
@@ -786,6 +793,7 @@ impl<'a> Chart<'a> {
                 look: Look::Solid,
                 width: LINE,
                 wash: 0.10,
+                banded: true,
                 metric: Box::new(move |sample| {
                     sample.cpu.logical.get(index).copied().map(Into::into)
                 }),
@@ -1336,11 +1344,18 @@ impl Plot<'_> {
             .with_clip_rect(clip.intersect(self.painter.clip_rect()));
         // Two points for every two pixels is as much as a line can show.
         let resolution = (self.to - self.from) / f64::from(area.width()) * 2.0;
-        for run in history.runs(self.from, self.to, resolution, &trace.metric) {
-            let line: Vec<Pos2> = run
-                .into_iter()
-                .map(|[at, value]| pos2(self.x_in(area, at), trace.y(value)))
-                .collect();
+        let place = |[at, value]: [f64; 2]| pos2(self.x_in(area, at), trace.y(value));
+        let thinned = if trace.banded { 0.0 } else { resolution };
+        for run in history.runs(self.from, self.to, thinned, &trace.metric) {
+            let (run, lows) = match trace.banded.then(|| bins(&run, resolution)).flatten() {
+                Some((highs, lows)) => (highs, lows),
+                None => (run, Vec::new()),
+            };
+            let line: Vec<Pos2> = run.into_iter().map(place).collect();
+            if trace.look != Look::Band && !lows.is_empty() {
+                let lows = lows.into_iter().map(|low| place(low).y);
+                painter.add(between(&line, lows, trace.color.gamma_multiply(0.3)));
+            }
             if trace.wash > 0.0 {
                 let color = trace.color.gamma_multiply(trace.wash);
                 painter.add(below(&line, area.bottom(), color));
@@ -1569,10 +1584,38 @@ pub fn usage_text(key: SortKey, value: Option<f64>) -> String {
     }
 }
 
+/// The highest and the lowest reading of each `width` seconds, both at the middle of their times. `None` if the
+/// readings are far enough apart to show each of them. The bins follow absolute time, so that the line does not change
+/// as the chart scrolls.
+#[allow(clippy::type_complexity)]
+fn bins(run: &[[f64; 2]], width: f64) -> Option<(Vec<[f64; 2]>, Vec<[f64; 2]>)> {
+    let time = run.last()?[0] - run[0][0];
+    // The same limit as in WinMon: five readings for every four pixels, of which a bin has two.
+    if time <= width || run.len() as f64 <= 2.5 * time / width {
+        return None;
+    }
+    let bin = |point: &[f64; 2]| (point[0] / width).floor();
+    let bins = run.chunk_by(|a, b| bin(a) == bin(b));
+    Some(
+        bins.map(|bin| {
+            let at = bin.iter().map(|point| point[0]).sum::<f64>() / bin.len() as f64;
+            let values = bin.iter().map(|point| point[1]);
+            let high = values.clone().fold(f64::NEG_INFINITY, f64::max);
+            ([at, high], [at, values.fold(f64::INFINITY, f64::min)])
+        })
+        .unzip(),
+    )
+}
+
 /// The area between a line and the bottom of its plot.
 pub fn below(line: &[Pos2], bottom: f32, color: Color32) -> Mesh {
+    between(line, std::iter::repeat(bottom), color)
+}
+
+/// The area between a line and what is below each of its points.
+fn between(line: &[Pos2], lower: impl IntoIterator<Item = f32>, color: Color32) -> Mesh {
     let mut mesh = Mesh::default();
-    for (index, point) in (0_u32..).zip(line) {
+    for ((index, point), bottom) in (0_u32..).zip(line).zip(lower) {
         mesh.colored_vertex(*point, color);
         mesh.colored_vertex(pos2(point.x, bottom), color);
         if index > 0 {
@@ -1671,6 +1714,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn many_readings_become_one_line_along_the_highest() {
+        let run: Vec<[f64; 2]> = (0..600)
+            .map(|second| [f64::from(second), f64::from(second % 5)])
+            .collect();
+        let (highs, lows) = bins(&run, 10.0).unwrap();
+        assert_eq!((highs.len(), lows.len()), (60, 60));
+        assert_eq!((highs[0], lows[0]), ([4.5, 4.0], [4.5, 0.0]));
+        assert!(highs.iter().all(|high| high[1] == 4.0), "no zigzag");
+        assert_eq!(bins(&run, 2.0), None, "each has its place");
+        assert_eq!(bins(&run[..1], 10.0), None);
+        assert_eq!(bins(&run[100..], 10.0).unwrap().0, highs[10..]);
     }
 
     #[test]

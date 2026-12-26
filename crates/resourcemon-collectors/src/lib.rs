@@ -369,7 +369,7 @@ impl GraphicsWork {
 }
 
 /// Width and height of the small picture that shows what a test of graphics draws.
-pub const PREVIEW: [u32; 2] = [256, 144];
+pub const PREVIEW: [u32; 2] = [512, 288];
 
 #[cfg(windows)]
 pub use platform::focus::{bring_to_front, color_titles, place, work_area};

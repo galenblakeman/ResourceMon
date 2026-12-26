@@ -22,13 +22,13 @@ use crate::{
     background::Task,
     chart::{below, usage_text},
     control::{Choice, Controls},
-    dialog, format, pictures,
+    dialog, format,
     popout::{self, PopOut},
     settings::ListChoices,
     theme, tour,
     widgets::{
         Check, Icons, Ranked, actions_bar, actions_strip, actions_switch, choose, common_actions,
-        default_button, dialog_open, drawn_button, filters, heading_notes, nothing_matches, pick,
+        default_button, dialog_open, filters, heading_notes, nothing_matches, pick,
         pinned_background, pinned_note, row_lines, sort_heading,
     },
 };
@@ -880,7 +880,6 @@ impl ProcessPage {
         selected: &Selected,
         processes: &[ProcessSample],
     ) -> Option<Action> {
-        let palette = theme::palette(ui);
         let members = members(selected, processes);
         let known = match selected {
             Selected::Process(process) => Some(&**process),
@@ -912,20 +911,6 @@ impl ProcessPage {
         let mut action = None;
         actions_bar(ui, |ui| {
             actions_switch(ui, &mut self.actions_hidden);
-            let end = match selected {
-                Selected::Process(_) => tr("End process"),
-                Selected::Program(_) => tr("End group"),
-            };
-            ui.separator();
-            let button = drawn_button(ui, running, end, pictures::cancel);
-            if running {
-                let line = Stroke::new(1.0, palette.critical);
-                let inside = egui::StrokeKind::Inside;
-                ui.painter().rect_stroke(button.rect, 4, line, inside);
-            }
-            if button.clicked() {
-                action = Some(Action::End);
-            }
             ui.separator();
             let [copy, properties] = common_actions(ui, |ui| {
                 if let Some(chosen) = self.menu(ui, selected, processes) {

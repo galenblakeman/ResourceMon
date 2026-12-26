@@ -2,6 +2,7 @@
 
 mod disk;
 mod memory;
+mod mlab;
 mod network;
 mod stress;
 mod window;
@@ -175,7 +176,11 @@ mod tests {
         };
         show("Disk", &progress, disk::run(&progress, &setup));
         let progress = Progress::default();
-        show("Network", &progress, network::run(&progress));
+        show(
+            "Network",
+            &progress,
+            network::run(&progress, network::Provider::Cloudflare),
+        );
         let (progress, feed) = (Arc::new(Progress::default()), stress::Feed::default());
         let setup = stress::Setup {
             processor: true,

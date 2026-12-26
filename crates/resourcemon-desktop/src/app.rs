@@ -2026,12 +2026,12 @@ mod tests {
         harness.run();
         harness.get_by_label("gamma ×2").click();
         harness.run();
-        harness.get_by_label("End group");
+        assert!(harness.state().process_page.selected_program().is_some());
         harness.get_by_label_contains("50.0%");
 
         harness.get_by_label("Tree").click();
         harness.run();
-        assert!(harness.query_by_label("End group").is_none());
+        assert!(harness.state().process_page.selected_program().is_none());
         harness.get_by_label("Close branch").click();
         harness.run();
         assert!(harness.query_by_label("beta").is_none());
@@ -2089,14 +2089,19 @@ mod tests {
         harness.run();
         harness.get_by_label("Close").click();
         harness.run();
-        harness.get_by_label("End process").click();
-        harness.run();
+        assert!(harness.query_by_label("End process").is_none(), "in More");
+        let ask = |harness: &mut Harness<'static, App>| {
+            harness.get_by_label("More").click();
+            harness.run();
+            harness.get_by_label("End process").click();
+            harness.run();
+        };
+        ask(&mut harness);
         harness.get_by_label("End waiting?");
         harness.get_by_label("Cancel").click();
         harness.run();
         assert!(child.try_wait().unwrap().is_none(), "it still runs");
-        harness.get_by_label("End process").click();
-        harness.run();
+        ask(&mut harness);
         let buttons = harness.query_all_by_label("End process");
         buttons.last().unwrap().click();
         harness.run();
@@ -2383,7 +2388,7 @@ mod tests {
         harness.get_by_label("Hide actions").click();
         harness.run();
         assert!(harness.state().store.settings.actions_hidden);
-        assert!(harness.query_by_label("End process").is_none());
+        assert!(harness.query_by_label("More").is_none());
         harness.get_by_label_contains("alpha  ·  PID 1");
         harness.state_mut().store.settings.activity = Tab::Usage;
         harness.run_steps(3);
@@ -2419,7 +2424,7 @@ mod tests {
         harness.get_by_label("Show in Processes").click();
         harness.run_steps(3);
         assert_eq!(harness.state().store.settings.activity, Tab::Processes);
-        harness.get_by_label("End group");
+        assert!(harness.state().process_page.selected_program().is_some());
         assert!(harness.query_by_label("gamma ×2").is_some());
     }
 
@@ -2786,6 +2791,27 @@ mod tests {
             assert!(harness.query_all_by_label(there).count() > 0, "{page}");
             let copy = harness.get_by_label("Copy result");
             assert!(copy.accesskit_node().is_disabled());
+            if page != "Network Speed Test" {
+                continue;
+            }
+            // Nothing is sent before the user agrees, and each provider needs its own yes.
+            let start = |harness: &Harness<'static, App>, ready: bool| {
+                let start = harness.get_by_label("Start test");
+                assert_ne!(start.accesskit_node().is_disabled(), ready);
+            };
+            start(&harness, false);
+            harness.get_by_label_contains("M-Lab will collect").click();
+            harness.run_steps(2);
+            start(&harness, true);
+            harness
+                .get_by_role_and_label(Role::ComboBox, "Provider")
+                .click();
+            harness.run_steps(2);
+            harness.get_by_label("Cloudflare").click();
+            harness.run_steps(3);
+            harness.get_by_label("Cloudflare Privacy Policy");
+            harness.get_by_label_contains("traffic with Cloudflare");
+            start(&harness, false);
         }
         harness.get_by_label("Start test").click();
         harness.run_steps(3);
@@ -3077,7 +3103,7 @@ mod tests {
             crate::activity::Tab::Processes
         );
         // The program is selected, and the others stay in the list.
-        harness.get_by_label("End group");
+        assert!(harness.state().process_page.selected_program().is_some());
         let selected = harness.state().process_page.selected_program();
         assert_eq!(selected.map(|name| &**name), Some("own.exe"));
         assert!(harness.query_all_by_label_contains("other.exe").count() > 0);

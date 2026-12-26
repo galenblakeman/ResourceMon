@@ -1,4 +1,4 @@
-//! How fast this connection is, measured with the public endpoints of Cloudflare's speed test.
+//! How fast this connection is: the providers to measure it with, and the test with Cloudflare's public endpoints.
 
 use std::{
     io::{self, Read},
@@ -7,7 +7,7 @@ use std::{
 
 use ureq::{Agent, SendBody};
 
-use super::{End, Plot, Progress, Series, median};
+use super::{End, Plot, Progress, Series, median, mlab};
 use crate::http;
 use crate::{lang::tr, tf};
 
@@ -17,6 +17,124 @@ const SIZES: [usize; 4] = [100_000, 1_000_000, 10_000_000, 25_000_000];
 const LONG_ENOUGH: f64 = 0.75;
 const PHASE: f64 = 8.0;
 const LIMIT: Duration = Duration::from_secs(13);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Provider {
+    MLab,
+    Cloudflare,
+}
+
+impl Provider {
+    pub const ALL: [Self; 2] = [Self::MLab, Self::Cloudflare];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MLab => tr("Automatic (M-Lab)"),
+            Self::Cloudflare => "Cloudflare",
+        }
+    }
+
+    pub fn about(self) -> String {
+        match self {
+            Self::MLab => format!(
+                "{} {}",
+                tr(
+                    "M-Lab streams data over one secure WebSocket per direction for up to about 10 seconds. The chart \
+                     shows the rate over each sampling interval."
+                ),
+                tr("On a fast connection, a run can use more than 1 GB.")
+            ),
+            Self::Cloudflare => format!(
+                "{} {}",
+                tr(
+                    "Cloudflare times a series of increasingly large HTTPS requests. The chart shows one point per \
+                     request. Fast connections can finish in a few seconds."
+                ),
+                tr("A run can use up to 145 MB.")
+            ),
+        }
+    }
+
+    /// What the user must agree to first.
+    pub fn consent(self) -> &'static str {
+        match self {
+            Self::MLab => tr(
+                "I agree that M-Lab will collect and publish my public IP address and test results.",
+            ),
+            Self::Cloudflare => {
+                tr("I agree to share my IP address and test traffic with Cloudflare.")
+            }
+        }
+    }
+
+    /// Names and addresses.
+    pub fn policies(self) -> [(&'static str, &'static str); 2] {
+        match self {
+            Self::MLab => [
+                (
+                    tr("M-Lab Privacy Policy"),
+                    "https://www.measurementlab.net/privacy/",
+                ),
+                (
+                    tr("M-Lab Acceptable Use Policy"),
+                    "https://www.measurementlab.net/aup/",
+                ),
+            ],
+            Self::Cloudflare => [
+                (
+                    tr("Cloudflare Privacy Policy"),
+                    "https://www.cloudflare.com/privacypolicy/",
+                ),
+                (
+                    tr("Cloudflare Terms of Use"),
+                    "https://www.cloudflare.com/website-terms/",
+                ),
+            ],
+        }
+    }
+
+    /// The name of its latency, because each measures another one.
+    pub fn latency(self) -> &'static str {
+        match self {
+            Self::MLab => tr("TCP latency"),
+            Self::Cloudflare => tr("HTTP latency"),
+        }
+    }
+}
+
+/// Shows an empty chart and which server it is.
+pub fn begin(progress: &Progress, server: &str) {
+    progress.update(|findings| {
+        findings.plots = vec![speeds(Vec::new())];
+        let server = (tr("Tested against").into(), server.into());
+        findings.lines.push(server);
+    });
+}
+
+/// Starts the line of a direction in the chart and among the results.
+pub fn direction(progress: &Progress, upload: bool) {
+    let name = if upload { tr("Upload") } else { tr("Download") };
+    progress.update(|findings| {
+        findings.step = name.into();
+        findings.plots[0].series.push(series(upload));
+        findings.lines.push((name.into(), "–".into()));
+    });
+}
+
+/// Adds a speed to the chart, and shows the `result` until now.
+pub fn point(progress: &Progress, seconds: f64, speed: f64, result: f64) {
+    progress.update(|findings| {
+        if let Some(series) = findings.plots[0].series.last_mut() {
+            if series.points.is_empty() {
+                series.points.push([0.0, speed]);
+            }
+            series.points.push([seconds, speed]);
+        }
+        if let Some((_, text)) = findings.lines.last_mut() {
+            *text = format!("{result:.1} Mbit/s");
+        }
+    });
+}
 
 pub fn speeds(series: Vec<Series>) -> Plot {
     Plot::new(tr("Speed"), "Mbit/s", "s", series)
@@ -31,15 +149,21 @@ pub fn series(upload: bool) -> Series {
     }
 }
 
-pub fn run(progress: &Progress) -> Result<(), End> {
-    measure(progress, HOST, &http::agent(LIMIT))
+pub fn run(progress: &Progress, provider: Provider) -> Result<(), End> {
+    progress.update(|findings| {
+        let name = (tr("Provider").into(), provider.name().into());
+        findings.lines.push(name);
+    });
+    match provider {
+        Provider::MLab => mlab::run(progress),
+        Provider::Cloudflare => measure(progress, HOST, &http::agent(LIMIT)),
+    }
 }
 
 fn measure(progress: &Progress, host: &str, agent: &Agent) -> Result<(), End> {
-    progress.update(|findings| {
-        findings.step = tr("Latency").into();
-        findings.plots = vec![speeds(Vec::new())];
-    });
+    begin(progress, host.trim_start_matches("https://"));
+    let name = tr("HTTP latency");
+    progress.update(|findings| findings.step = name.into());
     let request = |bytes, upload| request(progress, agent, host, bytes, upload);
     // The first one also sets the connection up.
     request(0, false)?;
@@ -47,18 +171,11 @@ fn measure(progress: &Progress, host: &str, agent: &Agent) -> Result<(), End> {
     for _ in 0..3 {
         waits.push(request(0, false)? * 1_000.0);
     }
-    let latency = (
-        tr("Latency").to_owned(),
-        format!("{:.0} ms", median(&waits)),
-    );
+    let latency = (name.to_owned(), format!("{:.0} ms", median(&waits)));
     progress.update(|findings| findings.lines.push(latency));
     let mut moved = 0;
-    for (name, upload) in [(tr("Download"), false), (tr("Upload"), true)] {
-        progress.update(|findings| {
-            findings.step = name.into();
-            findings.plots[0].series.push(series(upload));
-            findings.lines.push((name.into(), "–".into()));
-        });
+    for upload in [false, true] {
+        direction(progress, upload);
         let started = Instant::now();
         'sizes: for size in SIZES {
             let mut seconds = 0.0;
@@ -68,18 +185,13 @@ fn measure(progress: &Progress, host: &str, agent: &Agent) -> Result<(), End> {
                 seconds += took;
                 let speed = |bytes: usize, seconds: f64| bytes as f64 * 8.0 / seconds / 1e6;
                 let now = started.elapsed().as_secs_f64();
-                progress.update(|findings| {
-                    if let Some(series) = findings.plots[0].series.last_mut() {
-                        if series.points.is_empty() {
-                            series.points.push([0.0, speed(size, took)]);
-                        }
-                        series.points.push([now, speed(size, took)]);
-                    }
-                    if let Some((_, text)) = findings.lines.last_mut() {
-                        // Of the largest size, because small ones mostly wait.
-                        *text = format!("{:.1} Mbit/s", speed(done * size, seconds));
-                    }
-                });
+                // The result is of the largest size, because small ones mostly wait.
+                point(
+                    progress,
+                    now,
+                    speed(size, took),
+                    speed(done * size, seconds),
+                );
                 if took >= LONG_ENOUGH || now >= PHASE {
                     break 'sizes;
                 }
@@ -217,7 +329,14 @@ mod tests {
         measure(&progress, &server(0), &plain()).unwrap();
         let findings = progress.findings();
         let names: Vec<&str> = findings.lines.iter().map(|(name, _)| &**name).collect();
-        assert_eq!(names, ["Latency", "Download", "Upload", "Data used"]);
+        let expected = [
+            "Tested against",
+            "HTTP latency",
+            "Download",
+            "Upload",
+            "Data used",
+        ];
+        assert_eq!(names, expected);
         assert!(
             findings.plots[0]
                 .series

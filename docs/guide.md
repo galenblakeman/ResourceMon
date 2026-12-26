@@ -118,7 +118,7 @@ Choose a process, then More, Control. This works on Windows, and lasts until the
 - "Choose processors" limits a program to some logical processors.
 - "Save its memory to a file" is for finding faults with a debugger. The file can contain passwords and documents.
 
-"End process" ends a program at once. Work that is not saved is lost.
+"End process", under More, ends a program at once. Work that is not saved is lost.
 
 ### Services
 
@@ -224,7 +224,8 @@ Tools > Performance tests has four pages. One test runs at a time, and F5 starts
   itself at a temperature, under "Temperature limits". The GPU part is for Windows only.
 - Memory: reading, writing, copying and latency, with 256 MiB.
 - Disk: writing and reading a temporary file, which is deleted afterwards.
-- Network: latency, download and upload with Cloudflare's speed test servers, which see your internet address.
+- Network: latency, download and upload. Choose M-Lab or Cloudflare under "Provider", and agree to what it does with
+  your internet address: both see it, and M-Lab publishes it with the results.
 
 Close other programs first, and compare only runs with the same choices.
 

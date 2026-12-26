@@ -13,6 +13,7 @@ mod export;
 mod fields;
 mod finishes;
 mod gauges;
+mod growth;
 mod guide;
 mod hardware;
 mod history;

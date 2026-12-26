@@ -12,10 +12,7 @@ use eframe::egui::{
     self, Align, Button, Frame, Grid, Key, KeyboardShortcut, Layout, MenuBar, Modal, Modifiers,
     Panel, RichText, ScrollArea, Stroke, Ui, Vec2, ViewportCommand, vec2,
 };
-use resourcemon_core::{
-    GROWTH_BYTES, GROWTH_HOURS, History, ProcessSample, Sampler, SamplerStatus, SystemInfo,
-    SystemSample,
-};
+use resourcemon_core::{History, ProcessSample, Sampler, SamplerStatus, SystemInfo, SystemSample};
 use resourcemon_monitor::{probe, report};
 use resourcemon_storage::Storage;
 
@@ -26,8 +23,8 @@ use crate::{
     captures::Captures,
     chart::Review,
     export::{self, Export},
-    format::{self, percent},
-    guide,
+    format::percent,
+    growth, guide,
     hardware::HardwareWindow,
     history::{self, HistoryWindow},
     keeper::Keeper,
@@ -92,7 +89,6 @@ const MENU_ROOM: f32 = 230.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Dialog {
     Shortcuts,
-    Growth,
     About,
 }
 
@@ -121,6 +117,8 @@ pub struct App {
     pub ask: AskPanel,
     /// Whether the guide is open.
     guide: bool,
+    /// Whether the window about memory growth is open.
+    growth: bool,
     tour: Option<Tour>,
     pub keeper: Keeper,
     updates: Updates,
@@ -200,6 +198,7 @@ impl App {
             tests: None,
             ask: AskPanel::new(store.path()),
             guide: false,
+            growth: false,
             tour: None,
             keeper,
             updates: Updates::default(),
@@ -393,6 +392,7 @@ impl App {
             || self.hardware.is_some()
             || self.tests.is_some()
             || self.guide
+            || self.growth
     }
 
     /// Remembers where the window is and how large.
@@ -563,6 +563,7 @@ impl App {
         self.show_hardware(ui.ctx());
         self.show_tests(ui.ctx());
         self.guide = self.guide && guide::show(ui.ctx());
+        self.growth = self.growth && growth::show(ui.ctx(), &self.growth_text());
         self.process_page.show_popouts(ui.ctx());
         self.process_page.controls.show(ui.ctx());
         self.show_preferences(ui);
@@ -786,7 +787,7 @@ impl App {
             }
             // Only Windows tells how much memory belongs to a process alone.
             if cfg!(windows) && ui.button(tr("Memory growth")).clicked() {
-                self.dialog = Some(Dialog::Growth);
+                self.open_growth(ui.ctx());
             }
             if ui.button(tr("Performance tests")).clicked() {
                 self.open_tests(ui.ctx());
@@ -859,14 +860,9 @@ impl App {
         let keys = [OPEN, history::SAVE, NEXT_LIST, PREVIOUS_LIST];
         let [open, save, next, previous] = keys.map(|key| ui.ctx().format_shortcut(&key));
         let modal = Modal::new(egui::Id::unique("dialog")).show(ui.ctx(), |ui| {
-            ui.set_width(if dialog == Dialog::Growth {
-                440.0
-            } else {
-                340.0
-            });
+            ui.set_width(340.0);
             let title = match dialog {
                 Dialog::Shortcuts => tr("Keyboard shortcuts"),
-                Dialog::Growth => tr("Memory growth"),
                 Dialog::About => "ResourceMon",
             };
             ui.label(RichText::new(title).font(theme::semibold(18.0)));
@@ -953,7 +949,6 @@ impl App {
                         }
                     }));
                 }
-                Dialog::Growth => self.growth(ui),
                 Dialog::About => {
                     ui.label(tf!("Version {version}", version = env!("CARGO_PKG_VERSION")));
                     ui.label(tr("Released under the MIT license."));
@@ -978,37 +973,18 @@ impl App {
         }
     }
 
-    fn growth(&self, ui: &mut Ui) {
+    fn growth_text(&self) -> String {
         let processes = self.readings.processes.as_deref().unwrap_or_default();
         let growing = report::still_running(&self.keeper.growing, processes);
-        if self.keeper.storage().is_none() || !self.store.settings.monitoring.keep_usage {
-            ui.label(tr(
-                "This needs “Keep 35 days of usage by program” in Preferences.",
-            ));
-        } else if growing.is_empty() {
-            ui.label(tf!("No running process kept growing. ResourceMon must see a process for {hours} hours to tell, and tells only \
-                 of a rise of {bytes} or more that is a quarter of its memory.", hours = GROWTH_HOURS + 2, bytes = format::bytes(Some(GROWTH_BYTES))));
-        } else {
-            ui.label(
-                tr("The memory of these processes kept rising, by the lowest amount of each hour. That is not always a \
-                 fault: a cache that is still filling looks the same."),
-            );
-            ui.add_space(8.0);
-            ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                for (process, growth) in growing {
-                    let name = format!("{} (PID {})", process.title(), process.key.pid);
-                    ui.label(RichText::new(name).strong());
-                    ui.label(tf!(
-                        "{bytes} more: from {bytes2} to {bytes3} within {hours} hours",
-                        bytes = format::bytes(Some(growth.bytes())),
-                        bytes2 = format::bytes(Some(growth.from)),
-                        bytes3 = format::bytes(Some(growth.to)),
-                        hours = growth.hours
-                    ));
-                    ui.add_space(6.0);
-                }
-            });
+        let kept = self.keeper.storage().is_some() && self.store.settings.monitoring.keep_usage;
+        growth::text(kept.then_some(&*growing))
+    }
+
+    pub fn open_growth(&mut self, ctx: &egui::Context) {
+        if self.growth {
+            ctx.send_viewport_cmd_to(growth::id(), ViewportCommand::Focus);
         }
+        self.growth = true;
     }
 
     /// Opens the History window, or brings it to the front.
@@ -2738,7 +2714,19 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        harness.get_by_label_contains("Motherboard: ");
+        harness.get_by_label("Motherboard");
+        let open = |harness: &Harness<App>| {
+            let window = harness.state().hardware.as_ref().unwrap();
+            let open = window.open.iter().filter(|open| **open).count();
+            (open, window.open[0])
+        };
+        assert_eq!(open(&harness), (1, true), "only the first");
+        harness.get_by_label("Motherboard").click();
+        harness.run_steps(2);
+        assert_eq!(open(&harness).0, 2);
+        harness.get_by_label("Copy").click();
+        harness.run_steps(2);
+        harness.get_by_label("Copied");
         if cfg!(target_os = "macos") {
             harness.key_press_modifiers(Modifiers::COMMAND, Key::W);
         } else {
@@ -2876,14 +2864,22 @@ mod tests {
         };
         app.readings.processes = Some(vec![process]);
         app.keeper.growing = vec![growth(7), growth(8)];
-        app.dialog = Some(Dialog::Growth);
+        app.growth = true;
         harness.run();
-        harness.get_by_label("leaky.exe (PID 7)");
-        harness.get_by_label_contains("500.0 MiB more: from 300.0 MiB to 800.0 MiB within 9 hours");
+        harness
+            .get_by_label_contains("leaky.exe (PID 7): 300.0 MiB → 800.0 MiB, +500.0 MiB in 9 h");
         assert!(harness.query_by_label_contains("PID 8").is_none());
+        harness.get_by_label("Copy details").click();
+        harness.run();
         harness.state_mut().keeper.growing.clear();
         harness.run();
         harness.get_by_label_contains("No running process kept growing");
+        harness.state_mut().store.settings.monitoring.keep_usage = false;
+        harness.run();
+        harness.get_by_label_contains("This needs “Keep 35 days");
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert!(!harness.state().growth);
     }
 
     /// Runs frames until `done`, because files are read beside the window.

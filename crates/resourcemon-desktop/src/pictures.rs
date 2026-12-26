@@ -149,6 +149,19 @@ pub fn robot(painter: &Painter, center: Pos2, color: Color32) {
     }
 }
 
+/// Two sheets.
+pub fn copy(painter: &Painter, center: Pos2, color: Color32) {
+    let front: &[(f32, f32)] = &[
+        (5.0, 5.0),
+        (14.0, 5.0),
+        (14.0, 14.0),
+        (5.0, 14.0),
+        (5.0, 5.0),
+    ];
+    let back: &[(f32, f32)] = &[(2.0, 11.0), (2.0, 2.0), (11.0, 2.0)];
+    lines(painter, center, color, &[front, back]);
+}
+
 pub fn chat(painter: &Painter, center: Pos2, color: Color32) {
     let bubble: &[(f32, f32)] = &[
         (2.0, 2.0),

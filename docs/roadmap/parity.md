@@ -146,16 +146,17 @@ columns and with the real service, except `background install` and `background r
 | Ctrl+C while an incident is recorded | `incident watch` saves what it has, and ends with code 130 | `capture` saves it too, and ends with code 0, as after its time. A second Ctrl+C ends it at once, without saving, with code 130 | match |
 | Traffic by program in the monitor | Connections: receive and send, now and added up over 1, 5 or 30 minutes or since the start (`R`), and sorted by them | Connections: the same with the background service, with `U` for the time and `1` to `6` for the order | match |
 | No service for traffic | Says so, and which command helps | A line below the list says so, in `processes`, `status`, `usage` and the monitor, and that `resourcemon background` helps | match |
-| Filters in the monitor | A line shows the state of each: apps only, pinned only, grouped, Top | The line below each list says them, such as "14 of 481 processes, only apps" | match |
+| Filters in the monitor | A line shows the state of each: apps only, pinned only, grouped, Top | A line above the list has the key and state of each, and the line below the list says what they left out, such as "14 of 481 processes, only apps" | match |
 | Nothing found in the monitor | "No matching processes." | "Nothing matches the search. Esc clears it.", or "Nothing to show." if something else leaves all out | match |
 | Keys at the bottom, 80 columns | All fit | Those that fit, with `?` and `Q` first | match |
+| Look of the monitor | Tabs at the top, filters between the meters and the list, keys in brackets and cyan, the selected row marked and dark blue | The same, with a light blue row | match |
 | Columns that do not fit | Left and Right scroll to them, and a hint says so | Left out, and "3 more columns: Enter" says so. Enter shows them, and sorting by one brings it back | adapted |
 | Sorting Connections | By traffic, TCP or UDP | The same. The same key again goes back to the number of connections | match |
 | Saved settings of the monitor | `settings show`, `set`, `reset` | `watch --reset` | keep ours |
 | Keys for Top and Tree | `T` is Top. There is no tree | `T` is Tree, `M` is Top | keep ours |
 | Tabs, sorting, search, pins, pause, details, `[` and `]`, quit | F1 to F5, digits, `/`, `P`, `N`, Space, Enter, `Q` | The same | match |
 | Details of a process | Path, start and product too | Parent, children and whether it responds instead | keep ours |
-| Smallest terminal | 80 × 20, with 4 rows of processes | 60 × 14. At 80 × 20 there are 10 rows | keep ours |
+| Smallest terminal | 80 × 20, with 4 rows of processes | 60 × 14. At 80 × 20 there are 9 rows | keep ours |
 | Paused | "PAUSED" | Also the time, and how long ago that was | keep ours |
 | Names | Of the product, such as Google Chrome | Of the file, such as chrome.exe, as everywhere in ResourceMon | keep ours |
 | JSON | `--format json` for each command | `--json` for all. Both have a version of the format and null for what is missing | keep ours |

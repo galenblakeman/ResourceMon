@@ -18,8 +18,10 @@ use ratatui::{
     crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     layout::{Alignment, Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
-    text::{Line, Span},
-    widgets::{Block, Cell, Clear, Paragraph, Row, Sparkline, Table, TableState, Wrap},
+    text::{Line, Span, Text},
+    widgets::{
+        Block, Cell, Clear, HighlightSpacing, Paragraph, Row, Sparkline, Table, TableState, Wrap,
+    },
 };
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{
@@ -59,7 +61,7 @@ const TOPS: [usize; 6] = [0, 5, 10, 15, 20, 50];
 /// For how many seconds before a past moment usage is added up.
 const PERIODS: [u32; 3] = [60, 300, 1_800];
 /// Ends the note of a list that would have traffic. The help says what is needed.
-const NO_TRAFFIC: &str = ". No traffic counted (press ?)";
+const NO_TRAFFIC: &str = ". No traffic counted (press `?`)";
 /// For how many seconds traffic is added up, with `None` for since the start.
 const TRAFFIC_PERIODS: [Option<f64>; 4] = [Some(60.0), Some(300.0), Some(1_800.0), None];
 /// The first is by how many there are, and has no column. The others have the number of their column.
@@ -80,39 +82,56 @@ const RESOURCES: [(Resource, &str, Color); 5] = [
     (Resource::Network, "Network", Color::Indexed(170)),
     (Resource::Gpu, "GPU", Color::Indexed(80)),
 ];
+/// Keys, and nothing else that is text.
 const ACCENT: Color = Color::Indexed(44);
+const ON: Color = Color::Indexed(71);
+const SELECTED: Color = Color::Indexed(117);
+/// The left of the selected row, which also shows without colors.
+const MARKER: &str = "> ";
 
+/// Keys are between backticks, as [`Monitor::keyed`] takes them. Lines fit into 80 columns.
 const HELP: &str = "\
-F1 to F5, Tab    Processes, Services, Connections, Usage, Hardware
-1 to 9           Sort by the column with that number. Again: the other way round for processes, and by the
-                 number of all connections for those
-/                Search. Enter keeps the text, Esc goes back to the one before. Later, Esc clears it
-Up, Down, Page Up, Page Down, Home, End
-                 Choose a row
-Enter            Details of the row, with the columns that do not fit
-Space            Pause, and go on
-[ and ]          One reading back or forward. { and }, or Alt+Left and Alt+Right, move a minute
-G                Processes: one row for each program
-T                Processes: each below the one that started it
-Left, Right      Processes, in the tree: close or open the branch of the row
-A                Processes, Connections, Usage: only programs with a window
-P, N             Pin the program or service of the row, and show only pinned ones
-M                How many rows: all, 5, 10, 15, 20 or 50. Pinned ones come on top of that
-S                Services: all, running or stopped
-W                Services: with or without the processes they started
-R                Usage: start again from zero. Hardware: read it again
-U                Usage of a past moment: of the minute, 5 or 30 minutes before.
-                 Connections: what was received and sent in that time, or since the monitor started
-Q                Quit
+`F1` to `F5`, `Tab`  Processes, Services, Connections, Usage, Hardware
+`1` to `9`           Sort by the column with that number. Again: the
+                     other way round for processes, and by the number
+                     of all connections for those
+`/`                  Search
+`Enter`, `Esc`       In a search: keep the text, or go back to the one
+                     before. Later, `Esc` clears it
+`Up`, `Down`, `Page Up`, `Page Down`, `Home`, `End`
+                     Choose a row
+`Enter`              Details of the row, with columns that do not fit
+`Space`              Pause, and go on
+`[` and `]`          One reading back or forward
+`{` and `}`, or `Alt+Left` and `Alt+Right`
+                     One minute back or forward
+`G`                  Processes: one row for each program
+`T`                  Processes: each below the one that started it
+`Left`, `Right`      Processes, in the tree: close or open the branch
+`A`                  Processes, Connections, Usage: only programs
+                     with a window
+`P`                  Pin the program or service of the row
+`N`                  Show only pinned ones
+`M`                  How many rows: all, 5, 10, 15, 20 or 50. Pinned
+                     ones come on top of that
+`S`                  Services: all, running or stopped
+`W`                  Services: with or without what they started
+`R`                  Usage: start again from zero. Hardware: read again
+`U`                  Usage of a past moment: of the minute, 5 or 30
+                     minutes before. Connections: what was received
+                     and sent in that time, or since the start
+`Q`                  Quit
 
-What programs receive and send is only known with the background service for Windows. The command
-`resourcemon background install` installs it, and so do the Preferences of the app.
+What programs receive and send is only known with the background service
+for Windows. The app installs it in its Preferences, and so does the
+command: resourcemon background install
 
-The small charts show one reading for each column. Below each is its time and its scale.
+The small charts show one reading for each column. Below each is its time
+and its scale.
 
-Nothing here changes the computer. Services and connections are kept for two minutes, usage and the
-busiest processes for 30. The list, its order, its pins and what it shows are remembered when you
-quit, but not searches.";
+Nothing here changes the computer. Services and connections are kept for
+two minutes, usage and the busiest processes for 30. The list, its order,
+its pins and what it shows are remembered when you quit, but not searches.";
 
 /// What is not given is as it was the last time.
 #[derive(Args, Default)]
@@ -259,7 +278,7 @@ struct Monitor {
     /// The search before the one that is typed now.
     editing: Option<String>,
     /// A page over everything, with the first line that it shows.
-    page: Option<(String, String, u16)>,
+    page: Option<(String, Text<'static>, u16)>,
     /// Rows that fit, from the last drawing.
     height: usize,
     /// Saves history, if that was asked for.
@@ -1113,7 +1132,7 @@ impl Monitor {
         let Some((_, text, line)) = &mut self.page else {
             return;
         };
-        let last = u16::try_from(text.lines().count().saturating_sub(1)).unwrap_or(u16::MAX);
+        let last = u16::try_from(text.lines.len().saturating_sub(1)).unwrap_or(u16::MAX);
         *line = match key {
             KeyCode::Up => line.saturating_sub(1),
             KeyCode::Down => line.saturating_add(1),
@@ -1202,7 +1221,10 @@ impl Monitor {
     /// Keys of every list. Returns whether this is one, as those below.
     fn common_letter(&mut self, c: char) -> bool {
         match c {
-            '?' => self.page = Some(("Keys".into(), HELP.into(), 0)),
+            '?' => {
+                let help: Vec<_> = HELP.lines().map(|line| self.keyed(line)).collect();
+                self.page = Some(("Keys".into(), help.into(), 0));
+            }
             '/' => self.editing = Some(self.filter().clone()),
             ' ' => {
                 if self.paused.take().is_none() {
@@ -1410,7 +1432,7 @@ impl Monitor {
                 });
             }
         }
-        self.page = Some((row.cells[0].clone(), lines.join("\n"), 0));
+        self.page = Some((row.cells[0].clone(), lines.join("\n").into(), 0));
     }
 
     fn style(&self, color: Color) -> Style {
@@ -1421,67 +1443,139 @@ impl Monitor {
         }
     }
 
+    /// Text with its keys, which are between backticks, in brackets and in their color. A mark that something is
+    /// on is written in the same way.
+    fn keyed(&self, text: &str) -> Line<'static> {
+        let parts = text.split('`').enumerate().map(|(place, part)| {
+            if place % 2 == 0 {
+                Span::raw(part.to_owned())
+            } else {
+                let color = if part == "√" { ON } else { ACCENT };
+                Span::styled(format!("[{part}]"), self.style(color))
+            }
+        });
+        parts.collect::<Vec<_>>().into()
+    }
+
+    fn selection(&self) -> Style {
+        if self.color {
+            Style::new().fg(Color::Indexed(16)).bg(SELECTED)
+        } else {
+            Style::new().add_modifier(Modifier::REVERSED)
+        }
+    }
+
+    /// The keys that choose what the list shows, with their state. Those at the end give way first.
+    fn filters_line(&self, width: usize) -> Line<'static> {
+        let mark = |on: bool| if on { "`√`" } else { "[ ]" };
+        let tab = self.tab as usize;
+        let top = match self.tops[tab] {
+            0 => "all".into(),
+            top => top.to_string(),
+        };
+        let mut parts = vec![format!("`M` Top {top}")];
+        if !matches!(self.tab, Tab::Services | Tab::Hardware) {
+            parts.push(format!("`A` Apps {}", mark(self.apps_only[tab])));
+        }
+        match self.tab {
+            Tab::Services => {
+                parts.push(format!("`S` State {}", self.state.unwrap_or("all")));
+                parts.push(format!("`W` Workers {}", mark(self.workers)));
+            }
+            Tab::Connections if self.traffic.known() => {
+                let period = TRAFFIC_PERIODS[self.traffic_period];
+                let period =
+                    period.map_or("all".into(), |seconds| format!("{} min", seconds / 60.0));
+                parts.push(format!("`U` Period {period}"));
+            }
+            Tab::Usage if self.is_past() => {
+                parts.push(format!("`U` Period {} min", PERIODS[self.period] / 60));
+            }
+            Tab::Processes | Tab::Connections | Tab::Usage => {}
+            Tab::Hardware => return Line::default(),
+        }
+        if self.tab != Tab::Usage {
+            parts.push(format!("`N` Pinned {}", mark(self.pinned_only[tab])));
+        }
+        if self.tab == Tab::Processes {
+            let view = self.query.view;
+            parts.push(format!("`G` Group {}", mark(view == View::Grouped)));
+            parts.push(format!("`T` Tree {}", mark(view == View::Tree)));
+        }
+        if self.tab != Tab::Usage {
+            parts.push("`P` Pin".into());
+        }
+        self.keyed(&line_of(parts.iter().map(String::as_str), width))
+    }
+
+    /// The keys at the bottom. Those at the end give way first.
+    fn keys_line(&self, width: usize) -> Line<'static> {
+        if self.editing.is_some() {
+            return self.keyed("`Enter` Keep the search  `Esc` Go back");
+        }
+        let hints: &[&str] = match self.tab {
+            Tab::Processes => &["`Space` Pause", "`1-9` Sort", "`[` `]` Step"],
+            Tab::Services => &["`Space` Pause", "`1-4` Sort", "`[` `]` Step"],
+            Tab::Connections if self.traffic.known() => {
+                &["`Space` Pause", "`1-6` Sort", "`[` `]` Step"]
+            }
+            Tab::Connections => &["`Space` Pause", "`1-2` Sort", "`[` `]` Step"],
+            Tab::Usage => &["`Space` Pause", "`R` Reset", "`1-6` Sort", "`[` `]` Step"],
+            Tab::Hardware => &["`R` Read again"],
+        };
+        let always = ["`?` Keys", "`Q` Quit", "`/` Search", "`Enter` Details"];
+        self.keyed(&line_of(always.iter().chain(hints).copied(), width))
+    }
+
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         if area.width < SMALLEST.0 || area.height < SMALLEST.1 {
             let (width, height) = SMALLEST;
-            let text = format!("The monitor needs {width} columns and {height} rows. Q quits.");
-            frame.render_widget(Paragraph::new(text).wrap(Wrap::default()), area);
+            let text = format!("The monitor needs {width} columns and {height} rows. `Q` quits.");
+            frame.render_widget(
+                Paragraph::new(self.keyed(&text)).wrap(Wrap::default()),
+                area,
+            );
             return;
         }
         let wide = area.width >= WIDE.0 && area.height >= WIDE.1;
         let searching = self.editing.is_some() || !self.filter().is_empty();
         let rows = [
             Constraint::Length(1),
-            Constraint::Length(if wide { 7 } else { 5 }),
             Constraint::Length(1),
+            Constraint::Length(if wide { 7 } else { 5 }),
+            Constraint::Length((self.tab != Tab::Hardware).into()),
             Constraint::Length(searching.into()),
             Constraint::Min(3),
             Constraint::Length(1),
             Constraint::Length(1),
         ];
-        let [title, resources, tabs, search, list, note, keys] = Layout::vertical(rows).areas(area);
+        let [title, tabs, resources, filters, search, list, note, keys] =
+            Layout::vertical(rows).areas(area);
         self.draw_title(frame, title);
+        self.draw_tabs(frame, tabs);
         if wide {
             self.draw_panels(frame, resources);
         } else {
             self.draw_lines(frame, resources);
         }
-        self.draw_tabs(frame, tabs);
+        frame.render_widget(self.filters_line(area.width.into()), filters);
         if searching {
             let end = if self.editing.is_some() { "_" } else { "" };
             let text = format!("Search: {}{end}", self.filter());
-            frame.render_widget(Paragraph::new(text).style(self.style(ACCENT)), search);
+            frame.render_widget(Paragraph::new(text), search);
         }
         let more = match self.draw_list(frame, list) {
             _ if self.list.rows.is_empty() => String::new(),
             0 => String::new(),
-            1 => " 1 more column: Enter".into(),
-            hidden => format!(" {hidden} more columns: Enter"),
+            1 => " 1 more column: `Enter`".into(),
+            hidden => format!(" {hidden} more columns: `Enter`"),
         };
         let widths = [Constraint::Fill(1), Constraint::Length(more.len() as u16)];
         let [note, more_at] = Layout::horizontal(widths).areas(note);
-        frame.render_widget(Paragraph::new(self.list.note.as_str()), note);
-        frame.render_widget(Paragraph::new(more).style(self.style(ACCENT)), more_at);
-        // Those at the end give way first.
-        let hints: &[&str] = match (self.editing.is_some(), self.tab) {
-            (true, _) => &["Enter keeps the search", "Esc goes back"],
-            (_, Tab::Processes) => &["Space Pause", "G Group", "A Apps", "P Pin", "[ ] Step"],
-            (_, Tab::Services) => &["Space Pause", "S Status", "W Workers", "P Pin"],
-            (_, Tab::Connections) if self.traffic.known() => {
-                &["Space Pause", "A Apps", "P Pin", "U Period"]
-            }
-            (_, Tab::Connections) => &["Space Pause", "A Apps", "P Pin"],
-            (_, Tab::Usage) => &["Space Pause", "A Apps", "R Reset"],
-            (_, Tab::Hardware) => &["R Read again"],
-        };
-        let always: &[&str] = if self.editing.is_some() {
-            &[]
-        } else {
-            &["? Keys", "Q Quit", "/ Search", "Enter Details"]
-        };
-        let hints = line_of(always.iter().chain(hints), area.width.into());
-        frame.render_widget(Paragraph::new(hints).style(self.style(ACCENT)), keys);
+        frame.render_widget(self.keyed(&self.list.note), note);
+        frame.render_widget(self.keyed(&more), more_at);
+        frame.render_widget(self.keys_line(area.width.into()), keys);
         self.draw_page(frame, area);
     }
 
@@ -1509,7 +1603,7 @@ impl Monitor {
                 (format!("PAUSED {time}, {ago} ago"), Color::Indexed(178))
             }
             None if self.latest.is_none() => ("Starting".into(), ACCENT),
-            None => (format!("LIVE {time}"), Color::Indexed(71)),
+            None => (format!("LIVE {time}"), ON),
         };
         frame.render_widget(Paragraph::new(name), area);
         let state = Paragraph::new(state).style(self.style(color).add_modifier(Modifier::BOLD));
@@ -1634,18 +1728,22 @@ impl Monitor {
     }
 
     fn draw_tabs(&self, frame: &mut Frame, area: Rect) {
-        let tabs = Tab::ALL.iter().enumerate().map(|(place, (tab, name))| {
+        // Where the names do not fit, the keys still do.
+        let names = area.width >= 76;
+        let mut line = Line::default();
+        for (place, (tab, name)) in Tab::ALL.iter().enumerate() {
             let chosen = *tab == self.tab;
             // Also marked without colors.
-            let text = format!("{}F{} {name}  ", if chosen { ">" } else { " " }, place + 1);
-            let style = if chosen {
-                self.style(ACCENT).add_modifier(Modifier::BOLD)
-            } else {
-                Style::new()
-            };
-            Span::styled(text, style)
-        });
-        frame.render_widget(Paragraph::new(Line::from(tabs.collect::<Vec<_>>())), area);
+            line.push_span(if chosen { ">" } else { " " });
+            line.extend(self.keyed(&format!("`F{}`", place + 1)));
+            if chosen {
+                let style = self.selection().add_modifier(Modifier::BOLD);
+                line.push_span(Span::styled(format!(" {name} "), style));
+            } else if names {
+                line.push_span(format!(" {name} "));
+            }
+        }
+        frame.render_widget(line, area);
     }
 
     /// Returns how many columns do not fit.
@@ -1653,26 +1751,26 @@ impl Monitor {
         self.height = usize::from(area.height).saturating_sub(1).max(1);
         let searched = !self.filter().trim().is_empty();
         let list = &self.list;
-        let columns = fit(list, area.width.into());
+        let columns = fit(list, usize::from(area.width) - MARKER.len());
         let hidden = list.head.len() - columns.len();
         // Without columns, the note says why there is no list.
         if list.rows.is_empty() && !list.head.is_empty() {
             let text = if searched {
-                "Nothing matches the search. Esc clears it."
+                "Nothing matches the search. `Esc` clears it."
             } else {
                 "Nothing to show."
             };
             let below = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]);
             let [_, below] = below.areas(area);
-            frame.render_widget(Paragraph::new(text), below);
+            frame.render_widget(self.keyed(text), below);
         }
-        let cell = |place: usize, text: &str| {
+        let cell = |place: usize, line: Line<'static>| {
             let align = if place < list.left {
                 Alignment::Left
             } else {
                 Alignment::Right
             };
-            Cell::from(Line::from(text.to_owned()).alignment(align))
+            Cell::from(line.alignment(align))
         };
         // Only what is visible becomes text on the screen, so only that is prepared.
         let selected = self.table.selected().unwrap_or(0);
@@ -1684,7 +1782,11 @@ impl Monitor {
         let visible = offset..offset + self.height;
         let rows = list.rows.iter().enumerate().map(|(place, row)| {
             if visible.contains(&place) {
-                Row::new(columns.iter().map(|(at, _)| cell(*at, &row.cells[*at])))
+                Row::new(
+                    columns
+                        .iter()
+                        .map(|(at, _)| cell(*at, row.cells[*at].clone().into())),
+                )
             } else {
                 Row::default()
             }
@@ -1698,11 +1800,14 @@ impl Monitor {
                 mark
             };
             let style = if sorted {
-                self.style(ACCENT).add_modifier(Modifier::BOLD)
+                Style::new().add_modifier(Modifier::BOLD)
             } else {
                 Style::new()
             };
-            cell(*at, &format!("{}{mark}", list.head[*at])).style(style)
+            let name = without_number(&list.head[*at]);
+            let number = list.head[*at].trim_end_matches(name).to_owned();
+            let number = Span::styled(number, self.style(ACCENT));
+            cell(*at, vec![number, format!("{name}{mark}").into()].into()).style(style)
         });
         let widths = columns.iter().map(|(at, width)| match at {
             0 => Constraint::Min(*width as u16),
@@ -1711,7 +1816,9 @@ impl Monitor {
         let table = Table::new(rows, widths)
             .header(Row::new(head).style(Style::new().add_modifier(Modifier::UNDERLINED)))
             .column_spacing(2)
-            .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
+            .highlight_symbol(MARKER)
+            .highlight_spacing(HighlightSpacing::Always)
+            .row_highlight_style(self.selection());
         frame.render_stateful_widget(table, area, &mut self.table);
         hidden
     }
@@ -1725,11 +1832,9 @@ impl Monitor {
         frame.render_widget(Clear, area);
         let block = Block::bordered()
             .title(title.as_str())
-            .title_bottom("Esc closes")
-            .border_style(self.style(ACCENT));
-        let page = Paragraph::new(text.as_str())
-            .block(block)
-            .scroll((*line, 0));
+            .title_bottom(self.keyed("`Esc` Close  `Up` `Down` Scroll"))
+            .title_style(Color::Reset);
+        let page = Paragraph::new(text.clone()).block(block).scroll((*line, 0));
         frame.render_widget(page, area);
     }
 }
@@ -1761,11 +1866,11 @@ fn fit(list: &List, width: usize) -> Vec<(usize, usize)> {
 }
 
 /// As many of the parts as fit, with nothing cut off.
-fn line_of<'a>(parts: impl Iterator<Item = &'a &'a str>, width: usize) -> String {
+fn line_of<'a>(parts: impl Iterator<Item = &'a str>, width: usize) -> String {
     let mut line = String::new();
     for part in parts {
         let gap = if line.is_empty() { "" } else { "  " };
-        if line.len() + gap.len() + part.len() > width {
+        if line.chars().count() + gap.len() + part.chars().count() > width {
             break;
         }
         line += gap;
@@ -2220,7 +2325,7 @@ mod tests {
         let processes = vec![process(1, "a", 5.0), process(2, "b", 3.0)];
         monitor.observe(snapshot(1, processes));
         let text = screen(&mut monitor, 80, 24);
-        assert!(text.contains("2 of 2 processes ") && text.contains(" more columns: Enter"));
+        assert!(text.contains("2 of 2 processes ") && text.contains(" more columns: [Enter]"));
         assert!(!screen(&mut monitor, 200, 24).contains(" more column"));
         press(&mut monitor, "pna");
         let text = screen(&mut monitor, 80, 24);
@@ -2336,7 +2441,9 @@ mod tests {
             "{}",
             monitor.list.note
         );
+        assert!(screen(&mut monitor, 80, 24).contains("[U] Period 5 min  [N]"));
         press(&mut monitor, "uu");
+        assert!(screen(&mut monitor, 80, 24).contains("[U] Period all  [N]"));
         assert_eq!(first(&monitor)[5], "400.0 KiB");
         assert!(monitor.list.note.ends_with("since the start"));
         press(&mut monitor, " [[[[[[[[[[[[[[[");
@@ -2431,6 +2538,70 @@ mod tests {
     }
 
     #[test]
+    fn only_keys_have_the_color_of_keys() {
+        let mut monitor = monitor(&Watch::default());
+        monitor.color = true;
+        monitor.observe(snapshot(
+            1,
+            vec![process(1, "a", 5.0), process(2, "b", 3.0)],
+        ));
+        press(&mut monitor, "↓a");
+        press(&mut monitor, "a");
+        let draw = |monitor: &mut Monitor, width, height| {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| monitor.draw(frame)).unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            let rows = buffer.content.chunks(usize::from(width));
+            // Each row, and what of it has the color of keys.
+            let rows = rows.map(|row| {
+                let text: String = row.iter().map(|cell| cell.symbol()).collect();
+                let keys = row.iter().filter(|cell| cell.fg == ACCENT);
+                let keys: String = keys.map(|cell| cell.symbol()).collect();
+                (text, keys, row[0].bg)
+            });
+            rows.collect::<Vec<_>>()
+        };
+        let rows = draw(&mut monitor, 80, 24);
+        let at = |start: &str| {
+            let found = rows.iter().position(|(text, ..)| text.starts_with(start));
+            found.unwrap_or_else(|| panic!("no row starts with {start}: {rows:?}"))
+        };
+        let (tabs, meters, filters) = (at(">[F1] Processes"), at("CPU"), at("[M] Top all"));
+        let (head, chosen, keys) = (at("  9 Name"), at("> a"), at("[?] Keys"));
+        assert!(tabs < meters && meters < filters && filters < head && head < chosen);
+        assert_eq!(rows[tabs].1, "[F1][F2][F3][F4][F5]");
+        assert_eq!(rows[filters].1, "[M][A][N][G][T][P]");
+        assert!(rows[head].1.starts_with("9 1 2 "), "{}", rows[head].1);
+        assert_eq!(rows[keys].1, "[?][Q][/][Enter][Space][1-9]");
+        assert_eq!((rows[chosen].1.as_str(), rows[chosen].2), ("", SELECTED));
+        assert_eq!(rows[chosen + 1].2, Color::Reset);
+        assert_eq!(draw(&mut monitor, 60, 14)[1].1, "[F1][F2][F3][F4][F5]");
+
+        monitor.key(KeyEvent::from(KeyCode::F(3)));
+        press(&mut monitor, "a");
+        let rows = draw(&mut monitor, 80, 24);
+        let filters = |text: &str| rows.iter().any(|(row, ..)| row.starts_with(text));
+        assert!(filters(
+            "[M] Top all  [A] Apps [√]  [N] Pinned [ ]  [P] Pin"
+        ));
+        monitor.key(KeyEvent::from(KeyCode::F(1)));
+
+        press(&mut monitor, "g?");
+        let rows = draw(&mut monitor, 80, 60);
+        let sort = rows.iter().find(|(text, ..)| text.contains("Sort by the"));
+        assert_eq!(sort.unwrap().1, "[1][9]");
+        let last = rows.iter().any(|(text, ..)| text.contains("not searches."));
+        assert!(last, "the widest line fits");
+
+        press(&mut monitor, "q");
+        monitor.color = false;
+        let rows = draw(&mut monitor, 80, 24);
+        assert!(rows.iter().all(|(_, keys, _)| keys.is_empty()));
+        assert!(rows.iter().any(|(text, ..)| text.starts_with("> a")));
+        assert!(rows.iter().any(|(text, ..)| text.contains("[G] Group [√]")));
+    }
+
+    #[test]
     fn every_size_and_tab_can_be_drawn() {
         for (tab, _) in Tab::ALL {
             let mut monitor = monitor(&Watch {
@@ -2449,7 +2620,7 @@ mod tests {
             for (width, height) in [(1, 1), (60, 14), (80, 24), (120, 24), (250, 70)] {
                 let text = screen(&mut monitor, width, height);
                 assert!(
-                    width == 1 || text.contains("? Keys  Q Quit  / Search"),
+                    width == 1 || text.contains("[?] Keys  [Q] Quit  [/] Search"),
                     "{text}"
                 );
             }

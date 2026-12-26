@@ -1211,7 +1211,8 @@ where
         reply(self.sample(asked.0).await)
     }
 
-    /// The readings of one metric that this server collected in the last minutes. Does not start to collect.
+    /// The readings of one metric that this server collected in the last minutes. Does not start to collect. A reading
+    /// also tells which processes started and ended since the one before.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_performance_history(
         &self,

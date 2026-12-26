@@ -9,14 +9,15 @@ use eframe::egui::{
     self, Align, Button, Color32, Frame, Key, KeyboardShortcut, Label, Layout, Modifiers, Panel,
     RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, vec2,
 };
-use resourcemon_core::{History, Rule, milliseconds};
-use resourcemon_monitor::{format, measures};
+use resourcemon_core::{History, ProcessSample, Rule, milliseconds};
+use resourcemon_monitor::{dates, format, measures};
 use serde_json::{Value, json};
 
 use super::{
     Ask, Connection, Data, Provider,
     chats::{self, Chat, MAX_TURNS, Turn},
     provider::Tokens,
+    seen::{self, Seen},
     suggestions,
     talk::{Event, Question, REFUSED, Reading, Talk},
     text,
@@ -25,6 +26,7 @@ use crate::{
     captures, pictures,
     resources::Devices,
     theme,
+    trends::TREND_DAYS,
     widgets::{
         Draw, button_width, drawn_button, expander, icon_button, menu_button, picture_button,
     },
@@ -54,6 +56,15 @@ const SUGGESTIONS: [&str; 4] = [
 pub enum Asked {
     Preferences,
     Rule(Rule),
+    /// A moment in milliseconds since 1970, and what was measured.
+    History(i64, usize),
+    Processes(String),
+}
+
+/// What was pressed below an answer.
+enum Pressed {
+    Retry,
+    Show(Asked),
 }
 
 /// What the panel needs from the main window.
@@ -62,6 +73,8 @@ pub struct Around<'a> {
     pub settings: Option<&'a Path>,
     pub history: &'a History,
     pub devices: &'a Devices,
+    /// Those that run now.
+    pub processes: &'a [ProcessSample],
 }
 
 /// What has to stay the same for a conversation to go on as it was sent.
@@ -77,6 +90,8 @@ pub struct AskPanel {
     /// The conversation in the form of the provider.
     sent: Option<(Same, Vec<Value>)>,
     talk: Option<(Same, Talk)>,
+    /// The answer that a new one is to replace. It comes back if there is none.
+    before: Option<Turn>,
     /// What is being read.
     reads: Option<String>,
     review: Option<Vec<Reading>>,
@@ -160,7 +175,10 @@ impl AskPanel {
             .is_some_and(|turn| turn.answer.is_empty())
         {
             // Nothing to keep, so the question can be asked again.
-            if let Some(turn) = self.chat.turns.pop()
+            let turn = self.chat.turns.pop();
+            if let Some(before) = self.before.take() {
+                self.chat.turns.push(before);
+            } else if let Some(turn) = turn
                 && self.question.is_empty()
             {
                 self.question = turn.question;
@@ -168,6 +186,7 @@ impl AskPanel {
             self.problem = Some(note.into());
         } else if let Some(turn) = self.chat.turns.last_mut() {
             turn.note = note.into();
+            self.before = None;
             self.keep();
         }
     }
@@ -202,6 +221,7 @@ impl AskPanel {
                 Event::Done(answer) => {
                     self.talk = None;
                     self.reads = None;
+                    self.before = None;
                     turn.note = answer.note.unwrap_or_default().into();
                     if answer.note == Some(REFUSED) {
                         turn.answer.clear();
@@ -209,6 +229,7 @@ impl AskPanel {
                     turn.tokens = answer.tokens;
                     turn.requests = answer.requests;
                     turn.read = answer.readings.iter().map(|r| r.tool.clone()).collect();
+                    turn.seen = Seen::of(&answer.readings, &turn.answer);
                     turn.readings = answer.readings;
                     self.sent = answer.messages.map(|messages| (same, messages));
                     self.keep();
@@ -224,7 +245,22 @@ impl AskPanel {
     }
 
     fn send(&mut self, ui: &Ui, around: &Around<'_>) {
-        let question = self.question.trim().to_owned();
+        let question = std::mem::take(&mut self.question).trim().to_owned();
+        self.ask(ui, around, question);
+    }
+
+    /// Asks the last question again. What is in the field stays there.
+    fn retry(&mut self, ui: &Ui, around: &Around<'_>) {
+        if let Some(turn) = self.chat.turns.pop() {
+            // The provider has seen the answer that is replaced.
+            self.sent = None;
+            let question = turn.question.clone();
+            self.before = Some(turn);
+            self.ask(ui, around, question);
+        }
+    }
+
+    fn ask(&mut self, ui: &Ui, around: &Around<'_>, question: String) {
         let connection = around.ask.connection();
         let provider = around.ask.provider;
         let data = around.ask.data();
@@ -242,7 +278,7 @@ impl AskPanel {
         let (local, universal) = (format::date_and_time(now), format::utc(now));
         let text = format!("[Local time {local}, universal time {universal}]\n\n{question}");
         messages.push(json!({ "role": "user", "content": text }));
-        if self.chat.turns.is_empty() {
+        if self.chat.turns.is_empty() && self.before.is_none() {
             self.chat = Chat::new();
         }
         self.chat.turns.push(Turn {
@@ -251,7 +287,6 @@ impl AskPanel {
             by: format!("{} · {}", provider.name(), connection.model),
             ..Default::default()
         });
-        self.question.clear();
         self.problem = None;
         self.asking = false;
         self.rule = None;
@@ -322,9 +357,19 @@ impl AskPanel {
                         if self.chat.turns.is_empty() {
                             self.suggestions(ui);
                         }
+                        let mut pressed = None;
+                        // Another provider gets a chat only after a question about it.
+                        let again = self.talk.is_none() && !self.is_news(around.ask.provider);
+                        let last = self.chat.turns.len().saturating_sub(1);
                         for (index, turn) in self.chat.turns.iter().enumerate() {
-                            let tokens = around.ask.show_tokens;
-                            ui.push_id(index, |ui| show_turn(ui, turn, tokens));
+                            let again = again && index == last;
+                            let turn = |ui: &mut Ui| show_turn(ui, turn, &around, again);
+                            pressed = ui.push_id(index, turn).inner.or(pressed);
+                        }
+                        match pressed {
+                            Some(Pressed::Retry) => self.retry(ui, &around),
+                            Some(Pressed::Show(place)) => asked = Some(place),
+                            None => {}
                         }
                         self.review(ui);
                         if let Some(rule) = self.show_rule(ui, around.devices) {
@@ -624,8 +669,14 @@ fn card(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
         });
 }
 
-/// What one side said, below its drawing and name.
-fn said(ui: &mut Ui, name: &str, draw: Draw, color: Color32, contents: impl FnOnce(&mut Ui)) {
+/// What one side said, below its drawing and name. `text` is what can be copied.
+fn said(
+    ui: &mut Ui,
+    (name, text): (&str, &str),
+    draw: Draw,
+    color: Color32,
+    contents: impl FnOnce(&mut Ui),
+) {
     let palette = theme::palette(ui);
     Frame::new()
         .fill(palette.header)
@@ -637,8 +688,15 @@ fn said(ui: &mut Ui, name: &str, draw: Draw, color: Color32, contents: impl FnOn
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
                 draw(ui.painter(), rect.center(), color);
-                let name = RichText::new(name).font(theme::semibold(14.0));
-                ui.add(Label::new(name).truncate());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if !text.is_empty() && icon_button(ui, tr("Copy"), pictures::copy).clicked() {
+                        ui.ctx().copy_text(text.into());
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        let name = RichText::new(name).font(theme::semibold(14.0));
+                        ui.add(Label::new(name).truncate());
+                    });
+                });
             });
             ui.add_space(2.0);
             contents(ui);
@@ -646,18 +704,31 @@ fn said(ui: &mut Ui, name: &str, draw: Draw, color: Color32, contents: impl FnOn
     ui.add_space(8.0);
 }
 
-fn show_turn(ui: &mut Ui, turn: &Turn, show_tokens: bool) {
+/// `again` is whether its question can be asked again.
+fn show_turn(ui: &mut Ui, turn: &Turn, around: &Around<'_>, again: bool) -> Option<Pressed> {
     let palette = theme::palette(ui);
-    said(ui, tr("You"), pictures::person, palette.weak, |ui| {
+    let mut pressed = None;
+    let you = (tr("You"), &*turn.question);
+    said(ui, you, pictures::person, palette.weak, |ui| {
         ui.label(&turn.question);
     });
     if turn.answer.is_empty() && turn.note.is_empty() {
-        return;
+        return None;
     }
-    said(ui, &turn.by, pictures::robot, palette.accent, |ui| {
+    let model = (&*turn.by, &*turn.answer);
+    said(ui, model, pictures::robot, palette.accent, |ui| {
         text::show(ui, &turn.answer);
         if !turn.note.is_empty() {
             ui.label(RichText::new(tr(&turn.note)).color(palette.critical));
+            if again && drawn_button(ui, true, tr("Retry"), pictures::refresh).clicked() {
+                pressed = Some(Pressed::Retry);
+            }
+        }
+        for (index, chart) in turn.seen.charts.iter().enumerate() {
+            ui.push_id(("chart", index), |ui| seen::show(ui, chart, around.devices));
+        }
+        if let Some(place) = places(ui, &turn.seen, around.processes) {
+            pressed = Some(Pressed::Show(place));
         }
         if !turn.read.is_empty() {
             ui.add_space(4.0);
@@ -674,7 +745,7 @@ fn show_turn(ui: &mut Ui, turn: &Turn, show_tokens: bool) {
             });
         }
         let Tokens { input, output } = turn.tokens;
-        if show_tokens && input + output > 0 {
+        if around.ask.show_tokens && input + output > 0 {
             let count = format::count(input + output);
             let id = ui.scope_id().with("tokens");
             expander(ui, id, &tf!("{count} tokens", count), |ui| {
@@ -692,6 +763,35 @@ fn show_turn(ui: &mut Ui, turn: &Turn, show_tokens: bool) {
             });
         }
     });
+    pressed
+}
+
+/// The way to what an answer is about, as long as it is there.
+fn places(ui: &mut Ui, seen: &Seen, processes: &[ProcessSample]) -> Option<Asked> {
+    let mut asked = None;
+    let mut button = |ui: &mut Ui, text: String, place: Asked| {
+        if ui.add(Button::new(text).wrap()).clicked() {
+            asked = Some(place);
+        }
+    };
+    ui.add_space(4.0);
+    let oldest = milliseconds(SystemTime::now()) - TREND_DAYS * 86_400_000;
+    if let Some((at, measure)) = seen.moment.filter(|(at, _)| *at > oldest) {
+        let time = measures::time(at);
+        let time = if dates::is_today(time) {
+            format::time(time)
+        } else {
+            format::date_and_time(time)
+        };
+        let text = tf!("Show {time} in History", time);
+        button(ui, text, Asked::History(at, measure));
+    }
+    let runs = |name: &&String| processes.iter().any(|process| *process.name == ***name);
+    if let Some(name) = seen.programs.iter().find(runs) {
+        let text = tf!("Show {name} in Processes", name);
+        button(ui, text, Asked::Processes(name.clone()));
+    }
+    asked
 }
 
 fn show_reading(ui: &mut Ui, reading: &Reading) {
@@ -774,6 +874,10 @@ mod tests {
                         settings: None,
                         history: &History::new(std::time::Duration::ZERO),
                         devices: &Devices::default(),
+                        processes: &[ProcessSample {
+                            name: "busy.exe".into(),
+                            ..Default::default()
+                        }],
                     };
                     state.asked = state.panel.show(ui, around).or(state.asked.take());
                 },
@@ -987,6 +1091,108 @@ mod tests {
             (1, "Is it busy?")
         );
         assert_eq!(panel.problem.as_deref(), Some("No connection."));
+    }
+
+    #[test]
+    fn an_answer_leads_to_its_moment_and_program_and_shows_a_chart() {
+        let now = SystemTime::now();
+        let point = |ago: u64, value: f64| {
+            let time = now - std::time::Duration::from_secs(ago);
+            json!({ "timestamp_utc": format::utc(time), "value": value, "programs": [{ "name": "busy.exe" }] })
+        };
+        let result = json!({
+            "metric": "cpu_percent",
+            "peak_utc": format::utc(now),
+            "points": [point(1, 20.0), point(0, 90.0)],
+        });
+        let reading = Reading {
+            tool: "get_performance_history".into(),
+            arguments: "{}".into(),
+            result: result.to_string(),
+        };
+        let one = Turn {
+            seen: Seen::of(&[reading], "It was busy."),
+            ..turn("Claude · x")
+        };
+        let mut panel = AskPanel::default();
+        panel.chat.turns = vec![one];
+        let mut harness = harness(panel, Provider::Claude);
+        harness.run_steps(3);
+        harness.get_by_label("CPU chart");
+        harness.get_by_label_contains(" in History").click();
+        harness.run_steps(3);
+        let asked = harness.state_mut().asked.take();
+        let Some(Asked::History(at, 0)) = asked else {
+            panic!("no moment");
+        };
+        assert!((milliseconds(now) - at).abs() < 1_000);
+        harness.get_by_label("Show busy.exe in Processes").click();
+        harness.run_steps(3);
+        assert!(
+            matches!(&harness.state().asked, Some(Asked::Processes(name)) if name == "busy.exe")
+        );
+        harness.get_all_by_label("Copy").last().unwrap().click();
+        harness.step();
+        let copied = harness.output().platform_output.commands.iter();
+        let answer = turn("").answer;
+        let mut copied = copied.filter(
+            |command| matches!(command, egui::OutputCommand::CopyText(text) if *text == answer),
+        );
+        assert!(copied.next().is_some());
+    }
+
+    #[test]
+    fn a_stopped_answer_can_be_asked_again_and_stays_until_there_is_another() {
+        let stopped = || Turn {
+            note: "Stopped.".into(),
+            ..turn("Claude · x")
+        };
+        let mut panel = AskPanel::default();
+        panel.chat.turns = vec![stopped()];
+        assert!(panel.is_news(Provider::OpenAi));
+        let mut other = harness(panel, Provider::OpenAi);
+        other.run_steps(3);
+        assert!(
+            other.query_by_label("Retry").is_none(),
+            "it has not seen the chat"
+        );
+
+        let mut panel = AskPanel::default();
+        panel.chat.turns = vec![stopped()];
+        panel.question = "A draft".into();
+        let mut harness = harness(panel, Provider::Claude);
+        harness.run_steps(3);
+        harness.get_by_label("Retry");
+
+        // As after a click, but without a provider.
+        let panel = &mut harness.state_mut().panel;
+        let again = |panel: &mut AskPanel, said| {
+            panel.before = panel.chat.turns.pop();
+            panel.chat.turns.push(Turn {
+                answer: String::new(),
+                ..turn("Claude · x")
+            });
+            let same = (Provider::Claude, Connection::default(), true);
+            panel.talk = Some((same, Talk::scripted(said)));
+            panel.receive();
+        };
+        again(panel, vec![Event::Failed("No connection.".into())]);
+        assert!(panel.chat.turns == [stopped()] && panel.before.is_none());
+        assert_eq!(panel.problem.as_deref(), Some("No connection."));
+        assert_eq!(panel.question, "A draft");
+
+        let done = Event::Done(Box::new(Answer {
+            messages: None,
+            readings: Vec::new(),
+            tokens: Tokens::default(),
+            requests: 1,
+            note: None,
+        }));
+        again(panel, vec![Event::Text("Whole".into()), done]);
+        let [turn] = &*panel.chat.turns else {
+            panic!("one answer replaces the other");
+        };
+        assert!(turn.answer == "Whole" && turn.note.is_empty() && panel.before.is_none());
     }
 
     #[test]

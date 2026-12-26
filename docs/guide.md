@@ -80,6 +80,8 @@ programs".
 View, History shows more than the chart.
 
 - "Find peak" jumps to the highest moment, and "Compare periods" shows what changed around it.
+- Below the chart you see which processes started and ended since the reading before the moment. Saved readings do not keep
+  that, and a process that ran only between two readings is missing.
 - "Windows events" lists the crashes, errors, updates and shutdowns that Windows wrote down in that time, and marks them in
   the chart. Ctrl+Left and Ctrl+Right go from mark to mark.
 - "Longer trends" has one-minute averages of seven days.
@@ -151,6 +153,8 @@ See which programs have TCP connections and UDP endpoints. A Mac tells only abou
 1. Open Connections and search for a program or an address.
 2. Choose "Properties" for the addresses and states.
 3. Pin programs to follow them.
+4. Right-click a program, or open "More", and choose "Copy traffic history" for its totals, a timeline and the remote
+   addresses of the last two minutes. Look through it before you share it, as it contains addresses.
 
 What each program received and sent, over a time you choose, needs the background service. The last 12 hours, 24 hours and
 7 days show what was saved, also while ResourceMon was closed: received, sent, share, and a bar for each hour, or for each
@@ -173,7 +177,8 @@ is what the app costs you then.
 
 Copy a moment, or save readings to a file.
 
-1. Choose a moment in the chart, then "Copy readings" in the box beside it.
+1. Choose a moment in the chart, then "Copy readings" in the box beside it. That includes the busiest programs, and for the
+   last two minutes how many connections each program had.
 2. "Export CSV…" in the File menu saves what a list shows.
 
 The file of the connections contains their addresses. Services and connections can be saved as they are now or as kept for
@@ -259,6 +264,11 @@ Open the panel with Ctrl+Shift+A, "Ask AI" at the top, the menu of a process, or
 provider you see the readings and allow them before they are sent. The list below the question changes that: "Send
 readings" does not ask, and "No readings" sends none. Readings can contain names of programs, devices and network addresses, but
 never command lines or user names.
+
+Below an answer are charts of the readings that it used, and buttons that show their moment in History or a program that it
+names in Processes. A moment that is no longer in the detailed history opens in Longer trends. The drawing at the top of
+each question and answer copies it. "Retry" asks again when an answer stopped or was cut off, and the old answer stays
+until there is a new one. Earlier chats are kept without readings, so they lose the charts and buttons when the app closes.
 
 The model can only read. If you ask it to watch for something, it can suggest a capture rule, which you turn on yourself.
 Answers can be wrong, so check them against the readings listed below each one. Chats stay on this computer, and "History"

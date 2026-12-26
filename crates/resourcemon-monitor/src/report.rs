@@ -362,6 +362,7 @@ pub fn details(
     value["parent_name"] = json!(parent.map(|parent| name(&parent.name)));
     value["publisher"] = json!(program.and_then(|p| p.publisher.as_deref()).map(name));
     value["version"] = json!(program.and_then(|p| p.version.as_deref()).map(name));
+    value["file_version"] = json!(program.and_then(|p| p.file_version.as_deref()).map(name));
     let children = processes.iter().filter(|child| {
         child.parent == Some(pid)
             && child.key != found.key
@@ -784,6 +785,17 @@ pub fn history(
                 "outcome": outcome,
                 "milliseconds": number(milliseconds),
             });
+        }
+        // Left out where nothing happened, because most samples would only say that.
+        if let Some(changes) = &sample.changes {
+            for (key, changed) in [("started", &changes.started), ("ended", &changes.ended)] {
+                if !changed.named.is_empty() {
+                    let named = changed.named.iter();
+                    let named = named.map(|(of, pid)| json!({ "name": name(of), "pid": pid }));
+                    point[key] =
+                        json!({ "processes": named.collect::<Vec<_>>(), "others": changed.others });
+                }
+            }
         }
         if top > 0 {
             let mut apps: Vec<_> = sample.apps.top.iter().filter(wanted).collect();
@@ -1593,7 +1605,15 @@ mod tests {
             (&Value::Null, &Value::Null)
         );
 
+        assert!(value["points"][0].get("started").is_none());
         let mut answered = sample(100, Some(1.0));
+        answered.changes = Some(resourcemon_core::Changes {
+            started: resourcemon_core::Changed {
+                named: [("new.exe".into(), 7)].into(),
+                others: 2,
+            },
+            ..Default::default()
+        });
         answered.probe = Some(ProbeReading {
             target: 1,
             outcome: ProbeOutcome::Reply(8.0),
@@ -1603,6 +1623,9 @@ mod tests {
         let network = history(&kept, &devices, receive, (99.0, 100.0), page(0, 5), "");
         assert_eq!(network["address_answers"][0]["average_milliseconds"], 8.0);
         assert_eq!(network["points"][1]["address_answer"]["outcome"], "reply");
+        let started = json!({ "processes": [{ "name": "new.exe", "pid": 7 }], "others": 2 });
+        assert_eq!(network["points"][1]["started"], started);
+        assert!(network["points"][1].get("ended").is_none());
         assert!(
             value.get("address_answers").is_none(),
             "only for the network"

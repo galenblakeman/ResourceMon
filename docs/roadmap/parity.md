@@ -59,7 +59,7 @@ the owner has not used both side by side for a time, so none counts yet:
 | Updates | adapted | adapted | n/a | F | Windows only installs; elsewhere the app opens the page. CLI `update`. The MCP server is updated with the others. Not tried with a real release, as none is published. See [ADR 0010](../adr/0010-packages-and-updates.md) |
 | Import of WinMon's data | done | done | adapted | F | Incidents only, with their Windows events and disk traces. App: Open incident. CLI `import`. MCP reads them. No history. The one real file at hand has neither, so both were tested with made-up files |
 | Hardware tests | done | n/a | n/a | F | CPU and GPU load, memory, disk and network speed. The GPU part is for Windows only, with a moving picture of its work. The network with M-Lab or Cloudflare. M-Lab was tested against a server on this computer only, because a real run publishes the address |
-| Ask AI | done | n/a | n/a | F | Seven providers, as in WinMon. Tested against stand-in servers only, not with a real model |
+| Ask AI | adapted | n/a | n/a | F | Seven providers, as in WinMon. Not there: recording from the panel, changing a suggested rule before it is turned on, readings in earlier chats, and services, network and incidents for local models. Tested against stand-in servers only, not with a real model |
 
 ## Looks
 
@@ -88,8 +88,8 @@ Not compared: these windows in the other themes, and with a picture or glass beh
 | Network among the details | Received in this session | The same. The hint also has what was sent, and both since the adapter started. The CLI and the MCP server give only the latter, as they have no session | match, new |
 | Space left of the charts | As wide as the widest label of the scale (`CpuGraph.Plot`) | The same, also in Longer trends and the performance tests | match, new |
 | Labels in Focus | In the color of the resource, Temperature in its own; the kernel's share is a filled band, dedicated GPU memory a dotted line (`CpuGraph.FocusDetails.cs`) | The same. The Temperature chart also has a short line before each name | match, new |
-| State of a service | Accent color while it runs, quiet otherwise (`ServicesView.xaml:318`) | The same in the list. The bar below has no badge with it | match, new |
-| Lines between rows | A thin line below each row of its lists, no shading (`ProcessRow.cs`, `ServicesView.xaml`) | The same, also in the tables of History | match, new |
+| State of a service | Accent color while it runs, quiet otherwise (`ServicesView.xaml:318`) | The same, and the badge with it in the bar below | match, new |
+| Lines between rows | A thin line below each row of its lists, no shading (`ProcessRow.cs`, `ServicesView.xaml`) | The same, also in the tables of History, answers and capture rules. The line below a selected service, connection or usage row has the accent color | match, new |
 | Pinned rows | Above the others on the color of a header, then a line "Ranked by CPU"; how many are pinned, and the unattributed processor time, beside the title of the first column (`ProcessesView.xaml.cs`, `ServicesView.xaml.cs`, `ConnectionsView.xaml.cs`) | The same in Processes, Services and Connections; in the tree, a pinned program leaves the branch it is in. Without room, the unattributed time is in the hint of the other note. Usage and Startup apps have no pins in either app. WinMon keeps a pinned process that has ended in the list; ours does not | adapted, new |
 | Filters of the lists | "Sort by" in Processes, Services, Connections and Usage; the status of startup apps and "Windows tasks (n)" | The same. Our "Sort by" offers every column and the name | match, new |
 | Bar below a list | Buttons with icons for Properties, Copy details and More | The same. "End process" is only under More, as the user asked, although WinMon also has it on the bar of Processes. In a narrow window, the buttons show only the icon | match, new |
@@ -129,6 +129,9 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | History tabs | Detailed, trends, incidents, reliability; only the buttons that apply (`FlightRecorderWindow.xaml:125`) | The same | match |
 | Longer trends | Range and minute are kept, else the newest is selected (`FlightRecorderWindow.xaml.cs:584`) | The same | match |
 | Events in History | Read when it opens, listed beside the tables (`FlightRecorderWindow.xaml.cs:1108`) | Read when it opens. A tab of their own, which fits narrow windows | match |
+| Starts and stops in History | Processes that started and ended since the reading before (`FlightRecorderWindow.xaml.cs:392`) | The same, at most ten of each by name. Not for readings from before the app started, nor in incident files. MCP `get_performance_history` | adapted |
+| Copy readings | Resources, the processes that the list shows, and the connections of the busiest programs with their traffic (`MainWindow.Snapshot.cs:30`) | Resources, the busiest programs, and how many connections each program had in the last two minutes, without traffic | adapted |
+| User in Properties | Account, session and whether it is elevated; versions of the file and the product (`Monitoring/ProcessDetailsSnapshot.cs:136`) | The same. The version of the file shows where it differs | match |
 | Another resource in History | Jumps to its peak | Keeps the moment, so that resources can be compared at it | keep ours |
 | Save an incident | A dialog of its own | The dialog of the system, with less to learn | keep ours |
 | Preferences keys | Ctrl+Tab changes the section, Enter saves (`SettingsWindow.cs:1062`, `:1558`) | The same | match |
@@ -150,7 +153,8 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Past moment | Some actions still work on programs that run | All are off, as another program may have the number by then. Decided by the owner | keep ours |
 | Connections | Columns and a graph for traffic over 1, 5 or 30 minutes or since the start, "App only", and a hint how to count traffic (`ConnectionsView.xaml.cs`) | The same. The time that was observed is told instead of "≈" | match |
 | Traffic of 12 hours to 7 days | In Connections, from its service (`ConnectionsView.xaml.cs:252`) | In Connections too, from what the app and the service saved; also the column "Network" in Usage | done |
-| Copy usage, copy traffic | In the menu | Export CSV, and Copy details for a row | keep ours |
+| Copy usage | In the menu | Export CSV, and Copy details for a row | keep ours |
+| Copy traffic history | In the menu of Connections, with bytes for each address (`RowHistoryText.cs`) | The same, with the number of connections for each address, as only the traffic of whole programs is counted | match |
 | Services | Several in one process can be expanded, and a CPU graph in each row (`ServicesView.xaml:140`, `:256`) | The same, also with Left and Right | match |
 | Service that is changing | Says so in its row (`ServicesView.xaml.cs:641`) | The same, and other changes wait | match |
 | Usage | "App only" and a field for the date (`UsageView.xaml:34`) | The same, and Earlier and Later. The date is typed, without a calendar to click | match |
@@ -164,7 +168,7 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | History buttons | A drawing on each (`FlightRecorderWindow.cs`) | The same | match |
 | First latency address | 8.8.8.8 | The same, filled in when recording is turned on. Nothing is asked before Save | match |
 | Recommended models | Haiku and GPT mini, first in the list (`AiSettingsSection.xaml.cs`) | The same names | match |
-| Ask AI panel | Cards with drawings, the readings used and the tokens under each answer; History, New chat (`AskAiPanel.xaml`) | The same. The model is chosen in Preferences, where the approval menu leads | adapted |
+| Ask AI panel | Cards with drawings, the readings used and the tokens under each answer; History, New chat (`AskAiPanel.xaml`) | The same. The model is chosen in Preferences, where the approval menu leads. Copy, Retry, and buttons to History and Processes as in WinMon. Up to three charts come below an answer by themselves instead of where the model puts them. Retry reads again instead of using the readings of the first try | adapted |
 | Ask AI footer | Approval, suggestions by topic, Ask AI (`Ai/AiPromptSuggestions.cs`) | The same, with the 27 suggestions that need no blank filled in. A suggestion is added to a draft instead of asking to replace it | adapted |
 | Capture folder, shortcut in use | Buttons for the folder; a conflict is told while recording (`AutoCaptureSection.cs:141`, `SettingsWindow.cs:983`) | The same. The other programs use the chosen folder too | match |
 

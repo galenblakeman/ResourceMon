@@ -1,7 +1,8 @@
 //! The lists beside the processes: connections and others that are read only while someone looks.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
+    net::{IpAddr, SocketAddr},
     path::Path,
     sync::Arc,
     time::{Duration, Instant, SystemTime},
@@ -33,8 +34,8 @@ use crate::{
     theme,
     widgets::{
         Check, Icons, Ranked, actions_bar, actions_strip, actions_switch, common_actions,
-        default_button, dialog_open, drawn_button, filters, heading_notes, nothing_matches, pick,
-        pinned_background, pinned_note, row_lines, select, sort_heading,
+        default_button, dialog_open, drawn_button, filters, heading_notes, lines_below,
+        nothing_matches, pick, pinned_background, pinned_note, row_lines, select, sort_heading,
     },
 };
 use crate::{
@@ -73,6 +74,8 @@ const TRAFFIC_MINUTES: [(u32, &str); 7] = [
 const LIVE_MINUTES: u32 = 30;
 /// Usage is saved once a minute.
 const SAVED_USAGE_INTERVAL: Duration = Duration::from_secs(60);
+/// Parts of the time, and remote addresses, in a copied traffic history.
+const COPIED_ROWS: usize = 10;
 /// The least time between two readings of what starts with Windows.
 const STARTUP_INTERVAL: Duration = Duration::from_secs(30);
 /// More would make the dialog slow, and nobody reads them.
@@ -337,6 +340,7 @@ pub struct Activity {
     start_load: StartLoad,
     /// The time of the last sample.
     elapsed: f64,
+    time: Option<SystemTime>,
     /// The last day while it is being typed.
     day: Option<String>,
 }
@@ -378,6 +382,7 @@ impl Default for Activity {
             titles: Titles::new(),
             start_load: StartLoad::default(),
             elapsed: 0.0,
+            time: None,
             day: None,
         }
     }
@@ -513,6 +518,7 @@ impl Activity {
     ) {
         self.processors = info.logical_processors;
         self.elapsed = sample.elapsed;
+        self.time = sample.time;
         self.meter
             .observe(sample, processes, info.logical_processors, interval);
         self.traffic.observe(sample.elapsed, processes, interval);
@@ -588,6 +594,7 @@ impl Activity {
             list.page.recorded = true;
             event = list.page.show(ui, items, top, icons, note);
             list.page.recorded = false;
+            self.copy_traffic(ui, recorded.sample.elapsed, recorded.sample.time);
         } else {
             ui.label(match tab {
                 Tab::Startup => tr("This list is not kept in history. Resume live to see it."),
@@ -784,6 +791,7 @@ impl Activity {
             event => event,
         };
         self.change_service(ui);
+        self.copy_traffic(ui, self.elapsed, self.time);
         event
     }
 
@@ -1145,6 +1153,17 @@ impl Activity {
         }
     }
 
+    /// Copies what the menu of a connection was asked for, up to a moment.
+    fn copy_traffic(&mut self, ui: &Ui, until: f64, time: Option<SystemTime>) {
+        let page = &mut self.connections.page;
+        let asked = std::mem::take(&mut page.copy_traffic);
+        if let Some(item) = self.connections.page.selected.as_ref().filter(|_| asked) {
+            let time = time.unwrap_or_else(SystemTime::now);
+            let flow = self.flow(until, false);
+            ui.ctx().copy_text(flow.history(item, &self.moments, time));
+        }
+    }
+
     /// Whether to open what is needed to count traffic.
     fn traffic_hint(&mut self, ui: &mut Ui) -> bool {
         if !cfg!(windows) || self.traffic.known() || self.no_traffic_hint {
@@ -1170,6 +1189,9 @@ impl Activity {
         let mut minutes = before;
         let known = self.traffic.known() || self.shows_saved_traffic();
         self.connections.page.hidden = if known { 0 } else { 4 };
+        // Only Windows can count it, so elsewhere there is nothing to switch on.
+        let counted = self.traffic.known();
+        self.connections.page.traffic = (counted || cfg!(windows)).then_some(counted);
         filters(ui, |ui| {
             self.connections.page.sort_option(ui);
             self.connections.page.apps_option(ui, &self.windowed);
@@ -1338,6 +1360,10 @@ pub struct ListPage {
     sort: Option<usize>,
     selected: Option<Item>,
     properties: bool,
+    /// Whether traffic is counted. `None` for a list without it.
+    traffic: Option<bool>,
+    /// Whether to copy the traffic history of the selected item.
+    copy_traffic: bool,
     /// Names of those that come first. `None` for a list without pins.
     pins: Option<HashSet<String>>,
     pinned_only: bool,
@@ -1372,6 +1398,8 @@ impl ListPage {
             sort: Some(sort),
             selected: None,
             properties: false,
+            traffic: None,
+            copy_traffic: false,
             pins: None,
             pinned_only: false,
             apps_only: false,
@@ -1644,7 +1672,7 @@ impl ListPage {
         if let Some(row) = scroll_to {
             table = table.scroll_to_row(ranked.place(row), None);
         }
-        let mut lines = Vec::new();
+        let (mut lines, mut chosen) = (Vec::new(), None);
         let table = table
             .header(26.0, |mut header| {
                 header.col(|ui| {
@@ -1693,7 +1721,8 @@ impl ListPage {
                     };
                     let item = shown[at];
                     let selected = self.selected.as_ref();
-                    line.set_selected(selected.is_some_and(|selected| selected.key == item.key));
+                    let is_selected = selected.is_some_and(|selected| selected.key == item.key);
+                    line.set_selected(is_selected);
                     line.col(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         ui.add_space(4.0);
@@ -1729,29 +1758,23 @@ impl ListPage {
                             charts.push((ui.painter().with_clip_rect(area), color, &item.graph));
                         });
                     }
-                    let busy = self.busy.as_ref().filter(|(name, _)| {
-                        let mut services = item.services.iter();
-                        services.any(|service| service.name == *name)
-                    });
                     for index in &columns {
-                        let text = match (busy, item.cells.get(*index)) {
-                            // The state is the first of a service.
-                            (Some((_, state)), _) if *index == 0 => state,
-                            (_, Some(cell)) => &*cell.text,
-                            (_, None) => format::MISSING,
-                        };
                         // Only services have a state, which is in the first column.
-                        let state = item.services.first().filter(|_| *index == 0);
+                        let state = self.state(item).filter(|_| *index == 0);
+                        let text = match (state, item.cells.get(*index)) {
+                            (Some((state, _)), _) => state,
+                            (None, Some(cell)) => &*cell.text,
+                            (None, None) => format::MISSING,
+                        };
                         line.col(|ui| {
                             let palette = theme::palette(ui);
-                            let color = state.map(|service| match service.state {
-                                RUNNING if busy.is_none() && ranked.is_pinned(at) => {
-                                    palette.header_accent
-                                }
-                                RUNNING if busy.is_none() => palette.accent_text,
-                                _ if ranked.is_pinned(at) => palette.header_weak,
-                                _ => palette.weak,
-                            });
+                            let color =
+                                state.map(|(_, running)| match (running, ranked.is_pinned(at)) {
+                                    (true, true) => palette.header_accent,
+                                    (true, false) => palette.accent_text,
+                                    (false, true) => palette.header_weak,
+                                    (false, false) => palette.weak,
+                                });
                             let color = on_selection(ui).or(color).unwrap_or(palette.text);
                             let text = RichText::new(text).color(color);
                             ui.with_layout(right, |ui| {
@@ -1761,6 +1784,9 @@ impl ListPage {
                     }
                     let response = line.response();
                     lines.push(response.rect.bottom());
+                    if is_selected {
+                        chosen = Some(response.rect.bottom());
+                    }
                     if ranked.is_pinned(at) {
                         pinned_area |= response.rect;
                     }
@@ -1777,6 +1803,8 @@ impl ListPage {
             });
         pinned_background(ui, below, table.inner_rect, pinned_area);
         row_lines(ui, table.inner_rect, &lines);
+        let accent = theme::palette(ui).accent;
+        lines_below(ui, table.inner_rect, chosen.as_slice(), accent);
         if let Some((_, points)) = graph {
             for (painter, color, values) in charts {
                 if self.bars {
@@ -1846,6 +1874,18 @@ impl ListPage {
             ui.ctx().copy_text(as_text(item));
             ui.close();
         }
+        // Saved traffic has no addresses, and its hours are in Properties.
+        if let Some(counted) = self.traffic.filter(|_| !self.bars) {
+            let button = egui::Button::new(tr("Copy traffic history"));
+            let mut button = ui.add_enabled(counted && item.process.is_some(), button);
+            if !counted {
+                button = button.on_disabled_hover_text(tr("Traffic monitoring is off"));
+            }
+            if button.clicked() {
+                self.copy_traffic = true;
+                ui.close();
+            }
+        }
         if let Some(program) = &item.program
             && ui.button(tr("Open file location")).clicked()
         {
@@ -1875,6 +1915,19 @@ impl ListPage {
         event
     }
 
+    /// What a service does now, and whether it just runs. `None` for anything else.
+    fn state<'a>(&'a self, item: &'a Item) -> Option<(&'a str, bool)> {
+        let first = item.services.first()?;
+        let changing = self.busy.as_ref().filter(|(name, _)| {
+            let mut services = item.services.iter();
+            services.any(|service| service.name == *name)
+        });
+        Some(match changing {
+            Some((_, state)) => (state, false),
+            None => (&item.cells.first()?.text, first.state == RUNNING),
+        })
+    }
+
     fn action_bar(&mut self, ui: &mut Ui, item: &Item, icons: &mut Icons) -> Option<Event> {
         if self.actions_hidden {
             actions_strip(ui, &item.name, &item.detail, &mut self.actions_hidden);
@@ -1889,7 +1942,17 @@ impl ListPage {
                 ui.ctx().copy_text(as_text(item));
             }
             self.properties |= properties;
-            icons.show_named(ui, item.program.as_deref(), &item.name, &item.detail);
+            let palette = theme::palette(ui);
+            let status = self.state(item).map(|(state, running)| {
+                let color = if running {
+                    palette.header_accent
+                } else {
+                    palette.header_weak
+                };
+                (state, color)
+            });
+            let program = item.program.as_deref();
+            icons.show_named(ui, program, &item.name, &item.detail, status);
         });
         event
     }
@@ -2113,9 +2176,9 @@ impl Flow<'_> {
         self.traffic.of(name, live, self.until, self.seconds)
     }
 
-    /// What all programs received and sent, and how much of the time is known.
-    fn note(&self) -> Option<String> {
-        let total = self.traffic.total(None, self.until, self.seconds)?;
+    /// What one program or all received and sent, and how much of the time is known.
+    fn note(&self, name: Option<&str>) -> Option<String> {
+        let total = self.traffic.total(name, self.until, self.seconds)?;
         let [received, sent] = total.map(|bytes| format::bytes(Some(bytes as u64)));
         Some(match self.seconds {
             Some(seconds) => tf!(
@@ -2131,6 +2194,112 @@ impl Flow<'_> {
             ),
         })
     }
+
+    /// The traffic of a program over the time, and whom it was connected to, for pasting elsewhere. `time` is that of
+    /// `until`.
+    fn history(&self, item: &Item, moments: &Moments, time: SystemTime) -> String {
+        let name = item.process.as_deref().unwrap_or_default();
+        let clock = |elapsed: f64| {
+            let before = Duration::try_from_secs_f64(self.until - elapsed).unwrap_or_default();
+            format::date_and_time(time - before)
+        };
+        let mut text = format!("{} · {}\n", item.name, tr("Traffic history"));
+        if let Some(program) = &item.program {
+            text += &format!("{}\n", program.path);
+        }
+        text += &format!("{}\n{}\n", item.detail, clock(self.until));
+        if let Some(note) = self.note(Some(name)) {
+            text += &format!("{}\n", note.trim_start_matches("  ·  "));
+        }
+
+        let span = self.seconds.unwrap_or(TRAFFIC_SPAN);
+        let width = (span / COPIED_ROWS as f64 / TRAFFIC_STEP).ceil() * TRAFFIC_STEP;
+        let parts = (0..(span / width) as u32).rev().map(|part| {
+            let end = self.until - f64::from(part) * width;
+            let seconds = self.traffic.covered(end, width);
+            let bytes = self.traffic.total(Some(name), end, Some(width));
+            let bytes = bytes.filter(|_| seconds > 0.0);
+            (
+                end - width,
+                bytes.map(|bytes| bytes.map(|one| one / seconds)),
+            )
+        });
+        let titles = [tr("Time"), tr("Receive/s"), tr("Send/s")];
+        text += &format!("\n{}\n", titles.join("\t"));
+        for (start, rates) in parts.skip_while(|(_, rates)| rates.is_none()) {
+            let [received, sent] = [0, 1].map(|at| format::rate(rates.map(|rates| rates[at])));
+            text += &format!("{}\t{received}\t{sent}\n", clock(start));
+        }
+
+        let addresses = remote_addresses(name, moments, self.until);
+        if addresses.is_empty() {
+            return text;
+        }
+        let about = tr(
+            "Remote addresses of up to two minutes, most connections first. The system does not count the traffic of each.",
+        );
+        let titles = [
+            tr("Address"),
+            tr("Port"),
+            tr("Connections"),
+            tr("First seen"),
+            tr("Last seen"),
+        ];
+        text += &format!("\n{about}\n{}\n", titles.join("\t"));
+        for (address, seen) in addresses.iter().take(COPIED_ROWS) {
+            let ports = seen.ports.iter().take(3).map(u16::to_string);
+            let mut ports = ports.collect::<Vec<_>>().join(", ");
+            if seen.ports.len() > 3 {
+                ports += ", …";
+            }
+            let count = format::count(seen.connections.len() as u64);
+            let (first, last) = (clock(seen.first), clock(seen.last));
+            text += &format!("{address}\t{ports}\t{count}\t{first}\t{last}\n");
+        }
+        let others = addresses.iter().skip(COPIED_ROWS);
+        let others: usize = others.map(|(_, seen)| seen.connections.len()).sum();
+        if others > 0 {
+            text += &format!("{}\t\t{}\n", tr("Others"), format::count(others as u64));
+        }
+        text
+    }
+}
+
+/// The connections of a program to one address.
+struct Seen {
+    ports: BTreeSet<u16>,
+    connections: HashSet<(SocketAddr, SocketAddr)>,
+    first: f64,
+    last: f64,
+}
+
+/// Whom a program was connected to in the moments that are kept, those with the most connections first.
+fn remote_addresses(name: &str, moments: &Moments, until: f64) -> Vec<(IpAddr, Seen)> {
+    let mut addresses = HashMap::new();
+    for moment in moments.between(f64::NEG_INFINITY, until) {
+        let Some(found) = &moment.connections else {
+            continue;
+        };
+        let programs = by_program(&found.list, &moment.processes());
+        let own = programs
+            .iter()
+            .filter(|one| one.name.as_deref() == Some(name));
+        for one in own.flat_map(|program| &program.connections) {
+            let Some(remote) = one.remote else { continue };
+            let seen = addresses.entry(remote.ip()).or_insert_with(|| Seen {
+                ports: BTreeSet::new(),
+                connections: HashSet::new(),
+                first: moment.elapsed,
+                last: moment.elapsed,
+            });
+            seen.ports.insert(remote.port());
+            seen.connections.insert((one.local, remote));
+            seen.last = moment.elapsed;
+        }
+    }
+    let mut addresses: Vec<_> = addresses.into_iter().collect();
+    addresses.sort_by_key(|(address, seen)| (std::cmp::Reverse(seen.connections.len()), *address));
+    addresses
 }
 
 fn connection_note(connections: &Connections) -> String {
@@ -2236,7 +2405,7 @@ fn connections(
     };
     let items = programs.into_iter().map(item).collect();
     let mut note = connection_note(connections);
-    note.extend(flow.note());
+    note.extend(flow.note(None));
     (items, note)
 }
 
@@ -2286,6 +2455,13 @@ fn services(
     (items, note)
 }
 
+/// A state is written small in sentences and by the command line, but not where it stands alone.
+fn capital(word: &str) -> String {
+    let mut letters = word.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
+}
+
 fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Recent>) -> Item {
     let first = &group.services[0];
     let start = |service: &Service| {
@@ -2304,7 +2480,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
     let mut add = |name: &str, value: String| properties.push((name.to_owned(), value));
     for service in &group.services {
         add(tr(SERVICE), format!("{} ({})", service.title, service.name));
-        add(tr("Status"), tr(service.state).to_owned());
+        add(tr("Status"), capital(tr(service.state)));
         if !JOBS {
             add(tr("Starts"), start(service));
         }
@@ -2336,7 +2512,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
     };
     detail += &starts(first);
     let mut cells = vec![Cell {
-        text: tr(first.state).to_owned(),
+        text: capital(tr(first.state)),
         order: f64::from(u8::from(first.state != STOPPED)),
     }];
     let of = |usage: &Usage| {
@@ -2372,7 +2548,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
             host: host.map(|host| host.key),
             // What the process uses cannot be told apart by service.
             cells: vec![Cell {
-                text: tr(service.state).to_owned(),
+                text: capital(tr(service.state)),
                 order: 0.0,
             }],
             services: vec![service.clone()],
@@ -2381,7 +2557,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
                     tr(SERVICE).to_owned(),
                     format!("{} ({})", service.title, service.name),
                 ),
-                (tr("Status").to_owned(), tr(service.state).to_owned()),
+                (tr("Status").to_owned(), capital(tr(service.state))),
                 (tr("Starts").to_owned(), start(service)),
             ],
             child: true,
@@ -2841,6 +3017,7 @@ mod tests {
         let (items, note) = services(&all, &[], None, true, None);
         assert_eq!(items[0].name, "The a and 1 more");
         assert_eq!(items[0].cells[2].text, format::MISSING);
+        assert_eq!(items[0].cells[0].text, "Running");
         let starts = if JOBS {
             ""
         } else {
@@ -2904,7 +3081,11 @@ mod tests {
         // While one changes, its rows say so, and nothing else can be asked for.
         harness.state_mut().0.busy = Some(("b".into(), "Stopping"));
         harness.run();
-        assert_eq!(harness.query_all_by_label("Stopping").count(), 2);
+        assert_eq!(
+            harness.query_all_by_label("Stopping").count(),
+            3,
+            "both rows and the bar below"
+        );
         harness.get_by_label("More").click();
         harness.run();
         let stop = harness.query_by_label("Stop service…");
@@ -2960,6 +3141,59 @@ mod tests {
         // Ten seconds ago there was less.
         let past = activity.flow(4.0, false).of(Some("a.exe"), &[]);
         assert_eq!(past[2], Some(4.0 * 1_024.0));
+    }
+
+    #[test]
+    fn a_traffic_history_tells_rates_and_addresses() {
+        let mut process = ProcessSample {
+            name: "a.exe".into(),
+            ..Default::default()
+        };
+        process.key.pid = 7;
+        process.usage.received = Some(1_024.0);
+        let all = std::slice::from_ref(&process);
+        let mut activity = Activity::default();
+        for elapsed in 0..60 {
+            let second = Duration::from_secs(1);
+            activity.traffic.observe(elapsed.into(), Some(all), second);
+        }
+        let to = |remote: &str| resourcemon_core::Connection {
+            pid: Some(7),
+            remote: Some(remote.parse().unwrap()),
+            ..connection()
+        };
+        for (elapsed, list) in [
+            (50.0, vec![to("192.0.2.1:443"), to("192.0.2.2:443")]),
+            (55.0, vec![to("192.0.2.2:443"), to("192.0.2.2:80")]),
+            // After the moment that is copied.
+            (65.0, vec![to("192.0.2.3:443")]),
+        ] {
+            let mut moment = Moment::new(elapsed, None, all);
+            let connections = Connections {
+                list,
+                ..Default::default()
+            };
+            moment.connections = Some(connections);
+            activity.moments.push(moment);
+        }
+        let item = Item {
+            process: Some("a.exe".into()),
+            detail: "PID 7".into(),
+            ..item("A program", 1.0)
+        };
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(86_400);
+        let text = activity
+            .flow(59.0, false)
+            .history(&item, &activity.moments, time);
+        assert!(
+            text.starts_with("A program · Traffic history\nPID 7\n"),
+            "{text}"
+        );
+        assert!(text.contains("Received 60.0 KiB, sent 0 B in"), "{text}");
+        assert_eq!(text.matches("\t1.0 KB/s\t0 B/s\n").count(), 2, "{text}");
+        let two = text.find("192.0.2.2\t80, 443\t2\t").expect(&text);
+        let one = text.find("192.0.2.1\t443\t1\t").expect(&text);
+        assert!(two < one && !text.contains("192.0.2.3"), "{text}");
     }
 
     fn connection() -> resourcemon_core::Connection {
@@ -3302,6 +3536,15 @@ mod tests {
         click(&mut harness, "Properties");
         assert!(harness.state().0.properties);
         assert!(harness.query_by_label("Open file location").is_none());
+        assert!(harness.query_by_label("Copy traffic history").is_none());
+        harness.state_mut().0.traffic = Some(false);
+        harness.run();
+        let copy = harness.get_by_label("Copy traffic history");
+        assert!(copy.accesskit_node().is_disabled(), "nobody counts");
+        harness.state_mut().0.traffic = Some(true);
+        harness.run();
+        click(&mut harness, "Copy traffic history");
+        assert!(harness.state().0.copy_traffic);
 
         harness.state_mut().0.recorded = true;
         harness.run();

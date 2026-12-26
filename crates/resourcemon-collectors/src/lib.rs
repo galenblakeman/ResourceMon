@@ -14,7 +14,8 @@ use std::{
 use resourcemon_core::{
     Apps, BoardSensor, Collector, Connections, CpuSample, DiskHealth, DiskSample, DiskUser, Events,
     GpuSample, Hardware, MemorySample, NetworkSample, ProbeOutcome, ProcessKey, ProcessSample,
-    RateTable, Service, Signature, Snapshot, Startup, SystemInfo, SystemSample, ThermalZone,
+    RateTable, Running, Service, Signature, Snapshot, Startup, SystemInfo, SystemSample,
+    ThermalZone,
 };
 use sysinfo::{
     CpuRefreshKind, DiskRefreshKind, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
@@ -274,6 +275,10 @@ pub fn signature(key: ProcessKey) -> Signature {
 pub struct Identity {
     pub command_line: Option<String>,
     pub user: Option<String>,
+    /// The session of Windows that it runs in.
+    pub session: Option<u32>,
+    /// Whether it has the rights of an administrator. Only known on Windows.
+    pub elevated: Option<bool>,
 }
 
 /// Takes a moment, so it must not run where the window is drawn.
@@ -309,12 +314,18 @@ pub fn identity(key: ProcessKey) -> Identity {
         }
     });
     let command_line = parts.collect::<Vec<_>>().join(" ");
+    #[cfg(windows)]
+    let (session, elevated) = platform::programs::rights(key);
+    #[cfg(not(windows))]
+    let (session, elevated) = (None, None);
     let users = Users::new_with_refreshed_list().ok();
     let user = users.as_ref().zip(process.user_id());
     let user = user.and_then(|(users, id)| users.get_user_by_id(id));
     Identity {
         command_line: (!command_line.is_empty()).then_some(command_line),
         user: user.map(|user| user.name().to_owned()),
+        session,
+        elevated,
     }
 }
 
@@ -462,6 +473,7 @@ pub struct SystemCollector {
     platform: platform::Platform,
     /// The names in samples, which history would otherwise repeat thousands of times.
     names: HashSet<Arc<str>>,
+    running: Running,
     disk_rates: RateTable,
     network_rates: RateTable,
     started: Instant,
@@ -482,6 +494,7 @@ impl SystemCollector {
             processors,
             disks: available("disks", Disks::new()),
             names: HashSet::new(),
+            running: Running::default(),
             disk_rates: RateTable::default(),
             network_rates: RateTable::default(),
             started: Instant::now(),
@@ -658,6 +671,7 @@ impl Collector for SystemCollector {
                 gpus: platform.gpus,
                 board: platform.board,
                 probe: None,
+                changes: self.running.update(platform.processes.as_deref()),
                 apps: platform
                     .processes
                     .as_deref()

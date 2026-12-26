@@ -28,7 +28,7 @@ MCP server whose tools have limits, checks and privacy rules.
 
 - While a question is answered, a second collector runs in the app, and rests when nobody asks.
 - Chats are kept in `chats.json` beside the settings, the newest 100, without the readings. Reopened chats therefore show which
-  tools were used, but not what they returned.
+  tools were used, but not what they returned, and have no charts or buttons to History and Processes.
 - Claude Opus 5.6, the first choice, needs an organization that allows 30 days of retention. A declined question is not sent to
   another model automatically; the panel says so.
 - On Linux, keys need a running Secret Service, such as GNOME Keyring or KWallet.

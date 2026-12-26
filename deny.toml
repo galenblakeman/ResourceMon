@@ -37,8 +37,11 @@ allow = [
     "OFL-1.1",
     "Ubuntu-font-1.0",
 ]
-# Public domain. Draws the icon in the notification area of Linux.
-exceptions = [{ allow = ["Unlicense"], crate = "ksni" }]
+# Public domain. The first draws the icon in the notification area of Linux, the second reads the processors of macOS.
+exceptions = [
+    { allow = ["Unlicense"], crate = "ksni" },
+    { allow = ["Unlicense"], crate = "systemstat" },
+]
 
 [bans]
 multiple-versions = "allow"

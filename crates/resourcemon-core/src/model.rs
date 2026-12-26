@@ -95,7 +95,7 @@ pub struct CpuSample {
     pub total: Option<f32>,
     /// The part of `total` spent in the operating system itself.
     pub kernel: Option<f32>,
-    /// The part of `total` spent in programs. Only Linux tells.
+    /// The part of `total` spent in programs. Windows does not tell.
     pub user: Option<f32>,
     /// One entry per logical processor, or empty when unavailable.
     pub logical: Vec<f32>,
@@ -145,10 +145,21 @@ pub struct MemorySample {
     pub free: Option<u64>,
     /// The memory that holds compressed pages, not their size before.
     pub compressed: Option<u64>,
-    /// Files that Linux keeps at hand. Windows counts them as `standby` and `modified`.
+    /// Files that Linux and macOS keep at hand. Windows counts them as `standby` and `modified`.
     pub cached: Option<u64>,
     /// The share of the last ten seconds in which something waited for memory. Only Linux tells.
     pub pressure: Option<f32>,
+    /// How macOS itself rates that.
+    pub pressure_level: Option<MemoryPressure>,
+}
+
+/// How much macOS has to do to find memory for programs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryPressure {
+    Normal,
+    Warning,
+    Critical,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

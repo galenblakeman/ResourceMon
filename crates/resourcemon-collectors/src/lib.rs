@@ -13,9 +13,9 @@ use std::{
 
 use resourcemon_core::{
     Apps, BoardSensor, Collector, Connections, CpuSample, DiskHealth, DiskSample, DiskUser, Events,
-    GpuSample, Hardware, MemorySample, NetworkSample, ProbeOutcome, ProcessKey, ProcessSample,
-    RateTable, Running, Service, Signature, Snapshot, Startup, SystemInfo, SystemSample,
-    ThermalZone,
+    GpuSample, Hardware, MemoryPressure, MemorySample, NetworkSample, ProbeOutcome, ProcessKey,
+    ProcessSample, RateTable, Running, Service, Signature, Snapshot, Startup, SystemInfo,
+    SystemSample, ThermalZone,
 };
 use sysinfo::{
     CpuRefreshKind, DiskRefreshKind, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
@@ -28,6 +28,8 @@ mod autostart;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_readings;
 #[cfg(any(target_os = "linux", test))]
 mod sockets;
 #[cfg(target_os = "linux")]
@@ -347,6 +349,16 @@ pub const ENDED: &str = "it has already ended";
 /// Volumes come and go and fill up slowly, so their list and capacity are read less often than their I/O.
 const DISK_LIST_INTERVAL: Duration = Duration::from_secs(10);
 
+/// What a program can write now.
+fn free_space(disk: &sysinfo::Disk) -> u64 {
+    // `sysinfo` counts what macOS could delete too, such as caches. That would hide that a disk is nearly full.
+    #[cfg(target_os = "macos")]
+    if let Some(free) = macos_readings::free_space(disk.mount_point()) {
+        return free;
+    }
+    disk.available_space()
+}
+
 /// What the native half of a pass returns.
 #[derive(Default)]
 struct PlatformSample {
@@ -370,6 +382,7 @@ struct PlatformSample {
     compressed: Option<u64>,
     cached: Option<u64>,
     pressure: Option<f32>,
+    pressure_level: Option<MemoryPressure>,
     /// By the name `disk_key` returns.
     disks: HashMap<String, DiskActivity>,
 }
@@ -571,6 +584,7 @@ impl SystemCollector {
             compressed: platform.compressed,
             cached: platform.cached,
             pressure: platform.pressure,
+            pressure_level: platform.pressure_level,
         }
     }
 
@@ -621,7 +635,7 @@ impl SystemCollector {
                     name: shared(names, &disk_name(disk.name(), &id)),
                     id,
                     total: disk.total_space(),
-                    available: disk.available_space(),
+                    available: free_space(disk),
                     read_only: disk.is_read_only(),
                     read,
                     write,

@@ -32,8 +32,8 @@ pub use hardware::{Adapter, Board, Drive, Hardware, MemoryModule, Processor};
 pub use history::{History, MAX_HISTORY_SAMPLES};
 pub use model::{
     BoardSensor, BoardSensorKind, CpuSample, DiskHealth, DiskSample, DiskUser, GpuSample, Icon,
-    MemorySample, NetworkSample, ProcessKey, ProcessSample, Program, Signature, Snapshot,
-    SystemInfo, SystemSample, ThermalZone, Usage,
+    MemoryPressure, MemorySample, NetworkSample, ProcessKey, ProcessSample, Program, Signature,
+    Snapshot, SystemInfo, SystemSample, ThermalZone, Usage,
 };
 pub use moments::{Moment, Moments};
 pub use probe::{MAX_TARGETS, ProbeOutcome, ProbeReading, Probes, is_target};

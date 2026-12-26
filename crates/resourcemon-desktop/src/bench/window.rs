@@ -7,17 +7,21 @@ use std::{
 };
 
 use eframe::egui::{
-    Align, Align2, Button, CentralPanel, Checkbox, Color32, ColorImage, ComboBox, Context, FontId,
-    Frame, Grid, Image, Key, Label, Layout, Panel, ProgressBar, Rect, RichText, Role, ScrollArea,
-    Sense, Shape, Slider, Stroke, TextureHandle, TextureOptions, Ui, ViewportBuilder,
-    ViewportCommand, ViewportId, WidgetInfo, pos2, vec2,
+    Align, Align2, Button, CentralPanel, Color32, ColorImage, ComboBox, Context, FontId, Frame,
+    Grid, Image, Key, Label, Layout, Panel, ProgressBar, Rect, RichText, Role, ScrollArea, Sense,
+    Shape, Slider, Stroke, TextureHandle, TextureOptions, Ui, ViewportBuilder, ViewportCommand,
+    ViewportId, WidgetInfo, pos2, vec2,
 };
 use resourcemon_collectors::GraphicsWork;
 use resourcemon_core::SystemSample;
 use resourcemon_monitor::{format, round_up};
 
 use super::{End, Findings, Plot, Progress, disk, memory, network, stress};
-use crate::{background::Task, theme, widgets::tab};
+use crate::{
+    background::Task,
+    theme,
+    widgets::{Check, tab},
+};
 use crate::{lang::tr, tf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -392,11 +396,11 @@ impl TestsWindow {
 
     fn stress_choices(&mut self, ui: &mut Ui, sample: &SystemSample) {
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.processor, "CPU");
+            ui.add(Check::new(&mut self.processor, "CPU"));
             if cfg!(windows) {
                 ui.add_enabled(
                     !sample.gpus.is_empty(),
-                    Checkbox::new(&mut self.graphics, "GPU"),
+                    Check::new(&mut self.graphics, "GPU"),
                 );
             } else {
                 ui.label(RichText::new(tr("The GPU can only be tested on Windows.")).weak());
@@ -448,7 +452,7 @@ impl TestsWindow {
                 let known = now[index].is_some();
                 // A limit without readings would end the test at once.
                 self.limited[index] &= known;
-                let check = Checkbox::new(&mut self.limited[index], name);
+                let check = Check::new(&mut self.limited[index], name);
                 ui.add_enabled(known, check);
                 let slider = Slider::new(&mut self.limits[index], 40.0..=110.0).suffix(" °C");
                 ui.add_enabled(self.limited[index], slider.step_by(1.0));

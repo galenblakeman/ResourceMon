@@ -189,6 +189,7 @@ fn disk(disk: &DiskSample) -> Value {
         "read_bytes_per_second": number(disk.read),
         "write_bytes_per_second": number(disk.write),
         "response_milliseconds": number(disk.response_ms),
+        "queue_length": number(disk.queue),
         "temperature_celsius": number(disk.temperature),
         "health": disk.health.map(|health| json!({
             "life_used_percent": health.used_percent,
@@ -242,6 +243,7 @@ fn gpu(gpu: &GpuSample) -> Value {
         "percent": number(gpu.usage),
         "memory_used_bytes": gpu.memory_used,
         "memory_total_bytes": gpu.memory_total,
+        "shared_memory_used_bytes": gpu.memory_shared,
         "temperature_celsius": number(gpu.temperature),
         "fan_rpm": gpu.fan_rpm,
         "power_percent_of_limit": number(gpu.power_percent),

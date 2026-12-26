@@ -11,7 +11,11 @@ use eframe::egui::{self, Button, Context, Grid, Modal, RichText, Ui, ViewportCom
 use resourcemon_collectors::{Change, Priority, change};
 use resourcemon_core::{ProcessKey, ProcessSample};
 
-use crate::{background::Task, format, theme, widgets::default_button};
+use crate::{
+    background::Task,
+    format, theme,
+    widgets::{Check, default_button},
+};
 use crate::{lang::tr, tf};
 
 /// What the menu can lead to.
@@ -94,7 +98,7 @@ impl Controls {
         }
         ui.separator();
         let mut efficiency = now.efficiency == Some(true);
-        let mode = egui::Checkbox::new(&mut efficiency, tr("Efficiency mode"));
+        let mode = Check::new(&mut efficiency, tr("Efficiency mode"));
         if ui
             .add_enabled(now.efficiency.is_some(), mode)
             .on_hover_text(
@@ -252,7 +256,7 @@ impl Controls {
                     let present = (0..64).filter(|index| *present >> index & 1 == 1);
                     for (place, index) in present.enumerate() {
                         let mut on = *chosen >> index & 1 == 1;
-                        if ui.checkbox(&mut on, index.to_string()).changed() {
+                        if ui.add(Check::new(&mut on, index.to_string())).changed() {
                             *chosen ^= 1 << index;
                         }
                         if place % 8 == 7 {
@@ -278,7 +282,7 @@ impl Controls {
                      with, such as documents and passwords. Share it only with people you trust."),
                 );
                 ui.add_space(6.0);
-                ui.checkbox(whole, tr("All of its memory (a large file)"));
+                ui.add(Check::new(whole, tr("All of its memory (a large file)")));
                 let (stay, go) = buttons(ui, tr("Choose file…"), true);
                 if go {
                     let (process, file, whole) = (*process, file.clone(), *whole);

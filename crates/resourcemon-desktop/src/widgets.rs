@@ -30,9 +30,12 @@ pub fn select(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&m
 pub fn tab(ui: &mut Ui, name: &str, selected: bool, size: f32) -> Response {
     let palette = theme::palette(ui);
     let color = if selected { palette.text } else { palette.weak };
-    let text = ui
-        .painter()
-        .layout_no_wrap(name.to_owned(), theme::semibold(size), color);
+    let font = if selected {
+        theme::semibold(size)
+    } else {
+        egui::FontId::proportional(size)
+    };
+    let text = ui.painter().layout_no_wrap(name.to_owned(), font, color);
     let padding = vec2(8.0, 8.0);
     let (rect, response) = ui.allocate_exact_size(text.size() + 2.0 * padding, Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, name));
@@ -44,7 +47,7 @@ pub fn tab(ui: &mut Ui, name: &str, selected: bool, size: f32) -> Response {
     ui.painter().galley(corner.min, text, color);
     if selected {
         let line = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 3.0), rect.max);
-        ui.painter().rect_filled(line, 1.5, palette.readout.cpu);
+        ui.painter().rect_filled(line, 1.5, palette.accent);
     }
     if response.has_focus() {
         let line = Stroke::new(1.0, palette.accent);
@@ -54,23 +57,187 @@ pub fn tab(ui: &mut Ui, name: &str, selected: bool, size: f32) -> Response {
     response
 }
 
-/// A small cross.
-pub fn clear_button(ui: &mut Ui, label: &str) -> Response {
-    icon_button(ui, label, |painter, center, color| {
-        for y in [-3.5, 3.5] {
-            let ends = [center + vec2(-3.5, y), center + vec2(3.5, -y)];
-            painter.line_segment(ends, Stroke::new(1.5, color));
+/// A box with a tick and its text, as WinMon draws them: empty, or filled with the accent.
+pub struct Check<'a> {
+    on: &'a mut bool,
+    text: String,
+}
+
+impl<'a> Check<'a> {
+    pub fn new(on: &'a mut bool, text: impl Into<String>) -> Self {
+        let text = text.into();
+        Self { on, text }
+    }
+}
+
+impl egui::Widget for Check<'_> {
+    fn ui(self, ui: &mut Ui) -> Response {
+        const BOX: f32 = 17.0;
+        const GAP: f32 = 7.0;
+        let Self { on, text } = self;
+        let palette = theme::palette(ui);
+        let wrap = if ui.layout().is_horizontal() {
+            f32::INFINITY
+        } else {
+            (ui.available_width() - BOX - GAP).max(60.0)
+        };
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let label = ui.painter().layout(text.clone(), font, palette.text, wrap);
+        let gap = if text.is_empty() { 0.0 } else { GAP };
+        let size = vec2(BOX + gap + label.size().x, label.size().y.max(24.0));
+        let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+        if response.clicked() {
+            *on = !*on;
+            response.mark_changed();
         }
-    })
+        let (now, enabled) = (*on, ui.is_enabled());
+        response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, now, &text));
+        let place = Rect::from_center_size(
+            pos2(rect.left() + BOX / 2.0, rect.center().y),
+            Vec2::splat(BOX),
+        );
+        let (fill, line) = match (now, response.hovered()) {
+            (true, _) => (palette.accent, palette.accent),
+            (false, true) => (Color32::TRANSPARENT, palette.accent),
+            (false, false) => (Color32::TRANSPARENT, palette.weak),
+        };
+        let line = if response.has_focus() {
+            Stroke::new(2.0, palette.text)
+        } else {
+            Stroke::new(1.0, line)
+        };
+        let painter = ui.painter();
+        painter.rect(place, 3, fill, line, egui::StrokeKind::Inside);
+        if now {
+            let tick = [vec2(-4.5, 0.0), vec2(-1.5, 3.0), vec2(4.5, -3.5)];
+            let tick = tick.map(|at| place.center() + at).to_vec();
+            painter.add(Shape::line(
+                tick,
+                Stroke::new(1.7, theme::on(palette.accent)),
+            ));
+        }
+        let at = pos2(place.right() + gap, rect.center().y - label.size().y / 2.0);
+        painter.galley(at, label, palette.text);
+        response
+    }
+}
+
+/// The row of filters above a list, on the background of a header and as wide as the list.
+pub fn filters<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let below = ui.painter().add(Shape::Noop);
+    let row = ui.horizontal(|ui| {
+        ui.set_min_height(32.0);
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.set_min_width(ui.available_width());
+        contents(ui)
+    });
+    // The list begins 8 points from the edges, and 4 below the names of the lists.
+    let area = row.response.rect.expand2(vec2(8.0, 4.0));
+    let palette = theme::palette(ui);
+    ui.painter()
+        .set(below, Shape::rect_filled(area, 0, palette.header));
+    ui.painter().hline(
+        area.x_range(),
+        area.bottom(),
+        Stroke::new(1.0, palette.border),
+    );
+    ui.add_space(4.0);
+    row.inner
+}
+
+/// One of several choices beside each other. The chosen one has the accent around it.
+pub fn chip(ui: &mut Ui, name: &str, selected: bool) -> Response {
+    let palette = theme::palette(ui);
+    let line = if selected {
+        palette.accent
+    } else {
+        palette.border
+    };
+    let text = RichText::new(name).size(12.0).color(palette.text);
+    let button = Button::new(text)
+        .stroke(Stroke::new(1.0, line))
+        .corner_radius(3)
+        .min_size(vec2(0.0, 26.0));
+    let response = ui.add(button);
+    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, name));
+    response
+}
+
+/// Sets `value` when its chip is clicked.
+pub fn choose<T: PartialEq>(ui: &mut Ui, value: &mut T, one: T, name: &str) -> Response {
+    let mut response = chip(ui, name, *value == one);
+    if response.clicked() && *value != one {
+        *value = one;
+        response.mark_changed();
+    }
+    response
+}
+
+/// Draws a picture about 14 points wide around a point.
+pub type Draw = fn(&egui::Painter, egui::Pos2, Color32);
+
+/// A button with a drawing before its text, and with a chevron after it if it opens a menu. Without room, only the
+/// drawing shows. `accent` marks the most important one.
+pub fn picture_button(
+    ui: &mut Ui,
+    name: &str,
+    draw: Draw,
+    [short, menu, accent]: [bool; 3],
+) -> Response {
+    let palette = theme::palette(ui);
+    let font = egui::FontId::proportional(13.0);
+    let text = ui
+        .painter()
+        .layout_no_wrap(name.to_owned(), font, palette.text);
+    let mut width = 28.0;
+    if !short {
+        width += text.size().x + 10.0;
+    }
+    if menu {
+        width += 14.0;
+    }
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+    let look = ui.style().interact(&response);
+    let (mut fill, mut line) = (look.weak_bg_fill, look.bg_stroke);
+    if accent {
+        fill = fill.lerp_to_gamma(palette.accent, 0.18);
+        line = Stroke::new(1.0, palette.accent);
+    }
+    let painter = ui.painter();
+    painter.rect(rect, 4, fill, line, egui::StrokeKind::Inside);
+    draw(
+        painter,
+        pos2(rect.left() + 15.0, rect.center().y),
+        palette.text,
+    );
+    if !short {
+        let at = pos2(rect.left() + 27.0, rect.center().y - text.size().y / 2.0);
+        painter.galley(at, text, palette.text);
+    }
+    if menu {
+        let at = pos2(rect.right() - 11.0, rect.center().y);
+        let points = [vec2(-3.5, -1.5), vec2(0.0, 2.0), vec2(3.5, -1.5)];
+        let points = points.map(|by| at + by).to_vec();
+        painter.add(Shape::line(points, Stroke::new(1.3, palette.text)));
+    }
+    if short {
+        response.on_hover_text(name)
+    } else {
+        response
+    }
 }
 
 /// A magnifier.
 pub fn search_button(ui: &mut Ui, label: &str) -> Response {
-    icon_button(ui, label, |painter, center, color| {
-        let stroke = Stroke::new(1.5, color);
-        painter.circle_stroke(center - vec2(1.5, 1.5), 4.5, stroke);
-        painter.line_segment([center + vec2(2.0, 2.0), center + vec2(6.0, 6.0)], stroke);
-    })
+    icon_button(ui, label, magnifier)
+}
+
+pub fn magnifier(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+    let stroke = Stroke::new(1.5, color);
+    painter.circle_stroke(center - vec2(1.5, 1.5), 4.5, stroke);
+    painter.line_segment([center + vec2(2.0, 2.0), center + vec2(6.0, 6.0)], stroke);
 }
 
 /// Stands in for a list whose rows are all hidden by what the user chose.

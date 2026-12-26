@@ -156,6 +156,8 @@ pub struct DiskSample {
     pub active: Option<f32>,
     /// The average time one request took.
     pub response_ms: Option<f64>,
+    /// How many requests were waiting or being served at that moment.
+    pub queue: Option<f64>,
     pub temperature: Option<f32>,
     pub health: Option<DiskHealth>,
     /// The programs that used it most, the busiest first. `None` when that is not known, and empty when nobody did.
@@ -230,6 +232,8 @@ pub struct GpuSample {
     pub usage: Option<f32>,
     pub memory_used: Option<u64>,
     pub memory_total: Option<u64>,
+    /// Memory of the computer that the GPU uses besides its own.
+    pub memory_shared: Option<u64>,
     pub temperature: Option<f32>,
     /// `None` without a fan of its own.
     pub fan_rpm: Option<u32>,

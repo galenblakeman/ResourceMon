@@ -1,12 +1,17 @@
 //! Ask AI in Preferences: the provider, its model and its key.
 
-use eframe::egui::{Button, RichText, TextEdit, Ui};
+use eframe::egui::{Button, RichText, TextEdit, Ui, vec2};
 
 use super::{
     Ask, Provider, keys,
     provider::{Client, NeedsKey},
 };
-use crate::{background::Task, theme, widgets::select};
+use crate::{
+    background::Task,
+    fields::{choice, select},
+    theme,
+    widgets::Check,
+};
 use crate::{lang::tr, tf};
 
 /// A provider and its address, which a key belongs to.
@@ -21,6 +26,8 @@ pub struct AskPage {
     looking: Task<(Place, Result<bool, String>)>,
     loading: Task<(Place, Vec<String>)>,
     models: Option<(Place, Vec<String>)>,
+    /// Whether the name of the model is typed rather than chosen.
+    by_hand: bool,
     problem: Option<String>,
 }
 
@@ -43,14 +50,22 @@ impl AskPage {
             tr("Ask questions about this computer in a panel beside the dashboard. Answers come from the provider you choose here."),
         );
         ui.add_space(8.0);
-        ui.checkbox(&mut ask.on, tr("Turn on Ask AI"));
+        ui.horizontal(|ui| {
+            ui.add(Check::new(&mut ask.on, tr("Turn on Ask AI")));
+            ui.add_space(24.0);
+            ui.add(Check::new(&mut ask.show_tokens, tr("Show token usage")));
+        });
         ui.add_space(8.0);
         let before = ask.provider;
-        ui.horizontal(|ui| {
-            ui.label(tr("Provider"));
+        choice(ui, tr("Provider"), "", |ui| {
             select(ui, tr("Provider"), ask.provider.name().into(), |ui| {
-                for provider in Provider::ALL {
-                    ui.selectable_value(&mut ask.provider, provider, provider.name());
+                for (cloud, title) in [(true, tr("Cloud")), (false, tr("Local"))] {
+                    ui.weak(title);
+                    for provider in Provider::ALL {
+                        if provider.is_cloud() == cloud {
+                            ui.selectable_value(&mut ask.provider, provider, provider.name());
+                        }
+                    }
                 }
             });
         });
@@ -58,6 +73,7 @@ impl AskPage {
         if provider != before {
             self.typed.clear();
             self.problem = None;
+            self.by_hand = false;
         }
         let note = if provider.is_cloud() {
             tf!(
@@ -82,13 +98,13 @@ impl AskPage {
         ui.add_space(12.0);
         if !provider.is_cloud() {
             let connection = ask.connections.entry(provider).or_default();
-            ui.label(tr("Address"));
-            let field = TextEdit::singleline(&mut connection.address)
-                .hint_text(provider.address())
-                .char_limit(200)
-                .desired_width(360.0);
-            ui.add(field).accessible_name(tr("Address"));
-            ui.add_space(8.0);
+            choice(ui, tr("Address"), "", |ui| {
+                let field = TextEdit::singleline(&mut connection.address)
+                    .hint_text(provider.address())
+                    .char_limit(200)
+                    .desired_width(ui.available_width() - 8.0);
+                ui.add(field).accessible_name(tr("Address"));
+            });
         }
         let connection = ask.connection();
         match provider.checked(&connection.address) {
@@ -131,19 +147,20 @@ impl AskPage {
             Some(Err(problem)) => problem.clone(),
         };
         let saved = known.is_some_and(|(_, state)| *state == Ok(true));
-        ui.label(tr("API key"));
         let mut change = None;
-        ui.horizontal(|ui| {
-            let field = TextEdit::singleline(&mut self.typed)
-                .password(true)
-                .desired_width(280.0);
-            ui.add(field).accessible_name(tr("API key"));
-            let ready = !self.typed.trim().is_empty() && !self.looking.running();
-            if ui.add_enabled(ready, Button::new(tr("Save key"))).clicked() {
-                change = Some(Some(std::mem::take(&mut self.typed)));
-            }
+        choice(ui, tr("API key"), "", |ui| {
             if saved && ui.button(tr("Remove key")).clicked() {
                 change = Some(None);
+            }
+            let ready = !self.typed.trim().is_empty() && !self.looking.running();
+            let save = Button::new(tr("Save key")).min_size(vec2(0.0, 28.0));
+            let save = ui.add_enabled(ready, save).clicked();
+            let field = TextEdit::singleline(&mut self.typed)
+                .password(true)
+                .desired_width(ui.available_width() - 8.0);
+            ui.add(field).accessible_name(tr("API key"));
+            if save {
+                change = Some(Some(std::mem::take(&mut self.typed)));
             }
         });
         let note = tr(
@@ -168,17 +185,58 @@ impl AskPage {
     fn model(&mut self, ui: &mut Ui, ask: &mut Ask, place: Place) {
         let provider = place.0;
         let connection = ask.connections.entry(provider).or_default();
-        ui.label(tr("Model"));
-        ui.horizontal(|ui| {
-            let hint = match provider.model() {
-                "" => tr("Load the list, or type a name"),
-                model => model,
+        let models = self.models.as_ref().filter(|(known, _)| *known == place);
+        let models = models.map(|(_, models)| models.as_slice());
+        let recommended = match models {
+            Some(models) => provider.recommended(models),
+            None => Some(provider.model()).filter(|model| !model.is_empty()),
+        };
+        let shown = |model: &str| {
+            if Some(model) == recommended {
+                tf!("{model} (Recommended)", model)
+            } else {
+                model.to_owned()
+            }
+        };
+        // Without a choice, it is the usual one.
+        let current = if connection.model.is_empty() {
+            provider.model().to_owned()
+        } else {
+            connection.model.clone()
+        };
+        let by_hand = self.by_hand;
+        choice(ui, tr("Model"), "", |ui| {
+            if by_hand {
+                let field = TextEdit::singleline(&mut connection.model)
+                    .hint_text(provider.model())
+                    .char_limit(256)
+                    .desired_width(ui.available_width() - 8.0);
+                ui.add(field).accessible_name(tr("Model"));
+                return;
+            }
+            let selected = if current.is_empty() {
+                tr("Load models to see them").into()
+            } else {
+                shown(&current)
             };
-            let field = TextEdit::singleline(&mut connection.model)
-                .hint_text(hint)
-                .char_limit(256)
-                .desired_width(280.0);
-            ui.add(field).accessible_name(tr("Model"));
+            select(ui, tr("Model"), selected, |ui| {
+                let models = models.unwrap_or_default().iter().map(String::as_str);
+                let others = models.filter(|model| Some(*model) != recommended);
+                let mut all: Vec<&str> = recommended.into_iter().chain(others).collect();
+                if !current.is_empty() && !all.contains(&&*current) {
+                    all.insert(0, &current);
+                }
+                for model in all {
+                    if ui
+                        .selectable_label(*model == current, shown(model))
+                        .clicked()
+                    {
+                        connection.model = model.into();
+                    }
+                }
+            });
+        });
+        ui.horizontal(|ui| {
             let ready = !self.loading.running();
             if ui
                 .add_enabled(ready, Button::new(tr("Load models")))
@@ -202,28 +260,26 @@ impl AskPage {
             if self.loading.running() {
                 ui.spinner();
             }
+            let other = if by_hand {
+                tr("Choose from the list")
+            } else {
+                tr("Enter the name of a model")
+            };
+            if ui.link(other).clicked() {
+                self.by_hand = !by_hand;
+            }
         });
-        if let Some((_, models)) = self.models.as_ref().filter(|(known, _)| *known == place) {
+        if let Some(models) = models {
             if models.is_empty() {
                 ui.label(tr(
                     "There are no models yet. Load one in the program first.",
                 ));
-            } else {
-                let name = tr("Models found");
-                select(
-                    ui,
-                    name,
-                    tf!("{count} models found", count = models.len()),
-                    |ui| {
-                        for model in models {
-                            ui.selectable_value(&mut connection.model, model.clone(), model);
-                        }
-                    },
-                );
+            } else if !current.is_empty() && !models.contains(&current) {
+                ui.label(tr("The chosen model is missing from the list."));
             }
         }
         let note = match provider {
-            Provider::Claude => tr(
+            Provider::Claude if current == "claude-opus-5-6" => tr(
                 "Claude Opus 5.6 only works for organizations that let Anthropic keep requests for 30 days. Others can choose claude-opus-5-5.",
             ),
             _ if !provider.is_cloud() => tr(

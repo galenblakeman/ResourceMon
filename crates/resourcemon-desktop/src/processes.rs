@@ -27,8 +27,8 @@ use crate::{
     settings::ListChoices,
     theme,
     widgets::{
-        Icons, actions_strip, actions_switch, default_button, dialog_open, nothing_matches,
-        sort_heading,
+        Check, Icons, actions_strip, actions_switch, choose, default_button, dialog_open, filters,
+        nothing_matches, sort_heading,
     },
 };
 use crate::{
@@ -496,7 +496,7 @@ impl ProcessPage {
             self.query.pinned_only,
         );
         let query = &mut self.query;
-        ui.horizontal(|ui| {
+        filters(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.label(RichText::new(tr("Sort by")).strong());
             let mut sort = query.sort;
@@ -518,10 +518,10 @@ impl ProcessPage {
                 query.sort_by(sort);
             }
             if processes.iter().any(|process| process.windowed.is_some()) {
-                ui.checkbox(&mut query.windowed_only, tr("Apps only"))
+                ui.add(Check::new(&mut query.windowed_only, tr("Apps only")))
                     .on_hover_text(tr("Only processes with a window"));
             }
-            ui.checkbox(&mut query.pinned_only, tr("Pinned only"));
+            ui.add(Check::new(&mut query.pinned_only, tr("Pinned only")));
             for (view, name, help) in [
                 (
                     View::Individual,
@@ -535,8 +535,7 @@ impl ProcessPage {
                     tr("Each process below the one that started it"),
                 ),
             ] {
-                ui.selectable_value(&mut query.view, view, name)
-                    .on_hover_text(help);
+                choose(ui, &mut query.view, view, name).on_hover_text(help);
             }
             let mut total = Usage::default();
             for process in processes {

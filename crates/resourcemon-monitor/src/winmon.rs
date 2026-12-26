@@ -151,6 +151,7 @@ struct Resources {
     gpu_percent: Option<f32>,
     gpu_memory_used_bytes: Option<u64>,
     gpu_memory_total_bytes: Option<u64>,
+    gpu_shared_memory_used_bytes: Option<u64>,
     gpu_thermals: Option<Vec<Thermal>>,
     network_name: Option<Arc<str>>,
     link_bits_per_second: Option<u64>,
@@ -163,6 +164,7 @@ struct Resources {
     disk_read_bytes_per_second: Option<f64>,
     disk_write_bytes_per_second: Option<f64>,
     disk_response_seconds: Option<f64>,
+    disk_queue_length: Option<f64>,
     disk_free_bytes: Option<u64>,
     disk_total_bytes: Option<u64>,
     disk_temperature_celsius: Option<f32>,
@@ -171,6 +173,7 @@ struct Resources {
     secondary_disk_read_bytes_per_second: Option<f64>,
     secondary_disk_write_bytes_per_second: Option<f64>,
     secondary_disk_response_seconds: Option<f64>,
+    secondary_disk_queue_length: Option<f64>,
     secondary_disk_free_bytes: Option<u64>,
     secondary_disk_total_bytes: Option<u64>,
     secondary_disk_temperature_celsius: Option<f32>,
@@ -411,6 +414,7 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
         write: all.disk_write_bytes_per_second,
         active: all.disk_active_percent,
         response_ms: milliseconds(all.disk_response_seconds),
+        queue: all.disk_queue_length,
         temperature: all.disk_temperature_celsius,
         ..disk
     }));
@@ -419,6 +423,7 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
         write: all.secondary_disk_write_bytes_per_second,
         active: all.secondary_disk_active_percent,
         response_ms: milliseconds(all.secondary_disk_response_seconds),
+        queue: all.secondary_disk_queue_length,
         temperature: all.secondary_disk_temperature_celsius,
         ..disk
     }));
@@ -441,6 +446,7 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
             usage: all.gpu_percent,
             memory_used: all.gpu_memory_used_bytes,
             memory_total: all.gpu_memory_total_bytes,
+            memory_shared: all.gpu_shared_memory_used_bytes,
             temperature: thermal.and_then(|one| one.temperature_celsius),
             fan_rpm: thermal
                 .and_then(|one| one.fan_rpm)

@@ -51,9 +51,10 @@ pub enum NeedsKey {
 }
 
 impl Provider {
+    /// Those in the cloud first.
     pub const ALL: [Self; 7] = [
-        Self::Claude,
         Self::OpenAi,
+        Self::Claude,
         Self::Ollama,
         Self::LmStudio,
         Self::Jan,
@@ -90,12 +91,29 @@ impl Provider {
         }
     }
 
+    /// The recommended models, which are those of WinMon: quick and cheap, as each question brings many readings. The
+    /// first one that the provider has counts.
+    fn recommended_models(self) -> &'static [&'static str] {
+        match self {
+            Self::Claude => &[
+                "claude-haiku-5-5",
+                "claude-haiku-4-5",
+                "claude-haiku-4-5-20251001",
+            ],
+            Self::OpenAi => &["gpt-5.4-mini", "gpt-5.4-mini-2026-03-17"],
+            _ => &[],
+        }
+    }
+
+    /// The recommended one of those that the provider has.
+    pub fn recommended(self, models: &[String]) -> Option<&'static str> {
+        let mut wanted = self.recommended_models().iter().copied();
+        wanted.find(|wanted| models.iter().any(|model| model == wanted))
+    }
+
     /// The model to begin with, where one is known.
     pub fn model(self) -> &'static str {
-        match self {
-            Self::Claude => "claude-opus-5-6",
-            _ => "",
-        }
+        self.recommended_models().first().copied().unwrap_or("")
     }
 
     pub fn needs_key(self) -> NeedsKey {

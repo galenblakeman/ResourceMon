@@ -5,7 +5,8 @@ The app shows this text under Help, Guide. "Guided tour" in the same menu points
 ## The window at a glance
 
 The gauges at the top show what is busy now. The mark on a gauge is the peak of the last two minutes. The small gear
-beside the chart type leads to the choices for the chart, and the grip below the gauges makes them larger or smaller.
+beside the chart type leads to the choices for the chart. Pull the grip below the gauges down for three more rows of
+readings each, such as the fan, the power and the queue of a disk.
 
 The chart shows the last minutes. Choose another kind of chart at its left, and a longer time below it. "Overlay" puts
 everything in one chart, "Focus" shows one resource with its scale, and "Temperature" compares what the sensors say.
@@ -34,7 +35,7 @@ Most things have a key: F7 opens History, Ctrl+F the search, Ctrl+Tab the next l
 Keyboard shortcuts lists them all. On Windows, starting ResourceMon again brings the running window to the front, and it
 opens where you left it.
 
-"Compact" at the top right leaves only the gauges. On Windows the menus are in the title bar; drag the window by the free room
+View, Compact view leaves only the gauges, and View, Keep on top keeps the window above others. On Windows the menus are in the title bar; drag the window by the free room
 between them. On Linux you can turn that on under "Appearance" in Preferences.
 
 ## When the computer is slow
@@ -182,4 +183,4 @@ the MCP server are in English.
 - On Windows, network traffic by program and the processor's temperature need the background service; see below.
 - The fans, temperatures and voltages of the main board need the background service, the PawnIO driver and one of many MSI boards. They are in
   the details of the CPU gauge. A fan that has not turned since the service started is left out.
-- Temperatures can be shown in Fahrenheit: Preferences, Appearance. Files and the limits of captures stay in Celsius.
+- Temperatures can be shown in Fahrenheit: Preferences, Appearance, Temperature units. Files and the limits of captures stay in Celsius.

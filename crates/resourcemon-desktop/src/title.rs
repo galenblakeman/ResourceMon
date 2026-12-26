@@ -2,8 +2,8 @@
 //! on this row means. On Linux, if the user wants it, the row does what the title of the desktop would do.
 
 use eframe::egui::{
-    self, Color32, CursorIcon, Id, Pos2, Rect, ResizeDirection, Role, Sense, Stroke, TextureHandle,
-    Ui, Vec2, ViewportCommand, WidgetInfo, pos2, vec2,
+    self, Color32, CursorIcon, Id, Label, Pos2, Rect, ResizeDirection, RichText, Role, Sense,
+    Stroke, TextureHandle, Ui, Vec2, ViewportCommand, WidgetInfo, pos2, vec2,
 };
 
 use crate::{lang::tr, theme};
@@ -81,14 +81,19 @@ impl Title {
         0.0
     }
 
-    /// The icon, at the left end.
-    pub fn show_icon(&mut self, ui: &mut Ui) {
+    /// The icon, the name and the version, at the left end.
+    pub fn show_name(&mut self, ui: &mut Ui) {
         if !self.shown {
             return;
         }
         let icon = self.icon.get_or_insert_with(|| load_icon(ui.ctx()));
         ui.add_space(6.0);
         ui.image((icon.id(), Vec2::splat(ICON)));
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let name = RichText::new("ResourceMon").font(theme::semibold(14.0));
+        ui.add(Label::new(name).selectable(false));
+        let version = RichText::new(env!("CARGO_PKG_VERSION")).size(12.0).weak();
+        ui.add(Label::new(version).selectable(false));
         ui.add_space(4.0);
     }
 

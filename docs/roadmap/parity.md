@@ -109,6 +109,12 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Startup load | Column "Observed load" (`StartupLoad.cs`) | The same. Only the app can tell, as it must run from the start; the command line cannot | match |
 | Capture rule from a row | In the menu (`ServicesView.xaml.cs:706`) | The same. It fills in the form in Preferences and turns captures on there; Save decides | match |
 | Help on columns | Tooltips say what a number means (`UsageView.xaml.cs:294`) | The same, not tested | match |
+| Title bar and menus | Name, version, then the menus, also in the compact view. Compact and Keep on top are in View (`MainWindow.xaml`) | The same. The compact window grows while a menu is open, as menus cannot leave it here | match |
+| Details of the gauges | Three rows, pulled open by a handle | The same rows. Without a fan or watts: processes, threads, or the power of the GPU in percent | match |
+| Chart list and header | Focus by resource in the list; History, Auto captures, Ask AI and a chevron (`MainWindow.xaml`) | The same. Only the drawings show in a narrow window | match |
+| Preferences | Order, two columns, check boxes, tabs of Appearance (`Preferences/SettingsWindow.cs`) | The same. One page about the background service stands for three of WinMon, and "Celsius" for limits stays | match |
+| Recommended models | Haiku and GPT mini, first in the list (`AiSettingsSection.xaml.cs`) | The same names | match |
+| Ask AI footer | Approval, suggestions by topic, Ask AI (`Ai/AiPromptSuggestions.cs`) | The same, with the 27 suggestions that need no blank filled in. A suggestion is added to a draft instead of asking to replace it | adapted |
 | Capture folder, shortcut in use | Buttons for the folder; a conflict is told while recording (`AutoCaptureSection.cs:141`, `SettingsWindow.cs:983`) | The same. The other programs use the chosen folder too | match |
 
 Seen in the running ResourceMon with real readings, at 600, 700, 900 and 1,300 to 1,400 points: the lists and their keys,

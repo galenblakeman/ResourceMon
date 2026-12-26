@@ -15,6 +15,7 @@ use crate::{
     format,
     resources::{Devices, Resource},
     theme,
+    widgets::Check,
 };
 use crate::{lang::tr, tf};
 
@@ -161,7 +162,7 @@ impl PopOut {
             .frame(Frame::new().inner_margin(vec2(14.0, 10.0)))
             .show(ui, |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    ui.checkbox(&mut self.on_top, tr("Always on top"));
+                    ui.add(Check::new(&mut self.on_top, tr("Always on top")));
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         let title = RichText::new(&self.title).font(theme::semibold(20.0));
                         ui.add(Label::new(title).truncate());

@@ -252,7 +252,7 @@ fn check(sample: &SystemSample) -> io::Result<()> {
             .map(|value| Some(f64::from(*value))),
     );
     for disk in &sample.disks {
-        numbers.extend([disk.read, disk.write, disk.response_ms]);
+        numbers.extend([disk.read, disk.write, disk.response_ms, disk.queue]);
         numbers.push(disk.active.map(f64::from));
         numbers.push(disk.temperature.map(f64::from));
         names.extend([&*disk.id, &*disk.name]);

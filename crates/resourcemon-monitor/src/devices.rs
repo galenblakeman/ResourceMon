@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use resourcemon_core::{
-    BoardSensor, BoardSensorKind, DiskSample, GpuSample, NetworkSample, SortKey, SystemInfo,
-    SystemSample,
+    BoardSensor, BoardSensorKind, DiskSample, GpuSample, NetworkSample, ProcessSample, SortKey,
+    SystemInfo, SystemSample,
 };
 
 use serde::{Deserialize, Serialize};
@@ -248,7 +248,8 @@ impl Devices {
             Resource::Memory => format::part(Some(sample.memory.used), Some(sample.memory.total)),
             Resource::Disk | Resource::SecondDisk => {
                 let disk = self.disk(resource, sample);
-                format::rate(disk.and_then(DiskSample::throughput))
+                let rate = format::rate(disk.and_then(DiskSample::throughput));
+                with_temperature(rate, disk.and_then(|disk| disk.temperature))
             }
             Resource::Network => {
                 let transmit = self.network(sample).and_then(|network| network.transmit);
@@ -269,12 +270,118 @@ impl Devices {
     pub fn peak_text(&self, resource: Resource, sample: &SystemSample) -> String {
         match resource {
             Resource::Memory => format::bytes(Some(sample.memory.used)),
-            Resource::Disk | Resource::SecondDisk => self.detail(resource, sample),
+            Resource::Disk | Resource::SecondDisk => {
+                let disk = self.disk(resource, sample);
+                format::rate(disk.and_then(DiskSample::throughput))
+            }
             _ => self
                 .value(resource, sample)
                 .map_or(format::MISSING.into(), |value| {
                     self.unit(resource).text(value)
                 }),
+        }
+    }
+
+    /// The three rows below a gauge. What the system does not tell gives way to something related, or is a dash.
+    pub fn rows(
+        &self,
+        resource: Resource,
+        sample: &SystemSample,
+        processes: Option<&[ProcessSample]>,
+    ) -> [(&'static str, String); 3] {
+        let count = |number: Option<u64>| number.map_or(format::MISSING.into(), format::count);
+        let fan = |rpm: String| (tr("Fan"), format!("{rpm} RPM"));
+        match resource {
+            Resource::Cpu => {
+                let mut board = sample.board.iter();
+                // A connector without a fan reads zero.
+                let turning = board.find(|one| one.kind == BoardSensorKind::Fan && one.value > 0.0);
+                [
+                    turning.map_or_else(
+                        || {
+                            let all = processes.map(|all| all.len() as u64);
+                            (tr("Processes"), count(all))
+                        },
+                        |one| fan(format!("{:.0}", one.value)),
+                    ),
+                    if sample.cpu.power.is_some() {
+                        (tr("Power"), format::watts(sample.cpu.power))
+                    } else {
+                        let all = processes.into_iter().flatten();
+                        let threads = all.filter_map(|process| process.usage.threads);
+                        let threads = threads.map(u64::from).reduce(|sum, more| sum + more);
+                        (tr("Threads"), count(threads))
+                    },
+                    (tr("Kernel"), format::percent(sample.cpu.kernel)),
+                ]
+            }
+            Resource::Memory => {
+                let memory = &sample.memory;
+                let share = |part: Option<u64>, whole: Option<u64>| {
+                    let (part, whole) = (part?, whole.filter(|whole| *whole > 0)?);
+                    Some((part as f64 / whole as f64 * 100.0) as f32)
+                };
+                let paging = memory.paging.map(|reads| format!("{reads:.0}/s"));
+                [
+                    if memory.committed.is_some() {
+                        let committed = share(memory.committed, memory.commit_limit);
+                        (tr("Commit"), format::percent(committed))
+                    } else {
+                        let swap = share(memory.swap_used, Some(memory.swap_total));
+                        (tr("Swap"), format::percent(swap))
+                    },
+                    match (memory.standby, memory.modified) {
+                        (None, _) => (tr("Available"), format::bytes(Some(memory.available))),
+                        (Some(standby), modified) => {
+                            let cached = standby.saturating_add(modified.unwrap_or(0));
+                            (tr("Cached"), format::bytes(Some(cached)))
+                        }
+                    },
+                    (tr("Paging"), paging.unwrap_or(format::MISSING.into())),
+                ]
+            }
+            Resource::Disk | Resource::SecondDisk => {
+                let disk = self.disk(resource, sample);
+                let response = disk.and_then(|disk| disk.response_ms);
+                let queue = disk.and_then(|disk| disk.queue);
+                let text = |number: Option<String>| number.unwrap_or(format::MISSING.into());
+                [
+                    (
+                        tr("Latency"),
+                        text(response.map(|ms| format!("{ms:.1} ms"))),
+                    ),
+                    (tr("Queue"), text(queue.map(|queue| format!("{queue:.0}")))),
+                    (tr("Free"), format::bytes(disk.map(|disk| disk.available))),
+                ]
+            }
+            Resource::Network => {
+                let network = self.network(sample);
+                let link = network.and_then(|network| network.link_bits_per_second);
+                let received = network.map(|network| network.total_received);
+                let name = network.map_or(format::MISSING.into(), |network| network.id.to_string());
+                [
+                    (tr("Received"), format::bytes(received)),
+                    (tr("Link"), format::link_speed(link)),
+                    (tr("Adapter"), name),
+                ]
+            }
+            Resource::Gpu => {
+                let gpu = self.gpu(sample);
+                let (used, total) = (
+                    gpu.and_then(|gpu| gpu.memory_used),
+                    gpu.and_then(|gpu| gpu.memory_total),
+                );
+                let memory = (tr("VRAM"), format::part(used, total));
+                let shared = gpu.and_then(|gpu| gpu.memory_shared);
+                let shared = (tr("Shared"), format::bytes(shared));
+                match gpu.and_then(|gpu| gpu.fan_rpm) {
+                    Some(rpm) => [fan(rpm.to_string()), memory, shared],
+                    None => {
+                        let power = gpu.and_then(|gpu| gpu.power_percent);
+                        [memory, shared, (tr("Power"), format::percent(power))]
+                    }
+                }
+            }
         }
     }
 

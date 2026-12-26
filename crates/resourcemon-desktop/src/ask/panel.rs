@@ -17,10 +17,11 @@ use super::{
     Ask, Connection, Data, Provider,
     chats::{self, Chat, MAX_TURNS, Turn},
     provider::Tokens,
+    suggestions,
     talk::{Event, Question, REFUSED, Reading, Talk},
     text,
 };
-use crate::{captures, resources::Devices, theme, widgets::select};
+use crate::{captures, pictures, resources::Devices, theme, widgets::picture_button};
 use crate::{
     lang::{mark, tr},
     tf,
@@ -323,7 +324,8 @@ impl AskPanel {
                             self.suggestions(ui);
                         }
                         for (index, turn) in self.chat.turns.iter().enumerate() {
-                            ui.push_id(index, |ui| show_turn(ui, turn));
+                            let tokens = around.ask.show_tokens;
+                            ui.push_id(index, |ui| show_turn(ui, turn, tokens));
                         }
                         self.review(ui, around.ask.provider);
                         if let Some(rule) = self.show_rule(ui, around.devices) {
@@ -350,8 +352,7 @@ impl AskPanel {
         ui.add_space(6.0);
         for suggestion in SUGGESTIONS.map(tr) {
             if ui.add(Button::new(suggestion).wrap()).clicked() {
-                self.question = suggestion.into();
-                self.focus = true;
+                self.propose(suggestion);
             }
         }
     }
@@ -443,17 +444,38 @@ impl AskPanel {
         if std::mem::take(&mut self.focus) {
             response.request_focus();
         }
+        let mut suggested = None;
         ui.horizontal(|ui| {
             data_mode(ui, around.ask);
+            // The drawings, the chevron and what is between the two buttons.
+            let room = [tr("Suggestions"), tr("Ask AI")]
+                .map(|name| {
+                    let font = egui::FontId::proportional(13.0);
+                    let color = theme::palette(ui).text;
+                    let text = ui.painter().layout_no_wrap(name.into(), font, color);
+                    text.size().x + 38.0
+                })
+                .iter()
+                .sum::<f32>()
+                + 24.0;
+            let short = ui.available_width() < room;
+            let suggestions =
+                picture_button(ui, tr("Suggestions"), pictures::bulb, [short, true, false]);
+            egui::Popup::menu(&suggestions)
+                .align(egui::RectAlign::TOP_START)
+                .show(|ui| suggested = suggestions::menu(ui));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let button =
+                    |ui: &mut Ui, name, draw| picture_button(ui, name, draw, [false, false, true]);
                 if self.talk.is_some() {
-                    if ui.button(tr("Stop")).clicked() {
+                    if button(ui, tr("Stop"), pictures::stop).clicked() {
                         self.stop();
                     }
                     return;
                 }
                 let ready = !self.question.trim().is_empty();
-                let clicked = ui.add_enabled(ready, Button::new(tr("Ask"))).clicked();
+                let ask = ui.add_enabled_ui(ready, |ui| button(ui, tr("Ask AI"), pictures::send));
+                let clicked = ask.inner.clicked();
                 if ready && (clicked || enter) {
                     if self.is_news(around.ask.provider) {
                         self.asking = true;
@@ -463,6 +485,20 @@ impl AskPanel {
                 }
             });
         });
+        if let Some(question) = suggested {
+            self.propose(question);
+        }
+    }
+
+    /// Puts a suggestion into the field, after what the user wrote there.
+    fn propose(&mut self, suggestion: &str) {
+        let draft = self.question.trim();
+        if draft.is_empty() || SUGGESTIONS.map(tr).contains(&draft) || suggestions::has(draft) {
+            self.question = suggestion.into();
+        } else {
+            self.question = format!("{draft}\n{suggestion}");
+        }
+        self.focus = true;
     }
 
     fn browse(&mut self, ui: &mut Ui) {
@@ -525,9 +561,8 @@ impl AskPanel {
 fn data_mode(ui: &mut Ui, ask: &mut Ask) {
     let name = |data| match data {
         Data::Off => tr("No readings"),
-        Data::Review => tr("Review readings"),
-        Data::Auto if ask.provider.is_cloud() => tr("Send readings"),
-        Data::Auto => tr("Use readings"),
+        Data::Review => tr("Review every time"),
+        Data::Auto => tr("Auto-approve"),
     };
     let modes: &[Data] = if ask.provider.is_cloud() {
         &[Data::Review, Data::Auto, Data::Off]
@@ -535,14 +570,18 @@ fn data_mode(ui: &mut Ui, ask: &mut Ask) {
         &[Data::Auto, Data::Off]
     };
     let mut data = ask.data();
-    ui.scope(|ui| {
-        ui.spacing_mut().combo_width = 120.0;
-        select(ui, tr("Readings"), name(data).into(), |ui| {
+    let button = picture_button(ui, name(data), pictures::shield, [false, true, false]);
+    let help =
+        tr("Whether the model may read this computer, and whether you see the readings first.");
+    let button = button.on_hover_text(help);
+    egui::Popup::menu(&button)
+        .align(egui::RectAlign::TOP_START)
+        .show(|ui| {
+            ui.weak(ask.provider.name());
             for mode in modes {
                 ui.selectable_value(&mut data, *mode, name(*mode));
             }
         });
-    });
     if data != ask.data() {
         ask.data.insert(ask.provider, data);
     }
@@ -561,7 +600,7 @@ fn card(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
         });
 }
 
-fn show_turn(ui: &mut Ui, turn: &Turn) {
+fn show_turn(ui: &mut Ui, turn: &Turn, show_tokens: bool) {
     let palette = theme::palette(ui);
     Frame::new()
         .fill(palette.background)
@@ -586,7 +625,7 @@ fn show_turn(ui: &mut Ui, turn: &Turn) {
                 .weak(),
         );
     }
-    if turn.tokens != Tokens::default() {
+    if show_tokens && turn.tokens != Tokens::default() {
         let Tokens { input, output } = turn.tokens;
         let (input, output) = (format::count(input), format::count(output));
         let used = tf!(
@@ -728,7 +767,9 @@ mod tests {
         let mut harness = harness(panel, Provider::Claude);
         harness.run_steps(3);
         harness.get_by_label("Used: list processes");
-        harness.get_by_label("Ask").click();
+        harness
+            .get_by_role_and_label(egui::Role::Button, "Ask AI")
+            .click();
         harness.run_steps(3);
         harness.get_by_label_contains("would go to Claude too");
         assert!(harness.state().panel.talk.is_none());

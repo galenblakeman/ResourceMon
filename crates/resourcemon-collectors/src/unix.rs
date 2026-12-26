@@ -227,6 +227,7 @@ impl Platform {
                     .usage()
                     .filter(|usage| usage.is_finite())
                     .map(|usage| usage.clamp(0.0, 100.0)),
+                memory_shared: None,
                 memory_used: gpu.used_memory(),
                 memory_total: gpu.total_memory().filter(|total| *total > 0),
                 ..Default::default()

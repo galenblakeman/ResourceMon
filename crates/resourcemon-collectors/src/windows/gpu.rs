@@ -18,6 +18,7 @@ pub struct Loads {
     /// Each engine's load, summed over the processes using it.
     engines: HashMap<(Luid, u32, u32), f64>,
     memory: HashMap<Luid, f64>,
+    shared: HashMap<Luid, f64>,
     /// Each process's busiest engine.
     processes: HashMap<u32, f64>,
     process_memory: HashMap<u32, f64>,
@@ -60,6 +61,13 @@ impl Loads {
     pub fn add_memory(&mut self, instance: &str, bytes: f64) {
         if let Some(luid) = luid(instance) {
             *self.memory.entry(luid).or_default() += bytes;
+        }
+    }
+
+    /// The same for the memory of the computer that an adapter uses.
+    pub fn add_shared(&mut self, instance: &str, bytes: f64) {
+        if let Some(luid) = luid(instance) {
+            *self.shared.entry(luid).or_default() += bytes;
         }
     }
 
@@ -131,6 +139,7 @@ impl Adapters {
                     usage: loads.usage(adapter.luid),
                     memory_used: loads.memory.get(&adapter.luid).map(|bytes| *bytes as u64),
                     memory_total: adapter.memory,
+                    memory_shared: loads.shared.get(&adapter.luid).map(|bytes| *bytes as u64),
                     temperature: now.temperature,
                     fan_rpm: now.fan_rpm,
                     power_percent: now.power_percent,

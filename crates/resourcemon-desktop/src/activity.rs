@@ -32,8 +32,8 @@ use crate::{
     settings::ListChoices,
     theme,
     widgets::{
-        Icons, actions_strip, actions_switch, default_button, dialog_open, nothing_matches, select,
-        sort_heading,
+        Check, Icons, actions_strip, actions_switch, choose, default_button, dialog_open, filters,
+        nothing_matches, select, sort_heading,
     },
 };
 use crate::{
@@ -520,7 +520,7 @@ impl Activity {
                 self.connection_options(ui);
             }
             Tab::Usage => {
-                ui.horizontal(|ui| self.usage.page.apps_option(ui, &self.windowed));
+                filters(ui, |ui| self.usage.page.apps_option(ui, &self.windowed));
             }
             _ => {}
         }
@@ -852,10 +852,10 @@ impl Activity {
     fn usage_options(&mut self, ui: &mut Ui) -> bool {
         let before = (self.period, self.ending);
         let mut reset = false;
-        ui.horizontal(|ui| {
+        filters(ui, |ui| {
             ui.label(RichText::new(tr("Period")).strong());
             for (period, name) in Period::ALL {
-                ui.selectable_value(&mut self.period, period, tr(name));
+                choose(ui, &mut self.period, period, tr(name));
             }
             if self.period == Period::Session {
                 let button = ui.button(tr("Reset"));
@@ -931,13 +931,16 @@ impl Activity {
         if ui.input(|input| input.events.iter().any(back)) {
             self.startup.read_at = None;
         }
-        let changed = ui.horizontal(|ui| {
+        filters(ui, |ui| {
             let before = self.startup_state;
             ui.label(RichText::new(tr("Status")).strong());
             for (index, (name, _)) in STARTUP_STATES.iter().enumerate() {
-                ui.selectable_value(&mut self.startup_state, index, tr(name));
+                choose(ui, &mut self.startup_state, index, tr(name));
             }
-            let mut changed = ui.checkbox(&mut self.windows_tasks, tr("Include tasks of Windows"));
+            let mut changed = ui.add(Check::new(
+                &mut self.windows_tasks,
+                tr("Include tasks of Windows"),
+            ));
             if self.startup_state != before {
                 changed.mark_changed();
             }
@@ -952,8 +955,7 @@ impl Activity {
                 crate::processes::open("ms-settings:startupapps");
             }
             changed.changed()
-        });
-        changed.inner
+        })
     }
 
     fn flow(&self, until: f64, live: bool) -> Flow<'_> {
@@ -985,7 +987,7 @@ impl Activity {
         let before = self.traffic_minutes;
         let known = self.traffic.known();
         self.connections.page.hidden = if known { 0 } else { 4 };
-        ui.horizontal(|ui| {
+        filters(ui, |ui| {
             self.connections.page.apps_option(ui, &self.windowed);
             self.connections.page.pinned_option(ui);
             if known {
@@ -1012,17 +1014,20 @@ impl Activity {
     /// Returns whether they changed.
     fn service_options(&mut self, ui: &mut Ui) -> bool {
         let before = (self.state, self.workers);
-        ui.horizontal(|ui| {
+        filters(ui, |ui| {
             ui.label(RichText::new(tr("Status")).strong());
             for (state, name) in [
                 (None, tr("All")),
                 (Some(RUNNING), tr("Running")),
                 (Some(STOPPED), tr("Stopped")),
             ] {
-                ui.selectable_value(&mut self.state, state, name);
+                choose(ui, &mut self.state, state, name);
             }
-            ui.checkbox(&mut self.workers, tr("Include worker processes"))
-                .on_hover_text(tr("Also count the processes that a service started"));
+            ui.add(Check::new(
+                &mut self.workers,
+                tr("Include worker processes"),
+            ))
+            .on_hover_text(tr("Also count the processes that a service started"));
             self.services.page.pinned_option(ui);
         });
         before != (self.state, self.workers)
@@ -1177,13 +1182,13 @@ impl ListPage {
     }
 
     fn pinned_option(&mut self, ui: &mut Ui) {
-        ui.checkbox(&mut self.pinned_only, tr("Pinned only"));
+        ui.add(Check::new(&mut self.pinned_only, tr("Pinned only")));
     }
 
     /// Only where some system told which programs have windows.
     fn apps_option(&mut self, ui: &mut Ui, windowed: &HashSet<Arc<str>>) {
         if !windowed.is_empty() {
-            ui.checkbox(&mut self.apps_only, tr("Apps only"))
+            ui.add(Check::new(&mut self.apps_only, tr("Apps only")))
                 .on_hover_text(tr(
                     "Only programs that had a window since ResourceMon started",
                 ));

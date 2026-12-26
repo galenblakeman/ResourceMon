@@ -14,22 +14,28 @@ use resourcemon_core::SystemSample;
 
 use crate::{
     activity::{Around, Event, Recorded, Tab},
-    app::{App, PAUSE, SEARCH},
+    app::{ASK, App, PAUSE, SEARCH},
     captures::{Captures, Outcome},
     chart::{self, Chart, ChartKind},
     format,
     gauges::{self, Gauge},
+    pictures,
     resources::{Devices, Resource},
     settings::{HISTORY_MINUTES, PROCESS_TOP, Settings},
     theme,
     tour::{self, Place},
-    widgets::{clear_button, collapse, dialog_open, icon_button, search_button, tab},
+    widgets::{
+        Check, collapse, dialog_open, icon_button, magnifier, picture_button, search_button, tab,
+    },
 };
 use crate::{lang::tr, tf};
 
 const HEADER: f32 = 42.0;
 const FOOTER: f32 = 36.0;
 const SPLITTER: f32 = 10.0;
+/// One of the three rows of details below a gauge.
+const DETAIL: f32 = 24.0;
+const DETAILS: f32 = 3.0 * DETAIL;
 /// The least width beside the names of the lists that the search needs. With less, it has a row of its own.
 const SEARCH_ROOM: f32 = 290.0;
 pub const NEXT_LIST: KeyboardShortcut = KeyboardShortcut::new(Modifiers::CTRL, Key::Tab);
@@ -115,7 +121,7 @@ impl App {
         let devices = &self.devices;
         let shown: Vec<Resource> = devices.shown().collect();
         let seconds = f64::from(settings.peak_minutes) * 60.0;
-        ui.columns(shown.len(), |columns| {
+        let (columns, bottom) = ui.columns(shown.len(), |columns| {
             for (column, resource) in columns.iter_mut().zip(&shown) {
                 let gauge = Gauge {
                     name: devices.name(*resource),
@@ -140,18 +146,11 @@ impl App {
                                 &gauge,
                             );
                         });
-                        if settings.gauge_details {
-                            ui.add_space(4.0);
+                        tile.response.on_hover_ui(|ui| {
                             for (name, value) in details() {
-                                detail(ui, name, &value);
+                                ui.label(format!("{name}: {value}"));
                             }
-                        } else {
-                            tile.response.on_hover_ui(|ui| {
-                                for (name, value) in details() {
-                                    ui.label(format!("{name}: {value}"));
-                                }
-                            });
-                        }
+                        });
                     });
             }
             let height = columns
@@ -163,9 +162,62 @@ impl App {
                 let line = Stroke::new(1.0, palette.border);
                 column.painter().vline(top.x, top.y..=height, line);
             }
+            let places = columns.iter().map(|column| column.max_rect().x_range());
+            (places.collect::<Vec<_>>(), height)
         });
-        let (handle, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), SPLITTER), Sense::click());
+        let id = ui.scope_id().with("gauge details");
+        // How far the handle was dragged, while it is.
+        let pulled: f32 = ui.data(|data| data.get_temp(id)).unwrap_or(0.0);
+        let settled = if settings.gauge_details { DETAILS } else { 0.0 };
+        let open = (settled + pulled).clamp(0.0, DETAILS);
+        if open > 0.0 {
+            let size = vec2(ui.available_width(), open);
+            let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+            let line = Stroke::new(1.0, palette.border);
+            ui.painter().hline(area.x_range(), area.top(), line);
+            let processes = self.readings.processes.as_deref();
+            for (index, (column, resource)) in columns.iter().zip(&shown).enumerate() {
+                if index > 0 {
+                    let x = column.min;
+                    ui.painter().vline(x, bottom..=area.bottom(), line);
+                }
+                let rows = devices.rows(*resource, sample, processes);
+                for (row, (name, value)) in rows.iter().enumerate() {
+                    let top = area.top() + row as f32 * DETAIL;
+                    let place = Rect::from_x_y_ranges(*column, top..=top + DETAIL);
+                    if place.bottom() <= area.bottom() + 0.5 {
+                        detail(ui, place.shrink2(vec2(9.0, 0.0)), name, value);
+                    }
+                }
+            }
+        }
+        let size = vec2(ui.available_width(), SPLITTER);
+        // An id of its own keeps the focus when the rows above appear.
+        let (_, handle) = ui.allocate_space(size);
+        let response = ui.interact(handle, id.with("handle"), Sense::click_and_drag());
+        let response = response.on_hover_and_drag_cursor(CursorIcon::ResizeVertical);
+        if response.dragged() {
+            let pulled = pulled + response.drag_delta().y;
+            ui.data_mut(|data| data.insert_temp(id, pulled));
+        } else if pulled != 0.0 {
+            settings.gauge_details = open >= DETAILS / 2.0;
+            ui.data_mut(|data| data.remove::<f32>(id));
+            ui.ctx().request_repaint();
+        }
+        if response.has_focus() {
+            let filter = EventFilter {
+                vertical_arrows: true,
+                ..Default::default()
+            };
+            ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
+            ui.input(|input| {
+                if input.key_pressed(Key::ArrowDown) || input.key_pressed(Key::End) {
+                    settings.gauge_details = true;
+                } else if input.key_pressed(Key::ArrowUp) || input.key_pressed(Key::Home) {
+                    settings.gauge_details = false;
+                }
+            });
+        }
         let label = if settings.gauge_details {
             tr("Hide details of the gauges")
         } else {
@@ -183,21 +235,45 @@ impl App {
     fn chart(&mut self, ui: &mut Ui) {
         let palette = theme::palette(ui);
         let marks = self.captures.marks();
-        let (mut open_history, mut open_incident) = (false, None);
+        let (mut open_history, mut picked) = (false, None);
+        let (mut ask, asking) = (false, self.can_ask() && self.ask.open);
+        let ask_key = ui.ctx().format_shortcut(&ASK);
         let settings = &mut self.store.settings;
         let resources: Vec<Resource> = self.devices.shown().collect();
         header(ui, |ui| {
             ui.label(RichText::new(tr("Chart")).font(theme::semibold(15.0)));
             let before = (settings.chart, settings.chart_focus);
             let (mut kind, mut focus) = before;
+            let focus_on = |resource| tf!("Focus: {name}", name = self.devices.name(resource));
+            let selected = match settings.chart {
+                ChartKind::Focus => focus_on(settings.chart_focus),
+                other => tr(other.name()).into(),
+            };
             let kinds = egui::ComboBox::from_id_salt("chart type")
-                .selected_text(tr(settings.chart.name()))
+                .selected_text(selected)
                 .width(150.0)
                 .height(400.0)
                 .show_ui(ui, |ui| {
+                    // A list is never higher than 400 points, and all charts should show.
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.spacing_mut().button_padding.y = 3.0;
+                    ui.spacing_mut().interact_size.y = 26.0;
+                    let mut focus_help = "";
                     for (one, name, help) in ChartKind::ALL {
+                        if one == ChartKind::Focus {
+                            focus_help = tr(help);
+                            continue;
+                        }
                         ui.selectable_value(&mut kind, one, tr(name))
                             .on_hover_text(tr(help));
+                    }
+                    ui.separator();
+                    for resource in &resources {
+                        let chosen = kind == ChartKind::Focus && focus == *resource;
+                        let button = ui.selectable_label(chosen, focus_on(*resource));
+                        if button.on_hover_text(focus_help).clicked() {
+                            (kind, focus) = (ChartKind::Focus, *resource);
+                        }
                     }
                 })
                 .response
@@ -207,7 +283,7 @@ impl App {
             tour::place(ui.ctx(), Place::ChartType, both);
             egui::Popup::menu(&options)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| chart_options(ui, settings, &mut focus, &self.devices, &resources));
+                .show(|ui| chart_options(ui, settings, &self.devices, &resources));
             if before != (kind, focus) {
                 settings.show_chart(kind, focus);
                 settings.chart_collapsed = false;
@@ -215,21 +291,38 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let labels = [tr("Show chart"), tr("Hide chart")];
                 collapse(ui, labels, &mut settings.chart_collapsed);
-                let history = ui
-                    .button(tr("History"))
+                let names = [tr("Ask AI"), tr("Auto captures"), tr("History")];
+                // The drawings, the chevron and what is between the buttons.
+                let room = names
+                    .iter()
+                    .map(|name| {
+                        let font = FontId::proportional(13.0);
+                        let text = (*name).to_owned();
+                        let text = ui.painter().layout_no_wrap(text, font, Color32::WHITE);
+                        text.size().x + 46.0
+                    })
+                    .sum::<f32>()
+                    + 14.0;
+                let short = ui.available_width() < room;
+                let button = picture_button(ui, names[0], pictures::chat, [short, false, asking]);
+                ask = button.on_hover_text(ask_key).clicked();
+                picked = captures_menu(ui, &self.captures, settings.monitoring.capture, short);
+                let history = picture_button(ui, names[2], pictures::clock, [short, false, false])
                     .on_hover_text(tr("Look through the recording and longer trends"));
                 tour::place(ui.ctx(), Place::History, history.rect);
                 open_history = history.clicked();
-                if settings.monitoring.capture {
-                    open_incident = captures_menu(ui, &self.captures);
-                }
             });
         });
         if open_history {
             self.open_history(ui.ctx());
         }
-        if let Some(path) = open_incident {
-            self.open_incident(ui.ctx(), path);
+        if ask {
+            self.toggle_ask();
+        }
+        match picked {
+            Some(Picked::Incident(path)) => self.open_incident(ui.ctx(), path),
+            Some(Picked::Rules) => self.open_captures(ui.ctx()),
+            None => {}
         }
         let settings = &mut self.store.settings;
         if settings.chart_collapsed {
@@ -332,17 +425,53 @@ impl App {
     /// The search and the number of rows, from right to left.
     fn search_controls(&mut self, ui: &mut Ui, mut focus: bool) {
         let settings = &mut self.store.settings;
-        if !self.search.is_empty() && clear_button(ui, tr("Clear search")).clicked() {
-            self.search.clear();
-            focus = true;
+        let palette = theme::palette(ui);
+        let width = (ui.available_width() - 100.0).clamp(90.0, 276.0);
+        let (area, _) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
+        let focused = ui.memory(|memory| memory.has_focus(search_id()));
+        let line = if focused {
+            palette.accent
+        } else {
+            palette.border
+        };
+        let line = Stroke::new(1.0, line);
+        ui.painter()
+            .rect(area, 4, palette.card, line, egui::StrokeKind::Inside);
+        magnifier(
+            ui.painter(),
+            area.left_center() + vec2(14.0, 0.0),
+            palette.weak,
+        );
+        let clear = !self.search.is_empty();
+        let end = if clear { 26.0 } else { 6.0 };
+        if clear {
+            let place =
+                Rect::from_center_size(area.right_center() - vec2(14.0, 0.0), Vec2::splat(22.0));
+            let cross = ui
+                .interact(place, search_id().with("clear"), Sense::click())
+                .on_hover_text(tr("Clear search"));
+            cross.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr("Clear search")));
+            let color = if cross.hovered() || cross.has_focus() {
+                palette.text
+            } else {
+                palette.weak
+            };
+            pictures::cancel(ui.painter(), place.center(), color);
+            if cross.clicked() {
+                self.search.clear();
+                focus = true;
+            }
         }
-        let width = (ui.available_width() - 100.0).clamp(60.0, 260.0);
+        let inside = Rect::from_min_max(area.min + vec2(26.0, 4.0), area.max - vec2(end, 4.0));
         let search = TextEdit::singleline(&mut self.search)
             .id(search_id())
             .hint_text(tr("Search"))
-            .desired_width(width)
-            .margin(vec2(8.0, 5.0));
-        let search = ui.add(search);
+            .frame(Frame::NONE)
+            .margin(vec2(0.0, 1.0));
+        // Its room is taken already, so this must not move what comes next.
+        let search = ui
+            .new_child(egui::UiBuilder::new().max_rect(inside))
+            .put(inside, search);
         let search = search.accessible_name(tr("Search the list"));
         tour::place(ui.ctx(), Place::Search, search.rect);
         // Only now, as the field gives the focus up when a click is not in it.
@@ -507,12 +636,26 @@ impl App {
     }
 }
 
-/// What the rules noticed last. Returns an incident to open.
-fn captures_menu(ui: &mut Ui, captures: &Captures) -> Option<PathBuf> {
+/// What was chosen from the menu of captures.
+enum Picked {
+    Incident(PathBuf),
+    Rules,
+}
+
+/// What the rules noticed last, and the way to the rules.
+fn captures_menu(ui: &mut Ui, captures: &Captures, on: bool, short: bool) -> Option<Picked> {
     let mut open = None;
-    ui.menu_button(tr("Captures"), |ui| {
+    let button = picture_button(
+        ui,
+        tr("Auto captures"),
+        pictures::capture,
+        [short, true, false],
+    );
+    egui::Popup::menu(&button).show(|ui| {
         ui.set_min_width(260.0);
-        if captures.notes.is_empty() {
+        if !on {
+            ui.label(tr("Automatic captures are off."));
+        } else if captures.notes.is_empty() {
             ui.label(tr("The rules have not noticed anything yet."));
         }
         for note in &captures.notes {
@@ -525,30 +668,20 @@ fn captures_menu(ui: &mut Ui, captures: &Captures) -> Option<PathBuf> {
             };
             let button = egui::Button::new(format!("{when}  {} ({state})", note.text));
             if ui.add_enabled(path.is_some(), button).clicked() {
-                open = path.cloned();
+                open = path.cloned().map(Picked::Incident);
             }
+        }
+        ui.separator();
+        if ui.button(tr("Choose what is captured…")).clicked() {
+            open = Some(Picked::Rules);
         }
     });
     open
 }
 
-/// Which resources the chart shows, and which one Focus enlarges.
-fn chart_options(
-    ui: &mut Ui,
-    settings: &mut Settings,
-    focus: &mut Resource,
-    devices: &Devices,
-    resources: &[Resource],
-) {
+/// Which resources the chart shows.
+fn chart_options(ui: &mut Ui, settings: &mut Settings, devices: &Devices, resources: &[Resource]) {
     ui.set_min_width(170.0);
-    if settings.chart == ChartKind::Focus {
-        ui.label(RichText::new(tr("Focus")).strong());
-        for resource in resources {
-            let name = tf!("Focus: {name}", name = devices.name(*resource));
-            ui.radio_value(focus, *resource, name);
-        }
-        ui.separator();
-    }
     ui.label(RichText::new(tr("Resources")).strong());
     if matches!(
         settings.chart,
@@ -565,7 +698,7 @@ fn chart_options(
         // At least one stays, and the large one of Focus always does.
         let large = settings.chart == ChartKind::Focus && *resource == settings.chart_focus;
         let changeable = !show || (shown > 1 && !large);
-        let check = egui::Checkbox::new(&mut show, devices.name(*resource));
+        let check = Check::new(&mut show, devices.name(*resource));
         if ui.add_enabled(changeable, check).changed() {
             if show {
                 hidden.retain(|other| other != resource);
@@ -658,9 +791,10 @@ fn header(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
 }
 
 /// A name on the left and a value on the right, cut to the width of a gauge. A long name gives way to the value.
-fn detail(ui: &mut Ui, name: &str, value: &str) {
+fn detail(ui: &Ui, row: Rect, name: &str, value: &str) {
     let palette = theme::palette(ui);
-    let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 17.0), Sense::hover());
+    let id = ui.scope_id().with((row.left() as i32, row.top() as i32));
+    let response = ui.interact(row, id, Sense::hover());
     let layout = |text: &str, color: Color32, width: f32| {
         let mut job = LayoutJob::simple_singleline(text.into(), FontId::proportional(11.0), color);
         job.wrap = TextWrapping::truncate_at_width(width);
@@ -672,8 +806,9 @@ fn detail(ui: &mut Ui, name: &str, value: &str) {
     let room = row.width() - name_text.size().x - 8.0;
     let x = (row.right() - value_text.size().x).max(row.right() - room);
     let painter = ui.painter().with_clip_rect(row);
-    painter.galley(row.left_top(), name_text, palette.weak);
-    painter.galley(pos2(x, row.top()), value_text, palette.text);
+    let top = row.center().y - name_text.size().y / 2.0;
+    painter.galley(pos2(row.left(), top), name_text, palette.weak);
+    painter.galley(pos2(x, top), value_text, palette.text);
     let text = format!("{name}: {value}");
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
     response.on_hover_text(&text);

@@ -314,6 +314,7 @@ struct DiskActivity {
     users: Option<Box<[DiskUser]>>,
     active: Option<f32>,
     response_ms: Option<f64>,
+    queue: Option<f64>,
     temperature: Option<f32>,
     health: Option<DiskHealth>,
 }
@@ -551,6 +552,7 @@ impl SystemCollector {
                     write,
                     active: activity.and_then(|activity| activity.active),
                     response_ms: activity.and_then(|activity| activity.response_ms),
+                    queue: activity.and_then(|activity| activity.queue),
                     temperature: activity.and_then(|activity| activity.temperature),
                     health: activity.and_then(|activity| activity.health),
                     users: activity.and_then(|activity| activity.users.clone()),

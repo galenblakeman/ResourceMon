@@ -53,6 +53,7 @@ struct Counters {
     query: pdh::Query,
     gpu_engines: Option<pdh::Counter>,
     gpu_memory: Option<pdh::Counter>,
+    gpu_shared: Option<pdh::Counter>,
     page_file: Option<pdh::Counter>,
     /// Percent of the rated speed.
     processor_performance: Option<pdh::Counter>,
@@ -60,6 +61,7 @@ struct Counters {
     zones: Option<pdh::Counter>,
     disk_idle: Option<pdh::Counter>,
     disk_response: Option<pdh::Counter>,
+    disk_queue: Option<pdh::Counter>,
     kernel: Option<pdh::Counter>,
     committed: Option<pdh::Counter>,
     commit_limit: Option<pdh::Counter>,
@@ -76,6 +78,7 @@ impl Platform {
         let counters = pdh::Query::open().map(|query| Counters {
             gpu_engines: query.add(r"\GPU Engine(*)\Utilization Percentage"),
             gpu_memory: query.add(r"\GPU Adapter Memory(*)\Dedicated Usage"),
+            gpu_shared: query.add(r"\GPU Adapter Memory(*)\Shared Usage"),
             page_file: query.add(r"\Paging File(_Total)\% Usage"),
             processor_performance: query
                 .add(r"\Processor Information(_Total)\% Processor Performance"),
@@ -83,6 +86,7 @@ impl Platform {
             zones: query.add(r"\Thermal Zone Information(*)\High Precision Temperature"),
             disk_idle: query.add(r"\LogicalDisk(*)\% Idle Time"),
             disk_response: query.add(r"\LogicalDisk(*)\Avg. Disk sec/Transfer"),
+            disk_queue: query.add(r"\LogicalDisk(*)\Current Disk Queue Length"),
             kernel: query.add(r"\Processor Information(_Total)\% Privileged Time"),
             committed: query.add(r"\Memory\Committed Bytes"),
             commit_limit: query.add(r"\Memory\Commit Limit"),
@@ -166,6 +170,9 @@ impl Platform {
         read(&counters.gpu_memory, &mut |name, value| {
             loads.add_memory(name, value);
         });
+        read(&counters.gpu_shared, &mut |name, value| {
+            loads.add_shared(name, value);
+        });
         let mut page_file_percent = None;
         read(&counters.page_file, &mut |_, value| {
             page_file_percent = Some(value);
@@ -186,6 +193,10 @@ impl Platform {
         read(&counters.disk_response, &mut |name, value| {
             let disk = disks.entry(name.to_owned()).or_default();
             disk.response_ms = Some(value.max(0.0) * 1_000.0);
+        });
+        read(&counters.disk_queue, &mut |name, value| {
+            let disk = disks.entry(name.to_owned()).or_default();
+            disk.queue = Some(value.max(0.0));
         });
         for (volume, drive) in self.drives.read() {
             let disk = disks.entry(volume).or_default();

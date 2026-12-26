@@ -46,7 +46,7 @@ use crate::{
     dashboard::{NEXT_LIST, PREVIOUS_LIST},
     lang::tr,
     tf,
-    widgets::{default_button, dialog_open},
+    widgets::{Check, default_button, dialog_open},
 };
 
 const GUIDE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F1);
@@ -58,7 +58,7 @@ pub const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key
 const EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
 const HARDWARE: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::I);
-const ASK: KeyboardShortcut =
+pub const ASK: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::A);
 pub const SEARCH: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
 pub const PAUSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F8);
@@ -85,6 +85,9 @@ impl Readings {
         self.history.latest()
     }
 }
+
+/// The height of the longest menu.
+const MENU_ROOM: f32 = 230.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Dialog {
@@ -115,7 +118,7 @@ pub struct App {
     history: Option<HistoryWindow>,
     hardware: Option<HardwareWindow>,
     tests: Option<TestsWindow>,
-    ask: AskPanel,
+    pub ask: AskPanel,
     /// Whether the guide is open.
     guide: bool,
     tour: Option<Tour>,
@@ -434,7 +437,13 @@ impl App {
                     if self.store.settings.compact {
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
                         self.gauge_strip(ui);
-                        self.fit_compact(ui.ctx(), ui.cursor().top());
+                        // An open menu cannot leave the window, so the window makes room for it.
+                        let menu = if egui::Popup::is_any_open(ui.ctx()) {
+                            MENU_ROOM
+                        } else {
+                            0.0
+                        };
+                        self.fit_compact(ui.ctx(), ui.cursor().top() + menu);
                     } else {
                         self.dashboard(ui);
                     }
@@ -491,44 +500,28 @@ impl App {
         let (compact, mut on_top) = (self.store.settings.compact, self.store.settings.on_top);
         let mut chosen = compact;
         MenuBar::new().ui(ui, |ui| {
-            self.title.show_icon(ui);
-            if !compact {
-                self.menu_lists(ui, &mut open_preferences, &mut chosen, &mut on_top);
-                tour::place(ui.ctx(), tour::Place::Menus, ui.min_rect());
-            }
+            self.title.show_name(ui);
+            let first = ui.cursor().left();
+            self.menu_lists(ui, &mut open_preferences, &mut chosen, &mut on_top);
+            let lists = ui.min_rect().with_min_x(first);
+            tour::place(ui.ctx(), tour::Place::Menus, lists);
             free[0] = ui.cursor().left();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.title.reserve(ui);
-                let keep = Button::selectable(on_top, tr("Keep on top"));
-                let hint = tr("Keep the window on top of others");
-                if ui.add(keep).on_hover_text(hint).clicked() {
-                    on_top = !on_top;
-                }
-                let (name, help) = if compact {
-                    (tr("Full"), tr("Show the chart and activity again"))
-                } else {
-                    (tr("Compact"), tr("Show only the gauges"))
-                };
-                if ui.button(name).on_hover_text(help).clicked() {
-                    chosen = !compact;
-                }
-                if let Some(version) = self.updates.offer()
-                    && !compact
-                    && ui.button(tf!("Update to {version}", version)).clicked()
-                {
-                    self.dialog = Some(Dialog::About);
-                }
-                if !compact && self.store.settings.ask.on {
-                    let button = Button::selectable(self.ask.open, tr("Ask AI"));
-                    let hint = ui.ctx().format_shortcut(&ASK);
-                    if ui.add(button).on_hover_text(hint).clicked() {
-                        self.toggle_ask();
+                if let Some(version) = self.updates.offer() {
+                    let button = Button::new(tf!("Update to {version}", version)).truncate();
+                    if ui.add(button).clicked() {
+                        self.dialog = Some(Dialog::About);
                     }
                 }
                 free[1] = ui.cursor().right();
             });
         });
-        if chosen != compact {
+        // These are shown inside the window, where only the whole one has room for them.
+        if self.dialog.is_some() || self.tour.is_some() || self.export.is_some() {
+            chosen = false;
+        }
+        if chosen != self.store.settings.compact {
             self.set_compact(ui.ctx(), chosen);
         }
         if on_top != self.store.settings.on_top {
@@ -554,7 +547,7 @@ impl App {
     }
 
     /// Opens or closes the panel, or explains it as long as it is not set up.
-    fn toggle_ask(&mut self) {
+    pub fn toggle_ask(&mut self) {
         if self.store.settings.ask.on {
             self.ask.open = !self.ask.open;
         } else {
@@ -562,7 +555,13 @@ impl App {
         }
     }
 
-    fn can_ask(&self) -> bool {
+    /// Shows what is captured automatically.
+    pub fn open_captures(&mut self, ctx: &egui::Context) {
+        self.open_preferences().go(Section::Captures);
+        raise(ctx, "preferences");
+    }
+
+    pub fn can_ask(&self) -> bool {
         self.store.settings.ask.on && !self.store.settings.compact
     }
 
@@ -627,7 +626,6 @@ impl App {
         beside
     }
 
-    /// The menus. The compact view has no room for them to open.
     fn menu_lists(
         &mut self,
         ui: &mut Ui,
@@ -659,7 +657,8 @@ impl App {
             ui.radio_value(compact, false, tr("Full view"));
             ui.radio_value(compact, true, tr("Compact view"));
             ui.separator();
-            ui.checkbox(on_top, tr("Keep on top"));
+            ui.add(Check::new(on_top, tr("Keep on top")))
+                .on_hover_text(tr("Keep the window on top of others"));
             ui.separator();
             let shortcut = ui.ctx().format_shortcut(&HISTORY);
             let button = Button::new(tr("History")).shortcut_text(shortcut);
@@ -678,6 +677,9 @@ impl App {
             let shortcut = ui.ctx().format_shortcut(&ASK);
             let button = Button::new(tr("Ask AI")).shortcut_text(shortcut);
             if ui.add(button).clicked() {
+                if std::mem::take(compact) {
+                    self.ask.open = false;
+                }
                 self.toggle_ask();
             }
             if ui.button(tr("Performance tests")).clicked() {
@@ -1018,7 +1020,8 @@ impl App {
         };
         let closed = {
             let notice = self.keeper.storage().and_then(Storage::notice);
-            preferences.show(ui.ctx(), self.readings.history.latest(), notice)
+            let latest = self.readings.history.latest();
+            preferences.show(ui.ctx(), latest, notice, &mut self.updates)
         };
         if let Some(shortcut) = &preferences.recorded {
             let free = self.tray.is_free(shortcut);
@@ -1337,6 +1340,7 @@ mod tests {
                 name: "Main (C:)".into(),
                 active: Some(6.4),
                 response_ms: Some(0.4),
+                queue: Some(2.0),
                 total: 100 << 30,
                 available: 25 << 30,
                 read: Some(5e6),
@@ -1362,6 +1366,7 @@ mod tests {
                 usage: None,
                 memory_used: None,
                 memory_total: Some(8 << 30),
+                memory_shared: Some(1 << 30),
             }],
             apps: Apps::new(&processes),
             board: vec![BoardSensor {
@@ -1477,7 +1482,7 @@ mod tests {
     fn ask_ai_is_off_until_it_is_set_up_and_then_sits_beside_the_dashboard() {
         let mut harness = harness(vec![full(1.0, vec![process(1, "alpha", 5.0)])]);
         harness.run_steps(3);
-        assert!(harness.query_by_label("Ask AI").is_none());
+        assert!(harness.query_by_label("New chat").is_none());
         harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::A);
         harness.run_steps(3);
         assert!(harness.state().preferences.is_some());
@@ -1631,19 +1636,30 @@ mod tests {
     fn the_compact_view_shows_only_the_gauges() {
         let mut harness = harness(vec![full(0.0, vec![process(1, "alpha", 1.0)])]);
         harness.run_steps(2);
-        harness.get_by_label("Compact").click();
-        harness.run();
+        // Everything about the window is in one menu, with the same menus in both views.
+        let view = |harness: &mut Harness<'_, App>, choice: &str| {
+            harness.get_by_label("View").click();
+            harness.run();
+            let menu = harness.state().compact_height;
+            harness.get_by_label(choice).click();
+            harness.run();
+            menu
+        };
+        view(&mut harness, "Compact view");
         assert!(harness.query_by_label("alpha").is_none());
-        assert!(harness.query_by_label("File").is_none());
+        assert!(harness.query_by_label("File").is_some());
         assert!(harness.query_by_label_contains("CPU").is_some());
         let height = harness.state().compact_height.unwrap();
         assert!((100.0..220.0).contains(&height), "{height}");
         assert!(harness.state().store.settings.compact);
-        harness.get_by_label("Keep on top").click();
-        harness.run();
+        // The window makes room for the menu, and gives it back.
+        let with_menu = view(&mut harness, "Keep on top").unwrap();
+        assert!(with_menu >= height + MENU_ROOM, "{with_menu}");
         assert!(harness.state().store.settings.on_top);
-        harness.get_by_label("Full").click();
+        harness.key_press(Key::Escape);
         harness.run();
+        assert_eq!(harness.state().compact_height, Some(height));
+        view(&mut harness, "Full view");
         assert!(harness.query_by_label("alpha").is_some());
     }
 
@@ -1797,6 +1813,8 @@ mod tests {
                 .get_by_role_and_label(Role::Button, "Appearance")
                 .click();
             harness.run();
+            harness.get_by_label("Custom palettes").click();
+            harness.run();
             harness.get_by_label(button).click();
             harness.run();
             assert_eq!(harness.query_by_label("Palette name").is_some(), left == 1);
@@ -1813,14 +1831,45 @@ mod tests {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.state_mut().store.settings.gauge_details = true;
         harness.run();
-        harness.get_by_label("Utilization: Not reported");
-        harness.get_by_label("Memory: –");
+        harness.get_by_label_contains("VRAM: –");
         assert!(harness.query_by_label("0.0%").is_none());
 
         let mut harness = self::harness(vec![empty()]);
         harness.state_mut().store.settings.gauge_details = true;
         harness.run();
-        harness.get_by_label("Adapter: No supported GPU found");
+        for missing in ["VRAM: –", "Shared: –", "Latency: –", "Kernel: –"] {
+            harness.get_by_label(missing);
+        }
+    }
+
+    #[test]
+    fn the_details_of_the_gauges_open_with_keys_and_the_mouse() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Queue: 2").is_none());
+        harness.get_by_label("Show details of the gauges").focus();
+        harness.run();
+        harness.key_press(Key::ArrowDown);
+        harness.run();
+        harness.get_by_label("Queue: 2");
+        harness.key_press(Key::Home);
+        harness.run();
+        assert!(harness.query_by_label("Queue: 2").is_none());
+        harness.get_by_label("Show details of the gauges").click();
+        harness.run();
+        harness.get_by_label("Queue: 2");
+        // Pulled more than half of the way, it closes.
+        let handle = harness.get_by_label("Hide details of the gauges").rect();
+        let from = handle.center();
+        harness.drag_at(from);
+        harness.run();
+        harness.hover_at(from - vec2(0.0, 30.0));
+        harness.run();
+        harness.hover_at(from - vec2(0.0, 60.0));
+        harness.run();
+        harness.drop_at(from - vec2(0.0, 60.0));
+        harness.run();
+        assert!(!harness.state().store.settings.gauge_details);
     }
 
     #[test]
@@ -1830,8 +1879,7 @@ mod tests {
         let mut harness = harness(vec![snapshot]);
         harness.state_mut().store.settings.gauge_details = true;
         harness.run();
-        harness.get_by_label("Adapter: Test GPU");
-        assert!(harness.query_by_label("Memory: –").is_none());
+        harness.get_by_label("VRAM: –");
     }
 
     #[test]
@@ -2073,7 +2121,9 @@ mod tests {
             assert_eq!(activity(&harness), expected);
         }
         // From the compact view, it opens the whole one.
-        harness.get_by_label("Compact").click();
+        harness.get_by_label("View").click();
+        harness.run();
+        harness.get_by_label("Compact view").click();
         harness.run();
         harness.key_press_modifiers(Modifiers::CTRL, Key::Tab);
         harness.run();
@@ -2413,9 +2463,9 @@ mod tests {
             harness.get_by_label(to).click();
             harness.run_steps(3);
         };
-        choose(&mut harness, "Overlay", "Focus");
+        choose(&mut harness, "Overlay", "Focus: CPU");
         assert_eq!(settings(&harness), (ChartKind::Focus, 2));
-        choose(&mut harness, "Focus", "Overlay");
+        choose(&mut harness, "Focus: CPU", "Overlay");
         assert_eq!(settings(&harness), (ChartKind::Overlay, 5));
         harness.state_mut().store.settings.reset_charts();
         assert_eq!(settings(&harness), (ChartKind::Overlay, 2));
@@ -3034,7 +3084,7 @@ mod tests {
         let rule = settings.monitoring.rules.last().unwrap();
         assert!(settings.monitoring.capture && rule.on && rule.alert_only);
         assert_eq!(rule.program, "backup.exe");
-        harness.get_by_label("Captures").click();
+        harness.get_by_label("Auto captures").click();
         harness.run();
         harness.get_by_label("The rules have not noticed anything yet.");
     }

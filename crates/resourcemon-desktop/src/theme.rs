@@ -73,9 +73,9 @@ pub struct Palette {
     /// The empty part of a gauge.
     pub track: Color32,
     pub critical: Color32,
-    hover: Color32,
-    selected: Color32,
-    selected_text: Color32,
+    pub hover: Color32,
+    pub selected: Color32,
+    pub selected_text: Color32,
 }
 
 impl Palette {
@@ -281,6 +281,15 @@ fn grain(light: bool) -> ColorImage {
 fn translucent(color: Color32, opacity: u8) -> Color32 {
     let [red, green, blue, _] = color.to_array();
     Color32::from_rgba_unmultiplied(red, green, blue, opacity)
+}
+
+/// Black or white, whichever is easier to see on a color.
+pub fn on(color: Color32) -> Color32 {
+    if contrast(Color32::BLACK, color) >= contrast(Color32::WHITE, color) {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
 }
 
 fn contrast(one: Color32, other: Color32) -> f32 {

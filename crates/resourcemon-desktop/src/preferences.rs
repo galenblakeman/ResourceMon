@@ -7,9 +7,9 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Button, CentralPanel, Checkbox, Context, DragValue, Frame, Grid, Key, Layout,
-    Panel, Rect, RichText, ScrollArea, Sense, TextEdit, TextureHandle, Ui, Vec2, ViewportBuilder,
-    ViewportId, vec2,
+    self, Align, Button, CentralPanel, Context, DragValue, Frame, Grid, Key, Layout, Panel, Rect,
+    RichText, ScrollArea, Sense, TextEdit, TextureHandle, Ui, Vec2, ViewportBuilder, ViewportId,
+    vec2,
 };
 use resourcemon_core::{
     DiskSample, History, MAX_PROGRAMS, MAX_TARGETS, Metric, NetworkSample, Rule, SortKey,
@@ -26,22 +26,24 @@ use crate::{
     captures,
     chart::{Chart, ChartKind, Review},
     dashboard::{NEXT_LIST, PREVIOUS_LIST},
+    fields::{choice, heading, note, select, toggle},
     finishes::PALETTES,
     gauges::{self, Gauge},
     palettes::{self, Colors, CustomPalette, MAX_PALETTES},
-    picture,
+    picture, pictures,
     resources::{Devices, Resource},
     settings::{self, ChartPalette, Gauges, Monitoring, NO_DISK, Settings, StartView, Theme},
     theme::{self, Palette},
     tray,
-    widgets::{select, tab},
+    updates::Updates,
+    widgets::{self, Check, Draw, picture_button, tab},
 };
 use crate::{
     lang::{self, mark, tr},
     tf,
 };
 
-const SIZE: Vec2 = vec2(780.0, 720.0);
+const SIZE: Vec2 = vec2(780.0, 768.0);
 
 /// Under which Windows lists what starts at sign-in.
 #[cfg(windows)]
@@ -53,22 +55,37 @@ pub enum Section {
     Appearance,
     Devices,
     History,
-    Captures,
-    AskAi,
     #[cfg(windows)]
     Service,
+    Captures,
+    AskAi,
+    Updates,
+}
+
+/// The parts of Appearance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Charts,
+    Gauges,
+    Palettes,
 }
 
 impl Section {
-    const ALL: &[(Self, &str)] = &[
-        (Self::General, mark("General")),
-        (Self::Appearance, mark("Appearance")),
-        (Self::Devices, mark("Monitored devices")),
-        (Self::History, mark("History")),
-        (Self::Captures, mark("Automatic captures")),
-        (Self::AskAi, mark("Ask AI")),
+    /// In the order of WinMon.
+    const ALL: &[(Self, &str, Draw)] = &[
+        (Self::General, mark("General"), pictures::general),
+        (Self::Appearance, mark("Appearance"), pictures::appearance),
+        (Self::Devices, mark("Monitored devices"), pictures::devices),
+        (Self::History, mark("History"), pictures::clock),
         #[cfg(windows)]
-        (Self::Service, mark("Background service")),
+        (Self::Service, mark("Background service"), pictures::service),
+        (
+            Self::Captures,
+            mark("Automatic captures"),
+            pictures::capture,
+        ),
+        (Self::AskAi, mark("Ask AI"), pictures::chat),
+        (Self::Updates, mark("Updates"), pictures::update),
     ];
 }
 
@@ -89,8 +106,7 @@ pub struct Preferences {
     service: crate::service::ServicePage,
     ask: AskPage,
     section: Section,
-    /// Whether Appearance shows its gauges tab.
-    gauges: bool,
+    look: Look,
     /// Made-up readings for the previews.
     example: History,
     /// The settings file.
@@ -145,7 +161,7 @@ impl Preferences {
             service: Default::default(),
             ask: AskPage::default(),
             section: Section::General,
-            gauges: false,
+            look: Look::Charts,
             example: example(),
             path: path.map(Into::into),
             pictures: Vec::new(),
@@ -271,6 +287,7 @@ impl Preferences {
         ctx: &Context,
         sample: Option<&SystemSample>,
         notice: Option<String>,
+        updates: &mut Updates,
     ) -> Option<Closed> {
         self.notice = notice;
         let builder = ViewportBuilder::default()
@@ -296,7 +313,7 @@ impl Preferences {
                 });
                 if steps != 0 {
                     let mut all = Section::ALL.iter();
-                    let at = all.position(|(section, _)| *section == self.section);
+                    let at = all.position(|(section, ..)| *section == self.section);
                     let next = at.unwrap_or_default() as isize + steps;
                     self.go(Section::ALL[next.rem_euclid(Section::ALL.len() as isize) as usize].0);
                 }
@@ -310,7 +327,7 @@ impl Preferences {
             }
             let palette = theme::palette(ui);
             Panel::left("sections")
-                .exact_size(200.0)
+                .exact_size(216.0)
                 .resizable(false)
                 .frame(Frame::new().fill(palette.header).inner_margin(8))
                 .show(ui, |ui| self.sections(ui));
@@ -319,11 +336,15 @@ impl Preferences {
                 .frame(Frame::new().fill(palette.header).inner_margin(12))
                 .show(ui, |ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let size = vec2(96.0, 30.0);
                         // A picture or palettes may still be on their way.
                         let ready = !self.files.running();
-                        let button = Button::new(tr("Save")).min_size(size);
-                        save |= ui.add_enabled(ready, button).clicked();
+                        let button = |ui: &mut Ui, name, draw, first| {
+                            picture_button(ui, name, draw, [false, false, first])
+                        };
+                        let enabled = ui.add_enabled_ui(ready, |ui| {
+                            button(ui, tr("Save"), pictures::save, true)
+                        });
+                        save |= enabled.inner.clicked();
                         if save && ready {
                             let refused = self.check();
                             self.refused = refused.map(|(_, why)| why.into());
@@ -334,7 +355,7 @@ impl Preferences {
                                 closed = Some(Closed::Saved(Box::new(settings)));
                             }
                         }
-                        if ui.add(Button::new(tr("Cancel")).min_size(size)).clicked() {
+                        if button(ui, tr("Cancel"), pictures::cancel, false).clicked() {
                             closed = Some(Closed::Cancelled);
                         }
                         if let Some(refused) = &self.refused {
@@ -350,7 +371,7 @@ impl Preferences {
                 ScrollArea::vertical()
                     .id_salt(self.section as u8)
                     .auto_shrink(false)
-                    .show(ui, |ui| self.section(ui, sample));
+                    .show(ui, |ui| self.section(ui, sample, updates));
             });
             closed
         })
@@ -377,22 +398,56 @@ impl Preferences {
     }
 
     fn sections(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.y = 4.0;
-        for &(section, name) in Section::ALL {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let palette = theme::palette(ui);
+        for &(section, name, draw) in Section::ALL {
             let selected = self.section == section;
-            let button =
-                Button::selectable(selected, tr(name)).min_size(vec2(ui.available_width(), 36.0));
-            let button = ui.add(button);
+            let (name, size) = (tr(name), vec2(ui.available_width(), 40.0));
+            let (area, button) = ui.allocate_exact_size(size, Sense::click());
+            button.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, true, selected, name)
+            });
+            let (fill, color, font) = if selected {
+                let font = theme::semibold(13.0);
+                (palette.selected, palette.selected_text, font)
+            } else {
+                let fill = if button.hovered() {
+                    palette.hover
+                } else {
+                    egui::Color32::TRANSPARENT
+                };
+                (fill, palette.text, egui::FontId::proportional(13.0))
+            };
+            ui.painter().rect_filled(area, 4, fill);
+            if selected {
+                let bar =
+                    Rect::from_min_size(area.min + vec2(0.0, 6.0), vec2(3.0, area.height() - 12.0));
+                ui.painter().rect_filled(bar, 1.5, palette.accent);
+            }
+            if button.has_focus() {
+                let line = egui::Stroke::new(1.0, palette.accent);
+                let inside = egui::StrokeKind::Inside;
+                ui.painter().rect_stroke(area, 4, line, inside);
+            }
+            draw(ui.painter(), area.left_center() + vec2(20.0, 0.0), color);
             let on = match section {
                 Section::Captures => Some(self.draft.monitoring.capture),
                 Section::AskAi => Some(self.draft.ask.on),
                 _ => None,
             };
+            let mut job = egui::text::LayoutJob::simple(name.into(), font, color, 150.0);
+            if on.is_some() {
+                job.wrap.max_width = 122.0;
+            }
+            job.wrap.max_rows = 2;
+            let text = ui.painter().layout_job(job);
+            let at = area.left_center() + vec2(36.0, -text.size().y / 2.0);
+            ui.painter().galley(at, text, color);
             if let Some(on) = on {
                 let text = if on { tr("On") } else { tr("Off") };
-                let at = button.rect.right_center() - vec2(8.0, 0.0);
+                let at = area.right_center() - vec2(8.0, 0.0);
                 let font = egui::FontId::proportional(11.0);
-                let color = theme::palette(ui).weak;
+                let color = if selected { color } else { palette.weak };
                 ui.painter()
                     .text(at, egui::Align2::RIGHT_CENTER, text, font, color);
             }
@@ -402,11 +457,11 @@ impl Preferences {
         }
     }
 
-    fn section(&mut self, ui: &mut Ui, sample: Option<&SystemSample>) {
+    fn section(&mut self, ui: &mut Ui, sample: Option<&SystemSample>, updates: &mut Updates) {
         let name = Section::ALL
             .iter()
-            .find(|(section, _)| *section == self.section);
-        let name = name.map_or("", |(_, name)| tr(name));
+            .find(|(section, ..)| *section == self.section);
+        let name = name.map_or("", |(_, name, _)| tr(name));
         ui.label(RichText::new(name).font(theme::semibold(20.0)));
         ui.add_space(10.0);
         match self.section {
@@ -418,10 +473,58 @@ impl Preferences {
             Section::AskAi => self.ask.show(ui, &mut self.draft.ask),
             #[cfg(windows)]
             Section::Service => self.service.show(ui),
+            Section::Updates => {
+                choice(ui, tr("Installed version"), "", |ui| {
+                    ui.label(env!("CARGO_PKG_VERSION"));
+                });
+                updates.show(ui);
+                heading(ui, tr("Automatic checks"));
+                toggle(
+                    ui,
+                    tr("Check for updates once a day"),
+                    if update::is_release() {
+                        tr("Asks GitHub. Nothing about this computer is sent.")
+                    } else {
+                        tr("This one was built from source, so it never checks by itself.")
+                    },
+                    &mut self.draft.check_updates,
+                );
+            }
         }
     }
 
     fn general(&mut self, ui: &mut Ui) {
+        heading(ui, tr("Startup and notification area"));
+        #[cfg(windows)]
+        {
+            let note = self.sign_in_problem.as_deref();
+            let note = note.unwrap_or(tr("Only for you, and visible in the settings of Windows."));
+            toggle(
+                ui,
+                tr("Start when I sign in to Windows"),
+                note,
+                &mut self.sign_in[1],
+            );
+        }
+        choice(ui, tr("Startup view"), "", |ui| {
+            let view = &mut self.draft.start_view;
+            let selected = StartView::ALL.iter().find(|(choice, _)| choice == view);
+            let selected = selected.map_or("", |(_, name)| tr(name));
+            select(ui, tr("Startup view"), selected.into(), |ui| {
+                for (choice, name) in StartView::ALL {
+                    ui.selectable_value(view, choice, tr(name));
+                }
+            });
+        });
+        toggle(
+            ui,
+            tr("Minimize to the notification area"),
+            "",
+            &mut self.draft.to_tray,
+        );
+        heading(ui, tr("Keyboard shortcut"));
+        self.show_shortcut(ui);
+        ui.add_space(10.0);
         choice(ui, tr("Language"), "", |ui| {
             let system = tr("System default");
             // Speakers must find their language in every other one.
@@ -447,42 +550,6 @@ impl Preferences {
                 }
             });
         });
-        choice(ui, tr("Startup view"), "", |ui| {
-            let view = &mut self.draft.start_view;
-            let selected = StartView::ALL.iter().find(|(choice, _)| choice == view);
-            let selected = selected.map_or("", |(_, name)| tr(name));
-            select(ui, tr("Startup view"), selected.into(), |ui| {
-                for (choice, name) in StartView::ALL {
-                    ui.selectable_value(view, choice, tr(name));
-                }
-            });
-        });
-        #[cfg(windows)]
-        {
-            let note = self.sign_in_problem.as_deref();
-            let note = note.unwrap_or(tr("Only for you, and visible in the settings of Windows."));
-            toggle(
-                ui,
-                tr("Start when I sign in to Windows"),
-                note,
-                &mut self.sign_in[1],
-            );
-        }
-        toggle(
-            ui,
-            tr("Minimize to the notification area"),
-            "",
-            &mut self.draft.to_tray,
-        );
-        if update::is_release() {
-            toggle(
-                ui,
-                tr("Check for updates once a day"),
-                tr("Asks GitHub. Nothing about this computer is sent."),
-                &mut self.draft.check_updates,
-            );
-        }
-        self.show_shortcut(ui);
         if let Some(path) = &self.path {
             ui.add_space(8.0);
             let text = tf!("Saved in {file}", file = path.display());
@@ -590,26 +657,44 @@ impl Preferences {
 
     fn appearance(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for (gauges, name) in [(false, tr("Theme and charts")), (true, tr("Gauges"))] {
-                if tab(ui, name, self.gauges == gauges, 13.0).clicked() {
-                    self.gauges = gauges;
+            for (look, name) in [
+                (Look::Charts, tr("Theme and charts")),
+                (Look::Gauges, tr("Gauges")),
+                (Look::Palettes, tr("Custom palettes")),
+            ] {
+                if tab(ui, name, self.look == look, 13.0).clicked() {
+                    self.look = look;
+                    self.problem = None;
                 }
             }
         });
         ui.separator();
-        if self.gauges {
-            self.gauge_style(ui);
-        } else {
-            self.theme(ui);
-            let note = tr(
-                "Each chart view remembers its selected resources and time range. Reset takes effect when you save Preferences.",
-            );
-            toggle(
-                ui,
-                tr("Reset chart view settings"),
-                note,
-                &mut self.reset_charts,
-            );
+        match self.look {
+            Look::Gauges => self.gauge_style(ui),
+            Look::Palettes => {
+                self.custom_palettes(ui);
+                self.file_problem(ui);
+                self.preview(ui);
+            }
+            Look::Charts => {
+                self.theme(ui);
+                let note = tr(
+                    "Each chart view remembers its selected resources and time range. Reset takes effect when you save Preferences.",
+                );
+                toggle(
+                    ui,
+                    tr("Reset chart view settings"),
+                    note,
+                    &mut self.reset_charts,
+                );
+            }
+        }
+    }
+
+    fn file_problem(&self, ui: &mut Ui) {
+        if let Some(problem) = &self.problem {
+            let color = theme::palette(ui).critical;
+            ui.label(RichText::new(problem).color(color));
         }
     }
 
@@ -626,16 +711,23 @@ impl Preferences {
         }
         choice(ui, tr("Theme"), "", |ui| {
             let name = |theme| tr(&format!("{theme:?}")).to_owned();
+            let before = draft.theme;
             select(ui, tr("Theme"), name(draft.theme), |ui| {
                 for theme in Theme::ALL {
                     ui.selectable_value(&mut draft.theme, theme, name(theme));
                 }
             });
+            // Whoever had the palette of the theme gets the one of the new theme.
+            let old = theme::finish(before, ui.visuals().dark_mode).palette;
+            if draft.theme != before && draft.palette == old {
+                draft.palette = ChartPalette::Theme;
+            }
         });
+        let dark = ui.visuals().dark_mode;
         choice(ui, tr("Chart palette"), "", |ui| {
             let selected = match draft.custom() {
                 Some(custom) => custom.name.clone(),
-                None => palette_name(draft.palette).into(),
+                None => palette_name(draft.palette, draft.theme, dark),
             };
             select(ui, tr("Chart palette"), selected, |ui| {
                 let custom = draft.palettes.iter().map(|palette| Settings {
@@ -653,16 +745,18 @@ impl Preferences {
                     let selected = look.custom_palette == draft.custom_palette
                         && (look.custom().is_some() || look.palette == draft.palette);
                     let name = match look.custom() {
-                        Some(custom) => &custom.name,
-                        None => palette_name(look.palette),
+                        Some(custom) => custom.name.clone(),
+                        None => palette_name(look.palette, look.theme, dark),
                     };
                     ui.horizontal(|ui| {
                         let name = Button::selectable(selected, name).truncate();
-                        if ui.add_sized(vec2(150.0, 24.0), name).clicked() {
+                        if ui.add_sized(vec2(200.0, 24.0), name).clicked() {
                             chosen = Some((look.palette, look.custom_palette.clone()));
                             ui.close();
                         }
-                        swatches(ui, &look);
+                        let size = vec2(SWATCHES, 12.0);
+                        let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+                        swatches(ui, area.min, &look);
                     });
                 }
                 if let Some((palette, custom)) = chosen {
@@ -673,21 +767,29 @@ impl Preferences {
                     draft.custom_palette = custom;
                 }
             });
-            swatches(ui, draft);
+        });
+        choice(ui, "", "", |ui| {
+            let size = vec2(ui.available_width(), 12.0);
+            let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+            swatches(ui, area.min, draft);
         });
         let note = tr("Files and the limits of automatic captures stay in Celsius.");
-        toggle(
-            ui,
-            tr("Temperatures in Fahrenheit"),
-            note,
-            &mut draft.fahrenheit,
-        );
-        self.custom_palettes(ui);
+        choice(ui, tr("Temperature units"), note, |ui| {
+            let units = [(false, tr("Celsius (°C)")), (true, tr("Fahrenheit (°F)"))];
+            let chosen = units[usize::from(draft.fahrenheit)].1.to_owned();
+            select(ui, tr("Temperature units"), chosen, |ui| {
+                for (fahrenheit, name) in units {
+                    ui.selectable_value(&mut draft.fahrenheit, fahrenheit, name);
+                }
+            });
+        });
         self.background(ui);
-        if let Some(problem) = &self.problem {
-            let color = theme::palette(ui).critical;
-            ui.label(RichText::new(problem).color(color));
-        }
+        self.file_problem(ui);
+        self.preview(ui);
+    }
+
+    /// The chart as it would be, with made-up readings.
+    fn preview(&mut self, ui: &mut Ui) {
         ui.add_space(8.0);
         let draft = &self.draft;
         let finish = theme::finish(draft.theme, ui.visuals().dark_mode);
@@ -713,7 +815,7 @@ impl Preferences {
                 focus: Resource::Cpu,
                 sort: SortKey::Cpu,
             };
-            let size = vec2(ui.available_width(), 300.0);
+            let size = vec2(ui.available_width(), 220.0);
             chart.show(ui, size, &mut Review::default());
         });
         ui.label(RichText::new(tr("Example readings")).small().weak());
@@ -724,7 +826,7 @@ impl Preferences {
         let free = !self.files.running();
         choice(
             ui,
-            tr("Custom palettes"),
+            tr("Chart palettes"),
             tr("Files work in WinMon too."),
             |ui| {
                 let some = !self.draft.palettes.is_empty();
@@ -767,6 +869,30 @@ impl Preferences {
                 }
             },
         );
+        if self.draft.palettes.is_empty() {
+            note(
+                ui,
+                tr("There are no custom palettes yet. New starts from the current colors."),
+            );
+        }
+        let draft = &mut self.draft;
+        for palette in &draft.palettes {
+            let look = Settings {
+                theme: draft.theme,
+                custom_palette: palette.name.clone(),
+                palettes: vec![palette.clone()],
+                ..Default::default()
+            };
+            ui.horizontal(|ui| {
+                let selected = draft.custom_palette == palette.name;
+                let name = Button::selectable(selected, &palette.name).truncate();
+                if ui.add_sized(vec2(240.0, 28.0), name).clicked() {
+                    draft.custom_palette.clone_from(&palette.name);
+                }
+                let (area, _) = ui.allocate_exact_size(vec2(SWATCHES, 12.0), Sense::hover());
+                swatches(ui, area.min, &look);
+            });
+        }
         let chosen = &self.draft.custom_palette;
         let place = self.draft.palettes.iter();
         let place = place.clone().position(|palette| palette.name == *chosen);
@@ -911,6 +1037,7 @@ impl Preferences {
             .iter()
             .map(|disk| (&*disk.id, &*disk.name))
             .collect();
+        heading(ui, tr("Disk monitoring"));
         let first = ("", tr("First volume"));
         device(
             ui,
@@ -927,6 +1054,7 @@ impl Preferences {
             &disks,
             &mut draft.monitoring.second_disk,
         );
+        heading(ui, tr("Network"));
         let networks = sample.networks.iter();
         let networks: Vec<_> = networks
             .map(|network| (&*network.id, &*network.id))
@@ -939,6 +1067,10 @@ impl Preferences {
             &networks,
             &mut draft.monitoring.network,
         );
+        if cfg!(windows) {
+            probes(ui, &mut draft.monitoring);
+        }
+        heading(ui, "GPU");
         let gpus = sample.gpus.iter();
         let gpus: Vec<_> = gpus.map(|gpu| (&*gpu.id, &*gpu.name)).collect();
         device(
@@ -948,9 +1080,6 @@ impl Preferences {
             &gpus,
             &mut draft.monitoring.gpu,
         );
-        if cfg!(windows) {
-            probes(ui, &mut draft.monitoring);
-        }
         ui.add_space(8.0);
         let note =
             tr("A device that is not connected stays chosen and has no readings until it returns.");
@@ -958,6 +1087,7 @@ impl Preferences {
     }
 
     fn history(&mut self, ui: &mut Ui) {
+        heading(ui, tr("Recent history"));
         let note = tr("Detailed readings, held in memory.");
         choice(ui, tr("Keep readings for"), note, |ui| {
             let selected = minutes(self.draft.monitoring.history_minutes);
@@ -978,6 +1108,7 @@ impl Preferences {
             note,
             &mut self.draft.monitoring.keep_history,
         );
+        heading(ui, tr("Longer trends"));
         let note = tr(
             "One-minute averages and peaks for the longer trends in History. They name no \
             programs.",
@@ -1144,7 +1275,7 @@ impl Preferences {
                 let kinds = kinds();
                 let chosen = kinds.iter().find(|(metric, ..)| *metric == self.metric);
                 let before = self.metric;
-                select(
+                widgets::select(
                     ui,
                     tr("What to watch"),
                     chosen.map_or("", |kind| kind.1).into(),
@@ -1166,7 +1297,7 @@ impl Preferences {
                     if !known.contains(&self.program) {
                         self.program.clone_from(&known[0]);
                     }
-                    select(ui, tr("Address"), self.program.clone(), |ui| {
+                    widgets::select(ui, tr("Address"), self.program.clone(), |ui| {
                         for address in known {
                             ui.selectable_value(&mut self.program, address.clone(), address);
                         }
@@ -1262,7 +1393,7 @@ fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
     if rule.metric.is_named() {
         name = format!("{}: {name}", rule.program);
     }
-    ui.checkbox(&mut rule.on, &name);
+    ui.add(Check::new(&mut rule.on, &name));
     if rule.metric.has_limit() {
         let below = matches!(rule.metric, Metric::DiskSpace | Metric::SecondDiskSpace);
         let limit = DragValue::new(&mut rule.limit)
@@ -1285,7 +1416,7 @@ fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
     ui.add(seconds)
         .accessible_name(tf!("Duration of {name}", name));
     let free = !rule.metric.only_alerts();
-    let only = Checkbox::without_text(&mut rule.alert_only);
+    let only = Check::new(&mut rule.alert_only, "");
     ui.add_enabled(free, only)
         .accessible_name(tf!("Only alert about {name}", name));
     if rule.metric.is_named() {
@@ -1326,7 +1457,7 @@ fn probes(ui: &mut Ui, monitoring: &mut Monitoring) {
             let edit = TextEdit::singleline(&mut target)
                 .hint_text(tr("Host name or IP address"))
                 .char_limit(253)
-                .desired_width(220.0);
+                .desired_width(ui.available_width() - 8.0);
             if ui.add(edit).accessible_name(&label).changed() {
                 targets.resize(targets.len().max(index + 1), String::new());
                 targets[index] = target;
@@ -1369,50 +1500,31 @@ fn minutes(minutes: u32) -> String {
     }
 }
 
-fn palette_name(palette: ChartPalette) -> &'static str {
-    PALETTES
-        .iter()
-        .find(|colors| colors.palette == palette)
-        .map_or(tr("Match theme"), |colors| tr(colors.name))
-}
-
-/// A palette's colors as small squares.
-fn swatches(ui: &mut Ui, settings: &Settings) {
-    const SIZE: f32 = 12.0;
-    let colors = theme::swatches(ui, settings);
-    let (area, _) = ui.allocate_exact_size(vec2(6.0 * 16.0, SIZE), Sense::hover());
-    for (index, color) in (0_u8..).zip(colors) {
-        let corner = area.min + vec2(f32::from(index) * 16.0, 0.0);
-        ui.painter()
-            .rect_filled(Rect::from_min_size(corner, Vec2::splat(SIZE)), 3, color);
+/// The name of a palette. The one that follows the theme says which one that is now.
+fn palette_name(palette: ChartPalette, theme: Theme, dark: bool) -> String {
+    let named = |palette| PALETTES.iter().find(|colors| colors.palette == palette);
+    match named(palette) {
+        Some(colors) => tr(colors.name).into(),
+        None => {
+            let own = named(theme::finish(theme, dark).palette);
+            let name = own.map_or("", |colors| tr(colors.name));
+            tf!("{name} (theme default)", name)
+        }
     }
 }
 
-/// One setting. Its controls are added from right to left.
-fn choice(ui: &mut Ui, label: &str, note: &str, control: impl FnOnce(&mut Ui)) {
-    row(ui, label, note, 330.0, control);
-}
+/// The width of the swatches.
+const SWATCHES: f32 = 6.0 * 16.0;
 
-/// One setting that is on or off.
-fn toggle(ui: &mut Ui, label: &str, note: &str, on: &mut bool) {
-    row(ui, label, note, 70.0, |ui| {
-        ui.checkbox(on, "").accessible_name(label);
-    });
-}
-
-/// `width` is kept free for the controls.
-fn row(ui: &mut Ui, label: &str, note: &str, width: f32, control: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.set_min_height(38.0);
-        ui.vertical(|ui| {
-            ui.set_max_width((ui.available_width() - width).max(140.0));
-            ui.label(label);
-            if !note.is_empty() {
-                ui.label(RichText::new(note).small().weak());
-            }
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), control);
-    });
+/// A palette's colors as small squares.
+fn swatches(ui: &Ui, at: egui::Pos2, settings: &Settings) {
+    const SIZE: f32 = 12.0;
+    let colors = theme::swatches(ui, settings);
+    for (index, color) in (0_u8..).zip(colors) {
+        let corner = at + vec2(f32::from(index) * 16.0, 0.0);
+        ui.painter()
+            .rect_filled(Rect::from_min_size(corner, Vec2::splat(SIZE)), 3, color);
+    }
 }
 
 const EXAMPLE_SECONDS: f64 = 120.0;

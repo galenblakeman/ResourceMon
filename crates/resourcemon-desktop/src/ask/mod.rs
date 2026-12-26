@@ -6,6 +6,7 @@ mod keys;
 mod page;
 mod panel;
 mod provider;
+mod suggestions;
 mod talk;
 mod text;
 mod tools;
@@ -45,6 +46,8 @@ pub struct Ask {
     pub provider: Provider,
     /// The width of the panel.
     pub width: f32,
+    /// Whether answers tell what they cost.
+    pub show_tokens: bool,
     pub data: BTreeMap<Provider, Data>,
     pub connections: BTreeMap<Provider, Connection>,
 }
@@ -54,7 +57,8 @@ impl Default for Ask {
         Self {
             on: false,
             provider: Provider::Claude,
-            width: 340.0,
+            width: 400.0,
+            show_tokens: true,
             data: BTreeMap::new(),
             connections: BTreeMap::new(),
         }

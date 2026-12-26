@@ -2011,7 +2011,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
     }
     let graph = |places: &[usize]| {
         let keys = places.iter().map(|at| processes[*at].key);
-        recent.map_or_else(Vec::new, |recent| recent.cpu(keys))
+        recent.map_or_else(Vec::new, |recent| recent.values(SortKey::Cpu, keys))
     };
     let mut children = Vec::new();
     if group.services.len() > 1 {

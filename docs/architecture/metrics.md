@@ -41,8 +41,8 @@ The Linux and macOS columns describe what the `sysinfo` 0.40 source supports. Bo
 checked on real systems, except NVIDIA GPUs on Linux.
 
 In the process list, CPU, GPU and I/O are means of the last five seconds, as in WinMon, because readings of one second
-jump. The small charts show single readings, all on one scale. A group adds up its processes, except for GPU use, where
-it takes the busiest one.
+jump. The small charts show single readings of what the list is sorted by, all on one scale. A group adds up its
+processes, except for GPU use, where it takes the busiest one.
 
 ## Limits
 

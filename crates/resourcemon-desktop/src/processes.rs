@@ -24,6 +24,7 @@ use crate::{
     control::{Choice, Controls},
     dialog, format, pictures,
     popout::{self, PopOut},
+    resources::Resource,
     settings::ListChoices,
     theme, tour,
     widgets::{
@@ -70,8 +71,9 @@ const LEAVE_OUT: [SortKey; 6] = [
     SortKey::Gpu,
 ];
 
-/// Processor and GPU use, and bytes read and written per second. Not a number means unavailable.
-type Point = [f32; 4];
+/// Processor and GPU use, bytes read and written per second, and then what [`Recent::values`] names. Not a number means
+/// unavailable.
+type Point = [f32; 9];
 
 /// What the last minute was like for each running process.
 #[derive(Default)]
@@ -182,11 +184,17 @@ impl Recent {
             let mut points = before.remove(&process.key).unwrap_or_default();
             let usage = &mut process.usage;
             let or_missing = |value: Option<f64>| value.map_or(f32::NAN, |value| value as f32);
+            let value = |key: SortKey| or_missing(key.value(usage));
             points.push_back([
-                usage.cpu.unwrap_or(f32::NAN),
-                usage.gpu.unwrap_or(f32::NAN),
+                value(SortKey::Cpu),
+                value(SortKey::Gpu),
                 or_missing(usage.read),
                 or_missing(usage.write),
+                value(SortKey::Network),
+                value(SortKey::Memory),
+                value(SortKey::GpuMemory),
+                value(SortKey::Threads),
+                value(SortKey::Handles),
             ]);
             if points.len() > RECENT {
                 points.pop_front();
@@ -218,7 +226,7 @@ impl Recent {
                 .iter()
                 .filter_map(|points| points.iter().rev().nth(back));
             let usages: Vec<Usage> = points
-                .map(|[cpu, gpu, read, write]| Usage {
+                .map(|[cpu, gpu, read, write, ..]| Usage {
                     cpu: known(*cpu),
                     gpu: known(*gpu),
                     read: known(*read).map(f64::from),
@@ -235,14 +243,38 @@ impl Recent {
         moments
     }
 
-    /// The processor time of these processes together, the newest last. Not a number where none is known.
-    pub fn cpu(&self, keys: impl Iterator<Item = ProcessKey>) -> Vec<f32> {
+    /// What these processes used together of what the list is sorted by, the newest last. Processor time stands for a name
+    /// and an ID. Not a number where nothing is known.
+    pub fn values(&self, sort: SortKey, keys: impl Iterator<Item = ProcessKey>) -> Vec<f32> {
+        let parts = match sort {
+            SortKey::Name | SortKey::Pid | SortKey::Cpu => 0..1,
+            SortKey::Gpu => 1..2,
+            SortKey::Io => 2..4,
+            SortKey::Network => 4..5,
+            SortKey::Memory => 5..6,
+            SortKey::GpuMemory => 6..7,
+            SortKey::Threads => 7..8,
+            SortKey::Handles => 8..9,
+        };
+        // As in the column, the busiest process stands for all of them.
+        let join = if sort == SortKey::Gpu {
+            f32::max
+        } else {
+            |a, b| a + b
+        };
         let mut sums: Vec<f32> = Vec::new();
         for points in keys.filter_map(|key| self.processes.get(&key)) {
             sums.resize(sums.len().max(points.len()), f32::NAN);
-            for (sum, [cpu, ..]) in sums.iter_mut().zip(points.iter().rev()) {
-                if cpu.is_finite() {
-                    *sum = if sum.is_finite() { *sum + cpu } else { *cpu };
+            for (sum, point) in sums.iter_mut().zip(points.iter().rev()) {
+                for value in point[parts.clone()]
+                    .iter()
+                    .filter(|value| value.is_finite())
+                {
+                    *sum = if sum.is_finite() {
+                        join(*sum, *value)
+                    } else {
+                        *value
+                    };
                 }
             }
         }
@@ -646,7 +678,18 @@ impl ProcessPage {
         // The notes in the title of the first column need more room than the names.
         let history_width = (room - NOTES).clamp(HISTORY - 50.0, HISTORY);
         let right = Layout::right_to_left(Align::Center);
-        let color = theme::palette(ui).chart.cpu;
+        // The small charts show what the list is sorted by.
+        let charted = match self.query.sort {
+            SortKey::Name | SortKey::Pid => SortKey::Cpu,
+            key => key,
+        };
+        let color = theme::palette(ui).chart.of(match charted {
+            SortKey::Gpu | SortKey::GpuMemory => Resource::Gpu,
+            SortKey::Memory => Resource::Memory,
+            SortKey::Io => Resource::Disk,
+            SortKey::Network => Resource::Network,
+            _ => Resource::Cpu,
+        });
         let mut change = None;
         let below = ui.painter().add(Shape::Noop);
         let mut table = TableBuilder::new(ui)
@@ -664,7 +707,7 @@ impl ProcessPage {
             table = table.column(Column::exact(*width));
         }
         // All small charts have the same scale, so that they can be compared.
-        let mut peak = 1.0_f32;
+        let mut peak = 0.0_f32;
         let query = self.query.clone();
         let is_pinned = |row: &Row| query.pinned.contains(&processes[row.members[0]].name);
         let count = rows.shown.len() + usize::from(rows.others.is_some());
@@ -720,8 +763,11 @@ impl ProcessPage {
                 });
                 if history {
                     header.col(|ui| {
-                        ui.label(tr("History"))
-                            .on_hover_text(tr("CPU in the last 60 readings, all on one scale"));
+                        let help = tf!(
+                            "{name} in the last 60 readings, all on one scale. It follows the order of the list.",
+                            name = sort_name(charted)
+                        );
+                        ui.label(tr("History")).on_hover_text(help);
                     });
                 }
                 for (key, name, _) in &columns {
@@ -731,7 +777,7 @@ impl ProcessPage {
                 }
             })
             .body(|body| {
-                let mut charts: Vec<(egui::Painter, Color32, Vec<f32>)> = Vec::new();
+                let mut charts: Vec<(egui::Painter, Color32, Vec<f32>, egui::Response)> = Vec::new();
                 body.heterogeneous_rows(ranked.heights(count, ROW), |mut line| {
                     let Some(at) = ranked.at(line.index()) else {
                         ranked.line(&mut line, sort_name(query.sort));
@@ -775,14 +821,18 @@ impl ProcessPage {
                         }
                     });
                     if history {
-                        line.col(|ui| {
+                        let keys = row.members.iter().map(|index| processes[*index].key);
+                        let values = self.recent.values(charted, keys);
+                        peak = values.iter().copied().fold(peak, f32::max);
+                        let mut place = None;
+                        let (_, cell) = line.col(|ui| {
                             let area = ui.max_rect().shrink2(vec2(4.0, 6.0));
                             let color = on_selection(ui).unwrap_or(color);
-                            let keys = row.members.iter().map(|index| processes[*index].key);
-                            let values = self.recent.cpu(keys);
-                            peak = values.iter().copied().fold(peak, f32::max);
-                            charts.push((ui.painter().with_clip_rect(area), color, values));
+                            place = Some((ui.painter().with_clip_rect(area), color));
                         });
+                        if let Some((painter, color)) = place {
+                            charts.push((painter, color, values, cell));
+                        }
                     }
                     for (key, ..) in &columns {
                         let value = usage_text(*key, key.value(&row.usage));
@@ -812,8 +862,12 @@ impl ProcessPage {
                     });
                 });
                 // Drawn last, when the scale of all of them is known.
-                for (painter, color, values) in charts {
-                    small_chart(&painter, &values, RECENT, peak, color);
+                let top = chart_top(charted, peak);
+                let range = usage_text(charted, Some(top.into()));
+                let range = format!("{} · 0 – {range}", sort_name(charted));
+                for (painter, color, values, cell) in charts {
+                    small_chart(&painter, &values, RECENT, top, color);
+                    cell.on_hover_text(&range);
                 }
             });
         pinned_background(ui, below, table.inner_rect, pinned_area);
@@ -1539,6 +1593,14 @@ pub fn branch(ui: &mut Ui, open: Option<bool>) -> bool {
     response.clicked()
 }
 
+/// Where the scale of the small charts ends, a little above their `peak` as in WinMon.
+fn chart_top(sort: SortKey, peak: f32) -> f32 {
+    match sort {
+        SortKey::Cpu | SortKey::Gpu => ((peak * 11.0).ceil() / 10.0).clamp(0.1, 100.0),
+        _ => (peak * 1.1).max(1.0),
+    }
+}
+
 fn sort_name(key: SortKey) -> &'static str {
     match key {
         SortKey::Pid => "PID",
@@ -1767,12 +1829,56 @@ mod tests {
         recent.smooth(&mut [process(1, Some(1.0))], 0.0);
         recent.smooth(&mut [process(1, Some(2.0)), process(2, Some(5.0))], 1.0);
         let keys = [1, 2].map(|pid| process(pid, None).key);
-        assert_eq!(recent.cpu(keys.into_iter()), [1.0, 7.0]);
+        assert_eq!(recent.values(SortKey::Name, keys.into_iter()), [1.0, 7.0]);
         // The first pass knows no processor time.
         recent.smooth(&mut [process(3, None)], 2.0);
         recent.smooth(&mut [process(3, Some(4.0))], 3.0);
-        let new = recent.cpu([process(3, None).key].into_iter());
+        let new = recent.values(SortKey::Cpu, [process(3, None).key].into_iter());
         assert!(new[0].is_nan() && new[1] == 4.0, "{new:?}");
+    }
+
+    #[test]
+    fn small_charts_show_what_the_list_is_sorted_by() {
+        let mut two = [process(1, Some(1.0)), process(2, Some(2.0))];
+        for (process, n) in two.iter_mut().zip([1_u8, 2]) {
+            process.usage = Usage {
+                cpu: Some(n.into()),
+                gpu: Some(10.0 * f32::from(n)),
+                memory: Some(100 * u64::from(n)),
+                gpu_memory: Some(1_000 * u64::from(n)),
+                read: Some(0.25),
+                write: Some(0.5),
+                received: Some(3.0),
+                sent: None,
+                threads: Some(n.into()),
+                handles: Some(5 * u32::from(n)),
+            };
+        }
+        let keys = two.each_ref().map(|process| process.key);
+        let mut recent = Recent::default();
+        recent.smooth(&mut two, 0.0);
+        for (sort, both) in [
+            (SortKey::Cpu, 3.0),
+            // The busiest one, as in the column.
+            (SortKey::Gpu, 20.0),
+            (SortKey::Memory, 300.0),
+            (SortKey::GpuMemory, 3_000.0),
+            (SortKey::Io, 1.5),
+            (SortKey::Network, 6.0),
+            (SortKey::Threads, 3.0),
+            (SortKey::Handles, 15.0),
+        ] {
+            assert_eq!(recent.values(sort, keys.into_iter()), [both], "{sort:?}");
+        }
+        let tops = [
+            (SortKey::Cpu, 0.0),
+            (SortKey::Gpu, 99.0),
+            (SortKey::Memory, 0.0),
+        ];
+        assert_eq!(
+            tops.map(|(sort, peak)| chart_top(sort, peak)),
+            [0.1, 100.0, 1.0]
+        );
     }
 
     #[test]

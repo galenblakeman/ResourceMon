@@ -53,6 +53,12 @@ impl Running {
     }
 }
 
+/// Whether readings waited in the queue of the sampler. Between two questions nothing may run that empties it.
+fn is_old(snapshot: &Snapshot) -> bool {
+    let age = snapshot.system.time.and_then(|time| time.elapsed().ok());
+    age.is_some_and(|age| age >= STALE)
+}
+
 pub struct Live<F> {
     create: F,
     idle: Duration,
@@ -93,6 +99,7 @@ where
                 if let Some(latest) = &running.latest
                     && running.passes > 1
                     && running.received.elapsed() < STALE
+                    && !is_old(latest)
                 {
                     return Ok(latest.clone());
                 }
@@ -107,16 +114,16 @@ where
         work(&mut self.recent.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// Collects for some seconds, and shows every reading to `each`.
+    /// Collects for some seconds, and shows every reading to `each`, with its elapsed seconds in the recent history.
     pub async fn collect(
         &self,
         seconds: u32,
-        mut each: impl FnMut(&Snapshot),
+        mut each: impl FnMut(f64, &Snapshot),
     ) -> Result<(Snapshot, (f64, f64)), String> {
         let mut latest = self.snapshot().await?;
         let elapsed = || self.recent(|recent| recent.history.latest().map_or(0.0, |s| s.elapsed));
         let from = elapsed();
-        each(&latest);
+        each(from, &latest);
         loop {
             let to = elapsed();
             // A little less, because a reading can come early.
@@ -126,7 +133,7 @@ where
             sleep(Duration::from_millis(250)).await;
             let snapshot = self.snapshot().await?;
             if snapshot.system.elapsed != latest.system.elapsed {
-                each(&snapshot);
+                each(elapsed(), &snapshot);
                 latest = snapshot;
             }
         }
@@ -214,7 +221,29 @@ mod tests {
         assert_eq!(started.load(Ordering::SeqCst), 1);
         sleep(Duration::from_millis(2_200)).await;
         assert_eq!(ended.load(Ordering::SeqCst), 1);
-        assert!(live.snapshot().await.is_ok(), "it starts again");
+        // It starts again, and its seconds go on in the history.
+        let mut seen = Vec::new();
+        let each = |elapsed, _: &Snapshot| seen.push(elapsed);
+        let (_, (from, to)) = live.collect(1, each).await.unwrap();
+        assert!(from > 2.0, "{from}");
+        assert_eq!((seen[0], seen[seen.len() - 1]), (from, to));
+    }
+
+    #[tokio::test]
+    async fn readings_that_waited_are_not_the_present() {
+        struct Waited(u32);
+        impl Collector for Waited {
+            fn collect(&mut self) -> Snapshot {
+                self.0 += 1;
+                let mut snapshot = Snapshot::default();
+                snapshot.system.elapsed = self.0.into();
+                let age = Duration::from_secs(if self.0 < 4 { 60 } else { 0 });
+                snapshot.system.time = Some(std::time::SystemTime::now() - age);
+                snapshot
+            }
+        }
+        let live = Live::new(|| Waited(0));
+        assert_eq!(live.snapshot().await.unwrap().system.elapsed, 4.0);
     }
 
     #[tokio::test]

@@ -1,7 +1,6 @@
 //! The window with the tests. One runs at a time, beside the app, which goes on collecting.
 
 use std::{
-    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -403,12 +402,15 @@ impl TestsWindow {
                     });
                     return;
                 }
-                let setup = disk::Setup {
-                    drive: PathBuf::from(&*drive),
-                    blocks: self.size,
-                    passes: self.passes,
-                };
-                task.start(ctx, move || Ok(disk::run(&shared, &setup)));
+                let (blocks, passes) = (self.size, self.passes);
+                task.start(ctx, move || {
+                    let setup = disk::Setup {
+                        drive: resourcemon_collectors::mount_point(&drive),
+                        blocks,
+                        passes,
+                    };
+                    Ok(disk::run(&shared, &setup))
+                });
             }
             Page::Network => task.start(ctx, move || Ok(network::run(&shared))),
         }

@@ -60,13 +60,7 @@ impl Trends {
             self.finish()
         };
         self.minute = minute;
-        // A sample stands for the time since the one before, unless readings are missing in between.
-        let interval = interval.as_secs_f64();
-        let since = self.last.map(|last| elapsed - last);
-        let seconds = since
-            .filter(|since| *since > 0.0 && *since <= interval * 2.5)
-            .unwrap_or(interval);
-        self.last = Some(elapsed);
+        let seconds = crate::usage::seconds(self.last.replace(elapsed), elapsed, interval);
         for (measure, device, value) in readings {
             let Some(value) = value.filter(|value| value.is_finite()) else {
                 continue;

@@ -9,7 +9,9 @@ use resourcemon_collectors::{
     SystemCollector,
     background::{self, Board, Live, Processor, Publisher, Requests, Stop, Traffic},
 };
-use resourcemon_core::{Collector, ProcessSample, Sampler, Snapshot, SystemInfo, SystemSample};
+use resourcemon_core::{
+    Collector, ProcessSample, Sampler, SamplerStatus, Snapshot, SystemInfo, SystemSample,
+};
 use resourcemon_monitor::{Devices, Monitoring, recorder::Recorder};
 use resourcemon_storage::{Header, Storage};
 
@@ -201,15 +203,19 @@ fn work(stop: &Stop) -> Result<(), String> {
             if let Some(processes) = &snapshot.processes {
                 sources.keep(processes);
             }
-        });
+        })
     };
-    publish();
-    while !stop.wait(PUBLISH) {
-        publish();
+    let mut status = publish();
+    while status == SamplerStatus::Running && !stop.wait(PUBLISH) {
+        status = publish();
     }
     drop(sampler);
     record.close();
-    Ok(())
+    match status {
+        SamplerStatus::Running => Ok(()),
+        // Windows then starts the service again.
+        SamplerStatus::Stopped => Err("readings ended unexpectedly".into()),
+    }
 }
 
 #[cfg(test)]

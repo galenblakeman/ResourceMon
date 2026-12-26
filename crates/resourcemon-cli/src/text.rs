@@ -1045,7 +1045,7 @@ pub fn sample(answer: &Value) -> String {
             Some("memory_bytes" | "bytes") => {
                 format::bytes(value.as_f64().map(|value| value as u64))
             }
-            Some("io_bytes_per_second") => rate(value),
+            Some("io_bytes_per_second" | "network_bytes_per_second") => rate(value),
             Some("count") => value
                 .as_f64()
                 .map_or(format::MISSING.into(), |value| format!("{value:.0}")),

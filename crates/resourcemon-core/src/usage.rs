@@ -24,7 +24,7 @@ pub struct Used {
     /// Bytes from and to networks. `None` if nobody counted them.
     pub received: Option<f64>,
     pub sent: Option<f64>,
-    /// How many processes there were.
+    /// How many processes there were. Of several hours it is the most in one, because the same can run in each.
     pub processes: u32,
     /// When it last did something, in milliseconds since 1970.
     pub last: Option<i64>,
@@ -132,7 +132,7 @@ impl UsageTotals {
             join(&mut used.gpu, more.gpu);
             join(&mut used.received, more.received);
             join(&mut used.sent, more.sent);
-            used.processes = used.processes.saturating_add(more.processes);
+            used.processes = used.processes.max(more.processes);
             used.last = used.last.max(more.last);
         }
     }
@@ -211,6 +211,11 @@ impl UsageMeter {
         self.since = None;
         std::mem::take(&mut self.totals)
     }
+
+    /// Counts processes that still run once more, for another hour.
+    pub fn recount(&mut self) {
+        self.known.clear();
+    }
 }
 
 #[cfg(test)]
@@ -266,6 +271,14 @@ mod tests {
         // A computer that slept did not work for an hour.
         meter.observe(&sample(3_600.0, Some(50.0)), Some(&second), 4, SECOND);
         assert_eq!(meter.totals.seconds, 2.0);
+
+        let mut hours = meter.take();
+        meter.recount();
+        meter.observe(&sample(3_601.0, Some(50.0)), Some(&second), 4, SECOND);
+        assert_eq!(meter.totals.programs["a"].processes, 1);
+        hours.add(meter.take());
+        hours.add(hours.clone());
+        assert_eq!(hours.programs["a"].processes, 1, "the same in each hour");
     }
 
     #[test]

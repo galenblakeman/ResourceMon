@@ -122,6 +122,10 @@ impl Recent {
                 "timestamp_utc": note.time.map(format::utc),
                 "state": state,
                 "file": file.map(|file| file.to_string_lossy()),
+                "problem": match &note.outcome {
+                    Outcome::Failed(problem) => Some(problem),
+                    _ => None,
+                },
             })
         });
         let rule = &watch.rule;

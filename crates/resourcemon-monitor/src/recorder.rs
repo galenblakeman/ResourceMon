@@ -93,6 +93,9 @@ impl Recorder {
         let hour = time.div_euclid(3_600_000);
         if hour != self.hour || self.usage.totals.seconds >= SAVE_EVERY {
             self.save_usage();
+            if hour != self.hour {
+                self.usage.recount();
+            }
             self.hour = hour;
         }
         self.usage

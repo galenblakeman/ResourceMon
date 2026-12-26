@@ -932,8 +932,11 @@ impl<'a> Chart<'a> {
                 .position(|slot| slot.as_ref() == Some(&app.name));
             slot.unwrap_or(TOP)
         };
-        let parts = self.history.unbroken(plot.from, plot.to).into_iter();
+        let parts = self.history.unbroken(plot.from, plot.to);
         parts
+            .iter()
+            .flat_map(|part| part.split(|sample| !ranks(sample, key)))
+            .filter(|part| !part.is_empty())
             .map(|part| {
                 let column = |sample: &&SystemSample| (plot.x(sample.elapsed) / COLUMN).floor();
                 let columns = part.chunk_by(|a, b| column(a) == column(b));
@@ -1136,9 +1139,12 @@ impl<'a> Chart<'a> {
                     Some((self.slot_color(slot), title, value))
                 });
                 let rest = (self.palette.weak, others(Some(sample), slots), rest);
+                let known = ranks(sample, key);
                 named
                     .chain([rest])
-                    .map(|(color, name, value)| (color, name, usage_text(key, Some(value))))
+                    .map(|(color, name, value)| {
+                        (color, name, usage_text(key, known.then_some(value)))
+                    })
                     .collect()
             }
             ChartKind::Temperature => {
@@ -1469,6 +1475,13 @@ fn scale(peak: f64) -> f64 {
         .map(|step| step * magnitude)
         .find(|scale| *scale >= peak)
         .unwrap_or(peak)
+}
+
+/// Whether a sample knows what programs used. Without a list of processes it does not.
+fn ranks(sample: &SystemSample, key: SortKey) -> bool {
+    let apps = &sample.apps;
+    let mut apps = apps.top.iter().chain(&apps.rest);
+    apps.any(|app| app.value(key).is_some())
 }
 
 /// Names the processes of a sample that have no color of their own, with their number.

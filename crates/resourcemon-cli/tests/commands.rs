@@ -396,6 +396,32 @@ fn a_capture_ends_after_its_time() {
 }
 
 #[test]
+fn a_capture_that_cannot_be_saved_is_a_failure() {
+    use std::io::{BufRead, BufReader};
+
+    let folder = tempfile::tempdir().unwrap();
+    // Memory is always above this.
+    let arguments = "capture --metric memory --limit 1 --hold 1 --duration 4s";
+    let mut capture = Command::new(env!("CARGO_BIN_EXE_resourcemon"))
+        .args(arguments.split(' '))
+        .env("RESOURCEMON_SETTINGS", folder.path().join("settings.toml"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(capture.stderr.take().unwrap()).lines();
+    assert!(lines.next().unwrap().unwrap().starts_with("Watching"));
+    // Nothing can be saved into a file.
+    let captures = folder.path().join("captures");
+    let _ = fs::remove_dir(&captures);
+    fs::write(&captures, "").unwrap();
+    let rest: Vec<String> = lines.map(Result::unwrap).collect();
+    assert_eq!(capture.wait().unwrap().code(), Some(1), "{rest:?}");
+    let last = rest.last().unwrap();
+    assert!(last.contains("An incident was not saved"), "{rest:?}");
+}
+
+#[test]
 fn readings_go_to_csv_files() {
     let folder = with_history();
     let folder = folder.path();

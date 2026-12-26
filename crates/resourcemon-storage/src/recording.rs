@@ -23,6 +23,8 @@ const MAX_CONTENT: u64 = 256 << 20;
 const MAX_LINE: u64 = 1 << 20;
 /// Entries of one list in a sample, such as its volumes.
 const MAX_ENTRIES: usize = 4_096;
+/// Numbers of all samples together. The longest history of a computer with 512 processors has half as many.
+const MAX_NUMBERS: usize = 8_000_000;
 const MAX_NAME: usize = 1_024;
 /// Events of Windows in one file, as in WinMon.
 pub const MAX_EVENTS: usize = 500;
@@ -123,12 +125,16 @@ impl Recording {
         let header = lines.header()?;
         let mut names = Names::default();
         let mut samples: Vec<SystemSample> = Vec::new();
+        let mut numbers = 0;
         while let Some(line) = lines.next()? {
             if samples.len() == MAX_HISTORY_SAMPLES {
                 return Err(invalid("the recording has too many readings"));
             }
             let mut sample: SystemSample = serde_json::from_slice(line)?;
-            check(&sample)?;
+            numbers += check(&sample)?;
+            if numbers > MAX_NUMBERS {
+                return Err(invalid("the recording is too large"));
+            }
             let last = samples
                 .last()
                 .map_or(f64::NEG_INFINITY, |last| last.elapsed);
@@ -225,8 +231,9 @@ impl<R: Read> Lines<R> {
     }
 }
 
-/// Refuses readings that no collector makes and that calculations do not expect.
-fn check(sample: &SystemSample) -> io::Result<()> {
+/// Refuses readings that no collector makes and that calculations do not expect. Returns how many numbers and names
+/// there are.
+fn check(sample: &SystemSample) -> io::Result<usize> {
     let mut numbers: Vec<Option<f64>> = vec![
         Some(sample.elapsed),
         sample.cpu.clock_mhz,
@@ -296,6 +303,7 @@ fn check(sample: &SystemSample) -> io::Result<()> {
         sample.gpus.len(),
         sample.apps.top.len(),
     ];
+    let count = numbers.len() + names.len();
     // Earlier runs have negative elapsed seconds, but never by more than some years.
     let sane = numbers
         .into_iter()
@@ -303,7 +311,7 @@ fn check(sample: &SystemSample) -> io::Result<()> {
         .all(|number| number.is_finite() && number.abs() < 1e15)
         && names.iter().all(|name| name.len() <= MAX_NAME)
         && lists.iter().all(|entries| *entries <= MAX_ENTRIES);
-    sane.then_some(())
+    sane.then_some(count)
         .ok_or_else(|| invalid("the recording has impossible readings"))
 }
 
@@ -505,6 +513,22 @@ pub mod tests {
         let bomb = compressed(&(header.to_owned() + &" ".repeat(4 << 20)));
         assert!(bomb.len() < 1 << 16);
         assert!(problem(&bomb).contains("too large"));
+    }
+
+    #[test]
+    fn a_small_file_cannot_become_millions_of_devices() {
+        let mut text = "{\"format\":\"resourcemon-recording\",\"version\":1}\n".to_owned();
+        let disks = vec!["{}"; MAX_ENTRIES].join(",");
+        for second in 0..1_000 {
+            text += &format!("{{\"elapsed\":{second},\"disks\":[{disks}]}}\n");
+        }
+        let bomb = compressed(&text);
+        assert!(bomb.len() < 1 << 20, "{}", bomb.len());
+        assert!(problem(&bomb).contains("too large"));
+        // The longest history of a large server fits.
+        let mut large = sample(1.0);
+        large.cpu.logical = vec![1.0; 512];
+        assert!(check(&large).unwrap() * MAX_HISTORY_SAMPLES < MAX_NUMBERS);
     }
 
     #[test]

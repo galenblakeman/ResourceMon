@@ -180,6 +180,18 @@ impl Talk {
         }
     }
 
+    /// One that says nothing and goes on.
+    #[cfg(test)]
+    pub fn waiting() -> Self {
+        Self::with(
+            || {},
+            |thread| {
+                let _ = thread.allowed.recv();
+                Err(String::new())
+            },
+        )
+    }
+
     /// Answers a review.
     pub fn allow(&self, allowed: bool) {
         // Fails only when the thread has ended, which shows as an event.
@@ -237,6 +249,10 @@ impl Thread {
         };
         let mut wrote = false;
         loop {
+            // Reading can take a while, and nothing may be sent once the user has stopped it.
+            if self.stop.load(Ordering::Relaxed) {
+                return Err(tr("Stopped.").into());
+            }
             answer.requests += 1;
             let may_call = answer.requests < MAX_ROUNDS && answer.readings.len() < MAX_READINGS;
             let mut first = true;
@@ -485,6 +501,26 @@ mod tests {
         assert!(done(&events).readings.is_empty());
         let (_, requests) = ask(Data::Review, answers(), |_| true);
         assert!(requests[1].to_string().contains("busy.exe"));
+    }
+
+    #[test]
+    fn nothing_is_sent_after_a_stop_during_the_last_reading() {
+        let (address, serving) = serve(vec![(200, call())]);
+        let client = client(Provider::Claude, address, Some("key"));
+        let talk = Talk::with(
+            || {},
+            move |thread| thread.answer(client, busy, question(Data::Auto)),
+        );
+        let mut last = None;
+        for event in &talk.events {
+            if matches!(event, Event::Reads(_)) {
+                talk.stop.store(true, Ordering::Relaxed);
+            }
+            last = Some(event);
+        }
+        assert_eq!(serving.join().unwrap().len(), 1);
+        let stopped = matches!(last, Some(Event::Failed(problem)) if problem == "Stopped.");
+        assert!(stopped, "a second request was tried");
     }
 
     #[test]

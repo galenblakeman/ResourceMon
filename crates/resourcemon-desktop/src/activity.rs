@@ -8,7 +8,7 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Frame, Grid, Key, Label, Layout, Modal, Rect, RichText, ScrollArea, Sense, Stroke,
+    self, Align, Frame, Grid, Key, Label, Layout, Modal, Rect, RichText, ScrollArea, Sense,
     TextEdit, Ui, UiBuilder, vec2,
 };
 use egui_extras::{Column, TableBuilder};
@@ -32,8 +32,8 @@ use crate::{
     settings::ListChoices,
     theme,
     widgets::{
-        Check, Icons, actions_strip, actions_switch, choose, default_button, dialog_open, filters,
-        nothing_matches, select, sort_heading,
+        Check, Icons, actions_bar, actions_strip, actions_switch, choose, default_button,
+        dialog_open, filters, nothing_matches, select, sort_heading,
     },
 };
 use crate::{
@@ -880,6 +880,9 @@ impl Activity {
             for (period, name) in Period::ALL {
                 choose(ui, &mut self.period, period, tr(name));
             }
+            if matches!(self.period, Period::Days(_)) && !matches!(before.0, Period::Days(_)) {
+                self.ending = dates::today();
+            }
             if self.period == Period::Session {
                 let button = ui.button(tr("Reset"));
                 let button = button.on_hover_text(tr("Counts from now on. What is saved stays."));
@@ -1638,38 +1641,16 @@ impl ListPage {
             actions_strip(ui, &item.name, &item.detail, &mut self.actions_hidden);
             return None;
         }
-        let palette = theme::palette(ui);
         let mut event = None;
-        ui.add_space(4.0);
-        let frame = Frame::new()
-            .fill(palette.header)
-            .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(4)
-            .inner_margin(egui::Margin::symmetric(12, 6));
-        let bar = frame.show(ui, |ui| {
-            ui.visuals_mut().weak_text_color = Some(palette.header_weak);
-            ui.set_height(34.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                actions_switch(ui, &mut self.actions_hidden);
-                ui.menu_button(tr("More"), |ui| event = self.menu(ui, item, false));
-                if ui.button(tr("Copy details")).clicked() {
-                    ui.ctx().copy_text(as_text(item));
-                }
-                self.properties |= ui.button(tr("Properties")).clicked();
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    icons.show(ui, item.program.as_deref(), 24.0);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        let title = RichText::new(&item.name).font(theme::semibold(14.0));
-                        ui.add(Label::new(title).truncate());
-                        ui.add(Label::new(RichText::new(&item.detail).small().weak()).truncate());
-                    });
-                });
-            });
+        actions_bar(ui, |ui| {
+            actions_switch(ui, &mut self.actions_hidden);
+            ui.menu_button(tr("More"), |ui| event = self.menu(ui, item, false));
+            if ui.button(tr("Copy details")).clicked() {
+                ui.ctx().copy_text(as_text(item));
+            }
+            self.properties |= ui.button(tr("Properties")).clicked();
+            icons.show_named(ui, item.program.as_deref(), &item.name, &item.detail);
         });
-        let area = bar.response.rect;
-        let strip = egui::Rect::from_min_size(area.min, vec2(3.0, area.height()));
-        ui.painter().rect_filled(strip, 1, palette.accent);
         event
     }
 
@@ -2552,6 +2533,29 @@ mod tests {
         for (period, _) in &Period::ALL[1..] {
             assert!(period.hours(dates::today()).unwrap().is_ok());
         }
+    }
+
+    #[test]
+    fn a_period_of_days_begins_with_today() {
+        let long_ago = dates::days_before(dates::today(), 5);
+        let page = Activity {
+            ending: long_ago,
+            ..Default::default()
+        };
+        let mut harness = Harness::new_ui_state(
+            |ui, page: &mut Activity| {
+                page.usage_options(ui);
+            },
+            page,
+        );
+        harness.get_by_label("Day").click();
+        harness.run();
+        assert_eq!(harness.state().ending, dates::today());
+        // Between periods of days the chosen one stays.
+        harness.state_mut().ending = long_ago;
+        harness.get_by_label("7 days").click();
+        harness.run();
+        assert_eq!(harness.state().ending, long_ago);
     }
 
     #[test]

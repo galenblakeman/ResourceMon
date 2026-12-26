@@ -25,8 +25,32 @@ pub fn beside(folder: Option<&Path>) -> Option<Database> {
 }
 
 type Result<T> = std::result::Result<T, rusqlite::Error>;
+type Both<'a> = [Option<&'a Database>; 2];
 
-pub fn trends(databases: [Option<&Database>; 2], measure: &str, from: i64) -> Result<Vec<Trend>> {
+/// Reads both, or only the app's own if that of the service is damaged.
+fn read<T>(databases: Both<'_>, read: impl Fn(Both<'_>) -> Result<T>) -> Result<T> {
+    match read(databases) {
+        Err(error) if databases[1].is_some() => {
+            tracing::warn!("history together with that of the background service: {error}");
+            read([databases[0], None])
+        }
+        done => done,
+    }
+}
+
+pub fn trends(databases: Both<'_>, measure: &str, from: i64) -> Result<Vec<Trend>> {
+    read(databases, |databases| trends_of(databases, measure, from))
+}
+
+pub fn usage(databases: Both<'_>, from: i64, to: i64) -> Result<UsageTotals> {
+    read(databases, |databases| usage_of(databases, from, to))
+}
+
+pub fn growing(databases: Both<'_>) -> Result<Growing> {
+    read(databases, growing_of)
+}
+
+fn trends_of(databases: Both<'_>, measure: &str, from: i64) -> Result<Vec<Trend>> {
     let mut all = Vec::new();
     for database in databases.into_iter().flatten() {
         all.extend(database.trends(measure, from)?);
@@ -68,7 +92,7 @@ pub fn samples(own: Recording, service: Recording) -> Recording {
     whole
 }
 
-pub fn usage(databases: [Option<&Database>; 2], from: i64, to: i64) -> Result<UsageTotals> {
+fn usage_of(databases: Both<'_>, from: i64, to: i64) -> Result<UsageTotals> {
     let mut hours = Vec::new();
     for (place, database) in databases.iter().enumerate() {
         let Some(database) = database else { continue };
@@ -94,7 +118,7 @@ pub fn usage(databases: [Option<&Database>; 2], from: i64, to: i64) -> Result<Us
     Ok(totals)
 }
 
-pub fn growing(databases: [Option<&Database>; 2]) -> Result<Growing> {
+fn growing_of(databases: Both<'_>) -> Result<Growing> {
     let mut all = Growing::new();
     for database in databases.into_iter().flatten() {
         all.extend(database.growing()?);
@@ -197,5 +221,15 @@ mod tests {
             beside(Some(folder.path())).is_none(),
             "nothing is saved there"
         );
+
+        let broken = "DROP TABLE trends; CREATE TABLE trends (x); DROP TABLE hours;
+            CREATE TABLE hours (x); DROP TABLE lows; CREATE TABLE lows (x);";
+        let other = rusqlite::Connection::open(folder.path().join("service.db")).unwrap();
+        other.execute_batch(broken).unwrap();
+        assert!(service.trends("cpu", 0).is_err());
+        assert_eq!(trends(both, "cpu", 0).unwrap().len(), 2, "its own stay");
+        assert_eq!(usage(both, 0, 100).unwrap().busy, 1.0 + 2.0 + 4.0);
+        assert!(growing(both).unwrap().is_empty());
+        assert!(trends([Some(&service), None], "cpu", 0).is_err());
     }
 }

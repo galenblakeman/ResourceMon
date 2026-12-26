@@ -720,11 +720,11 @@ where
         let mut process = Vec::new();
         let (_, range) = self
             .live
-            .collect(seconds, |snapshot| {
+            .collect(seconds, |elapsed, snapshot| {
                 let found = list(snapshot)
                     .iter()
                     .find(|process| Some(process.key) == key);
-                process.extend(found.map(|found| (snapshot.system.elapsed, found.clone())));
+                process.extend(found.map(|found| (elapsed, found.clone())));
             })
             .await?;
         let settings = self.monitoring();
@@ -774,7 +774,7 @@ where
             None => recent::new_path(&self.saved()?.captures())?,
         };
         let _permit = permit(&self.recording)?;
-        let (last, range) = self.live.collect(seconds, |_| ()).await?;
+        let (last, range) = self.live.collect(seconds, |_, _| ()).await?;
         self.live
             .recent(|recent| {
                 recent::save(
@@ -871,21 +871,7 @@ where
         let app = filter(asked.app)?;
         let now = SystemTime::now();
         let at = asked.at_utc.as_deref().map(format::from_utc).transpose()?;
-        let ago = at.map(|at| {
-            now.duration_since(at)
-                .map_err(|_| "at_utc is in the future.".to_owned())
-        });
-        let ago = ago.transpose()?;
-        if ago.is_some_and(|ago| ago > 90 * DAY) {
-            return Err("at_utc must be at most 90 days ago.".into());
-        }
-        let (since, until) = match ago {
-            Some(ago) => (
-                ago + diagnosis::NEARBY,
-                ago.saturating_sub(diagnosis::NEARBY),
-            ),
-            None => (diagnosis::FAILURE_DAYS * DAY, Duration::ZERO),
-        };
+        let (since, until) = diagnosis::window(at, now)?;
         let events = Self::events(since, until).await?;
         // A freeze that goes on is not in the logs yet.
         let live = if freezes && at.is_none() && app.trim().is_empty() {
@@ -911,20 +897,14 @@ where
             (Some(_), Some(_)) => Err("Use either at_utc or file.".into()),
             (Some(at), None) => {
                 let (at, now) = (format::from_utc(&at)?, SystemTime::now());
-                let ago = now.duration_since(at);
-                let ago = ago.map_err(|_| "at_utc is in the future.")?;
-                if ago > 90 * DAY {
-                    return Err("at_utc must be at most 90 days ago.".into());
-                }
-                let since = ago + diagnosis::NEARBY;
-                let events = Self::events(since, ago.saturating_sub(diagnosis::NEARBY)).await;
-                let events = events.ok();
+                let (since, until) = diagnosis::window(Some(at), now)?;
+                let events = Self::events(since, until).await.ok();
                 diagnosis::past_with_events(&self.saved()?, at, now, events.as_ref())
             }
             (None, Some(file)) => diagnosis::incident(recording(&self.file(&file)?)?),
             (None, None) => {
                 // One reading says little.
-                let (last, (_, to)) = self.live.collect(4, |_| ()).await?;
+                let (last, (_, to)) = self.live.collect(4, |_, _| ()).await?;
                 let processors = last.info.logical_processors;
                 let devices = Devices::new(&self.monitoring(), &last.system);
                 self.live

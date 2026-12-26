@@ -1018,7 +1018,13 @@ fn capture(chosen: &Capture) -> Result<Value, String> {
         }
         recent.is_watching()
     })?;
-    Ok(report::now(recent.watch_status()))
+    let status = recent.watch_status();
+    let mut captures = status["captures"].as_array().into_iter().flatten();
+    // Those that are saved were told already.
+    match captures.find_map(|capture| capture["problem"].as_str()) {
+        Some(problem) => Err(format!("An incident was not saved: {problem}")),
+        None => Ok(report::now(status)),
+    }
 }
 
 /// Becomes true when someone stops this program. The second time ends it at once, with the usual code for that.
@@ -1097,13 +1103,8 @@ fn slowness(
     }
     match (at, file) {
         (Some(at), _) => {
-            let events = match now.duration_since(at) {
-                Ok(ago) if ago <= 90 * DAY => resourcemon_collectors::events(
-                    ago + diagnosis::NEARBY,
-                    ago.saturating_sub(diagnosis::NEARBY),
-                ),
-                _ => None,
-            };
+            let (since, until) = diagnosis::window(Some(at), now)?;
+            let events = resourcemon_collectors::events(since, until);
             diagnosis::past_with_events(&Saved::open()?, at, now, events.as_ref())
         }
         (None, Some(file)) => diagnosis::incident(recording(file)?),
@@ -1129,18 +1130,7 @@ fn failures(
     at: Option<SystemTime>,
     now: SystemTime,
 ) -> Result<Value, String> {
-    let ago = at.map(|at| {
-        now.duration_since(at)
-            .map_err(|_| "That time is in the future.")
-    });
-    let (since, until) = match ago.transpose()? {
-        Some(ago) if ago > 90 * DAY => return Err("Use a time in the last 90 days.".into()),
-        Some(ago) => (
-            ago + diagnosis::NEARBY,
-            ago.saturating_sub(diagnosis::NEARBY),
-        ),
-        None => (diagnosis::FAILURE_DAYS * DAY, Duration::ZERO),
-    };
+    let (since, until) = diagnosis::window(at, now)?;
     let events = events_between(since, until)?;
     let resources = |moment| match moment {
         // A freeze that goes on is not in the logs yet.

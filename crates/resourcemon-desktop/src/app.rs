@@ -1213,6 +1213,9 @@ impl App {
         let folder = self.store.path().and_then(Path::parent);
         self.captures.folder = folder.map(|folder| after.monitoring.incidents(folder));
         self.store.settings = after;
+        if !self.store.settings.ask.on {
+            self.ask.stop();
+        }
         if other_picture {
             self.around.picture = load_picture(ctx, &self.store);
         }

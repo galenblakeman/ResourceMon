@@ -444,6 +444,25 @@ pub fn collapse(ui: &mut Ui, [show, hide]: [&str; 2], collapsed: &mut bool, upwa
     }
 }
 
+/// The bar below a list for what is selected in it. `content` goes from right to left.
+pub fn actions_bar(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    let palette = theme::palette(ui);
+    ui.add_space(4.0);
+    let frame = Frame::new()
+        .fill(palette.header)
+        .stroke(Stroke::new(1.0, palette.border))
+        .corner_radius(4)
+        .inner_margin(egui::Margin::symmetric(12, 6));
+    let bar = frame.show(ui, |ui| {
+        ui.visuals_mut().weak_text_color = Some(palette.header_weak);
+        ui.set_height(34.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), content);
+    });
+    let area = bar.response.rect;
+    let strip = Rect::from_min_size(area.min, vec2(3.0, area.height()));
+    ui.painter().rect_filled(strip, 1, palette.accent);
+}
+
 /// The switch at the end of the bar below a list, or of the strip that stays when the bar is hidden. It has the same
 /// identity in both, so the keyboard focus stays on it.
 pub fn actions_switch(ui: &mut Ui, hidden: &mut bool) {
@@ -577,6 +596,25 @@ impl Icons {
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         ui.painter()
             .image(texture.id(), rect, whole, Color32::WHITE);
+    }
+
+    /// The end of the bar below a list: the icon of what is selected, and its name above what is known of it.
+    pub fn show_named(
+        &mut self,
+        ui: &mut Ui,
+        program: Option<&Program>,
+        name: &str,
+        details: &str,
+    ) {
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            self.show(ui, program, 24.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let name = RichText::new(name).font(theme::semibold(14.0));
+                ui.add(Label::new(name).truncate());
+                ui.add(Label::new(RichText::new(details).small().weak()).truncate());
+            });
+        });
     }
 }
 

@@ -27,8 +27,8 @@ use crate::{
     settings::ListChoices,
     theme, tour,
     widgets::{
-        Check, Icons, actions_strip, actions_switch, choose, default_button, dialog_open, filters,
-        nothing_matches, sort_heading,
+        Check, Icons, actions_bar, actions_strip, actions_switch, choose, default_button,
+        dialog_open, filters, nothing_matches, sort_heading,
     },
 };
 use crate::{
@@ -232,13 +232,15 @@ impl Recent {
         moments
     }
 
-    /// The processor time of these processes together, the newest last.
+    /// The processor time of these processes together, the newest last. Not a number where none is known.
     pub fn cpu(&self, keys: impl Iterator<Item = ProcessKey>) -> Vec<f32> {
         let mut sums: Vec<f32> = Vec::new();
         for points in keys.filter_map(|key| self.processes.get(&key)) {
-            sums.resize(sums.len().max(points.len()), 0.0);
-            for (sum, point) in sums.iter_mut().zip(points.iter().rev()) {
-                *sum += if point[0].is_finite() { point[0] } else { 0.0 };
+            sums.resize(sums.len().max(points.len()), f32::NAN);
+            for (sum, [cpu, ..]) in sums.iter_mut().zip(points.iter().rev()) {
+                if cpu.is_finite() {
+                    *sum = if sum.is_finite() { *sum + cpu } else { *cpu };
+                }
             }
         }
         sums.reverse();
@@ -879,54 +881,30 @@ impl ProcessPage {
             return None;
         }
         let mut action = None;
-        ui.add_space(4.0);
-        let frame = Frame::new()
-            .fill(palette.header)
-            .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(4)
-            .inner_margin(egui::Margin::symmetric(12, 6));
-        let bar = frame.show(ui, |ui| {
-            ui.visuals_mut().weak_text_color = Some(palette.header_weak);
-            ui.set_height(34.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                actions_switch(ui, &mut self.actions_hidden);
-                let end = match selected {
-                    Selected::Process(_) => tr("End process"),
-                    Selected::Program(_) => tr("End group"),
-                };
-                let button = Button::new(end).stroke(Stroke::new(1.0, palette.critical));
-                if ui.add_enabled(running, button).clicked() {
-                    action = Some(Action::End);
+        actions_bar(ui, |ui| {
+            actions_switch(ui, &mut self.actions_hidden);
+            let end = match selected {
+                Selected::Process(_) => tr("End process"),
+                Selected::Program(_) => tr("End group"),
+            };
+            let button = Button::new(end).stroke(Stroke::new(1.0, palette.critical));
+            if ui.add_enabled(running, button).clicked() {
+                action = Some(Action::End);
+            }
+            ui.menu_button(tr("More"), |ui| {
+                if let Some(chosen) = self.menu(ui, selected, processes) {
+                    action = Some(chosen);
                 }
-                ui.menu_button(tr("More"), |ui| {
-                    if let Some(chosen) = self.menu(ui, selected, processes) {
-                        action = Some(chosen);
-                    }
-                });
-                if ui.button(tr("Copy details")).clicked() {
-                    action = Some(Action::Copy);
-                }
-                if ui.button(tr("Properties")).clicked() {
-                    action = Some(Action::Properties);
-                }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    self.icons.show(
-                        ui,
-                        known.and_then(|process| process.program.as_deref()),
-                        24.0,
-                    );
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        let title = RichText::new(title).font(theme::semibold(14.0));
-                        ui.add(Label::new(title).truncate());
-                        ui.add(Label::new(RichText::new(details).small().weak()).truncate());
-                    });
-                });
             });
+            if ui.button(tr("Copy details")).clicked() {
+                action = Some(Action::Copy);
+            }
+            if ui.button(tr("Properties")).clicked() {
+                action = Some(Action::Properties);
+            }
+            let program = known.and_then(|process| process.program.as_deref());
+            self.icons.show_named(ui, program, &title, &details);
         });
-        let area = bar.response.rect;
-        let strip = Rect::from_min_size(area.min, vec2(3.0, area.height()));
-        ui.painter().rect_filled(strip, 1, palette.accent);
         action
     }
 
@@ -1491,7 +1469,8 @@ pub fn on_selection(ui: &Ui) -> Option<Color32> {
     ui.visuals().override_text_color
 }
 
-/// Fills the painter's area, which has room for so many `points`. The newest value is at the right.
+/// Fills the painter's area, which has room for so many `points`. The newest value is at the right. There is a gap where
+/// a value is not a number.
 pub fn small_chart(
     painter: &egui::Painter,
     values: &[f32],
@@ -1506,9 +1485,12 @@ pub fn small_chart(
         let x = area.left() + step * (first + index) as f32;
         pos2(x, area.bottom() - area.height() * (value / peak).min(1.0))
     };
-    let line: Vec<_> = values.iter().enumerate().map(point).collect();
-    painter.add(below(&line, area.bottom(), color.gamma_multiply(0.2)));
-    painter.add(Shape::line(line, Stroke::new(1.0, color)));
+    let values: Vec<_> = values.iter().enumerate().collect();
+    for part in values.split(|(_, value)| !value.is_finite()) {
+        let line: Vec<_> = part.iter().copied().map(point).collect();
+        painter.add(below(&line, area.bottom(), color.gamma_multiply(0.2)));
+        painter.add(Shape::line(line, Stroke::new(1.0, color)));
+    }
 }
 
 /// The arrow that opens or closes a branch, or its room where there is none. Returns whether it was clicked.
@@ -1752,6 +1734,11 @@ mod tests {
         recent.smooth(&mut [process(1, Some(2.0)), process(2, Some(5.0))], 1.0);
         let keys = [1, 2].map(|pid| process(pid, None).key);
         assert_eq!(recent.cpu(keys.into_iter()), [1.0, 7.0]);
+        // The first pass knows no processor time.
+        recent.smooth(&mut [process(3, None)], 2.0);
+        recent.smooth(&mut [process(3, Some(4.0))], 3.0);
+        let new = recent.cpu([process(3, None).key].into_iter());
+        assert!(new[0].is_nan() && new[1] == 4.0, "{new:?}");
     }
 
     #[test]

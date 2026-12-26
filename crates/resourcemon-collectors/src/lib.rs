@@ -6,6 +6,7 @@
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
@@ -491,16 +492,14 @@ impl SystemCollector {
             };
         }
         let percent = |value: f32| value.clamp(0.0, 100.0);
+        // Without its counters sysinfo says 0% or 100% on Windows. Ours come from the same place and tell.
+        let known = !cfg!(windows) || platform.kernel.is_some();
+        let processors = self.processors.cpus().iter().filter(|_| known);
         CpuSample {
             total: Some(self.processors.global_cpu_usage())
-                .filter(|value| value.is_finite())
+                .filter(|value| known && value.is_finite())
                 .map(percent),
-            logical: self
-                .processors
-                .cpus()
-                .iter()
-                .map(|cpu| percent(cpu.usage()))
-                .collect(),
+            logical: processors.map(|cpu| percent(cpu.usage())).collect(),
             clock_mhz,
             temperature: platform.temperature,
             power: platform.power,
@@ -569,7 +568,7 @@ impl SystemCollector {
             // macOS keeps these beside "/" on one disk, and each reports the activity and capacity of all of it.
             .filter(|disk| !disk.mount_point().starts_with("/System/Volumes"))
             .map(|disk| {
-                let id = shared(names, &disk.mount_point().to_string_lossy());
+                let id = shared(names, &without_user(&disk.mount_point().to_string_lossy()));
                 let usage = disk.usage();
                 let activity = platform::disk_key(disk).and_then(|key| activity.get(&key));
                 // Mounting reads a volume, so one that never counted a byte has no counters: a network or virtual one.
@@ -706,6 +705,38 @@ fn shared(names: &mut HashSet<Arc<str>>, name: &str) -> Arc<str> {
     name
 }
 
+/// The ID of a volume is where it is mounted. That can name a user, who must not be in answers and saved files.
+fn without_user(mount: &str) -> String {
+    // What is directly in the first two is a volume, and in the others a user.
+    let folders = [
+        ("/run/media/", false),
+        ("/media/", false),
+        ("/home/", true),
+        ("/Users/", true),
+    ];
+    for (folder, users) in folders {
+        if let Some(rest) = mount.strip_prefix(folder) {
+            return match rest.split_once('/') {
+                Some((_, rest)) => format!("{folder}~/{rest}"),
+                None if users => format!("{folder}~"),
+                None => mount.into(),
+            };
+        }
+    }
+    mount.into()
+}
+
+/// Where the volume with this ID is mounted. Can take a moment.
+pub fn mount_point(id: &str) -> PathBuf {
+    if !id.contains('~') {
+        return id.into();
+    }
+    let disks = available("disks", Disks::new_with_refreshed_list());
+    let mut places = disks.iter().flat_map(|disks| disks.iter());
+    let place = places.find(|disk| without_user(&disk.mount_point().to_string_lossy()) == id);
+    place.map_or_else(|| id.into(), |disk| disk.mount_point().into())
+}
+
 /// Windows labels volumes; elsewhere the mount point is the name people recognize.
 fn disk_name(label: &OsStr, mount: &Arc<str>) -> Arc<str> {
     if !cfg!(windows) {
@@ -715,5 +746,32 @@ fn disk_name(label: &OsStr, mount: &Arc<str>) -> Arc<str> {
     match label.to_string_lossy() {
         label if label.is_empty() => mount.into(),
         label => format!("{label} ({mount})").into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mount_point_names_no_user() {
+        for (mount, id) in [
+            ("/media/ann/Stick", "/media/~/Stick"),
+            ("/run/media/ann/My Stick/a", "/run/media/~/My Stick/a"),
+            ("/home/ann", "/home/~"),
+            ("/home/ann/data", "/home/~/data"),
+            ("/media/cdrom", "/media/cdrom"),
+            ("/home", "/home"),
+            ("/", "/"),
+            ("C:\\", "C:\\"),
+        ] {
+            assert_eq!(without_user(mount), id);
+        }
+        assert_eq!(mount_point("/mnt/data"), PathBuf::from("/mnt/data"));
+        // One that is gone by now.
+        assert_eq!(
+            mount_point("/media/~/none here"),
+            PathBuf::from("/media/~/none here")
+        );
     }
 }

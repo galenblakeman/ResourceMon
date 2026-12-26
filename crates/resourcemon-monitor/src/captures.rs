@@ -255,7 +255,12 @@ impl Captures {
             let thread = thread::spawn(move || {
                 let result = save(pending.header, &pending.path, &samples, read);
                 let folder = pending.path.parent().unwrap_or(Path::new(""));
-                let result = result.and_then(|()| forget_old(folder, kept));
+                // The new incident is saved, whatever happens to old ones.
+                if result.is_ok()
+                    && let Err(error) = forget_old(folder, kept)
+                {
+                    tracing::warn!("old incidents stay: {error}");
+                }
                 wake();
                 result
                     .map(|()| pending.path)
@@ -328,10 +333,15 @@ fn forget_old(folder: &Path, kept: usize) -> io::Result<()> {
         name.is_some_and(|name| name.starts_with(AUTOMATIC))
     };
     let files = files(folder)?.into_iter();
+    let mut result = Ok(());
     for (_, path) in files.filter(|(_, path)| automatic(path)).skip(kept) {
-        fs::remove_file(path)?;
+        // One that cannot be deleted does not keep the others.
+        match fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => result = Err(error),
+            _ => {}
+        }
     }
-    Ok(())
+    result
 }
 
 /// One file in the list of saved incidents.
@@ -924,6 +934,19 @@ mod tests {
             fs::write(folder.path().join(format!("{name}.{EXTENSION}")), "").unwrap();
         }
         fs::write(folder.path().join("capture-notes.txt"), "").unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let (_, second) = files(folder.path()).unwrap().swap_remove(2);
+            // Another program holds one of the old ones, which keeps no other.
+            let held = fs::File::options().read(true).share_mode(1).open(&second);
+            assert!(forget_old(folder.path(), 0).is_err());
+            assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 3);
+            drop(held);
+            for name in names {
+                fs::write(folder.path().join(format!("{name}.{EXTENSION}")), "").unwrap();
+            }
+        }
         forget_old(folder.path(), 1).unwrap();
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 3);
         assert_eq!(files(folder.path()).unwrap().len(), 2);

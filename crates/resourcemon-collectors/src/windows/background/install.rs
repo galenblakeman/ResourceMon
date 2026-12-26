@@ -17,8 +17,9 @@ use windows::{
             GENERIC_WRITE, HANDLE, HLOCAL, LocalFree, WIN32_ERROR,
         },
         Security::{
-            Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER,
-            TokenUser,
+            Authorization::{ConvertSidToStringSidW, SE_FILE_OBJECT, SetNamedSecurityInfoW},
+            DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
+            PROTECTED_DACL_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER, TokenUser,
         },
         Storage::FileSystem::{
             CREATE_ALWAYS, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_NONE,
@@ -31,11 +32,11 @@ use windows::{
                 SC_ACTION_RESTART, SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE,
                 SERVICE_ALL_ACCESS, SERVICE_AUTO_START, SERVICE_CONFIG_DELAYED_AUTO_START_INFO,
                 SERVICE_CONFIG_DESCRIPTION, SERVICE_CONFIG_FAILURE_ACTIONS,
-                SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, SERVICE_CONTROL_STOP,
-                SERVICE_DELAYED_AUTO_START_INFO, SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL,
-                SERVICE_FAILURE_ACTIONSW, SERVICE_QUERY_STATUS, SERVICE_REQUIRED_PRIVILEGES_INFOW,
-                SERVICE_RUNNING, SERVICE_STATUS, SERVICE_STOPPED, SERVICE_WIN32_OWN_PROCESS,
-                StartServiceW,
+                SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO,
+                SERVICE_CONTROL_STOP, SERVICE_DELAYED_AUTO_START_INFO, SERVICE_DESCRIPTIONW,
+                SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONS_FLAG, SERVICE_FAILURE_ACTIONSW,
+                SERVICE_QUERY_STATUS, SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING,
+                SERVICE_STATUS, SERVICE_STOPPED, SERVICE_WIN32_OWN_PROCESS, StartServiceW,
             },
             Threading::{GetCurrentProcess, OpenProcessToken},
         },
@@ -289,6 +290,10 @@ fn configure(service: &Handle) -> windows::core::Result<()> {
         lpsaActions: again.as_mut_ptr(),
         ..Default::default()
     };
+    // Otherwise Windows does so only after a crash, and not when the service says that it failed.
+    let also = SERVICE_FAILURE_ACTIONS_FLAG {
+        fFailureActionsOnNonCrashFailures: true.into(),
+    };
     for (kind, value) in [
         (SERVICE_CONFIG_DESCRIPTION, (&raw const about).cast()),
         (
@@ -300,6 +305,10 @@ fn configure(service: &Handle) -> windows::core::Result<()> {
             (&raw const rights).cast(),
         ),
         (SERVICE_CONFIG_FAILURE_ACTIONS, (&raw const again).cast()),
+        (
+            SERVICE_CONFIG_FAILURE_ACTIONS_FLAG,
+            (&raw const also).cast(),
+        ),
     ] {
         // SAFETY: each value has the type that belongs to its kind, and outlives the call.
         unsafe { ChangeServiceConfig2W(service.0, kind, Some(value)) }?;
@@ -357,10 +366,31 @@ fn directory(path: &Path, access: &str) -> windows::core::Result<()> {
     let path = wide(&path.to_string_lossy());
     // SAFETY: the path ends with zero, and it and the descriptor outlive the call.
     match unsafe { CreateDirectoryW(PCWSTR(path.as_ptr()), Some(&access.attributes())) } {
-        // Only an administrator can have made it.
-        Err(error) if is(&error, ERROR_ALREADY_EXISTS) => Ok(()),
+        // Only an administrator can have made it, but perhaps for another user.
+        Err(error) if is(&error, ERROR_ALREADY_EXISTS) => allow(&path, &access),
         done => done,
     }
+}
+
+/// Replaces who may use a folder and what is in it. The path ends with zero.
+fn allow(path: &[u16], access: &Access) -> windows::core::Result<()> {
+    let (mut present, mut defaulted) = Default::default();
+    let mut list = std::ptr::null_mut();
+    // SAFETY: the descriptor is valid, and all three variables outlive the call.
+    unsafe { GetSecurityDescriptorDacl(access.0, &mut present, &mut list, &mut defaulted) }?;
+    // SAFETY: the path ends with zero, and the list is a part of the descriptor. Both outlive the call.
+    unsafe {
+        SetNamedSecurityInfoW(
+            PCWSTR(path.as_ptr()),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            Some(list),
+            None,
+        )
+    }
+    .ok()
 }
 
 fn manager(access: u32) -> windows::core::Result<Handle> {
@@ -460,6 +490,13 @@ mod tests {
         place(&folder, &access, &access).unwrap();
         assert_eq!(fs::metadata(&program).unwrap().len(), own.len());
         assert!(saved.exists(), "a repair keeps the history");
+        // Another user installs it, and then the first one again.
+        let less = access.replace("FA", "0x1200a9");
+        place(&folder, &access, &less).unwrap();
+        assert!(fs::write(&saved, "changed").is_err());
+        assert_eq!(fs::read_to_string(&saved).unwrap(), "kept");
+        place(&folder, &access, &access).unwrap();
+        fs::write(&saved, "kept").unwrap();
 
         clear(&folder, false).unwrap();
         assert!(!program.exists() && saved.exists());

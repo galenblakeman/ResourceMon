@@ -8,7 +8,7 @@ use std::{
         mpsc::{self, Receiver, SyncSender},
     },
     thread::{self, JoinHandle},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use resourcemon_core::{
@@ -33,6 +33,8 @@ const QUEUE: usize = 32;
 /// The name of the database in its folder.
 pub const FILE: &str = "history.db";
 const ELSEWHERE: &str = "another ResourceMon that is running saves it";
+/// How long a run keeps history from the future. The clock can be wrong until the network corrects it.
+const SETTLING: Duration = Duration::from_secs(3_600);
 
 /// Processes whose memory kept growing, the largest growth first.
 pub type Growing = Vec<(ProcessKey, Growth)>;
@@ -197,8 +199,11 @@ impl Storage {
 
     fn send(&self, work: Work) {
         let Some(sender) = &self.sender else { return };
-        if let Err(mpsc::TrySendError::Full(_)) = sender.try_send(work) {
-            let problem = "Some history was not saved, because the disk did not answer in time.";
+        if let Err(mpsc::TrySendError::Full(work)) = sender.try_send(work) {
+            let problem = match work {
+                Work::Clear(_) => "Nothing was deleted, because the disk did not answer in time.",
+                _ => "Some history was not saved, because the disk did not answer in time.",
+            };
             set(&self.problems, |problems| {
                 problems.working = Some(problem.into());
             });
@@ -300,35 +305,26 @@ fn run(
     problems: &Shared,
     wake: &dyn Fn(),
 ) {
-    let mut opened = match open(folder) {
-        Ok((opened, aside)) => {
-            if let Some(aside) = aside {
-                let problem = format!(
-                    "Saved history was damaged. A new one was started, and the old file is now {aside}."
-                );
-                tracing::warn!("{problem}");
-                set(problems, |problems| problems.opening = Some(problem));
-            }
-            Some(opened)
-        }
-        Err(error) => {
-            tracing::warn!("history is not saved: {error}");
-            let problem = format!("History is not saved: {error}.");
-            set(problems, |problems| {
-                problems.elsewhere = error == ELSEWHERE;
-                problems.opening = Some(problem);
-            });
-            None
-        }
-    };
+    let started = Instant::now();
+    let mut opened = start(folder, problems);
     wake();
     while let Ok(work) = work.recv() {
+        // By now the other ResourceMon may have closed, or the folder may be back.
+        if opened.is_none() {
+            opened = start(folder, problems);
+        }
         // Without a database, dropping the work also ends the wait for its reply.
         let Some((database, _)) = &mut opened else {
+            if matches!(work, Work::Clear(_)) {
+                set(problems, |problems| {
+                    let why = problems.opening.as_deref().unwrap_or_default();
+                    problems.working = Some(format!("Nothing was deleted. {why}"));
+                });
+            }
             wake();
             continue;
         };
-        let result = perform(database, beside, work);
+        let result = perform(database, beside, work, started.elapsed() > SETTLING);
         if let Err(error) = &result {
             tracing::warn!("history: {error}");
         }
@@ -339,6 +335,33 @@ fn run(
         });
         wake();
     }
+}
+
+/// Opens the database, and notes what the user should know about that.
+fn start(folder: &Path, problems: &Shared) -> Option<(Database, File)> {
+    let (opened, problem, elsewhere) = match open(folder) {
+        Ok((opened, aside)) => {
+            let problem = aside.map(|aside| {
+                format!(
+                    "Saved history was damaged. A new one was started, and the old file is now {aside}."
+                )
+            });
+            (Some(opened), problem, false)
+        }
+        Err(error) => {
+            let problem = format!("History is not saved: {error}.");
+            (None, Some(problem), error == ELSEWHERE)
+        }
+    };
+    set(problems, |problems| {
+        // It is tried again and again.
+        if let Some(problem) = problem.as_ref().filter(|_| problems.opening != problem) {
+            tracing::warn!("{problem}");
+        }
+        problems.opening = problem;
+        problems.elsewhere = elsewhere;
+    });
+    opened
 }
 
 /// The database, and the lock that keeps a second ResourceMon from adding the same minutes again.
@@ -359,14 +382,21 @@ fn open(folder: &Path) -> Result<((Database, File), Option<String>), String> {
     Ok(((database, lock), aside))
 }
 
-fn perform(database: &mut Database, beside: Option<&Path>, work: Work) -> Result<(), String> {
+/// `settled` is whether the clock can be trusted to tell what is from the future.
+fn perform(
+    database: &mut Database,
+    beside: Option<&Path>,
+    work: Work,
+    settled: bool,
+) -> Result<(), String> {
     let text = |error: rusqlite::Error| error.to_string();
     let now = milliseconds(SystemTime::now());
+    let future = if settled { now } else { i64::MAX / 2 };
     let clean = |database: &Database| {
         let oldest = now - KEPT_SAMPLES.as_millis() as i64;
         let minutes = now / 60_000 - i64::from(KEPT_DAYS) * 24 * 60;
         let hours = now / 3_600_000 - i64::from(USAGE_DAYS) * 24;
-        database.clean(now, oldest, minutes, hours)
+        database.clean(future, oldest, minutes, hours)
     };
     match work {
         Work::Record(header, samples) => {
@@ -511,6 +541,18 @@ mod tests {
         }
     }
 
+    fn trend(minute: i64) -> Trend {
+        Trend {
+            minute,
+            device: "".into(),
+            average: 1.0,
+            least: 1.0,
+            most: 1.0,
+            peak: 0,
+            seconds: 1.0,
+        }
+    }
+
     #[test]
     fn samples_come_back_after_a_restart_in_order() {
         let folder = tempfile::tempdir().unwrap();
@@ -567,18 +609,7 @@ mod tests {
         let storage = Storage::open(folder.path(), None, || {});
         storage.record(header(), vec![sample(1.0, hours(2))]);
         let minute = milliseconds(now) / 60_000;
-        let trend = |minute| {
-            let trend = Trend {
-                minute,
-                device: "".into(),
-                average: 1.0,
-                least: 1.0,
-                most: 1.0,
-                peak: 0,
-                seconds: 1.0,
-            };
-            ("cpu", trend)
-        };
+        let trend = |minute| ("cpu", trend(minute));
         storage.save_trends(vec![trend(minute), trend(minute - 8 * 24 * 60)]);
         let restored = storage.restore(hours(9), now).recv_timeout(SOON).unwrap();
         assert!(restored.samples.is_empty());
@@ -616,6 +647,30 @@ mod tests {
         assert!(second.notice().unwrap().contains("another ResourceMon"));
         assert_eq!(second.problem(), None);
         assert_eq!(first.problem(), None);
+        second.clear(Kinds::default());
+        assert!(second.trends("cpu", 0).recv_timeout(SOON).is_err());
+        assert!(second.problem().unwrap().contains("Nothing was deleted"));
+        // It goes on once the first one has closed.
+        drop(first);
+        second.save_trends(vec![(
+            "cpu",
+            trend(milliseconds(SystemTime::now()) / 60_000),
+        )]);
+        assert_eq!(second.trends("cpu", 0).recv_timeout(SOON).unwrap().len(), 1);
+        assert_eq!((second.notice(), second.problem()), (None, None));
+    }
+
+    #[test]
+    fn a_wrong_clock_deletes_nothing_until_there_was_time_to_correct_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let ((mut database, _lock), _) = open(folder.path()).unwrap();
+        // This computer believes that it is long before the newest minutes.
+        let minute = milliseconds(SystemTime::now()) / 60_000 + 3 * 24 * 60;
+        let save = |minute| Work::Trends(vec![("cpu", trend(minute))]);
+        perform(&mut database, None, save(minute), false).unwrap();
+        assert_eq!(database.trends("cpu", 0).unwrap().len(), 1);
+        perform(&mut database, None, save(minute + 1), true).unwrap();
+        assert!(database.trends("cpu", 0).unwrap().is_empty());
     }
 
     #[test]

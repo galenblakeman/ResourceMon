@@ -360,7 +360,7 @@ impl Database {
             "NULL, NULL"
         };
         let sql = format!(
-            "SELECT program, sum(cpu), sum(io), sum(gpu), sum(processes), max(last), {traffic} FROM usage
+            "SELECT program, sum(cpu), sum(io), sum(gpu), max(processes), max(last), {traffic} FROM usage
             WHERE hour >= ?1 AND hour < ?2 GROUP BY program ORDER BY sum(cpu) DESC LIMIT ?3"
         );
         let mut query = self.connection.prepare(&sql)?;
@@ -488,8 +488,8 @@ impl Database {
         Ok(growing)
     }
 
-    /// Deletes recordings that ended before `recordings`, minutes before `trends` and hours before `usage`. Those from a future that a
-    /// wrong clock made up go too.
+    /// Deletes recordings that ended before `recordings`, minutes before `trends` and hours before `usage`. Those from
+    /// a future that a wrong clock made up go too, which is more than a day after `now`.
     pub fn clean(&self, now: i64, recordings: i64, trends: i64, usage: i64) -> Result<()> {
         let day = 24 * 60;
         let sql = "DELETE FROM recordings WHERE last < ?1 OR last > ?2";
@@ -708,7 +708,8 @@ mod tests {
         let a = both.programs["a"];
         assert_eq!((a.cpu, a.io, a.gpu), (5.0, 30.0, Some(1.0)));
         assert_eq!((a.received, a.sent), (Some(1.0), None));
-        assert_eq!((a.processes, a.last), (3, Some(5)));
+        // Two in one hour. Those of the next can be the same ones.
+        assert_eq!((a.processes, a.last), (2, Some(5)));
         assert_eq!(database.usage(101, 101).unwrap(), UsageTotals::default());
 
         database.clean(101 * 3_600_000, 0, 0, 101).unwrap();

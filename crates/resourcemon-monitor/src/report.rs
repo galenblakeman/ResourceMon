@@ -709,6 +709,7 @@ fn ranked_by(key: SortKey) -> &'static str {
         SortKey::Memory => "memory_bytes",
         SortKey::Io => "io_bytes_per_second",
         SortKey::Gpu => "gpu_percent",
+        SortKey::Network => "network_bytes_per_second",
         _ => "cpu_percent",
     }
 }
@@ -1665,6 +1666,18 @@ mod tests {
             "the last one is shorter"
         );
         let metrics = value["process"]["metrics"].as_array().unwrap();
+        for metric in metrics {
+            let expected = match metric["metric"].as_str().unwrap() {
+                "cpu" => "cpu_percent",
+                "gpu" => "gpu_percent",
+                "memory" => "memory_bytes",
+                "private-memory" | "gpu-memory" => "bytes",
+                "io" => "io_bytes_per_second",
+                "network" => "network_bytes_per_second",
+                _ => "count",
+            };
+            assert_eq!(metric["unit"], expected, "{metric}");
+        }
         let private = metrics.last().unwrap();
         assert_eq!(
             (&private["metric"], &private["average"]),

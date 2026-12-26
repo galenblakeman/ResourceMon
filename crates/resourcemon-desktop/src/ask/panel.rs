@@ -141,7 +141,7 @@ impl AskPanel {
         self.focus = true;
     }
 
-    fn stop(&mut self) {
+    pub fn stop(&mut self) {
         if self.talk.is_some() {
             self.finish(tr("Stopped."));
         }
@@ -326,7 +326,7 @@ impl AskPanel {
                             let tokens = around.ask.show_tokens;
                             ui.push_id(index, |ui| show_turn(ui, turn, tokens));
                         }
-                        self.review(ui, around.ask.provider);
+                        self.review(ui);
                         if let Some(rule) = self.show_rule(ui, around.devices) {
                             asked = Some(Asked::Rule(rule));
                         }
@@ -356,9 +356,11 @@ impl AskPanel {
         }
     }
 
-    /// Shows readings before they leave the computer.
-    fn review(&mut self, ui: &mut Ui, provider: Provider) {
-        let Some(readings) = &self.review else { return };
+    /// Shows readings before they leave the computer. They go to the provider that was asked, whatever is chosen by now.
+    fn review(&mut self, ui: &mut Ui) {
+        let (Some(readings), Some(((provider, ..), _))) = (&self.review, &self.talk) else {
+            return;
+        };
         let mut decided = None;
         card(ui, |ui| {
             let name = provider.name();
@@ -455,6 +457,7 @@ impl AskPanel {
             response.request_focus();
         }
         let (mut suggested, mut preferences) = (None, false);
+        let before = around.ask.data();
         ui.horizontal(|ui| {
             preferences = data_mode(ui, around.ask);
             let suggestions = menu_button(ui, tr("Suggestions"), tr("Suggestions"));
@@ -484,6 +487,13 @@ impl AskPanel {
                 }
             });
         });
+        // The question that is being answered still has the earlier choice.
+        if matches!(
+            (before, around.ask.data()),
+            (Data::Auto, Data::Review) | (Data::Auto | Data::Review, Data::Off)
+        ) {
+            self.stop();
+        }
         if let Some(question) = suggested {
             self.propose(question);
         }
@@ -931,6 +941,34 @@ mod tests {
         let panel = asking(vec![Event::Failed("No connection.".into())]);
         assert!(panel.chat.turns.is_empty());
         assert_eq!(panel.problem.as_deref(), Some("No connection."));
+    }
+
+    #[test]
+    fn a_review_names_who_was_asked_and_a_stricter_choice_ends_the_question() {
+        let panel = AskPanel {
+            chat: Chat {
+                id: 5,
+                turns: vec![turn("Claude · x")],
+            },
+            talk: Some((
+                (Provider::Claude, Connection::default(), true),
+                Talk::waiting(),
+            )),
+            review: Some(Vec::new()),
+            ..Default::default()
+        };
+        // Preferences were changed while the review waited.
+        let mut harness = harness(panel, Provider::OpenAi);
+        harness.run_steps(3);
+        harness.get_by_label("Send these readings to Claude?");
+        harness.get_by_label("Review every time").click();
+        harness.run_steps(3);
+        assert!(harness.state().panel.talk.is_some());
+        harness.get_by_label("No readings").click();
+        harness.run_steps(3);
+        let panel = &harness.state().panel;
+        assert!(panel.talk.is_none() && panel.review.is_none());
+        assert_eq!(panel.chat.turns[0].note, "Stopped.");
     }
 
     #[test]

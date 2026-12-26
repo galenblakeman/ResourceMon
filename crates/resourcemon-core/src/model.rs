@@ -353,10 +353,6 @@ impl MemorySample {
         percent(self.used, self.total)
     }
 
-    pub fn swap_percent(&self) -> Option<f32> {
-        percent(self.swap_used?, self.swap_total)
-    }
-
     pub fn committed_percent(&self) -> Option<f32> {
         percent(self.committed?, self.commit_limit?)
     }
@@ -390,14 +386,6 @@ impl GpuSample {
 }
 
 impl SystemSample {
-    pub fn disk_read(&self) -> Option<f64> {
-        sum(self.disks.iter().map(|disk| disk.read))
-    }
-
-    pub fn disk_write(&self) -> Option<f64> {
-        sum(self.disks.iter().map(|disk| disk.write))
-    }
-
     /// The interface carrying the most traffic.
     ///
     /// Interfaces must not be added up: virtual switches, bridges and VPNs repeat the traffic of the adapter below.
@@ -476,7 +464,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(memory.used_percent(), Some(25.0));
-        assert_eq!(memory.swap_percent(), None);
+        assert_eq!(MemorySample::default().used_percent(), None);
     }
 
     #[test]
@@ -489,7 +477,6 @@ mod tests {
     fn sums_skip_missing_values_but_do_not_invent_zero() {
         assert_eq!(sum([Some(1.0), None, Some(2.0)]), Some(3.0));
         assert_eq!(sum([None, None]), None);
-        assert_eq!(SystemSample::default().disk_read(), None);
     }
 
     #[test]

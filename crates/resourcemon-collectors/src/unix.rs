@@ -98,6 +98,7 @@ impl Platform {
                 .with_exe(UpdateKind::OnlyIfNotSet)
                 .without_tasks(),
         );
+        system.refresh_memory();
         PlatformSample {
             processes: (updated > 0).then(|| self.processes(system, first_pass, seconds)),
             gpus: self.gpus(),

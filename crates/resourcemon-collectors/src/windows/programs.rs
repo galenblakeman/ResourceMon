@@ -334,7 +334,8 @@ pub fn windowed() -> HashMap<u32, bool> {
                 size_of::<u32>() as u32,
             );
             IsWindowVisible(window).as_bool()
-                && GetWindowTextLengthW(window) > 0
+                // Windows asks one of our own for it, which waits for its thread. That one waits for this when the app closes.
+                && (pid == std::process::id() || GetWindowTextLengthW(window) > 0)
                 // Dialogs belong to another window.
                 && GetWindow(window, GW_OWNER).is_err()
         };
@@ -430,5 +431,37 @@ mod tests {
     fn lists_windows_without_failing() {
         // A machine without a desktop has none, so only the call itself is checked.
         assert!(!windowed().contains_key(&0));
+    }
+
+    #[test]
+    fn a_window_of_this_program_that_does_not_answer_holds_nothing_up() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP, WS_VISIBLE,
+        };
+        // SAFETY: the class belongs to Windows, and no pointer outlives the call.
+        let window = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                windows::core::w!("STATIC"),
+                windows::core::w!("ResourceMon test"),
+                WS_POPUP | WS_VISIBLE,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        // This thread owns the window and handles no messages while it waits.
+        let (done, found) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(windowed()));
+        let found = found.recv_timeout(std::time::Duration::from_secs(10));
+        // SAFETY: this thread made the window.
+        unsafe { DestroyWindow(window) }.unwrap();
+        assert!(found.unwrap().contains_key(&std::process::id()));
     }
 }

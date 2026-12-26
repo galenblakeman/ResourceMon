@@ -346,9 +346,25 @@ fn resources(saved: &Saved, at: SystemTime, now: SystemTime) -> Result<Value, St
 }
 
 /// How far around a time the logs are searched. A hang is written down only when the app is closed.
-pub const NEARBY: Duration = Duration::from_secs(300);
+const NEARBY: Duration = Duration::from_secs(300);
 /// Without a time, failures of so many days count.
-pub const FAILURE_DAYS: u32 = 30;
+const FAILURE_DAYS: u32 = 30;
+const DAY: Duration = Duration::from_secs(86_400);
+/// The logs are not searched further back.
+const OLDEST_DAYS: u32 = 90;
+
+/// How long ago the events begin and end that belong to a past moment, or to failures without one.
+pub fn window(at: Option<SystemTime>, now: SystemTime) -> Result<(Duration, Duration), String> {
+    let Some(at) = at else {
+        return Ok((FAILURE_DAYS * DAY, Duration::ZERO));
+    };
+    let ago = now.duration_since(at);
+    let ago = ago.map_err(|_| "That time is in the future.")?;
+    if ago > OLDEST_DAYS * DAY {
+        return Err(format!("Use a time in the last {OLDEST_DAYS} days."));
+    }
+    Ok((ago + NEARBY, ago.saturating_sub(NEARBY)))
+}
 
 fn apart(a: SystemTime, b: SystemTime) -> Duration {
     a.duration_since(b).unwrap_or_else(|error| error.duration())
@@ -376,7 +392,7 @@ fn happened<'a>(events: impl Iterator<Item = &'a Event>, at: SystemTime) -> Valu
 }
 
 /// Apps that crashed, or only those that stopped responding, and what else happened around the last time. `events` are
-/// those around `at`, or of [`FAILURE_DAYS`]. `resources` gets the moment that is looked at, if there is any.
+/// those in the [`window`]. `resources` gets the moment that is looked at, if there is any.
 pub fn failures(
     freezes: bool,
     app: &str,
@@ -401,7 +417,8 @@ pub fn failures(
     let shutdowns = shutdowns.filter(|event| event.kind == EventKind::LostPower);
     let shutdowns: Vec<SystemTime> = shutdowns.map(|event| event.time).collect();
     let lost = shutdowns.iter().copied().max();
-    let last = groups.first().map(|group| group.last);
+    // The first group is the one with the most failures, not the latest.
+    let last = groups.iter().map(|group| group.last).max();
     // A question about one app is not answered with the computer.
     let moment = at.or(last).or(lost.filter(|_| filter.is_empty()));
     let around = events.list.iter().filter(|event| event.failure.is_none());
@@ -768,6 +785,11 @@ mod tests {
             (Some(1), Some(events.list[0].time))
         );
 
+        let any = failures(false, "", None, &events, missing);
+        assert_eq!(any["failures"][0]["count"], 2, "the most frequent is first");
+        let latest = utc(Some(events.list[0].time));
+        assert_eq!(any["moment_utc"], latest, "but the latest one is looked at");
+
         let at = Some(events.list[3].time);
         let then = failures(false, "", at, &events, missing);
         assert_eq!(
@@ -787,5 +809,22 @@ mod tests {
                 .unwrap()
                 .starts_with("Check the name")
         );
+    }
+
+    #[test]
+    fn a_moment_must_be_in_the_last_days() {
+        let now = SystemTime::now();
+        let ago = |seconds| Some(now - Duration::from_secs(seconds));
+        let seconds = Duration::from_secs;
+        assert_eq!(window(ago(1_000), now), Ok((seconds(1_300), seconds(700))));
+        assert_eq!(window(ago(10), now), Ok((seconds(310), Duration::ZERO)));
+        assert_eq!(window(None, now), Ok((30 * DAY, Duration::ZERO)));
+        assert!(
+            window(ago(91 * 86_400), now)
+                .unwrap_err()
+                .contains("90 days")
+        );
+        let later = Some(now + seconds(1));
+        assert!(window(later, now).unwrap_err().contains("future"));
     }
 }

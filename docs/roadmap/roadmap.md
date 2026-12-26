@@ -145,8 +145,9 @@ Decided by the owner on 24 December 2026:
     right. Windows hands events over up to 2.2 seconds late, so they counted in the wrong second.
   - A second build asked for the events before each reading. They then came at most 0.95 seconds late, and 21 MB/s was shown as 8
     to 35. That was not enough.
-  - The service now sorts events by the time when they happened and publishes a second once it is complete, about one second
-    later. That is **not checked** in an installed service yet.
+  - A third build sorts events by the time when they happened and publishes a second once it is complete, about one second
+    later. The same 21 MB/s was then shown as 20.8 to 21.4, and 4.2 MB/s of traffic as 4.0 to 4.4, with the same totals. It took
+    11 ms of processor time per second and 27 MB of private memory. None of 40 temperatures was missing.
 
 ## The stages of phase A
 

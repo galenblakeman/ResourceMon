@@ -150,13 +150,16 @@ impl TestsWindow {
     ) -> bool {
         self.finish();
         let builder = ViewportBuilder::default()
+            .with_app_id("ResourceMon")
             .with_title(tr("ResourceMon Performance Tests"))
             .with_inner_size([860.0, 660.0])
             .with_min_inner_size([620.0, 480.0]);
         ctx.show_viewport_immediate(Self::id(), builder, |ui, _| {
             let palette = theme::palette(ui);
             let mut open = true;
-            if ui.input(told_to_close) {
+            let escape = ui.input(|input| input.key_pressed(Key::Escape))
+                && !eframe::egui::Popup::is_any_open(ui.ctx());
+            if escape || ui.input(told_to_close) {
                 if self.run.is_some() {
                     ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
                     self.closing = true;
@@ -455,7 +458,8 @@ impl TestsWindow {
                 let check = Check::new(&mut self.limited[index], name);
                 ui.add_enabled(known, check);
                 let slider = Slider::new(&mut self.limits[index], 40.0..=110.0).suffix(" °C");
-                ui.add_enabled(self.limited[index], slider.step_by(1.0));
+                ui.add_enabled(self.limited[index], slider.step_by(1.0))
+                    .accessible_name(name);
                 let text = match now[index] {
                     Some(_) => tf!(
                         "now {temperature}",

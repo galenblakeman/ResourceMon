@@ -137,6 +137,7 @@ impl PopOut {
     /// Shows the window. Returns whether it stays open.
     pub fn show(&mut self, ctx: &Context) -> bool {
         let builder = ViewportBuilder::default()
+            .with_app_id("ResourceMon")
             .with_title(format!("{} - ResourceMon", self.title))
             .with_inner_size([710.0, 450.0])
             .with_min_inner_size([550.0, 360.0])

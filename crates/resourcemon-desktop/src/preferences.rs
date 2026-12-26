@@ -291,6 +291,7 @@ impl Preferences {
     ) -> Option<Closed> {
         self.notice = notice;
         let builder = ViewportBuilder::default()
+            .with_app_id("ResourceMon")
             .with_title(tr("ResourceMon Preferences"))
             .with_inner_size(SIZE)
             .with_min_inner_size([560.0, 420.0]);

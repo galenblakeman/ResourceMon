@@ -12,7 +12,7 @@ sends nothing anywhere, unless you turn on the network probes, which ping up to 
 are only saved if you turn that on.
 
 **Status:** version 7.1.0, not released. Tests and readings pass on Windows and Linux, on x64 and ARM64.
-On Macs the tests last passed on 25 December 2026; two that failed there since are corrected, but not run there again. The window was measured on Windows 11 and on a Mac, and tried on Linux; see
+On Macs the tests last passed on 25 December 2026; two that failed there since are corrected, but not run there again. The window was measured on Windows 11, on a Mac and on Linux under X11; see
 [platforms](docs/architecture/metrics.md#platforms).
 
 ## Build and run

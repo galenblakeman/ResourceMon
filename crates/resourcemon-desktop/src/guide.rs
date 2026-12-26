@@ -17,6 +17,7 @@ pub fn id() -> ViewportId {
 /// Shows the window. Returns whether it stays open.
 pub fn show(ctx: &Context) -> bool {
     let builder = ViewportBuilder::default()
+        .with_app_id("ResourceMon")
         .with_title(tr("ResourceMon Guide"))
         .with_inner_size([620.0, 640.0])
         .with_min_inner_size([360.0, 300.0]);

@@ -51,6 +51,7 @@ impl HardwareWindow {
             });
         }
         let builder = ViewportBuilder::default()
+            .with_app_id("ResourceMon")
             .with_title(tr("ResourceMon Hardware Info"))
             .with_inner_size([720.0, 640.0])
             .with_min_inner_size([460.0, 360.0]);

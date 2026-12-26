@@ -253,8 +253,16 @@ fn paint(
     }
 }
 
+/// The window manager gets the end of a drag that it does, so for egui the button would stay down.
+#[cfg(any(not(windows), test))]
+fn hand_over(ctx: &egui::Context, command: ViewportCommand) {
+    ctx.send_viewport_cmd(command);
+    ctx.stop_dragging();
+    ctx.input_mut(|input| input.pointer = Default::default());
+}
+
 /// What the desktop does with its own title.
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 fn drag(ui: &Ui, row: Rect, free: [f32; 2], maximized: bool) {
     let area = Rect::from_x_y_ranges(free[0]..=free[1].max(free[0]), row.y_range());
     let response = ui.interact(area, Id::unique("title drag"), Sense::click_and_drag());
@@ -262,7 +270,7 @@ fn drag(ui: &Ui, row: Rect, free: [f32; 2], maximized: bool) {
         ui.ctx()
             .send_viewport_cmd(ViewportCommand::Maximized(!maximized));
     } else if response.drag_started() {
-        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        hand_over(ui.ctx(), ViewportCommand::StartDrag);
     }
     if maximized {
         return;
@@ -278,8 +286,7 @@ fn drag(ui: &Ui, row: Rect, free: [f32; 2], maximized: bool) {
     if let Some(direction) = at.and_then(|at| edge(window, at)) {
         ui.ctx().set_cursor_icon(cursor(direction));
         if pressed {
-            ui.ctx()
-                .send_viewport_cmd(ViewportCommand::BeginResize(direction));
+            hand_over(ui.ctx(), ViewportCommand::BeginResize(direction));
         }
     }
 }
@@ -332,6 +339,37 @@ mod tests {
         assert_eq!(at(1.0, 200.0), Some(ResizeDirection::West));
         assert_eq!(at(599.0, 1.0), Some(ResizeDirection::NorthEast));
         assert_eq!(at(300.0, 399.0), Some(ResizeDirection::South));
+    }
+
+    #[test]
+    fn the_title_can_be_dragged_again_without_a_release() {
+        let row = Rect::from_min_size(Pos2::ZERO, vec2(600.0, HEIGHT));
+        let mut harness = Harness::builder()
+            .with_size(row.size())
+            .build_ui(|ui| drag(ui, row, [0.0, 600.0], false));
+        let press = |pos| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        for round in 0..3 {
+            let from = pos2(200.0, 18.0);
+            harness.event(egui::Event::PointerMoved(from));
+            harness.event(press(from));
+            harness.step();
+            harness.event(egui::Event::PointerMoved(from + vec2(30.0, 0.0)));
+            let mut sent = Vec::new();
+            for _ in 0..3 {
+                harness.step();
+                let output = &harness.output().viewport_output[&egui::ViewportId::ROOT];
+                sent.extend(output.commands.clone());
+            }
+            let drags = sent
+                .iter()
+                .filter(|sent| **sent == ViewportCommand::StartDrag);
+            assert_eq!(drags.count(), 1, "{round}: {sent:?}");
+        }
     }
 
     #[test]

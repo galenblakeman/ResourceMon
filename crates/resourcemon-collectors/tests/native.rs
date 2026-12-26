@@ -93,6 +93,28 @@ fn reads_this_machine() {
 }
 
 #[test]
+fn a_busy_thread_shows_up_on_the_logical_processors() {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    let stop = AtomicBool::new(false);
+    let logical = thread::scope(|scope| {
+        scope.spawn(|| {
+            while !stop.load(Relaxed) {
+                std::hint::spin_loop();
+            }
+        });
+        let mut collector = SystemCollector::new().unwrap();
+        collector.collect();
+        thread::sleep(Duration::from_secs(1));
+        let logical = collector.collect().system.cpu.logical;
+        stop.store(true, Relaxed);
+        logical
+    });
+    // The system may move the thread from one to another.
+    assert!(logical.iter().sum::<f32>() > 50.0, "{logical:?}");
+}
+
+#[test]
 fn this_program_does_not_end_itself() {
     let own = resourcemon_core::ProcessKey {
         pid: std::process::id(),

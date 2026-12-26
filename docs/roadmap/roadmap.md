@@ -33,9 +33,8 @@ For it:
 
 Against it, or unknown:
 
-- On Linux the window has had one short trial, without measurements. On a Mac it was tried and measured on 26 December 2026:
-  see [platforms](../architecture/metrics.md#platforms). Long runs on both, and memory and processor time on Linux, are the
-  largest open question.
+- On a Mac and on Linux under X11 the window was tried and measured on 26 December 2026:
+  see [platforms](../architecture/metrics.md#platforms). Long runs on both, and Wayland, are the largest open question.
 - WinMon is about 259,000 lines. A rewrite is a long project, and most of its value is in history, incidents and
   per-app network data, which this prototype does not test.
 - egui looks the same everywhere, not native, and its minor releases break code.
@@ -76,8 +75,8 @@ Decided by the owner on 24 December 2026:
   history is short on purpose, because whole lists are large.
 - **Saved usage** is kept by the hour, so that days follow the local calendar. Where a time zone is not a whole hour
   from universal time, a day begins up to 45 minutes off.
-- **macOS** has only Usage of these four lists, and it was looked at there. Linux also has Connections; neither was looked at
-  there.
+- **macOS** has only Usage of these four lists, and it was looked at there. Linux also has Connections, which had as many
+  sockets as `ss`.
 
 ## Phase D
 
@@ -89,7 +88,8 @@ Decided by the owner on 24 December 2026:
   memory as WinMon does, the six largest had the same amounts too. Both diagnoses found nothing at its limit.
 - **Checked on a Mac** on 26 December 2026: all five lists of the monitor in a real terminal. It opened at the end of the
   processes, which is corrected.
-- **Not checked:** the monitor in a terminal on Linux.
+- **Checked on Linux** on the same day, in Xfce's terminal: tabs, tree, search, details, pause and help. That terminal keeps F1
+  for itself.
 
 ## Phase E
 
@@ -106,7 +106,7 @@ Decided by the owner on 24 December 2026:
 - **Left out:** whether a certificate was revoked.
 - **Needs the optional service, and the owner's consent to install it:** traffic by app, temperatures, fans, disk health,
   and recording while the app is closed.
-- **macOS and Linux** have none of this but a short Hardware Info. It was looked at on a Mac, not on Linux.
+- **macOS and Linux** have none of this but a short Hardware Info. It was looked at on both.
 
 ## Phase F
 
@@ -123,14 +123,15 @@ Decided by the owner on 24 December 2026:
   processor use at the same moment.
 - **Ask AI** ran in the real app against a stand-in for a model server, with real readings. It was not tried with a real model or key.
 - **Hardware tests** ran on one PC: the processor and graphics adapter stayed at 100%, and the app still got a reading every
-  second. Results were not compared with WinMon's side by side. On an M2 Pro the processor, memory, drive and network tests
-  ran; the one for graphics is for Windows only. None was tried on Linux.
+  second. Results were not compared with WinMon's side by side. On an M2 Pro and on a laptop with Linux the processor, memory,
+  drive and network tests ran; the one for graphics is for Windows only.
 - **Languages:** the window is in the 10 languages of WinMon. A test finds texts that a language lacks. A model made the
   translations from WinMon's words, and no speaker has read them. German, Russian and Japanese were looked at in the real app,
   the others not. Messages of the operating system and numbers keep their form.
 - **Menus in the title bar:** measured in the real window on Windows: size, edges, room to drag and the three buttons, also maximized
   and in the compact view. To try by hand: dragging, snapping, the menu of snap layouts, screens with different scaling, high
-  contrast; and all of it on Linux.
+  contrast. In Xfce on X11 edges, corners, double-click and buttons worked. Every second drag was ignored, which is corrected but
+  not tried again there. Snapping on Linux, and Wayland, were not tried.
 - **Installers and updates** are written. The check of signatures has tests with a key made for them. The Linux package was made
   from stand-in programs. The Windows installer was not made yet: that needs the workflow "Packages", or Inno Setup. The Mac app was made once on
   a Mac, for a test: with a stand-in for the notices of the dependencies, and without a certificate, so macOS refuses to open it
@@ -161,7 +162,7 @@ Decided by the owner on 24 December 2026:
 
 | Stage | Contents | State |
 | --- | --- | --- |
-| 1. Dashboard | One window as in WinMon: menus, gauges, one chart, activity tabs. System font, disk active time, CPU clock, Preferences in a window of its own | Done on Windows, looked at on a Mac, not on Linux |
+| 1. Dashboard | One window as in WinMon: menus, gauges, one chart, activity tabs. System font, disk active time, CPU clock, Preferences in a window of its own | Done on Windows, looked at on a Mac and on Linux |
 | 2. Charts (done on Windows) | Overlay, small multiples, heatmap, focus, logical processors, top processes. Ranges, pause, inspect a moment | |
 | 3. Processes (done on Windows) | GPU, I/O, threads and handles. Icons, history, Top N, pins, groups, tree, properties, end process | |
 | 4. Window extras (done on Windows) | Compact view, keep on top, tray, shortcut, pop-out monitors, custom palettes, background picture, high contrast | |
@@ -181,7 +182,7 @@ Memory passes the 100 MB target by about 0.5 MB after ten minutes with the defau
 [measurements](../benchmarks/results.md).
 
 Beside the phases: measurements on Linux under
-X11 and Wayland, and on a Windows laptop with an integrated GPU. A run of a full day. A look at the blurred themes on a
+Wayland and with a graphics card that draws, and on a Windows laptop with an integrated GPU. A run of a full day. A look at the blurred themes on a
 lit display.
 
 Small items: a memory comparison of the `wgpu` renderer, and a table view of chart data for
@@ -201,7 +202,7 @@ Dark, its 19 chart palettes and its 10 gauge styles. Choose them in Preferences.
 | Gauges | All styles have WinMon's shapes, peak marks and layout, and one height. Numbers shrink to fit a narrow window. |
 | Directions | Read and receive are solid lines, write and transmit dashed, in the color of the resource. |
 | Cost | None measurable: 13 to 15 ms of processor time per second and 88 to 89 MB with the bowl and history gauges, against 14 ms and 87 MB without. Themes make no difference either. Measured with the display off, so the cost of blending in Windows itself is not included. |
-| macOS, Linux, Windows before 11 22H2 | The same colors without transparency. On a Mac, System, Light, Dark and seven of the named themes were looked at. Copper, Evergreen, Gunmetal, Porcelain and Slate were not, and none on Linux. |
+| macOS, Linux, Windows before 11 22H2 | The same colors without transparency. On a Mac, System, Light, Dark and seven of the named themes were looked at. Copper, Evergreen, Gunmetal, Porcelain and Slate were not. On Linux, Light, Dark, Crystal, Frost, Midnight and Porcelain were. |
 
 The menus share the title bar on Windows, and on Linux if that is chosen in Preferences.
 

@@ -303,16 +303,17 @@ fn the_service_and_traffic_tell_whether_they_are_there() {
     let folder = folder.path();
     let wrong = error(folder, &["traffic", "--sort", "size"]);
     assert!(wrong.contains("received, sent, receive, send"), "{wrong}");
-    let traffic = json(folder, &["traffic", "--seconds", "1"]);
-    // Only a computer with the service counts it.
-    let counted = traffic["observed_seconds"].as_f64().unwrap() > 0.0;
-    assert_eq!(traffic["traffic_note"].is_null(), counted, "{traffic}");
     if cfg!(windows) {
+        let traffic = json(folder, &["traffic", "--seconds", "1"]);
+        // Only a computer with the service counts it.
+        let counted = traffic["observed_seconds"].as_f64().unwrap() > 0.0;
+        assert_eq!(traffic["traffic_note"].is_null(), counted, "{traffic}");
         let service = json(folder, &["background"]);
         assert!(service["state"].is_string(), "{service}");
         assert!(text(folder, &["background"]).starts_with("The background service"));
     } else {
         assert!(error(folder, &["background"]).contains("only on Windows"));
+        assert!(error(folder, &["traffic"]).contains("only on Windows"));
     }
 }
 

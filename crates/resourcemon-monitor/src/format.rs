@@ -85,6 +85,13 @@ pub fn percent(value: Option<f32>) -> String {
     value.map_or_else(|| MISSING.into(), |value| format!("{value:.1}%"))
 }
 
+/// A difference with its sign. One that the text rounds to nothing is not negative.
+pub fn change(value: f64, minus: char, text: impl Fn(f64) -> String) -> String {
+    let size = text(value.abs());
+    let less = value < 0.0 && size != text(0.0);
+    format!("{}{size}", if less { minus } else { '+' })
+}
+
 /// Memory and capacity, in binary units.
 pub fn bytes(value: Option<u64>) -> String {
     let units = ["B", "KiB", "MiB", "GiB", "TiB"];

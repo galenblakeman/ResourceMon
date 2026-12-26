@@ -881,6 +881,14 @@ pub fn trends(answer: &Value) -> String {
     )
 }
 
+fn signed(change: &Value, text: impl Fn(&Value) -> String) -> String {
+    let text = |size: f64| text(&size.into());
+    let change = change.as_f64();
+    change.map_or(format::MISSING.into(), |change| {
+        format::change(change, '-', text)
+    })
+}
+
 pub fn moment(answer: &Value) -> String {
     let program = |value: &Value| match answer["programs_ranked_by"].as_str() {
         Some("memory_bytes") => format::bytes(value.as_f64().map(|value| value as u64)),
@@ -888,11 +896,7 @@ pub fn moment(answer: &Value) -> String {
         _ => percent(value),
     };
     let row = |title: String, of: &Value, text: &dyn Fn(&Value) -> String| {
-        let change = match of["change"].as_f64() {
-            Some(change) if change < 0.0 => format!("-{}", text(&(-change).into())),
-            Some(_) => format!("+{}", text(&of["change"])),
-            None => format::MISSING.into(),
-        };
+        let change = signed(&of["change"], text);
         let mean = |period: &str| text(&of[period]["average"]);
         vec![title, mean("before"), mean("during"), mean("after"), change]
     };
@@ -976,14 +980,7 @@ pub fn compare(answer: &Value) -> String {
     let change = &answer["change_second_minus_first"];
     let row = |title: &str, value: &dyn Fn(&Value) -> Value, change: &Value| {
         let sides = ["first", "second"].map(|side| reading(answer, &value(&answer[side])));
-        let sign = if change.as_f64().is_some_and(|change| change < 0.0) {
-            "-"
-        } else {
-            "+"
-        };
-        let change = change.as_f64().map_or(format::MISSING.into(), |change| {
-            format!("{sign}{}", reading(answer, &change.abs().into()))
-        });
+        let change = signed(change, |value| reading(answer, value));
         let [first, second] = sides;
         vec![title.into(), first, second, change]
     };
@@ -1400,6 +1397,8 @@ mod tests {
         });
         let text = moment(&answer);
         assert!(text.contains("+80.0%"), "{text}");
+        assert_eq!(signed(&json!(-0.04), percent), "+0.0%");
+        assert_eq!(signed(&json!(-0.06), percent), "-0.1%");
         assert!(text.contains("-1.0 KiB"), "{text}");
     }
 }

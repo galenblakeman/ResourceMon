@@ -3873,6 +3873,8 @@ dependencies = [
  "ureq",
  "winit",
  "winresource",
+ "x11rb",
+ "zbus",
 ]
 
 [[package]]

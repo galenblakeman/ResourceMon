@@ -136,6 +136,8 @@ pub struct App {
     around: Surroundings,
     tray: Tray,
     presence: Presence,
+    had_focus: bool,
+    lost_focus: f64,
     /// The height that the compact window was last given.
     compact_height: Option<f32>,
     /// Until when sizes of the window are its old ones, after changing the view.
@@ -209,6 +211,8 @@ impl App {
             around,
             tray,
             presence: Presence::Shown,
+            had_focus: false,
+            lost_focus: f64::NEG_INFINITY,
             backdrop: None,
             title: Title::default(),
             #[cfg(windows)]
@@ -266,7 +270,19 @@ impl App {
     /// Does what was asked for in the notification area, and hides a minimized window if settings say so.
     fn follow_tray(&mut self, ctx: &egui::Context, _frame: &eframe::Frame) {
         let events = self.tray.events();
-        let _returned = self.follow_events(ctx, &events, self.tray.has_icon());
+        let minimized = ctx.input(|input| input.viewport().minimized == Some(true));
+        #[cfg(target_os = "linux")]
+        let hidden = self.presence == Presence::Hidden;
+        // On Linux the answer comes from another program, so it is not asked for in every frame.
+        let _returned = self.follow_events(ctx, &events, minimized && self.tray.has_icon());
+        #[cfg(target_os = "linux")]
+        if !hidden
+            && self.presence == Presence::Hidden
+            && let Some(window) = _frame.winit_window()
+            && let Err(error) = tray::withdraw(window)
+        {
+            tracing::warn!("the window may stay in the taskbar: {error}");
+        }
         // For the focus command, winit presses Alt to be allowed to the front. That works only the first time.
         #[cfg(windows)]
         if _returned
@@ -285,13 +301,20 @@ impl App {
         events: &[tray::Event],
         has_icon: bool,
     ) -> bool {
-        let (minimized, focused) = ctx.input(|input| {
+        let (minimized, focused, now) = ctx.input(|input| {
             let viewport = input.viewport();
             (
                 viewport.minimized == Some(true),
                 viewport.focused == Some(true),
+                input.time,
             )
         });
+        if self.had_focus && !focused {
+            self.lost_focus = now;
+        }
+        self.had_focus = focused;
+        // X11 takes the focus away while the shortcut is pressed, before the program hears of it.
+        let focused = focused || now - self.lost_focus < 0.3;
         let mut show = false;
         for event in events {
             match event {
@@ -2563,6 +2586,38 @@ mod tests {
     }
 
     #[test]
+    fn the_tests_close_with_escape() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let ctx = harness.ctx.clone();
+        harness.state_mut().open_tests(&ctx);
+        harness.run();
+        harness.get_by_label("Start test");
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert!(harness.state().tests.is_none());
+    }
+
+    #[test]
+    fn the_large_chart_of_a_disk_leaves_out_an_unknown_response_time() {
+        for known in [true, false] {
+            let mut snapshot = full(0.0, vec![]);
+            if !known {
+                snapshot.system.disks[0].response_ms = None;
+            }
+            let mut harness = harness(vec![snapshot]);
+            let settings = &mut harness.state_mut().store.settings;
+            settings.show_chart(crate::chart::ChartKind::Focus, Resource::Disk);
+            harness.run_steps(3);
+            let shapes = &harness.output().shapes;
+            let shown = shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Response")
+            });
+            assert_eq!(shown, known);
+        }
+    }
+
+    #[test]
     fn the_guide_opens_with_f1_and_closes_with_escape() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.run();
@@ -2609,7 +2664,7 @@ mod tests {
         let ctx = harness.ctx.clone();
         harness.state_mut().open_tests(&ctx);
         harness.run_steps(3);
-        harness.get_by_label_contains("Stop when the CPU reaches");
+        harness.get_by_role_and_label(Role::CheckBox, "Stop when the CPU reaches");
         // The other pages would use the real drive and connection.
         if cfg!(windows) {
             harness.get_by_role_and_label(Role::CheckBox, "GPU").click();
@@ -3201,6 +3256,8 @@ mod tests {
         let only = format!("Only alert about Disk ({LONG}) free space");
         let only = harness.get_by_label(&only).rect();
         assert!(only.right() <= edge, "{only} is beyond {edge}");
+        let title = harness.get_by_label("Only alert").rect();
+        assert!(title.right() <= edge, "{title} is beyond {edge}");
     }
 
     #[cfg(windows)]
@@ -3310,6 +3367,11 @@ mod tests {
 
         let (commands, _) = follow(app, window(false, true), &[Toggle], true);
         assert_eq!(commands, [Minimized(true)], "it was in front");
+        let (commands, _) = follow(app, window(false, false), &[Toggle], true);
+        assert_eq!(commands, [Minimized(true)], "it was in front until now");
+        app.lost_focus -= 1.0;
+        let (commands, _) = follow(app, window(false, false), &[Toggle], true);
+        assert!(commands.contains(&Visible(true)), "it was behind another");
         let (commands, _) = follow(app, window(false, false), &[Show], true);
         assert!(commands.contains(&Visible(true)));
         assert_eq!(follow(app, window(false, true), &[Exit], true).0, [Close]);

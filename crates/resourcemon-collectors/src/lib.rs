@@ -445,6 +445,9 @@ pub fn windows_build() -> Option<u32> {
 pub struct SystemCollector {
     info: Arc<SystemInfo>,
     system: System,
+    /// Apart from `system`, because listing processes on Linux also reads the processors, but only all together, and
+    /// `sysinfo` then skips a reading of each one for 200 ms.
+    processors: System,
     disks: Option<Disks>,
     platform: platform::Platform,
     /// The names in samples, which history would otherwise repeat thousands of times.
@@ -459,13 +462,14 @@ pub struct SystemCollector {
 impl SystemCollector {
     /// Fails only when this operating system is not supported at all.
     pub fn new() -> Result<Self, sysinfo::Error> {
-        let mut system = System::new()?;
-        system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_frequency().with_usage());
-        let info = Arc::new(system_info(&system));
+        let mut processors = System::new()?;
+        processors.refresh_cpu_specifics(CpuRefreshKind::nothing().with_frequency().with_usage());
+        let info = Arc::new(system_info(&processors));
         Ok(Self {
             platform: platform::Platform::new(info.logical_processors),
             info,
-            system,
+            system: System::new()?,
+            processors,
             disks: available("disks", Disks::new()),
             names: HashSet::new(),
             disk_rates: RateTable::default(),
@@ -478,7 +482,7 @@ impl SystemCollector {
 
     fn cpu(&mut self, first_pass: bool, platform: &PlatformSample) -> CpuSample {
         let clock_mhz = platform.clock_mhz;
-        self.system.refresh_cpu_usage();
+        self.processors.refresh_cpu_usage();
         if first_pass {
             // Usage is a difference between two readings, so the first pass has none.
             return CpuSample {
@@ -488,11 +492,11 @@ impl SystemCollector {
         }
         let percent = |value: f32| value.clamp(0.0, 100.0);
         CpuSample {
-            total: Some(self.system.global_cpu_usage())
+            total: Some(self.processors.global_cpu_usage())
                 .filter(|value| value.is_finite())
                 .map(percent),
             logical: self
-                .system
+                .processors
                 .cpus()
                 .iter()
                 .map(|cpu| percent(cpu.usage()))
@@ -666,8 +670,20 @@ fn system_info(system: &System) -> SystemInfo {
         cpu_model: cpu.map_or_else(String::new, |cpu| cpu.brand().trim().into()),
         physical_cores: System::physical_core_count().ok(),
         logical_processors: system.cpus().len().max(1),
-        base_frequency_mhz: cpu.map(|cpu| cpu.frequency()).filter(|mhz| *mhz > 0),
+        base_frequency_mhz: rated_mhz(system),
     }
+}
+
+/// On Linux `sysinfo` only knows the speed of the moment, and only some drivers, such as Intel's, tell the rated one.
+fn rated_mhz(system: &System) -> Option<u64> {
+    let mhz = if cfg!(target_os = "linux") {
+        let file = "/sys/devices/system/cpu/cpu0/cpufreq/base_frequency";
+        let khz: u64 = std::fs::read_to_string(file).ok()?.trim().parse().ok()?;
+        khz / 1_000
+    } else {
+        system.cpus().first()?.frequency()
+    };
+    (mhz > 0).then_some(mhz)
 }
 
 fn available<T>(what: &str, result: Result<T, sysinfo::Error>) -> Option<T> {

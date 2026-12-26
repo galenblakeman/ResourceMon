@@ -65,7 +65,8 @@ pub struct Page {
 pub(crate) fn number(value: Option<impl Into<f64>>) -> Value {
     let value = value.map(Into::into).filter(|value| value.is_finite());
     value.map_or(Value::Null, |value| {
-        json!((value * 1_000.0).round() / 1_000.0)
+        // Adding zero makes a negative zero a normal one.
+        json!((value * 1_000.0).round() / 1_000.0 + 0.0)
     })
 }
 

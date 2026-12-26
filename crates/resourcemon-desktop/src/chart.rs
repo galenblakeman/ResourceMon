@@ -528,7 +528,16 @@ impl<'a> Chart<'a> {
         });
 
         // The rows below: details of a disk at twice the height, then the other resources.
-        let details = if disk { 2 } else { 0 };
+        let response: Metric<'a> =
+            Box::new(move |sample| devices.disk(resource, sample)?.response_ms);
+        let samples = self.history.between(plot.from, plot.to);
+        // Only Windows tells it.
+        let slowest = samples.filter_map(&response).reduce(f64::max);
+        let details = match slowest {
+            _ if !disk => 0,
+            None => 1,
+            Some(_) => 2,
+        };
         let height = plot.area.height() * 0.41 / (details * 2 + others.len()).max(1) as f32;
         let mut y = plot.area.top() + plot.area.height() * 0.59;
         let mut row = |height: f32| {
@@ -545,20 +554,14 @@ impl<'a> Chart<'a> {
                     .disk(resource, sample)
                     .and_then(DiskSample::throughput)
             });
-            let response: Metric<'a> =
-                Box::new(move |sample| devices.disk(resource, sample)?.response_ms);
-            let samples = self.history.between(plot.from, plot.to);
-            let slowest = round_up(samples.filter_map(&response).fold(1.0, f64::max));
             let top = self.top(plot, Unit::Rate, &both);
-            for (name, scale, top, metrics) in [
-                ("I/O", Unit::Rate.scale(top), top, vec![read, write]),
-                (
-                    tr("Response"),
-                    format!("0–{slowest} ms"),
-                    slowest,
-                    vec![response],
-                ),
-            ] {
+            let mut rows = vec![("I/O", Unit::Rate.scale(top), top, vec![read, write])];
+            if let Some(slowest) = slowest {
+                let slowest = round_up(slowest.max(1.0));
+                let scale = format!("0–{slowest} ms");
+                rows.push((tr("Response"), scale, slowest, vec![response]));
+            }
+            for (name, scale, top, metrics) in rows {
                 let area = row(height * 2.0);
                 plot.lane(&Lane {
                     area,

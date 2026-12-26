@@ -339,6 +339,7 @@ impl HistoryWindow {
     pub fn show(&mut self, ctx: &Context, around: &Around<'_>) -> bool {
         self.receive();
         let builder = ViewportBuilder::default()
+            .with_app_id("ResourceMon")
             .with_title(tr("ResourceMon History"))
             .with_inner_size([1_000.0, 760.0])
             .with_min_inner_size([620.0, 520.0]);
@@ -766,10 +767,7 @@ impl HistoryWindow {
         let change = |periods: &Periods, text: &dyn Fn(f64) -> String| {
             periods.change().map_or_else(
                 || format::MISSING.into(),
-                |change| {
-                    let sign = if change < 0.0 { '−' } else { '+' };
-                    format!("{sign}{}", text(change.abs()))
-                },
+                |change| format::change(change, '−', text),
             )
         };
         let machine = |value: f64| unit.text(value);

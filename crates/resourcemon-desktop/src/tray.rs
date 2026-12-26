@@ -51,6 +51,8 @@ pub struct Tray {
     events: Option<Receiver<Event>>,
     #[cfg(windows)]
     show: Option<Box<dyn Fn() + Send>>,
+    #[cfg(target_os = "linux")]
+    bus: Option<zbus::blocking::Connection>,
 }
 
 impl Tray {
@@ -114,6 +116,8 @@ impl Tray {
             events: Some(events),
             #[cfg(windows)]
             show: Some(Box::new(move || another(Event::Show))),
+            #[cfg(target_os = "linux")]
+            bus: zbus::blocking::Connection::session().ok(),
             ..Default::default()
         };
         tray.set_shortcut(shortcut);
@@ -130,6 +134,11 @@ impl Tray {
 
     /// Whether a hidden window could be brought back by the icon.
     pub fn has_icon(&self) -> bool {
+        // The library makes an icon on every Linux desktop, also where nothing shows it.
+        #[cfg(target_os = "linux")]
+        if !self.bus.as_ref().is_some_and(shows_icons) {
+            return false;
+        }
         self.icon.is_some()
     }
 
@@ -216,6 +225,46 @@ impl Tray {
             }
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn shows_icons(bus: &zbus::blocking::Connection) -> bool {
+    let name = zbus::names::BusName::from_static_str("org.kde.StatusNotifierWatcher");
+    let bus = zbus::blocking::fdo::DBusProxy::new(bus);
+    let (Ok(bus), Ok(name)) = (bus, name) else {
+        return false;
+    };
+    bus.name_has_owner(name).unwrap_or(false)
+}
+
+/// Hides a minimized window of X11. Its window manager has unmapped it already, so that hiding it changes nothing that the
+/// manager could see, and the taskbar would keep it. For this case ICCCM 4.1.4 asks for a message to the root window.
+#[cfg(target_os = "linux")]
+pub fn withdraw(window: &winit::window::Window) -> Result<(), Box<dyn std::error::Error>> {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::{
+        connection::Connection,
+        protocol::xproto::{ConnectionExt, EventMask, UNMAP_NOTIFY_EVENT, UnmapNotifyEvent},
+    };
+
+    let id = match window.window_handle()?.as_raw() {
+        RawWindowHandle::Xlib(handle) => u32::try_from(handle.window)?,
+        RawWindowHandle::Xcb(handle) => handle.window.get(),
+        _ => return Ok(()),
+    };
+    window.set_visible(false);
+    let (server, screen) = x11rb::connect(None)?;
+    let root = server.setup().roots[screen].root;
+    let message = UnmapNotifyEvent {
+        response_type: UNMAP_NOTIFY_EVENT,
+        sequence: 0,
+        event: root,
+        window: id,
+        from_configure: false,
+    };
+    let to = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+    server.send_event(false, root, to, message)?.check()?;
+    Ok(())
 }
 
 fn build(menu: Menu) -> Result<TrayIcon, String> {

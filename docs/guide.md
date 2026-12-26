@@ -139,7 +139,7 @@ in the panel deletes them.
 ## Command line
 
 `resourcemon` alone opens a monitor in the terminal. Press ? there for its keys, such as T for a tree of processes, and
-F1 to F5 for its tabs. With the background service, Connections shows what each program received and sent. When you quit, it remembers your pins and what you changed with a key, but not searches. `resourcemon
+F1 to F5 for its tabs. Tab changes them too, for terminals that keep F1 for their own help. With the background service, Connections shows what each program received and sent. When you quit, it remembers your pins and what you changed with a key, but not searches. `resourcemon
 watch --reset` forgets them, and `resourcemon watch --record` saves history while the app is closed. `resourcemon help` lists the other commands, and `--json` gives answers for other programs.
 
 `resourcemon traffic` adds up what each program receives and sends for 20 seconds. It needs the background service, which

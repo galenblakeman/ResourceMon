@@ -883,6 +883,9 @@ fn traffic(seconds: u32, asked: &UsageAsked) -> Result<Value, String> {
     let mut traffic = Traffic::default();
     // A wrong name should not take a minute to notice.
     report::traffic(&traffic, &[], 0.0, asked)?;
+    if !cfg!(windows) {
+        return Err(resourcemon_collectors::no_traffic().into());
+    }
     let (_, last) = collect(seconds, |_, snapshot| {
         let processes = snapshot.processes.as_deref();
         traffic.observe(snapshot.system.elapsed, processes, INTERVAL);

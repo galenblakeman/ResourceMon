@@ -1,6 +1,6 @@
 //! The six resources on the dashboard, and the devices behind them.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use resourcemon_core::{
     BoardSensor, BoardSensorKind, DiskSample, GpuSample, MemorySample, NetworkSample,
@@ -132,8 +132,13 @@ impl Devices {
         let chosen = |id: &str| (!id.is_empty()).then(|| Arc::from(id));
         let first = || sample.disks.first().map(|disk| disk.id.clone());
         let disk = chosen(&settings.disk).or_else(first);
-        // A mounted disk image is not worth a gauge of its own, unless someone chooses it.
-        let mut others = sample.disks.iter().filter(|disk| !disk.read_only);
+        // Neither a mounted disk image nor what starts Linux is worth a gauge of its own, unless someone chooses it.
+        let starts = |disk: &DiskSample| {
+            let place = Path::new(&*disk.id);
+            place.starts_with("/boot") || place.starts_with("/efi")
+        };
+        let worthy = |disk: &&DiskSample| !disk.read_only && !starts(disk);
+        let mut others = sample.disks.iter().filter(worthy);
         let second_disk = match settings.second_disk.as_str() {
             NO_DISK => None,
             id => chosen(id).or_else(|| {
@@ -799,7 +804,7 @@ mod tests {
     }
 
     #[test]
-    fn a_disk_image_is_only_the_second_disk_when_it_is_chosen() {
+    fn disk_images_and_boot_volumes_are_only_the_second_disk_when_chosen() {
         let read_only = |id| DiskSample {
             read_only: true,
             ..disk(id, None, None)
@@ -819,6 +824,8 @@ mod tests {
             Some("/Volumes/Install")
         );
         settings.second_disk.clear();
+        sample.disks.push(disk("/boot/efi", None, None));
+        assert_eq!(second(&settings, &sample), None);
         sample.disks.push(disk("/Volumes/Backup", None, None));
         assert_eq!(
             second(&settings, &sample).as_deref(),

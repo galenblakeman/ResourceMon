@@ -1,7 +1,7 @@
 //! Processes, GPUs and swap from `sysinfo`, which reads procfs, sysfs and NVML on Linux and the kernel and
 //! IOKit on macOS.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, ffi::OsStr, path::Path, sync::Arc};
 
 #[cfg(target_os = "linux")]
 use resourcemon_core::{Connection, Connections, Protocol};
@@ -199,7 +199,9 @@ impl Platform {
                     key,
                     program,
                     parent: process.parent().map(|parent| parent.as_u32()),
-                    name: process.name().to_string_lossy().into(),
+                    name: whole_name(process.name(), process.exe())
+                        .to_string_lossy()
+                        .into(),
                     usage: Usage {
                         cpu: (readable && !first_pass && cpu.is_finite())
                             .then(|| cpu.clamp(0.0, 100.0)),
@@ -234,6 +236,14 @@ impl Platform {
             })
             .collect()
     }
+}
+
+/// The kernel of Linux cuts names after 15 bytes. The file has the rest, unless it is hidden or runs a script.
+fn whole_name<'a>(name: &'a OsStr, file: Option<&'a Path>) -> &'a OsStr {
+    let start = name.as_encoded_bytes();
+    file.and_then(Path::file_name)
+        .filter(|file| start.len() == 15 && file.as_encoded_bytes().starts_with(start))
+        .unwrap_or(name)
 }
 
 /// Names that Linux drivers for AMD, Intel and ARM give the sensor of the whole processor.
@@ -339,5 +349,16 @@ mod tests {
         let text = " 259 0 nvme0n1 1 2 3 4 5 6 7 8 9 1234 11 0 0\n   7 0 loop0 1 2\nbroken";
         let found: Vec<_> = busy_milliseconds(text).collect();
         assert_eq!(found, [("nvme0n1", 1234)]);
+    }
+
+    #[test]
+    fn cut_names_are_completed_from_the_file() {
+        let name = |name, file| whole_name(OsStr::new(name), Some(Path::new(file)));
+        let app = "/usr/bin/resourcemon-desktop";
+        assert_eq!(name("resourcemon-des", app), "resourcemon-desktop");
+        assert_eq!(name("resourcemon", app), "resourcemon", "it was not cut");
+        let script = "networkd-dispat";
+        assert_eq!(name(script, "/usr/bin/python3.12"), script);
+        assert_eq!(whole_name(OsStr::new(script), None), script);
     }
 }

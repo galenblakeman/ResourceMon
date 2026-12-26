@@ -1,7 +1,8 @@
 //! The lists beside the processes: connections and others that are read only while someone looks.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
+    net::{IpAddr, SocketAddr},
     path::Path,
     sync::Arc,
     time::{Duration, Instant, SystemTime},
@@ -65,6 +66,8 @@ const TRAFFIC_MINUTES: [(u32, &str); 7] = [
 const LIVE_MINUTES: u32 = 30;
 /// Usage is saved once a minute.
 const SAVED_USAGE_INTERVAL: Duration = Duration::from_secs(60);
+/// Parts of the time, and remote addresses, in a copied traffic history.
+const COPIED_ROWS: usize = 10;
 /// The least time between two readings of what starts with Windows.
 const STARTUP_INTERVAL: Duration = Duration::from_secs(30);
 /// More would make the dialog slow, and nobody reads them.
@@ -323,6 +326,7 @@ pub struct Activity {
     start_load: StartLoad,
     /// The time of the last sample.
     elapsed: f64,
+    time: Option<SystemTime>,
     /// The last day while it is being typed.
     day: Option<String>,
 }
@@ -364,6 +368,7 @@ impl Default for Activity {
             titles: Titles::new(),
             start_load: StartLoad::default(),
             elapsed: 0.0,
+            time: None,
             day: None,
         }
     }
@@ -499,6 +504,7 @@ impl Activity {
     ) {
         self.processors = info.logical_processors;
         self.elapsed = sample.elapsed;
+        self.time = sample.time;
         self.meter
             .observe(sample, processes, info.logical_processors, interval);
         self.traffic.observe(sample.elapsed, processes, interval);
@@ -574,6 +580,7 @@ impl Activity {
             list.page.recorded = true;
             event = list.page.show(ui, items, top, icons, note);
             list.page.recorded = false;
+            self.copy_traffic(ui, recorded.sample.elapsed, recorded.sample.time);
         } else {
             ui.label(match tab {
                 Tab::Startup => tr("This list is not kept in history. Resume live to see it."),
@@ -770,6 +777,7 @@ impl Activity {
             event => event,
         };
         self.change_service(ui);
+        self.copy_traffic(ui, self.elapsed, self.time);
         event
     }
 
@@ -1107,6 +1115,17 @@ impl Activity {
         }
     }
 
+    /// Copies what the menu of a connection was asked for, up to a moment.
+    fn copy_traffic(&mut self, ui: &Ui, until: f64, time: Option<SystemTime>) {
+        let page = &mut self.connections.page;
+        let asked = std::mem::take(&mut page.copy_traffic);
+        if let Some(item) = self.connections.page.selected.as_ref().filter(|_| asked) {
+            let time = time.unwrap_or_else(SystemTime::now);
+            let flow = self.flow(until, false);
+            ui.ctx().copy_text(flow.history(item, &self.moments, time));
+        }
+    }
+
     /// Whether to open what is needed to count traffic.
     fn traffic_hint(&mut self, ui: &mut Ui) -> bool {
         if !cfg!(windows) || self.traffic.known() || self.no_traffic_hint {
@@ -1132,6 +1151,9 @@ impl Activity {
         let mut minutes = before;
         let known = self.traffic.known() || self.shows_saved_traffic();
         self.connections.page.hidden = if known { 0 } else { 4 };
+        // Only Windows can count it, so elsewhere there is nothing to switch on.
+        let counted = self.traffic.known();
+        self.connections.page.traffic = (counted || cfg!(windows)).then_some(counted);
         filters(ui, |ui| {
             self.connections.page.sort_option(ui);
             self.connections.page.apps_option(ui, &self.windowed);
@@ -1296,6 +1318,10 @@ pub struct ListPage {
     sort: Option<usize>,
     selected: Option<Item>,
     properties: bool,
+    /// Whether traffic is counted. `None` for a list without it.
+    traffic: Option<bool>,
+    /// Whether to copy the traffic history of the selected item.
+    copy_traffic: bool,
     /// Names of those that come first. `None` for a list without pins.
     pins: Option<HashSet<String>>,
     pinned_only: bool,
@@ -1330,6 +1356,8 @@ impl ListPage {
             sort: Some(sort),
             selected: None,
             properties: false,
+            traffic: None,
+            copy_traffic: false,
             pins: None,
             pinned_only: false,
             apps_only: false,
@@ -1802,6 +1830,18 @@ impl ListPage {
             ui.ctx().copy_text(as_text(item));
             ui.close();
         }
+        // Saved traffic has no addresses, and its hours are in Properties.
+        if let Some(counted) = self.traffic.filter(|_| !self.bars) {
+            let button = egui::Button::new(tr("Copy traffic history"));
+            let mut button = ui.add_enabled(counted && item.process.is_some(), button);
+            if !counted {
+                button = button.on_disabled_hover_text(tr("Traffic monitoring is off"));
+            }
+            if button.clicked() {
+                self.copy_traffic = true;
+                ui.close();
+            }
+        }
         if let Some(program) = &item.program
             && ui.button(tr("Open file location")).clicked()
         {
@@ -2069,9 +2109,9 @@ impl Flow<'_> {
         self.traffic.of(name, live, self.until, self.seconds)
     }
 
-    /// What all programs received and sent, and how much of the time is known.
-    fn note(&self) -> Option<String> {
-        let total = self.traffic.total(None, self.until, self.seconds)?;
+    /// What one program or all received and sent, and how much of the time is known.
+    fn note(&self, name: Option<&str>) -> Option<String> {
+        let total = self.traffic.total(name, self.until, self.seconds)?;
         let [received, sent] = total.map(|bytes| format::bytes(Some(bytes as u64)));
         Some(match self.seconds {
             Some(seconds) => tf!(
@@ -2087,6 +2127,112 @@ impl Flow<'_> {
             ),
         })
     }
+
+    /// The traffic of a program over the time, and whom it was connected to, for pasting elsewhere. `time` is that of
+    /// `until`.
+    fn history(&self, item: &Item, moments: &Moments, time: SystemTime) -> String {
+        let name = item.process.as_deref().unwrap_or_default();
+        let clock = |elapsed: f64| {
+            let before = Duration::try_from_secs_f64(self.until - elapsed).unwrap_or_default();
+            format::date_and_time(time - before)
+        };
+        let mut text = format!("{} · {}\n", item.name, tr("Traffic history"));
+        if let Some(program) = &item.program {
+            text += &format!("{}\n", program.path);
+        }
+        text += &format!("{}\n{}\n", item.detail, clock(self.until));
+        if let Some(note) = self.note(Some(name)) {
+            text += &format!("{}\n", note.trim_start_matches("  ·  "));
+        }
+
+        let span = self.seconds.unwrap_or(TRAFFIC_SPAN);
+        let width = (span / COPIED_ROWS as f64 / TRAFFIC_STEP).ceil() * TRAFFIC_STEP;
+        let parts = (0..(span / width) as u32).rev().map(|part| {
+            let end = self.until - f64::from(part) * width;
+            let seconds = self.traffic.covered(end, width);
+            let bytes = self.traffic.total(Some(name), end, Some(width));
+            let bytes = bytes.filter(|_| seconds > 0.0);
+            (
+                end - width,
+                bytes.map(|bytes| bytes.map(|one| one / seconds)),
+            )
+        });
+        let titles = [tr("Time"), tr("Receive/s"), tr("Send/s")];
+        text += &format!("\n{}\n", titles.join("\t"));
+        for (start, rates) in parts.skip_while(|(_, rates)| rates.is_none()) {
+            let [received, sent] = [0, 1].map(|at| format::rate(rates.map(|rates| rates[at])));
+            text += &format!("{}\t{received}\t{sent}\n", clock(start));
+        }
+
+        let addresses = remote_addresses(name, moments, self.until);
+        if addresses.is_empty() {
+            return text;
+        }
+        let about = tr(
+            "Remote addresses of up to two minutes, most connections first. The system does not count the traffic of each.",
+        );
+        let titles = [
+            tr("Address"),
+            tr("Port"),
+            tr("Connections"),
+            tr("First seen"),
+            tr("Last seen"),
+        ];
+        text += &format!("\n{about}\n{}\n", titles.join("\t"));
+        for (address, seen) in addresses.iter().take(COPIED_ROWS) {
+            let ports = seen.ports.iter().take(3).map(u16::to_string);
+            let mut ports = ports.collect::<Vec<_>>().join(", ");
+            if seen.ports.len() > 3 {
+                ports += ", …";
+            }
+            let count = format::count(seen.connections.len() as u64);
+            let (first, last) = (clock(seen.first), clock(seen.last));
+            text += &format!("{address}\t{ports}\t{count}\t{first}\t{last}\n");
+        }
+        let others = addresses.iter().skip(COPIED_ROWS);
+        let others: usize = others.map(|(_, seen)| seen.connections.len()).sum();
+        if others > 0 {
+            text += &format!("{}\t\t{}\n", tr("Others"), format::count(others as u64));
+        }
+        text
+    }
+}
+
+/// The connections of a program to one address.
+struct Seen {
+    ports: BTreeSet<u16>,
+    connections: HashSet<(SocketAddr, SocketAddr)>,
+    first: f64,
+    last: f64,
+}
+
+/// Whom a program was connected to in the moments that are kept, those with the most connections first.
+fn remote_addresses(name: &str, moments: &Moments, until: f64) -> Vec<(IpAddr, Seen)> {
+    let mut addresses = HashMap::new();
+    for moment in moments.between(f64::NEG_INFINITY, until) {
+        let Some(found) = &moment.connections else {
+            continue;
+        };
+        let programs = by_program(&found.list, &moment.processes());
+        let own = programs
+            .iter()
+            .filter(|one| one.name.as_deref() == Some(name));
+        for one in own.flat_map(|program| &program.connections) {
+            let Some(remote) = one.remote else { continue };
+            let seen = addresses.entry(remote.ip()).or_insert_with(|| Seen {
+                ports: BTreeSet::new(),
+                connections: HashSet::new(),
+                first: moment.elapsed,
+                last: moment.elapsed,
+            });
+            seen.ports.insert(remote.port());
+            seen.connections.insert((one.local, remote));
+            seen.last = moment.elapsed;
+        }
+    }
+    let mut addresses: Vec<_> = addresses.into_iter().collect();
+    addresses.sort_by_key(|(address, seen)| (std::cmp::Reverse(seen.connections.len()), *address));
+    addresses
 }
 
 fn connection_note(connections: &Connections) -> String {
@@ -2189,7 +2335,7 @@ fn connections(
     };
     let items = programs.into_iter().map(item).collect();
     let mut note = connection_note(connections);
-    note.extend(flow.note());
+    note.extend(flow.note(None));
     (items, note)
 }
 
@@ -2895,6 +3041,59 @@ mod tests {
         assert_eq!(past[2], Some(4.0 * 1_024.0));
     }
 
+    #[test]
+    fn a_traffic_history_tells_rates_and_addresses() {
+        let mut process = ProcessSample {
+            name: "a.exe".into(),
+            ..Default::default()
+        };
+        process.key.pid = 7;
+        process.usage.received = Some(1_024.0);
+        let all = std::slice::from_ref(&process);
+        let mut activity = Activity::default();
+        for elapsed in 0..60 {
+            let second = Duration::from_secs(1);
+            activity.traffic.observe(elapsed.into(), Some(all), second);
+        }
+        let to = |remote: &str| resourcemon_core::Connection {
+            pid: Some(7),
+            remote: Some(remote.parse().unwrap()),
+            ..connection()
+        };
+        for (elapsed, list) in [
+            (50.0, vec![to("192.0.2.1:443"), to("192.0.2.2:443")]),
+            (55.0, vec![to("192.0.2.2:443"), to("192.0.2.2:80")]),
+            // After the moment that is copied.
+            (65.0, vec![to("192.0.2.3:443")]),
+        ] {
+            let mut moment = Moment::new(elapsed, None, all);
+            let connections = Connections {
+                list,
+                ..Default::default()
+            };
+            moment.connections = Some(connections);
+            activity.moments.push(moment);
+        }
+        let item = Item {
+            process: Some("a.exe".into()),
+            detail: "PID 7".into(),
+            ..item("A program", 1.0)
+        };
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(86_400);
+        let text = activity
+            .flow(59.0, false)
+            .history(&item, &activity.moments, time);
+        assert!(
+            text.starts_with("A program · Traffic history\nPID 7\n"),
+            "{text}"
+        );
+        assert!(text.contains("Received 60.0 KiB, sent 0 B in"), "{text}");
+        assert_eq!(text.matches("\t1.0 KB/s\t0 B/s\n").count(), 2, "{text}");
+        let two = text.find("192.0.2.2\t80, 443\t2\t").expect(&text);
+        let one = text.find("192.0.2.1\t443\t1\t").expect(&text);
+        assert!(two < one && !text.contains("192.0.2.3"), "{text}");
+    }
+
     fn connection() -> resourcemon_core::Connection {
         resourcemon_core::Connection {
             protocol: Protocol::Tcp,
@@ -3235,6 +3434,15 @@ mod tests {
         click(&mut harness, "Properties");
         assert!(harness.state().0.properties);
         assert!(harness.query_by_label("Open file location").is_none());
+        assert!(harness.query_by_label("Copy traffic history").is_none());
+        harness.state_mut().0.traffic = Some(false);
+        harness.run();
+        let copy = harness.get_by_label("Copy traffic history");
+        assert!(copy.accesskit_node().is_disabled(), "nobody counts");
+        harness.state_mut().0.traffic = Some(true);
+        harness.run();
+        click(&mut harness, "Copy traffic history");
+        assert!(harness.state().0.copy_traffic);
 
         harness.state_mut().0.recorded = true;
         harness.run();

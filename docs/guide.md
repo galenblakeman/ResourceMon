@@ -146,6 +146,8 @@ See which programs have TCP connections and UDP endpoints. Windows and Linux onl
 1. Open Connections and search for a program or an address.
 2. Choose "Properties" for the addresses and states.
 3. Pin programs to follow them.
+4. Right-click a program, or open "More", and choose "Copy traffic history" for its totals, a timeline and the remote
+   addresses of the last two minutes. Look through it before you share it, as it contains addresses.
 
 What each program received and sent, over a time you choose, needs the background service. The last 12 hours, 24 hours and
 7 days show what was saved, also while ResourceMon was closed: received, sent, share, and a bar for each hour, or for each

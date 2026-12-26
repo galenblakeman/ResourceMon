@@ -55,7 +55,7 @@ the owner has not used both side by side for a time, so none counts yet:
 | Recording while the app is closed | done | done | done | E | Needs the optional service. Trends, usage and the last hour in detail were read from its history alone. It recorded ten hours of a night without a gap. It has saved the least memory of 434 processes in each of 13 hours, also across an update of the service. It takes 14 to tell growth |
 | Guide, setup of MCP clients | adapted | done | done | F | [One guide](../guide.md), and WinMon's six tours, both under Help in the app. They show the chart and the list that a step is about, and then put back what was there. WinMon also plays its tours by itself, reads them aloud, opens History for them, and lets you try a gauge style and a practice rule in them |
 | 10 languages | done | n/a | n/a | F | Those of WinMon. Translated by a model and not checked by a speaker. The guide, files, the command line and the MCP server stay in English |
-| Installers | adapted | adapted | adapted | F | One package with all programs: Windows installer, Debian package, Mac app. Written, but first built and tried by the workflow "Packages", which has not run yet. Only the Mac app was made once by hand, for a test. `packaging/manifests.sh` writes the files for WinGet and Homebrew, which are not submitted |
+| Installers | adapted | adapted | adapted | F | One package with all programs: Windows installer, Debian package, Mac app. Built by the workflow "Packages" on 2026-12-26 for all six systems. The Windows and Debian packages were installed, run and removed there, and the Windows installers and Mac apps signed. Nobody has installed one on a real computer yet, and none is published. `packaging/manifests.sh` writes the files for WinGet and Homebrew, which are not submitted |
 | Updates | adapted | adapted | n/a | F | Windows only installs; elsewhere the app opens the page. CLI `update`. The MCP server is updated with the others. Not tried with a real release, as none is published. See [ADR 0010](../adr/0010-packages-and-updates.md) |
 | Import of WinMon's data | done | done | adapted | F | Incidents only, with their Windows events and disk traces. App: Open incident. CLI `import`. MCP reads them. No history. The one real file at hand has neither, so both were tested with made-up files |
 | Hardware tests | done | n/a | n/a | F | CPU and GPU load, memory, disk and network speed. The GPU part is for Windows only, with a moving picture of its work. The network with M-Lab or Cloudflare. M-Lab was tested against a server on this computer only, because a real run publishes the address |
@@ -67,8 +67,9 @@ On 2026-12-26 the main windows of both apps were photographed at one size, in th
 that was the list Processes; its other lists were compared with the pictures in its documentation. The twelve themes with
 names were compared with WinMon's own pictures of them, and light at 600 points. The colors of the other windows are from its code.
 Preferences, the performance tests, Hardware Info, Memory growth, the guide, the shortcuts and About were photographed in
-Slate, Light, Copper, Candy and Porcelain, and compared with WinMon's code and its pictures of Preferences.
-Not compared: these windows in the other themes, and with a picture or glass behind the main window.
+Slate, Light, Copper, Candy and Porcelain, and compared with WinMon's code and its pictures of Preferences. In the other
+nine themes they were photographed, but not compared with pictures of WinMon. The side bars were too dark in the themes with glass, which
+is corrected. Not looked at: these windows with a picture behind the main window.
 
 | Area | WinMon | ResourceMon | Decision |
 | --- | --- | --- | --- |
@@ -95,7 +96,7 @@ Not compared: these windows in the other themes, and with a picture or glass beh
 | Bar below a list | Buttons with icons for Properties, Copy details and More | The same. "End process" is only under More, as the user asked, although WinMon also has it on the bar of Processes. In a narrow window, the buttons show only the icon | match, new |
 | History in rows | In Processes, of what the list is sorted by, in the color of that resource, on one scale for all rows; CPU for a name. Always CPU in Services, and traffic in Connections (`ProcessGraphData.cs`) | The same, also for "Network" | match, new |
 | Long charts | More readings than pixels: a line along the highest of every two pixels, and a pale band down to the lowest (`CpuGraph.cs`) | The same limit, line and band | match, new |
-| Guide window | A side bar with common tasks and a reference, numbered steps, and a button that leads there (`GuideWindow.xaml`) | The same, with more topics. The text stays in English, where WinMon translates it, and the steps have no icons | adapted, new |
+| Guide window | A side bar with common tasks and a reference, numbered steps, and a button that leads there (`GuideWindow.xaml`) | The same, with more topics. A step has the drawing of the button that it names first. The text stays in English, where WinMon translates it | adapted, new |
 | Keyboard shortcuts | A window with groups, the keys at the right in a frame, and where to change the global one (`KeyboardShortcutsWindow.xaml`) | The same, with a few more keys. It opens in the compact view too | match, new |
 | Colors of dialogs and footers | Dialogs and the footer of Preferences like the window; bars and tables of the performance tests like a button; Save only with a colored border | The same | match, new |
 | Choices beside each other | The chosen one is filled, in a color of its own for each theme (`RangeChip` in `App.xaml`) | The same colors, also for the range of the chart | match, new |

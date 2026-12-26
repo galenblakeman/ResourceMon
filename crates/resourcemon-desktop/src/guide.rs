@@ -9,7 +9,7 @@ use eframe::egui::{
 
 use crate::{
     activity::Tab,
-    dialog,
+    dashboard, dialog,
     lang::tr,
     pictures,
     preferences::Section,
@@ -112,7 +112,7 @@ impl Place {
                 };
                 (name, pictures::right)
             }
-            Self::History => (tr("Open History"), pictures::history),
+            Self::History => (tr("Open History"), pictures::clock),
             Self::Preferences(_) => (tr("Show Preferences"), pictures::general),
             Self::Export => (tr("Export CSV…"), pictures::save),
             Self::Shortcuts => (tr("Keyboard shortcuts"), pictures::info),
@@ -120,6 +120,32 @@ impl Place {
             Self::Tests => (tr("Performance tests"), pictures::play),
         }
     }
+}
+
+/// What a step of the file calls something with a drawing in the app, and that drawing.
+const DRAWN: [(&str, Draw); 14] = [
+    ("Open History", pictures::clock),
+    ("\"Find peak\"", pictures::peak),
+    ("\"Properties\"", pictures::info),
+    ("\"Save incident…\"", pictures::save),
+    ("\"Open incident…\"", pictures::folder),
+    ("\"Resume live\"", pictures::play),
+    ("small gear", dashboard::gear),
+    ("the pin", pictures::pin),
+    ("Pin programs", pictures::pin),
+    ("\"More\"", pictures::more),
+    ("\"Copy readings\"", pictures::copy),
+    ("\"Export CSV…\"", pictures::save),
+    ("In Preferences, \"Automatic captures\"", pictures::general),
+    ("button of the captures", pictures::capture),
+];
+
+/// The drawing of what a step names first.
+fn drawing(step: &str) -> Option<Draw> {
+    let named = DRAWN
+        .iter()
+        .filter_map(|(name, draw)| Some((step.find(name)?, *draw)));
+    named.min_by_key(|(at, _)| *at).map(|(_, draw)| draw)
 }
 
 #[derive(Default)]
@@ -155,7 +181,7 @@ impl Guide {
                     open &= !drawn_button(ui, true, tr("Close"), pictures::cancel).clicked();
                 });
             });
-        let side = Frame::new().fill(palette.header).inner_margin(8);
+        let side = Frame::new().fill(palette.solid_header()).inner_margin(8);
         if ui.available_width() < BESIDE {
             Panel::top("guide topics")
                 .exact_size(120.0)
@@ -237,6 +263,11 @@ impl Topic {
                     steps += 1;
                     marked(ui, |ui| {
                         number(ui, steps);
+                        if let Some(draw) = drawing(text) {
+                            let (place, _) =
+                                ui.allocate_exact_size(vec2(16.0, 22.0), Sense::hover());
+                            draw(ui.painter(), place.center(), theme::palette(ui).text);
+                        }
                         // In the middle of the circle beside it.
                         ui.vertical(|ui| {
                             ui.add_space(2.0);
@@ -356,6 +387,24 @@ mod tests {
                 assert!(!text.contains(['*', '#', '[', '|']), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn a_step_has_the_drawing_of_what_it_names_first() {
+        let topics = GROUPS.iter().flat_map(|group| &group.topics);
+        let steps: Vec<_> = topics
+            .flat_map(|topic| &topic.parts)
+            .filter_map(|part| match part {
+                Part::Step(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        for (name, _) in DRAWN {
+            assert!(steps.iter().any(|step| step.contains(name)), "{name}");
+        }
+        let first = drawing("Open \"More\", or the pin.").unwrap();
+        assert!(std::ptr::fn_addr_eq(first, pictures::more as Draw));
+        assert!(drawing("Look at the gauges.").is_none());
     }
 
     #[test]

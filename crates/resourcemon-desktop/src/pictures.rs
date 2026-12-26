@@ -92,6 +92,14 @@ pub fn clock(painter: &Painter, center: Pos2, color: Color32) {
     );
 }
 
+pub fn pin(painter: &Painter, center: Pos2, color: Color32) {
+    let line = Stroke::new(1.0, color);
+    let head = Rect::from_center_size(center - vec2(0.0, 3.0), vec2(5.0, 6.0));
+    painter.rect_stroke(head, 1, line, StrokeKind::Middle);
+    painter.hline(center.x - 5.0..=center.x + 5.0, center.y + 0.5, line);
+    painter.vline(center.x, center.y + 0.5..=center.y + 6.0, line);
+}
+
 /// A clock whose hands were turned back.
 pub fn history(painter: &Painter, center: Pos2, color: Color32) {
     let turn = arc((7.67, 7.96), 6.0, -160.9, 149.5);

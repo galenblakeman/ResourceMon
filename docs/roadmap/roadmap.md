@@ -135,10 +135,10 @@ Decided by the owner on 24 December 2026:
   and in the compact view. To try by hand: dragging, snapping, the menu of snap layouts, screens with different scaling, high
   contrast. In Xfce on X11 edges, corners, double-click and buttons worked. Every second drag was ignored, which is corrected but
   not tried again there. Snapping on Linux, and Wayland, were not tried.
-- **Installers and updates** are written. The check of signatures has tests with a key made for them. The Linux package was made
-  from stand-in programs. The Windows installer was not made yet: that needs the workflow "Packages", or Inno Setup. The Mac app was made once on
-  a Mac, for a test: with a stand-in for the notices of the dependencies, and without a certificate, so macOS refuses to open it
-  elsewhere. Publishing waits for the owner, a signing key and a public place. See [Making a release](../releasing.md).
+- **Installers and updates** are written. The check of signatures has tests with a key made for them. The workflow
+  "Packages" passed on 2026-12-26 on all six systems: it installed, ran and removed the Windows and Debian packages, and signed
+  the Windows installers and the Mac apps. Nobody has installed one on a real computer yet, and an update from one release to the next was not
+  tried. Publishing waits for the owner. See [Making a release](../releasing.md).
 - **The background service, installed on one PC** on 25 December 2026, in a build from before it counted disk use:
   - Two programs sent 160 MiB to each other at 3.9 MB/s. The list showed 3.9 MB/s, and once 4.9. Usage kept 296 of 320 MiB
     after two such runs, as the first and last seconds of a program are not seen.

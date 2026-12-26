@@ -272,6 +272,13 @@ pub fn choose<T: PartialEq>(ui: &mut Ui, value: &mut T, one: T, name: &str) -> R
     response
 }
 
+/// Where the pointer is over something, or where a finger tapped it. That is gone when the tap is known.
+pub fn pointed(response: &Response) -> Option<egui::Pos2> {
+    response
+        .hover_pos()
+        .or_else(|| response.interact_pointer_pos())
+}
+
 /// Draws a picture about 14 points wide around a point.
 pub type Draw = fn(&egui::Painter, egui::Pos2, Color32);
 

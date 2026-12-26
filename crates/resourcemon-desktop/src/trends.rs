@@ -23,7 +23,7 @@ use crate::{
     export, format, pictures,
     resources::{Devices, Resource},
     theme,
-    widgets::{QUARTERS, Unit, drawn_button, labels_width, round_up, select},
+    widgets::{QUARTERS, Unit, drawn_button, labels_width, pointed, round_up, select},
 };
 use crate::{
     lang::{self, tr},
@@ -432,7 +432,7 @@ impl TrendView {
                 self.selected = Some(current.saturating_add_signed(steps).min(last));
             }
         }
-        let near = response.hover_pos().and_then(|pointer| {
+        let near = pointed(&response).and_then(|pointer| {
             let trends = self.trends.iter().enumerate();
             let away = |trend: &Trend| (x(trend.minute) - pointer.x).abs();
             let nearest = trends.min_by(|(_, a), (_, b)| away(a).total_cmp(&away(b)));

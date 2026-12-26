@@ -1672,17 +1672,12 @@ pub fn pin(ui: &mut Ui, pinned: bool, name: &str) -> bool {
     } else {
         palette.weak
     };
-    let line = Stroke::new(1.0, color);
     let center = rect.center();
-    let head = Rect::from_center_size(center - vec2(0.0, 3.0), vec2(5.0, 6.0));
-    let painter = ui.painter();
+    pictures::pin(ui.painter(), center, color);
     if pinned {
-        painter.rect_filled(head, 1, color);
-    } else {
-        painter.rect_stroke(head, 1, line, egui::StrokeKind::Middle);
+        let head = Rect::from_center_size(center - vec2(0.0, 3.0), vec2(5.0, 6.0));
+        ui.painter().rect_filled(head, 1, color);
     }
-    painter.hline(center.x - 5.0..=center.x + 5.0, center.y + 0.5, line);
-    painter.vline(center.x, center.y + 0.5..=center.y + 6.0, line);
     response.on_hover_text(label).clicked()
 }
 

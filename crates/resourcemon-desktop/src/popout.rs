@@ -188,7 +188,7 @@ impl PopOut {
             .resizable(false)
             .frame(
                 Frame::new()
-                    .fill(palette.header)
+                    .fill(palette.solid_header())
                     .inner_margin(vec2(8.0, 5.0)),
             )
             .show(ui, |ui| {

@@ -400,7 +400,7 @@ impl Preferences {
             Panel::left("sections")
                 .exact_size(216.0)
                 .resizable(false)
-                .frame(Frame::new().fill(palette.header).inner_margin(8))
+                .frame(Frame::new().fill(palette.solid_header()).inner_margin(8))
                 .show(ui, |ui| self.sections(ui));
             let frame = Frame::new().fill(palette.surface).inner_margin(24);
             CentralPanel::default().frame(frame).show(ui, |ui| {

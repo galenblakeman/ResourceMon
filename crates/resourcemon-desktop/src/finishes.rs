@@ -1,5 +1,6 @@
 //! WinMon's themes and chart palettes, copied from its `ThemeFinishes.cs`, `ApplicationTheme.cs` and `ChartPalettes.cs`, and
-//! the themes with a design of their own, which WinMon does not have.
+//! Orbital, Helix, Photon and LCARS, which WinMon does not have. The designs, and the accents of Copper and Gunmetal, are not
+//! from WinMon either.
 
 use eframe::egui::Color32;
 
@@ -210,8 +211,8 @@ pub static FINISHES: [Finish; 18] = [
         plot: hex(0xFFFCF9),
         selected: hex(0xC71D68),
         selected_text: hex(0xFFFFFF),
-        segment: hex(0xA9EFE3),
-        segment_text: hex(0x2E2134),
+        segment: hex(0xC71D68),
+        segment_text: hex(0xFFFFFF),
         text: hex(0x2E2134),
         muted: hex(0x655369),
         line: hex(0xD3C6CE),
@@ -220,7 +221,11 @@ pub static FINISHES: [Finish; 18] = [
         accent: Some(hex(0xBF155D)),
         texture: Texture::Plain,
         glass: None,
-        design: Design::PLAIN,
+        design: Design {
+            corners: Corners::Round,
+            blocks: Some([hex(0xFFE9A8), hex(0xE3D0FF), hex(0xFFD0B5), hex(0xA9EFE3)]),
+            ..Design::PLAIN
+        },
     },
     Finish {
         theme: Theme::Copper,
@@ -240,7 +245,7 @@ pub static FINISHES: [Finish; 18] = [
         line: hex(0x956E59),
         track: hex(0xA47D68),
         highlight: hex(0xEFC398),
-        accent: None,
+        accent: Some(hex(0xEFC398)),
         texture: Texture::Brushed,
         glass: None,
         design: Design::PLAIN,
@@ -271,7 +276,10 @@ pub static FINISHES: [Finish; 18] = [
             header: 229,
             chrome: 215,
         }),
-        design: Design::PLAIN,
+        design: Design {
+            corners: Corners::Cut,
+            ..Design::PLAIN
+        },
     },
     Finish {
         theme: Theme::Evergreen,
@@ -294,7 +302,11 @@ pub static FINISHES: [Finish; 18] = [
         accent: Some(hex(0x87B782)),
         texture: Texture::Plain,
         glass: None,
-        design: Design::PLAIN,
+        design: Design {
+            corners: Corners::Round,
+            lines: Lines::Named,
+            ..Design::PLAIN
+        },
     },
     Finish {
         theme: Theme::Frost,
@@ -322,7 +334,10 @@ pub static FINISHES: [Finish; 18] = [
             header: 230,
             chrome: 212,
         }),
-        design: Design::PLAIN,
+        design: Design {
+            corners: Corners::Round,
+            ..Design::PLAIN
+        },
     },
     Finish {
         theme: Theme::Gunmetal,
@@ -342,10 +357,15 @@ pub static FINISHES: [Finish; 18] = [
         line: hex(0x53626B),
         track: hex(0x667985),
         highlight: hex(0x849BA6),
-        accent: None,
+        accent: Some(hex(0x9CC3DA)),
         texture: Texture::Brushed,
         glass: None,
-        design: Design::PLAIN,
+        design: Design {
+            font: Typeface::Saira,
+            corners: Corners::Cut,
+            gauges: Gauges::SegmentedArc,
+            ..Design::PLAIN
+        },
     },
     Finish {
         theme: Theme::Midnight,
@@ -364,11 +384,15 @@ pub static FINISHES: [Finish; 18] = [
         muted: hex(0xB9C9D8),
         line: hex(0x43566A),
         track: hex(0x52677D),
-        highlight: hex(0x36536E),
+        highlight: hex(0x1B3350),
         accent: Some(hex(0x477DAE)),
-        texture: Texture::Plain,
+        texture: Texture::Glow,
         glass: None,
-        design: Design::PLAIN,
+        design: Design {
+            corners: Corners::Round,
+            lines: Lines::Glowing,
+            ..Design::PLAIN
+        },
     },
     Finish {
         theme: Theme::Porcelain,
@@ -391,7 +415,11 @@ pub static FINISHES: [Finish; 18] = [
         accent: Some(hex(0x365F85)),
         texture: Texture::Plain,
         glass: None,
-        design: Design::PLAIN,
+        design: Design {
+            gauges: Gauges::Orbit,
+            lines: Lines::Named,
+            ..Design::PLAIN
+        },
     },
     Finish {
         theme: Theme::Prism,
@@ -419,7 +447,11 @@ pub static FINISHES: [Finish; 18] = [
             header: 224,
             chrome: 216,
         }),
-        design: Design::PLAIN,
+        design: Design {
+            corners: Corners::Cut,
+            lines: Lines::Glowing,
+            ..Design::PLAIN
+        },
     },
     Finish {
         theme: Theme::Sapphire,
@@ -440,14 +472,19 @@ pub static FINISHES: [Finish; 18] = [
         track: hex(0x56718E),
         highlight: hex(0x4E82B1),
         accent: Some(hex(0x5C9BE0)),
-        texture: Texture::Plain,
+        texture: Texture::Sheen,
         glass: Some(Glass {
             blur: Blur::Acrylic,
             surface: 228,
             header: 224,
             chrome: 208,
         }),
-        design: Design::PLAIN,
+        design: Design {
+            gauges: Gauges::Trail,
+            lines: Lines::Glowing,
+            frames: Frames::Edge,
+            ..Design::PLAIN
+        },
     },
     Finish {
         theme: Theme::Slate,
@@ -475,7 +512,12 @@ pub static FINISHES: [Finish; 18] = [
             header: 205,
             chrome: 190,
         }),
-        design: Design::PLAIN,
+        design: Design {
+            corners: Corners::Square,
+            gauges: Gauges::SegmentedBar,
+            lines: Lines::Named,
+            ..Design::PLAIN
+        },
     },
     Finish {
         theme: Theme::Wildberry,
@@ -498,7 +540,12 @@ pub static FINISHES: [Finish; 18] = [
         accent: Some(hex(0xE36B9D)),
         texture: Texture::Plain,
         glass: None,
-        design: Design::PLAIN,
+        design: Design {
+            corners: Corners::Round,
+            gauges: Gauges::Rings,
+            lines: Lines::Glowing,
+            ..Design::PLAIN
+        },
     },
     Finish {
         theme: Theme::Orbital,
@@ -792,7 +839,8 @@ pub static PALETTES: [Colors; 23] = [
             hex(0x00A8E8),
             hex(0x00C9A7),
             hex(0xFF6F59),
-            hex(0x4B6584),
+            // WinMon has 4B6584, which is hard to read.
+            hex(0xA9C4E4),
             hex(0x80ED99),
             hex(0x845EC2),
             hex(0xFFC266),

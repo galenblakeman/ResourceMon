@@ -1811,7 +1811,8 @@ mod tests {
     #[test]
     fn themes_with_a_design_of_their_own_keep_every_choice() {
         let mut harness = harness(vec![full(0.0, vec![process(1, "one", 1.0)])]);
-        for theme in [Theme::Orbital, Theme::Helix, Theme::Photon, Theme::Lcars] {
+        let themes = [Theme::Orbital, Theme::Helix, Theme::Photon, Theme::Lcars];
+        for theme in themes.into_iter().chain([Theme::Candy, Theme::Porcelain]) {
             harness.state_mut().store.settings.theme = theme;
             let settings = harness.state().store.settings.clone();
             theme::select(&harness.ctx, &settings, &Surroundings::default());

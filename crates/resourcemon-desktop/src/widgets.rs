@@ -12,7 +12,7 @@ use resourcemon_core::Program;
 
 pub use resourcemon_monitor::{Unit, round_up};
 
-use crate::{finishes::Corners, theme};
+use crate::{finishes::Corners, processes, theme};
 use crate::{lang::tr, pictures, tf};
 
 const MAX_ICONS: usize = 512;
@@ -822,7 +822,8 @@ impl Icons {
         let image = program.and_then(|program| Some((program, program.icon.as_ref()?)));
         let Some((program, icon)) = image else {
             // A window without contents.
-            let color = ui.visuals().weak_text_color();
+            let weak = ui.visuals().weak_text_color();
+            let color = processes::on_selection(ui).unwrap_or(weak);
             let area = rect.shrink2(vec2(2.0, 3.0));
             let line = Stroke::new(1.0, color);
             ui.painter()

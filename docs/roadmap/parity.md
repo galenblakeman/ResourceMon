@@ -102,6 +102,8 @@ is corrected. Not looked at: these windows with a picture behind the main window
 | Choices beside each other | The chosen one is filled, in a color of its own for each theme (`RangeChip` in `App.xaml`) | The same colors, also for the range of the chart | match, new |
 | Bars | The bars below the chart, with the filters and of the selected process look like section headers | The same. The last one has no reflection | match, new |
 | Names of lists that are not chosen | Brighter in four themes (`ThemeFinishes.cs`) | As bright as is needed to read them in every theme, which a test checks | match, new |
+| Designs of themes | All themes have one font, one shape of corners and one gauge | The named themes but Copper have designs of their own: corners, a gauge, a font, glowing lines or names at the ends of the lines. Light and Dark look as in WinMon. Any gauge can be chosen in every theme | keep ours |
+| Colors of themes | Copper and Gunmetal have the CPU color as accent, Candy a mint choice, Cool tech a dark blue network | Accents of their own, raspberry, and a light blue that is easier to read | keep ours |
 | Other windows | Their title and background have the surface color of the theme (`WindowTheme.cs`) | The same on Windows 11. Elsewhere the system draws the title | match, new |
 
 ## Interaction

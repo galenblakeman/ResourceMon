@@ -742,7 +742,7 @@ impl Preferences {
         choice(ui, tr("Theme"), "", |ui| {
             let before = draft.theme;
             select(ui, tr("Theme"), draft.theme.name(), |ui| {
-                for theme in Theme::ALL {
+                for theme in Theme::listed() {
                     ui.selectable_value(&mut draft.theme, theme, theme.name());
                 }
             });

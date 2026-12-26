@@ -81,6 +81,14 @@ impl Theme {
         Self::Lcars,
     ];
 
+    /// In the order of a list: the plain ones, then the others by their names in the language of the window.
+    pub fn listed() -> [Self; 19] {
+        // shortcut: compares letters by their codes, so Łupek comes last in Polish; needs a collator if that bothers.
+        let mut themes = Self::ALL;
+        themes[3..].sort_by_cached_key(|theme| theme.name().to_lowercase());
+        themes
+    }
+
     pub fn name(self) -> String {
         match self {
             Self::Lcars => "LCARS".into(),
@@ -655,6 +663,15 @@ mod tests {
 
     use super::*;
     use crate::palettes::Colors;
+
+    #[test]
+    fn themes_are_listed_by_name_after_the_plain_ones() {
+        let names = Theme::listed().map(Theme::name);
+        assert_eq!(names[..3], ["System", "Light", "Dark"]);
+        assert_eq!(names[3..6], ["Candy", "Copper", "Crystal"]);
+        assert!(names[3..].is_sorted_by_key(|name| name.to_lowercase()));
+        assert!(Theme::ALL.iter().all(|theme| names.contains(&theme.name())));
+    }
 
     fn folder() -> (tempfile::TempDir, PathBuf) {
         let folder = tempfile::tempdir().unwrap();

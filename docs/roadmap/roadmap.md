@@ -227,6 +227,11 @@ Done on 26 December 2026: Orbital, Helix, Photon and LCARS. WinMon does not have
 | Photon | Oxanium, square corners, the gauge Light trail, lines in steps |
 | LCARS | Antonio, buttons in blocks of color, the gauge Blocks, small multiples as columns. In windows of at least 860 points, the ranges of the chart and the names of the lists are blocks on the left |
 
+On the same day WinMon's named themes got designs too, but for Copper, which only got an accent of its own. See
+[Looks](parity.md#looks). The blurred glass of Slate and Sapphire was not looked at with them.
+
+- The needle in Copper would hide the clock and the temperature, and the glow of Rings looks smudged on Frost's light
+  background, so both keep the bowl.
 - The gauge of a theme is only its default: every gauge and palette can be used in every theme.
 - Characters that a font lacks, such as Japanese, come from the system's font.
 - Cost, with five release builds running at the same time for 25 seconds: 21 to 26 ms of processor time per second and 106 to

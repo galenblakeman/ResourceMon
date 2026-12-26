@@ -8,6 +8,7 @@ mod drives;
 mod end;
 pub mod events;
 pub mod focus;
+pub mod fonts;
 mod gpu;
 pub mod graphics_load;
 pub mod hardware;

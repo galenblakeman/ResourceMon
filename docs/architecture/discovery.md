@@ -54,7 +54,7 @@ were read only.
 | Selection survives refresh, sorting and PID reuse | required | met, tested |
 | Runs without administrator rights | required | met on Windows and Linux |
 | Closes cleanly at any time | required | met, tested |
-| Private memory when idle | under 100 MB | met, except on the first start after a build or driver change |
+| Private memory when idle | under 100 MB | barely missed, see the [results](../benchmarks/results.md) |
 | Average CPU use | under 1% | met |
 | Start to first readings | under 2 s | met |
 | Formatting, lints, tests | no failures | met on Windows |

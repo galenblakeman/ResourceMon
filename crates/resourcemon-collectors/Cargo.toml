@@ -16,6 +16,8 @@ tracing.workspace = true
 ntapi = "0.4"
 roxmltree = "0.21"
 windows-registry = "0.6"
+# Used by egui too, for the other fonts of the system.
+memmap2 = "0.9"
 windows = { version = "0.62", features = [
     "Wdk_Graphics_Direct3D",
     "Win32_Foundation",

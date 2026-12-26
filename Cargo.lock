@@ -3823,6 +3823,7 @@ dependencies = [
 name = "resourcemon-collectors"
 version = "7.1.0"
 dependencies = [
+ "memmap2",
  "ntapi",
  "resourcemon-core",
  "roxmltree",

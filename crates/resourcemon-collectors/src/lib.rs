@@ -345,6 +345,8 @@ pub const PREVIEW: [u32; 2] = [256, 144];
 #[cfg(windows)]
 pub use platform::focus::{bring_to_front, place};
 #[cfg(windows)]
+pub use platform::fonts::system_font;
+#[cfg(windows)]
 pub use platform::graphics_load::GraphicsLoad;
 #[cfg(windows)]
 pub use platform::single::Single;

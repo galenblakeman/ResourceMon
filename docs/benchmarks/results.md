@@ -7,7 +7,7 @@ RTX 5080 (driver 610.88) and an integrated AMD GPU, about 550 processes, 5 volum
 
 | Target | Result | Met |
 | --- | --- | --- |
-| Idle memory under 100 MB | first version: 82–92 MB private, 86–96 MB working set. After stage 5: 98 MB with a short history, 100.5 MB after ten minutes with the default one | **barely missed** |
+| Idle memory under 100 MB | first version: 82–92 MB private, 86–96 MB working set. After stage 5: 98 MB with a short history, 100.5 MB after ten minutes with the default one. Now: 100.2 MB after 140 seconds | **barely missed** |
 | The same, on the first start after a build or driver change | about 128 MB private | **no** |
 | Average CPU under 1% | 0.04–0.06% of the machine, or 1.3–1.8% of one processor | yes, as a share of the machine |
 | Start under 2 s | first frame 0.22 s, first readings 0.51 s | yes |
@@ -151,6 +151,11 @@ With the lists of the last two minutes, on the same day, beside the build before
 after 30 seconds and 103.9 MB after 140, against 95.4 and 99.4 MB, and 22.9 ms of processor time per second against 20.9.
 So the app passes its limit of 100 MB by 4 MB once those lists are full. About 540 processes and 400 connections were open. Reading
 the services takes 19 ms and the connections 0.6 ms, every five seconds.
+
+Later that day, each started alone after a first start: 102.1 MB private memory after 140 seconds, and 100.2 MB since the two
+font files of Windows are mapped instead of read into memory. Both used 18 to 23 ms of processor time per second and closed
+in 0.1 seconds. In both, memory was still rising by about 1.4 MB in the last 20 seconds. Moving the pointer over the window
+draws frames as fast as the screen shows them, so a run in which that happened was not counted.
 
 ## Method
 

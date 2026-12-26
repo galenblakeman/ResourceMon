@@ -440,16 +440,25 @@ pub fn semibold(size: f32) -> FontId {
 
 /// The system's own font as a regular and a semibold file. Linux has no fixed one, so it keeps the bundled font.
 const SYSTEM_FONTS: [&str; 2] = if cfg!(windows) {
-    [
-        r"C:\Windows\Fonts\segoeui.ttf",
-        r"C:\Windows\Fonts\seguisb.ttf",
-    ]
+    ["segoeui.ttf", "seguisb.ttf"]
 } else if cfg!(target_os = "macos") {
     // One file with every weight. Only its regular weight is used.
     ["/System/Library/Fonts/SFNS.ttf"; 2]
 } else {
     [""; 2]
 };
+
+/// On Windows the file is not copied into memory.
+fn system_font(name: &str) -> Option<FontData> {
+    #[cfg(windows)]
+    let font = FontData::from_blob(
+        std::sync::Arc::new(resourcemon_collectors::system_font(name)?),
+        0,
+    );
+    #[cfg(not(windows))]
+    let font = FontData::from_owned(std::fs::read(name).ok()?);
+    Some(font)
+}
 
 /// Loads fonts. Call it once, before the first text is drawn.
 pub fn install_fonts(ctx: &egui::Context) {
@@ -460,9 +469,8 @@ pub fn install_fonts(ctx: &egui::Context) {
     let families = [FontFamily::Proportional, FontFamily::Name(SEMIBOLD.into())];
     for (family, path) in families.into_iter().zip(SYSTEM_FONTS) {
         let mut names = bundled.clone();
-        if let Ok(file) = std::fs::read(path) {
+        if let Some(font) = system_font(path) {
             names.insert(0, path.into());
-            let font = FontData::from_owned(file);
             fonts.font_data.insert(path.into(), font.into());
         }
         fonts.families.insert(family, names);
@@ -736,5 +744,28 @@ mod tests {
         for palette in ChartPalette::ALL {
             assert!(palette == ChartPalette::Theme || colors(DARK, palette).palette == palette);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn text_is_in_the_font_of_the_system() {
+        let widths = [false, true].map(|installed| {
+            let ctx = egui::Context::default();
+            if installed {
+                assert!(SYSTEM_FONTS.iter().all(|name| system_font(name).is_some()));
+                install_fonts(&ctx);
+            }
+            let mut width = 0.0;
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let text = "ResourceMon".to_owned();
+                let text =
+                    ui.painter()
+                        .layout_no_wrap(text, FontId::proportional(40.0), Color32::RED);
+                width = text.size().x;
+            });
+            output.textures_delta.clear();
+            width
+        });
+        assert_ne!(widths[0], widths[1]);
     }
 }

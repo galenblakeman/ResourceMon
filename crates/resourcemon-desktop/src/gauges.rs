@@ -89,15 +89,17 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
                 .painter()
                 .layout_no_wrap(text.clone(), font, palette.weak);
             // Names are longer in some languages.
-            if title.right() + wide.size().x + 12.0 > tile.right() {
+            if title.right() + wide.size().x + 20.0 > tile.right() {
                 return;
             }
             let text = RichText::new(text).small().weak();
             let right = Layout::right_to_left(Align::Center);
             let place = put(ui, row(0.0, 18.0), right, text);
-            // The same mark as on the gauge.
-            let mark = Rect::from_center_size(place.left_center() - vec2(5.0, 0.0), vec2(2.0, 9.0));
-            ui.painter().rect_filled(mark, 0, palette.text);
+            peak_icon(
+                ui.painter(),
+                place.left_center() - vec2(9.0, 0.0),
+                palette.weak,
+            );
         }
     };
 
@@ -177,6 +179,18 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
             labels(ui, 0.0, palette.text);
         }
     }
+}
+
+/// A small gauge with a mark across its arc, as in WinMon.
+fn peak_icon(painter: &Painter, center: Pos2, color: Color32) {
+    let arc = Arc {
+        center: center + vec2(0.0, 3.0),
+        radius: Vec2::splat(5.0),
+        thickness: 1.3,
+    };
+    painter.add(arc.line(0.0, 1.0, color));
+    let ends = [arc.at(2.0 / 3.0, -3.0), arc.at(2.0 / 3.0, 1.3)];
+    painter.line_segment(ends, Stroke::new(arc.thickness, color));
 }
 
 /// Places text without changing the layout around it. Returns where it is.

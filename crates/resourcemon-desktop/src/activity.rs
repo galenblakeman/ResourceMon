@@ -8,8 +8,8 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Frame, Grid, Key, Label, Layout, Modal, RichText, ScrollArea, Sense, Stroke,
-    TextEdit, Ui, vec2,
+    self, Align, Frame, Grid, Key, Label, Layout, Modal, Rect, RichText, ScrollArea, Sense, Stroke,
+    TextEdit, Ui, UiBuilder, vec2,
 };
 use egui_extras::{Column, TableBuilder};
 use resourcemon_collectors::ServiceAction;
@@ -43,6 +43,8 @@ use crate::{
 
 const ROW: f32 = 36.0;
 const NAME: f32 = 190.0;
+/// With less room than this beside the filters, the counts get a row of their own.
+const COUNTS: f32 = 160.0;
 /// The width of the small charts.
 const GRAPH: f32 = 90.0;
 /// Seconds after which what programs used since the start is what starting cost.
@@ -553,7 +555,10 @@ impl Activity {
                 self.connection_options(ui);
             }
             Tab::Usage => {
-                filters(ui, |ui| self.usage.page.apps_option(ui, &self.windowed));
+                filters(ui, |ui| {
+                    self.usage.page.apps_option(ui, &self.windowed);
+                    self.usage.page.counts_here(ui);
+                });
             }
             _ => {}
         }
@@ -895,6 +900,7 @@ impl Activity {
                 }
             }
             self.usage.page.apps_option(ui, &self.windowed);
+            self.usage.page.counts_here(ui);
         });
         if self.growing > 0 {
             ui.label(match self.growing {
@@ -958,6 +964,7 @@ impl Activity {
             {
                 crate::processes::open("ms-settings:startupapps");
             }
+            self.startup.page.counts_here(ui);
             changed.changed()
         })
     }
@@ -1004,6 +1011,7 @@ impl Activity {
                     }
                 });
             }
+            self.connections.page.counts_here(ui);
         });
         before != self.traffic_minutes
     }
@@ -1033,6 +1041,7 @@ impl Activity {
             ))
             .on_hover_text(tr("Also count the processes that a service started"));
             self.services.page.pinned_option(ui);
+            self.services.page.counts_here(ui);
         });
         before != (self.state, self.workers)
     }
@@ -1151,6 +1160,8 @@ pub struct ListPage {
     /// The item to select and bring into view once it is there.
     wanted: Option<String>,
     actions_hidden: bool,
+    /// The rest of the row of filters, for the counts.
+    room: Option<Rect>,
     /// Whether this is about a past moment.
     recorded: bool,
     can_ask: bool,
@@ -1175,6 +1186,7 @@ impl ListPage {
             busy: None,
             wanted: None,
             actions_hidden: false,
+            room: None,
             recorded: false,
             can_ask: false,
         }
@@ -1187,6 +1199,11 @@ impl ListPage {
 
     fn pinned_option(&mut self, ui: &mut Ui) {
         ui.add(Check::new(&mut self.pinned_only, tr("Pinned only")));
+    }
+
+    /// Keeps what is left of the row of filters for the counts, which are known only later.
+    fn counts_here(&mut self, ui: &Ui) {
+        self.room = Some(ui.available_rect_before_wrap());
     }
 
     /// Only where some system told which programs have windows.
@@ -1274,7 +1291,14 @@ impl ListPage {
             note,
             count = format::count(count as u64)
         );
-        ui.add(Label::new(RichText::new(note).small().weak()).truncate());
+        let note = Label::new(RichText::new(note).small().weak()).truncate();
+        if let Some(room) = self.room.take().filter(|room| room.width() >= COUNTS) {
+            let right = Layout::right_to_left(Align::Center);
+            ui.new_child(UiBuilder::new().max_rect(room).layout(right))
+                .add(note);
+        } else {
+            ui.add(note);
+        }
         if let Some(selected) = &mut self.selected
             && let Some(latest) = items
                 .iter()

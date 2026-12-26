@@ -1,18 +1,19 @@
 //! Pieces shared by several parts of the window.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 
 use eframe::egui::{
     self, Align, Align2, Button, Color32, ColorImage, ComboBox, CornerRadius, Frame, Label, Layout,
     Rect, Response, RichText, Role, Sense, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo,
     pos2, vec2,
 };
+use egui_extras::TableRow;
 use resourcemon_core::Program;
 
 pub use resourcemon_monitor::{Unit, round_up};
 
 use crate::theme;
-use crate::{lang::tr, tf};
+use crate::{lang::tr, pictures, tf};
 
 const MAX_ICONS: usize = 512;
 
@@ -194,6 +195,29 @@ pub fn page_row(
     (button, color)
 }
 
+/// A drop-down list with its name before it, for a row of filters.
+pub fn pick<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut T,
+    choices: &[(T, &str)],
+) -> Response {
+    ui.label(RichText::new(name).strong());
+    let chosen = choices.iter().find(|(one, _)| one == value);
+    ComboBox::from_id_salt(name)
+        .selected_text(chosen.map_or("", |(_, text)| text))
+        .width(90.0)
+        // All choices show without scrolling.
+        .height(400.0)
+        .show_ui(ui, |ui| {
+            for (one, text) in choices {
+                ui.selectable_value(value, *one, *text);
+            }
+        })
+        .response
+        .accessible_name(name)
+}
+
 /// The row of filters above a list, on the background of a header and as wide as the list.
 pub fn filters<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
     let below = ui.painter().add(Shape::Noop);
@@ -304,6 +328,19 @@ pub fn picture_button(
     } else {
         response
     }
+}
+
+/// Buttons of the bar below a list, from right to left. Returns whether to copy and to open Properties.
+pub fn common_actions(ui: &mut Ui, menu: impl FnOnce(&mut Ui)) -> [bool; 2] {
+    // Leaves room for the name.
+    let short = ui.available_width() < 480.0;
+    let more = picture_button(ui, tr("More"), pictures::more, [short, true, false]);
+    egui::Popup::menu(&more).show(menu);
+    [
+        (tr("Copy details"), pictures::copy as Draw),
+        (tr("Properties"), pictures::info),
+    ]
+    .map(|(name, draw)| picture_button(ui, name, draw, [short, false, false]).clicked())
 }
 
 /// How wide a button with a drawing and text is.
@@ -452,6 +489,115 @@ pub fn row_lines(ui: &Ui, table: Rect, rows: &[f32]) {
     let below = ui.spacing().item_spacing.y / 2.0;
     for bottom in rows {
         painter.hline(table.x_range(), bottom + below, line);
+    }
+}
+
+/// The rows of a table: pinned ones first, then a line that says how the others are ranked, then those.
+#[derive(Clone, Copy)]
+pub struct Ranked {
+    pinned: usize,
+    divided: bool,
+}
+
+impl Ranked {
+    /// `count` includes the pinned rows. `only` tells whether the list leaves out the others.
+    pub fn new(pinned: usize, count: usize, only: bool) -> Self {
+        Self {
+            pinned,
+            divided: !only && (1..count).contains(&pinned),
+        }
+    }
+
+    /// The heights of the rows and of the line between them.
+    pub fn heights(self, count: usize, row: f32) -> impl Iterator<Item = f32> {
+        let count = count + usize::from(self.divided);
+        (0..count).map(move |index| if self.at(index).is_some() { row } else { 20.0 })
+    }
+
+    /// The row at a place in the table, or `None` for the line.
+    pub fn at(self, place: usize) -> Option<usize> {
+        match place.cmp(&self.pinned) {
+            _ if !self.divided => Some(place),
+            Ordering::Less => Some(place),
+            Ordering::Equal => None,
+            Ordering::Greater => Some(place - 1),
+        }
+    }
+
+    pub fn place(self, row: usize) -> usize {
+        row + usize::from(self.divided && !self.is_pinned(row))
+    }
+
+    pub fn is_pinned(self, row: usize) -> bool {
+        row < self.pinned
+    }
+
+    /// Draws the line, given the name of what the rows below are sorted by.
+    pub fn line(self, line: &mut TableRow, name: &str) {
+        line.set_hovered(false);
+        line.col(|ui| {
+            ui.add_space(4.0);
+            let text = RichText::new(tf!("Ranked by {name}", name))
+                .size(11.0)
+                .weak();
+            ui.add(Label::new(text).selectable(false).truncate());
+        });
+    }
+}
+
+/// Draws the background of the pinned rows, for which `below` keeps the place under the table.
+pub fn pinned_background(ui: &Ui, below: egui::layers::ShapeIdx, table: Rect, rows: Rect) {
+    if rows.is_positive() {
+        let color = theme::palette(ui).header;
+        let painter = ui.painter().with_clip_rect(table);
+        painter.set(below, Shape::rect_filled(rows, 0, color));
+    }
+}
+
+/// A small text after the title of the first column, its color, and what it means.
+pub type Note = (String, Color32, &'static str);
+
+/// How many rows are pinned, if any are.
+pub fn pinned_note(ui: &Ui, count: usize) -> Option<Note> {
+    let help = tr(
+        "Pinned rows stay above the others and do not count toward the number of rows. The search and the filters apply to them too.",
+    );
+    let color = theme::palette(ui).accent_text;
+    (count > 0).then(|| (tf!("{count} pinned", count), color, help))
+}
+
+/// Shows notes after the title of a column. Without room for all, the first ones move to the hint of the last one.
+pub fn heading_notes(ui: &mut Ui, notes: impl IntoIterator<Item = Note>) {
+    const GAP: f32 = 12.0;
+    let font = egui::FontId::proportional(11.0);
+    let laid = notes.into_iter().map(|(text, color, help)| {
+        let text = ui.painter().layout_no_wrap(text, font.clone(), color);
+        (text, help)
+    });
+    let mut laid: Vec<_> = laid.collect();
+    let mut hidden = String::new();
+    let room = ui.available_width();
+    while laid.len() > 1
+        && laid
+            .iter()
+            .map(|(text, _)| text.size().x + GAP)
+            .sum::<f32>()
+            - GAP
+            > room
+    {
+        hidden += laid.remove(0).0.text();
+        hidden += "\n";
+    }
+    let last = laid.len().saturating_sub(1);
+    ui.spacing_mut().item_spacing.x = GAP;
+    for (index, (text, help)) in laid.into_iter().enumerate() {
+        let help = if index == last {
+            format!("{hidden}{help}")
+        } else {
+            help.to_owned()
+        };
+        ui.add(Label::new(text).selectable(false).truncate())
+            .on_hover_text(help);
     }
 }
 
@@ -632,6 +778,49 @@ impl Icons {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_parts_pinned_rows_from_the_others() {
+        let parted = Ranked::new(2, 4, false);
+        let heights: Vec<f32> = parted.heights(4, 36.0).collect();
+        assert_eq!(heights, [36.0, 36.0, 20.0, 36.0, 36.0]);
+        let rows: Vec<_> = (0..5).map(|place| parted.at(place)).collect();
+        assert_eq!(rows, [Some(0), Some(1), None, Some(2), Some(3)]);
+        for row in 0..4 {
+            assert_eq!(parted.at(parted.place(row)), Some(row));
+        }
+        // Without pins, without others, and where the others are left out.
+        for (pinned, only) in [(0, false), (4, false), (2, true)] {
+            let whole = Ranked::new(pinned, 4, only);
+            assert_eq!(whole.heights(4, 36.0).count(), 4);
+            assert_eq!((whole.at(3), whole.place(3)), (Some(3), 3));
+        }
+    }
+
+    #[test]
+    fn notes_without_room_move_to_the_hint() {
+        use egui_kittest::kittest::Queryable;
+        let shown = |width: f32| {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(vec2(width, 60.0))
+                .build_ui(|ui| {
+                    ui.horizontal(|ui| {
+                        let note = |text: &str| (text.to_owned(), Color32::WHITE, "What it means");
+                        heading_notes(ui, [note("12.5% unattributed"), note("2 pinned")]);
+                    });
+                });
+            harness.run();
+            harness
+        };
+        let wide = shown(400.0);
+        assert!(wide.query_by_label("12.5% unattributed").is_some());
+        assert!(wide.query_by_label("2 pinned").is_some());
+        let mut narrow = shown(120.0);
+        assert!(narrow.query_by_label("12.5% unattributed").is_none());
+        narrow.get_by_label("2 pinned").hover();
+        narrow.run_steps(60);
+        narrow.get_by_label_contains("12.5% unattributed\nWhat");
+    }
 
     #[test]
     fn each_row_has_a_line_below_it() {

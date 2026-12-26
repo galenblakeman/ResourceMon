@@ -72,6 +72,8 @@ pub struct Palette {
     pub accent: Color32,
     /// The accent as text in a list, a little lighter in Midnight than WinMon's.
     pub accent_text: Color32,
+    /// The same on a header or a pinned row.
+    pub header_accent: Color32,
     /// Light or dark enough for text, on the background and on cards.
     pub readout: Resources,
     /// For lines and bars on cards, which need less contrast and so stay closer to the chart palette.
@@ -140,6 +142,7 @@ impl Palette {
             ),
             accent,
             accent_text: readable(accent, &[(finish.surface, 4.75)], light),
+            header_accent: readable(accent, &[(finish.header, quiet)], light),
             readout,
             chart: resources(&[(finish.plot, 3.5)]),
             temperature: readable(colors[6], &[(finish.plot, 4.75)], light),
@@ -734,6 +737,7 @@ mod tests {
                     check("text", palette.text, background);
                     check("weak", palette.weak, background);
                     check("running", palette.accent_text, background);
+                    check("running, pinned", palette.header_accent, header[0]);
                     for header in header {
                         check("header", palette.text, header);
                         check("quiet header", palette.header_weak, header);

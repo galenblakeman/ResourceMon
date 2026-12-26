@@ -32,8 +32,9 @@ use crate::{
     settings::ListChoices,
     theme,
     widgets::{
-        Check, Icons, actions_bar, actions_strip, actions_switch, choose, default_button,
-        dialog_open, filters, nothing_matches, row_lines, select, sort_heading,
+        Check, Icons, Ranked, actions_bar, actions_strip, actions_switch, choose, common_actions,
+        default_button, dialog_open, filters, heading_notes, nothing_matches, pick,
+        pinned_background, pinned_note, row_lines, select, sort_heading,
     },
 };
 use crate::{
@@ -570,6 +571,7 @@ impl Activity {
             }
             Tab::Usage => {
                 filters(ui, |ui| {
+                    self.usage.page.sort_option(ui);
                     self.usage.page.apps_option(ui, &self.windowed);
                     self.usage.page.counts_here(ui);
                 });
@@ -880,6 +882,7 @@ impl Activity {
         let before = (self.period, self.ending);
         let mut reset = false;
         filters(ui, |ui| {
+            self.usage.page.sort_option(ui);
             ui.label(RichText::new(tr("Period")).strong());
             for (period, name) in Period::ALL {
                 choose(ui, &mut self.period, period, tr(name));
@@ -964,17 +967,18 @@ impl Activity {
             self.startup.read_at = None;
         }
         filters(ui, |ui| {
-            let before = self.startup_state;
-            ui.label(RichText::new(tr("Status")).strong());
-            for (index, (name, _)) in STARTUP_STATES.iter().enumerate() {
-                choose(ui, &mut self.startup_state, index, tr(name));
-            }
-            let mut changed = ui.add(Check::new(
-                &mut self.windows_tasks,
-                tr("Include tasks of Windows"),
-            ));
-            if self.startup_state != before {
-                changed.mark_changed();
+            let before = (self.startup_state, self.windows_tasks);
+            let states = STARTUP_STATES.iter().enumerate();
+            let states: Vec<_> = states.map(|(index, (name, _))| (index, tr(name))).collect();
+            pick(ui, tr("Status"), &mut self.startup_state, &states);
+            let count = match &self.startup.found {
+                Some(Found::Startup(Some(startup))) => windows_tasks(startup),
+                _ => 0,
+            };
+            if count > 0 {
+                let name = tf!("Windows tasks ({count})", count);
+                ui.add(Check::new(&mut self.windows_tasks, &name))
+                    .on_hover_text(tr("Also list the scheduled tasks that Windows runs for itself at sign-in or startup."));
             }
             #[cfg(windows)]
             if ui
@@ -987,7 +991,7 @@ impl Activity {
                 crate::processes::open("ms-settings:startupapps");
             }
             self.startup.page.counts_here(ui);
-            changed.changed()
+            before != (self.startup_state, self.windows_tasks)
         })
     }
 
@@ -1021,6 +1025,7 @@ impl Activity {
         let known = self.traffic.known();
         self.connections.page.hidden = if known { 0 } else { 4 };
         filters(ui, |ui| {
+            self.connections.page.sort_option(ui);
             self.connections.page.apps_option(ui, &self.windowed);
             self.connections.page.pinned_option(ui);
             if known {
@@ -1049,6 +1054,7 @@ impl Activity {
     fn service_options(&mut self, ui: &mut Ui) -> bool {
         let before = (self.state, self.workers);
         filters(ui, |ui| {
+            self.services.page.sort_option(ui);
             ui.label(RichText::new(tr("Status")).strong());
             for (state, name) in [
                 (None, tr("All")),
@@ -1243,6 +1249,19 @@ impl ListPage {
         self.sort.map(|sort| sort.max(self.hidden))
     }
 
+    /// The columns to sort by, which a narrow list may not show, and the name.
+    fn sort_option(&mut self, ui: &mut Ui) {
+        let columns = self.columns.iter().enumerate().skip(self.hidden);
+        let columns = columns.map(|(index, (name, ..))| (Some(index), tr(name)));
+        let choices: Vec<_> = columns.chain([(None, tr("Name"))]).collect();
+        let before = self.sorted();
+        let mut sort = before;
+        pick(ui, tr("Sort by"), &mut sort, &choices);
+        if sort != before {
+            self.sort = sort;
+        }
+    }
+
     fn is_pinned(&self, item: &Item) -> bool {
         let pins = self.pins.as_ref();
         pins.is_some_and(|pins| item.pin_names().any(|name| pins.contains(name)))
@@ -1292,22 +1311,30 @@ impl ListPage {
         shown
     }
 
-    pub fn show(
+    pub fn show<'a>(
         &mut self,
         ui: &mut Ui,
-        items: &[Item],
+        items: &'a [Item],
         top: usize,
         icons: &mut Icons,
         note: &str,
     ) -> Option<Event> {
         let shown = self.arrange(items, top);
         let count = shown.len();
-        let shown = shown.into_iter().flat_map(|item| {
-            let open = self.open.contains(&item.key);
-            let parts = item.children.iter().filter(move |_| open);
-            std::iter::once(item).chain(parts)
-        });
-        let shown: Vec<&Item> = shown.collect();
+        let pinned = shown.partition_point(|item| self.is_pinned(item));
+        let mut others = shown;
+        let with_parts = |items: Vec<&'a Item>| {
+            let rows = items.into_iter().flat_map(|item| {
+                let open = self.open.contains(&item.key);
+                let parts = item.children.iter().filter(move |_| open);
+                std::iter::once(item).chain(parts)
+            });
+            rows.collect::<Vec<_>>()
+        };
+        let rest = with_parts(others.split_off(pinned));
+        let mut shown = with_parts(others);
+        let ranked = Ranked::new(shown.len(), shown.len() + rest.len(), self.pinned_only);
+        shown.extend(rest);
         let note = tf!(
             "{note}  ·  {count} shown",
             note,
@@ -1350,7 +1377,9 @@ impl ListPage {
         if shown.is_empty() && !items.is_empty() {
             nothing_matches(ui);
         } else {
-            event = self.table(ui, &shown, icons, moved).or(event);
+            event = self
+                .table(ui, &shown, icons, moved, (pinned, ranked))
+                .or(event);
         }
         self.dialog(ui);
         event
@@ -1402,6 +1431,7 @@ impl ListPage {
         shown: &[&Item],
         icons: &mut Icons,
         scroll_to: Option<usize>,
+        (pinned, ranked): (usize, Ranked),
     ) -> Option<Event> {
         let mut columns = self.columns.len();
         let width = |columns: usize| {
@@ -1427,6 +1457,8 @@ impl ListPage {
         let right = Layout::right_to_left(Align::Center);
         let mut event = None;
         let color = graph.map(|(resource, _)| theme::palette(ui).readout.of(resource));
+        let below = ui.painter().add(egui::Shape::Noop);
+        let mut pinned_area = Rect::NOTHING;
         let mut table = TableBuilder::new(ui)
             .id_salt(self.first)
             .sense(Sense::click())
@@ -1443,7 +1475,7 @@ impl ListPage {
             table = table.column(Column::exact(self.columns[*index].1));
         }
         if let Some(row) = scroll_to {
-            table = table.scroll_to_row(row, None);
+            table = table.scroll_to_row(ranked.place(row), None);
         }
         let mut lines = Vec::new();
         let table = table
@@ -1457,6 +1489,7 @@ impl ListPage {
                     ) {
                         self.sort = None;
                     }
+                    heading_notes(ui, pinned_note(ui, pinned));
                 });
                 if let Some((resource, _)) = graph {
                     header.col(|ui| {
@@ -1482,8 +1515,15 @@ impl ListPage {
                 }
             })
             .body(|body| {
-                body.rows(ROW, shown.len(), |mut line| {
-                    let item = shown[line.index()];
+                let heights = ranked.heights(shown.len(), ROW);
+                body.heterogeneous_rows(heights, |mut line| {
+                    let Some(at) = ranked.at(line.index()) else {
+                        let name = self.sorted().map_or(mark("Name"), |sort| self.columns[sort].0);
+                        ranked.line(&mut line, tr(name));
+                        lines.push(line.response().rect.bottom());
+                        return;
+                    };
+                    let item = shown[at];
                     let selected = self.selected.as_ref();
                     line.set_selected(selected.is_some_and(|selected| selected.key == item.key));
                     line.col(|ui| {
@@ -1537,7 +1577,11 @@ impl ListPage {
                         line.col(|ui| {
                             let palette = theme::palette(ui);
                             let color = state.map(|service| match service.state {
+                                RUNNING if busy.is_none() && ranked.is_pinned(at) => {
+                                    palette.header_accent
+                                }
                                 RUNNING if busy.is_none() => palette.accent_text,
+                                _ if ranked.is_pinned(at) => palette.header_weak,
                                 _ => palette.weak,
                             });
                             let color = on_selection(ui).or(color).unwrap_or(palette.text);
@@ -1549,6 +1593,9 @@ impl ListPage {
                     }
                     let response = line.response();
                     lines.push(response.rect.bottom());
+                    if ranked.is_pinned(at) {
+                        pinned_area |= response.rect;
+                    }
                     if response.clicked() || response.secondary_clicked() {
                         self.selected = Some(item.clone());
                     }
@@ -1560,6 +1607,7 @@ impl ListPage {
                     });
                 });
             });
+        pinned_background(ui, below, table.inner_rect, pinned_area);
         row_lines(ui, table.inner_rect, &lines);
         if let Some((_, points)) = graph {
             for (painter, color, values) in charts {
@@ -1661,11 +1709,12 @@ impl ListPage {
         let mut event = None;
         actions_bar(ui, |ui| {
             actions_switch(ui, &mut self.actions_hidden);
-            ui.menu_button(tr("More"), |ui| event = self.menu(ui, item, false));
-            if ui.button(tr("Copy details")).clicked() {
+            ui.separator();
+            let [copy, properties] = common_actions(ui, |ui| event = self.menu(ui, item, false));
+            if copy {
                 ui.ctx().copy_text(as_text(item));
             }
-            self.properties |= ui.button(tr("Properties")).clicked();
+            self.properties |= properties;
             icons.show_named(ui, item.program.as_deref(), &item.name, &item.detail);
         });
         event
@@ -2256,6 +2305,12 @@ fn startup_app(app: &StartupApp, processes: &[ProcessSample], load: &StartLoad) 
             .into(),
         ..Default::default()
     }
+}
+
+fn windows_tasks(startup: &Startup) -> usize {
+    let tasks = startup.apps.iter();
+    let tasks = tasks.filter(|app| app.source == StartupSource::WindowsTask);
+    tasks.count()
 }
 
 fn key_name(key: SortKey) -> &'static str {

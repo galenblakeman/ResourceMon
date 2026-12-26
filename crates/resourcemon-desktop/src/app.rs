@@ -23,7 +23,8 @@ use crate::{
     dialog,
     export::{self, Export},
     format::percent,
-    growth, guide,
+    growth,
+    guide::{self, Guide},
     hardware::HardwareWindow,
     history::{self, HistoryWindow},
     keeper::Keeper,
@@ -109,8 +110,7 @@ pub struct App {
     hardware: Option<HardwareWindow>,
     tests: Option<TestsWindow>,
     pub ask: AskPanel,
-    /// Whether the guide is open.
-    guide: bool,
+    guide: Guide,
     /// Whether the window about memory growth is open.
     growth: bool,
     tour: Option<Tour>,
@@ -194,7 +194,7 @@ impl App {
             hardware: None,
             tests: None,
             ask: AskPanel::new(store.path()),
-            guide: false,
+            guide: Guide::default(),
             growth: false,
             tour: None,
             keeper,
@@ -390,7 +390,7 @@ impl App {
             || self.history.is_some()
             || self.hardware.is_some()
             || self.tests.is_some()
-            || self.guide
+            || self.guide.open
             || self.growth
             || self.shortcuts
             || self.about.is_some()
@@ -572,7 +572,9 @@ impl App {
         self.show_history(ui.ctx());
         self.show_hardware(ui.ctx());
         self.show_tests(ui.ctx());
-        self.guide = self.guide && guide::show(ui.ctx());
+        if let Some(place) = self.guide.show(ui.ctx()) {
+            self.go(ui.ctx(), place);
+        }
         self.growth = self.growth && growth::show(ui.ctx(), &self.growth_text());
         if let Some(about) = &mut self.about
             && !about.show(ui.ctx(), &mut self.updates, self.sampler.dropped())
@@ -930,10 +932,43 @@ impl App {
     }
 
     fn open_guide(&mut self, ctx: &egui::Context) {
-        if self.guide {
+        if self.guide.open {
             ctx.send_viewport_cmd_to(guide::id(), ViewportCommand::Focus);
         }
-        self.guide = true;
+        self.guide.open = true;
+    }
+
+    /// Shows what a topic of the guide is about.
+    fn go(&mut self, ctx: &egui::Context, place: guide::Place) {
+        if matches!(place, guide::Place::List(_) | guide::Place::Export) {
+            // The main window may be hidden, minimized or compact.
+            self.presence = Presence::Returning;
+            for command in [
+                ViewportCommand::Visible(true),
+                ViewportCommand::Minimized(false),
+                ViewportCommand::Focus,
+            ] {
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, command);
+            }
+            if self.store.settings.compact {
+                self.set_compact(ctx, false);
+            }
+        }
+        match place {
+            guide::Place::List(tab) => {
+                self.store.settings.activity = tab;
+                self.store.settings.activity_collapsed = false;
+            }
+            guide::Place::Export => self.open_export(),
+            guide::Place::History => self.open_history(ctx),
+            guide::Place::Preferences(section) => {
+                self.open_preferences().go(section);
+                raise(ctx, "preferences");
+            }
+            guide::Place::Shortcuts => self.shortcuts = true,
+            guide::Place::Growth => self.open_growth(ctx),
+            guide::Place::Tests => self.open_tests(ctx),
+        }
     }
 
     pub fn open_hardware(&mut self, ctx: &egui::Context) {
@@ -1898,7 +1933,7 @@ mod tests {
         snapshot.system.cpu.total = Some(12.5);
         let mut harness = harness(vec![snapshot]);
         harness.run_steps(3);
-        harness.get_by_label_contains("CPU not attributed 7.5%");
+        harness.get_by_label("7.5% unattributed");
     }
 
     #[test]
@@ -2413,16 +2448,51 @@ mod tests {
         let mut harness = harness_in(store, vec![full(0.0, programs())]);
         harness.run_steps(3);
         assert!(harness.query_by_label("Number of rows").is_none());
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Status")
+            .click();
+        harness.run_steps(2);
         harness.get_by_label("Disabled").click();
         harness.run_steps(2);
         assert_eq!(harness.state().store.settings.lists.startup_state, 2);
     }
 
     #[test]
+    fn a_list_beside_the_processes_has_its_order_in_a_drop_down_too() {
+        let mut store = Store::open(None);
+        store.settings.activity = Tab::Usage;
+        let mut harness = harness_in(store, vec![full(0.0, programs())]);
+        harness.run_steps(3);
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Sort by")
+            .click();
+        harness.run_steps(2);
+        harness.get_by_label("Name").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().store.settings.lists.usage_sort, 0);
+    }
+
+    #[test]
+    fn pinned_programs_are_apart_from_the_ranking() {
+        let mut harness = harness(vec![full(0.0, programs())]);
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Ranked by CPU").is_none());
+        harness.get_by_label("Pin beta").click();
+        harness.run_steps(2);
+        harness.get_by_label("1 pinned");
+        let height = |label: &str| harness.get_by_label(label).rect().center().y;
+        assert!(height("beta") < height("Ranked by CPU"));
+        assert!(height("Ranked by CPU") < height("alpha"));
+        harness.get_by_label("Pinned only").click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Ranked by CPU").is_none());
+    }
+
+    #[test]
     fn counts_are_beside_the_filters_where_they_fit() {
         for (tab, filter, fits_narrow) in [
             (Tab::Services, "Pinned only", false),
-            (Tab::Connections, "Pinned only", true),
+            (Tab::Connections, "Pinned only", false),
             (Tab::Usage, "Period", false),
             (Tab::Startup, "Status", false),
         ] {
@@ -2432,7 +2502,9 @@ mod tests {
             for (width, beside) in [(1_100.0, true), (460.0, fits_narrow)] {
                 harness.set_size(vec2(width, 900.0));
                 harness.run_steps(3);
-                let filter = harness.get_by_label(filter).rect();
+                // A name before a list and the list itself have the same label.
+                let mut filters = harness.get_all_by_label(filter);
+                let filter = filters.next().unwrap().rect();
                 let counts = harness.get_by_label_contains(" shown").rect();
                 let same_row = (filter.center().y - counts.center().y).abs() < 4.0;
                 assert_eq!(same_row, beside, "{tab:?} {width}: {filter} {counts}");
@@ -2629,7 +2701,27 @@ mod tests {
         harness.get_by_label_contains("must see a process for 14 hours");
         harness.key_press(Key::Escape);
         harness.run();
-        assert!(!harness.state().guide);
+        assert!(!harness.state().guide.open);
+    }
+
+    #[test]
+    fn a_topic_of_the_guide_leads_to_its_list() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.state_mut().store.settings.activity = Tab::Usage;
+        harness.state_mut().store.settings.activity_collapsed = true;
+        harness.run();
+        harness.key_press(Key::F1);
+        harness.run();
+        harness
+            .get_by_label("See which app is using resources")
+            .click();
+        harness.run();
+        harness.get_by_label("Show Processes").click();
+        harness.run_steps(2);
+        let app = harness.state();
+        assert_eq!(app.store.settings.activity, Tab::Processes);
+        assert!(!app.store.settings.activity_collapsed);
+        assert!(!app.guide.open);
     }
 
     #[test]
@@ -3630,11 +3722,11 @@ mod tests {
         app.around.contrast = resourcemon_collectors::high_contrast();
         let drawn = [ViewportCommand::RequestPaintWhileHidden];
         let received = |app: &mut App| told(Default::default(), |ctx| app.received(ctx));
-        app.guide = true;
+        app.guide.open = true;
         assert_eq!(received(app), [], "it is not hidden");
         app.presence = Presence::Hidden;
         assert_eq!(received(app), drawn);
-        app.guide = false;
+        app.guide.open = false;
         assert_eq!(received(app), [], "there is no other window");
         app.open_preferences();
         assert_eq!(received(app), drawn);

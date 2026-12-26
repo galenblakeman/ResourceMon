@@ -7,7 +7,7 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Button, Color32, ComboBox, Frame, Grid, Key, Label, Layout, Rect, RichText, Role,
+    self, Align, Button, Color32, Frame, Grid, Key, Label, Layout, Rect, RichText, Role,
     ScrollArea, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use egui_extras::{Column, TableBuilder};
@@ -22,13 +22,14 @@ use crate::{
     background::Task,
     chart::{below, usage_text},
     control::{Choice, Controls},
-    dialog, format,
+    dialog, format, pictures,
     popout::{self, PopOut},
     settings::ListChoices,
     theme, tour,
     widgets::{
-        Check, Icons, actions_bar, actions_strip, actions_switch, choose, default_button,
-        dialog_open, filters, nothing_matches, row_lines, sort_heading,
+        Check, Icons, Ranked, actions_bar, actions_strip, actions_switch, choose, common_actions,
+        default_button, dialog_open, drawn_button, filters, heading_notes, nothing_matches, pick,
+        pinned_background, pinned_note, row_lines, sort_heading,
     },
 };
 use crate::{
@@ -44,6 +45,8 @@ pub const AVERAGE_SECONDS: f64 = 5.0;
 /// Each is a window of its own.
 const MAX_POPOUTS: usize = 8;
 const HISTORY: f32 = 120.0;
+/// What the title of the first column needs with both notes.
+const NOTES: f32 = 240.0;
 const NAME: f32 = 190.0;
 
 /// The readings in the order of their columns, with the width of each. A narrow window leaves out the last ones of
@@ -500,22 +503,11 @@ impl ProcessPage {
         let query = &mut self.query;
         filters(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            ui.label(RichText::new(tr("Sort by")).strong());
             let mut sort = query.sort;
-            let named = [(SortKey::Name, tr("Name")), (SortKey::Pid, "PID")];
-            let choices = COLUMNS.iter().map(|(key, name, _)| (*key, tr(name)));
-            let choices: Vec<_> = choices.chain(named).collect();
-            let name = choices.iter().find(|(key, _)| *key == sort);
-            let list = ComboBox::from_id_salt("sort")
-                .selected_text(name.map_or("", |(_, name)| name))
-                .width(90.0)
-                .show_ui(ui, |ui| {
-                    for (key, name) in &choices {
-                        ui.selectable_value(&mut sort, *key, *name);
-                    }
-                })
-                .response
-                .accessible_name(tr("Sort by"));
+            let choices = COLUMNS.iter().map(|(key, ..)| *key);
+            let choices = choices.chain([SortKey::Name, SortKey::Pid]);
+            let choices: Vec<_> = choices.map(|key| (key, sort_name(key))).collect();
+            let list = pick(ui, tr("Sort by"), &mut sort, &choices);
             tour::place(ui.ctx(), tour::Place::Sort, list.rect);
             if sort != query.sort {
                 query.set_sort(sort);
@@ -556,17 +548,9 @@ impl ProcessPage {
                     text += &format!("  ·  {name} {}", format::count(value.into()));
                 }
             }
-            let known = processes.iter().any(|process| process.usage.cpu.is_some());
-            if let Some(all) = self.total_cpu.filter(|_| known) {
-                let rest = (all - total.cpu.unwrap_or(0.0)).max(0.0);
-                let percent = format::percent(Some(rest));
-                text += &format!("  ·  {}", tf!("CPU not attributed {percent}", percent));
-            }
             let text = RichText::new(text).small().weak();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add(Label::new(text).truncate()).on_hover_text(tr(
-                    "Not attributed is processor time that no process in the list accounts for, such as that of the system itself and of processes that ended.",
-                ));
+                ui.add(Label::new(text).truncate());
             });
         });
         let after = (
@@ -582,6 +566,13 @@ impl ProcessPage {
             // A process and its program are different things to end.
             self.selected = None;
         }
+    }
+
+    /// Processor time that no process accounts for.
+    fn unattributed(&self, processes: &[ProcessSample]) -> Option<f32> {
+        let known = processes.iter().filter_map(|process| process.usage.cpu);
+        let known = known.reduce(|a, b| a + b)?;
+        Some((self.total_cpu? - known).max(0.0))
     }
 
     fn select(&mut self, row: &Row, processes: &[ProcessSample]) {
@@ -650,10 +641,14 @@ impl ProcessPage {
             ui.available_width(),
         );
         let width: f32 = columns.iter().map(|(.., width)| width + 8.0).sum();
-        let history = ui.available_width() - width - NAME >= HISTORY;
+        let room = ui.available_width() - width;
+        let history = room - NAME >= HISTORY;
+        // The notes in the title of the first column need more room than the names.
+        let history_width = (room - NOTES).clamp(HISTORY - 50.0, HISTORY);
         let right = Layout::right_to_left(Align::Center);
         let color = theme::palette(ui).chart.cpu;
         let mut change = None;
+        let below = ui.painter().add(Shape::Noop);
         let mut table = TableBuilder::new(ui)
             .id_salt("processes")
             .sense(Sense::click())
@@ -663,17 +658,26 @@ impl ProcessPage {
             .min_scrolled_height(0.0)
             .column(Column::remainder().clip(true));
         if history {
-            table = table.column(Column::exact(HISTORY));
+            table = table.column(Column::exact(history_width));
         }
         for (.., width) in &columns {
             table = table.column(Column::exact(*width));
         }
-        if let Some(row) = scroll_to {
-            table = table.scroll_to_row(row, None);
-        }
         // All small charts have the same scale, so that they can be compared.
         let mut peak = 1.0_f32;
         let query = self.query.clone();
+        let is_pinned = |row: &Row| query.pinned.contains(&processes[row.members[0]].name);
+        let count = rows.shown.len() + usize::from(rows.others.is_some());
+        // A pinned branch of the tree stays whole.
+        let mut shown = rows.shown.iter();
+        let above = shown.position(|row| row.depth == 0 && !is_pinned(row));
+        let above = above.unwrap_or(rows.shown.len());
+        let ranked = Ranked::new(above, count, query.pinned_only);
+        if let Some(row) = scroll_to {
+            table = table.scroll_to_row(ranked.place(row), None);
+        }
+        let unattributed = self.unattributed(processes);
+        let mut pinned_area = Rect::NOTHING;
         let mut lines = Vec::new();
         let table = table
             .header(26.0, |mut header| {
@@ -703,7 +707,17 @@ impl ProcessPage {
                         change = Some(Change::Sort(key));
                     }
                 };
-                header.col(|ui| sorted(ui, SortKey::Name, tr("Process")));
+                header.col(|ui| {
+                    sorted(ui, SortKey::Name, tr("Process"));
+                    let help = tr("Processor time that no process in the list accounts for, such as that of the system itself and of processes that ended.");
+                    let color = theme::palette(ui).weak;
+                    let rest = unattributed.map(|rest| {
+                        let percent = format::percent(Some(rest));
+                        (tf!("{percent} unattributed", percent), color, help)
+                    });
+                    let pinned = rows.shown.iter().filter(|row| is_pinned(row)).count();
+                    heading_notes(ui, rest.into_iter().chain(pinned_note(ui, pinned)));
+                });
                 if history {
                     header.col(|ui| {
                         ui.label(tr("History"))
@@ -717,10 +731,14 @@ impl ProcessPage {
                 }
             })
             .body(|body| {
-                let count = rows.shown.len() + usize::from(rows.others.is_some());
                 let mut charts: Vec<(egui::Painter, Color32, Vec<f32>)> = Vec::new();
-                body.rows(ROW, count, |mut line| {
-                    let Some(row) = rows.shown.get(line.index()) else {
+                body.heterogeneous_rows(ranked.heights(count, ROW), |mut line| {
+                    let Some(at) = ranked.at(line.index()) else {
+                        ranked.line(&mut line, sort_name(query.sort));
+                        lines.push(line.response().rect.bottom());
+                        return;
+                    };
+                    let Some(row) = rows.shown.get(at) else {
                         if let Some(others) = &rows.others {
                             line.col(|ui| {
                                 ui.add_space(26.0);
@@ -748,6 +766,9 @@ impl ProcessPage {
                         selected.is_some_and(|selected| selected.is(process, query.view)),
                     );
                     line.col(|ui| {
+                        if ranked.is_pinned(at) {
+                            ui.visuals_mut().weak_text_color = Some(theme::palette(ui).header_weak);
+                        }
                         let state = window_state(members);
                         if let Some(changed) = self.name(ui, row, process, state) {
                             change = Some(changed);
@@ -773,6 +794,9 @@ impl ProcessPage {
                     }
                     let response = line.response();
                     lines.push(response.rect.bottom());
+                    if ranked.is_pinned(at) {
+                        pinned_area |= response.rect;
+                    }
                     if response.clicked() || response.secondary_clicked() {
                         self.select(row, processes);
                     }
@@ -792,6 +816,7 @@ impl ProcessPage {
                     small_chart(&painter, &values, RECENT, peak, color);
                 }
             });
+        pinned_background(ui, below, table.inner_rect, pinned_area);
         row_lines(ui, table.inner_rect, &lines);
         change
     }
@@ -891,19 +916,26 @@ impl ProcessPage {
                 Selected::Process(_) => tr("End process"),
                 Selected::Program(_) => tr("End group"),
             };
-            let button = Button::new(end).stroke(Stroke::new(1.0, palette.critical));
-            if ui.add_enabled(running, button).clicked() {
+            ui.separator();
+            let button = drawn_button(ui, running, end, pictures::cancel);
+            if running {
+                let line = Stroke::new(1.0, palette.critical);
+                let inside = egui::StrokeKind::Inside;
+                ui.painter().rect_stroke(button.rect, 4, line, inside);
+            }
+            if button.clicked() {
                 action = Some(Action::End);
             }
-            ui.menu_button(tr("More"), |ui| {
+            ui.separator();
+            let [copy, properties] = common_actions(ui, |ui| {
                 if let Some(chosen) = self.menu(ui, selected, processes) {
                     action = Some(chosen);
                 }
             });
-            if ui.button(tr("Copy details")).clicked() {
+            if copy {
                 action = Some(Action::Copy);
             }
-            if ui.button(tr("Properties")).clicked() {
+            if properties {
                 action = Some(Action::Properties);
             }
             let program = known.and_then(|process| process.program.as_deref());
@@ -1520,6 +1552,16 @@ pub fn branch(ui: &mut Ui, open: Option<bool>) -> bool {
     let line = Stroke::new(1.5, ui.visuals().text_color());
     ui.painter().add(Shape::line(points, line));
     response.clicked()
+}
+
+fn sort_name(key: SortKey) -> &'static str {
+    match key {
+        SortKey::Pid => "PID",
+        _ => {
+            let column = COLUMNS.iter().find(|(one, ..)| *one == key);
+            tr(column.map_or(mark("Name"), |(_, name, _)| name))
+        }
+    }
 }
 
 /// A pin, filled when it is set. Returns whether it was clicked.

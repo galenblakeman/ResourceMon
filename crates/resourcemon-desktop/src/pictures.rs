@@ -242,6 +242,20 @@ pub fn save(painter: &Painter, center: Pos2, color: Color32) {
     );
 }
 
+/// An "i" in a circle.
+pub fn info(painter: &Painter, center: Pos2, color: Color32) {
+    let circle = arc((8.0, 8.0), 7.0, 0.0, 360.0);
+    let letter: [&[(f32, f32)]; 2] = [&[(8.0, 7.0), (8.0, 12.0)], &[(8.0, 4.0), (8.0, 5.0)]];
+    lines(painter, center, color, &[&circle, letter[0], letter[1]]);
+}
+
+/// Three dots, for a menu with more.
+pub fn more(painter: &Painter, center: Pos2, color: Color32) {
+    for side in [-4.5, 0.0, 4.5] {
+        painter.circle_filled(center + vec2(side, 0.0), 1.4, color);
+    }
+}
+
 /// Three sliders.
 pub fn general(painter: &Painter, center: Pos2, color: Color32) {
     for (y, knob) in [(4.0, 10.0), (8.0, 5.0), (12.0, 11.0)] {

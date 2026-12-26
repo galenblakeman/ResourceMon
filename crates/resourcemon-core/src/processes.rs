@@ -221,7 +221,10 @@ fn tree(processes: &[ProcessSample], query: &ProcessQuery, mut wanted: Vec<bool>
             let parent = *places.get(&process.parent?)?;
             // An ID that was used again belongs to a process that started later than the child.
             let older = processes[parent].key.started <= process.key.started;
-            (older && parent != index).then_some(parent)
+            // A pinned program leaves the branch that it is in, so that it can come first.
+            let [own, other] = [&process.name, &processes[parent].name];
+            let apart = query.pinned.contains(own) && !query.pinned.contains(other);
+            (older && parent != index && !apart).then_some(parent)
         })
         .collect();
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); processes.len()];
@@ -283,6 +286,7 @@ fn tree(processes: &[ProcessSample], query: &ProcessQuery, mut wanted: Vec<bool>
                 let [left, right] = [a, b].map(|row| busiest[row.members[0]]);
                 missing_last(left, right, query.descending)
             });
+            rows.sort_by_key(|row| !pinned(processes, query, row));
         }
         rows
     };
@@ -489,6 +493,23 @@ mod tests {
             ..query
         };
         assert_eq!(shown(&family, &pinned), [1]);
+    }
+
+    #[test]
+    fn a_pinned_branch_comes_first_in_the_tree() {
+        let family = family();
+        let mut query = ProcessQuery {
+            view: View::Tree,
+            pinned: HashSet::from(["p3".into()]),
+            ..Default::default()
+        };
+        let rows = arrange(&family, &query).shown;
+        let first: Vec<_> = rows[..3].iter().map(|row| row.depth).collect();
+        assert_eq!(first, [0, 1, 0]);
+        assert_eq!(shown(&family, &query)[..2], [3, 4]);
+        assert_eq!(rows.len(), family.len());
+        query.sort = SortKey::Name;
+        assert_eq!(shown(&family, &query)[..2], [3, 4]);
     }
 
     #[test]

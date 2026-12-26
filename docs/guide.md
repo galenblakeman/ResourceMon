@@ -103,10 +103,10 @@ saved, except inside a memory file that you ask for.
 
 ## Performance tests
 
-Tools > Performance tests has four. One runs at a time, and F5 starts or stops it.
+Tools > Performance tests has four pages. One test runs at a time, and F5 starts or stops it.
 
-- CPU and GPU: full load on every logical processor and one graphics adapter, for 10 seconds to 30 minutes. It can stop by
-  itself at a temperature. The GPU part is for Windows only.
+- CPU and GPU: full load on every logical processor and one graphics adapter, for 1 to 30 minutes. It can stop by
+  itself at a temperature, under "Temperature limits". The GPU part is for Windows only.
 - Memory: reading, writing, copying and latency, with 256 MiB.
 - Disk: writing and reading a temporary file, which is deleted afterwards.
 - Network: latency, download and upload with Cloudflare's speed test servers, which see your internet address.

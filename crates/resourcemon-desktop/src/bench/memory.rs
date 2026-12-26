@@ -15,22 +15,29 @@ const BLOCK: usize = 1 << 20;
 const STEP: usize = 16;
 const JUMPS: usize = 1 << 20;
 
+pub fn speeds() -> Plot {
+    let series = vec![
+        Series::new(tr("Read"), 1, false),
+        Series::new(tr("Write"), 2, true),
+        Series::new(tr("Copy"), 5, true),
+    ];
+    Plot::new(tr("Speed by pass"), "GB/s", "", series)
+}
+
 pub fn run(progress: &Progress, available: u64, length: usize) -> Result<(), End> {
     if available < NEEDED {
         let text =
             tr("This test needs 2 GB of available memory, so that other programs keep theirs.");
         return Err(End::Failed(text.into()));
     }
-    let series = |name, color| Series::new(name, color, false);
-    let names = [(tr("Read"), 0), (tr("Write"), 1), (tr("Copy"), 2)];
+    let names = [tr("Read"), tr("Write"), tr("Copy")];
     progress.update(|findings| {
         findings.step = tr("Preparing").into();
-        let series = names.map(|(name, color)| series(name, color)).into();
-        findings.plots = vec![Plot::new(tr("Speed by pass"), "GB/s", "", series)];
+        findings.plots = vec![speeds()];
     });
     let mut from = vec![1_u32; length];
     let mut to = vec![2_u32; length];
-    let mut speeds = [const { Vec::new() }; 3];
+    let mut all = [const { Vec::new() }; 3];
     // The first one is only to wake the processor up.
     for pass in 0..=PASSES {
         let measured = [
@@ -43,7 +50,7 @@ pub fn run(progress: &Progress, available: u64, length: usize) -> Result<(), End
         }
         progress.update(|findings| {
             findings.step = tf!("Speed, pass {pass} of {PASSES}", PASSES, pass);
-            for ((speeds, speed), series) in speeds
+            for ((speeds, speed), series) in all
                 .iter_mut()
                 .zip(measured)
                 .zip(&mut findings.plots[0].series)
@@ -53,8 +60,8 @@ pub fn run(progress: &Progress, available: u64, length: usize) -> Result<(), End
             }
             findings.lines = names
                 .iter()
-                .zip(&speeds)
-                .map(|((name, _), speeds)| ((*name).into(), format!("{:.1} GB/s", median(speeds))))
+                .zip(&all)
+                .map(|(name, speeds)| ((*name).into(), format!("{:.1} GB/s", median(speeds))))
                 .collect();
         });
     }

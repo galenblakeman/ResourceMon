@@ -7,22 +7,25 @@ use std::{
 };
 
 use eframe::egui::{
-    Align, Align2, Button, CentralPanel, Color32, ColorImage, ComboBox, Context, FontId, Frame,
-    Grid, Image, Key, Label, Layout, Panel, ProgressBar, Rect, RichText, Role, ScrollArea, Sense,
-    Shape, Slider, Stroke, TextureHandle, TextureOptions, Ui, ViewportBuilder, ViewportCommand,
-    ViewportId, WidgetInfo, pos2, vec2,
+    Align, Align2, Button, CentralPanel, Color32, ColorImage, ComboBox, Context, CornerRadius,
+    FontId, Frame, Grid, Image, Key, Label, Layout, Margin, Panel, ProgressBar, Rect, RichText,
+    Role, ScrollArea, Sense, Shape, Slider, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui,
+    Vec2, ViewportBuilder, ViewportCommand, ViewportId, WidgetInfo, pos2, vec2,
 };
 use resourcemon_collectors::GraphicsWork;
-use resourcemon_core::SystemSample;
+use resourcemon_core::{GpuSample, SystemSample};
 use resourcemon_monitor::{format, round_up};
 
-use super::{End, Findings, Plot, Progress, disk, memory, network, stress};
+use super::{End, Findings, Plot, Progress, Series, disk, memory, network, stress};
 use crate::{
     background::Task,
-    theme,
-    widgets::{Check, tab, told_to_close},
+    pictures, theme,
+    widgets::{Check, Draw, drawn_button, expander, page_row, told_to_close},
 };
 use crate::{lang::tr, tf};
+
+/// The side of the page with the choices for the processor and graphics.
+const CHOICES: f32 = 280.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -37,10 +40,28 @@ impl Page {
 
     fn name(self) -> &'static str {
         match self {
-            Self::Stress => tr("CPU and GPU"),
+            Self::Stress => "CPU/GPU",
             Self::Memory => tr("Memory"),
             Self::Disk => tr("Disk"),
             Self::Network => tr("Network"),
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Stress => tr("CPU/GPU Stress Test"),
+            Self::Memory => tr("Memory Speed Test"),
+            Self::Disk => tr("Disk Speed Test"),
+            Self::Network => tr("Network Speed Test"),
+        }
+    }
+
+    fn picture(self) -> Draw {
+        match self {
+            Self::Stress => pictures::service,
+            Self::Memory => pictures::module,
+            Self::Disk => pictures::drive,
+            Self::Network => pictures::bars,
         }
     }
 
@@ -152,8 +173,8 @@ impl TestsWindow {
         let builder = ViewportBuilder::default()
             .with_app_id("ResourceMon")
             .with_title(tr("ResourceMon Performance Tests"))
-            .with_inner_size([860.0, 660.0])
-            .with_min_inner_size([620.0, 480.0]);
+            .with_inner_size([1120.0, 800.0])
+            .with_min_inner_size([720.0, 480.0]);
         ctx.show_viewport_immediate(Self::id(), builder, |ui, _| {
             let palette = theme::palette(ui);
             let mut open = true;
@@ -170,37 +191,68 @@ impl TestsWindow {
             if ui.input_mut(|input| input.consume_key(Default::default(), Key::F5)) {
                 self.toggle(ui.ctx(), sample, interval);
             }
-            Panel::top("pages")
-                .resizable(false)
-                .frame(Frame::new().fill(palette.header).inner_margin(6))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for page in Page::ALL {
-                            let running = self.run.as_ref().is_some_and(|run| run.page == page);
-                            let name = page.name();
-                            let name = if running {
-                                tf!("{name} (running)", name)
-                            } else {
-                                name.into()
-                            };
-                            if tab(ui, &name, self.page == page, 14.0).clicked() {
-                                self.page = page;
-                            }
-                        }
-                    });
-                });
             Panel::bottom("run")
                 .resizable(false)
-                .frame(Frame::new().fill(palette.header).inner_margin(10))
+                .frame(
+                    Frame::new()
+                        .fill(palette.header)
+                        .inner_margin(Margin::symmetric(20, 14)),
+                )
                 .show(ui, |ui| open &= self.footer(ui, sample, interval));
-            let frame = Frame::new().fill(palette.card).inner_margin(14);
+            Panel::left("pages")
+                .exact_size(210.0)
+                .resizable(false)
+                .frame(
+                    Frame::new()
+                        .fill(palette.header)
+                        .inner_margin(Margin::symmetric(10, 18)),
+                )
+                .show(ui, |ui| self.pages(ui));
+            let frame = Frame::new()
+                .fill(palette.card)
+                .inner_margin(Margin::symmetric(24, 16));
             CentralPanel::default().frame(frame).show(ui, |ui| {
+                let height = ui.available_height();
                 ScrollArea::vertical()
                     .auto_shrink(false)
-                    .show(ui, |ui| self.content(ui, sample));
+                    .show(ui, |ui| self.content(ui, sample, height));
             });
             open
         })
+    }
+
+    fn pages(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for page in Page::ALL {
+            let running = self.run.as_ref().is_some_and(|run| run.page == page);
+            let status = match &self.outcomes[page as usize] {
+                _ if running => tr("Running"),
+                Some(outcome) if outcome.problem.is_none() => tr("Finished"),
+                _ => "",
+            };
+            let name = if status.is_empty() {
+                page.title().to_owned()
+            } else {
+                format!("{}, {status}", page.title())
+            };
+            let selected = self.page == page;
+            let (button, color) = page_row(ui, 48.0, &name, page.picture(), selected);
+            let at = button.rect.left_center() + vec2(36.0, 0.0);
+            let text = |up: f32, align, text: &str, size| {
+                let font = FontId::proportional(size);
+                ui.painter()
+                    .text(at - vec2(0.0, up), align, text, font, color);
+            };
+            if status.is_empty() {
+                text(0.0, Align2::LEFT_CENTER, page.name(), 14.0);
+            } else {
+                text(-1.0, Align2::LEFT_BOTTOM, page.name(), 14.0);
+                text(-2.0, Align2::LEFT_TOP, status, 12.0);
+            }
+            if button.clicked() {
+                self.page = page;
+            }
+        }
     }
 
     /// Takes over what a test found when it is over.
@@ -237,21 +289,28 @@ impl TestsWindow {
             if let Some(run) = &self.run {
                 let seconds = run.started.elapsed().as_secs();
                 let step = run.progress.findings().step.clone();
-                let text = format!("{}: {step}. {seconds} s", run.page.name());
-                ui.add(Label::new(text).truncate());
+                let mut text = format!("{}: {step}", run.page.name());
+                // The load test counts the seconds itself.
+                if run.page != Page::Stress {
+                    text += &format!(". {seconds} s");
+                }
+                ui.add(Label::new(RichText::new(text).weak()).truncate());
+            } else {
+                let outcome = self.outcomes[self.page as usize].as_ref();
+                let ended = outcome.is_some_and(|outcome| outcome.problem.is_none());
+                ui.weak(if ended { tr("Finished") } else { tr("Ready") });
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let button = |text| Button::new(text).min_size(vec2(96.0, 28.0));
-                let (name, ready) = match &self.run {
-                    Some(run) => (tr("Stop test"), !run.progress.stopped()),
-                    None => (tr("Start test"), self.ready(sample)),
+                let (name, draw, ready): (_, Draw, _) = match &self.run {
+                    Some(run) => (tr("Stop test"), pictures::stop, !run.progress.stopped()),
+                    None => (tr("Start test"), pictures::play, self.ready(sample)),
                 };
-                let start = ui.add_enabled(ready, button(name)).on_hover_text("F5");
+                let start = main_button(ui, ready, name, draw).on_hover_text("F5");
                 if start.clicked() {
                     self.toggle(ui.ctx(), sample, interval);
                 }
                 let outcome = self.outcomes[self.page as usize].as_ref();
-                let copy = ui.add_enabled(outcome.is_some(), button(tr("Copy result")));
+                let copy = drawn_button(ui, outcome.is_some(), tr("Copy result"), pictures::copy);
                 if let Some(outcome) = outcome
                     && copy.clicked()
                 {
@@ -270,12 +329,17 @@ impl TestsWindow {
         })
     }
 
+    /// The chosen adapter, or else the first one.
+    fn gpu<'a>(&self, sample: &'a SystemSample) -> Option<&'a GpuSample> {
+        let mut gpus = sample.gpus.iter();
+        let chosen = gpus.find(|gpu| Some(&gpu.id) == self.adapter.as_ref());
+        chosen.or(sample.gpus.first())
+    }
+
     /// The adapter to test, if one is wanted.
     fn adapter(&self, sample: &SystemSample) -> Option<Arc<str>> {
-        let gpus = sample.gpus.iter().map(|gpu| &gpu.id);
-        let chosen = gpus.clone().find(|id| Some(*id) == self.adapter.as_ref());
         let wanted = self.graphics && cfg!(windows);
-        wanted.then(|| chosen.or(gpus.clone().next()).cloned())?
+        wanted.then(|| self.gpu(sample).map(|gpu| gpu.id.clone()))?
     }
 
     fn drive(&self, sample: &SystemSample) -> Option<Arc<str>> {
@@ -352,94 +416,235 @@ impl TestsWindow {
         });
     }
 
-    fn content(&mut self, ui: &mut Ui, sample: Option<&SystemSample>) {
-        ui.label(RichText::new(self.page.name()).font(theme::semibold(20.0)));
+    /// `height` is that of the page, which the last chart fills.
+    fn content(&mut self, ui: &mut Ui, sample: Option<&SystemSample>, height: f32) {
+        let top = ui.cursor().top();
+        ui.label(RichText::new(self.page.title()).font(theme::semibold(26.0)));
+        ui.add_space(2.0);
         ui.label(RichText::new(self.page.about()).weak());
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         let Some(sample) = sample else {
             ui.label(tr("Waiting for the first reading…"));
             return;
         };
-        let running = self.run.is_some();
-        ui.add_enabled_ui(!running, |ui| match self.page {
-            Page::Stress => self.stress_choices(ui, sample),
-            Page::Disk => self.disk_choices(ui, sample),
-            Page::Memory | Page::Network => {}
-        });
-        ui.add_space(8.0);
         let here = self.run.as_ref().filter(|run| run.page == self.page);
-        if let Some(run) = here {
-            if self.page == Page::Stress {
-                let part = run.started.elapsed().as_secs_f32() / self.seconds as f32;
-                ui.add(ProgressBar::new(part.min(1.0)).desired_height(6.0));
+        let findings = here.map(|run| run.progress.findings().clone());
+        let outcome = self.outcomes[self.page as usize].as_ref();
+        let problem = outcome.and_then(|outcome| outcome.problem.clone());
+        let findings = findings.or(outcome.map(|outcome| outcome.findings.clone()));
+        let findings = findings.unwrap_or_default();
+        if let Some(problem) = problem {
+            ui.label(RichText::new(problem).color(theme::palette(ui).critical));
+            ui.add_space(8.0);
+        }
+        match self.page {
+            Page::Stress => {
+                self.stress(ui, sample, &findings);
+                table(ui, &self.loads(sample, &findings));
+                others(ui, &[], &findings);
             }
-            let findings = run.progress.findings();
-            let shown = self.picture.as_ref().map(|(image, _)| image);
-            if findings.picture.as_ref().map(Arc::as_ptr) != shown.map(Arc::as_ptr) {
-                self.picture = findings.picture.clone().map(|image| {
-                    let options = TextureOptions::LINEAR;
-                    let texture = ui.ctx().load_texture("work", image.clone(), options);
-                    (image, texture)
+            Page::Memory => {
+                let names = [tr("Read"), tr("Write"), tr("Copy"), tr("Latency")];
+                let lines = names.map(|name| {
+                    let value = value(&findings, name).unwrap_or(format::MISSING);
+                    (name.to_owned(), value.to_owned())
+                });
+                let head = (tr("Measurement").into(), tr("Median result").into());
+                card(ui, |ui| {
+                    results(ui, &[&[head], &lines[..]].concat());
                 });
             }
-            if let Some((_, texture)) = &self.picture {
-                ui.add_space(8.0);
-                let name = tr("What the graphics adapter draws now");
-                ui.add(Image::new(texture).corner_radius(4).alt_text(name));
-                ui.add_space(8.0);
+            Page::Disk => {
+                ui.add_enabled_ui(self.run.is_none(), |ui| self.disk_choices(ui, sample));
+                ui.add_space(10.0);
+                let [read, write] = [disk::READ, disk::WRITE].map(|color| colors(ui)[color]);
+                let names = [(tr("Read"), read), (tr("Write"), write)];
+                large(ui, &names, &findings);
             }
-            show(ui, &findings);
-        } else if let Some(outcome) = &self.outcomes[self.page as usize] {
-            if let Some(problem) = &outcome.problem {
-                ui.label(RichText::new(problem).color(theme::palette(ui).critical));
+            Page::Network => {
+                let text = theme::palette(ui).text;
+                let names = [tr("Download"), tr("Upload"), tr("Latency")];
+                large(ui, &names.map(|name| (name, text)), &findings);
             }
-            show(ui, &outcome.findings);
+        }
+        ui.add_space(12.0);
+        let empty = match self.page {
+            Page::Stress => stress::load(),
+            Page::Memory => memory::speeds(),
+            Page::Disk => disk::speeds(vec![
+                Series::new(tr("Read"), disk::READ, false),
+                Series::new(tr("Write"), disk::WRITE, true),
+            ]),
+            Page::Network => network::speeds(vec![network::series(false), network::series(true)]),
+        };
+        let mut plots: Vec<_> = findings.plots.iter().filter(|plot| plot.some()).collect();
+        if plots.is_empty() {
+            plots.push(&empty);
+        }
+        let used = ui.cursor().top() - top;
+        for (index, plot) in plots.into_iter().enumerate() {
+            // The first one fills the page. Any other is below that.
+            let height = if index > 0 {
+                ui.add_space(12.0);
+                0.0
+            } else {
+                height - used
+            };
+            draw(ui, plot, height.max(150.0));
         }
     }
 
-    fn stress_choices(&mut self, ui: &mut Ui, sample: &SystemSample) {
-        ui.horizontal(|ui| {
-            ui.add(Check::new(&mut self.processor, "CPU"));
-            if cfg!(windows) {
-                ui.add_enabled(
-                    !sample.gpus.is_empty(),
-                    Check::new(&mut self.graphics, "GPU"),
-                );
-            } else {
-                ui.label(RichText::new(tr("The GPU can only be tested on Windows.")).weak());
-            }
-            if let Some(adapter) = self.adapter(sample) {
-                let named = |id: &Arc<str>| {
-                    let gpu = sample.gpus.iter().find(|gpu| gpu.id == *id);
-                    gpu.map_or("", |gpu| &*gpu.name).to_owned()
-                };
-                choose(ui, tr("Graphics adapter"), named(&adapter), |ui| {
-                    for gpu in &sample.gpus {
-                        let one = Some(gpu.id.clone());
-                        let now = one.as_ref() == Some(&adapter);
-                        if ui.selectable_label(now, &*gpu.name).clicked() {
-                            self.adapter = one;
-                        }
-                    }
+    /// The choices for the processor and graphics, and what they do now.
+    fn stress(&mut self, ui: &mut Ui, sample: &SystemSample, findings: &Findings) {
+        let shown = self.picture.as_ref().map(|(image, _)| image);
+        if findings.picture.as_ref().map(Arc::as_ptr) != shown.map(Arc::as_ptr) {
+            self.picture = findings.picture.clone().map(|image| {
+                let options = TextureOptions::LINEAR;
+                let texture = ui.ctx().load_texture("work", image.clone(), options);
+                (image, texture)
+            });
+        }
+        let idle = self.run.is_none();
+        let beside = ui.available_width() > CHOICES + 280.0;
+        if beside {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(CHOICES);
+                    ui.add_enabled_ui(idle, |ui| self.stress_choices(ui, sample));
                 });
+                ui.add_space(8.0);
+                ui.vertical(|ui| self.preview(ui, sample));
+            });
+        } else {
+            ui.add_enabled_ui(idle, |ui| self.stress_choices(ui, sample));
+            ui.add_space(8.0);
+            self.preview(ui, sample);
+        }
+        ui.add_space(12.0);
+        if let Some(run) = self.run.as_ref().filter(|run| run.page == Page::Stress) {
+            let part = run.started.elapsed().as_secs_f32() / self.seconds as f32;
+            ui.add(ProgressBar::new(part.min(1.0)).desired_height(6.0));
+            ui.add_space(8.0);
+        }
+    }
+
+    /// What the graphics adapter draws, or how busy each logical processor is when it draws nothing.
+    fn preview(&self, ui: &mut Ui, sample: &SystemSample) {
+        let palette = theme::palette(ui);
+        let graphics = self.adapter(sample).is_some();
+        ui.label(heading(if graphics {
+            tr("GPU workload preview")
+        } else {
+            tr("Logical processors")
+        }));
+        ui.add_space(4.0);
+        let size = vec2(ui.available_width(), 228.0);
+        let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+        let line = Stroke::new(1.0, palette.border);
+        ui.painter()
+            .rect(area, 4, palette.background, line, StrokeKind::Inside);
+        let inside = area.shrink(8.0);
+        if !graphics {
+            let builder = eframe::egui::UiBuilder::new().max_rect(inside);
+            ui.scope_builder(builder, |ui| processors(ui, &sample.cpu.logical));
+            return;
+        }
+        if let Some((_, texture)) = &self.picture {
+            let size = texture.resolution_vec2();
+            let scale = (inside.width() / size.x).min(inside.height() / size.y);
+            let place = Rect::from_center_size(inside.center(), size * scale);
+            let name = tr("What the graphics adapter draws now");
+            let image = Image::new(texture).fit_to_exact_size(size * scale);
+            ui.put(place, image.alt_text(name));
+        } else {
+            say(ui, inside, tr("The preview starts with the GPU test"));
+        }
+    }
+
+    /// For the processor and the graphics adapter: how busy and how warm they are, and the highest values.
+    fn loads(&self, sample: &SystemSample, findings: &Findings) -> Loads {
+        let highest = |plot: usize, series: usize| {
+            let series = findings.plots.get(plot)?.series.get(series)?;
+            let values = series.points.iter().map(|at| at[1] as f32);
+            values.reduce(f32::max)
+        };
+        let gpu = self.gpu(sample);
+        let now = [
+            (sample.cpu.total, sample.cpu.temperature),
+            (
+                gpu.and_then(|gpu| gpu.usage),
+                gpu.and_then(|gpu| gpu.temperature),
+            ),
+        ];
+        let ended = self.run.is_none() && findings.plots.iter().any(Plot::some);
+        let mut rows = [[None; 3]; 2];
+        for (index, (busy, warm)) in now.into_iter().enumerate() {
+            let busy = if ended { highest(0, index) } else { busy };
+            rows[index] = [busy, warm, highest(1, index)];
+        }
+        Loads { ended, rows }
+    }
+
+    fn stress_choices(&mut self, ui: &mut Ui, sample: &SystemSample) {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.label(heading(tr("Configuration")));
+        ui.add_space(4.0);
+        ui.label(tr("Workload"));
+        let possible = cfg!(windows) && !sample.gpus.is_empty();
+        let now = [self.processor, self.adapter(sample).is_some()];
+        let kinds = [
+            ("CPU + GPU", [true, true]),
+            ("CPU", [true, false]),
+            ("GPU", [false, true]),
+        ];
+        ui.horizontal(|ui| {
+            // Their borders lie on each other.
+            ui.spacing_mut().item_spacing.x = -1.0;
+            for (index, (name, kind)) in kinds.into_iter().enumerate() {
+                let enabled = possible || !kind[1];
+                let joined = |ui: &mut Ui| joined(ui, name, now == kind, index, kinds.len());
+                if ui.add_enabled_ui(enabled, joined).inner.clicked() {
+                    [self.processor, self.graphics] = kind;
+                }
+            }
+        });
+        if !cfg!(windows) {
+            ui.weak(tr("The GPU can only be tested on Windows."));
+        }
+        if let Some(gpu) = self.gpu(sample).filter(|_| now[1]) {
+            field(ui, tr("Graphics adapter"), &gpu.name, CHOICES, |ui| {
+                for one in &sample.gpus {
+                    if ui.selectable_label(one.id == gpu.id, &*one.name).clicked() {
+                        self.adapter = Some(one.id.clone());
+                    }
+                }
+            });
+            let id = ui.scope_id().with("graphics options");
+            expander(ui, id, tr("Advanced GPU options"), |ui| {
                 let name =
                     |work: Option<GraphicsWork>| work.map_or(tr("All kinds in turn"), stress::name);
-                choose(ui, tr("Kind of work"), name(self.work).into(), |ui| {
+                let width = ui.available_width();
+                field(ui, tr("Kind of work"), name(self.work), width, |ui| {
                     for work in [None].into_iter().chain(GraphicsWork::ALL.map(Some)) {
                         ui.selectable_value(&mut self.work, work, name(work));
                     }
                 });
+            });
+        }
+        let minutes = |seconds: u32| tf!("{count} min", count = seconds / 60);
+        field(ui, tr("Duration"), &minutes(self.seconds), 110.0, |ui| {
+            for one in [1, 3, 5, 10, 15, 30] {
+                ui.selectable_value(&mut self.seconds, one * 60, minutes(one * 60));
             }
         });
-        ui.horizontal(|ui| {
-            let label = ui.label(tr("Duration"));
-            let slider = Slider::new(&mut self.seconds, 10..=stress::LONGEST)
-                .logarithmic(true)
-                .suffix(" s");
-            ui.add(slider).labelled_by(label.id);
+        let id = ui.scope_id().with("limits");
+        expander(ui, id, tr("Temperature limits"), |ui| {
+            self.limit_choices(ui, sample);
         });
-        let gpu = self.adapter(sample);
-        let gpu = sample.gpus.iter().find(|one| Some(&one.id) == gpu.as_ref());
+    }
+
+    fn limit_choices(&mut self, ui: &mut Ui, sample: &SystemSample) {
+        let gpu = self.gpu(sample).filter(|_| self.adapter(sample).is_some());
         let now = [
             sample.cpu.temperature.filter(|_| self.processor),
             gpu.and_then(|gpu| gpu.temperature),
@@ -451,36 +656,36 @@ impl TestsWindow {
         .into_iter()
         .enumerate()
         {
-            ui.horizontal(|ui| {
-                let known = now[index].is_some();
-                // A limit without readings would end the test at once.
-                self.limited[index] &= known;
-                let check = Check::new(&mut self.limited[index], name);
-                ui.add_enabled(known, check);
-                let slider = Slider::new(&mut self.limits[index], 40.0..=110.0).suffix(" °C");
-                ui.add_enabled(self.limited[index], slider.step_by(1.0))
-                    .accessible_name(name);
-                let text = match now[index] {
-                    Some(_) => tf!(
-                        "now {temperature}",
-                        temperature = format::temperature(now[index])
-                    ),
-                    None => tr("No temperature is available.").into(),
-                };
-                ui.label(RichText::new(text).weak());
-            });
+            let known = now[index].is_some();
+            // A limit without readings would end the test at once.
+            self.limited[index] &= known;
+            let check = Check::new(&mut self.limited[index], name);
+            ui.add_enabled(known, check);
+            let slider = Slider::new(&mut self.limits[index], 40.0..=110.0).suffix(" °C");
+            ui.add_enabled(self.limited[index], slider.step_by(1.0))
+                .accessible_name(name);
+            let text = match now[index] {
+                Some(_) => tf!(
+                    "now {temperature}",
+                    temperature = format::temperature(now[index])
+                ),
+                None => tr("No temperature is available.").into(),
+            };
+            ui.weak(text);
         }
     }
 
     fn disk_choices(&mut self, ui: &mut Ui, sample: &SystemSample) {
-        ui.horizontal(|ui| {
-            let drive = self.drive(sample);
-            let disk = sample
-                .disks
-                .iter()
-                .find(|disk| Some(&disk.id) == drive.as_ref());
+        let drive = self.drive(sample);
+        let disk = sample
+            .disks
+            .iter()
+            .find(|disk| Some(&disk.id) == drive.as_ref());
+        let room = ui.available_width() - 3.0 * ui.spacing().item_spacing.x;
+        let widths = [2.0, 1.0, 1.0, 0.8].map(|part| room * part / 4.8);
+        ui.horizontal_top(|ui| {
             let name = disk.map_or(tr("No drive"), |disk| &*disk.name);
-            choose(ui, tr("Drive"), name.into(), |ui| {
+            field(ui, tr("Drive"), name, widths[0], |ui| {
                 for disk in &sample.disks {
                     let now = Some(&disk.id) == drive.as_ref();
                     if ui.selectable_label(now, &*disk.name).clicked() {
@@ -488,97 +693,325 @@ impl TestsWindow {
                     }
                 }
             });
+            ui.vertical(|ui| {
+                ui.set_width(widths[1]);
+                ui.label(tr("Free space"));
+                ui.add_space(4.0);
+                ui.label(format::bytes(disk.map(|disk| disk.available)));
+            });
             let size = |mebibytes: usize| format::bytes(Some((mebibytes as u64) << 20));
-            choose(ui, tr("Size of the file"), size(self.size), |ui| {
+            let now = size(self.size);
+            field(ui, tr("Size of the file"), &now, widths[2], |ui| {
                 for mebibytes in [256, 1_024, 2_048] {
                     ui.selectable_value(&mut self.size, mebibytes, size(mebibytes));
                 }
             });
-            let passes = |count: usize| {
-                if count == 1 {
-                    tr("1 pass").into()
-                } else {
-                    tf!("{count} passes", count)
-                }
-            };
-            choose(ui, tr("Passes"), passes(self.passes), |ui| {
+            let now = self.passes.to_string();
+            field(ui, tr("Passes"), &now, widths[3], |ui| {
                 for count in [1, 3, 5] {
-                    ui.selectable_value(&mut self.passes, count, passes(count));
+                    ui.selectable_value(&mut self.passes, count, count.to_string());
                 }
             });
-            if let Some(disk) = disk {
-                let free = format::bytes(Some(disk.available));
-                ui.label(RichText::new(tf!("{free} free", free)).weak());
-            }
         });
     }
 }
 
-fn choose(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&mut Ui)) {
-    ComboBox::from_id_salt(name)
-        .selected_text(selected)
-        .show_ui(ui, options)
-        .response
-        .on_hover_text(name)
-        .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, name));
+struct Loads {
+    /// The first column then has the highest load instead of the load now.
+    ended: bool,
+    rows: [[Option<f32>; 3]; 2],
+}
+
+fn heading(text: &str) -> RichText {
+    RichText::new(text).font(theme::semibold(16.0))
+}
+
+/// A list with its name above.
+fn field(ui: &mut Ui, name: &str, selected: &str, width: f32, options: impl FnOnce(&mut Ui)) {
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        ui.label(name);
+        ComboBox::from_id_salt(name)
+            .width(width)
+            .truncate()
+            .selected_text(selected)
+            .show_ui(ui, options)
+            .response
+            .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, name));
+    });
+}
+
+/// One of several buttons without gaps.
+fn joined(
+    ui: &mut Ui,
+    name: &str,
+    selected: bool,
+    index: usize,
+    count: usize,
+) -> eframe::egui::Response {
+    let palette = theme::palette(ui);
+    let [left, right] = [index == 0, index + 1 == count].map(|round| if round { 4 } else { 0 });
+    let round = CornerRadius {
+        nw: left,
+        sw: left,
+        ne: right,
+        se: right,
+    };
+    let mut text = RichText::new(name).size(13.0);
+    let mut line = palette.border;
+    if selected {
+        text = text.color(palette.selected_text);
+        line = palette.accent;
+    }
+    let mut button = Button::new(text)
+        .min_size(vec2(72.0, 28.0))
+        .corner_radius(round)
+        .stroke(Stroke::new(1.0, line));
+    if selected {
+        button = button.fill(palette.selected);
+    }
+    let response = ui.add(button);
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, selected, name));
+    response
+}
+
+/// The button that a page is for, filled with the accent.
+fn main_button(ui: &mut Ui, enabled: bool, name: &str, draw: Draw) -> eframe::egui::Response {
+    let palette = theme::palette(ui);
+    let button = |ui: &mut Ui| {
+        let color = theme::on(palette.accent);
+        let font = theme::semibold(13.0);
+        let text = ui.painter().layout_no_wrap(name.to_owned(), font, color);
+        let size = vec2((text.size().x + 46.0).max(112.0), 30.0);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+        let fill = if response.hovered() {
+            palette.accent.gamma_multiply(0.85)
+        } else {
+            palette.accent
+        };
+        let line = if response.has_focus() {
+            Stroke::new(2.0, palette.text)
+        } else {
+            Stroke::NONE
+        };
+        ui.painter().rect(rect, 4, fill, line, StrokeKind::Outside);
+        let left = rect.center().x - (text.size().x + 20.0) / 2.0;
+        draw(ui.painter(), pos2(left + 7.0, rect.center().y), color);
+        let at = pos2(left + 20.0, rect.center().y - text.size().y / 2.0);
+        ui.painter().galley(at, text, color);
+        response
+    };
+    ui.add_enabled_ui(enabled, button).inner
+}
+
+/// A few words in the middle of something that is still empty.
+fn say(ui: &mut Ui, area: Rect, text: &str) {
+    let text = RichText::new(text).weak();
+    ui.put(area, Label::new(text).wrap().halign(Align::Center));
+}
+
+/// How busy each logical processor is, as small bars.
+fn processors(ui: &mut Ui, busy: &[f32]) {
+    if busy.is_empty() {
+        say(ui, ui.max_rect(), tr("Unavailable"));
+        return;
+    }
+    let palette = theme::palette(ui);
+    let scroll = ScrollArea::vertical().id_salt("processors");
+    scroll.auto_shrink(false).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+            for (index, busy) in busy.iter().enumerate() {
+                let (area, cell) = ui.allocate_exact_size(vec2(88.0, 36.0), Sense::hover());
+                let share = format!("{busy:.0}%");
+                cell.widget_info(|| {
+                    WidgetInfo::labeled(Role::ProgressIndicator, true, format!("{index}: {share}"))
+                });
+                let line = Stroke::new(1.0, palette.border);
+                let painter = ui.painter();
+                painter.rect(area, 4, palette.header, line, StrokeKind::Inside);
+                let inside = area.shrink2(vec2(8.0, 6.0));
+                let font = FontId::proportional(12.0);
+                painter.text(
+                    inside.min,
+                    Align2::LEFT_TOP,
+                    index,
+                    font.clone(),
+                    palette.weak,
+                );
+                painter.text(
+                    inside.right_top(),
+                    Align2::RIGHT_TOP,
+                    share,
+                    font,
+                    palette.text,
+                );
+                let mut bar = inside;
+                bar.min.y = bar.max.y - 3.0;
+                painter.rect_filled(bar, 1.5, palette.track);
+                bar.set_width(bar.width() * (busy / 100.0).clamp(0.0, 1.0));
+                painter.rect_filled(bar, 1.5, palette.chart.cpu);
+            }
+        });
+    });
+}
+
+/// Something with a border and the background of a header.
+fn card(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    let palette = theme::palette(ui);
+    Frame::new()
+        .fill(palette.header)
+        .stroke(Stroke::new(1.0, palette.border))
+        .corner_radius(4)
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            contents(ui);
+        });
+}
+
+fn table(ui: &mut Ui, loads: &Loads) {
+    let palette = theme::palette(ui);
+    card(ui, |ui| {
+        let width = (ui.available_width() - 3.0 * 12.0) / 4.0;
+        let grid = Grid::new("loads").min_col_width(width).max_col_width(width);
+        grid.spacing([12.0, 6.0]).show(ui, |ui| {
+            ui.label("");
+            ui.label(if loads.ended {
+                tr("Peak utilization")
+            } else {
+                tr("Utilization")
+            });
+            ui.label(tr("Temperature"));
+            ui.label(tr("Peak temperature"));
+            ui.end_row();
+            let names = [
+                ("CPU", palette.readout.cpu),
+                ("GPU (3D)", palette.readout.gpu),
+            ];
+            for ((name, color), [busy, warm, peak]) in names.into_iter().zip(loads.rows) {
+                let name = RichText::new(name).font(theme::semibold(14.0));
+                ui.label(name.color(color));
+                ui.label(format::percent(busy));
+                ui.label(format::temperature(warm));
+                ui.label(format::temperature(peak));
+                ui.end_row();
+            }
+        });
+    });
+}
+
+fn value<'a>(findings: &'a Findings, name: &str) -> Option<&'a str> {
+    let line = findings.lines.iter().find(|(other, _)| other == name);
+    line.map(|(_, value)| &**value)
+}
+
+/// The most important results beside each other, and the others below.
+fn large(ui: &mut Ui, names: &[(&str, Color32)], findings: &Findings) {
+    let palette = theme::palette(ui);
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 24.0;
+        ui.columns(names.len(), |columns| {
+            for (index, (ui, (name, color))) in columns.iter_mut().zip(names).enumerate() {
+                ui.label(*name);
+                let value = value(findings, name).unwrap_or(format::MISSING);
+                let (value, more) = value.split_once('\n').unwrap_or((value, ""));
+                let text = RichText::new(value).font(theme::semibold(26.0));
+                ui.label(text.color(*color));
+                if !more.is_empty() {
+                    ui.weak(more);
+                }
+                if index > 0 {
+                    let x = ui.max_rect().left() - 12.0;
+                    let line = Stroke::new(1.0, palette.border);
+                    ui.painter().vline(x, ui.min_rect().y_range(), line);
+                }
+            }
+        });
+    });
+    others(ui, names, findings);
+}
+
+/// The results that are not `shown` larger.
+fn others(ui: &mut Ui, shown: &[(&str, Color32)], findings: &Findings) {
+    let text = |(name, value): &(String, String)| {
+        let shown = shown.iter().any(|(other, _)| other == name);
+        (!shown).then(|| format!("{name}: {value}"))
+    };
+    let others: Vec<_> = findings.lines.iter().filter_map(text).collect();
+    if !others.is_empty() {
+        ui.add_space(4.0);
+        ui.weak(others.join("  ·  "));
+    }
 }
 
 fn as_text(page: Page, outcome: &Outcome) -> String {
-    let mut text = tf!("ResourceMon performance test: {name}\n", name = page.name());
+    let mut text = tf!(
+        "ResourceMon performance test: {name}\n",
+        name = page.title()
+    );
     if let Some(problem) = &outcome.problem {
         text += &format!("{problem}\n");
     }
-    for (name, value) in &outcome.findings.lines {
-        text += &format!("{name}: {value}\n");
+    let findings = &outcome.findings;
+    for (name, value) in findings.lines.iter().chain(&findings.peaks) {
+        text += &format!("{name}: {}\n", value.replace('\n', ", "));
     }
     text
 }
 
-fn show(ui: &mut Ui, findings: &Findings) {
-    Grid::new("results")
-        .num_columns(2)
-        .spacing([24.0, 4.0])
-        .show(ui, |ui| {
-            for (name, value) in &findings.lines {
-                ui.label(name);
-                ui.label(RichText::new(value).font(theme::semibold(15.0)));
-                ui.end_row();
-            }
-        });
-    for plot in &findings.plots {
-        if plot.series.iter().any(|series| !series.points.is_empty()) {
-            ui.add_space(10.0);
-            draw(ui, plot);
+/// Names at the left and values at the right, below a line that names both.
+fn results(ui: &mut Ui, lines: &[(String, String)]) {
+    let bold = |text: &str| RichText::new(text).font(theme::semibold(14.0));
+    ui.spacing_mut().item_spacing.y = 4.0;
+    for (index, (name, value)) in lines.iter().enumerate() {
+        if index > 0 {
+            ui.separator();
         }
+        ui.horizontal(|ui| {
+            ui.label(if index == 0 { bold(name) } else { name.into() });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(bold(value));
+            });
+        });
     }
 }
 
-fn draw(ui: &mut Ui, plot: &Plot) {
+fn colors(ui: &Ui) -> [Color32; 6] {
+    let chart = theme::palette(ui).chart;
+    [
+        chart.cpu,
+        chart.memory,
+        chart.disk,
+        chart.second_disk,
+        chart.network,
+        chart.gpu,
+    ]
+}
+
+/// A chart with its title and legend, all together this high.
+fn draw(ui: &mut Ui, plot: &Plot, height: f32) {
     let palette = theme::palette(ui);
-    let colors = [
-        palette.chart.cpu,
-        palette.chart.memory,
-        palette.chart.disk,
-        palette.chart.second_disk,
-        palette.chart.network,
-        palette.chart.gpu,
-    ];
+    let colors = colors(ui);
+    let bottom = ui.cursor().top() + height;
+    let some = plot.some();
     ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new(format!("{} ({})", plot.title, plot.unit)).font(theme::semibold(14.0)),
         );
-        for series in plot
-            .series
-            .iter()
-            .filter(|series| !series.points.is_empty())
-        {
+        // Before the test, all that it will have.
+        let there = |series: &&Series| !some || !series.points.is_empty();
+        for series in plot.series.iter().filter(there) {
             let (rect, _) = ui.allocate_exact_size(vec2(22.0, 14.0), Sense::hover());
             let ends = [rect.left_center(), rect.right_center()];
             line(ui.painter(), &ends, colors[series.color % 6], series.dashed);
             ui.label(&series.name);
         }
     });
-    let size = vec2(ui.available_width(), 180.0);
+    let height = (bottom - ui.cursor().top()).max(120.0);
+    let size = vec2(ui.available_width(), height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response.widget_info(|| {
         WidgetInfo::labeled(Role::Image, true, tf!("{title} chart", title = plot.title))
@@ -602,9 +1035,14 @@ fn draw(ui: &mut Ui, plot: &Plot) {
         let part = f32::from(quarter) / 4.0;
         let y = area.bottom() - area.height() * part;
         painter.hline(area.x_range(), y, grid);
-        let value = label(top * f64::from(part));
-        let at = pos2(area.left() - 6.0, y);
-        painter.text(at, Align2::RIGHT_CENTER, value, font.clone(), palette.weak);
+        if some || plot.unit == "%" {
+            let value = label(top * f64::from(part));
+            let at = pos2(area.left() - 6.0, y);
+            painter.text(at, Align2::RIGHT_CENTER, value, font.clone(), palette.weak);
+        }
+        if !some {
+            continue;
+        }
         let x = area.left() + area.width() * part;
         let align = if quarter == 4 {
             Align2::RIGHT_TOP
@@ -619,6 +1057,14 @@ fn draw(ui: &mut Ui, plot: &Plot) {
             font.clone(),
             palette.weak,
         );
+    }
+    if !some {
+        // Between two lines.
+        let quarter = area.height() / 4.0;
+        let place = area.with_min_y(area.top() + quarter);
+        let place = place.with_max_y(area.top() + 2.0 * quarter);
+        say(ui, place, tr("The chart starts with the test"));
+        return;
     }
     let place = |at: &[f64; 2]| {
         let x = area.left() + area.width() * (at[0] / end) as f32;
@@ -695,27 +1141,28 @@ mod tests {
         ];
         let findings = Findings {
             lines: vec![("CPU score".into(), "7 million".into())],
-            plots: vec![
-                Plot::new("Load", "%", "s", lines),
-                Plot::new("Empty", "MB/s", "", vec![with("None", 0, &[])]),
-            ],
+            plots: vec![Plot::new("Work", "%", "s", lines)],
             ..Default::default()
         };
+        let before = stress::load();
         let mut ready = false;
         let mut harness = Harness::new_ui(move |ui| {
             if !std::mem::replace(&mut ready, true) {
                 theme::install_fonts(ui.ctx());
                 return;
             }
-            show(ui, &findings);
+            results(ui, &findings.lines);
+            draw(ui, &findings.plots[0], 200.0);
+            ui.push_id("before", |ui| draw(ui, &before, 200.0));
         });
         harness.run_steps(3);
-        for label in ["CPU score", "7 million", "Load (%)", "CPU", "GPU"] {
+        for label in ["CPU score", "7 million", "Work (%)", "Load (%)"] {
             harness.get_by_label(label);
         }
         assert!(harness.query_by_label("Nothing").is_none());
-        assert!(harness.query_by_label("Empty chart").is_none());
-        let chart = harness.get_by_label("Load chart").rect();
+        // The chart that waits has the names already.
+        assert_eq!(harness.query_all_by_label("GPU").count(), 2);
+        let chart = harness.get_by_label("Work chart").rect();
         harness.hover_at(chart.right_center() - vec2(13.0, 0.0));
         harness.run_steps(30);
         harness.get_by_label("CPU: 90.0 %");

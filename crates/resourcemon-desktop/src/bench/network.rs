@@ -18,6 +18,19 @@ const LONG_ENOUGH: f64 = 0.75;
 const PHASE: f64 = 8.0;
 const LIMIT: Duration = Duration::from_secs(13);
 
+pub fn speeds(series: Vec<Series>) -> Plot {
+    Plot::new(tr("Speed"), "Mbit/s", "s", series)
+}
+
+/// Its place in the chart palette, and whether its line is dashed.
+pub fn series(upload: bool) -> Series {
+    if upload {
+        Series::new(tr("Upload"), 5, true)
+    } else {
+        Series::new(tr("Download"), 4, false)
+    }
+}
+
 pub fn run(progress: &Progress) -> Result<(), End> {
     measure(progress, HOST, &http::agent(LIMIT))
 }
@@ -25,7 +38,7 @@ pub fn run(progress: &Progress) -> Result<(), End> {
 fn measure(progress: &Progress, host: &str, agent: &Agent) -> Result<(), End> {
     progress.update(|findings| {
         findings.step = tr("Latency").into();
-        findings.plots = vec![Plot::new(tr("Speed"), "Mbit/s", "s", Vec::new())];
+        findings.plots = vec![speeds(Vec::new())];
     });
     let request = |bytes, upload| request(progress, agent, host, bytes, upload);
     // The first one also sets the connection up.
@@ -43,8 +56,7 @@ fn measure(progress: &Progress, host: &str, agent: &Agent) -> Result<(), End> {
     for (name, upload) in [(tr("Download"), false), (tr("Upload"), true)] {
         progress.update(|findings| {
             findings.step = name.into();
-            let series = Series::new(name, usize::from(upload), upload);
-            findings.plots[0].series.push(series);
+            findings.plots[0].series.push(series(upload));
             findings.lines.push((name.into(), "–".into()));
         });
         let started = Instant::now();

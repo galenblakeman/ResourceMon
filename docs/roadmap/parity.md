@@ -73,6 +73,9 @@ Preferences and the smaller windows, other themes, and the narrow and compact wi
 | Names of protected programs | Known, such as Desktop Window Manager | The same, asked of Windows without opening the process | match, new |
 | GPU gauge | Clock and temperature | The same. The memory shows there only without a clock, and always among the details. `status` has both | match, new |
 | Temperature in Focus | A thin line with its own scale on the right, for CPU, disks and GPU (`CpuGraph.Temperature.cs`) | The same, with WinMon's color for it in each palette. The hint tells it too. Its scale follows at once, WinMon's shrinks in steps | match, new |
+| Hardware Info | Sections that open, the first one open, with a summary; when it was read; Refresh, Copy, Close (`HardwareInfoWindow.xaml`) | The same | match |
+| Memory growth | A window of its own with the text; Copy details, Close (`MemoryGrowthText.cs`) | The same | match |
+| Performance tests | Pages at the left with their state; choices, tables and charts before a test (`PerformanceTestsWindow.xaml`) | The same layout and durations, with our own kinds of work for graphics. Only Cloudflare measures the network, so M-Lab and its consent are missing | adapted |
 | Tools and Help | Hardware Info, Memory growth, Performance tests; Guided tour with six topics, Guide, Keyboard shortcuts, About (`MainWindow.xaml`) | The same order. Ask AI is no longer under Tools, only above the chart and on its key | match, new |
 | Processor time without a process | "0.5% unattributed", above the list | At the end of the counts, over the same five seconds as the list | match, new |
 | Pause, and the chevron of the chart | A drawing in the button; the chevron points up | The same. The areas of Top processes have edges too | match, new |
@@ -138,6 +141,7 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | History buttons | A drawing on each (`FlightRecorderWindow.cs`) | The same | match |
 | First latency address | 8.8.8.8 | The same, filled in when recording is turned on. Nothing is asked before Save | match |
 | Recommended models | Haiku and GPT mini, first in the list (`AiSettingsSection.xaml.cs`) | The same names | match |
+| Ask AI panel | Cards with drawings, the readings used and the tokens under each answer; History, New chat (`AskAiPanel.xaml`) | The same. The model is chosen in Preferences, where the approval menu leads | adapted |
 | Ask AI footer | Approval, suggestions by topic, Ask AI (`Ai/AiPromptSuggestions.cs`) | The same, with the 27 suggestions that need no blank filled in. A suggestion is added to a draft instead of asking to replace it | adapted |
 | Capture folder, shortcut in use | Buttons for the folder; a conflict is told while recording (`AutoCaptureSection.cs:141`, `SettingsWindow.cs:983`) | The same. The other programs use the chosen folder too | match |
 

@@ -15,6 +15,9 @@ const BLOCK: usize = 1 << 20;
 const ALIGNED: usize = 64 << 10;
 /// Seconds between two points of the chart.
 const POINT: f64 = 0.02;
+/// The places of reading and writing in the chart palette.
+pub const READ: usize = 2;
+pub const WRITE: usize = 1;
 const FOLDER: &str = "ResourceMon-DiskTest-";
 
 pub struct Setup {
@@ -22,6 +25,10 @@ pub struct Setup {
     pub drive: PathBuf,
     pub blocks: usize,
     pub passes: usize,
+}
+
+pub fn speeds(series: Vec<Series>) -> Plot {
+    Plot::new(tr("Speed"), "MB/s", "s", series)
 }
 
 pub fn run(progress: &Progress, setup: &Setup) -> Result<(), End> {
@@ -40,7 +47,7 @@ pub fn run(progress: &Progress, setup: &Setup) -> Result<(), End> {
     }
     let (mut writes, mut reads) = (Vec::new(), Vec::new());
     progress.update(|findings| {
-        findings.plots = vec![Plot::new(tr("Speed"), "MB/s", "s", Vec::new())];
+        findings.plots = vec![speeds(Vec::new())];
     });
     for pass in 1..=setup.passes {
         progress.check()?;
@@ -56,7 +63,12 @@ pub fn run(progress: &Progress, setup: &Setup) -> Result<(), End> {
                     passes = setup.passes
                 );
                 let name = format!("{name} {pass}");
-                let series = Series::new(name, pass - 1, dashed);
+                let color = match (setup.passes, dashed) {
+                    (1, true) => WRITE,
+                    (1, false) => READ,
+                    _ => pass - 1,
+                };
+                let series = Series::new(name, color, dashed);
                 findings.plots[0].series.push(series);
             });
             measure(&mut file, block, setup.blocks, dashed, progress)
@@ -68,12 +80,10 @@ pub fn run(progress: &Progress, setup: &Setup) -> Result<(), End> {
                 let least = speeds.iter().copied().fold(f64::INFINITY, f64::min);
                 let most = speeds.iter().copied().fold(0.0, f64::max);
                 let middle = median(speeds);
-                let text = tf!(
-                    "{middle} MB/s ({least} to {most})",
-                    middle = format!("{:.0}", middle),
-                    least = format!("{:.0}", least),
-                    most = format!("{:.0}", most)
-                );
+                let mut text = format!("{middle:.0} MB/s");
+                if speeds.len() > 1 {
+                    text += &format!("\n{least:.0}–{most:.0} MB/s");
+                }
                 (name.to_owned(), text)
             };
             findings.lines = vec![

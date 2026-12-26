@@ -159,6 +159,37 @@ impl egui::Widget for Check<'_> {
     }
 }
 
+/// One page in the list at the left of a window, without its text. Returns the color for that too.
+pub fn page_row(
+    ui: &mut Ui,
+    height: f32,
+    name: &str,
+    draw: Draw,
+    selected: bool,
+) -> (Response, Color32) {
+    let palette = theme::palette(ui);
+    let size = vec2(ui.available_width(), height);
+    let (area, button) = ui.allocate_exact_size(size, Sense::click());
+    button.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
+    let (fill, color) = match (selected, button.hovered()) {
+        (true, _) => (palette.selected, palette.selected_text),
+        (false, true) => (palette.hover, palette.text),
+        (false, false) => (Color32::TRANSPARENT, palette.text),
+    };
+    let painter = ui.painter();
+    painter.rect_filled(area, 4, fill);
+    if selected {
+        let bar = Rect::from_min_size(area.min + vec2(0.0, 6.0), vec2(3.0, height - 12.0));
+        painter.rect_filled(bar, 1.5, palette.accent);
+    }
+    if button.has_focus() {
+        let line = Stroke::new(1.0, palette.accent);
+        painter.rect_stroke(area, 4, line, egui::StrokeKind::Inside);
+    }
+    draw(painter, area.left_center() + vec2(20.0, 0.0), color);
+    (button, color)
+}
+
 /// The row of filters above a list, on the background of a header and as wide as the list.
 pub fn filters<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
     let below = ui.painter().add(Shape::Noop);

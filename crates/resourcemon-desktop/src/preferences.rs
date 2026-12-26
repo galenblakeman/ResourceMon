@@ -37,7 +37,7 @@ use crate::{
     theme::{self, Palette},
     tray,
     updates::Updates,
-    widgets::{self, Check, Draw, picture_button, tab, told_to_close},
+    widgets::{self, Check, Draw, page_row, picture_button, tab, told_to_close},
 };
 use crate::{
     lang::{self, mark, tr},
@@ -436,34 +436,14 @@ impl Preferences {
         let palette = theme::palette(ui);
         for &(section, name, draw) in Section::ALL {
             let selected = self.section == section;
-            let (name, size) = (tr(name), vec2(ui.available_width(), 40.0));
-            let (area, button) = ui.allocate_exact_size(size, Sense::click());
-            button.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::Button, true, selected, name)
-            });
-            let (fill, color, font) = if selected {
-                let font = theme::semibold(13.0);
-                (palette.selected, palette.selected_text, font)
+            let name = tr(name);
+            let (button, color) = page_row(ui, 40.0, name, draw, selected);
+            let area = button.rect;
+            let font = if selected {
+                theme::semibold(13.0)
             } else {
-                let fill = if button.hovered() {
-                    palette.hover
-                } else {
-                    egui::Color32::TRANSPARENT
-                };
-                (fill, palette.text, egui::FontId::proportional(13.0))
+                egui::FontId::proportional(13.0)
             };
-            ui.painter().rect_filled(area, 4, fill);
-            if selected {
-                let bar =
-                    Rect::from_min_size(area.min + vec2(0.0, 6.0), vec2(3.0, area.height() - 12.0));
-                ui.painter().rect_filled(bar, 1.5, palette.accent);
-            }
-            if button.has_focus() {
-                let line = egui::Stroke::new(1.0, palette.accent);
-                let inside = egui::StrokeKind::Inside;
-                ui.painter().rect_stroke(area, 4, line, inside);
-            }
-            draw(ui.painter(), area.left_center() + vec2(20.0, 0.0), color);
             let on = match section {
                 Section::Captures => Some(self.draft.monitoring.capture),
                 Section::AskAi => Some(self.draft.ask.on),

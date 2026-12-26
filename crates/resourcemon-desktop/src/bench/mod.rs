@@ -65,6 +65,11 @@ impl Plot {
             series,
         }
     }
+
+    /// Whether it has any points.
+    pub fn some(&self) -> bool {
+        self.series.iter().any(|series| !series.points.is_empty())
+    }
 }
 
 /// What a test found so far.
@@ -72,7 +77,10 @@ impl Plot {
 pub struct Findings {
     /// What it is doing now.
     pub step: String,
+    /// Names and values. What follows a line break in a value is less important.
     pub lines: Vec<(String, String)>,
+    /// The highest readings, which the window has in a table.
+    pub peaks: Vec<(String, String)>,
     pub plots: Vec<Plot>,
     /// What the graphics adapter draws now.
     pub picture: Option<Arc<ColorImage>>,
@@ -151,8 +159,9 @@ mod tests {
         let sample = collector.collect().system;
         let show = |name: &str, progress: &Progress, ended| {
             println!("{name}: {ended:?}");
-            for (name, value) in &progress.findings().lines {
-                println!("  {name}: {value}");
+            let findings = progress.findings();
+            for (name, value) in findings.lines.iter().chain(&findings.peaks) {
+                println!("  {name}: {}", value.replace('\n', ", "));
             }
         };
         let progress = Progress::default();

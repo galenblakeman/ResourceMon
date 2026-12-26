@@ -2743,15 +2743,30 @@ mod tests {
         let ctx = harness.ctx.clone();
         harness.state_mut().open_tests(&ctx);
         harness.run_steps(3);
+        harness.get_by_label("Temperature limits").click();
+        harness.run_steps(30);
         harness.get_by_role_and_label(Role::CheckBox, "Stop when the CPU reaches");
-        // The other pages would use the real drive and connection.
-        if cfg!(windows) {
-            harness.get_by_role_and_label(Role::CheckBox, "GPU").click();
-            harness.run_steps(2);
+        harness.get_by_label("The chart starts with the test");
+        harness
+            .get_by_role_and_label(Role::RadioButton, "CPU")
+            .click();
+        harness.run_steps(2);
+        // The tests of the other pages would use the real drive and connection.
+        for (page, there) in [
+            ("Memory Speed Test", "Median result"),
+            ("Disk Speed Test", "Free space"),
+            ("Network Speed Test", "Upload"),
+            ("CPU/GPU Stress Test", "Peak temperature"),
+        ] {
+            harness.get_by_role_and_label(Role::Button, page).click();
+            harness.run_steps(3);
+            assert!(harness.query_all_by_label(there).count() > 0, "{page}");
+            let copy = harness.get_by_label("Copy result");
+            assert!(copy.accesskit_node().is_disabled());
         }
         harness.get_by_label("Start test").click();
         harness.run_steps(3);
-        harness.get_by_label("CPU and GPU (running)");
+        harness.get_by_label("CPU/GPU Stress Test, Running");
         harness.get_by_label("Stop test").click();
         for _ in 0..100 {
             harness.step();

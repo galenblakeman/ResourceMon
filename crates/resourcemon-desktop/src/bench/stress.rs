@@ -18,7 +18,6 @@ use resourcemon_monitor::format;
 use super::{End, Plot, Progress, Series};
 use crate::{lang::tr, tf};
 
-pub const LONGEST: u32 = 1_800;
 /// Steps between two looks at the clock.
 const STEPS: u64 = 16_384;
 /// How long readings may stay away while the computer is loaded.
@@ -175,7 +174,10 @@ fn supervise<'scope>(
         started = started.max(wanted);
         progress.check()?;
         if now >= times.until || counts.done.load(Ordering::Relaxed) {
-            progress.update(|findings| findings.lines = lines(setup, times, counts, &peaks));
+            progress.update(|findings| {
+                findings.lines = lines(setup, times, counts);
+                findings.peaks = highest(&peaks);
+            });
             return Ok(());
         }
         if let Some((at, load)) = feed.newest()
@@ -206,7 +208,10 @@ fn supervise<'scope>(
                     passed = (now - times.start).as_secs(),
                     seconds = setup.seconds
                 );
-                findings.lines = lines(setup, times, counts, &peaks);
+                {
+                    findings.lines = lines(setup, times, counts);
+                    findings.peaks = highest(&peaks);
+                };
             });
             limits(setup.limits, [values[2], values[3]])?;
         } else if now - seen > FRESH + setup.interval {
@@ -241,10 +246,15 @@ fn limits(limits: [Option<f32>; 2], now: [Option<f32>; 2]) -> Result<(), End> {
     Ok(())
 }
 
+/// How busy both are.
+pub fn load() -> Plot {
+    let pair = vec![Series::new("CPU", 0, false), Series::new("GPU", 5, false)];
+    Plot::new(tr("Load"), "%", "s", pair)
+}
+
 fn plots(setup: &Setup) -> Vec<Plot> {
-    let pair = || vec![Series::new("CPU", 0, false), Series::new("GPU", 5, false)];
-    let mut plots = vec![Plot::new(tr("Load"), "%", "s", pair())];
-    plots.push(Plot::new(tr("Temperature"), "°C", "s", pair()));
+    let temperature = Plot::new(tr("Temperature"), "°C", "s", load().series);
+    let mut plots = vec![load(), temperature];
     if setup.graphics.is_none() {
         for plot in &mut plots {
             // Kept in place, because values are matched by their order.
@@ -254,12 +264,7 @@ fn plots(setup: &Setup) -> Vec<Plot> {
     plots
 }
 
-fn lines(
-    setup: &Setup,
-    times: Times,
-    counts: &Counts,
-    peaks: &[Option<f32>; 4],
-) -> Vec<(String, String)> {
+fn lines(setup: &Setup, times: Times, counts: &Counts) -> Vec<(String, String)> {
     let now = Instant::now();
     let mut lines = Vec::new();
     let counted = now.min(times.until).saturating_duration_since(times.from);
@@ -291,6 +296,11 @@ fn lines(
             }
         }
     }
+    lines
+}
+
+fn highest(peaks: &[Option<f32>; 4]) -> Vec<(String, String)> {
+    let mut lines = Vec::new();
     let names = ["CPU", "GPU", "CPU", "GPU"];
     for (index, (name, peak)) in names.into_iter().zip(peaks).enumerate() {
         if let Some(peak) = peak {
@@ -429,7 +439,7 @@ mod tests {
         assert!(!findings.lines[0].1.starts_with("0 "));
         assert!(
             findings
-                .lines
+                .peaks
                 .contains(&("Highest CPU load".into(), "99%".into()))
         );
         assert_eq!(findings.plots[1].series[0].points.len(), 1);

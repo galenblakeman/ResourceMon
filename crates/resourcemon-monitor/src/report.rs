@@ -10,8 +10,8 @@ use resourcemon_core::{
     Failure, GROWTH_BYTES, GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods,
     ProbeOutcome, Probes, ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service,
     ServiceGroup, Signature, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo,
-    SystemSample, Trend, UsageTotals, Used, arrange, by_program, compare, disk_use, port_owners,
-    service_groups,
+    SystemSample, Trend, UsageTotals, Used, arrange, by_program, compare, disk_use, milliseconds,
+    port_owners, service_groups,
 };
 use resourcemon_storage::{Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -1016,19 +1016,62 @@ fn spread(values: impl Iterator<Item = f64>) -> Value {
     })
 }
 
-/// What every resource did between two moments, and what one process did, given its samples.
+/// Parts of a measurement, each as long as the others but the last one. For readings that come every second.
+#[derive(Clone, Copy)]
+struct Steps {
+    from: f64,
+    seconds: f64,
+    count: usize,
+}
+
+impl Steps {
+    fn new((from, to): (f64, f64), seconds: u32) -> Self {
+        let seconds = f64::from(seconds.max(1));
+        let count = ((to - from).round() / seconds).ceil().max(1.0) as usize;
+        Self {
+            from,
+            seconds,
+            count,
+        }
+    }
+
+    /// A reading is about the second before it, and can come a little early or late.
+    fn of(&self, elapsed: f64) -> usize {
+        let step = ((elapsed - self.from - 0.5) / self.seconds).max(0.0) as usize;
+        step.min(self.count - 1)
+    }
+}
+
+/// The [`spread`] of values with their times, and that of each step.
+fn spread_by(values: &[(f64, f64)], steps: Option<Steps>) -> Value {
+    let mut all = spread(values.iter().map(|(_, value)| *value));
+    if let Some(steps) = steps {
+        let step = |number| {
+            let values = values.iter().filter(move |(at, _)| steps.of(*at) == number);
+            spread(values.map(|(_, value)| *value))
+        };
+        all["intervals"] = (0..steps.count).map(step).collect();
+    }
+    all
+}
+
+/// What every resource did between two moments, and what one process did, given its samples and when they were taken.
+/// With `interval`, also what happened in each of so many seconds.
 pub fn sample(
     history: &History,
     devices: &Devices,
     (from, to): (f64, f64),
-    process: &[ProcessSample],
+    process: &[(f64, ProcessSample)],
+    interval: Option<u32>,
 ) -> Value {
+    let steps = interval.map(|seconds| Steps::new((from, to), seconds));
     let samples: Vec<&SystemSample> = history.between(from, to).collect();
     let metrics = (0..MEASURES.len()).map(|measure| {
         let (metric, resource, part) = MEASURES[measure];
-        let values = samples.iter();
-        let mut value =
-            spread(values.filter_map(|sample| measures::value(devices, sample, measure)));
+        let values = samples.iter().filter_map(|sample| {
+            Some((sample.elapsed, measures::value(devices, sample, measure)?))
+        });
+        let mut value = spread_by(&values.collect::<Vec<_>>(), steps);
         value["metric"] = json!(metric);
         value["label"] = json!(measures::name(devices, resource, part));
         value
@@ -1039,13 +1082,20 @@ pub fn sample(
         "observations": samples.len(),
         "metrics": metrics.collect::<Vec<_>>(),
     });
-    if let Some(last) = process.last() {
+    if let Some(seconds) = interval {
+        answer["interval_seconds"] = json!(seconds);
+    }
+    if let Some((_, last)) = process.last() {
+        let spread = |read: &dyn Fn(&ProcessSample) -> Option<f64>| {
+            let values = process.iter();
+            let values = values.filter_map(|(at, sample)| Some((*at, read(sample)?)));
+            spread_by(&values.collect::<Vec<_>>(), steps)
+        };
         let metrics = SORTS
             .iter()
             .filter(|(_, key)| !matches!(key, SortKey::Name | SortKey::Pid));
         let metrics = metrics.map(|(metric, key)| {
-            let values = process.iter().filter_map(|sample| key.value(&sample.usage));
-            let mut value = spread(values);
+            let mut value = spread(&|sample| key.value(&sample.usage));
             value["metric"] = json!(metric);
             value["unit"] = json!(match key {
                 SortKey::Threads | SortKey::Handles => "count",
@@ -1054,12 +1104,17 @@ pub fn sample(
             });
             value
         });
+        let mut metrics: Vec<Value> = metrics.collect();
+        let mut private = spread(&|sample| Some(sample.private? as f64));
+        private["metric"] = json!("private-memory");
+        private["unit"] = json!("bytes");
+        metrics.push(private);
         answer["process"] = json!({
             "pid": last.key.pid,
             "start_token": last.key.started.to_string(),
             "name": name(&last.name),
             "observations": process.len(),
-            "metrics": metrics.collect::<Vec<_>>(),
+            "metrics": metrics,
         });
     }
     answer
@@ -1274,6 +1329,12 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
         now.duration_since(time)
             .is_ok_and(|age| age.as_secs() <= 150)
     });
+    let end = milliseconds(now).div_euclid(60_000);
+    let hour = reader
+        .as_ref()
+        .map(|reader| reader.trends("cpu_percent", end - 60))
+        .transpose()?;
+    let hour = hour.map(|trends| trend_summary(0, &trends, (end - 60, end)));
     let settings = &saved.settings;
     Ok(answer(
         Some(now),
@@ -1290,6 +1351,8 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
             "last_background_trend_utc": background.minutes.map(|(_, last)| minute(last)),
             // Says nothing about whether the app still runs.
             "has_recent_observations": recent,
+            // Of the last 60 finished minutes.
+            "last_hour_coverage_percent": hour.map(|mut hour| hour["coverage_percent"].take()),
         }),
     ))
 }
@@ -1471,6 +1534,45 @@ mod tests {
         assert!(moment(&kept, &devices, 0, Some(50.0), 3).is_none());
         let highest = moment(&kept, &devices, 0, None, 3).unwrap();
         assert_eq!(highest["value"], 90.0);
+    }
+
+    #[test]
+    fn a_measurement_is_split_into_intervals() {
+        let mut kept = History::new(Duration::from_secs(60));
+        let mut process = Vec::new();
+        for second in 0..=5_u32 {
+            let mut sample = sample(second.into(), Some(second as f32));
+            // Readings are never exactly a second apart.
+            sample.elapsed += if second % 2 == 0 { 0.02 } else { -0.02 };
+            let mut one = started(1, None, 5);
+            one.private = (second < 3).then_some(100);
+            process.push((sample.elapsed, one));
+            kept.push(sample, Duration::from_secs(1));
+        }
+        let (devices, range) = (Devices::default(), (0.02, 4.98));
+        let value = super::sample(&kept, &devices, range, &process, Some(2));
+        let cpu = &value["metrics"][0];
+        assert_eq!((&cpu["average"], &cpu["most"]), (&json!(2.5), &json!(5.0)));
+        let parts = cpu["intervals"].as_array().unwrap().iter();
+        let parts: Vec<_> = parts.map(|part| (&part["least"], &part["most"])).collect();
+        assert_eq!(
+            parts,
+            [
+                (&json!(0.0), &json!(2.0)),
+                (&json!(3.0), &json!(4.0)),
+                (&json!(5.0), &json!(5.0))
+            ],
+            "the last one is shorter"
+        );
+        let metrics = value["process"]["metrics"].as_array().unwrap();
+        let private = metrics.last().unwrap();
+        assert_eq!(
+            (&private["metric"], &private["average"]),
+            (&json!("private-memory"), &json!(100.0))
+        );
+        assert_eq!(private["intervals"][2]["average"], Value::Null);
+        let whole = super::sample(&kept, &devices, range, &[], None);
+        assert!(whole["metrics"][0].get("intervals").is_none());
     }
 
     #[test]

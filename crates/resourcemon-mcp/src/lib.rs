@@ -107,6 +107,10 @@ struct ProcessDetails {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct NetworkConnections {
+    /// Only this process
+    pid: Option<u32>,
+    /// start_token of that process from an earlier answer, to be sure that it is still the same
+    start_token: Option<String>,
     /// Part of a program's name or of a process ID, at most 256 characters
     filter: Option<String>,
     /// Where to go on, from next_offset
@@ -293,6 +297,8 @@ struct ReadIncident {
 struct SamplePerformance {
     /// 1 to 60, default 10
     duration_seconds: Option<u32>,
+    /// Also tell what happened in each so many seconds, 1 to 10. The last interval can be shorter. Default: only the whole
+    interval_seconds: Option<u32>,
     /// Also measure this process
     pid: Option<u32>,
     /// start_token of that process from an earlier answer, to be sure that it is still the same
@@ -557,6 +563,9 @@ where
         let live = self.live.snapshot().await?;
         let token = asked.start_token.as_deref();
         let mut value = report::details(live.system.time, list(&live), asked.pid, token)?;
+        let key = report::lifetime(list(&live), asked.pid, token)?.key;
+        value["process"]["started_utc"] =
+            json!(resourcemon_collectors::started(key).map(format::utc));
         report::explain_traffic(&mut value, list(&live), resourcemon_collectors::no_traffic);
         Ok(value)
     }
@@ -579,10 +588,18 @@ where
             limit: within("limit", asked.limit, 50, 1..=200)?,
             top: 0,
         };
+        if asked.pid.is_none() && asked.start_token.is_some() {
+            return Err("start_token needs a pid.".into());
+        }
         let live = self.live.snapshot().await?;
         let endpoints = asked.include_endpoints.unwrap_or(false);
+        let mut connections = connections()?;
+        if let Some(pid) = asked.pid {
+            report::lifetime(list(&live), pid, asked.start_token.as_deref())?;
+            connections.list.retain(|one| one.pid == Some(pid));
+        }
         Ok(report::connections(
-            &connections()?,
+            &connections,
             list(&live),
             &filter,
             page,
@@ -666,6 +683,10 @@ where
         if asked.pid.is_none() && asked.start_token.is_some() {
             return Err("start_token needs a pid.".into());
         }
+        let interval = asked
+            .interval_seconds
+            .map(|seconds| within("interval_seconds", Some(seconds), 1, 1..=10))
+            .transpose()?;
         let _permit = permit(&self.sampling)?;
         let first = self.live.snapshot().await?;
         let key = match asked.pid {
@@ -689,14 +710,14 @@ where
                 let found = list(snapshot)
                     .iter()
                     .find(|process| Some(process.key) == key);
-                process.extend(found.cloned());
+                process.extend(found.map(|found| (snapshot.system.elapsed, found.clone())));
             })
             .await?;
         let settings = self.monitoring();
         let mut value = self.live.recent(|recent| {
             let none = SystemSample::default();
             let devices = Devices::new(&settings, recent.history.latest().unwrap_or(&none));
-            report::sample(&recent.history, &devices, range, &process)
+            report::sample(&recent.history, &devices, range, &process, interval)
         });
         value["requested_seconds"] = json!(seconds);
         Ok(report::now(value))
@@ -1120,7 +1141,7 @@ where
         reply(self.processes(asked.0).await)
     }
 
-    /// One process, with its publisher, version and what started it.
+    /// One process, with its publisher, version, when it started and what started it.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_process_details(&self, asked: Parameters<ProcessDetails>) -> CallToolResult {
         reply(self.process(asked.0).await)
@@ -1322,7 +1343,7 @@ where
         reply(self.memory_growth().await)
     }
 
-    /// Whether the app saves history, and which times it covers.
+    /// Whether the app saves history, which times it covers, and how much of the last hour was observed.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_recorder_status(&self) -> CallToolResult {
         reply(
@@ -1652,6 +1673,9 @@ mod tests {
                 json!({ "duration_seconds": 1, "pid": 999 }),
             ),
             ("sample_performance", json!({ "start_token": "1" })),
+            ("sample_performance", json!({ "interval_seconds": 11 })),
+            ("get_network_connections", json!({ "start_token": "1" })),
+            ("get_network_connections", json!({ "pid": 999 })),
             ("record_incident", json!({ "duration_seconds": 301 })),
             ("record_incident", json!({ "file": "a.rmincident" })),
             (
@@ -1752,12 +1776,13 @@ mod tests {
         assert_eq!(compared["first"]["average"], 95.0);
         assert_eq!(compared["change_second_minus_first"]["average"], 0.0);
 
-        let sample = json!({ "duration_seconds": 1, "pid": 7 });
+        let sample = json!({ "duration_seconds": 1, "pid": 7, "interval_seconds": 1 });
         let sample = client.call("sample_performance", sample).await.unwrap();
         assert_eq!(
             (&sample["process"]["name"], &sample["observations"]),
             (&json!("p7"), &json!(2))
         );
+        assert_eq!(sample["metrics"][1]["intervals"][0]["average"], 95.0);
         let history = json!({ "metric": "memory" });
         let history = client
             .call("get_performance_history", history)
@@ -1935,6 +1960,7 @@ mod tests {
         );
         let status = client.call("get_recorder_status", json!({})).await.unwrap();
         assert_eq!(status["has_recent_observations"], true);
+        assert!(status["last_hour_coverage_percent"].is_number(), "{status}");
 
         let list = client
             .call("list_incident_bundles", json!({}))

@@ -789,21 +789,24 @@ fn collect(
 }
 
 fn sample(seconds: u32, pid: Option<u32>) -> Result<Value, String> {
-    let mut process: Vec<ProcessSample> = Vec::new();
+    let mut process: Vec<(f64, ProcessSample)> = Vec::new();
     let (recent, last) = collect(seconds, |_, snapshot| {
         let found = list(snapshot)
             .iter()
             .find(|found| Some(found.key.pid) == pid);
         // The number can go to another process.
-        let found =
-            found.filter(|found| process.first().is_none_or(|first| first.key == found.key));
-        process.extend(found.cloned());
+        let found = found.filter(|found| {
+            process
+                .first()
+                .is_none_or(|(_, first)| first.key == found.key)
+        });
+        process.extend(found.map(|found| (snapshot.system.elapsed, found.clone())));
         pid.is_none() || !process.is_empty()
     })?;
     if pid.is_some() && process.is_empty() {
         return Err("There is no process with that number.".into());
     }
-    let mut value = report::sample(&recent.history, &devices(&last), ALL, &process);
+    let mut value = report::sample(&recent.history, &devices(&last), ALL, &process, None);
     value["requested_seconds"] = seconds.into();
     Ok(report::now(value))
 }

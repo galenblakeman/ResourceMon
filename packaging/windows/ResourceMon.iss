@@ -59,12 +59,13 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Name: "path"; Description: "Run the command line as ""resourcemon"" in any folder (adds to PATH)"
+Name: "service"; Description: "Install the background service. It records history while ResourceMon is closed and shows each program's network and disk use. With the PawnIO driver, it also shows sensor data such as temperatures and fan speeds. Windows will ask for administrator permission. You can remove it later in Preferences."; GroupDescription: "Optional:"; Flags: unchecked; Check: not HasService
 
 [Files]
 Source: "{#Root}\target\release\resourcemon-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\target\release\resourcemon.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\target\release\resourcemon-mcp.exe"; DestDir: "{app}"; Flags: ignoreversion
-; Only lies here. Preferences installs it as a service, if the user wants it.
+; Only lies here, until the task above or Preferences installs it as a service.
 Source: "{#Root}\target\release\resourcemon-service.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\THIRD-PARTY.html"; DestDir: "{app}"; Flags: ignoreversion
@@ -84,6 +85,35 @@ Filename: "{app}\resourcemon-desktop.exe"; Description: "{cm:LaunchProgram,Resou
 Filename: "{app}\resourcemon-desktop.exe"; Flags: nowait; Check: Reopen
 
 [Code]
+var
+  TasksShown: Boolean;
+
+function HasService: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{commonpf64}\ResourceMon Background\resourcemon-service.exe'));
+end;
+
+{ Setup remembers the tasks of the last time. Someone who removed the service since then must choose it again. }
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID <> wpSelectTasks) or TasksShown then
+    Exit;
+  TasksShown := True;
+  WizardSelectTasks('!service');
+end;
+
+{ Not in a silent update, which must not ask for an administrator. }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
+begin
+  if (CurStep <> ssPostInstall) or WizardSilent or not WizardIsTaskSelected('service') then
+    Exit;
+  WizardForm.StatusLabel.Caption := 'Installing the background service...';
+  if not Exec(ExpandConstant('{app}\resourcemon-service.exe'), 'ask-install', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    MsgBox('ResourceMon is installed, but the background service is not. You can try again in ResourceMon, in Preferences > Background service.', mbInformation, MB_OK);
+end;
+
 function Reopen: Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:REOPEN|0}') = '1');
@@ -108,7 +138,7 @@ end;
 function InitializeUninstall: Boolean;
 begin
   Result := True;
-  if FileExists(ExpandConstant('{commonpf64}\ResourceMon Background\resourcemon-service.exe')) then
+  if HasService then
     Result := SuppressibleMsgBox('The background service of ResourceMon is still installed. To remove it, open ResourceMon and use Preferences > Background service first.' + #13#10#13#10 + 'Uninstall ResourceMon and keep the service?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES;
 end;
 

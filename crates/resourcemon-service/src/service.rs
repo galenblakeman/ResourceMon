@@ -42,6 +42,10 @@ fn requested(arguments: &[String]) -> Result<(), (i32, String)> {
         [word, user] if word == "run" && background::is_user(user) => {
             background::run(work).map_err(|error| (1, error))
         }
+        // From the installer, which has no administrator rights and does not know the user's identifier.
+        [word] if word == "ask-install" => {
+            background::ask(background::Change::Install).map_err(|error| (1, error))
+        }
         _ => background::change(arguments),
     }
 }

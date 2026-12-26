@@ -2584,8 +2584,8 @@ mod tests {
             (Tab::Services, "Pinned only", false),
             (Tab::Connections, "Pinned only", false),
             (Tab::Usage, "Period", false),
-            // Only Windows has a button there too.
-            (Tab::Startup, "Status", !cfg!(windows)),
+            // Windows and macOS have a button there too.
+            (Tab::Startup, "Status", cfg!(target_os = "linux")),
         ] {
             let mut store = Store::open(None);
             store.settings.activity = tab;

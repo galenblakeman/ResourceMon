@@ -182,10 +182,24 @@ enum Tab {
     Hardware,
 }
 
+/// Why there are none to list.
+pub const NO_SERVICES: &str = if cfg!(target_os = "macos") {
+    "The jobs of launchd could not be read."
+} else {
+    "This system has no Windows services."
+};
+
 impl Tab {
     const ALL: [(Self, &str); 5] = [
         (Self::Processes, "Processes"),
-        (Self::Services, "Services"),
+        (
+            Self::Services,
+            if cfg!(target_os = "macos") {
+                "Jobs"
+            } else {
+                "Services"
+            },
+        ),
         (Self::Connections, "Connections"),
         (Self::Usage, "Usage"),
         (Self::Hardware, "Hardware"),
@@ -899,9 +913,7 @@ impl Monitor {
 
     fn services(&self) -> Result<List, String> {
         let lists = self.lists()?;
-        let services = lists
-            .services
-            .ok_or("This system has no Windows services.")?;
+        let services = lists.services.ok_or(NO_SERVICES)?;
         let asked = report::Services {
             sort: SERVICE_SORTS[self.service_sort],
             filter: &self.filters[Tab::Services as usize],
@@ -2310,10 +2322,7 @@ mod tests {
         assert_eq!(monitor.list.rows[0].cells[0], "p3");
         assert!(screen(&mut monitor, 100, 30).contains("PAUSED"));
         monitor.key(KeyEvent::from(KeyCode::F(2)));
-        assert!(
-            monitor.list.note.contains("no Windows services"),
-            "none were kept"
-        );
+        assert!(monitor.list.note.contains(NO_SERVICES), "none were kept");
         monitor.key(KeyEvent::from(KeyCode::F(4)));
         let names: Vec<_> = monitor.list.rows.iter().map(|row| &row.cells[0]).collect();
         assert_eq!(names, ["p1", "p2", "p3"], "until then");
@@ -2430,6 +2439,7 @@ mod tests {
             list: list.map(|(pid, protocol)| one(pid, protocol)).into(),
             ipv4: true,
             ipv6: true,
+            own_only: false,
         })
     }
 

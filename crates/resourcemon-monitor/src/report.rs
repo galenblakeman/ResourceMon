@@ -9,9 +9,9 @@ use resourcemon_core::{
     App, BoardSensorKind, Connections, DiskSample, DiskUser, Endpoints, Event, EventKind, Events,
     Failure, GROWTH_BYTES, GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods,
     ProbeOutcome, Probes, ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service,
-    ServiceGroup, Signature, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo,
-    SystemSample, TRAFFIC_SPAN, Traffic, Trend, UsageTotals, Used, arrange, by_program, compare,
-    disk_use, milliseconds, port_owners, service_groups,
+    ServiceGroup, Signature, SortKey, StartMode, Startup, StartupApp, SystemInfo, SystemSample,
+    TRAFFIC_SPAN, Traffic, Trend, UsageTotals, Used, arrange, by_program, compare, disk_use,
+    milliseconds, port_owners, service_groups,
 };
 use resourcemon_storage::{Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -402,6 +402,8 @@ pub fn services(
         groups.sort_by(|a, b| value(b).total_cmp(&value(a)));
     }
     let shown = groups.iter().skip(page.offset).take(page.limit);
+    // Only Windows tells it. Elsewhere this is all memory of the processes, which is something else.
+    let private = processes.iter().any(|process| process.private.is_some());
     let shown = shown.map(|group| {
         let services = group.services.iter().map(|service| {
             json!({
@@ -420,7 +422,8 @@ pub fn services(
             "process": host.map(|host| name(&host.name)),
             "processes": group.processes.len(),
             "cpu_percent": number(group.usage.cpu),
-            "private_memory_bytes": group.usage.memory,
+            "private_memory_bytes": group.usage.memory.filter(|_| private),
+            "memory_bytes": group.usage.memory.filter(|_| !private),
             "read_bytes_per_second": number(group.usage.read),
             "write_bytes_per_second": number(group.usage.write),
         })
@@ -452,7 +455,7 @@ pub fn startup(startup: &Startup, filter: &str, windows_tasks: bool, page: Page)
     let filter = filter.trim().to_lowercase();
     let mut apps: Vec<&StartupApp> = startup.apps.iter().collect();
     apps.retain(|app| {
-        (windows_tasks || app.source != StartupSource::WindowsTask)
+        (windows_tasks || !app.source.is_of_system())
             && (filter.is_empty() || app.name.to_lowercase().contains(&filter))
     });
     let count = |state| apps.iter().filter(|app| app.enabled == state).count();
@@ -650,6 +653,7 @@ pub fn connections(
     now(json!({
         "ipv4_available": connections.ipv4,
         "ipv6_available": connections.ipv6,
+        "own_programs_only": connections.own_only,
         "tcp": count(Protocol::Tcp),
         "udp": count(Protocol::Udp),
         "matching": programs.len(),
@@ -699,6 +703,7 @@ pub fn port(connections: &Connections, processes: &[ProcessSample], port: u16) -
         "port": port,
         "ipv4_available": connections.ipv4,
         "ipv6_available": connections.ipv6,
+        "own_programs_only": connections.own_only,
         "owners": owners.collect::<Vec<_>>(),
     }))
 }
@@ -1437,6 +1442,8 @@ pub fn now(value: Value) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use resourcemon_core::StartupSource;
+
     use std::{sync::Arc, time::Duration};
 
     use resourcemon_core::{Connection, ProbeReading, ProcessKey, Program, Usage};
@@ -1745,6 +1752,7 @@ mod tests {
             list,
             ipv4: true,
             ipv6: false,
+            own_only: false,
         };
         let processes = [ProcessSample {
             key: ProcessKey { pid: 7, started: 1 },

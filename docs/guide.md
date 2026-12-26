@@ -121,9 +121,9 @@ Choose a process, then More, Control. This works on Windows, and lasts until the
 
 "End process", under More, ends a program at once. Work that is not saved is lost.
 
-### Services
+### Services and jobs
 
-See the services of Windows and the processes that run them. Windows only.
+See the services of Windows, or the jobs of launchd on a Mac, and the processes that run them. Windows and macOS only.
 
 1. Open Services and choose a status. The arrow before a row opens a process with several services or worker processes; Left
    and Right do that too.
@@ -131,6 +131,10 @@ See the services of Windows and the processes that run them. Windows only.
 3. Choose a service, then "More", to start, stop or restart it. Windows may ask for the permission of an administrator.
 
 Services that share a process share its readings too. What each of them uses is not known.
+
+On a Mac the tab is called Jobs. It lists the jobs of the user who is signed in and, with "system/" before their names, those of
+macOS. Many run only when they are needed. macOS does not tell what the processes of the system use, and ResourceMon cannot
+start or stop jobs.
 
 ### Usage
 
@@ -142,7 +146,7 @@ See what each program used in total, also those that ended.
 
 ### Connections
 
-See which programs have TCP connections and UDP endpoints. Windows and Linux only.
+See which programs have TCP connections and UDP endpoints. A Mac tells only about your own programs.
 
 1. Open Connections and search for a program or an address.
 2. Choose "Properties" for the addresses and states.
@@ -154,10 +158,13 @@ six hours of 7 days. A gap means that nothing was recorded.
 
 ### Startup apps
 
-See what starts with Windows. Windows only.
+See what starts with Windows or macOS. Windows and macOS only.
 
 1. Choose a status to see only what is switched on or off. "Windows tasks" also lists what Windows runs for itself.
 2. "Change in Windows" opens the settings where startup apps are switched on and off.
+
+On a Mac the list has the agents and daemons of launchd, and "Items of macOS" adds those of the system. macOS does not tell
+programs which apps are in Login Items: "Open Login Items" opens the settings that show them.
 
 "Observed load" is what an app used in the first two minutes after ResourceMon started. If both start when you sign in, that
 is what the app costs you then.
@@ -310,7 +317,8 @@ the MCP server are in English.
 
 - A dash means that the system does not tell, or that a reading is not there yet. It never means zero.
 - Windows hides some facts about its own processes from programs without administrator rights.
-- Services, startup apps, crashes and process controls are only there on Windows, and connections on Windows and Linux.
+- Crashes and process controls are only there on Windows, and services or jobs and startup apps on Windows and macOS.
+- macOS tells little about programs of other users and of the system, so their readings and connections are missing.
 - On Windows, network traffic by program and the processor's temperature need the background service.
 - The fans, temperatures and voltages of the main board need the background service, the PawnIO driver and one of many MSI boards. They are in
   the details of the CPU gauge. A fan that has not turned since the service started is left out.

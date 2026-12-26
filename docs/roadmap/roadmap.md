@@ -75,7 +75,8 @@ Decided by the owner on 24 December 2026:
   history is short on purpose, because whole lists are large.
 - **Saved usage** is kept by the hour, so that days follow the local calendar. Where a time zone is not a whole hour
   from universal time, a day begins up to 45 minutes off.
-- **macOS** has only Usage of these four lists, and it was looked at there. Linux also has Connections, which had as many
+- **macOS** has all four since 26 December 2026: Services lists the jobs of launchd there, without starting or stopping them. On
+  one Mac there were as many connections as `lsof` lists. See [ADR 0011](../adr/0011-lists-on-macos.md). Linux has Usage and Connections, which had as many
   sockets as `ss`.
 
 ## Phase D

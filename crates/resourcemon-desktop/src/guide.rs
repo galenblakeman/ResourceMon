@@ -71,7 +71,7 @@ fn place(topic: &str) -> Option<Place> {
         | "Try it: investigate a CPU spike"
         | "Processes and pins"
         | "Changing a process" => Place::List(Tab::Processes),
-        "Services" => Place::List(Tab::Services),
+        "Services and jobs" => Place::List(Tab::Services),
         "Usage" => Place::List(Tab::Usage),
         "Connections" => Place::List(Tab::Connections),
         "Startup apps" => Place::List(Tab::Startup),
@@ -104,6 +104,7 @@ impl Place {
             Self::List(tab) => {
                 let name = match tab {
                     Tab::Processes => tr("Show Processes"),
+                    Tab::Services if cfg!(target_os = "macos") => tr("Show Jobs"),
                     Tab::Services => tr("Show Services"),
                     Tab::Connections => tr("Show Connections"),
                     Tab::Usage => tr("Show Usage"),

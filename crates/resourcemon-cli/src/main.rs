@@ -85,7 +85,8 @@ enum Command {
         #[arg(long)]
         endpoints: bool,
     },
-    /// Windows services and what their processes use
+    /// Windows services, or on macOS the jobs of launchd, and what their processes use
+    #[command(visible_alias = "jobs")]
     Services {
         /// cpu, memory, io or name
         #[arg(long, default_value = "cpu")]
@@ -146,13 +147,13 @@ enum Command {
         #[command(flatten)]
         source: Source,
     },
-    /// What Windows starts when someone signs in
+    /// What Windows or macOS starts when someone signs in
     Startup {
         /// Only those with this in their name
         #[arg(long, default_value = "")]
         filter: String,
-        /// Also list the scheduled tasks that belong to Windows
-        #[arg(long)]
+        /// Also list what the system starts for itself: scheduled tasks of Windows, or agents and daemons of macOS
+        #[arg(long, visible_alias = "system")]
         windows_tasks: bool,
     },
     /// What this computer is built from
@@ -434,7 +435,7 @@ enum Kind {
     Programs,
     /// Processes that run now
     Processes,
-    /// Windows services now
+    /// Windows services or jobs of launchd now
     Services,
     /// Connections now, with their addresses
     Connections,
@@ -695,12 +696,12 @@ fn port_owner(port: u16) -> Result<Value, String> {
     Ok(report::port(&connections()?, &running()?, port))
 }
 
-fn windows_services() -> Result<Vec<Service>, String> {
-    resourcemon_collectors::services().ok_or("This system has no Windows services.".into())
+fn all_services() -> Result<Vec<Service>, String> {
+    resourcemon_collectors::services().ok_or(watch::NO_SERVICES.into())
 }
 
 fn services(asked: &report::Services, top: usize) -> Result<Value, String> {
-    let services = windows_services()?;
+    let services = all_services()?;
     let live = live()?;
     let page = first(top);
     report::services(live.system.time, &services, list(&live), asked, page)
@@ -727,7 +728,7 @@ fn past_usage(
 
 fn startup(filter: &str, windows_tasks: bool) -> Result<Value, String> {
     let startup = resourcemon_collectors::startup();
-    let startup = startup.ok_or("ResourceMon can list these only on Windows yet.")?;
+    let startup = startup.ok_or("ResourceMon can list these only on Windows and macOS yet.")?;
     Ok(report::startup(&startup, filter, windows_tasks, first(0)))
 }
 
@@ -1242,7 +1243,7 @@ fn exported(kind: Kind, duration: Duration, source: &Source) -> Result<String, S
             csv::processes(list(&live), live.system.time)
         }
         Kind::Services => {
-            let services = windows_services()?;
+            let services = all_services()?;
             let live = live()?;
             csv::services(&services, list(&live), live.system.time)
         }

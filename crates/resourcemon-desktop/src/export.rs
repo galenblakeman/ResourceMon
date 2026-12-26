@@ -94,6 +94,7 @@ impl Export {
         for (tab, _) in Tab::available() {
             let name = match tab {
                 Tab::Processes => tr("Processes now"),
+                Tab::Services if cfg!(target_os = "macos") => tr("Jobs"),
                 Tab::Services => tr("Services"),
                 Tab::Connections => tr("Connections"),
                 Tab::Usage => tr("Usage"),
@@ -128,7 +129,11 @@ impl Export {
             ui.radio_value(&mut self.range, Range::Chart, tr("What the chart shows"));
         });
         if matches!(self.data, Data::List(Tab::Services | Tab::Connections)) {
-            let kept = tr("Services and connections stay in memory for two minutes.");
+            let kept = if cfg!(target_os = "macos") {
+                tr("Jobs and connections stay in memory for two minutes.")
+            } else {
+                tr("Services and connections stay in memory for two minutes.")
+            };
             ui.label(RichText::new(kept).small().weak());
         }
         ui.add_space(8.0);

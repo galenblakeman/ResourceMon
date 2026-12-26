@@ -16,8 +16,8 @@ use resourcemon_collectors::ServiceAction;
 use resourcemon_core::{
     Connections, Endpoints, History, Metric, Moment, Moments, OTHERS, ProcessKey, ProcessSample,
     Program, Protocol, RUNNING, STOPPED, Service, ServiceGroup, SortKey, StartMode, Startup,
-    StartupApp, StartupSource, SystemInfo, SystemSample, TRAFFIC_SPAN, TRAFFIC_STEP, Traffic,
-    Usage, UsageMeter, UsageTotals, Used, by_program, service_groups,
+    StartupApp, SystemInfo, SystemSample, TRAFFIC_SPAN, TRAFFIC_STEP, Traffic, Usage, UsageMeter,
+    UsageTotals, Used, by_program, service_groups,
 };
 use resourcemon_monitor::{dates, measures};
 use resourcemon_storage::{Reader, USAGE_DAYS};
@@ -42,6 +42,14 @@ use crate::{
     tf,
 };
 
+/// macOS has jobs of launchd where Windows has services.
+const JOBS: bool = cfg!(target_os = "macos");
+/// Only Windows tells what belongs to a process alone.
+const SERVICE_MEMORY: &str = if JOBS {
+    mark("Memory")
+} else {
+    mark("Private memory")
+};
 const ROW: f32 = 36.0;
 const NAME: f32 = 190.0;
 /// With less room than this beside the filters, the counts get a row of their own.
@@ -83,7 +91,10 @@ pub enum Tab {
 impl Tab {
     const ALL: [(Self, &str); 5] = [
         (Self::Processes, mark("Processes")),
-        (Self::Services, mark("Services")),
+        (
+            Self::Services,
+            if JOBS { mark("Jobs") } else { mark("Services") },
+        ),
         (Self::Connections, mark("Connections")),
         (Self::Usage, mark("Usage")),
         (Self::Startup, mark("Startup apps")),
@@ -94,6 +105,9 @@ impl Tab {
         match self {
             Self::Processes => tr(
                 "Compare running processes by CPU, memory, GPU and I/O. Search, group or pin processes to track what is busy.",
+            ),
+            Self::Services if JOBS => tr(
+                "Compare the jobs of launchd, which runs the background programs of macOS, by status and resource use. Many run only when they are needed.",
             ),
             Self::Services => tr(
                 "Check Windows service status and resource use, including hosting and worker processes. Start, stop or restart eligible live services.",
@@ -112,8 +126,8 @@ impl Tab {
     pub fn available() -> impl Iterator<Item = (Self, &'static str)> {
         Self::ALL.into_iter().filter(|(tab, _)| match tab {
             Self::Processes | Self::Usage => true,
-            Self::Services | Self::Startup => cfg!(windows),
-            Self::Connections => cfg!(any(windows, target_os = "linux")),
+            Self::Services | Self::Startup => cfg!(any(windows, target_os = "macos")),
+            Self::Connections => cfg!(any(windows, target_os = "linux", target_os = "macos")),
         })
     }
 }
@@ -330,7 +344,7 @@ pub struct Activity {
 impl Default for Activity {
     fn default() -> Self {
         Self {
-            services: List::new(ListPage::new(mark("Service"), &SERVICE_COLUMNS, 1).with_pins()),
+            services: List::new(ListPage::new(SERVICE, &SERVICE_COLUMNS, 1).with_pins()),
             connections: List::new(
                 ListPage::new(mark("Program"), &CONNECTION_COLUMNS, 4).with_pins(),
             ),
@@ -1079,9 +1093,33 @@ impl Activity {
                 _ => 0,
             };
             if count > 0 {
-                let name = tf!("Windows tasks ({count})", count);
+                let (name, help) = if JOBS {
+                    (
+                        tf!("Items of macOS ({count})", count),
+                        tr("Also list what macOS starts for itself."),
+                    )
+                } else {
+                    (
+                        tf!("Windows tasks ({count})", count),
+                        tr(
+                            "Also list the scheduled tasks that Windows runs for itself at sign-in or startup.",
+                        ),
+                    )
+                };
                 ui.add(Check::new(&mut self.windows_tasks, &name))
-                    .on_hover_text(tr("Also list the scheduled tasks that Windows runs for itself at sign-in or startup."));
+                    .on_hover_text(help);
+            }
+            #[cfg(target_os = "macos")]
+            if ui
+                .button(tr("Open Login Items"))
+                .on_hover_text(tr(
+                    "macOS does not tell programs which apps are in Login Items. This opens the settings where these and background items are switched on and off.",
+                ))
+                .clicked()
+            {
+                crate::processes::open(
+                    "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+                );
             }
             #[cfg(windows)]
             if ui
@@ -1177,7 +1215,11 @@ impl Activity {
         filters(ui, |ui| {
             self.services.page.sort_option(ui);
             ui.add(Check::new(&mut self.workers, tr("Workers")))
-                .on_hover_text(tr("Also count the processes that a service started"));
+                .on_hover_text(if JOBS {
+                    tr("Also count the processes that a job started")
+                } else {
+                    tr("Also count the processes that a service started")
+                });
             self.services.page.pinned_option(ui);
             let states = [
                 (None, tr("All")),
@@ -1776,12 +1818,14 @@ impl ListPage {
                 ui.close();
             }
         }
-        if !item.services.is_empty() {
+        // Only services of Windows can be started and stopped here.
+        let services = if JOBS { &[][..] } else { &item.services };
+        if !services.is_empty() {
             ui.separator();
         }
         let live = !self.recorded && self.busy.is_none();
-        for service in &item.services {
-            if item.services.len() == 1 {
+        for service in services {
+            if services.len() == 1 {
                 event = service_menu(ui, service, live).or(event);
             } else {
                 ui.menu_button(&service.title, |ui| {
@@ -2104,6 +2148,9 @@ fn connection_note(connections: &Connections) -> String {
             note += &tf!("  ·  {name} could not be read completely", name);
         }
     }
+    if connections.own_only {
+        note += tr("  ·  only of your own programs");
+    }
     note
 }
 
@@ -2193,10 +2240,11 @@ fn connections(
     (items, note)
 }
 
+const SERVICE: &str = if JOBS { mark("Job") } else { mark("Service") };
 const SERVICE_COLUMNS: [Heading; 4] = [
     (mark("Status"), 80.0, ""),
     ("CPU", 66.0, CPU_HELP),
-    (mark("Private memory"), 112.0, ""),
+    (SERVICE_MEMORY, 112.0, ""),
     ("I/O", 84.0, IO_HELP),
 ];
 pub const CPU_HELP: &str = mark("Share of all processors together.");
@@ -2222,11 +2270,13 @@ fn services(
         items.push(service(group, processes, recent));
     }
     let running = services.iter().filter(|one| one.state == RUNNING).count();
-    let mut note = tf!(
-        "Services {count}  ·  Running {running}",
-        count = format::count(services.len() as u64),
-        running = format::count(running as u64)
-    );
+    let count = format::count(services.len() as u64);
+    let running = format::count(running as u64);
+    let mut note = if JOBS {
+        tf!("Jobs {count}  ·  Running {running}", count, running)
+    } else {
+        tf!("Services {count}  ·  Running {running}", count, running)
+    };
     if shared > 0 {
         note += &tf!(
             "  ·  {shared} rows are processes with several services",
@@ -2253,12 +2303,11 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
     let mut properties = Vec::new();
     let mut add = |name: &str, value: String| properties.push((name.to_owned(), value));
     for service in &group.services {
-        add(
-            tr("Service"),
-            format!("{} ({})", service.title, service.name),
-        );
+        add(tr(SERVICE), format!("{} ({})", service.title, service.name));
         add(tr("Status"), tr(service.state).to_owned());
-        add(tr("Starts"), start(service));
+        if !JOBS {
+            add(tr("Starts"), start(service));
+        }
     }
     if let Some(host) = host {
         add(
@@ -2278,7 +2327,14 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
         (Some(pid), None) => format!("PID {pid}"),
         (None, _) => first.name.clone(),
     };
-    detail += &tf!(" · starts {start}", start = start(first));
+    let starts = |service| {
+        if JOBS {
+            String::new()
+        } else {
+            tf!(" · starts {start}", start = start(service))
+        }
+    };
+    detail += &starts(first);
     let mut cells = vec![Cell {
         text: tr(first.state).to_owned(),
         order: f64::from(u8::from(first.state != STOPPED)),
@@ -2293,7 +2349,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
     };
     let names = [
         key_name(SortKey::Cpu),
-        tr("Private memory"),
+        tr(SERVICE_MEMORY),
         key_name(SortKey::Io),
     ];
     for (name, cell) in names.into_iter().zip(of(&group.usage)) {
@@ -2311,11 +2367,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
         children.extend(services.into_iter().map(|service| Item {
             key: format!("service {}", service.name),
             name: service.title.clone(),
-            detail: format!(
-                "{}{}",
-                service.name,
-                tf!(" · starts {start}", start = start(service))
-            ),
+            detail: format!("{}{}", service.name, starts(service)),
             process: host.map(|host| host.name.clone()),
             host: host.map(|host| host.key),
             // What the process uses cannot be told apart by service.
@@ -2326,7 +2378,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
             services: vec![service.clone()],
             properties: vec![
                 (
-                    tr("Service").to_owned(),
+                    tr(SERVICE).to_owned(),
                     format!("{} ({})", service.title, service.name),
                 ),
                 (tr("Status").to_owned(), tr(service.state).to_owned()),
@@ -2341,7 +2393,11 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
             let process = &processes[*at];
             // The memory column is about private memory, which is not in what a process reports as its usage.
             let usage = Usage {
-                memory: process.private,
+                memory: if JOBS {
+                    process.usage.memory
+                } else {
+                    process.private
+                },
                 ..process.usage
             };
             let mut cells = vec![Cell::default()];
@@ -2523,7 +2579,7 @@ fn startup(
     load: &StartLoad,
 ) -> (Vec<Item>, String) {
     let shown = startup.apps.iter();
-    let shown = shown.filter(|app| windows_tasks || app.source != StartupSource::WindowsTask);
+    let shown = shown.filter(|app| windows_tasks || !app.source.is_of_system());
     let apps: Vec<&StartupApp> = shown.collect();
     let count = |state| {
         let some = apps.iter().filter(|app| app.enabled == state).count();
@@ -2539,6 +2595,9 @@ fn startup(
             "  ·  {name} could not be read completely",
             name = tr(source.name())
         );
+    }
+    if JOBS {
+        note += tr("  ·  Login Items are not listed");
     }
     let shown = apps.into_iter();
     let shown = shown.filter(|app| state.is_none_or(|state| app.enabled == state));
@@ -2602,7 +2661,7 @@ fn startup_app(app: &StartupApp, processes: &[ProcessSample], load: &StartLoad) 
 
 fn windows_tasks(startup: &Startup) -> usize {
     let tasks = startup.apps.iter();
-    let tasks = tasks.filter(|app| app.source == StartupSource::WindowsTask);
+    let tasks = tasks.filter(|app| app.source.is_of_system());
     tasks.count()
 }
 
@@ -2621,6 +2680,8 @@ fn text_or_unknown(text: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use resourcemon_core::StartupSource;
+
     use super::*;
     use egui_kittest::{
         Harness,
@@ -2780,7 +2841,12 @@ mod tests {
         let (items, note) = services(&all, &[], None, true, None);
         assert_eq!(items[0].name, "The a and 1 more");
         assert_eq!(items[0].cells[2].text, format::MISSING);
-        assert_eq!(items[1].detail, "c · starts automatic, or by an event");
+        let starts = if JOBS {
+            ""
+        } else {
+            " · starts automatic, or by an event"
+        };
+        assert_eq!(items[1].detail, format!("c{starts}"));
         assert!(note.contains("Running 2"), "{note}");
         assert_eq!(services(&all, &[], Some(STOPPED), true, None).0.len(), 1);
     }
@@ -2827,8 +2893,9 @@ mod tests {
         harness.run();
         harness.get_by_label("More").click();
         harness.run();
-        // One service has its own menu, not that of all in the process.
-        harness.get_by_label("Stop service…");
+        // One service has its own menu, not that of all in the process. Jobs cannot be stopped here.
+        let stop = harness.query_by_label("Stop service…");
+        assert_eq!(stop.is_none(), JOBS);
         harness.get_by_label("Add auto capture rule").click();
         harness.run();
         let event = harness.state_mut().1.take();
@@ -2840,8 +2907,8 @@ mod tests {
         assert_eq!(harness.query_all_by_label("Stopping").count(), 2);
         harness.get_by_label("More").click();
         harness.run();
-        let stop = harness.get_by_label("Stop service…");
-        assert!(stop.accesskit_node().is_disabled());
+        let stop = harness.query_by_label("Stop service…");
+        assert!(stop.is_none_or(|stop| stop.accesskit_node().is_disabled()));
     }
 
     #[test]
@@ -3252,13 +3319,16 @@ mod tests {
         };
         harness.state_mut().1.services = vec![service("one")];
         harness.run();
-        let stop = harness.get_by_label("Stop service…");
-        assert!(stop.accesskit_node().is_disabled(), "that was in the past");
+        let stop = harness.query_by_label("Stop service…");
+        assert_eq!(stop.is_none(), JOBS);
+        let disabled = stop.is_none_or(|stop| stop.accesskit_node().is_disabled());
+        assert!(disabled, "that was in the past");
         let event = click(&mut harness, "Add auto capture rule");
         assert!(matches!(event, Some(Event::Watch(Metric::ServiceStop, name)) if name == "one"));
         harness.state_mut().1.services.push(service("two"));
         harness.run();
-        harness.get_by_label_contains("The two");
+        let two = harness.query_by_label_contains("The two");
+        assert_eq!(two.is_none(), JOBS);
         assert!(harness.query_by_label("Add auto capture rule").is_none());
     }
 

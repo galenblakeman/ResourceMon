@@ -1462,6 +1462,8 @@ mod tests {
         let mut themed = false;
         Harness::builder()
             .with_size(Vec2::new(1_100.0, 900.0))
+            // Lists that are read beside the window ask for further frames when they arrive.
+            .with_max_steps(30)
             .build_ui_state(
                 move |ui, app: &mut App| {
                     // A style applies from the next frame, so this one cannot draw with it yet.

@@ -164,7 +164,8 @@ pub fn icon_button(
 }
 
 /// The title of a column that sorts when clicked. `sorted` tells whether it does now, and whether in descending order.
-pub fn sort_heading(ui: &mut Ui, name: &str, sorted: Option<bool>) -> bool {
+/// `help` says what the numbers mean, or is empty.
+pub fn sort_heading(ui: &mut Ui, name: &str, sorted: Option<bool>, help: &str) -> bool {
     let mut text = RichText::new(name);
     if sorted.is_some() {
         text = text.strong();
@@ -188,11 +189,14 @@ pub fn sort_heading(ui: &mut Ui, name: &str, sorted: Option<bool>) -> bool {
             Stroke::NONE,
         ));
     }
-    let hint = match sorted {
+    let mut hint = match sorted {
         None => tf!("Sort by {name}", name),
         Some(true) => tr("Sorted in descending order").into(),
         Some(false) => tr("Sorted in ascending order").into(),
     };
+    if !help.is_empty() {
+        hint = format!("{help}\n{hint}");
+    }
     response.on_hover_text(hint).clicked()
 }
 

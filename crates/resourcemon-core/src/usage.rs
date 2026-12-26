@@ -47,7 +47,7 @@ pub struct UsageTotals {
 }
 
 /// How long a sample stands for: the time since the one before, unless some are missing in between.
-fn seconds(last: Option<f64>, elapsed: f64, interval: Duration) -> f64 {
+pub(crate) fn seconds(last: Option<f64>, elapsed: f64, interval: Duration) -> f64 {
     let interval = interval.as_secs_f64();
     let since = last.map(|last| elapsed - last);
     since

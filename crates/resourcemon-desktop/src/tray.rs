@@ -178,6 +178,14 @@ impl Tray {
         }
     }
 
+    /// Whether a shortcut that is not in use here is free. Without a way to ask, it is.
+    pub fn is_free(&self, text: &str) -> bool {
+        let (Some(keys), Ok(wanted)) = (&self.keys, text.parse()) else {
+            return true;
+        };
+        keys.register(wanted).is_ok() && keys.unregister(wanted).is_ok()
+    }
+
     /// Uses the shortcut from settings instead of the present one.
     pub fn set_shortcut(&mut self, text: &str) {
         self.wanted = parse(text).and_then(|_| text.parse().ok());

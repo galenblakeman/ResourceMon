@@ -441,6 +441,7 @@ impl App {
                 let processes = self.readings.processes.as_deref().unwrap_or_default();
                 let around = Around {
                     processes,
+                    recent: &page.recent,
                     interval: settings.monitoring.interval(),
                     folder: folder.as_deref(),
                 };
@@ -473,6 +474,8 @@ impl App {
                         page.pop_out_of_list(ui.ctx(), &name, host, processes);
                     }
                     Some(Event::Ask(about)) => page.ask_about(&about),
+                    Some(Event::Watch(metric, name)) => page.watch = Some((metric, name)),
+                    Some(Event::CountTraffic) => self.count_traffic = true,
                     _ => {}
                 }
                 return;

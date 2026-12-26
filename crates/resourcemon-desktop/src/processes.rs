@@ -13,12 +13,12 @@ use eframe::egui::{
 use egui_extras::{Column, TableBuilder};
 use resourcemon_collectors::Identity;
 use resourcemon_core::{
-    ProcessKey, ProcessQuery, ProcessSample, Row, Rows, Signature, SortKey, SystemSample, Usage,
-    View, arrange, descendants,
+    Metric, ProcessKey, ProcessQuery, ProcessSample, Row, Rows, Signature, SortKey, SystemSample,
+    Usage, View, arrange, descendants,
 };
 
 use crate::{
-    activity::Tab,
+    activity::{CPU_HELP, IO_HELP, Tab},
     background::Task,
     chart::{below, usage_text},
     control::{Choice, Controls},
@@ -72,7 +72,7 @@ type Point = [f32; 4];
 
 /// What the last minute was like for each running process.
 #[derive(Default)]
-struct Recent {
+pub struct Recent {
     times: VecDeque<f64>,
     processes: HashMap<ProcessKey, VecDeque<Point>>,
 }
@@ -107,6 +107,8 @@ enum Action {
     Ask,
     Pin,
     PopOut,
+    /// Opens a new rule about it.
+    Watch,
     OpenLocation,
     ShowIn(Tab),
     Control(Choice),
@@ -130,6 +132,8 @@ pub struct ProcessPage {
     /// Whether Ask AI can be asked, and a question for it.
     pub can_ask: bool,
     pub asked: Option<String>,
+    /// What a new capture rule shall be about.
+    pub watch: Option<(Metric, String)>,
     /// Whether the selected program is in the lists of connections and of usage.
     pub elsewhere: [bool; 2],
     /// Another list that should show a program.
@@ -142,7 +146,7 @@ pub struct ProcessPage {
     query: ProcessQuery,
     /// `None` after the list or query changes, so that they are worked out only when shown.
     rows: Option<Rows>,
-    recent: Recent,
+    pub recent: Recent,
     selected: Option<Selected>,
     dialog: Option<Dialog>,
     /// What only Properties and Copy details show.
@@ -156,6 +160,9 @@ pub struct ProcessPage {
 }
 
 impl Recent {
+    /// For how many values a chart has room.
+    pub const POINTS: usize = RECENT;
+
     /// Takes in the readings of one pass and puts their recent mean in their place.
     fn smooth(&mut self, processes: &mut [ProcessSample], elapsed: f64) {
         self.times.push_back(elapsed);
@@ -224,7 +231,7 @@ impl Recent {
     }
 
     /// The processor time of these processes together, the newest last.
-    fn cpu(&self, keys: impl Iterator<Item = ProcessKey>) -> Vec<f32> {
+    pub fn cpu(&self, keys: impl Iterator<Item = ProcessKey>) -> Vec<f32> {
         let mut sums: Vec<f32> = Vec::new();
         for points in keys.filter_map(|key| self.processes.get(&key)) {
             sums.resize(sums.len().max(points.len()), 0.0);
@@ -660,7 +667,28 @@ impl ProcessPage {
         table
             .header(26.0, |mut header| {
                 let mut sorted = |ui: &mut Ui, key, name| {
-                    if sort_heading(ui, name, (query.sort == key).then_some(query.descending)) {
+                    let help = match key {
+                        SortKey::Cpu => tr(CPU_HELP),
+                        SortKey::Gpu => tr("Use of its busiest GPU engine."),
+                        SortKey::Memory => {
+                            tr("Memory in use, including what it shares with others.")
+                        }
+                        SortKey::GpuMemory => tr("GPU memory that it uses."),
+                        SortKey::Io => tr(IO_HELP),
+                        SortKey::Network => {
+                            tr("Sent and received. Only the background service can count it.")
+                        }
+                        SortKey::Handles => {
+                            tr("Open files, windows and other objects of the system.")
+                        }
+                        _ => "",
+                    };
+                    if sort_heading(
+                        ui,
+                        name,
+                        (query.sort == key).then_some(query.descending),
+                        help,
+                    ) {
                         change = Some(Change::Sort(key));
                     }
                 };
@@ -748,7 +776,7 @@ impl ProcessPage {
                 });
                 // Drawn last, when the scale of all of them is known.
                 for (painter, color, values) in charts {
-                    small_chart(&painter, &values, peak, color);
+                    small_chart(&painter, &values, RECENT, peak, color);
                 }
             });
         change
@@ -765,28 +793,8 @@ impl ProcessPage {
         let mut change = None;
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.add_space(row.depth.min(12) as f32 * 14.0);
-        if self.query.view == View::Tree {
-            let (rect, response) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::click());
-            if let Some(open) = row.open {
-                let label = if open {
-                    tr("Close branch")
-                } else {
-                    tr("Open branch")
-                };
-                response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
-                let center = rect.center();
-                let points = if open {
-                    [vec2(-4.0, -2.0), vec2(0.0, 2.0), vec2(4.0, -2.0)]
-                } else {
-                    [vec2(-2.0, -4.0), vec2(2.0, 0.0), vec2(-2.0, 4.0)]
-                };
-                let points = points.map(|point| center + point).to_vec();
-                let line = Stroke::new(1.5, ui.visuals().text_color());
-                ui.painter().add(Shape::line(points, line));
-                if response.clicked() {
-                    change = Some(Change::Branch(process.key));
-                }
-            }
+        if self.query.view == View::Tree && branch(ui, row.open) {
+            change = Some(Change::Branch(process.key));
         }
         let pinned = self.query.pinned.contains(&process.name);
         if pin(ui, pinned, &process.name) {
@@ -948,6 +956,7 @@ impl ProcessPage {
         if self.can_ask {
             item(ui, true, tr("Ask AI…"), Action::Ask);
         }
+        item(ui, true, tr("Add auto capture rule"), Action::Watch);
         let pin = if self.query.pinned.contains(selected.name()) {
             tr("Unpin")
         } else {
@@ -1003,6 +1012,9 @@ impl ProcessPage {
                 self.toggle_pin(selected.name());
             }
             Action::PopOut => self.pop_out(ui.ctx(), &selected, processes),
+            Action::Watch => {
+                self.watch = Some((Metric::ProgramExit, selected.name().to_string()));
+            }
             Action::ShowIn(tab) => self.leave_for = Some((tab, selected.name().clone())),
             Action::OpenLocation => {
                 let face = face(members.iter().copied());
@@ -1450,15 +1462,21 @@ pub fn open_location(path: &str) {
 }
 
 /// The color that is readable on a selected row, if this is one.
-fn on_selection(ui: &Ui) -> Option<Color32> {
+pub fn on_selection(ui: &Ui) -> Option<Color32> {
     ui.visuals().override_text_color
 }
 
-/// Fills the painter's area.
-fn small_chart(painter: &egui::Painter, values: &[f32], peak: f32, color: Color32) {
+/// Fills the painter's area, which has room for so many `points`. The newest value is at the right.
+pub fn small_chart(
+    painter: &egui::Painter,
+    values: &[f32],
+    points: usize,
+    peak: f32,
+    color: Color32,
+) {
     let area = painter.clip_rect().shrink(1.0);
-    let step = area.width() / (RECENT - 1) as f32;
-    let first = RECENT.saturating_sub(values.len());
+    let step = area.width() / (points - 1) as f32;
+    let first = points.saturating_sub(values.len());
     let point = |(index, value): (usize, &f32)| {
         let x = area.left() + step * (first + index) as f32;
         pos2(x, area.bottom() - area.height() * (value / peak).min(1.0))
@@ -1466,6 +1484,28 @@ fn small_chart(painter: &egui::Painter, values: &[f32], peak: f32, color: Color3
     let line: Vec<_> = values.iter().enumerate().map(point).collect();
     painter.add(below(&line, area.bottom(), color.gamma_multiply(0.2)));
     painter.add(Shape::line(line, Stroke::new(1.0, color)));
+}
+
+/// The arrow that opens or closes a branch, or its room where there is none. Returns whether it was clicked.
+pub fn branch(ui: &mut Ui, open: Option<bool>) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::click());
+    let Some(open) = open else { return false };
+    let label = if open {
+        tr("Close branch")
+    } else {
+        tr("Open branch")
+    };
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    let center = rect.center();
+    let points = if open {
+        [vec2(-4.0, -2.0), vec2(0.0, 2.0), vec2(4.0, -2.0)]
+    } else {
+        [vec2(-2.0, -4.0), vec2(2.0, 0.0), vec2(-2.0, 4.0)]
+    };
+    let points = points.map(|point| center + point).to_vec();
+    let line = Stroke::new(1.5, ui.visuals().text_color());
+    ui.painter().add(Shape::line(points, line));
+    response.clicked()
 }
 
 /// A pin, filled when it is set. Returns whether it was clicked.

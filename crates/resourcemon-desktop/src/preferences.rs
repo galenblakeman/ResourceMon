@@ -99,6 +99,8 @@ pub struct Preferences {
     pub pictures: Vec<String>,
     /// Whether the next keys pressed are the new shortcut.
     pub recording: bool,
+    /// Those keys, until the application says whether they are free.
+    pub recorded: Option<String>,
     /// The shortcut in use and whether it works.
     shortcut: (String, tray::Status),
     /// The chosen picture, for the preview.
@@ -114,6 +116,8 @@ pub struct Preferences {
     /// The rule being added.
     program: String,
     metric: Metric,
+    /// Whether to bring it into view.
+    show_rule: bool,
     problem: Option<String>,
     /// Whether saving also forgets what was chosen for each chart.
     pub reset_charts: bool,
@@ -126,6 +130,7 @@ enum Done {
     Nothing,
     Picture(String),
     Palettes(Vec<CustomPalette>),
+    Folder(PathBuf),
 }
 
 impl Preferences {
@@ -145,6 +150,7 @@ impl Preferences {
             path: path.map(Into::into),
             pictures: Vec::new(),
             recording: false,
+            recorded: None,
             shortcut: (settings.shortcut.clone(), shortcut),
             picture: None,
             files: Task::default(),
@@ -153,6 +159,7 @@ impl Preferences {
             notice: None,
             program: String::new(),
             metric: Metric::ProgramExit,
+            show_rule: false,
             problem: None,
             reset_charts: false,
             refused: None,
@@ -161,6 +168,16 @@ impl Preferences {
 
     pub fn show_ask(&mut self) {
         self.go(Section::AskAi);
+    }
+
+    /// Begins a rule about a program or a service.
+    pub fn watch(&mut self, metric: Metric, name: String) {
+        self.go(Section::Captures);
+        self.metric = metric;
+        self.program = name;
+        // The form is off without it.
+        self.draft.monitoring.capture = true;
+        self.show_rule = true;
     }
 
     pub fn section_shown(&self) -> Section {
@@ -220,6 +237,9 @@ impl Preferences {
                 self.picture = folder.and_then(|folder| picture::load(ctx, folder, &name));
                 self.pictures.push(name.clone());
                 self.draft.picture = name;
+            }
+            Ok(Done::Folder(folder)) => {
+                self.draft.monitoring.capture_folder = folder.display().to_string();
             }
             Ok(Done::Palettes(palettes)) => {
                 let room = MAX_PALETTES.saturating_sub(self.draft.palettes.len());
@@ -543,8 +563,28 @@ impl Preferences {
         let shortcut = egui::KeyboardShortcut::new(modifiers, key);
         self.problem = tray::problem(shortcut).map(Into::into);
         if self.problem.is_none() {
-            self.draft.shortcut = tray::text(shortcut);
+            self.recorded = Some(tray::text(shortcut));
+        }
+    }
+
+    #[cfg(test)]
+    pub fn choose_folder(&mut self, folder: &str) {
+        self.draft.monitoring.capture_folder = folder.into();
+    }
+
+    /// Takes the recorded shortcut if it is free, and otherwise waits for another.
+    pub fn accept(&mut self, free: bool) {
+        let Some(shortcut) = self.recorded.take() else {
+            return;
+        };
+        if free {
+            self.draft.shortcut = shortcut;
             self.recording = false;
+        } else {
+            self.problem = Some(tf!(
+                "Another app is using {shortcut}. Choose another.",
+                shortcut
+            ));
         }
     }
 
@@ -1046,6 +1086,34 @@ impl Preferences {
                 ui.add(value)
                     .accessible_name(tr("Wait before a rule fires again"));
             });
+            if let Some(beside) = self.path.as_deref().and_then(Path::parent) {
+                let folder = draft.monitoring.incidents(beside);
+                let shown = folder.display().to_string();
+                choice(ui, tr("Save incidents to"), &shown, |ui| {
+                    if ui
+                        .add_enabled(folder.is_dir(), Button::new(tr("Open")))
+                        .clicked()
+                    {
+                        crate::processes::open(&folder);
+                    }
+                    let change = Button::new(tr("Change…"));
+                    let change = ui.add_enabled(!self.files.running(), change);
+                    let help = tr("Incidents that are already saved stay where they are.");
+                    if change.on_hover_text(help).clicked() {
+                        self.files.with_dialog(ui.ctx(), move || {
+                            let dialog = rfd::FileDialog::new()
+                                .set_title(tr("Save incidents to"))
+                                .set_directory(folder);
+                            Ok(dialog.pick_folder().map_or(Done::Nothing, Done::Folder))
+                        });
+                    }
+                    if !draft.monitoring.capture_folder.is_empty()
+                        && ui.button(tr("Reset")).clicked()
+                    {
+                        draft.monitoring.capture_folder.clear();
+                    }
+                });
+            }
             ui.add_space(8.0);
             let mut removed = None;
             Grid::new("rules")
@@ -1112,7 +1180,11 @@ impl Preferences {
                     let name = TextEdit::singleline(&mut self.program)
                         .hint_text(hint)
                         .desired_width(180.0);
-                    ui.add(name).accessible_name(label);
+                    let name = ui.add(name).accessible_name(label);
+                    if std::mem::take(&mut self.show_rule) {
+                        name.scroll_to_me(Some(Align::Center));
+                        name.request_focus();
+                    }
                 }
                 let same = draft
                     .monitoring

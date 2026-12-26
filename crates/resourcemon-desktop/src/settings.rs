@@ -203,6 +203,12 @@ pub struct ListChoices {
     pub usage_sort: usize,
     /// One of [`crate::activity::STARTUP_STATES`].
     pub startup_state: usize,
+    pub connections_apps_only: bool,
+    pub usage_apps_only: bool,
+    /// Over how long traffic is added up, or 0 for since the start.
+    pub traffic_minutes: u32,
+    /// Whether the user knows that nobody counts traffic.
+    pub no_traffic_hint: bool,
 }
 
 impl Default for ListChoices {
@@ -217,10 +223,14 @@ impl Default for ListChoices {
             service_state: String::new(),
             service_workers: true,
             services_pinned_only: false,
-            connection_sort: 1,
+            connection_sort: 5,
             connections_pinned_only: false,
             usage_sort: 1,
             startup_state: 0,
+            connections_apps_only: false,
+            usage_apps_only: false,
+            traffic_minutes: 5,
+            no_traffic_hint: false,
         }
     }
 }

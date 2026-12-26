@@ -18,6 +18,7 @@ mod rules;
 mod sampler;
 mod services;
 mod startup;
+mod traffic;
 mod trends;
 mod usage;
 
@@ -41,5 +42,6 @@ pub use rules::{Fired, MAX_PROGRAMS, Metric, Reading, Rule, Rules};
 pub use sampler::{Collector, Sampler, SamplerStatus};
 pub use services::{RUNNING, STOPPED, Service, ServiceGroup, StartMode, service_groups};
 pub use startup::{Startup, StartupApp, StartupSource};
+pub use traffic::{TRAFFIC_SPAN, TRAFFIC_STEP, Traffic};
 pub use trends::{Trend, Trends, milliseconds};
 pub use usage::{OTHERS, UsageMeter, UsageTotals, Used};

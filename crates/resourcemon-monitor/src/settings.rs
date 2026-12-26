@@ -33,6 +33,8 @@ pub struct Monitoring {
     pub probe_targets: Vec<String>,
     /// Whether any of `rules` is watched.
     pub capture: bool,
+    /// Where incidents go instead of beside the settings, or empty.
+    pub capture_folder: String,
     /// How long a rule waits after it fired.
     pub cooldown_minutes: u32,
     /// Whether a capture is also announced outside the window. Alerts always are.
@@ -59,6 +61,7 @@ impl Default for Monitoring {
             probe: false,
             probe_targets: Vec::new(),
             capture: false,
+            capture_folder: String::new(),
             cooldown_minutes: 5,
             notify: false,
             disk: String::new(),
@@ -87,6 +90,15 @@ impl Monitoring {
         );
         self.rules = Rule::sanitize(&self.rules);
         self.capture = true;
+    }
+
+    /// Where incidents go, with the folder of the settings.
+    pub fn incidents(&self, beside: &Path) -> PathBuf {
+        if self.capture_folder.is_empty() {
+            beside.join("captures")
+        } else {
+            self.capture_folder.clone().into()
+        }
     }
 
     /// Reads the settings of the app, or the defaults if it has none.
@@ -139,6 +151,10 @@ impl Monitoring {
             }
         }
         self.probe_targets = targets;
+        // Another folder would depend on where the program was started.
+        if !Path::new(&self.capture_folder).is_absolute() {
+            self.capture_folder.clear();
+        }
         self.rules = Rule::sanitize(&self.rules);
         self.cooldown_minutes = self
             .cooldown_minutes
@@ -206,6 +222,18 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(Monitoring::load(&path).unwrap(), expected);
+        assert_eq!(
+            expected.incidents(folder.path()),
+            folder.path().join("captures")
+        );
+        for (chosen, used) in [
+            (folder.path(), folder.path()),
+            (Path::new("x"), Path::new("captures")),
+        ] {
+            fs::write(&path, format!("capture_folder = '{}'", chosen.display())).unwrap();
+            let settings = Monitoring::load(&path).unwrap();
+            assert_eq!(settings.incidents(Path::new("")), used);
+        }
         fs::write(&path, "interval_ms = [broken").unwrap();
         assert!(Monitoring::load(&path).is_err());
     }

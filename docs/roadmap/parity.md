@@ -63,7 +63,6 @@ A feature counts as finished only when all of this is true. None is yet, because
 
 How the two apps behave when they are used, compared on 2026-12-25. Every WinMon entry is **from code**, in `src/WinMon`:
 WinMon was not looked at while it ran. **match** follows WinMon and has a test unless the row says otherwise. **keep ours** says why.
-**owner decides** is not done and waits for an answer.
 
 | Area | WinMon | ResourceMon | Decision |
 | --- | --- | --- | --- |
@@ -99,16 +98,18 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Rows at first | Top 5 | All, as the list scrolls | keep ours |
 | Gauges | Take the focus and show a tooltip (`MainWindow.Gauges.cs:136`) | No stop for Tab: six more stops would only repeat what the strip below shows | keep ours |
 | Ask AI key | Saved with the settings | Saved at once by its own button. Preferences does not close over a typed key | keep ours |
-| Pins | For one run of a process, or for a program | By name | owner decides |
-| Past moment | Some actions still work on programs that run | All are off, as another program may have the number by then | owner decides |
-| Connections | Columns for traffic | Only the counts | owner decides |
-| Services | Several in one process can be expanded, and a CPU graph in each row (`ServicesView.xaml:140`, `:256`) | One row, all of them in Properties and in the menu | owner decides |
-| Service that is changing | Says so in its row (`ServicesView.xaml.cs:641`) | A busy pointer, and other changes wait | owner decides |
-| Usage | "App only" and a field for the date (`UsageView.xaml:34`) | Earlier and Later | owner decides |
-| Startup load | Column "Observed load" | – | owner decides |
-| Capture rule from a row | In the menu (`ServicesView.xaml.cs:706`) | Only in Preferences | owner decides |
-| Help on columns | Tooltips say what a number means (`UsageView.xaml.cs:294`) | – | owner decides |
-| Capture folder, shortcut in use | Buttons for the folder; a conflict is told while recording (`AutoCaptureSection.cs:141`, `SettingsWindow.cs:983`) | The conflict is told after saving | owner decides |
+| Pins | For one run of a process, or for a program | By name, which survives a restart of the program. Decided by the owner | keep ours |
+| Past moment | Some actions still work on programs that run | All are off, as another program may have the number by then. Decided by the owner | keep ours |
+| Connections | Columns and a graph for traffic over 1, 5 or 30 minutes or since the start, "App only", and a hint how to count traffic (`ConnectionsView.xaml.cs`) | The same. The time that was observed is told instead of "≈" | match |
+| Traffic of 12 hours to 7 days | In Connections, from its service (`ConnectionsView.xaml.cs:252`) | Column "Network" in Usage, for the same times | keep ours |
+| Copy usage, copy traffic | In the menu | Export CSV, and Copy details for a row | keep ours |
+| Services | Several in one process can be expanded, and a CPU graph in each row (`ServicesView.xaml:140`, `:256`) | The same, also with Left and Right | match |
+| Service that is changing | Says so in its row (`ServicesView.xaml.cs:641`) | The same, and other changes wait | match |
+| Usage | "App only" and a field for the date (`UsageView.xaml:34`) | The same, and Earlier and Later. The date is typed, without a calendar to click | match |
+| Startup load | Column "Observed load" (`StartupLoad.cs`) | The same. Only the app can tell, as it must run from the start; the command line cannot | match |
+| Capture rule from a row | In the menu (`ServicesView.xaml.cs:706`) | The same. It fills in the form in Preferences and turns captures on there; Save decides | match |
+| Help on columns | Tooltips say what a number means (`UsageView.xaml.cs:294`) | The same, not tested | match |
+| Capture folder, shortcut in use | Buttons for the folder; a conflict is told while recording (`AutoCaptureSection.cs:141`, `SettingsWindow.cs:983`) | The same. The other programs use the chosen folder too | match |
 
 Seen in the running ResourceMon with real readings, at 600, 700, 900 and 1,300 to 1,400 points: the lists and their keys,
 search, History, Preferences, the Startup filter, a second start and the window position. Screen readers were not tried.

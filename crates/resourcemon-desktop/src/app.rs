@@ -128,6 +128,8 @@ pub struct App {
     preferences: Option<Preferences>,
     /// What Preferences showed last, until the app ends.
     preferences_section: Section,
+    /// Whether to show how traffic is counted.
+    pub count_traffic: bool,
     around: Surroundings,
     tray: Tray,
     presence: Presence,
@@ -199,6 +201,7 @@ impl App {
             captures,
             preferences: None,
             preferences_section: Section::General,
+            count_traffic: false,
             around,
             tray,
             presence: Presence::Shown,
@@ -532,11 +535,7 @@ impl App {
         }
         if open_preferences {
             if self.preferences.is_some() {
-                let id = egui::ViewportId::from_hash_of("preferences");
-                // A minimized window does not take the focus.
-                for command in [ViewportCommand::Minimized(false), ViewportCommand::Focus] {
-                    ui.ctx().send_viewport_cmd_to(id, command);
-                }
+                raise(ui.ctx(), "preferences");
             }
             self.open_preferences();
         }
@@ -571,6 +570,15 @@ impl App {
         self.process_page.can_ask = self.can_ask();
         if let Some(question) = self.process_page.asked.take() {
             self.ask.suggest(question);
+        }
+        if let Some((metric, name)) = self.process_page.watch.take() {
+            self.open_preferences().watch(metric, name);
+            raise(ui.ctx(), "preferences");
+        }
+        #[cfg(windows)]
+        if std::mem::take(&mut self.count_traffic) {
+            self.open_preferences().go(Section::Service);
+            raise(ui.ctx(), "preferences");
         }
         if !self.can_ask() || !self.ask.open {
             return true;
@@ -788,7 +796,7 @@ impl App {
                                 &[
                                     (tr("Up, Down"), tr("Choose another row")),
                                     (tr("Enter"), tr("Open Properties")),
-                                    (tr("Left, Right"), tr("Close or open a branch of the tree")),
+                                    (tr("Left, Right"), tr("Close or open a branch")),
                                     (tr("Esc"), tr("Clear the activity panel search when focused")),
                                 ][..],
                             ),
@@ -1011,6 +1019,10 @@ impl App {
             let notice = self.keeper.storage().and_then(Storage::notice);
             preferences.show(ui.ctx(), self.readings.history.latest(), notice)
         };
+        if let Some(shortcut) = &preferences.recorded {
+            let free = self.tray.is_free(shortcut);
+            preferences.accept(free);
+        }
         // The present shortcut must reach the window while another is recorded.
         self.tray.pause(preferences.recording && closed.is_none());
         if let Some(clear) = preferences.clear.take()
@@ -1101,6 +1113,8 @@ impl App {
         if watching(before) != watching(&after) {
             self.captures.set_rules(&after.monitoring);
         }
+        let folder = self.store.path().and_then(Path::parent);
+        self.captures.folder = folder.map(|folder| after.monitoring.incidents(folder));
         self.store.settings = after;
         if other_picture {
             self.around.picture = load_picture(ctx, &self.store);
@@ -1108,6 +1122,15 @@ impl App {
         self.restyle(ctx);
         self.choose_devices();
         self.store.save();
+    }
+}
+
+/// Brings another window of the app to the front.
+fn raise(ctx: &egui::Context, window: &str) {
+    let id = egui::ViewportId::from_hash_of(window);
+    // A minimized window does not take the focus.
+    for command in [ViewportCommand::Minimized(false), ViewportCommand::Focus] {
+        ctx.send_viewport_cmd_to(id, command);
     }
 }
 
@@ -1730,6 +1753,24 @@ mod tests {
         harness.run();
         assert_eq!(harness.state().store.settings.shortcut, "Ctrl+Alt+K");
 
+        // One that another program has does not end the recording.
+        harness.get_by_label("File").click();
+        harness.run();
+        harness.get_by_label_contains("Preferences…").click();
+        harness.run();
+        harness.get_by_label("Shortcut").click();
+        harness.run();
+        let preferences = harness.state_mut().preferences.as_mut().unwrap();
+        preferences.recorded = Some("Ctrl+Alt+J".into());
+        preferences.accept(false);
+        harness.run();
+        harness.get_by_label("Another app is using Ctrl+Alt+J. Choose another.");
+        harness.key_press_modifiers(Modifiers::CTRL | Modifiers::ALT, Key::L);
+        harness.run();
+        harness.get_by_label("Save").click();
+        harness.run();
+        assert_eq!(harness.state().store.settings.shortcut, "Ctrl+Alt+L");
+
         // Escape ends a recording and leaves Preferences open.
         harness.get_by_label("File").click();
         harness.run();
@@ -2092,7 +2133,8 @@ mod tests {
                 modifiers: Modifiers::NONE,
             });
         }
-        harness.run();
+        // More about the process comes from another thread.
+        harness.run_steps(6);
         harness.get_by_label("Close").click();
         harness.run();
         harness.key_press(Key::Enter);
@@ -2746,6 +2788,154 @@ mod tests {
         });
         harness.get_by_label("Earlier").click();
         harness.run();
+        // A date can be typed. What is none, or was too long ago, is not taken.
+        let today = resourcemon_monitor::dates::today();
+        let before = |days| resourcemon_monitor::dates::days_before(today, days).to_string();
+        let shown = |harness: &Harness<App>| {
+            let field = harness.get_by_label("Period ending on");
+            field.accesskit_node().value().unwrap_or_default()
+        };
+        assert_eq!(shown(&harness), before(1));
+        for (typed, taken) in [
+            (before(3), before(3)),
+            ("x".into(), before(3)),
+            ("2001-01-01".into(), before(34)),
+        ] {
+            harness.get_by_label("Period ending on").focus();
+            harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            harness.run();
+            harness.get_by_label("Period ending on").type_text(&typed);
+            harness.run();
+            harness.key_press(Key::Enter);
+            harness.run_steps(3);
+            assert_eq!(shown(&harness), taken);
+        }
+    }
+
+    #[test]
+    fn lists_can_show_only_apps() {
+        let mut harness = harness(vec![full(0.0, programs()), full(1.0, programs())]);
+        harness.state_mut().store.settings.activity = Tab::Usage;
+        harness.run_steps(3);
+        let all = harness.query_all_by_label_contains("alpha").count();
+        assert!(all > 0);
+        harness.get_by_label("Apps only").click();
+        harness.run_steps(2);
+        assert!(harness.state().store.settings.lists.usage_apps_only);
+        assert!(!harness.state().store.settings.lists.connections_apps_only);
+        assert_eq!(harness.query_all_by_label_contains("alpha").count(), 0);
+        assert!(harness.query_all_by_label_contains("gamma").count() > 0);
+
+        // The choice outlives a start, when nothing is known at first.
+        let mut store = Store::open(None);
+        store.settings.activity = Tab::Usage;
+        store.settings.lists.usage_apps_only = true;
+        let mut harness = harness_in(store, vec![empty()]);
+        harness.run_steps(3);
+        assert!(harness.state().store.settings.lists.usage_apps_only);
+    }
+
+    #[test]
+    fn a_program_can_get_a_capture_rule() {
+        let mut harness = harness(vec![full(0.0, programs())]);
+        harness.run_steps(3);
+        harness.get_by_label("alpha").click();
+        harness.run();
+        harness.get_by_label("More").click();
+        harness.run();
+        harness.get_by_label("Add auto capture rule").click();
+        // Scrolling there takes a moment.
+        harness.run_steps(30);
+        let preferences = harness.state().preferences.as_ref().unwrap();
+        assert_eq!(preferences.section_shown(), Section::Captures);
+        let field = harness.get_by_role_and_label(Role::TextInput, "Program");
+        assert_eq!(field.accesskit_node().value().as_deref(), Some("alpha"));
+        assert!(field.accesskit_node().is_focused() && !field.accesskit_node().is_disabled());
+        assert!(
+            field.rect().bottom() < harness.get_by_label("Save").rect().top(),
+            "in view"
+        );
+        assert!(
+            !harness.state().store.settings.monitoring.capture,
+            "not before Save"
+        );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn connections_say_how_to_count_traffic() {
+        let mut harness = harness(vec![full(0.0, programs())]);
+        harness.get_by_label("Connections").click();
+        harness.run_steps(3);
+        harness.get_by_label("Traffic monitoring is off");
+        assert!(harness.query_by_label("Receive/s").is_none());
+        harness.get_by_label("Set up…").click();
+        harness.run_steps(3);
+        let preferences = harness.state_mut().preferences.take().unwrap();
+        assert_eq!(preferences.section_shown(), Section::Service);
+        harness.run();
+        harness.get_by_label("Hide").click();
+        harness.run_steps(2);
+        assert!(
+            harness
+                .query_by_label("Traffic monitoring is off")
+                .is_none()
+        );
+        assert!(harness.state().store.settings.lists.no_traffic_hint);
+    }
+
+    #[test]
+    fn connections_have_columns_for_counted_traffic() {
+        let mut own = process(std::process::id(), "own.exe", 1.0);
+        own.usage.received = Some(2_000.0);
+        let mut harness = harness(vec![full(0.0, vec![own.clone()]), full(1.0, vec![own])]);
+        harness.get_by_label("Connections").click();
+        harness.run_steps(3);
+        for column in ["Receive/s", "Send/s", "Received", "Sent", "TCP", "UDP"] {
+            harness.get_by_label(column);
+        }
+        harness.get_by_label("Received").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().store.settings.lists.connection_sort, 3);
+        let period = Role::ComboBox;
+        harness
+            .get_by_role_and_label(period, "Traffic period")
+            .click();
+        harness.run_steps(3);
+        harness.get_by_label("Since start").click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().store.settings.lists.traffic_minutes, 0);
+        harness.get_by_label_contains("since the start");
+    }
+
+    #[test]
+    fn a_folder_for_incidents_is_used_at_once() {
+        let (settings, incidents) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let store = Store::open(Some(settings.path().join("settings.toml")));
+        let mut harness = harness_in(store, vec![full(0.0, vec![])]);
+        let folder = |harness: &Harness<App>| harness.state().captures.folder.clone().unwrap();
+        assert_eq!(folder(&harness), settings.path().join("captures"));
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+        harness.run();
+        harness.get_by_label("Automatic captures").click();
+        let chosen = incidents.path().display().to_string();
+        harness
+            .state_mut()
+            .preferences
+            .as_mut()
+            .unwrap()
+            .choose_folder(&chosen);
+        harness.run_steps(2);
+        harness.get_by_label(&chosen);
+        harness.get_by_label("Save").click();
+        harness.run();
+        assert_eq!(folder(&harness), incidents.path());
+        let saved = resourcemon_monitor::saved::Saved::at(&settings.path().join("settings.toml"));
+        assert_eq!(
+            saved.unwrap().captures(),
+            incidents.path(),
+            "for the other programs too"
+        );
     }
 
     #[test]

@@ -20,6 +20,12 @@ the menu of a process, "Show in Connections" and "Show in Usage" lead to the sam
 Processes" leads back. The menus of the other lists have "Pop-out monitor" too. The arrow at the end of the bar below a
 list leaves only a line of it. Sorting, filters and the view of the processes are remembered.
 
+Point at the title of a column to read what its numbers mean. "Apps only" leaves out programs that had no window. In
+Services, the arrow before a row opens a process with several services or worker processes; Left and Right do that too.
+Connections shows what each program received and sent, over a time you choose, if the background service is installed.
+"Observed load" in Startup apps is what an app used in the first two minutes after ResourceMon started. If both start when
+you sign in, that is what the app costs you then.
+
 After you choose a moment in the chart, the lists show that moment: services and connections for the last two minutes, and
 usage for as long as the chart is. History keeps only the busiest programs of each moment, so usage adds up the rest as
 "Other programs".
@@ -53,7 +59,8 @@ In Preferences, "Automatic captures" saves an incident file when a limit is exce
 Below the list you can also watch one program. On Windows you can watch one service too, for example whether it stops,
 and one of the addresses under "Monitored devices", whose answers are counted instead of seconds. A service that shares
 its process with others can only be watched for stopping, and limits for the network need the background service. Incident files give an address a number, not its name.
-You find the files in History, under "Saved incidents".
+You find the files in History, under "Saved incidents". "Save incidents to" chooses another folder, which the command line
+and AI assistants then use too. "Add auto capture rule" in the menu of a program or service starts a rule about it.
 
 ## Slow memory growth
 

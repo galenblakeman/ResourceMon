@@ -121,7 +121,7 @@ pub struct Captures {
 impl Captures {
     pub fn new(folder: Option<&Path>, settings: &Monitoring) -> Self {
         let mut captures = Self {
-            folder: folder.map(|folder| folder.join("captures")),
+            folder: folder.map(|folder| settings.incidents(folder)),
             ..Default::default()
         };
         captures.set_rules(settings);

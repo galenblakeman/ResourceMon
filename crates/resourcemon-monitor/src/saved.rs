@@ -43,7 +43,7 @@ impl Saved {
     }
 
     pub fn captures(&self) -> PathBuf {
-        self.folder.join("captures")
+        self.settings.incidents(&self.folder)
     }
 
     pub fn reader(&self) -> Result<Reader, String> {

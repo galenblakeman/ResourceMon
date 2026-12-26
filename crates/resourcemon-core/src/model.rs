@@ -50,6 +50,10 @@ pub struct SystemSample {
     /// What a chosen address answered since the last sample.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub probe: Option<crate::ProbeReading>,
+    /// Processes that started and ended since the sample before. `None` if that is not known, as in saved recordings,
+    /// which do not keep it.
+    #[serde(skip)]
+    pub changes: Option<crate::Changes>,
 }
 
 /// One fan, temperature or voltage, under the name that the board's maker gives it.
@@ -295,6 +299,8 @@ pub struct Program {
     pub title: Option<String>,
     pub publisher: Option<String>,
     pub version: Option<String>,
+    /// That of the file, which can differ from the version of the product.
+    pub file_version: Option<String>,
     pub icon: Option<Icon>,
 }
 

@@ -142,6 +142,7 @@ fn the_identity_of_a_process_is_read_only_for_the_right_one() {
     #[cfg(windows)]
     {
         use resourcemon_core::Signature;
+        assert!(identity.session.is_some() && identity.elevated.is_some());
         assert_eq!(resourcemon_collectors::signature(own), Signature::Missing);
         assert_eq!(
             resourcemon_collectors::signature(another),
@@ -149,7 +150,7 @@ fn the_identity_of_a_process_is_read_only_for_the_right_one() {
         );
     }
     let none = resourcemon_collectors::identity(another);
-    assert!(none.command_line.is_none() && none.user.is_none());
+    assert!(none.command_line.is_none() && none.user.is_none() && none.session.is_none());
 }
 
 #[test]

@@ -3,6 +3,7 @@
 //! This crate makes no operating system calls beyond threads and clocks, and knows nothing about any UI.
 
 mod apps;
+mod changes;
 mod compare;
 mod connections;
 mod growth;
@@ -23,6 +24,7 @@ mod trends;
 mod usage;
 
 pub use apps::{App, Apps, group};
+pub use changes::{Changed, Changes, Running};
 pub use compare::{DiskUse, Mean, Periods, compare, disk_use};
 pub use connections::{Connection, Connections, Endpoints, Protocol, by_program, port_owners};
 pub use growth::{GROWTH_BYTES, GROWTH_HOURS, Growth, HourlyLows, LowMeter};

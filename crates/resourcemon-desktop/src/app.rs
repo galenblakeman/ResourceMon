@@ -1381,6 +1381,7 @@ mod tests {
                 memory_shared: Some(1 << 30),
             }],
             apps: Apps::new(&processes),
+            changes: None,
             board: vec![BoardSensor {
                 kind: BoardSensorKind::Fan,
                 name: "CPU Fan".into(),

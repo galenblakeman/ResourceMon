@@ -363,7 +363,8 @@ impl App {
         let selected = self.review.selected();
         let selected = selected.and_then(|at| self.readings.history.nearest(at));
         if let Some(sample) = selected {
-            toggled |= chart::card(ui, area, &chart, sample, until);
+            let moment = self.activity.moments.nearest(sample.elapsed);
+            toggled |= chart::card(ui, area, &chart, sample, moment, until);
         }
         let moment = selected.map_or(until, |sample| sample.elapsed);
         let clock = chart.clock(moment).unwrap_or_default();

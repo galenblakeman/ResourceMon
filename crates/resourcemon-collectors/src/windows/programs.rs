@@ -17,12 +17,13 @@ use windows::{
                 HDC, ReleaseDC,
             },
         },
+        Security::{GetTokenInformation, TOKEN_QUERY, TokenElevation, TokenSessionId},
         Storage::FileSystem::{
             GetFileVersionInfoSizeW, GetFileVersionInfoW, QueryDosDeviceW, VerQueryValueW,
         },
         System::Threading::{
-            GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-            QueryFullProcessImageNameW,
+            GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
+            PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
         },
         UI::{
             Shell::ExtractIconExW,
@@ -93,6 +94,7 @@ pub fn read(path: &str) -> Program {
         title: text("FileDescription"),
         publisher: text("CompanyName"),
         version: text("ProductVersion"),
+        file_version: text("FileVersion"),
         icon: icon(path),
     }
 }
@@ -154,8 +156,46 @@ fn device(drive: char) -> Option<String> {
     (!first.is_empty()).then_some(first)
 }
 
-/// The same for one certain process, not another one that has its ID by now.
+/// The same for one certain process.
 pub fn file(key: ProcessKey) -> Option<String> {
+    image(&certain(key)?)
+}
+
+/// The session of a process, and whether it has the rights of an administrator.
+pub fn rights(key: ProcessKey) -> (Option<u32>, Option<bool>) {
+    let token = || {
+        let process = certain(key)?;
+        let mut token = HANDLE::default();
+        // SAFETY: the process is open and `token` outlives the call.
+        unsafe { OpenProcessToken(*process, TOKEN_QUERY, &mut token) }.ok()?;
+        // SAFETY: the handle belongs to this value alone.
+        Some(unsafe { Owned::new(token) })
+    };
+    let Some(token) = token() else {
+        return (None, None);
+    };
+    let number = |what| {
+        let (mut value, mut size) = (0_u32, 0);
+        let length = size_of_val(&value) as u32;
+        // SAFETY: the token is open, and `value` has the size that is passed. Both answers are one number of that size.
+        unsafe {
+            GetTokenInformation(
+                *token,
+                what,
+                Some((&raw mut value).cast()),
+                length,
+                &mut size,
+            )
+        }
+        .ok()?;
+        (size == length).then_some(value)
+    };
+    let elevated = number(TokenElevation).map(|elevated| elevated != 0);
+    (number(TokenSessionId), elevated)
+}
+
+/// Opens one certain process, not another one that has its ID by now.
+fn certain(key: ProcessKey) -> Option<Owned<HANDLE>> {
     // SAFETY: has no preconditions. The handle belongs to this function alone.
     let process: Owned<HANDLE> =
         unsafe { Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, key.pid).ok()?) };
@@ -163,7 +203,7 @@ pub fn file(key: ProcessKey) -> Option<String> {
     // SAFETY: the handle is open and all four times outlive the call.
     unsafe { GetProcessTimes(*process, &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
     let created = u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime);
-    (created == key.started).then(|| image(&process))?
+    (created == key.started).then_some(process)
 }
 
 pub fn image(process: &Owned<HANDLE>) -> Option<String> {
@@ -368,6 +408,7 @@ mod tests {
         let program = read(&notepad());
         assert!(program.title.is_some());
         assert!(program.publisher.unwrap().contains("Microsoft"));
+        assert!(program.file_version.is_some());
         let icon = program.icon.unwrap();
         assert_eq!(icon.rgba.len(), icon.size * icon.size * 4);
         let (pixels, _) = icon.rgba.as_chunks::<4>();

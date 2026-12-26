@@ -13,8 +13,8 @@ use eframe::egui::{
 use egui_extras::{Column, TableBuilder};
 use resourcemon_collectors::Identity;
 use resourcemon_core::{
-    Metric, ProcessKey, ProcessQuery, ProcessSample, Row, Rows, Signature, SortKey, SystemSample,
-    Usage, View, arrange, descendants,
+    App, Metric, ProcessKey, ProcessQuery, ProcessSample, Row, Rows, Signature, SortKey,
+    SystemSample, Usage, View, arrange, descendants,
 };
 
 use crate::{
@@ -1177,14 +1177,7 @@ impl ProcessPage {
 pub fn recorded(ui: &mut Ui, sample: &SystemSample, key: SortKey, when: &str) {
     let text = tf!("The busiest programs at {when}. Others are added up.", when);
     ui.label(RichText::new(text).small().weak());
-    let mut apps: Vec<_> = sample.apps.top.iter().collect();
-    apps.sort_by(|a, b| b.value(key).total_cmp_or_last(a.value(key)));
-    apps.extend(&sample.apps.rest);
-    let kept = COLUMNS.iter().filter(|(key, ..)| {
-        let mut apps = apps.iter();
-        apps.any(|app| app.value(*key).is_some())
-    });
-    let columns: Vec<_> = kept.collect();
+    let (apps, columns) = busiest(sample, key);
     let right = Layout::right_to_left(Align::Center);
     let mut table = TableBuilder::new(ui)
         .id_salt("recorded")
@@ -1210,14 +1203,7 @@ pub fn recorded(ui: &mut Ui, sample: &SystemSample, key: SortKey, when: &str) {
             body.rows(26.0, apps.len(), |mut line| {
                 let app = apps[line.index()];
                 line.col(|ui| {
-                    let text = if app.name.is_empty() {
-                        tf!("Other processes ({processes})", processes = app.processes)
-                    } else if app.processes > 1 {
-                        format!("{} ×{}", app.name, app.processes)
-                    } else {
-                        app.name.to_string()
-                    };
-                    ui.add(Label::new(text).truncate());
+                    ui.add(Label::new(title(app)).truncate());
                 });
                 for (key, ..) in &columns {
                     line.col(|ui| {
@@ -1229,6 +1215,51 @@ pub fn recorded(ui: &mut Ui, sample: &SystemSample, key: SortKey, when: &str) {
             });
         });
     row_lines(ui, table.inner_rect, &lines);
+}
+
+/// The programs that a sample keeps, the busiest first, and the columns that any of them has.
+fn busiest(
+    sample: &SystemSample,
+    key: SortKey,
+) -> (Vec<&App>, Vec<&'static (SortKey, &'static str, f32)>) {
+    let mut apps: Vec<_> = sample.apps.top.iter().collect();
+    apps.sort_by(|a, b| b.value(key).total_cmp_or_last(a.value(key)));
+    apps.extend(&sample.apps.rest);
+    let kept = COLUMNS.iter().filter(|(key, ..)| {
+        let mut apps = apps.iter();
+        apps.any(|app| app.value(*key).is_some())
+    });
+    let columns = kept.collect();
+    (apps, columns)
+}
+
+fn title(app: &App) -> String {
+    if app.name.is_empty() {
+        tf!("Other processes ({processes})", processes = app.processes)
+    } else if app.processes > 1 {
+        format!("{} ×{}", app.name, app.processes)
+    } else {
+        app.name.to_string()
+    }
+}
+
+/// What [`recorded`] shows, as text for a table.
+pub fn recorded_text(sample: &SystemSample, key: SortKey) -> String {
+    let (apps, columns) = busiest(sample, key);
+    if apps.is_empty() {
+        return String::new();
+    }
+    let mut text = tr("Program").to_owned();
+    for (_, name, _) in &columns {
+        text += &format!("\t{}", tr(name));
+    }
+    for app in apps {
+        text += &format!("\n{}", title(app));
+        for (key, ..) in &columns {
+            text += &format!("\t{}", usage_text(*key, app.value(*key)));
+        }
+    }
+    text + "\n"
 }
 
 enum Change {
@@ -1360,7 +1391,21 @@ fn process_properties(
             .unwrap_or(tr("Not available").into()),
         None => tr("Reading…").into(),
     };
-    list.push((tr("User"), private(|identity| &identity.user)));
+    let mut user = private(|identity| &identity.user);
+    if let Some(Facts { identity, .. }) = facts {
+        if let Some(session) = identity.session {
+            user += &format!(" · {} {session}", tr("Session"));
+        }
+        if let Some(elevated) = identity.elevated {
+            user += " · ";
+            user += if elevated {
+                tr("Elevated")
+            } else {
+                tr("Not elevated")
+            };
+        }
+    }
+    list.push((tr("User"), user));
     list.push((
         tr("Command line"),
         private(|identity| &identity.command_line),
@@ -1408,9 +1453,12 @@ fn properties(
         }
     };
     if let Some(program) = program {
+        let file_version = program.file_version.clone();
+        let file_version = file_version.filter(|_| program.file_version != program.version);
         let texts = [
             (tr("Publisher"), program.publisher.clone()),
             (tr("Version"), program.version.clone()),
+            (tr("File version"), file_version),
             (tr("File"), Some(program.path.to_string())),
         ];
         let known = texts.into_iter();
@@ -1769,6 +1817,8 @@ mod tests {
         child.usage.write = Some(0.0);
         child.program = Some(std::sync::Arc::new(resourcemon_core::Program {
             path: "C:\\b.exe".into(),
+            version: Some("5".into()),
+            file_version: Some("5.1".into()),
             ..Default::default()
         }));
         let parent = named(1, "a.exe", None);
@@ -1786,7 +1836,23 @@ mod tests {
             Some("1.0 MiB")
         );
         assert_eq!(of(&both, None, "File").as_deref(), Some("C:\\b.exe"));
+        assert_eq!(of(&both, None, "File version").as_deref(), Some("5.1"));
         assert_eq!(of(&both, None, "Signature"), None);
+        let user = |session, elevated| {
+            let identity = Identity {
+                user: Some("ann".into()),
+                session,
+                elevated,
+                ..Default::default()
+            };
+            let facts = Facts {
+                identity,
+                ..Default::default()
+            };
+            of(&both, Some(&facts), "User").unwrap()
+        };
+        assert_eq!(user(Some(0), Some(false)), "ann · Session 0 · Not elevated");
+        assert_eq!(user(None, None), "ann");
         assert!(of(&both, None, "Transfers").unwrap().contains("read"));
         let known = |processes: &[_]| of(processes, None, "Started by").unwrap();
         assert_eq!(known(&both), "a.exe (PID 1)");

@@ -7,13 +7,13 @@ use std::{
 };
 
 use eframe::egui::{
-    Align, Button, CentralPanel, Context, Frame, Key, KeyboardShortcut, Layout, Modifiers, Panel,
-    RichText, ScrollArea, Ui, ViewportId, vec2,
+    Align, Button, CentralPanel, Context, Frame, Key, KeyboardShortcut, Label, Layout, Modifiers,
+    Panel, RichText, ScrollArea, Ui, ViewportId, vec2,
 };
 use egui_extras::{Column, TableBuilder};
 use resourcemon_core::{
-    DiskUse, DiskUser, Event, Events, History, Periods, ProbeOutcome, ProbeReading, SortKey,
-    SystemInfo, SystemSample, compare, disk_use,
+    Changed, DiskUse, DiskUser, Event, Events, History, Periods, ProbeOutcome, ProbeReading,
+    SortKey, SystemInfo, SystemSample, compare, disk_use,
 };
 use resourcemon_monitor::measures;
 use resourcemon_storage::{Header, Recording, Storage};
@@ -646,6 +646,7 @@ impl HistoryWindow {
         if let Some(text) = heard {
             ui.label(text);
         }
+        ui.add(Label::new(started_and_ended(sample)).truncate());
         let disk = matches!(self.resource, Resource::Disk | Resource::SecondDisk);
         if self.below == Below::Disk && !disk {
             self.below = Below::Periods;
@@ -815,7 +816,7 @@ impl HistoryWindow {
                             }
                         };
                     row.col(|ui| {
-                        ui.add(eframe::egui::Label::new(name).truncate());
+                        ui.add(Label::new(name).truncate());
                     });
                     for index in 0..3 {
                         row.col(|ui| {
@@ -1062,10 +1063,31 @@ fn part_of_events(events: &Events, samples: &[SystemSample]) -> Option<Events> {
     Some(events)
 }
 
+/// Which processes started and ended since the reading before a moment.
+fn started_and_ended(sample: &SystemSample) -> String {
+    let Some(changes) = &sample.changes else {
+        return tr("Which processes started or ended is not known for this moment.").into();
+    };
+    let list = |changed: &Changed| {
+        let named = changed.named.iter();
+        let mut named: Vec<_> = named.map(|(name, pid)| format!("{name} ({pid})")).collect();
+        if changed.others > 0 {
+            named.push(tf!("and {more} more", more = changed.others));
+        }
+        if named.is_empty() {
+            format::MISSING.into()
+        } else {
+            named.join(", ")
+        }
+    };
+    let (started, ended) = (list(&changes.started), list(&changes.ended));
+    format!("{}: {started}  ·  {}: {ended}", tr("Started"), tr("Ended"))
+}
+
 #[cfg(test)]
 mod tests {
     use egui_kittest::{Harness, kittest::Queryable};
-    use resourcemon_core::EventKind;
+    use resourcemon_core::{Changes, EventKind};
 
     use super::*;
 
@@ -1096,6 +1118,32 @@ mod tests {
         assert!(
             part(&[sample(None), sample(Some(20))]).is_none(),
             "nobody knows when"
+        );
+    }
+
+    #[test]
+    fn no_change_differs_from_one_that_is_not_known() {
+        let text = |changes| {
+            started_and_ended(&SystemSample {
+                changes,
+                ..Default::default()
+            })
+        };
+        assert!(text(None).contains("not known"));
+        let nothing = text(Some(Changes::default()));
+        assert_eq!(nothing, "Started: –  ·  Ended: –");
+        let started = Changed {
+            named: [("a.exe".into(), 7), ("b.exe".into(), 9)].into(),
+            others: 3,
+        };
+        let changes = Changes {
+            started,
+            ..Default::default()
+        };
+        let some = text(Some(changes));
+        assert_eq!(
+            some,
+            "Started: a.exe (7), b.exe (9), and 3 more  ·  Ended: –"
         );
     }
 

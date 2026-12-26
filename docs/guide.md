@@ -79,6 +79,8 @@ programs".
 View, History shows more than the chart.
 
 - "Find peak" jumps to the highest moment, and "Compare periods" shows what changed around it.
+- Below the chart you see which processes started and ended since the reading before the moment. Saved readings do not keep
+  that, and a process that ran only between two readings is missing.
 - "Windows events" lists the crashes, errors, updates and shutdowns that Windows wrote down in that time, and marks them in
   the chart. Ctrl+Left and Ctrl+Right go from mark to mark.
 - "Longer trends" has one-minute averages of seven days.
@@ -167,7 +169,8 @@ is what the app costs you then.
 
 Copy a moment, or save readings to a file.
 
-1. Choose a moment in the chart, then "Copy readings" in the box beside it.
+1. Choose a moment in the chart, then "Copy readings" in the box beside it. That includes the busiest programs, and for the
+   last two minutes how many connections each program had.
 2. "Export CSV…" in the File menu saves what a list shows.
 
 The file of the connections contains their addresses. Services and connections can be saved as they are now or as kept for

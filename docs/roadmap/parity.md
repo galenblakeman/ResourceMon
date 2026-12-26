@@ -129,6 +129,9 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | History tabs | Detailed, trends, incidents, reliability; only the buttons that apply (`FlightRecorderWindow.xaml:125`) | The same | match |
 | Longer trends | Range and minute are kept, else the newest is selected (`FlightRecorderWindow.xaml.cs:584`) | The same | match |
 | Events in History | Read when it opens, listed beside the tables (`FlightRecorderWindow.xaml.cs:1108`) | Read when it opens. A tab of their own, which fits narrow windows | match |
+| Starts and stops in History | Processes that started and ended since the reading before (`FlightRecorderWindow.xaml.cs:392`) | The same, at most ten of each by name. Not for readings from before the app started, nor in incident files. MCP `get_performance_history` | adapted |
+| Copy readings | Resources, the processes that the list shows, and the connections of the busiest programs with their traffic (`MainWindow.Snapshot.cs:30`) | Resources, the busiest programs, and how many connections each program had in the last two minutes, without traffic | adapted |
+| User in Properties | Account, session and whether it is elevated; versions of the file and the product (`Monitoring/ProcessDetailsSnapshot.cs:136`) | The same. The version of the file shows where it differs | match |
 | Another resource in History | Jumps to its peak | Keeps the moment, so that resources can be compared at it | keep ours |
 | Save an incident | A dialog of its own | The dialog of the system, with less to learn | keep ours |
 | Preferences keys | Ctrl+Tab changes the section, Enter saves (`SettingsWindow.cs:1062`, `:1558`) | The same | match |

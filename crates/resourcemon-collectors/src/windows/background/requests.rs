@@ -249,7 +249,9 @@ mod tests {
         let letter = path.to_string_lossy().chars().next().unwrap();
         if totals.lost == 0 && totals.volumes.contains(letter) {
             let (read, written) = totals.bytes[&(letter, std::process::id())];
-            let expected = BYTES as u64..(BYTES + (8 << 20)) as u64;
+            // Other tests in this process use the disk too, and small writes bring the file system's own along.
+            // None may be missing, and none may count twice.
+            let expected = BYTES as u64..(BYTES + BYTES / 2) as u64;
             assert!(
                 expected.contains(&read) && expected.contains(&written),
                 "{read} {written}"

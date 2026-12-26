@@ -1,12 +1,11 @@
 //! The window with the guide. Its text is a file that people can also read without the app.
 
 use eframe::egui::{
-    CentralPanel, CollapsingHeader, Context, Frame, Key, RichText, ScrollArea, Ui, ViewportBuilder,
-    ViewportId,
+    CentralPanel, CollapsingHeader, Context, Frame, Key, RichText, ScrollArea, Ui, ViewportId,
 };
 
 use crate::lang::tr;
-use crate::{theme, widgets::told_to_close};
+use crate::{dialog, theme, widgets::told_to_close};
 
 const TEXT: &str = include_str!("../../../docs/guide.md");
 
@@ -16,12 +15,8 @@ pub fn id() -> ViewportId {
 
 /// Shows the window. Returns whether it stays open.
 pub fn show(ctx: &Context) -> bool {
-    let builder = ViewportBuilder::default()
-        .with_app_id("ResourceMon")
-        .with_title(tr("ResourceMon Guide"))
-        .with_inner_size([620.0, 640.0])
-        .with_min_inner_size([360.0, 300.0]);
-    ctx.show_viewport_immediate(id(), builder, |ui, _| {
+    let title = tr("ResourceMon Guide");
+    dialog::show(ctx, id(), title, [620.0, 640.0], [360.0, 300.0], |ui| {
         let frame = Frame::new().fill(theme::palette(ui).card).inner_margin(14);
         CentralPanel::default().frame(frame).show(ui, |ui| {
             ui.label(RichText::new(tr("Guide")).font(theme::semibold(20.0)));

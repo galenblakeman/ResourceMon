@@ -87,13 +87,17 @@ impl Default for ProcessQuery {
 impl ProcessQuery {
     /// Sorts by `key`. Choosing the current key again reverses the order.
     pub fn sort_by(&mut self, key: SortKey) {
-        self.descending = if self.sort == key {
-            !self.descending
+        if self.sort == key {
+            self.descending = !self.descending;
         } else {
-            // Readings are most useful largest first, names and IDs smallest first.
-            !matches!(key, SortKey::Name | SortKey::Pid)
-        };
+            self.set_sort(key);
+        }
+    }
+
+    /// Sorts by `key` in its usual order: readings largest first, names and IDs smallest first.
+    pub fn set_sort(&mut self, key: SortKey) {
         self.sort = key;
+        self.descending = !matches!(key, SortKey::Name | SortKey::Pid);
     }
 
     fn filtered(&self) -> bool {
@@ -530,6 +534,8 @@ mod tests {
         query.sort_by(SortKey::Name);
         assert!(!query.descending);
         query.sort_by(SortKey::Memory);
+        assert!(query.descending);
+        query.set_sort(SortKey::Memory);
         assert!(query.descending);
     }
 

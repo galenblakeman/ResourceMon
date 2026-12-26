@@ -118,6 +118,10 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Dialogs | Focus on the safe button, Esc closes (`MessageDialog.cs:36`) | The same. Resetting Usage asks first | match |
 | Second start | Brings the running window forward (`App.xaml.cs:232`) | The same for copies with the same settings file. Windows only | match |
 | Window position | Restored if it is on a screen (`MainWindow.xaml.cs:219`) | The same. Windows only | match |
+| Place of the other windows | Over the app; Performance Tests in the middle of the screen | All over the app when they open, and whole on its screen. Wayland decides for itself. Pop-out charts as before | adapted |
+| About, licenses | A window of its own, a list of components, "Open logs folder" (`Controls/AboutWindow.xaml`) | The same. The list comes from Cargo. Only packages contain the full texts, and copies built from source say so | match |
+| Logs | Five files of 2 MB, repeated entries counted (`Diagnostics/DiagnosticLog.cs`) | The same for the app, beside the settings. The other programs write to the terminal | match |
+| Order of the processes | By a reading, always highest first (`ProcessRanking.cs`) | The same: a second click changes nothing. Also by name, from A to Z | match |
 | Pop-out monitor | F8 pauses, the time is shown (`PopOutMonitorWindow.xaml.cs:219`) | The same | match |
 | Number of pop-outs | No limit found | 8. The oldest closes, because everything that grows has a limit | keep ours |
 | Rows at first | Top 5 | All, as the list scrolls | keep ours |

@@ -8,7 +8,7 @@ use std::{
 
 use eframe::egui::{
     Align, Button, CentralPanel, Context, Frame, Key, KeyboardShortcut, Layout, Modifiers, Panel,
-    RichText, ScrollArea, Ui, ViewportBuilder, ViewportId, vec2,
+    RichText, ScrollArea, Ui, ViewportId, vec2,
 };
 use egui_extras::{Column, TableBuilder};
 use resourcemon_core::{
@@ -23,7 +23,7 @@ use crate::{
     background::Task,
     captures::{self, EXTENSION, Incident},
     chart::{Chart, ChartKind, Review, Titles, usage_text},
-    format, pictures,
+    dialog, format, pictures,
     processes::recorded,
     reliability::{self, ReliabilityView},
     resources::{Devices, Resource},
@@ -340,13 +340,9 @@ impl HistoryWindow {
     /// Shows the window. Returns whether it stays open.
     pub fn show(&mut self, ctx: &Context, around: &Around<'_>) -> bool {
         self.receive();
-        let builder = ViewportBuilder::default()
-            .with_app_id("ResourceMon")
-            .with_title(tr("ResourceMon History"))
-            .with_inner_size([1_000.0, 760.0])
-            .with_min_inner_size(SMALLEST);
+        let title = tr("ResourceMon History");
         let id = ViewportId::from_hash_of("history");
-        ctx.show_viewport_immediate(id, builder, |ui, _| {
+        dialog::show(ctx, id, title, [1_000.0, 760.0], SMALLEST, |ui| {
             let palette = theme::palette(ui);
             let escape = ui.input(|input| input.key_pressed(Key::Escape))
                 && !eframe::egui::Popup::is_any_open(ui.ctx());

@@ -176,6 +176,11 @@ ResourceMon signed it. On a Mac and Linux, the app opens the download page. Turn
 On the command line: `resourcemon update` and, on Windows, `resourcemon update --install`. Copies built from source never ask
 by themselves.
 
+## Logs
+
+The app keeps its own warnings and errors in at most five small files. Under Help, "About ResourceMon", "Open logs folder" shows
+them. They stay on this computer, and name no processes and no user folder.
+
 ## Language
 
 The window follows the language of the system: English, German, Spanish, French, Japanese, Korean, Polish, Brazilian Portuguese,

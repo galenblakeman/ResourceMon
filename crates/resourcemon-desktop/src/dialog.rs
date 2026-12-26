@@ -1,0 +1,169 @@
+//! Opens the app's other windows in the middle of it.
+
+use eframe::egui::{
+    Context, Id, Rect, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2,
+};
+
+/// Where the app is. In pixels, as points differ between screens.
+#[derive(Clone, Copy)]
+struct Place {
+    /// `None` while it is minimized or hidden.
+    app: Option<Rect>,
+    screen: Rect,
+    /// What the title and the borders add to a window.
+    frame: Vec2,
+    scale: f32,
+}
+
+impl Place {
+    /// The size that a window of so many points gets, and where its corner goes.
+    fn window(&self, size: Vec2) -> (Vec2, Vec2) {
+        let size = (size * self.scale + self.frame).min(self.screen.size());
+        let middle = self.app.unwrap_or(self.screen).center();
+        let corner = middle - size / 2.0;
+        let corner = corner.clamp(self.screen.min, self.screen.max - size);
+        ((size - self.frame) / self.scale, corner.to_vec2())
+    }
+}
+
+/// A window that opens, with the size it wants and how often its place may still be corrected.
+#[derive(Clone, Copy)]
+struct Opening {
+    place: Place,
+    size: Vec2,
+    tries: u8,
+}
+
+/// Looks where the app is, for windows that open in this frame.
+pub fn follow(ctx: &Context, frame: &eframe::Frame, shown: bool) {
+    let monitor = frame
+        .winit_window()
+        .and_then(|window| window.current_monitor());
+    let Some(monitor) = monitor else { return };
+    let (corner, size) = (monitor.position(), monitor.size());
+    let corner = pos2(corner.x as f32, corner.y as f32);
+    let screen = Rect::from_min_size(corner, vec2(size.width as f32, size.height as f32));
+    #[cfg(windows)]
+    let screen = {
+        let corner = [monitor.position().x, monitor.position().y];
+        let edges = resourcemon_collectors::work_area(corner);
+        edges.map_or(screen, |edges| {
+            let [left, top, right, bottom] = edges.map(|edge| edge as f32);
+            Rect::from_min_max(pos2(left, top), pos2(right, bottom))
+        })
+    };
+    let place = ctx.input(|input| {
+        let (app, scale) = (input.viewport(), input.pixels_per_point());
+        let frame = app.outer_rect.zip(app.inner_rect);
+        let frame = frame.map_or(Vec2::ZERO, |(outer, inner)| outer.size() - inner.size());
+        let visible = shown && app.minimized != Some(true);
+        Place {
+            app: app.outer_rect.filter(|_| visible).map(|rect| rect * scale),
+            screen,
+            frame: frame * scale,
+            scale,
+        }
+    });
+    ctx.data_mut(|data| data.insert_temp(Id::NULL, place));
+}
+
+/// Shows a window with this size in points and the smallest one. It is placed only when it opens.
+pub fn show<T>(
+    ctx: &Context,
+    id: ViewportId,
+    title: &str,
+    size: [f32; 2],
+    smallest: [f32; 2],
+    mut contents: impl FnMut(&mut Ui) -> T,
+) -> T {
+    let mut builder = ViewportBuilder::default()
+        .with_app_id("ResourceMon")
+        .with_title(title)
+        .with_min_inner_size(smallest);
+    let key = Id::unique(("opening", id));
+    if !ctx.input(|input| input.raw.viewports.contains_key(&id)) {
+        builder = builder.with_inner_size(size);
+        if let Some(place) = ctx.data(|data| data.get_temp::<Place>(Id::NULL)) {
+            let opening = Opening {
+                place,
+                size: size.into(),
+                tries: 3,
+            };
+            ctx.data_mut(|data| data.insert_temp(key, Some(opening)));
+            let (size, corner) = place.window(opening.size);
+            builder = builder
+                .with_inner_size(size)
+                .with_position((corner / place.scale).to_pos2());
+        }
+    }
+    ctx.show_viewport_immediate(id, builder, |ui, _| {
+        let result = contents(ui);
+        settle(ui.ctx(), key);
+        result
+    })
+}
+
+/// The first place was a guess: the window's own title, borders and scaling are known only once it is there. This
+/// corrects it in the first frames, before the user can move the window.
+fn settle(ctx: &Context, key: Id) {
+    let Some(opening) = ctx.data(|data| data.get_temp::<Option<Opening>>(key).flatten()) else {
+        return;
+    };
+    let scale = ctx.pixels_per_point();
+    let now = ctx.input(|input| input.viewport().outer_rect.zip(input.viewport().inner_rect));
+    let command = now.and_then(|(outer, inner)| {
+        let place = Place {
+            frame: (outer.size() - inner.size()) * scale,
+            scale,
+            ..opening.place
+        };
+        let (size, corner) = place.window(opening.size);
+        if (inner.size() - size).abs().max_elem() * scale > 2.0 {
+            return Some(ViewportCommand::InnerSize(size));
+        }
+        let off = (outer.min.to_vec2() * scale - corner).abs().max_elem() > 2.0;
+        off.then(|| ViewportCommand::OuterPosition((corner / scale).to_pos2()))
+    });
+    let next = command.filter(|_| opening.tries > 0).map(|command| {
+        ctx.send_viewport_cmd(command);
+        ctx.request_repaint();
+        Opening {
+            tries: opening.tries - 1,
+            ..opening
+        }
+    });
+    ctx.data_mut(|data| data.insert_temp(key, next));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_opens_over_the_app_and_stays_on_its_screen() {
+        // Left of the main screen, with larger points and borders.
+        let screen = Rect::from_min_max(pos2(-2_000.0, 0.0), pos2(0.0, 1_000.0));
+        let place = |app| Place {
+            app,
+            screen,
+            frame: vec2(20.0, 40.0),
+            scale: 2.0,
+        };
+        let app = |x, y, width, height| Some(Rect::from_min_size(pos2(x, y), vec2(width, height)));
+        let window = |app| place(app).window(vec2(190.0, 80.0));
+        let size = vec2(190.0, 80.0);
+        for (app, corner) in [
+            (app(-1_500.0, 300.0, 800.0, 400.0), vec2(-1_300.0, 400.0)),
+            // Smaller than the window, and partly outside.
+            (app(-100.0, -20.0, 300.0, 50.0), vec2(-400.0, 0.0)),
+            (app(-2_100.0, 950.0, 300.0, 100.0), vec2(-2_000.0, 800.0)),
+            // Hidden.
+            (None, vec2(-1_200.0, 400.0)),
+        ] {
+            assert_eq!(window(app), (size, corner), "{app:?}");
+        }
+        // Larger than the screen.
+        let (size, corner) = place(None).window(vec2(3_000.0, 90.0));
+        assert_eq!((size, corner), (vec2(990.0, 90.0), vec2(-2_000.0, 390.0)));
+    }
+}

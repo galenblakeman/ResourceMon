@@ -1,9 +1,6 @@
 //! Application state, menus and dialogs.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::Path, sync::Arc};
 
 #[cfg(windows)]
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -17,11 +14,13 @@ use resourcemon_monitor::{probe, report};
 use resourcemon_storage::Storage;
 
 use crate::{
+    about::{self, About},
     activity::Activity,
     ask::{self, Ask, AskPanel, Asked},
     bench::TestsWindow,
     captures::Captures,
     chart::Review,
+    dialog,
     export::{self, Export},
     format::percent,
     growth, guide,
@@ -30,7 +29,7 @@ use crate::{
     keeper::Keeper,
     picture,
     preferences::{Closed, Preferences, Section},
-    processes::{self, ProcessPage},
+    processes::ProcessPage,
     resources::Devices,
     settings::{self, Settings, Store, Theme},
     theme::{self, Surroundings},
@@ -86,12 +85,6 @@ impl Readings {
 /// The height of the longest menu.
 const MENU_ROOM: f32 = 230.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Dialog {
-    Shortcuts,
-    About,
-}
-
 pub struct App {
     pub store: Store,
     sampler: Sampler,
@@ -107,7 +100,8 @@ pub struct App {
     pub searching: bool,
     /// Whether a narrow window shows the row of the search.
     pub search_open: bool,
-    dialog: Option<Dialog>,
+    /// Whether the keyboard shortcuts are shown.
+    shortcuts: bool,
     /// The CSV dialog, while it is open.
     export: Option<Export>,
     /// The History window, while it is open.
@@ -123,7 +117,7 @@ pub struct App {
     pub keeper: Keeper,
     updates: Updates,
     /// The file that a package has about the libraries inside. A build from source has none.
-    licenses: Option<PathBuf>,
+    about: Option<About>,
     pub captures: Captures,
     /// The Preferences window, while it is open.
     preferences: Option<Preferences>,
@@ -191,7 +185,7 @@ impl App {
             search: String::new(),
             searching: false,
             search_open: false,
-            dialog: None,
+            shortcuts: false,
             export: None,
             history: None,
             hardware: None,
@@ -202,7 +196,7 @@ impl App {
             tour: None,
             keeper,
             updates: Updates::default(),
-            licenses: licenses(),
+            about: None,
             captures,
             preferences: None,
             preferences_section: Section::General,
@@ -393,6 +387,7 @@ impl App {
             || self.tests.is_some()
             || self.guide
             || self.growth
+            || self.about.is_some()
     }
 
     /// Remembers where the window is and how large.
@@ -564,6 +559,11 @@ impl App {
         self.show_tests(ui.ctx());
         self.guide = self.guide && guide::show(ui.ctx());
         self.growth = self.growth && growth::show(ui.ctx(), &self.growth_text());
+        if let Some(about) = &mut self.about
+            && !about.show(ui.ctx(), &mut self.updates, self.sampler.dropped())
+        {
+            self.about = None;
+        }
         self.process_page.show_popouts(ui.ctx());
         self.process_page.controls.show(ui.ctx());
         self.show_preferences(ui);
@@ -572,7 +572,7 @@ impl App {
     fn show_tour(&mut self, ui: &Ui) {
         let ctx = ui.ctx();
         let Some(tour) = &mut self.tour else { return };
-        let free = self.dialog.is_none() && !egui::Popup::is_any_open(ctx);
+        let free = !self.shortcuts && !egui::Popup::is_any_open(ctx);
         let escape = free && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
         if self.store.settings.compact || escape || !tour.show(ui, &mut self.store.settings) {
             let tour = self.tour.take();
@@ -622,14 +622,14 @@ impl App {
                 if let Some(version) = self.updates.offer() {
                     let button = Button::new(tf!("Update to {version}", version)).truncate();
                     if ui.add(button).clicked() {
-                        self.dialog = Some(Dialog::About);
+                        self.open_about(ui.ctx());
                     }
                 }
                 free[1] = ui.cursor().right();
             });
         });
         // These are shown inside the window, where only the whole one has room for them.
-        if self.dialog.is_some() || self.tour.is_some() || self.export.is_some() {
+        if self.shortcuts || self.tour.is_some() || self.export.is_some() {
             chosen = false;
         }
         if chosen != self.store.settings.compact {
@@ -815,10 +815,10 @@ impl App {
                 self.open_guide(ui.ctx());
             }
             if ui.button(tr("Keyboard shortcuts")).clicked() {
-                self.dialog = Some(Dialog::Shortcuts);
+                self.shortcuts = true;
             }
             if ui.button(tr("About ResourceMon")).clicked() {
-                self.dialog = Some(Dialog::About);
+                self.open_about(ui.ctx());
             }
         });
     }
@@ -852,23 +852,20 @@ impl App {
     fn dialogs(&mut self, ui: &mut Ui) {
         // The compact window has no room for it.
         #[cfg(windows)]
-        if self.dialog.is_none() && !self.store.settings.compact && self.service.show(ui.ctx()) {
+        if !self.shortcuts && !self.store.settings.compact && self.service.show(ui.ctx()) {
             self.store.settings.service_offered = env!("CARGO_PKG_VERSION").into();
             self.store.save();
         }
-        let Some(dialog) = self.dialog else { return };
+        if !self.shortcuts {
+            return;
+        }
         let keys = [OPEN, history::SAVE, NEXT_LIST, PREVIOUS_LIST];
         let [open, save, next, previous] = keys.map(|key| ui.ctx().format_shortcut(&key));
         let modal = Modal::new(egui::Id::unique("dialog")).show(ui.ctx(), |ui| {
             ui.set_width(340.0);
-            let title = match dialog {
-                Dialog::Shortcuts => tr("Keyboard shortcuts"),
-                Dialog::About => "ResourceMon",
-            };
+            let title = tr("Keyboard shortcuts");
             ui.label(RichText::new(title).font(theme::semibold(18.0)));
             ui.add_space(8.0);
-            match dialog {
-                Dialog::Shortcuts => {
                     let list = Grid::new("shortcuts").spacing([24.0, 6.0]);
                     let area = ScrollArea::vertical().max_height(ui.ctx().content_rect().height() - 160.0);
                     area.show(ui, |ui| list.show(ui, |ui| {
@@ -948,28 +945,12 @@ impl App {
                             }
                         }
                     }));
-                }
-                Dialog::About => {
-                    ui.label(tf!("Version {version}", version = env!("CARGO_PKG_VERSION")));
-                    ui.label(tr("Released under the MIT license."));
-                    if let Some(file) = &self.licenses
-                        && ui.button(tr("Third-party licenses")).clicked()
-                    {
-                        processes::open(file);
-                    }
-                    self.updates.show(ui);
-                    let dropped = self.sampler.dropped();
-                    if dropped > 0 {
-                        ui.label(tf!("{dropped} readings were skipped because the window was not responding.", dropped));
-                    }
-                }
-            }
             ui.add_space(8.0);
             ui.vertical_centered(|ui| default_button(ui, tr("Close")).clicked())
                 .inner
         });
         if modal.inner || modal.should_close() {
-            self.dialog = None;
+            self.shortcuts = false;
         }
     }
 
@@ -978,6 +959,14 @@ impl App {
         let growing = report::still_running(&self.keeper.growing, processes);
         let kept = self.keeper.storage().is_some() && self.store.settings.monitoring.keep_usage;
         growth::text(kept.then_some(&*growing))
+    }
+
+    fn open_about(&mut self, ctx: &egui::Context) {
+        if self.about.is_some() {
+            ctx.send_viewport_cmd_to(about::id(), ViewportCommand::Focus);
+            return;
+        }
+        self.about = Some(About::new(self.store.path()));
     }
 
     pub fn open_growth(&mut self, ctx: &egui::Context) {
@@ -1228,19 +1217,6 @@ fn raise(ctx: &egui::Context, window: &str) {
     }
 }
 
-/// Where the packages put it: beside the program, in the resources of a Mac app, or with the documents of Linux.
-fn licenses() -> Option<PathBuf> {
-    let program = std::env::current_exe().ok()?;
-    let folder = program.parent()?;
-    let places = [
-        folder.to_owned(),
-        folder.join("../Resources"),
-        "/usr/share/doc/resourcemon".into(),
-    ];
-    let mut files = places.iter().map(|place| place.join("THIRD-PARTY.html"));
-    files.find(|file| file.is_file())
-}
-
 fn load_picture(ctx: &egui::Context, store: &Store) -> Option<egui::TextureHandle> {
     let folder = store.path()?.parent()?;
     picture::load(ctx, folder, &store.settings.picture)
@@ -1273,6 +1249,7 @@ impl eframe::App for App {
             cfg!(target_os = "linux") && self.store.settings.menu_in_title,
         );
         self.set_backdrop(ui.visuals().dark_mode, frame);
+        dialog::follow(ui.ctx(), frame, self.presence == Presence::Shown);
         // With `RUST_LOG=resourcemon=trace`, the profiling script times startup and counts frames.
         tracing::trace!("frame");
         self.show(ui);
@@ -3305,6 +3282,61 @@ mod tests {
             assert_eq!(harness.get_all_by_label_contains("Ask AI").count(), 1);
             harness.key_press(Key::Escape);
             harness.run();
+        }
+    }
+
+    #[test]
+    fn about_shows_the_licenses_and_says_when_there_are_no_logs() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.get_by_label("Help").click();
+        harness.run();
+        harness.get_by_label_contains("About ResourceMon").click();
+        harness.run();
+        harness.get_by_label(&format!("Version {}", env!("CARGO_PKG_VERSION")));
+        // The settings of this test are in no folder, so nothing opens.
+        harness.get_by_label("Open logs folder").click_accesskit();
+        harness.run();
+        harness.get_by_label_contains("The logs folder could not be opened.");
+        harness
+            .get_by_role_and_label(Role::Button, "Third-party licenses")
+            .click_accesskit();
+        harness.run();
+        harness.get_by_label("Components used by ResourceMon retain their own licenses.");
+        harness.state_mut().about = None;
+        harness.run();
+        assert!(harness.query_by_label_contains("Components used").is_none());
+    }
+
+    #[test]
+    fn a_second_click_on_a_heading_does_not_turn_the_list_around() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("settings.toml");
+        std::fs::write(&file, "[lists]\nsort = \"memory\"\ndescending = false\n").unwrap();
+        let store = Store::open(Some(file));
+        assert_eq!(
+            store.settings.lists.sort,
+            resourcemon_core::SortKey::Memory,
+            "it still loads"
+        );
+        let few = process(1, "alpha.exe", 1.0);
+        let mut many = process(2, "beta.exe", 1.0);
+        many.usage.threads = Some(900);
+        let mut harness = harness_in(store, vec![full(0.0, vec![few, many])]);
+        for (heading, first) in [("Threads", "beta.exe"), ("Process", "alpha.exe")] {
+            for _ in 0..2 {
+                harness.get_by_role_and_label(Role::Button, heading).click();
+                harness.run();
+                let top = |name| {
+                    harness
+                        .get_all_by_label_contains(name)
+                        .next()
+                        .unwrap()
+                        .rect()
+                        .top()
+                };
+                let alpha_first = top("alpha.exe") < top("beta.exe");
+                assert_eq!(alpha_first, first == "alpha.exe", "{heading}");
+            }
         }
     }
 

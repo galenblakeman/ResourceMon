@@ -374,8 +374,7 @@ impl ProcessPage {
     }
 
     pub fn restore(&mut self, lists: &ListChoices) {
-        self.query.sort = lists.sort;
-        self.query.descending = lists.descending;
+        self.query.set_sort(lists.sort);
         self.query.view = lists.view;
         self.query.windowed_only = lists.apps_only;
         self.query.pinned_only = lists.pinned_only;
@@ -384,7 +383,6 @@ impl ProcessPage {
 
     pub fn remember(&self, lists: &mut ListChoices) {
         lists.sort = self.query.sort;
-        lists.descending = self.query.descending;
         lists.view = self.query.view;
         lists.apps_only = self.query.windowed_only;
         lists.pinned_only = self.query.pinned_only;
@@ -472,7 +470,7 @@ impl ProcessPage {
         };
         if let Some(changed) = changed.or(branch) {
             match changed {
-                Change::Sort(key) => self.query.sort_by(key),
+                Change::Sort(key) => self.query.set_sort(key),
                 Change::Branch(key) => {
                     if !self.query.closed.remove(&key) {
                         self.query.closed.insert(key);
@@ -518,7 +516,7 @@ impl ProcessPage {
                 .accessible_name(tr("Sort by"));
             tour::place(ui.ctx(), tour::Place::Sort, list.rect);
             if sort != query.sort {
-                query.sort_by(sort);
+                query.set_sort(sort);
             }
             if processes.iter().any(|process| process.windowed.is_some()) {
                 ui.add(Check::new(&mut query.windowed_only, tr("Apps only")))
@@ -1449,8 +1447,9 @@ fn window_state<'a>(members: impl Iterator<Item = &'a ProcessSample>) -> Option<
     })
 }
 
-/// Opens a file, a page or a part of the system's settings with the program that the system has for it.
-pub fn open(target: impl AsRef<std::ffi::OsStr>) {
+/// Opens a file, a folder, a page or a part of the system's settings with the program that the system has for it.
+/// Returns whether that started.
+pub fn open(target: impl AsRef<std::ffi::OsStr>) -> bool {
     let program = if cfg!(windows) {
         "explorer.exe"
     } else if cfg!(target_os = "macos") {
@@ -1459,9 +1458,9 @@ pub fn open(target: impl AsRef<std::ffi::OsStr>) {
         "xdg-open"
     };
     let opened = std::process::Command::new(program).arg(target).spawn();
-    if let Err(error) = opened {
-        tracing::warn!("not opened: {error}");
-    }
+    opened
+        .inspect_err(|error| tracing::warn!("not opened: {error}"))
+        .is_ok()
 }
 
 /// Shows a file in the file manager.

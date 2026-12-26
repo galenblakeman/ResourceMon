@@ -8,8 +8,7 @@ use std::{
 
 use eframe::egui::{
     self, Align, Button, CentralPanel, Context, DragValue, Frame, Grid, Key, Layout, Panel, Rect,
-    RichText, ScrollArea, Sense, TextEdit, TextureHandle, Ui, Vec2, ViewportBuilder, ViewportId,
-    vec2,
+    RichText, ScrollArea, Sense, TextEdit, TextureHandle, Ui, Vec2, ViewportId, vec2,
 };
 use resourcemon_core::{
     DiskSample, History, MAX_PROGRAMS, MAX_TARGETS, Metric, NetworkSample, Rule, SortKey,
@@ -26,6 +25,7 @@ use crate::{
     captures,
     chart::{Chart, ChartKind, Review, Titles},
     dashboard::{NEXT_LIST, PREVIOUS_LIST},
+    dialog,
     fields::{self, choice, heading, note, select, toggle},
     finishes::PALETTES,
     format,
@@ -321,16 +321,12 @@ impl Preferences {
         updates: &mut Updates,
     ) -> Option<Closed> {
         self.notice = notice;
-        let builder = ViewportBuilder::default()
-            .with_app_id("ResourceMon")
-            .with_title(tr("ResourceMon Preferences"))
-            .with_inner_size(SIZE)
-            .with_min_inner_size([560.0, 420.0]);
+        let title = tr("ResourceMon Preferences");
         let id = ViewportId::from_hash_of("preferences");
         self.receive_files(ctx);
         #[cfg(windows)]
         self.service.follow(ctx);
-        ctx.show_viewport_immediate(id, builder, |ui, _| {
+        dialog::show(ctx, id, title, SIZE.into(), [560.0, 420.0], |ui| {
             let mut closed = None;
             // A list that is open takes the key first.
             let open = egui::Popup::is_any_open(ui.ctx());

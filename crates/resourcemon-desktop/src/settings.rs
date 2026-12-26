@@ -188,7 +188,6 @@ impl StartView {
 #[serde(default)]
 pub struct ListChoices {
     pub sort: SortKey,
-    pub descending: bool,
     pub view: View,
     pub apps_only: bool,
     pub pinned_only: bool,
@@ -215,7 +214,6 @@ impl Default for ListChoices {
     fn default() -> Self {
         Self {
             sort: SortKey::Cpu,
-            descending: true,
             view: View::Individual,
             apps_only: false,
             pinned_only: false,

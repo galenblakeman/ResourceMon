@@ -1,6 +1,7 @@
 //! ResourceMon desktop application.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod about;
 mod activity;
 mod app;
 mod ask;
@@ -9,6 +10,7 @@ mod bench;
 mod chart;
 mod control;
 mod dashboard;
+mod dialog;
 mod export;
 mod fields;
 mod finishes;
@@ -18,6 +20,7 @@ mod guide;
 mod hardware;
 mod history;
 mod keeper;
+mod logs;
 mod palettes;
 mod picture;
 mod pictures;
@@ -40,7 +43,7 @@ use eframe::egui;
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::Sampler;
 use resourcemon_monitor::{captures, devices as resources, format, http, lang, tf};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
 #[cfg(windows)]
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -121,12 +124,17 @@ fn main() -> eframe::Result {
     if let Some(code) = resourcemon_collectors::service_helper() {
         std::process::exit(code);
     }
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
-        .with_writer(std::io::stderr)
+    let path = settings::default_path();
+    let folder = path.as_deref().and_then(logs::folder);
+    let logs = folder.and_then(logs::Logs::start);
+    let wanted = EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into());
+    let terminal = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
+    tracing_subscriber::registry()
+        .with(terminal.with_filter(wanted))
+        .with(logs.as_ref().map(logs::Logs::layer))
         .init();
 
-    let mut store = settings::Store::open(settings::default_path());
+    let mut store = settings::Store::open(path);
     #[cfg(windows)]
     let single = match resourcemon_collectors::Single::claim(&copy_name(store.path())) {
         Ok(None) => return Ok(()),

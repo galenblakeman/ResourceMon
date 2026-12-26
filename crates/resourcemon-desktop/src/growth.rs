@@ -1,13 +1,12 @@
 //! The window that lists processes whose memory keeps growing.
 
 use eframe::egui::{
-    Align, CentralPanel, Context, Frame, Key, Layout, Panel, RichText, ScrollArea, Ui,
-    ViewportBuilder, ViewportId,
+    Align, CentralPanel, Context, Frame, Key, Layout, Panel, RichText, ScrollArea, Ui, ViewportId,
 };
 use resourcemon_core::{GROWTH_BYTES, GROWTH_HOURS, Growth, ProcessSample};
 use resourcemon_monitor::format;
 
-use crate::{lang::tr, tf};
+use crate::{dialog, lang::tr, tf};
 use crate::{
     pictures, theme,
     widgets::{drawn_button, told_to_close},
@@ -53,12 +52,10 @@ pub fn text(growing: Option<&[(&ProcessSample, Growth)]>) -> String {
 
 /// Shows the window. Returns whether it stays open.
 pub fn show(ctx: &Context, text: &str) -> bool {
-    let builder = ViewportBuilder::default()
-        .with_app_id("ResourceMon")
-        .with_title(tr("Memory growth"))
-        .with_inner_size([620.0, 580.0])
-        .with_min_inner_size([380.0, 300.0]);
-    ctx.show_viewport_immediate(id(), builder, |ui, _| content(ui, text))
+    let title = tr("Memory growth");
+    dialog::show(ctx, id(), title, [620.0, 580.0], [380.0, 300.0], |ui| {
+        content(ui, text)
+    })
 }
 
 fn content(ui: &mut Ui, text: &str) -> bool {

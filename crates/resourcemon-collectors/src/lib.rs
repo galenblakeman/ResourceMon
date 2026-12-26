@@ -371,7 +371,7 @@ impl GraphicsWork {
 pub const PREVIEW: [u32; 2] = [256, 144];
 
 #[cfg(windows)]
-pub use platform::focus::{bring_to_front, place};
+pub use platform::focus::{bring_to_front, place, work_area};
 #[cfg(windows)]
 pub use platform::fonts::system_font;
 #[cfg(windows)]

@@ -4,7 +4,7 @@ use std::{sync::Arc, time::SystemTime};
 
 use eframe::egui::{
     Align, CentralPanel, Context, FontId, Frame, Key, Layout, Margin, Panel, Response, RichText,
-    Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, ViewportBuilder, ViewportId, WidgetInfo, pos2,
+    Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, ViewportId, WidgetInfo, pos2,
     text::{LayoutJob, TextFormat, TextWrapping},
     vec2,
 };
@@ -16,7 +16,7 @@ use resourcemon_monitor::{
 
 use crate::{
     background::Task,
-    pictures, theme,
+    dialog, pictures, theme,
     widgets::{chevron, drawn_button, told_to_close},
 };
 use crate::{lang::tr, tf};
@@ -67,48 +67,53 @@ impl HardwareWindow {
                 )))
             });
         }
-        let builder = ViewportBuilder::default()
-            .with_app_id("ResourceMon")
-            .with_title(tr("ResourceMon Hardware Info"))
-            .with_inner_size([720.0, 640.0])
-            .with_min_inner_size([460.0, 360.0]);
-        ctx.show_viewport_immediate(Self::id(), builder, |ui, _| {
-            let palette = theme::palette(ui);
-            let mut open =
-                !ui.input(|input| input.key_pressed(Key::Escape) || told_to_close(input));
-            let below = Margin::symmetric(24, 12);
-            Panel::bottom("close")
-                .resizable(false)
-                .frame(Frame::new().fill(palette.card).inner_margin(below))
-                .show(ui, |ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        open &= !drawn_button(ui, true, tr("Close"), pictures::cancel).clicked();
-                        let copy = if self.copied {
-                            tr("Copied")
-                        } else {
-                            tr("Copy")
-                        };
-                        let copy = drawn_button(ui, self.sections.is_some(), copy, pictures::copy);
-                        if let Some(sections) = &self.sections
-                            && copy.clicked()
-                        {
-                            ui.ctx().copy_text(hardware::as_text(sections));
-                            self.copied = true;
-                        }
-                        let ready = self.sections.is_some() || self.problem.is_some();
-                        if drawn_button(ui, ready, tr("Refresh"), pictures::refresh).clicked() {
-                            *self = Self::default();
-                        }
+        let title = tr("ResourceMon Hardware Info");
+        dialog::show(
+            ctx,
+            Self::id(),
+            title,
+            [720.0, 640.0],
+            [460.0, 360.0],
+            |ui| {
+                let palette = theme::palette(ui);
+                let mut open =
+                    !ui.input(|input| input.key_pressed(Key::Escape) || told_to_close(input));
+                let below = Margin::symmetric(24, 12);
+                Panel::bottom("close")
+                    .resizable(false)
+                    .frame(Frame::new().fill(palette.card).inner_margin(below))
+                    .show(ui, |ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            open &=
+                                !drawn_button(ui, true, tr("Close"), pictures::cancel).clicked();
+                            let copy = if self.copied {
+                                tr("Copied")
+                            } else {
+                                tr("Copy")
+                            };
+                            let copy =
+                                drawn_button(ui, self.sections.is_some(), copy, pictures::copy);
+                            if let Some(sections) = &self.sections
+                                && copy.clicked()
+                            {
+                                ui.ctx().copy_text(hardware::as_text(sections));
+                                self.copied = true;
+                            }
+                            let ready = self.sections.is_some() || self.problem.is_some();
+                            if drawn_button(ui, ready, tr("Refresh"), pictures::refresh).clicked() {
+                                *self = Self::default();
+                            }
+                        });
                     });
-                });
-            let frame = Frame::new()
-                .fill(palette.card)
-                .inner_margin(Margin::symmetric(24, 12));
-            CentralPanel::default()
-                .frame(frame)
-                .show(ui, |ui| self.content(ui));
-            open
-        })
+                let frame = Frame::new()
+                    .fill(palette.card)
+                    .inner_margin(Margin::symmetric(24, 12));
+                CentralPanel::default()
+                    .frame(frame)
+                    .show(ui, |ui| self.content(ui));
+                open
+            },
+        )
     }
 
     fn content(&mut self, ui: &mut Ui) {

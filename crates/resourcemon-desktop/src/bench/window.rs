@@ -10,7 +10,7 @@ use eframe::egui::{
     Align, Align2, Button, CentralPanel, Color32, ColorImage, ComboBox, Context, CornerRadius,
     FontId, Frame, Grid, Image, Key, Label, Layout, Margin, Panel, ProgressBar, Rect, RichText,
     Role, ScrollArea, Sense, Shape, Slider, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui,
-    Vec2, ViewportBuilder, ViewportCommand, ViewportId, WidgetInfo, pos2, vec2,
+    Vec2, ViewportCommand, ViewportId, WidgetInfo, pos2, vec2,
 };
 use resourcemon_collectors::GraphicsWork;
 use resourcemon_core::{GpuSample, SystemSample};
@@ -19,7 +19,7 @@ use resourcemon_monitor::{format, round_up};
 use super::{End, Findings, Plot, Progress, Series, disk, memory, network, stress};
 use crate::{
     background::Task,
-    pictures, theme,
+    dialog, pictures, theme,
     widgets::{Check, Draw, drawn_button, expander, page_row, told_to_close},
 };
 use crate::{lang::tr, tf};
@@ -170,55 +170,58 @@ impl TestsWindow {
         interval: Duration,
     ) -> bool {
         self.finish();
-        let builder = ViewportBuilder::default()
-            .with_app_id("ResourceMon")
-            .with_title(tr("ResourceMon Performance Tests"))
-            .with_inner_size([1120.0, 800.0])
-            .with_min_inner_size([720.0, 480.0]);
-        ctx.show_viewport_immediate(Self::id(), builder, |ui, _| {
-            let palette = theme::palette(ui);
-            let mut open = true;
-            let escape = ui.input(|input| input.key_pressed(Key::Escape))
-                && !eframe::egui::Popup::is_any_open(ui.ctx());
-            if escape || ui.input(told_to_close) {
-                if self.run.is_some() {
-                    ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
-                    self.closing = true;
-                } else {
-                    open = false;
+        let title = tr("ResourceMon Performance Tests");
+        dialog::show(
+            ctx,
+            Self::id(),
+            title,
+            [1120.0, 800.0],
+            [720.0, 480.0],
+            |ui| {
+                let palette = theme::palette(ui);
+                let mut open = true;
+                let escape = ui.input(|input| input.key_pressed(Key::Escape))
+                    && !eframe::egui::Popup::is_any_open(ui.ctx());
+                if escape || ui.input(told_to_close) {
+                    if self.run.is_some() {
+                        ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
+                        self.closing = true;
+                    } else {
+                        open = false;
+                    }
                 }
-            }
-            if ui.input_mut(|input| input.consume_key(Default::default(), Key::F5)) {
-                self.toggle(ui.ctx(), sample, interval);
-            }
-            Panel::bottom("run")
-                .resizable(false)
-                .frame(
-                    Frame::new()
-                        .fill(palette.header)
-                        .inner_margin(Margin::symmetric(20, 14)),
-                )
-                .show(ui, |ui| open &= self.footer(ui, sample, interval));
-            Panel::left("pages")
-                .exact_size(210.0)
-                .resizable(false)
-                .frame(
-                    Frame::new()
-                        .fill(palette.header)
-                        .inner_margin(Margin::symmetric(10, 18)),
-                )
-                .show(ui, |ui| self.pages(ui));
-            let frame = Frame::new()
-                .fill(palette.card)
-                .inner_margin(Margin::symmetric(24, 16));
-            CentralPanel::default().frame(frame).show(ui, |ui| {
-                let height = ui.available_height();
-                ScrollArea::vertical()
-                    .auto_shrink(false)
-                    .show(ui, |ui| self.content(ui, sample, height));
-            });
-            open
-        })
+                if ui.input_mut(|input| input.consume_key(Default::default(), Key::F5)) {
+                    self.toggle(ui.ctx(), sample, interval);
+                }
+                Panel::bottom("run")
+                    .resizable(false)
+                    .frame(
+                        Frame::new()
+                            .fill(palette.header)
+                            .inner_margin(Margin::symmetric(20, 14)),
+                    )
+                    .show(ui, |ui| open &= self.footer(ui, sample, interval));
+                Panel::left("pages")
+                    .exact_size(210.0)
+                    .resizable(false)
+                    .frame(
+                        Frame::new()
+                            .fill(palette.header)
+                            .inner_margin(Margin::symmetric(10, 18)),
+                    )
+                    .show(ui, |ui| self.pages(ui));
+                let frame = Frame::new()
+                    .fill(palette.card)
+                    .inner_margin(Margin::symmetric(24, 16));
+                CentralPanel::default().frame(frame).show(ui, |ui| {
+                    let height = ui.available_height();
+                    ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .show(ui, |ui| self.content(ui, sample, height));
+                });
+                open
+            },
+        )
     }
 
     fn pages(&mut self, ui: &mut Ui) {

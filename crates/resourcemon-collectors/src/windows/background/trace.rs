@@ -7,9 +7,10 @@ use windows::{
         Foundation::{ERROR_SUCCESS, WIN32_ERROR},
         System::Diagnostics::Etw::{
             CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-            EVENT_RECORD, EVENT_TRACE_CONTROL, EVENT_TRACE_CONTROL_QUERY, EVENT_TRACE_CONTROL_STOP,
-            EVENT_TRACE_FLAG, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES,
-            EVENT_TRACE_REAL_TIME_MODE, EVENT_TRACE_SYSTEM_LOGGER_MODE, EnableTraceEx2, OpenTraceW,
+            EVENT_RECORD, EVENT_TRACE_CONTROL, EVENT_TRACE_CONTROL_FLUSH,
+            EVENT_TRACE_CONTROL_QUERY, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_FLAG,
+            EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE,
+            EVENT_TRACE_SYSTEM_LOGGER_MODE, EnableTraceEx2, OpenTraceW,
             PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE,
             ProcessTrace, StartTraceW, TRACE_LEVEL_INFORMATION, WNODE_FLAG_TRACED_GUID,
         },
@@ -190,6 +191,12 @@ impl<T: Count> Session<T> {
     pub fn runs(&self) -> bool {
         let thread = self.thread.as_ref();
         thread.is_some_and(|thread| !thread.is_finished())
+    }
+
+    /// Asks for the events that wait in the buffers, which come a moment later. Windows does so only once a second by
+    /// itself, and a reading each second would sometimes miss a batch and count two the next time.
+    pub fn hand_over(&self) -> bool {
+        control(&self.name, EVENT_TRACE_CONTROL_FLUSH).is_some()
     }
 
     /// How many events, or parts of the buffer, Windows had to throw away since the start.

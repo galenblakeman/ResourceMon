@@ -26,6 +26,11 @@ impl Traffic {
         Session::start(name, &source, Totals::default()).map(Self)
     }
 
+    /// Asks for what is not counted yet, see `Session`.
+    pub fn hand_over(&self) -> bool {
+        self.0.hand_over()
+    }
+
     /// Bytes since the start. `None` once the counting has ended, which another administrator can cause.
     pub fn read(&self) -> Option<HashMap<u32, (u64, u64)>> {
         let totals = &self.0.counts;
@@ -97,7 +102,7 @@ mod tests {
     fn counting_works_or_says_why_not() {
         // Administrators get numbers, everyone else an error.
         match Traffic::start("ResourceMon test") {
-            Ok(traffic) => assert!(traffic.read().is_some()),
+            Ok(traffic) => assert!(traffic.hand_over() && traffic.read().is_some()),
             Err(error) => assert!(!error.is_empty()),
         }
     }

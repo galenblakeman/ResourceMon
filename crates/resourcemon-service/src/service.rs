@@ -15,6 +15,8 @@ use resourcemon_storage::{Header, Storage};
 
 /// How often traffic and temperature are published.
 const PUBLISH: Duration = Duration::from_secs(1);
+/// Time for events to get from Windows to the counters.
+const ARRIVE: Duration = Duration::from_millis(100);
 /// How often everything is read for the history, as in WinMon. Every second would take twice the processor time.
 const RECORD: Duration = Duration::from_secs(2);
 /// Samples that are saved together, about once a minute. A crash can lose as many.
@@ -114,10 +116,18 @@ impl Sources {
     }
 
     fn read(&mut self, began: Instant) -> Live {
+        if let Some(traffic) = &self.traffic {
+            traffic.hand_over();
+        }
+        if let Some(disks) = &self.disks {
+            disks.hand_over();
+        }
+        let elapsed = began.elapsed().as_secs_f64();
+        std::thread::sleep(ARRIVE);
         Live {
             version: Some(env!("CARGO_PKG_VERSION").into()),
             // The counters belong to this time, so they come before the sensors, which may have to wait for their turn.
-            elapsed: began.elapsed().as_secs_f64(),
+            elapsed,
             traffic: self.traffic.as_ref().and_then(Traffic::read),
             disks: self.disks.as_mut().and_then(Requests::read),
             processor: self.processor.as_ref().and_then(Processor::temperature),

@@ -132,10 +132,18 @@ Decided by the owner on 24 December 2026:
     after two such runs, as the first and last seconds of a program are not seen.
   - The processor's temperature was within a degree or two of WinMon's and of the board's own sensor.
   - With settings that had no history, `trends`, `usage-history` and `history` showed what the service had recorded.
-  - It took 9 ms of processor time per second and 24 MB of private memory.
   - Two faults were found. One temperature in eight was missing, because the service waited 100 ms for its turn and another
     program kept it for 220. That wait also came between the clock and the counters, which made speeds wrong by up to a
-    tenth. Both are changed, but **not checked** in an installed service yet. Neither is disk use by program.
+    tenth.
+- **The corrected service,** installed over it on 26 December 2026:
+  - None of 47 temperatures was missing.
+  - It kept the history, and all minutes of the night were there, also the one of the update.
+  - **Disk use by program:** one program read 419,430,400 bytes past the cache, and all were counted. It wrote 905,969,664,
+    and 0.2% more were counted, which are its other files. Windows threw no events away.
+  - It took 10 ms of processor time per second and 27 MB of private memory, with disk use counted.
+  - **Speeds were uneven:** a steady 21 MB/s was shown as 5 to 40, and traffic of 4 MB/s once as 2. Totals and averages are
+    right. Windows hands events over once a second at times of its own, so a reading missed some and the next had too many. The
+    service now asks for them before each reading. That is **not checked** in an installed service yet.
 
 ## The stages of phase A
 

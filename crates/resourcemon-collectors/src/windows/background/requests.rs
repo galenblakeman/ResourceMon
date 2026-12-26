@@ -67,6 +67,11 @@ impl Requests {
         })
     }
 
+    /// Asks for what is not counted yet, see `Session`.
+    pub fn hand_over(&self) -> bool {
+        self.session.hand_over()
+    }
+
     /// `None` once the counting has ended, which another administrator can cause.
     pub fn read(&mut self) -> Option<DiskTotals> {
         if !self.session.runs() {
@@ -237,7 +242,8 @@ mod tests {
         let path = std::env::temp_dir().join(format!("resourcemon-{}.tmp", std::process::id()));
         use_the_disk(&path, BYTES);
         std::fs::remove_file(&path).unwrap();
-        // Events come once a second.
+        // Events come at least once a second.
+        assert!(requests.hand_over());
         std::thread::sleep(Duration::from_secs(3));
         let totals = requests.read().unwrap();
         println!("lost {}, volumes {}", totals.lost, totals.volumes);

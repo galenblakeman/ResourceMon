@@ -206,6 +206,7 @@ fn read(from: impl Read) -> io::Result<Recording> {
         moment,
         interval_ms: (interval.clamp(0.1, 60.0) * 1_000.0).round() as u32,
         info,
+        events: None,
     };
     // What ResourceMon would not have written itself is refused here.
     let mut checked = Vec::new();

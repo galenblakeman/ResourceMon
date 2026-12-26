@@ -29,7 +29,7 @@ A feature counts as finished only when all of this is true. None is yet, because
 | Longer trends | done | done | done | B | MCP `get_resource_trends`, `get_resource_trend_summary` |
 | State of the recording | done | done | done | B | MCP `get_recorder_status` |
 | Compare periods around a moment | done | done | done | B | CLI `moment`. MCP `compare_around_moment` |
-| Saved incidents: list and read | done | done | done | B | MCP `list_incident_bundles`, `read_incident_bundle`. A format of its own |
+| Saved incidents: list and read | done | done | done | B | MCP `list_incident_bundles`, `read_incident_bundle`. A format of its own. Files keep what Windows wrote down in that time, as kinds of events and names of programs, without the messages that WinMon saves. Events in files of WinMon are not taken over |
 | Compare two incidents | n/a | done | done | D | In WinMon's app only through Ask AI. CLI `compare`. MCP `compare_incident_bundles` |
 | Record an incident, watch for one | adapted | done | done | D | App: automatic captures. CLI `record`, `capture`. MCP `record_incident`, `start_`, `stop_incident_watch`, `get_incident_watch_status`. They watch what the rules of the app can, but only addresses that the user entered there, and give them a number |
 | Capture rules and alerts | adapted | adapted | adapted | B | MCP `get_capture_rules`. Services, addresses and one program's network on Windows only. A program's network needs the service of ResourceMon |

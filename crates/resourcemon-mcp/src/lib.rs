@@ -742,7 +742,15 @@ where
         let (last, range) = self.live.collect(seconds, |_| ()).await?;
         self.live
             .recent(|recent| {
-                recent::save(&recent.history, range, measure, &last.info, INTERVAL, &path)
+                recent::save(
+                    &recent.history,
+                    range,
+                    measure,
+                    &last.info,
+                    INTERVAL,
+                    &path,
+                    resourcemon_collectors::events,
+                )
             })
             .map(report::now)
     }
@@ -780,6 +788,7 @@ where
             most,
             Sources {
                 services: resourcemon_collectors::services,
+                events: resourcemon_collectors::events,
                 ask: resourcemon_collectors::probe,
             },
         )?;
@@ -1088,6 +1097,7 @@ where
         value["moment"] =
             report::moment(&history, &devices, measure, at, top).unwrap_or(Value::Null);
         value["history"] = report::history(&history, &devices, measure, range, page);
+        value["windows_events"] = report::incident_events(&header, 100);
         Ok(report::now(value))
     }
 }
@@ -1810,6 +1820,16 @@ mod tests {
             reason: "CPU above 90%".into(),
             resource: "cpu".into(),
             moment: Some(940.0),
+            events: Some(resourcemon_core::Events {
+                list: vec![resourcemon_core::Event {
+                    time: now,
+                    kind: resourcemon_core::EventKind::Disk,
+                    source: "disk".into(),
+                    id: 7,
+                    failure: None,
+                }],
+                ..Default::default()
+            }),
             ..Default::default()
         };
         let captures = folder.path().join("captures");
@@ -1900,6 +1920,10 @@ mod tests {
         let asked = json!({ "file": "a.rmincident", "limit": 3 });
         let incident = client.call("read_incident_bundle", asked).await.unwrap();
         assert_eq!(incident["moment"]["value"], 99.0);
+        assert_eq!(
+            incident["windows_events"]["events"][0]["kind"],
+            "disk_error"
+        );
         assert_eq!(
             incident["history"]["points"][1]["value"], 99.0,
             "centered on it"

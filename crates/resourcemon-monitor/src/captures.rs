@@ -13,10 +13,10 @@ use std::{
 };
 
 use resourcemon_core::{
-    Fired, History, Metric, ProbeOutcome, ProcessSample, Reading, Rule, Rules, Service, SystemInfo,
-    SystemSample, service_groups,
+    Events, Fired, History, Metric, ProbeOutcome, ProcessSample, Reading, Rule, Rules, Service,
+    SystemInfo, SystemSample, service_groups,
 };
-use resourcemon_storage::{Header, Recording};
+use resourcemon_storage::{Header, MAX_EVENTS, Recording};
 
 use crate::{
     devices::{Devices, Resource},
@@ -69,6 +69,8 @@ struct Pending {
 
 /// Lists the services of this computer, or tells that it cannot.
 pub type ReadServices = fn() -> Option<Vec<Service>>;
+/// Reads what the system wrote down between two times, which are given as how long ago they were.
+pub type ReadEvents = fn(Duration, Duration) -> Option<Events>;
 
 /// Lists services on a thread of its own, because Windows takes its time. It ends when this is dropped.
 struct ServiceReader {
@@ -102,6 +104,7 @@ pub struct Captures {
     rules: Rules,
     /// How to list services. Without it, rules for them never hold.
     pub read_services: Option<ReadServices>,
+    pub read_events: Option<ReadEvents>,
     services: Option<ServiceReader>,
     /// What addresses answered since the last sample.
     pub answers: Vec<(String, ProbeOutcome)>,
@@ -188,6 +191,7 @@ impl Captures {
                         moment: Some(fired.peak_at),
                         interval_ms: settings.interval_ms,
                         info: info.clone(),
+                        events: None,
                     },
                     path: folder.join(name),
                     from: fired.peak_at - BEFORE,
@@ -240,8 +244,9 @@ impl Captures {
             let samples: Vec<SystemSample> = samples.cloned().collect();
             let wake = wake.clone();
             let kept = if self.on_request { usize::MAX } else { KEPT };
+            let read = self.read_events;
             let thread = thread::spawn(move || {
-                let result = pending.header.save(&pending.path, &samples);
+                let result = save(pending.header, &pending.path, &samples, read);
                 let folder = pending.path.parent().unwrap_or(Path::new(""));
                 let result = result.and_then(|()| forget_old(folder, kept));
                 wake();
@@ -327,6 +332,25 @@ pub struct Incident {
     pub path: PathBuf,
     pub time: SystemTime,
     pub reason: String,
+}
+
+/// Saves an incident of this computer that happened just now, with what the system wrote down in that time.
+pub fn save(
+    mut header: Header,
+    path: &Path,
+    samples: &[SystemSample],
+    read: Option<ReadEvents>,
+) -> io::Result<()> {
+    let time = |sample: Option<&SystemSample>| sample.and_then(|sample| sample.time);
+    let times = time(samples.first()).zip(time(samples.last()));
+    if let Some((read, (first, last))) = read.zip(times) {
+        let ago = |time: SystemTime| time.elapsed().unwrap_or_default();
+        header.events = read(ago(first), ago(last));
+    }
+    if let Some(events) = &mut header.events {
+        events.limit(MAX_EVENTS);
+    }
+    header.save(path, samples)
 }
 
 /// Opens an incident of ResourceMon or of WinMon.
@@ -649,6 +673,12 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let settings = settings(Rule::defaults());
         let mut captures = Captures::new(Some(folder.path()), &settings);
+        captures.read_events = Some(|since, until| {
+            let seconds = (since - until).as_secs_f64();
+            assert!((seconds - 54.0).abs() < 0.5, "from 30 to 84: {seconds}");
+            Some(Events::default())
+        });
+        let start = SystemTime::now() - 1_000 * SECOND;
         let devices = Devices::default();
         let mut history = History::new(Duration::from_secs(600));
         for second in 0..120 {
@@ -657,7 +687,8 @@ mod tests {
             } else {
                 5.0
             };
-            let sample = sample(second, cpu);
+            let mut sample = sample(second, cpu);
+            sample.time = start.checked_add(SECOND * second);
             let info = SystemInfo::default();
             let announced = captures.observe(&sample, None, &info, &devices, &settings);
             assert!(announced.is_empty(), "notifications are off");
@@ -677,6 +708,7 @@ mod tests {
         assert!(incidents[0].reason.starts_with("CPU above 90% for 10 s"));
         let recording = Recording::open(&incidents[0].path).unwrap();
         assert_eq!(recording.header.moment, Some(60.0));
+        assert!(recording.header.events.is_some());
         assert_eq!(recording.samples[0].elapsed, 30.0);
         assert_eq!(recording.samples.last().unwrap().elapsed, 84.0);
     }

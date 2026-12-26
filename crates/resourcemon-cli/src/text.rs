@@ -609,22 +609,23 @@ pub fn network_reliability(answer: &Value) -> String {
     text
 }
 
+fn event(event: &Value) -> Vec<String> {
+    let app = &event["failure"];
+    let about = if app.is_null() {
+        &event["source"]
+    } else {
+        &app["app"]
+    };
+    vec![
+        local(&event["timestamp_utc"]),
+        sentence(&event["label"]),
+        name(about),
+    ]
+}
+
 pub fn reliability(answer: &Value) -> String {
     let mut text = String::new();
-    let rows = items(&answer["problems"]).map(|problem| {
-        let app = &problem["failure"];
-        let about = if app.is_null() {
-            &problem["source"]
-        } else {
-            &app["app"]
-        };
-        vec![
-            local(&problem["timestamp_utc"]),
-            sentence(&problem["label"]),
-            name(about),
-        ]
-    });
-    let rows: Vec<Vec<String>> = rows.collect();
+    let rows: Vec<Vec<String>> = items(&answer["problems"]).map(event).collect();
     if rows.is_empty() {
         text += "No problems were found.\n";
     } else {
@@ -872,7 +873,15 @@ pub fn incident(answer: &Value) -> String {
         ("System", name(&answer["os"])),
         ("Processor", name(&answer["cpu_model"])),
     ]);
-    format!("{about}\n{}", moment(&answer["moment"]))
+    let mut text = format!("{about}\n{}", moment(&answer["moment"]));
+    let events: Vec<Vec<String>> = items(&answer["windows_events"]["events"])
+        .map(event)
+        .collect();
+    if !events.is_empty() {
+        text += "\n";
+        text += &table(3, &["Time", "Windows event", "About"], events);
+    }
+    text
 }
 
 pub fn compare(answer: &Value) -> String {

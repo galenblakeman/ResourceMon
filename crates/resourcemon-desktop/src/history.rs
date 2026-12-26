@@ -252,7 +252,9 @@ impl HistoryWindow {
             moment,
             interval_ms: self.interval_ms,
             info: (*self.info).clone(),
+            events: self.file.as_ref().and(self.part_of_events(&samples)),
         };
+        let from_file = self.file.is_some();
         let folder = folder.map(Path::to_owned);
         let stamp = format::stamp(when.unwrap_or_else(SystemTime::now));
         self.message = None;
@@ -269,10 +271,29 @@ impl HistoryWindow {
             let Some(path) = dialog.save_file() else {
                 return Ok(Done::Nothing);
             };
-            let saved = header.save(&path, &samples);
+            let saved = if from_file {
+                header.save(&path, &samples)
+            } else {
+                captures::save(
+                    header,
+                    &path,
+                    &samples,
+                    Some(resourcemon_collectors::events),
+                )
+            };
             saved.map_err(|error| tf!("The incident was not saved: {error}", error))?;
             Ok(Done::Saved(path))
         });
+    }
+
+    /// The events in the time of some samples.
+    fn part_of_events(&self, samples: &[SystemSample]) -> Option<Events> {
+        let mut events = self.events.as_ref()?.as_ref().ok()?.clone();
+        let (first, last) = (samples.first()?.time?, samples.last()?.time?);
+        events
+            .list
+            .retain(|event| (first..=last).contains(&event.time));
+        Some(events)
     }
 
     fn receive(&mut self) {
@@ -317,6 +338,7 @@ impl HistoryWindow {
             .unwrap_or(Resource::Cpu);
         self.file = Some((path, header.reason));
         self.restart(header.moment);
+        self.events = header.events.map(Ok);
         self.review.focus();
     }
 
@@ -636,7 +658,9 @@ impl HistoryWindow {
                 if below == Below::Disk && !disk {
                     continue;
                 }
-                if below == Below::Events && (!cfg!(windows) || self.file.is_some()) {
+                // The logs of this computer say nothing about a file, which can come from another one.
+                let logs = cfg!(windows) && self.file.is_none();
+                if below == Below::Events && !logs && self.events.is_none() {
                     continue;
                 }
                 if tab(ui, name, self.below == below, 13.0).clicked() {

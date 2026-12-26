@@ -13,7 +13,7 @@ use std::{
 };
 
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
-use resourcemon_core::{MAX_HISTORY_SAMPLES, ProbeOutcome, SystemInfo, SystemSample};
+use resourcemon_core::{Events, MAX_HISTORY_SAMPLES, ProbeOutcome, SystemInfo, SystemSample};
 use serde::{Deserialize, Serialize};
 
 const FORMAT: &str = "resourcemon-recording";
@@ -24,6 +24,10 @@ const MAX_LINE: u64 = 1 << 20;
 /// Entries of one list in a sample, such as its volumes.
 const MAX_ENTRIES: usize = 4_096;
 const MAX_NAME: usize = 1_024;
+/// Events of Windows in one file, as in WinMon.
+pub const MAX_EVENTS: usize = 500;
+/// Windows has two that matter here.
+const MAX_LOGS: usize = 8;
 
 /// What a recording is about.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -38,6 +42,9 @@ pub struct Header {
     /// The time between two samples, in milliseconds.
     pub interval_ms: u32,
     pub info: SystemInfo,
+    /// What the system wrote down in that time. `None` if nobody looked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub events: Option<Events>,
 }
 
 /// The first line.
@@ -189,6 +196,31 @@ impl<R: Read> Lines<R> {
         for text in [&mut header.reason, &mut header.resource] {
             *text = text.chars().take(MAX_NAME).collect();
         }
+        if let Some(events) = &mut header.events {
+            events.limit(MAX_EVENTS);
+            events.logs.truncate(MAX_LOGS);
+            let long = |text: &str| text.len() > MAX_NAME;
+            let failures = events
+                .list
+                .iter()
+                .filter_map(|event| event.failure.as_ref());
+            let mut texts = failures.flat_map(|failure| {
+                [
+                    &failure.app,
+                    &failure.app_version,
+                    &failure.module,
+                    &failure.module_version,
+                    &failure.code,
+                    &failure.offset,
+                ]
+            });
+            if texts.any(|text| long(text))
+                || events.list.iter().any(|event| long(&event.source))
+                || events.logs.iter().any(|log| long(&log.name))
+            {
+                return Err(invalid("the recording has impossible events"));
+            }
+        }
         Ok(header)
     }
 }
@@ -308,7 +340,9 @@ impl Names {
 pub mod tests {
     use std::time::Duration;
 
-    use resourcemon_core::{Apps, DiskSample, ProcessSample, Usage};
+    use resourcemon_core::{
+        Apps, DiskSample, Event, EventKind, Failure, LogState, ProcessSample, Usage,
+    };
 
     use super::*;
 
@@ -388,6 +422,57 @@ pub mod tests {
         assert_eq!(
             std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
             1
+        );
+    }
+
+    #[test]
+    fn events_of_windows_come_back_within_limits() {
+        let event = |app: &str| Event {
+            time: SystemTime::UNIX_EPOCH + Duration::from_secs(5),
+            kind: EventKind::Hang,
+            source: "Application Hang".into(),
+            id: 1002,
+            failure: Some(Failure {
+                app: app.into(),
+                ..Default::default()
+            }),
+        };
+        let file = |list: Vec<Event>| {
+            let logs = vec![LogState {
+                name: "System".into(),
+                complete: true,
+                ..Default::default()
+            }];
+            let header = Header {
+                events: Some(Events { list, logs }),
+                ..Default::default()
+            };
+            let mut written = Vec::new();
+            header.write(&mut written, []).unwrap();
+            written
+        };
+        let read = |list| {
+            Recording::read(&*file(list))
+                .unwrap()
+                .header
+                .events
+                .unwrap()
+        };
+        let few = read(vec![event("a.exe")]);
+        assert_eq!(few.list, [event("a.exe")]);
+        assert!(few.logs[0].complete && few.logs[0].name == "System");
+        let many = read(vec![event("a.exe"); MAX_EVENTS + 1]);
+        assert_eq!(many.list.len(), MAX_EVENTS);
+        assert!(many.logs[0].limited && !many.logs[0].complete);
+        let long = "x".repeat(MAX_NAME + 1);
+        assert!(problem(&file(vec![event(&long)])).contains("impossible"));
+        // A file from before has none.
+        assert!(
+            Recording::read(&*written(&[sample(1.0)]))
+                .unwrap()
+                .header
+                .events
+                .is_none()
         );
     }
 

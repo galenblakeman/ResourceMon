@@ -13,7 +13,7 @@ use resourcemon_storage::Header;
 use serde_json::{Value, json};
 
 use crate::{
-    captures::{self, Captures, EXTENSION, Outcome, ReadServices},
+    captures::{self, Captures, EXTENSION, Outcome, ReadEvents, ReadServices},
     devices::Devices,
     format,
     measures::MEASURES,
@@ -144,6 +144,7 @@ impl Recent {
 pub struct Sources {
     /// Lists services, for rules about them.
     pub services: ReadServices,
+    pub events: ReadEvents,
     /// Asks an address, for rules about its answers.
     pub ask: Ask,
 }
@@ -185,6 +186,7 @@ impl Watch {
         captures.folder = Some(folder);
         captures.on_request = true;
         captures.read_services = Some(sources.services);
+        captures.read_events = Some(sources.events);
         captures.set_rules(&settings);
         let address = vec![rule.program.clone()];
         let prober = rule.metric.is_probe();
@@ -367,6 +369,7 @@ pub fn save(
     info: &SystemInfo,
     interval: Duration,
     path: &Path,
+    events: ReadEvents,
 ) -> Result<Value, String> {
     if path.exists() {
         return Err(format!("{} exists already.", path.display()));
@@ -386,8 +389,9 @@ pub fn save(
         moment: None,
         interval_ms: interval.as_millis() as u32,
         info: info.clone(),
+        events: None,
     };
-    let saved = header.save(path, &samples);
+    let saved = captures::save(header, path, &samples, Some(events));
     saved.map_err(|error| format!("The recording could not be saved: {error}."))?;
     Ok(json!({
         "file": path.file_name().unwrap_or_default().to_string_lossy(),
@@ -408,6 +412,7 @@ mod tests {
     const SECOND: Duration = Duration::from_secs(1);
     const NOTHING: Sources = Sources {
         services: || None,
+        events: |_, _| None,
         ask: |_| ProbeOutcome::Unavailable,
     };
 
@@ -620,7 +625,8 @@ mod tests {
         }
         let path = new_path(folder.path()).unwrap();
         let info = SystemInfo::default();
-        let save = |range, path: &Path| save(&history, range, 0, &info, SECOND, path);
+        let save =
+            |range, path: &Path| save(&history, range, 0, &info, SECOND, path, NOTHING.events);
         assert_eq!(save((1.0, 3.0), &path).unwrap()["observations"], 3);
         assert!(save((1.0, 3.0), &path).is_err());
         assert!(save((9.0, 10.0), &folder.path().join("b.rmincident")).is_err());

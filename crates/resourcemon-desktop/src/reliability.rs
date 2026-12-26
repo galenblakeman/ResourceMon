@@ -140,7 +140,7 @@ pub fn coverage(events: &Events, start: Option<SystemTime>) -> String {
         "From the event logs of Windows. An unexpected shutdown has the time of the next start.",
     ));
     for log in &events.logs {
-        let name = log.name;
+        let name = &log.name;
         if log.limited {
             text += &tf!(" The {name} log holds more; these are the newest.", name);
         } else if !log.complete {
@@ -163,7 +163,7 @@ mod tests {
     #[test]
     fn tells_when_a_log_does_not_reach_back() {
         let log = |oldest, complete| LogState {
-            name: "System",
+            name: "System".into(),
             complete,
             limited: false,
             oldest: Some(oldest),

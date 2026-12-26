@@ -631,7 +631,15 @@ fn run(cli: &Cli) -> Result<String, String> {
             };
             let (recent, last) = collect(*seconds, |_, _| true)?;
             let measure = metric.metric;
-            let value = recent::save(&recent.history, ALL, measure, &last.info, INTERVAL, &path)?;
+            let value = recent::save(
+                &recent.history,
+                ALL,
+                measure,
+                &last.info,
+                INTERVAL,
+                &path,
+                resourcemon_collectors::events,
+            )?;
             eprintln!("Saved {}", path.display());
             (report::now(value), text::recorded)
         }
@@ -744,6 +752,7 @@ fn capture(chosen: &Capture) -> Result<Value, String> {
         chosen.most,
         Sources {
             services: resourcemon_collectors::services,
+            events: resourcemon_collectors::events,
             ask: resourcemon_collectors::probe,
         },
     )?;
@@ -943,6 +952,7 @@ fn incident(file: &Path, metric: Option<usize>, chosen: &At) -> Result<Value, St
     let moment = report::moment(&history, &devices, measure, at, chosen.top);
     let mut value = report::incident(&header);
     value["moment"] = moment.ok_or("The incident has no reading then.")?;
+    value["windows_events"] = report::incident_events(&header, 100);
     Ok(report::now(value))
 }
 

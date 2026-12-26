@@ -234,6 +234,7 @@ mod tests {
             1,
             Sources {
                 services: || None,
+                events: |_, _| None,
                 ask: |_| resourcemon_core::ProbeOutcome::Unavailable,
             },
         )

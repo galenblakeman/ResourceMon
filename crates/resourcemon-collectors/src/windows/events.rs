@@ -87,7 +87,7 @@ pub fn read(since: Duration, until: Duration) -> Events {
     for (name, selectors) in [("Application", &APPLICATION[..]), ("System", &system)] {
         let deadline = Instant::now() + MAX_TIME;
         let mut log = LogState {
-            name,
+            name: name.into(),
             ..Default::default()
         };
         let query = query(name, selectors, since, until);

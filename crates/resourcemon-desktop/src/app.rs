@@ -172,6 +172,7 @@ impl App {
         let folder = store.path().and_then(Path::parent);
         let mut captures = Captures::new(folder, &store.settings.monitoring);
         captures.read_services = Some(resourcemon_collectors::services);
+        captures.read_events = Some(resourcemon_collectors::events);
         Self {
             readings: Readings {
                 info: Arc::default(),
@@ -2674,6 +2675,20 @@ mod tests {
             ..Default::default()
         };
         let samples: Vec<SystemSample> = app.readings.history.samples().cloned().collect();
+        let event = resourcemon_core::Event {
+            time: samples[3].time.unwrap(),
+            kind: resourcemon_core::EventKind::Display,
+            source: "Display".into(),
+            id: 4101,
+            failure: None,
+        };
+        let header = resourcemon_storage::Header {
+            events: Some(resourcemon_core::Events {
+                list: vec![event],
+                ..Default::default()
+            }),
+            ..header
+        };
         header
             .save(&incidents.join("a.rmincident"), &samples)
             .unwrap();
@@ -2716,6 +2731,14 @@ mod tests {
         });
         let history = second.state().history.as_ref().unwrap();
         assert_eq!(history.selected(), Some(7.0));
+        second.get_by_label("Windows events").click();
+        second.run();
+        second
+            .get_by_label_contains("Display driver restarted")
+            .click();
+        second.run();
+        let history = second.state().history.as_ref().unwrap();
+        assert_eq!(history.selected(), Some(samples[3].elapsed));
         second.get_by_label("Return to live").click();
         second.run();
         second.get_by_label_contains("Frozen recording");

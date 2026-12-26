@@ -1,11 +1,15 @@
 //! Problems that the system wrote down: crashes, shutdowns, errors of disks and the like.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     time::{Duration, SystemTime},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EventKind {
     Crash,
     Hang,
@@ -71,7 +75,8 @@ impl EventKind {
 }
 
 /// What failed and where. Two failures with the same signature probably have the same cause.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Failure {
     pub app: String,
     pub app_version: String,
@@ -82,7 +87,7 @@ pub struct Failure {
     pub offset: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Event {
     pub time: SystemTime,
     pub kind: EventKind,
@@ -90,13 +95,15 @@ pub struct Event {
     pub source: String,
     pub id: u32,
     /// Only for crashes and apps that stopped responding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<Failure>,
 }
 
 /// How far one log can be trusted.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LogState {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// Whether it could be read to its end.
     pub complete: bool,
     /// Whether it held more than is read. The newest ones were.
@@ -106,7 +113,8 @@ pub struct LogState {
 }
 
 /// Newest first.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Events {
     pub list: Vec<Event>,
     pub logs: Vec<LogState>,
@@ -118,6 +126,16 @@ const LOG: (&str, u32) = ("EventLog", 6008);
 const SAME_SHUTDOWN: Duration = Duration::from_secs(300);
 
 impl Events {
+    /// Keeps the newest ones, and says so.
+    pub fn limit(&mut self, count: usize) {
+        if self.list.len() > count {
+            self.list.truncate(count);
+            for log in &mut self.logs {
+                (log.limited, log.complete) = (true, false);
+            }
+        }
+    }
+
     /// Counts each unexpected shutdown once, though Windows writes two events about it, and puts the newest first.
     pub fn tidy(&mut self) {
         let is =

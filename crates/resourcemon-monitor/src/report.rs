@@ -6,11 +6,12 @@
 use std::{collections::BTreeMap, time::SystemTime};
 
 use resourcemon_core::{
-    BoardSensorKind, Connections, DiskSample, DiskUser, Endpoints, EventKind, Events, Failure,
-    GROWTH_BYTES, GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods, ProbeOutcome,
-    Probes, ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service, ServiceGroup,
-    Signature, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo, SystemSample,
-    Trend, UsageTotals, Used, arrange, by_program, compare, disk_use, port_owners, service_groups,
+    BoardSensorKind, Connections, DiskSample, DiskUser, Endpoints, Event, EventKind, Events,
+    Failure, GROWTH_BYTES, GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods,
+    ProbeOutcome, Probes, ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service,
+    ServiceGroup, Signature, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo,
+    SystemSample, Trend, UsageTotals, Used, arrange, by_program, compare, disk_use, port_owners,
+    service_groups,
 };
 use resourcemon_storage::{Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -982,6 +983,17 @@ pub fn incident(header: &Header) -> Value {
     })
 }
 
+/// What Windows wrote down during an incident, newest first and at most `limit`. Null if nobody looked.
+pub fn incident_events(header: &Header, limit: usize) -> Value {
+    header.events.as_ref().map_or(Value::Null, |events| {
+        json!({
+            "logs": logs(events),
+            "events": events.list.iter().take(limit).map(event).collect::<Vec<_>>(),
+            "more": events.list.len() > limit,
+        })
+    })
+}
+
 /// The average, lowest and highest of some values.
 fn spread(values: impl Iterator<Item = f64>) -> Value {
     let values: Vec<f64> = values.filter(|value| value.is_finite()).collect();
@@ -1095,7 +1107,7 @@ pub fn compare_incidents(
 fn logs(events: &Events) -> Value {
     let logs = events.logs.iter().map(|log| {
         json!({
-            "log": log.name,
+            "log": name(&log.name),
             "complete": log.complete,
             "limited": log.limited,
             "oldest_utc": utc(log.oldest),
@@ -1146,6 +1158,17 @@ fn failure(failure: &Failure) -> Value {
     })
 }
 
+fn event(event: &Event) -> Value {
+    json!({
+        "timestamp_utc": utc(Some(event.time)),
+        "kind": event.kind.key(),
+        "label": event.kind.name(),
+        "source": name(&event.source),
+        "event_id": event.id,
+        "failure": event.failure.as_ref().map(failure),
+    })
+}
+
 /// How often each kind of event happened, and the crashes, lost shutdowns and disk errors one by one, newest first.
 pub fn reliability(events: &Events, page: Page) -> Value {
     let mut kinds: BTreeMap<EventKind, (usize, SystemTime)> = BTreeMap::new();
@@ -1164,16 +1187,7 @@ pub fn reliability(events: &Events, page: Page) -> Value {
     });
     let problems = events.list.iter().filter(|event| event.kind.is_problem());
     let matching = problems.clone().count();
-    let shown = problems.skip(page.offset).take(page.limit).map(|event| {
-        json!({
-            "timestamp_utc": utc(Some(event.time)),
-            "kind": event.kind.key(),
-            "label": event.kind.name(),
-            "source": name(&event.source),
-            "event_id": event.id,
-            "failure": event.failure.as_ref().map(failure),
-        })
-    });
+    let shown = problems.skip(page.offset).take(page.limit).map(event);
     now(json!({
         "logs": logs(events),
         "kinds": kinds.collect::<Vec<_>>(),

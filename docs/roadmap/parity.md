@@ -59,7 +59,7 @@ the owner has not used both side by side for a time, so none counts yet:
 | Updates | adapted | adapted | n/a | F | Windows only installs; elsewhere the app opens the page. CLI `update`. The MCP server is updated with the others. Not tried with a real release, as none is published. See [ADR 0010](../adr/0010-packages-and-updates.md) |
 | Import of WinMon's data | done | done | adapted | F | Incidents only, with their Windows events and disk traces. App: Open incident. CLI `import`. MCP reads them. No history. The one real file at hand has neither, so both were tested with made-up files |
 | Hardware tests | done | n/a | n/a | F | CPU and GPU load, memory, disk and network speed. The GPU part is for Windows only, with a moving picture of its work. The network with M-Lab or Cloudflare. M-Lab was tested against a server on this computer only, because a real run publishes the address |
-| Ask AI | done | n/a | n/a | F | Seven providers, as in WinMon. Tested against stand-in servers only, not with a real model |
+| Ask AI | adapted | n/a | n/a | F | Seven providers, as in WinMon. Not there: recording from the panel, changing a suggested rule before it is turned on, readings in earlier chats, and services, network and incidents for local models. Tested against stand-in servers only, not with a real model |
 
 ## Looks
 
@@ -165,7 +165,7 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | History buttons | A drawing on each (`FlightRecorderWindow.cs`) | The same | match |
 | First latency address | 8.8.8.8 | The same, filled in when recording is turned on. Nothing is asked before Save | match |
 | Recommended models | Haiku and GPT mini, first in the list (`AiSettingsSection.xaml.cs`) | The same names | match |
-| Ask AI panel | Cards with drawings, the readings used and the tokens under each answer; History, New chat (`AskAiPanel.xaml`) | The same. The model is chosen in Preferences, where the approval menu leads | adapted |
+| Ask AI panel | Cards with drawings, the readings used and the tokens under each answer; History, New chat (`AskAiPanel.xaml`) | The same. The model is chosen in Preferences, where the approval menu leads. Copy, Retry, and buttons to History and Processes as in WinMon. Up to three charts come below an answer by themselves instead of where the model puts them. Retry reads again instead of using the readings of the first try | adapted |
 | Ask AI footer | Approval, suggestions by topic, Ask AI (`Ai/AiPromptSuggestions.cs`) | The same, with the 27 suggestions that need no blank filled in. A suggestion is added to a draft instead of asking to replace it | adapted |
 | Capture folder, shortcut in use | Buttons for the folder; a conflict is told while recording (`AutoCaptureSection.cs:141`, `SettingsWindow.cs:983`) | The same. The other programs use the chosen folder too | match |
 

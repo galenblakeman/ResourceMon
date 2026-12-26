@@ -254,6 +254,11 @@ provider you see the readings and allow them before they are sent. The list belo
 readings" does not ask, and "No readings" sends none. Readings can contain names of programs, devices and network addresses, but
 never command lines or user names.
 
+Below an answer are charts of the readings that it used, and buttons that show their moment in History or a program that it
+names in Processes. A moment that is no longer in the detailed history opens in Longer trends. The drawing at the top of
+each question and answer copies it. "Retry" asks again when an answer stopped or was cut off, and the old answer stays
+until there is a new one. Earlier chats are kept without readings, so they lose the charts and buttons when the app closes.
+
 The model can only read. If you ask it to watch for something, it can suggest a capture rule, which you turn on yourself.
 Answers can be wrong, so check them against the readings listed below each one. Chats stay on this computer, and "History"
 in the panel deletes them.

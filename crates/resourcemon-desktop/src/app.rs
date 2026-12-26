@@ -15,7 +15,7 @@ use resourcemon_storage::Storage;
 
 use crate::{
     about::{self, About},
-    activity::Activity,
+    activity::{Activity, Tab},
     ask::{self, Ask, AskPanel, Asked},
     bench::TestsWindow,
     captures::Captures,
@@ -730,6 +730,7 @@ impl App {
             settings: path.as_deref(),
             history: &self.readings.history,
             devices: &self.devices,
+            processes: self.readings.processes.as_deref().unwrap_or_default(),
             ask,
         };
         let shown = panel.show(ui, |ui| self.ask.show(ui, around));
@@ -748,6 +749,14 @@ impl App {
                 if let Some(preferences) = &mut self.preferences {
                     preferences.add_rule(&rule);
                 }
+            }
+            Some(Asked::History(moment, measure)) => self.show_moment(ui.ctx(), moment, measure),
+            Some(Asked::Processes(name)) => {
+                self.go(ui.ctx(), guide::Place::List(Tab::Processes));
+                self.search.clear();
+                self.process_page.look_for(&name);
+                // It would hide them.
+                self.ask.open = beside;
             }
             None => {}
         }
@@ -1017,6 +1026,15 @@ impl App {
         self.open_history(ctx);
         if let Some(history) = &mut self.history {
             history.open_path(ctx, path);
+        }
+    }
+
+    /// Shows a moment in the History window, in milliseconds since 1970.
+    fn show_moment(&mut self, ctx: &egui::Context, moment: i64, measure: usize) {
+        self.open_history(ctx);
+        if let Some(mut history) = self.history.take() {
+            history.show_moment(&self.around_history(), moment, measure);
+            self.history = Some(history);
         }
     }
 
@@ -2552,6 +2570,24 @@ mod tests {
         second.get_by_label("Pinned only").click();
         second.run();
         second.get_by_label("Close branch");
+    }
+
+    #[test]
+    fn a_moment_of_an_answer_opens_in_the_recording_or_in_the_trends() {
+        let now = SystemTime::now();
+        let mut snapshot = full(1.0, vec![process(1, "alpha", 5.0)]);
+        snapshot.system.time = Some(now);
+        let mut harness = harness(vec![snapshot]);
+        harness.run_steps(3);
+        let ctx = harness.ctx.clone();
+        let now = resourcemon_core::milliseconds(now);
+        for (ago, recorded) in [(3_600_000, false), (0, true)] {
+            harness.state_mut().show_moment(&ctx, now - ago, 1);
+            harness.run_steps(3);
+            // There is none in this test, which only that tab says.
+            let trends = harness.query_by_label("There is no folder to keep trends in.");
+            assert_eq!(trends.is_none(), recorded);
+        }
     }
 
     #[test]

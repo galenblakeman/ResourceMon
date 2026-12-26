@@ -32,10 +32,12 @@ use crate::{
 
 /// Addresses listed below the graph. There are more only after someone changed them.
 const ADDRESSES: usize = 4;
+/// The longest range.
+pub const TREND_DAYS: i64 = 7;
 /// The width of one column of the graph.
 const COLUMN: f32 = 2.0;
 
-fn top(part: Part, peak: f64) -> f64 {
+pub fn top(part: Part, peak: f64) -> f64 {
     match part {
         Part::Level | Part::Committed | Part::Limited => 100.0,
         Part::Temperature => peak.max(100.0),
@@ -100,6 +102,16 @@ impl TrendView {
         MEASURES[self.measure].1
     }
 
+    /// Selects the minute of a moment, in milliseconds since 1970, once it is loaded.
+    pub fn look_at(&mut self, moment: i64, measure: usize) {
+        let day = milliseconds(SystemTime::now()) - 86_400_000;
+        self.days = if moment > day { 1 } else { TREND_DAYS };
+        self.measure = measure;
+        self.selected = None;
+        self.keep = Some(moment.div_euclid(60_000));
+        self.refresh();
+    }
+
     /// Reads the present trends again.
     pub fn refresh(&mut self) {
         self.shown = None;
@@ -127,7 +139,7 @@ impl TrendView {
                 }
             };
             select(ui, tr("Range"), range(self.days).into(), |ui| {
-                for days in [1, 7] {
+                for days in [1, TREND_DAYS] {
                     ui.selectable_value(&mut self.days, days, range(days));
                 }
             });

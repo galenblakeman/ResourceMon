@@ -831,6 +831,16 @@ impl HistoryWindow {
         row_lines(ui, table.inner_rect, &lines);
     }
 
+    /// Shows a moment in the present recording, or in the longer trends if it is older.
+    pub fn show_moment(&mut self, around: &Around<'_>, milliseconds: i64, measure: usize) {
+        self.freeze(around);
+        self.trends.look_at(milliseconds, measure);
+        self.open_moment(milliseconds);
+        if self.message.take().is_some() {
+            self.tab = Tab::Trends;
+        }
+    }
+
     /// Shows a moment from the longer trends, if it is still in memory.
     fn open_moment(&mut self, milliseconds: i64) {
         let wanted = measures::time(milliseconds);

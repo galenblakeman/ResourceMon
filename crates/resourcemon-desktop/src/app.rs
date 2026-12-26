@@ -2197,7 +2197,8 @@ mod tests {
     #[test]
     fn a_narrow_window_gives_the_search_its_own_row() {
         let mut harness = harness(vec![full(0.0, programs())]);
-        harness.set_size(vec2(600.0, 760.0));
+        // Other systems have fewer lists, which leaves more room.
+        harness.set_size(vec2(if cfg!(windows) { 600.0 } else { 440.0 }, 760.0));
         harness.run_steps(3);
         let field = |harness: &Harness<'_, App>| {
             let field = harness.query_by_role_and_label(Role::TextInput, "Search the list");
@@ -2911,11 +2912,15 @@ mod tests {
 
     #[test]
     fn connections_have_columns_for_counted_traffic() {
+        let _listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let mut own = process(std::process::id(), "own.exe", 1.0);
         own.usage.received = Some(2_000.0);
         let mut harness = harness(vec![full(0.0, vec![own.clone()]), full(1.0, vec![own])]);
         harness.get_by_label("Connections").click();
-        harness.run_steps(3);
+        // The columns move when the list comes.
+        wait(&mut harness, |harness| {
+            harness.query_by_label("own.exe").is_some()
+        });
         for column in ["Receive/s", "Send/s", "Received", "Sent", "TCP", "UDP"] {
             harness.get_by_label(column);
         }

@@ -21,7 +21,7 @@ zero.
 | Swap or page file | Bytes in use | yes | yes | yes |
 | Disk capacity and throughput | Per volume | yes | yes | yes |
 | Disk active time | Share of the time a volume was busy | yes | yes | no, its gauge shows throughput |
-| Disk use by program | What reached each volume, from the disk events of the kernel. Without volumes that span several disks | with the service, not tested through it | no | no |
+| Disk use by program | What reached each volume, from the disk events of the kernel. Without volumes that span several disks | with the service, not tested with real requests | no | no |
 | Network throughput | Per interface; totals since the interface started | yes | yes | yes |
 | GPU use | Busiest engine | yes | AMD, NVIDIA | yes |
 | GPU memory in use | Whole adapter | yes | AMD, NVIDIA | no |

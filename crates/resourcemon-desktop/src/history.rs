@@ -30,7 +30,7 @@ use crate::{
     settings::Settings,
     theme,
     trends::TrendView,
-    widgets::{Draw, drawn_button, picture_button, select, tab, told_to_close},
+    widgets::{Draw, drawn_button, picture_button, row_lines, select, tab, told_to_close},
 };
 use crate::{lang::tr, tf};
 
@@ -781,9 +781,9 @@ impl HistoryWindow {
         let machine = |value: f64| unit.text(value);
         let program = |value: f64| usage_text(key, Some(value));
         let right = Layout::right_to_left(Align::Center);
-        TableBuilder::new(ui)
+        let mut lines = Vec::new();
+        let table = TableBuilder::new(ui)
             .id_salt("comparison")
-            .striped(true)
             .auto_shrink(false)
             .cell_layout(Layout::left_to_right(Align::Center))
             .column(Column::remainder().clip(true))
@@ -825,8 +825,10 @@ impl HistoryWindow {
                     row.col(|ui| {
                         ui.with_layout(right, |ui| ui.label(change(periods, text)));
                     });
+                    lines.push(row.response().rect.bottom());
                 });
             });
+        row_lines(ui, table.inner_rect, &lines);
     }
 
     /// Shows a moment from the longer trends, if it is still in memory.
@@ -1006,9 +1008,9 @@ fn disk_users(ui: &mut Ui, used: Option<&DiskUse>) {
     rows.push((tr("Others").into(), read, write));
     rows.push((tr("Whole disk").into(), used.read, used.write));
     let right = Layout::right_to_left(Align::Center);
-    TableBuilder::new(ui)
+    let mut lines = Vec::new();
+    let table = TableBuilder::new(ui)
         .id_salt("disk users")
-        .striped(true)
         .auto_shrink(false)
         .cell_layout(Layout::left_to_right(Align::Center))
         .column(Column::remainder().clip(true))
@@ -1034,8 +1036,10 @@ fn disk_users(ui: &mut Ui, used: Option<&DiskUse>) {
                         ui.with_layout(right, |ui| ui.label(format::rate(Some(*value))));
                     });
                 }
+                lines.push(row.response().rect.bottom());
             });
         });
+    row_lines(ui, table.inner_rect, &lines);
 }
 
 /// The events in the time of some samples.

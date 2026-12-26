@@ -444,6 +444,17 @@ pub fn collapse(ui: &mut Ui, [show, hide]: [&str; 2], collapsed: &mut bool, upwa
     }
 }
 
+/// Draws a line below each row of a table, given the area where it scrolls and the lower edge of each row.
+pub fn row_lines(ui: &Ui, table: Rect, rows: &[f32]) {
+    let painter = ui.painter().with_clip_rect(table);
+    let line = Stroke::new(1.0, theme::palette(ui).border);
+    // In the middle of the space between two rows.
+    let below = ui.spacing().item_spacing.y / 2.0;
+    for bottom in rows {
+        painter.hline(table.x_range(), bottom + below, line);
+    }
+}
+
 /// The bar below a list for what is selected in it. `content` goes from right to left.
 pub fn actions_bar(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     let palette = theme::palette(ui);
@@ -621,6 +632,27 @@ impl Icons {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_row_has_a_line_below_it() {
+        let ctx = egui::Context::default();
+        let table = Rect::from_min_size(pos2(10.0, 20.0), vec2(300.0, 90.0));
+        let mut below = 0.0;
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            below = ui.spacing().item_spacing.y / 2.0;
+            row_lines(ui, table, &[40.0, 60.0]);
+        });
+        output.textures_delta.clear();
+        let lines = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            Shape::LineSegment { points, .. } => Some((points[0], points[1], shape.clip_rect)),
+            _ => None,
+        });
+        let expected = [40.0, 60.0].map(|bottom| {
+            let y = bottom + below;
+            (pos2(10.0, y), pos2(310.0, y), table)
+        });
+        assert_eq!(lines.collect::<Vec<_>>(), expected);
+    }
 
     #[test]
     fn scales_are_round_and_cover_the_peak() {

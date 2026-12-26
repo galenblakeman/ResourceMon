@@ -634,12 +634,14 @@ fn apply(style: &mut Style, palette: &Palette, mut visuals: Visuals) {
     visuals.menu_corner_radius = radius;
     visuals.window_shadow = Shadow::NONE;
     visuals.extreme_bg_color = palette.card;
-    // Every other row of the list. A solid one would cut the background picture into strips.
+    // Every other row of a grid. A solid one would cut the background picture into strips.
     visuals.faint_bg_color = if palette.has_picture() {
         palette.background.gamma_multiply(0.5)
     } else {
         palette.background
     };
+    // Its rows have a line below them instead.
+    visuals.table.striped = false;
     visuals.weak_text_color = Some(palette.weak);
     visuals.error_fg_color = palette.critical;
     visuals.selection.bg_fill = palette.selected;

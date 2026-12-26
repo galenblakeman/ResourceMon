@@ -7,7 +7,10 @@ use egui_extras::{Column, TableBuilder};
 use resourcemon_core::{Event, Events};
 use resourcemon_monitor::format;
 
-use crate::{background::Task, widgets::select};
+use crate::{
+    background::Task,
+    widgets::{row_lines, select},
+};
 use crate::{lang::tr, tf};
 
 const DAY: Duration = Duration::from_secs(86_400);
@@ -82,9 +85,9 @@ impl ReliabilityView {
             ui.label(tr("Nothing was found in the records that were read."));
             return;
         }
-        TableBuilder::new(ui)
+        let mut lines = Vec::new();
+        let table = TableBuilder::new(ui)
             .id_salt("reliability")
-            .striped(true)
             .auto_shrink(false)
             .cell_layout(Layout::left_to_right(Align::Center))
             .column(Column::exact(170.0))
@@ -111,8 +114,10 @@ impl ReliabilityView {
                             ui.add(Label::new(&text).truncate()).on_hover_text(text);
                         });
                     }
+                    lines.push(row.response().rect.bottom());
                 });
             });
+        row_lines(ui, table.inner_rect, &lines);
     }
 }
 

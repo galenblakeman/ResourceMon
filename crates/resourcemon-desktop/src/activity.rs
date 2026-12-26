@@ -33,7 +33,7 @@ use crate::{
     theme,
     widgets::{
         Check, Icons, actions_bar, actions_strip, actions_switch, choose, default_button,
-        dialog_open, filters, nothing_matches, select, sort_heading,
+        dialog_open, filters, nothing_matches, row_lines, select, sort_heading,
     },
 };
 use crate::{
@@ -1445,7 +1445,8 @@ impl ListPage {
         if let Some(row) = scroll_to {
             table = table.scroll_to_row(row, None);
         }
-        table
+        let mut lines = Vec::new();
+        let table = table
             .header(26.0, |mut header| {
                 header.col(|ui| {
                     if sort_heading(
@@ -1538,6 +1539,7 @@ impl ListPage {
                         });
                     }
                     let response = line.response();
+                    lines.push(response.rect.bottom());
                     if response.clicked() || response.secondary_clicked() {
                         self.selected = Some(item.clone());
                     }
@@ -1549,6 +1551,7 @@ impl ListPage {
                     });
                 });
             });
+        row_lines(ui, table.inner_rect, &lines);
         if let Some((_, points)) = graph {
             for (painter, color, values) in charts {
                 small_chart(&painter, values, points, peak, color);

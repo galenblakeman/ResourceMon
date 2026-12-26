@@ -28,7 +28,7 @@ use crate::{
     theme, tour,
     widgets::{
         Check, Icons, actions_bar, actions_strip, actions_switch, choose, default_button,
-        dialog_open, filters, nothing_matches, sort_heading,
+        dialog_open, filters, nothing_matches, row_lines, sort_heading,
     },
 };
 use crate::{
@@ -674,7 +674,8 @@ impl ProcessPage {
         // All small charts have the same scale, so that they can be compared.
         let mut peak = 1.0_f32;
         let query = self.query.clone();
-        table
+        let mut lines = Vec::new();
+        let table = table
             .header(26.0, |mut header| {
                 let mut sorted = |ui: &mut Ui, key, name| {
                     let help = match key {
@@ -736,6 +737,7 @@ impl ProcessPage {
                                     ui.with_layout(right, |ui| ui.weak(value));
                                 });
                             }
+                            lines.push(line.response().rect.bottom());
                         }
                         return;
                     };
@@ -770,6 +772,7 @@ impl ProcessPage {
                         });
                     }
                     let response = line.response();
+                    lines.push(response.rect.bottom());
                     if response.clicked() || response.secondary_clicked() {
                         self.select(row, processes);
                     }
@@ -789,6 +792,7 @@ impl ProcessPage {
                     small_chart(&painter, &values, RECENT, peak, color);
                 }
             });
+        row_lines(ui, table.inner_rect, &lines);
         change
     }
 
@@ -1119,7 +1123,8 @@ pub fn recorded(ui: &mut Ui, sample: &SystemSample, key: SortKey, when: &str) {
     for (.., width) in &columns {
         table = table.column(Column::exact(*width));
     }
-    table
+    let mut lines = Vec::new();
+    let table = table
         .header(26.0, |mut header| {
             header.col(|ui| {
                 ui.strong(tr("Program"));
@@ -1149,8 +1154,10 @@ pub fn recorded(ui: &mut Ui, sample: &SystemSample, key: SortKey, when: &str) {
                         ui.with_layout(right, |ui| ui.label(value));
                     });
                 }
+                lines.push(line.response().rect.bottom());
             });
         });
+    row_lines(ui, table.inner_rect, &lines);
 }
 
 enum Change {

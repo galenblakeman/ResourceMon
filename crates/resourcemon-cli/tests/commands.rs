@@ -161,7 +161,13 @@ fn programs_can_be_found_and_measured() {
         });
         scope.spawn(move || {
             let hardware = json(folder, &["hardware"]);
-            assert_eq!(hardware["architecture"], std::env::consts::ARCH);
+            // Windows and macOS have another name for it than Rust.
+            let known = match std::env::consts::ARCH {
+                "aarch64" => &["aarch64", "arm64"][..],
+                other => &[other],
+            };
+            let found = hardware["architecture"].as_str().unwrap();
+            assert!(known.contains(&found), "{found}");
         });
     });
 }

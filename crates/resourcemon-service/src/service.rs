@@ -194,7 +194,7 @@ fn work(stop: &Stop) -> Result<(), String> {
     let mut record = Record::new(Storage::open(&folder, None, || {}));
     let sampler = Sampler::start(RECORD, || Machine(SystemCollector::new().ok()), || {});
     let sampler = sampler.map_err(|error| error.to_string())?;
-    let mut publish = || {
+    let ended = publish_until(stop, PUBLISH, || {
         let mut live = sources.read(began);
         live.notes.extend(record.recorder.storage.problem());
         publisher.set(&live);
@@ -204,13 +204,22 @@ fn work(stop: &Stop) -> Result<(), String> {
                 sources.keep(processes);
             }
         })
-    };
-    let mut status = publish();
-    while status == SamplerStatus::Running && !stop.wait(PUBLISH) {
-        status = publish();
-    }
+    });
     drop(sampler);
     record.close();
+    ended
+}
+
+/// Publishes at once and then again after each wait, until the service should stop or there are no more readings.
+fn publish_until(
+    stop: &Stop,
+    every: Duration,
+    mut publish: impl FnMut() -> SamplerStatus,
+) -> Result<(), String> {
+    let mut status = publish();
+    while status == SamplerStatus::Running && !stop.wait(every) {
+        status = publish();
+    }
     match status {
         SamplerStatus::Running => Ok(()),
         // Windows then starts the service again.
@@ -225,6 +234,27 @@ mod tests {
     use resourcemon_storage::Reader;
 
     use super::*;
+
+    #[test]
+    fn publishing_ends_when_asked_or_without_readings() {
+        let (sender, stop) = Stop::channel();
+        let mut left = 3;
+        let ended = publish_until(&stop, Duration::ZERO, || {
+            left -= 1;
+            match left {
+                0 => SamplerStatus::Stopped,
+                _ => SamplerStatus::Running,
+            }
+        });
+        assert_eq!((left, ended.is_err()), (0, true), "Windows starts it again");
+        drop(sender);
+        let mut count = 0;
+        let ended = publish_until(&stop, Duration::from_secs(60), || {
+            count += 1;
+            SamplerStatus::Running
+        });
+        assert_eq!((count, ended), (1, Ok(())));
+    }
 
     #[test]
     fn samples_are_saved_together_and_the_rest_at_the_end() {

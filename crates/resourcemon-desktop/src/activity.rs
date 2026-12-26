@@ -2312,6 +2312,86 @@ mod tests {
         assert!(harness.state().0.problem.is_none());
     }
 
+    /// The slash makes the name invalid, so each request is refused before anything runs.
+    #[test]
+    fn a_refused_service_action_is_explained_and_a_second_one_waits() {
+        let service = Service {
+            name: "ResourceMon/NoSuchService".into(),
+            title: "Example".into(),
+            state: RUNNING,
+            pid: Some(1),
+            start: None,
+            triggered: false,
+            stoppable: true,
+        };
+        let mut harness = Harness::new_ui_state(
+            |ui, activity: &mut Activity| {
+                if ui.ctx().cumulative_pass_nr() == 0 {
+                    theme::install_fonts(ui.ctx());
+                    return;
+                }
+                activity.change_service(ui);
+            },
+            Activity::default(),
+        );
+        let wait = |harness: &mut Harness<Activity>| {
+            for _ in 0..500 {
+                // Work that ends during the frames asks for more of them.
+                let _ = harness.try_run();
+                if !harness.state().acting.running() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("it took too long");
+        };
+        for (action, question, problem) in [
+            (ServiceAction::Start, None, "Example was not started: "),
+            (
+                ServiceAction::Stop,
+                Some(("Stop Example?", "Stop service")),
+                "Example was not stopped: ",
+            ),
+            (
+                ServiceAction::Restart,
+                Some(("Restart Example?", "Restart service")),
+                "Example was not restarted: ",
+            ),
+        ] {
+            harness.state_mut().asked = Some((service.clone(), action, None));
+            if let Some((title, button)) = question {
+                harness.run();
+                harness.get_by_label(title);
+                assert!(!harness.state().acting.running(), "nobody agreed yet");
+                harness.get_by_label(button).click();
+            }
+            harness.step();
+            wait(&mut harness);
+            harness.run();
+            harness.get_by_label_contains(problem);
+            assert!(harness.state().changing.is_none());
+            harness.get_by_label("Close").click();
+            harness.run();
+            assert!(harness.query_by_label_contains(problem).is_none());
+        }
+
+        let (finish, finished) = std::sync::mpsc::channel();
+        let ctx = harness.ctx.clone();
+        let activity = harness.state_mut();
+        activity.services.read_at = Some(Instant::now());
+        activity.acting.start(&ctx, move || {
+            finished.recv().map_err(|error| error.to_string())
+        });
+        activity.asked = Some((service, ServiceAction::Stop, None));
+        harness.run();
+        assert!(harness.query_by_label("Stop Example?").is_none());
+        assert!(harness.state().asked.is_none(), "it does not come later");
+        finish.send(()).unwrap();
+        wait(&mut harness);
+        assert!(harness.state().problem.is_none());
+        assert!(harness.state().services.read_at.is_none(), "read again");
+    }
+
     fn item(name: &str, order: f64) -> Item {
         Item {
             key: name.into(),

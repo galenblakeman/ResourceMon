@@ -241,25 +241,42 @@ fn shows_icons(bus: &zbus::blocking::Connection) -> bool {
 /// manager could see, and the taskbar would keep it. For this case ICCCM 4.1.4 asks for a message to the root window.
 #[cfg(target_os = "linux")]
 pub fn withdraw(window: &winit::window::Window) -> Result<(), Box<dyn std::error::Error>> {
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use winit::raw_window_handle::HasWindowHandle;
+
+    let Some(id) = x11_id(window.window_handle()?.as_raw())? else {
+        return Ok(());
+    };
+    window.set_visible(false);
+    tell_unmapped(id)
+}
+
+/// Nothing for a window of Wayland.
+#[cfg(target_os = "linux")]
+fn x11_id(
+    window: winit::raw_window_handle::RawWindowHandle,
+) -> Result<Option<u32>, std::num::TryFromIntError> {
+    use winit::raw_window_handle::RawWindowHandle;
+    match window {
+        RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).map(Some),
+        RawWindowHandle::Xcb(handle) => Ok(Some(handle.window.get())),
+        _ => Ok(None),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn tell_unmapped(window: u32) -> Result<(), Box<dyn std::error::Error>> {
     use x11rb::{
         connection::Connection,
         protocol::xproto::{ConnectionExt, EventMask, UNMAP_NOTIFY_EVENT, UnmapNotifyEvent},
     };
 
-    let id = match window.window_handle()?.as_raw() {
-        RawWindowHandle::Xlib(handle) => u32::try_from(handle.window)?,
-        RawWindowHandle::Xcb(handle) => handle.window.get(),
-        _ => return Ok(()),
-    };
-    window.set_visible(false);
     let (server, screen) = x11rb::connect(None)?;
     let root = server.setup().roots[screen].root;
     let message = UnmapNotifyEvent {
         response_type: UNMAP_NOTIFY_EVENT,
         sequence: 0,
         event: root,
-        window: id,
+        window,
         from_configure: false,
     };
     let to = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
@@ -361,6 +378,18 @@ pub fn problem(shortcut: KeyboardShortcut) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn only_windows_of_x11_have_an_id() {
+        use winit::raw_window_handle::{RawWindowHandle, XlibWindowHandle};
+        let xlib = |id| x11_id(RawWindowHandle::Xlib(XlibWindowHandle::new(id)));
+        assert_eq!(xlib(7), Ok(Some(7)));
+        assert!(xlib(u64::MAX).is_err());
+        let surface = std::ptr::NonNull::dangling();
+        let wayland = winit::raw_window_handle::WaylandWindowHandle::new(surface);
+        assert_eq!(x11_id(RawWindowHandle::Wayland(wayland)), Ok(None));
+    }
 
     #[test]
     fn every_usable_key_survives_settings_and_means_something_to_the_system() {

@@ -21,6 +21,12 @@ pub fn parse(text: &str, protocol: Protocol) -> impl Iterator<Item = (u64, Conne
     })
 }
 
+/// The number of a socket that `/proc/<pid>/fd` links to, such as `socket:[34567]`.
+pub fn number(link: &[u8]) -> Option<u64> {
+    let number = link.strip_prefix(b"socket:[")?.strip_suffix(b"]")?;
+    std::str::from_utf8(number).ok()?.parse().ok()
+}
+
 /// Such as `0100007F:1F90`. The address is in groups of four bytes, each written as a number.
 fn address(text: &str) -> Option<SocketAddr> {
     let (address, port) = text.split_once(':')?;
@@ -57,6 +63,14 @@ fn state_name(state: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_links_to_sockets_have_a_number() {
+        assert_eq!(number(b"socket:[34567]"), Some(34_567));
+        for link in [&b"pipe:[1]"[..], b"socket:[1", b"socket:[x]", b"/dev/null"] {
+            assert_eq!(number(link), None);
+        }
+    }
 
     #[test]
     #[cfg(target_endian = "little")]

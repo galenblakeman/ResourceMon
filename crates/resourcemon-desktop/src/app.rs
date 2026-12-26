@@ -3524,6 +3524,31 @@ mod tests {
         commands
     }
 
+    /// What needs a real window is left out without one, and the rest still happens.
+    #[test]
+    fn a_frame_without_a_window_is_followed() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        let app = harness.state_mut();
+        let frame = eframe::Frame::_new_kittest();
+        let window = |minimized| egui::ViewportInfo {
+            minimized: Some(minimized),
+            ..Default::default()
+        };
+        app.store.settings.to_tray = true;
+        let commands = told(window(true), |ctx| app.follow_tray(ctx, &frame));
+        assert_eq!(commands, [], "without an icon nobody could bring it back");
+        assert_eq!(app.presence, Presence::Shown);
+        app.presence = Presence::Returning;
+        told(window(false), |ctx| app.follow_tray(ctx, &frame));
+        assert_eq!(app.presence, Presence::Shown);
+
+        app.backdrop = None;
+        for dark in [true, true, false] {
+            app.set_backdrop(dark, 1, &frame);
+            assert_eq!(app.backdrop, Some((app.store.settings.theme, dark)));
+        }
+    }
+
     #[test]
     fn the_notification_area_hides_and_shows_the_window() {
         use ViewportCommand::{Close, Minimized, Visible};

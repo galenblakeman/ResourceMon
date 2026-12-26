@@ -302,10 +302,7 @@ pub fn run(chosen: &Watch) -> Result<String, String> {
     let sampler = Sampler::start(INTERVAL, create, || {}).map_err(|error| error.to_string())?;
     // This also gives the terminal back after a panic.
     let mut terminal = ratatui::try_init().map_err(|error| error.to_string())?;
-    let ended = monitor.run(&mut terminal, &sampler, || {
-        let ready = event::poll(Duration::from_millis(100))?;
-        ready.then(event::read).transpose()
-    });
+    let ended = monitor.run(&mut terminal, &sampler, next_event);
     ratatui::restore();
     monitor.stop_recording();
     let file = file.filter(|_| !chosen.no_save);
@@ -314,6 +311,12 @@ pub fn run(chosen: &Watch) -> Result<String, String> {
         eprintln!("What the monitor shows could not be remembered: {error}.");
     }
     ended.map(|()| String::new())
+}
+
+/// Waits a moment for a key or something else that happens to the terminal.
+fn next_event() -> io::Result<Option<Event>> {
+    let ready = event::poll(Duration::from_millis(100))?;
+    ready.then(event::read).transpose()
 }
 
 /// What saves history beside the app's own. Fails if it could not save anything.

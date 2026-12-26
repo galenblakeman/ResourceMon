@@ -339,6 +339,18 @@ mod tests {
         assert_eq!(at(1.0, 200.0), Some(ResizeDirection::West));
         assert_eq!(at(599.0, 1.0), Some(ResizeDirection::NorthEast));
         assert_eq!(at(300.0, 399.0), Some(ResizeDirection::South));
+        for (x, y, expected) in [
+            (300.0, 1.0, CursorIcon::ResizeNorth),
+            (300.0, 399.0, CursorIcon::ResizeSouth),
+            (599.0, 200.0, CursorIcon::ResizeEast),
+            (1.0, 200.0, CursorIcon::ResizeWest),
+            (599.0, 1.0, CursorIcon::ResizeNorthEast),
+            (599.0, 399.0, CursorIcon::ResizeSouthEast),
+            (1.0, 1.0, CursorIcon::ResizeNorthWest),
+            (1.0, 399.0, CursorIcon::ResizeSouthWest),
+        ] {
+            assert_eq!(at(x, y).map(cursor), Some(expected), "{x}, {y}");
+        }
     }
 
     #[test]

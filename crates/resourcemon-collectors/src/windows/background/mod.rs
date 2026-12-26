@@ -91,6 +91,12 @@ impl Drop for Access {
 pub struct Stop(mpsc::Receiver<()>);
 
 impl Stop {
+    /// Dropping the sender ends the wait.
+    pub fn channel() -> (mpsc::Sender<()>, Self) {
+        let (sender, receiver) = mpsc::channel();
+        (sender, Self(receiver))
+    }
+
     /// Waits, and returns whether the service should end now.
     pub fn wait(&self, longest: Duration) -> bool {
         !matches!(
@@ -123,7 +129,7 @@ pub fn run(work: Work) -> Result<(), String> {
 }
 
 unsafe extern "system" fn main(_: u32, _: *mut PWSTR) {
-    let (sender, receiver) = mpsc::channel();
+    let (sender, stop) = Stop::channel();
     *STOPPING.lock().unwrap_or_else(PoisonError::into_inner) = Some(sender);
     // SAFETY: the name ends with zero and outlives the call, and the handler lives as long as the program.
     let handle =
@@ -132,7 +138,7 @@ unsafe extern "system" fn main(_: u32, _: *mut PWSTR) {
     let _ = STATUS.set(handle.0 as usize);
     tell(SERVICE_RUNNING, 0);
     // A panic must not pass into Windows, and must count as a failure, so that the service starts again.
-    let done = std::panic::catch_unwind(|| WORK.get().map(|work| work(&Stop(receiver))));
+    let done = std::panic::catch_unwind(|| WORK.get().map(|work| work(&stop)));
     tell(
         SERVICE_STOPPED,
         u32::from(!matches!(done, Ok(Some(Ok(()))))),
@@ -143,7 +149,6 @@ unsafe extern "system" fn control(control: u32, _: u32, _: *mut c_void, _: *mut 
     match control {
         SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
             tell(SERVICE_STOP_PENDING, 0);
-            // Dropping the sender ends the wait.
             *STOPPING.lock().unwrap_or_else(PoisonError::into_inner) = None;
             NO_ERROR.0
         }

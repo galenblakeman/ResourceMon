@@ -289,56 +289,54 @@ fn busy_milliseconds(diskstats: &str) -> impl Iterator<Item = (&str, u64)> {
 /// Reads who has which socket. Other users' processes keep theirs to themselves, so some have no owner.
 #[cfg(target_os = "linux")]
 pub fn connections() -> Option<Connections> {
-    use std::{fs, os::unix::ffi::OsStrExt};
-
-    let mut result = Connections {
-        ipv4: true,
-        ipv6: true,
-        ..Default::default()
+    let read = |file: &str, protocol| {
+        let text = std::fs::read_to_string(format!("/proc/net/{file}")).ok()?;
+        Some(crate::sockets::parse(&text, protocol).collect::<Vec<_>>())
     };
-    let mut sockets = Vec::new();
-    for (file, protocol) in [
-        ("tcp", Protocol::Tcp),
-        ("udp", Protocol::Udp),
-        ("tcp6", Protocol::Tcp),
-        ("udp6", Protocol::Udp),
-    ] {
-        match fs::read_to_string(format!("/proc/net/{file}")) {
-            Ok(text) => sockets.extend(crate::sockets::parse(&text, protocol)),
-            Err(_) if file.ends_with('6') => result.ipv6 = false,
-            Err(_) => result.ipv4 = false,
-        }
-    }
-    let mut owners: HashMap<u64, u32> = HashMap::new();
-    for process in fs::read_dir("/proc").ok()?.flatten() {
-        let Some(pid) = process
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse().ok())
-        else {
+    let ipv4 = [read("tcp", Protocol::Tcp), read("udp", Protocol::Udp)];
+    let ipv6 = [read("tcp6", Protocol::Tcp), read("udp6", Protocol::Udp)];
+    let owners = socket_owners()?;
+    Some(Connections {
+        ipv4: ipv4.iter().all(Option::is_some),
+        ipv6: ipv6.iter().all(Option::is_some),
+        list: ipv4
+            .into_iter()
+            .chain(ipv6)
+            .flatten()
+            .flatten()
+            .map(|(number, connection)| Connection {
+                pid: owners.get(&number).copied(),
+                ..connection
+            })
+            .collect(),
+    })
+}
+
+/// The process of each socket, by the socket's number.
+#[cfg(target_os = "linux")]
+fn socket_owners() -> Option<HashMap<u64, u32>> {
+    let mut owners = HashMap::new();
+    for process in std::fs::read_dir("/proc").ok()?.flatten() {
+        let name = process.file_name();
+        let Some(pid) = name.to_str().and_then(|name| name.parse().ok()) else {
             continue;
         };
-        let Ok(files) = fs::read_dir(process.path().join("fd")) else {
-            continue;
-        };
-        for file in files.flatten() {
-            let Ok(target) = fs::read_link(file.path()) else {
-                continue;
-            };
-            let socket = target.as_os_str().as_bytes().strip_prefix(b"socket:[");
-            let number = socket.and_then(|socket| socket.strip_suffix(b"]"));
-            let number = number.and_then(|number| std::str::from_utf8(number).ok()?.parse().ok());
-            if let Some(number) = number {
-                owners.entry(number).or_insert(pid);
-            }
+        for number in sockets_of(&process.path()) {
+            owners.entry(number).or_insert(pid);
         }
     }
-    let known = sockets.into_iter().map(|(number, connection)| Connection {
-        pid: owners.get(&number).copied(),
-        ..connection
-    });
-    result.list = known.collect();
-    Some(result)
+    Some(owners)
+}
+
+/// None for the process of another user.
+#[cfg(target_os = "linux")]
+fn sockets_of(process: &Path) -> impl Iterator<Item = u64> + use<> {
+    use std::os::unix::ffi::OsStrExt;
+    let files = std::fs::read_dir(process.join("fd")).into_iter();
+    files.flatten().flatten().filter_map(|file| {
+        let link = std::fs::read_link(file.path()).ok()?;
+        crate::sockets::number(link.as_os_str().as_bytes())
+    })
 }
 
 #[cfg(test)]

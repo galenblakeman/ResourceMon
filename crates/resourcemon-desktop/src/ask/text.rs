@@ -160,7 +160,56 @@ fn pieces(mut text: &str) -> Vec<(&str, Style)> {
 
 #[cfg(test)]
 mod tests {
+    use egui_kittest::{Harness, kittest::Queryable};
+
     use super::*;
+
+    #[test]
+    fn each_kind_of_block_is_drawn_without_its_marks() {
+        const ANSWER: &str = "\
+## The **cause**
+First words
+
+- near
+    - far
+12. twelfth
+| Name | Load |
+|---|---:|
+| alpha | **90%** |
+```rust
+# not a heading
+- not a point
+```
+After it
+```
+still coming";
+        let harness = Harness::new_ui(|ui| {
+            if ui.ctx().cumulative_pass_nr() == 0 {
+                theme::install_fonts(ui.ctx());
+                return;
+            }
+            show(ui, ANSWER);
+        });
+        for text in [
+            "The cause",
+            "First words",
+            "twelfth",
+            "Name",
+            "Load",
+            "alpha",
+            "90%",
+            "# not a heading\n- not a point",
+            "After it",
+            "still coming",
+        ] {
+            harness.get_by_label(text);
+        }
+        assert!(harness.query_by_label_contains("---").is_none());
+        assert!(harness.query_by_label_contains("```").is_none());
+        let left = |text| harness.get_by_label(text).rect().left();
+        assert!(left("First words") < left("near"));
+        assert!(left("near") < left("far"));
+    }
 
     #[test]
     fn marks_are_found_and_lone_ones_stay() {

@@ -128,29 +128,30 @@ ResourceMon 7.1.0 with the changes that were not committed then. The monitors we
 100 and 120 columns. Only read in the guide, help or code of WinMon, and not tried: starting and installing its service,
 recording history from its monitor, other history files, its commands for settings, apps only outside Processes, and
 sorting Connections. **match** and **keep ours** mean the same as above. **gap** means that WinMon does something useful
-that is missing here; the owner has not decided about these yet. The gaps come first, the most important at the top.
+that is missing here; the owner has not decided about these yet. They come first. Those that lost data, hid traffic or
+left out something without saying so were closed on the same day, and are below them.
 
 | Area | WinMon | ResourceMon | Decision |
 | --- | --- | --- | --- |
-| Ctrl+C while an incident is recorded | `incident watch` saves what it has, and ends with code 130 | `capture` saves it too, and ends with code 0, as after its time. A second Ctrl+C ends it at once, without saving, with code 130 | match |
-| Traffic by program in the monitor | Connections: receive and send, now and added up over 1, 5 or 30 minutes or since the start (`R`), and sorted by them | Connections: the same with the background service, with `U` for the time and `1` to `6` for the order | match |
-| No service for traffic | Says so, and which command helps | A line below the list says so, in `processes`, `status`, `usage` and the monitor, and that the app installs it | match |
 | Traffic as a command | `traffic`, and `history export --kind traffic` | `processes --sort network` and `usage`, without totals received and sent. No CSV file of it | gap |
 | Service for traffic | `network start`, `network install` | Only in the app's Preferences | gap |
-| Filters in the monitor | A line shows the state of each: apps only, pinned only, grouped, Top | Processes with only apps or only pinned ones say "14 of 481 processes", but not why | gap |
-| Nothing found in the monitor | "No matching processes." | An empty list. The commands do say it | gap |
-| Keys at the bottom, 80 columns | All fit | Cut off after "P Pin", so that "Q Quit" is missing | gap |
-| Columns that do not fit | Left and Right scroll to them, and a hint says so | Left out without a hint. Enter shows them, and sorting by one brings it back | gap |
 | Esc while searching | Goes back to the search before | Clears it | gap |
 | Apps only | In Processes, Connections and Usage | In Processes | gap |
-| Sorting Connections | By traffic, TCP or UDP | The same. The same key again goes back to the number of connections | match |
 | Which disk and adapter | Named in the monitor | Not named there. `status` names the disks | gap |
 | Scale of the small charts | Told below each, such as "60s, 0–100%" | Not told | gap |
 | History without the app | `watch --keep-history`, `--record-trends` | Only the app or the service records | gap |
 | Another history file | `--file` for history, trends and usage | Only the one of the app. Incidents can be anywhere | gap |
+| A minute back | Alt+Left, Alt+Right | `{` and `}`. Alt+Left does nothing, so both could work | gap |
+| Ctrl+C while an incident is recorded | `incident watch` saves what it has, and ends with code 130 | `capture` saves it too, and ends with code 0, as after its time. A second Ctrl+C ends it at once, without saving, with code 130 | match |
+| Traffic by program in the monitor | Connections: receive and send, now and added up over 1, 5 or 30 minutes or since the start (`R`), and sorted by them | Connections: the same with the background service, with `U` for the time and `1` to `6` for the order | match |
+| No service for traffic | Says so, and which command helps | A line below the list says so, in `processes`, `status`, `usage` and the monitor, and that the app installs it | match |
+| Filters in the monitor | A line shows the state of each: apps only, pinned only, grouped, Top | The line below each list says them, such as "14 of 481 processes, only apps" | match |
+| Nothing found in the monitor | "No matching processes." | "Nothing matches the search. Esc clears it.", or "Nothing to show." if something else leaves all out | match |
+| Keys at the bottom, 80 columns | All fit | Those that fit, with `?` and `Q` first | match |
+| Columns that do not fit | Left and Right scroll to them, and a hint says so | Left out, and "3 more columns: Enter" says so. Enter shows them, and sorting by one brings it back | adapted |
+| Sorting Connections | By traffic, TCP or UDP | The same. The same key again goes back to the number of connections | match |
 | Saved settings of the monitor | `settings show`, `set`, `reset` | `watch --reset` | keep ours |
 | Keys for Top and Tree | `T` is Top. There is no tree | `T` is Tree, `M` is Top | keep ours |
-| A minute back | Alt+Left, Alt+Right | `{` and `}`. Alt+Left does nothing, so both could work | gap |
 | Tabs, sorting, search, pins, pause, details, `[` and `]`, quit | F1 to F5, digits, `/`, `P`, `N`, Space, Enter, `Q` | The same | match |
 | Details of a process | Path, start and product too | Parent, children and whether it responds instead | keep ours |
 | Smallest terminal | 80 × 20, with 4 rows of processes | 60 × 14. At 80 × 20 there are 10 rows | keep ours |
@@ -164,5 +165,5 @@ that is missing here; the owner has not decided about these yet. The gaps come f
 | Services, crashes, hardware | | The same five largest services with the same private memory within 1%, the same five groups of failures, the same parts | match |
 | Only here | | Tree, `diagnose`, `compare`, `port`, `startup`, `reliability`, `network-reliability`, `memory-growth`, `sample`, `rules`, `recorder` | keep ours |
 
-Not compared: traffic in ResourceMon, as its service is not installed; `moment` and `history` with readings, as the app was not
+Not compared: `moment` and `history` with readings, as the app was not
 running; installing an update; colors by eye; macOS and Linux.

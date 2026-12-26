@@ -54,12 +54,8 @@ const MAX_PINS: usize = 200;
 const TOPS: [usize; 6] = [0, 5, 10, 15, 20, 50];
 /// For how many seconds before a past moment usage is added up.
 const PERIODS: [u32; 3] = [60, 300, 1_800];
-/// Ends the note of a list that would have traffic.
-const NO_TRAFFIC: &str = if cfg!(windows) {
-    ". Traffic needs the background service (press ?)"
-} else {
-    ". Traffic cannot be read on this system"
-};
+/// Ends the note of a list that would have traffic. The help says what is needed.
+const NO_TRAFFIC: &str = ". No traffic counted (press ?)";
 /// For how many seconds traffic is added up, with `None` for since the start.
 const TRAFFIC_PERIODS: [Option<f64>; 4] = [Some(60.0), Some(300.0), Some(1_800.0), None];
 /// The first is by how many there are, and has no column. The others have the number of their column.
@@ -89,7 +85,7 @@ F1 to F5, Tab    Processes, Services, Connections, Usage, Hardware
 /                Search. Enter keeps the text, Esc clears it
 Up, Down, Page Up, Page Down, Home, End
                  Choose a row
-Enter            Details of the row
+Enter            Details of the row, with the columns that do not fit
 Space            Pause, and go on
 [ and ]          One reading back or forward. { and } move a minute
 G                Processes: one row for each program
@@ -656,9 +652,9 @@ impl Monitor {
             .clone_from(&self.filters[Tab::Processes as usize]);
         query.pinned_only = self.pinned_only[Tab::Processes as usize];
         query.top = Some(self.tops[Tab::Processes as usize]).filter(|top| *top > 0);
-        let rows = arrange(processes, &query).shown;
+        let arranged = arrange(processes, &query);
         let grouped = query.view == View::Grouped;
-        let rows = rows.iter().map(|row| {
+        let rows = arranged.shown.iter().map(|row| {
             let process = &processes[row.members[0]];
             let pinned = if query.pinned.contains(&process.name) {
                 "* "
@@ -699,6 +695,15 @@ impl Monitor {
         let rows: Vec<Entry> = rows.collect();
         let note = format!("{} of {} processes", rows.len(), processes.len());
         let mut list = self.process_list(rows, grouped, note);
+        if query.windowed_only {
+            list.note += ", only apps";
+        }
+        if query.pinned_only {
+            list.note += ", only pinned";
+        }
+        if let Some(top) = query.top.filter(|_| arranged.others.is_some()) {
+            list.note += &format!(", top {top}");
+        }
         if query.sort == SortKey::Network && !self.traffic.known() {
             list.note += NO_TRAFFIC;
         }
@@ -869,14 +874,14 @@ impl Monitor {
             head.extend(["3 Receive/s", "4 Send/s", "5 Received", "6 Sent"]);
         }
         head.push("PID");
-        let mut note = format!("{} TCP and {} UDP in all", answer["tcp"], answer["udp"]);
+        let mut note = format!("{} TCP, {} UDP", answer["tcp"], answer["udp"]);
         if let Some(total) = self.traffic.total(None, until, seconds) {
             let [received, sent] = total.map(|bytes| format::bytes(Some(bytes as u64)));
             let time = seconds.map_or("since the start".into(), |seconds| {
                 let covered = self.traffic.covered(until, seconds);
                 format!("in {}", format::spent(Some(covered)))
             });
-            note += &format!(", received {received} and sent {sent} {time}");
+            note += &format!(", ↓{received} ↑{sent} {time}");
         } else if !known {
             note += NO_TRAFFIC;
         }
@@ -1348,20 +1353,32 @@ impl Monitor {
             let text = format!("Search: {}{end}", self.filter());
             frame.render_widget(Paragraph::new(text).style(self.style(ACCENT)), search);
         }
-        self.draw_list(frame, list);
-        frame.render_widget(Paragraph::new(self.list.note.as_str()), note);
-        let hints = match (self.editing, self.tab) {
-            (true, _) => "Enter keeps the search  Esc clears it",
-            (_, Tab::Processes) => {
-                "? Keys  / Search  Enter Details  Space Pause  [ ] Step  G Group  A Apps  P Pin  Q Quit"
-            }
-            (_, Tab::Services) => {
-                "? Keys  / Search  Enter Details  Space Pause  S Status  W Workers  P Pin  Q Quit"
-            }
-            (_, Tab::Usage) => "? Keys  / Search  Enter Details  Space Pause  R Reset  Q Quit",
-            (_, Tab::Connections) => "? Keys  / Search  Enter Details  Space Pause  P Pin  Q Quit",
-            (_, Tab::Hardware) => "? Keys  / Search  Enter Details  R Read again  Q Quit",
+        let more = match self.draw_list(frame, list) {
+            _ if self.list.rows.is_empty() => String::new(),
+            0 => String::new(),
+            1 => " 1 more column: Enter".into(),
+            hidden => format!(" {hidden} more columns: Enter"),
         };
+        let widths = [Constraint::Fill(1), Constraint::Length(more.len() as u16)];
+        let [note, more_at] = Layout::horizontal(widths).areas(note);
+        frame.render_widget(Paragraph::new(self.list.note.as_str()), note);
+        frame.render_widget(Paragraph::new(more).style(self.style(ACCENT)), more_at);
+        // Those at the end give way first.
+        let hints: &[&str] = match (self.editing, self.tab) {
+            (true, _) => &["Enter keeps the search", "Esc clears it"],
+            (_, Tab::Processes) => &["Space Pause", "G Group", "A Apps", "P Pin", "[ ] Step"],
+            (_, Tab::Services) => &["Space Pause", "S Status", "W Workers", "P Pin"],
+            (_, Tab::Connections) if self.traffic.known() => &["Space Pause", "P Pin", "U Period"],
+            (_, Tab::Connections) => &["Space Pause", "P Pin"],
+            (_, Tab::Usage) => &["Space Pause", "R Reset"],
+            (_, Tab::Hardware) => &["R Read again"],
+        };
+        let always: &[&str] = if self.editing {
+            &[]
+        } else {
+            &["? Keys", "Q Quit", "/ Search", "Enter Details"]
+        };
+        let hints = line_of(always.iter().chain(hints), area.width.into());
         frame.render_widget(Paragraph::new(hints).style(self.style(ACCENT)), keys);
         self.draw_page(frame, area);
     }
@@ -1493,10 +1510,24 @@ impl Monitor {
         frame.render_widget(Paragraph::new(Line::from(tabs.collect::<Vec<_>>())), area);
     }
 
-    fn draw_list(&mut self, frame: &mut Frame, area: Rect) {
+    /// Returns how many columns do not fit.
+    fn draw_list(&mut self, frame: &mut Frame, area: Rect) -> usize {
         self.height = usize::from(area.height).saturating_sub(1).max(1);
+        let searched = !self.filter().trim().is_empty();
         let list = &self.list;
         let columns = fit(list, area.width.into());
+        let hidden = list.head.len() - columns.len();
+        // Without columns, the note says why there is no list.
+        if list.rows.is_empty() && !list.head.is_empty() {
+            let text = if searched {
+                "Nothing matches the search. Esc clears it."
+            } else {
+                "Nothing to show."
+            };
+            let below = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]);
+            let [_, below] = below.areas(area);
+            frame.render_widget(Paragraph::new(text), below);
+        }
         let cell = |place: usize, text: &str| {
             let align = if place < list.left {
                 Alignment::Left
@@ -1544,6 +1575,7 @@ impl Monitor {
             .column_spacing(2)
             .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
         frame.render_stateful_widget(table, area, &mut self.table);
+        hidden
     }
 
     fn draw_page(&self, frame: &mut Frame, area: Rect) {
@@ -1588,6 +1620,20 @@ fn fit(list: &List, width: usize) -> Vec<(usize, usize)> {
         columns.remove(give);
     }
     columns
+}
+
+/// As many of the parts as fit, with nothing cut off.
+fn line_of<'a>(parts: impl Iterator<Item = &'a &'a str>, width: usize) -> String {
+    let mut line = String::new();
+    for part in parts {
+        let gap = if line.is_empty() { "" } else { "  " };
+        if line.len() + gap.len() + part.len() > width {
+            break;
+        }
+        line += gap;
+        line += part;
+    }
+    line
 }
 
 fn gauge(share: Option<f64>, width: usize) -> String {
@@ -1907,6 +1953,35 @@ mod tests {
     }
 
     #[test]
+    fn it_tells_what_it_leaves_out() {
+        let mut monitor = monitor(&Watch::default());
+        let processes = vec![process(1, "a", 5.0), process(2, "b", 3.0)];
+        monitor.observe(snapshot(1, processes));
+        let text = screen(&mut monitor, 80, 24);
+        assert!(text.contains("2 of 2 processes ") && text.contains(" more columns: Enter"));
+        assert!(!screen(&mut monitor, 200, 24).contains(" more column"));
+        press(&mut monitor, "pna");
+        let text = screen(&mut monitor, 80, 24);
+        assert!(
+            text.contains("1 of 2 processes, only apps, only pinned"),
+            "{text}"
+        );
+        press(&mut monitor, "↓pna");
+        monitor.tops[0] = 1;
+        monitor.refresh();
+        assert_eq!(monitor.list.note, "1 of 2 processes, top 1");
+        press(&mut monitor, "/none");
+        let text = screen(&mut monitor, 80, 24);
+        assert!(text.contains("Nothing matches the search.") && !text.contains(" more column"));
+        press(&mut monitor, "\u{1b}n");
+        let text = screen(&mut monitor, 80, 24);
+        assert!(
+            text.contains("Nothing to show.") && text.contains("only pinned"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn past_services_come_back_and_pinned_ones_come_first() {
         let mut monitor = monitor(&Watch {
             tab: Some(Tab::Services),
@@ -2110,7 +2185,11 @@ mod tests {
             monitor.read();
             monitor.refresh();
             for (width, height) in [(1, 1), (60, 14), (80, 24), (120, 24), (250, 70)] {
-                screen(&mut monitor, width, height);
+                let text = screen(&mut monitor, width, height);
+                assert!(
+                    width == 1 || text.contains("? Keys  Q Quit  / Search"),
+                    "{text}"
+                );
             }
             press(&mut monitor, "\n");
             assert_eq!(monitor.page.is_some(), !monitor.list.rows.is_empty());

@@ -92,7 +92,9 @@ impl Title {
         ui.spacing_mut().item_spacing.x = 6.0;
         let name = RichText::new("ResourceMon").font(theme::semibold(14.0));
         ui.add(Label::new(name).selectable(false));
-        let version = RichText::new(env!("CARGO_PKG_VERSION")).size(12.0).weak();
+        let version = RichText::new(env!("CARGO_PKG_VERSION"))
+            .size(12.0)
+            .color(theme::palette(ui).title_weak);
         ui.add(Label::new(version).selectable(false));
         ui.add_space(4.0);
     }
@@ -133,7 +135,12 @@ impl Title {
             native.hot()
         });
         #[cfg(not(windows))]
-        drag(ui, row, free, maximized);
+        {
+            drag(ui, row, free, maximized);
+            if !maximized {
+                paint_border(ui);
+            }
+        }
         for (place, button) in [Button::Close, Button::Maximize, Button::Minimize]
             .into_iter()
             .enumerate()
@@ -259,6 +266,16 @@ fn hand_over(ctx: &egui::Context, command: ViewportCommand) {
     ctx.send_viewport_cmd(command);
     ctx.stop_dragging();
     ctx.input_mut(|input| input.pointer = Default::default());
+}
+
+/// The line around the window that the frame of the desktop would draw, over everything in it.
+#[cfg(not(windows))]
+fn paint_border(ui: &Ui) {
+    let layer = egui::LayerId::new(egui::Order::Foreground, Id::unique("window border"));
+    let line = Stroke::new(1.0, theme::palette(ui).border);
+    let window = ui.ctx().content_rect();
+    let painter = ui.ctx().layer_painter(layer);
+    painter.rect_stroke(window, 0, line, egui::StrokeKind::Inside);
 }
 
 /// What the desktop does with its own title.

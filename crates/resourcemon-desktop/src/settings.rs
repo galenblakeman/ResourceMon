@@ -341,7 +341,7 @@ impl Default for Settings {
             trend_days: 1,
             gauge_details: false,
             fahrenheit: false,
-            menu_in_title: false,
+            menu_in_title: true,
             to_tray: false,
             check_updates: true,
             service_offered: String::new(),

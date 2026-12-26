@@ -59,9 +59,9 @@ The chart shows the last minutes. The lists are below it. Their tabs are for pro
 startup apps.
 
 On Windows, starting ResourceMon again brings the running window to the front, and it opens where you left it. The menus are
-in the title bar there; drag the window by the free room between them. On Linux you can turn that on under "Appearance" in
-Preferences. On a Mac the menus are at the top of the screen. The menu ResourceMon there has "About ResourceMon" and
-Preferences, which macOS calls Settings.
+in the title bar there and on Linux; drag the window by the free room between them. On Linux you can turn that off under
+"Appearance" in Preferences. On a Mac the menus are at the top of the screen. The menu ResourceMon there has "About
+ResourceMon" and Preferences, which macOS calls Settings.
 
 ### Charts and history
 

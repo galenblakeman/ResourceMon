@@ -54,6 +54,10 @@ struct Picture {
 pub struct Palette {
     pub background: Color32,
     pub header: Color32,
+    /// The row of the menus where it is the title of the window.
+    pub title: Color32,
+    /// Quiet text on it.
+    pub title_weak: Color32,
     /// The middle of the reflection across a header.
     sheen: Option<Color32>,
     /// The lines of brushed metal.
@@ -117,11 +121,19 @@ impl Palette {
         let quiet = if glass.is_some() { 5.4 } else { 4.75 };
         let readout = resources(&[(finish.surface, 4.75), (finish.plot, 3.5)]);
         let accent = finish.accent.unwrap_or(readout.cpu);
+        let title = title(finish, quiet);
         let red = if light { 0xC4_2B_2C } else { 0xF0_6A_6B_u32 }.to_be_bytes();
         let red = Color32::from_rgb(red[1], red[2], red[3]);
         Self {
             background: see_through(finish.surface, glass.map(|glass| glass.surface)),
             header: header(finish.header),
+            title: see_through(title, glass.map(|glass| glass.chrome)),
+            // More of what is behind shows through a title than through a header.
+            title_weak: readable(
+                finish.muted,
+                &[(title, if glass.is_some() { 5.8 } else { quiet })],
+                light,
+            ),
             sheen: sheen(finish).map(header),
             grain: None,
             picture: None,
@@ -193,6 +205,12 @@ impl Palette {
         painter.add(self.header_shape(area));
     }
 
+    /// Fills the title of the window as WinMon does: without a reflection.
+    pub fn paint_title(&self, painter: &Painter, area: Rect) {
+        painter.rect_filled(area, 0, self.title);
+        self.paint_grain(painter, area);
+    }
+
     pub fn header_shape(&self, area: Rect) -> Shape {
         let Some(sheen) = self.sheen else {
             return Shape::rect_filled(area, 0, self.header);
@@ -241,6 +259,18 @@ fn sheen(finish: &Finish) -> Option<Color32> {
             finish.header.lerp_to_gamma(finish.highlight, part)
         })
         .find(|color| contrast(finish.text, *color) >= 4.6)
+}
+
+/// WinMon's color of the title, closer to the one of headers where the menus would be hard to read.
+fn title(finish: &Finish, least: f32) -> Color32 {
+    (0..=20_u8)
+        .map(|step| {
+            finish
+                .chrome
+                .lerp_to_gamma(finish.header, f32::from(step) / 20.0)
+        })
+        .find(|color| contrast(finish.text, *color) >= least)
+        .unwrap_or(finish.header)
 }
 
 /// WinMon's rule: a third of the opacity on charts, or less if faint text would be hard to read on the worst picture.
@@ -742,6 +772,9 @@ mod tests {
                         check("header", palette.text, header);
                         check("quiet header", palette.header_weak, header);
                     }
+                    let title = behind.blend(palette.title);
+                    check("title", palette.text, title);
+                    check("quiet title", palette.title_weak, title);
                     check("control", palette.text, palette.control);
                     check("quiet control", palette.header_weak, palette.control);
                     check("hover", palette.text, palette.hover);

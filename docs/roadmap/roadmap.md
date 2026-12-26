@@ -207,7 +207,7 @@ Dark, its 19 chart palettes and its 10 gauge styles. Choose them in Preferences.
 | Cost | None measurable: 13 to 15 ms of processor time per second and 88 to 89 MB with the bowl and history gauges, against 14 ms and 87 MB without. Themes make no difference either. Measured with the display off, so the cost of blending in Windows itself is not included. |
 | macOS, Linux, Windows before 11 22H2 | The same colors without transparency. On a Mac, System, Light, Dark and seven of the named themes were looked at. Copper, Evergreen, Gunmetal, Porcelain and Slate were not. On Linux, Light, Dark, Crystal, Frost, Midnight and Porcelain were. |
 
-The menus share the title bar on Windows, and on Linux if that is chosen in Preferences. On a Mac they are at the top of the screen.
+The menus share the title bar on Windows, and on Linux unless that is turned off in Preferences. On a Mac they are at the top of the screen.
 
 Since 26 December 2026 the drawer below the gauges has the rows of LnxMon on Linux. Looked at there with an AMD card. The fans
 of a card and of a processor were only tested with made-up files.

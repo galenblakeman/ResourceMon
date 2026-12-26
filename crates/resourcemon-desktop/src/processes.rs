@@ -25,7 +25,7 @@ use crate::{
     format,
     popout::{self, PopOut},
     settings::ListChoices,
-    theme,
+    theme, tour,
     widgets::{
         Check, Icons, actions_strip, actions_switch, choose, default_button, dialog_open, filters,
         nothing_matches, sort_heading,
@@ -506,7 +506,7 @@ impl ProcessPage {
             let choices = COLUMNS.iter().map(|(key, name, _)| (*key, tr(name)));
             let choices: Vec<_> = choices.chain(named).collect();
             let name = choices.iter().find(|(key, _)| *key == sort);
-            ComboBox::from_id_salt("sort")
+            let list = ComboBox::from_id_salt("sort")
                 .selected_text(name.map_or("", |(_, name)| name))
                 .width(90.0)
                 .show_ui(ui, |ui| {
@@ -516,6 +516,7 @@ impl ProcessPage {
                 })
                 .response
                 .accessible_name(tr("Sort by"));
+            tour::place(ui.ctx(), tour::Place::Sort, list.rect);
             if sort != query.sort {
                 query.sort_by(sort);
             }

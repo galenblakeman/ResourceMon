@@ -520,6 +520,9 @@ impl App {
                 let tab = tab(ui, tr(name), settings.activity == list, 14.0);
                 let tab = tab.on_hover_text(list.help());
                 tabs = tabs.union(tab.rect);
+                if settings.activity == list {
+                    tour::place(ui.ctx(), Place::Tab, tab.rect);
+                }
                 if tab.clicked() {
                     settings.activity = list;
                     settings.activity_collapsed = false;
@@ -563,6 +566,7 @@ impl App {
         if settings.activity_collapsed {
             return;
         }
+        tour::place(ui.ctx(), Place::Rows, ui.available_rect_before_wrap());
         Frame::new().inner_margin(vec2(8.0, 4.0)).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             let page = &mut self.process_page;
@@ -670,6 +674,7 @@ fn captures_menu(ui: &mut Ui, captures: &Captures, on: bool, short: bool) -> Opt
         pictures::capture,
         [short, true, false],
     );
+    tour::place(ui.ctx(), Place::Captures, button.rect);
     egui::Popup::menu(&button).show(|ui| {
         ui.set_min_width(260.0);
         if !on {

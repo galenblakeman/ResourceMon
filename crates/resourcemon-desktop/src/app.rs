@@ -38,7 +38,7 @@ use crate::{
     settings::{self, Settings, Store, Theme},
     theme::{self, Surroundings},
     title::{self, Title},
-    tour::{self, Tour},
+    tour::{self, Topic, Tour},
     tray::{self, Tray},
     updates::Updates,
 };
@@ -573,7 +573,7 @@ impl App {
         let Some(tour) = &mut self.tour else { return };
         let free = self.dialog.is_none() && !egui::Popup::is_any_open(ctx);
         let escape = free && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
-        if self.store.settings.compact || escape || !tour.show(ui) {
+        if self.store.settings.compact || escape || !tour.show(ui, &mut self.store.settings) {
             let tour = self.tour.take();
             tour.into_iter()
                 .for_each(|tour| tour.end(&mut self.store.settings));
@@ -784,30 +784,34 @@ impl App {
             {
                 self.open_hardware(ui.ctx());
             }
-            let shortcut = ui.ctx().format_shortcut(&ASK);
-            let button = Button::new(tr("Ask AI")).shortcut_text(shortcut);
-            if ui.add(button).clicked() {
-                if std::mem::take(compact) {
-                    self.ask.open = false;
-                }
-                self.toggle_ask();
-            }
-            if ui.button(tr("Performance tests")).clicked() {
-                self.open_tests(ui.ctx());
-            }
             // Only Windows tells how much memory belongs to a process alone.
             if cfg!(windows) && ui.button(tr("Memory growth")).clicked() {
                 self.dialog = Some(Dialog::Growth);
             }
+            if ui.button(tr("Performance tests")).clicked() {
+                self.open_tests(ui.ctx());
+            }
         });
         ui.menu_button(tr("Help"), |ui| {
+            ui.menu_button(tr("Guided tour"), |ui| {
+                for (topic, name) in Topic::ALL {
+                    if ui.button(tr(name)).clicked() {
+                        ui.close();
+                        if let Some(tour) = self.tour.take() {
+                            tour.end(&mut self.store.settings);
+                        }
+                        self.tour = Some(Tour::new(topic, &mut self.store.settings));
+                    }
+                    if topic == Topic::Basics {
+                        ui.separator();
+                    }
+                }
+            });
+            ui.separator();
             let shortcut = ui.ctx().format_shortcut(&GUIDE);
             let button = Button::new(tr("Guide")).shortcut_text(shortcut);
             if ui.add(button).clicked() {
                 self.open_guide(ui.ctx());
-            }
-            if ui.button(tr("Guided tour")).clicked() && self.tour.is_none() {
-                self.tour = Some(Tour::new(&mut self.store.settings));
             }
             if ui.button(tr("Keyboard shortcuts")).clicked() {
                 self.dialog = Some(Dialog::Shortcuts);
@@ -1301,6 +1305,9 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         let (history, info) = (&self.readings.history, &self.readings.info);
         self.captures.close(history);
+        if let Some(tour) = self.tour.take() {
+            tour.end(&mut self.store.settings);
+        }
         self.keeper
             .close(history, info, &self.store.settings.monitoring);
         self.store.save();
@@ -3186,24 +3193,110 @@ mod tests {
     }
 
     #[test]
-    fn the_tour_points_at_every_part_and_ends() {
+    fn the_menus_have_the_order_of_winmon() {
         let mut harness = harness(vec![full(0.0, vec![])]);
-        harness.state_mut().store.settings.chart_collapsed = true;
-        harness.run();
-        harness.get_by_label("Help").click();
-        harness.run();
-        harness.get_by_label("Guided tour").click();
-        harness.run();
-        harness.get_by_label("1 of 7");
-        for step in 2..=7 {
-            harness.get_by_label("Next").click();
+        let growth = cfg!(windows).then_some("Memory growth");
+        let tools = [Some("Hardware Info"), growth, Some("Performance tests")];
+        let help = [
+            "Guided tour",
+            "Guide",
+            "Keyboard shortcuts",
+            "About ResourceMon",
+        ];
+        for (menu, items) in [
+            ("Tools", tools.into_iter().flatten().collect::<Vec<_>>()),
+            ("Help", help.to_vec()),
+        ] {
+            harness.get_by_label(menu).click();
             harness.run();
-            harness.get_by_label(&format!("{step} of 7"));
+            let starts = |node: &egui_kittest::Node<'_>, item: &str| {
+                let label = node.accesskit_node().label().unwrap_or_default();
+                label
+                    .split_whitespace()
+                    .take(item.split(' ').count())
+                    .eq(item.split(' '))
+            };
+            let below = harness.get_by_label(menu).rect().bottom();
+            let place = |item: &str| {
+                let nodes = harness.get_all_by_role(Role::Button);
+                let mut found =
+                    nodes.filter(|node| starts(node, item) && node.rect().top() >= below);
+                found
+                    .next()
+                    .unwrap_or_else(|| panic!("{item}"))
+                    .rect()
+                    .top()
+            };
+            let places: Vec<f32> = items.iter().map(|item| place(item)).collect();
+            assert!(places.is_sorted_by(|a, b| a < b), "{menu}: {places:?}");
+            // Only the button above the chart is left.
+            assert_eq!(harness.get_all_by_label_contains("Ask AI").count(), 1);
+            harness.key_press(Key::Escape);
+            harness.run();
         }
-        harness.get_by_label("Finish").click();
+    }
+
+    #[test]
+    fn every_tour_points_at_its_parts_and_leaves_the_window_as_it_was() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        let settings = &mut harness.state_mut().store.settings;
+        settings.chart_collapsed = true;
+        settings.show_chart(ChartKind::Temperature, Resource::Gpu);
+        settings.activity = Tab::Usage;
         harness.run();
-        assert!(harness.state().tour.is_none());
-        assert!(harness.state().store.settings.chart_collapsed);
+        for (topic, name) in Topic::ALL {
+            harness.get_by_label("Help").click();
+            harness.run();
+            harness.get_by_label_contains("Guided tour").click();
+            harness.run();
+            let first = harness
+                .get_by_label_contains("Start with the basics")
+                .rect()
+                .left();
+            // Parts of the window have some of these names too.
+            let items = harness.get_all_by_label(name);
+            let away = |node: &egui_kittest::Node<'_>| (node.rect().left() - first).abs();
+            let item = items.min_by(|a, b| away(a).total_cmp(&away(b)));
+            // As a key does it, without the pointer over the menu.
+            item.unwrap().click_accesskit();
+            harness.run();
+            assert!(
+                harness.query_by_label("Start with the basics").is_none(),
+                "closed"
+            );
+            let count = tour::steps(topic).len();
+            for (index, step) in tour::steps(topic).iter().enumerate() {
+                harness.get_by_label(&format!("{} of {count}", index + 1));
+                let settings = &harness.state().store.settings;
+                assert!(!settings.chart_collapsed);
+                assert!(step.chart.is_none_or(|kind| kind == settings.chart));
+                assert!(step.tab.is_none_or(|tab| tab == settings.activity));
+                assert!(tour::found(&harness.ctx, step.place), "{:?}", step.place);
+                let last = index + 1 == count;
+                harness
+                    .get_by_label(if last { "Finish" } else { "Next" })
+                    .click();
+                harness.run();
+            }
+            assert!(harness.state().tour.is_none(), "{name}");
+            let settings = &harness.state().store.settings;
+            assert!(settings.chart_collapsed, "{name}");
+            let chart = (settings.chart, settings.chart_focus, settings.activity);
+            assert_eq!(
+                chart,
+                (ChartKind::Temperature, Resource::Gpu, Tab::Usage),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tour_keeps_what_was_chosen_meanwhile() {
+        let mut settings = Settings::default();
+        let tour = Tour::new(Topic::Charts, &mut settings);
+        settings.show_chart(ChartKind::TopProcesses, Resource::Cpu);
+        tour.end(&mut settings);
+        assert_eq!(settings.chart, ChartKind::TopProcesses);
     }
 
     #[test]

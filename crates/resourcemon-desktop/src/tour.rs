@@ -5,7 +5,11 @@ use eframe::egui::{
     Vec2, pos2, vec2,
 };
 
+use resourcemon_monitor::Resource;
+
 use crate::{
+    activity::Tab,
+    chart::ChartKind,
     lang::{mark, tr},
     settings::Settings,
     tf, theme,
@@ -18,67 +22,242 @@ pub enum Place {
     ChartType,
     Range,
     History,
+    Captures,
     Lists,
+    /// The list that is chosen.
+    Tab,
+    Sort,
     Search,
+    Rows,
     Menus,
 }
 
-const STEPS: [(Place, &str, &str); 7] = [
-    (
+/// The tours in the order of the Help menu, as in WinMon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Topic {
+    Basics,
+    Gauges,
+    Charts,
+    History,
+    Captures,
+    Activity,
+}
+
+impl Topic {
+    pub const ALL: [(Self, &str); 6] = [
+        (Self::Basics, mark("Start with the basics")),
+        (Self::Gauges, mark("Gauges")),
+        (Self::Charts, mark("Charts")),
+        (Self::History, mark("History")),
+        (Self::Captures, mark("Automatic captures")),
+        (Self::Activity, mark("Activity tables")),
+    ];
+}
+
+pub struct Step {
+    pub place: Place,
+    title: &'static str,
+    /// Empty where the list explains itself.
+    text: &'static str,
+    /// The chart to show meanwhile.
+    pub chart: Option<ChartKind>,
+    /// The list to show meanwhile.
+    pub tab: Option<Tab>,
+}
+
+impl Step {
+    fn new(place: Place, title: &'static str, text: &'static str) -> Self {
+        Self {
+            place,
+            title,
+            text,
+            chart: None,
+            tab: None,
+        }
+    }
+
+    fn chart(kind: ChartKind, text: &'static str) -> Self {
+        Self {
+            chart: Some(kind),
+            ..Self::new(Place::ChartType, kind.name(), text)
+        }
+    }
+
+    fn within(self, tab: Tab) -> Self {
+        Self {
+            tab: Some(tab),
+            ..self
+        }
+    }
+}
+
+pub fn steps(topic: Topic) -> Vec<Step> {
+    let gauges = Step::new(
         Place::Gauges,
         mark("Gauges"),
         mark(
             "Each gauge shows what one part of the computer does now, and its highest reading of the last minutes. Point \
              at a gauge for details.",
         ),
-    ),
-    (
-        Place::ChartType,
-        mark("Chart type"),
-        mark(
-            "Compare everything on one graph, enlarge one resource, or see the busiest programs over time. The button \
-             beside it chooses what the chart shows.",
-        ),
-    ),
-    (
+    );
+    let range = Step::new(
         Place::Range,
         mark("Time range"),
         mark(
             "Choose how far back the chart goes. Select a point in the chart to see what was busy then. “Resume live” \
              brings you back to now.",
         ),
-    ),
-    (
+    );
+    let history = Step::new(
         Place::History,
         mark("History"),
         mark(
             "Find peaks and compare the time before and after them. Longer trends and saved incidents are here too.",
         ),
-    ),
-    (
-        Place::Lists,
-        mark("Lists"),
+    );
+    let saved = Step::new(
+        Place::History,
+        mark("Saved incidents"),
         mark(
-            "See what is behind the readings. Click a column to sort by it, and right-click a row for what you can do \
+            "Open a saved incident to review what was recorded. The list can be empty if you have no saved captures.",
+        ),
+    );
+    match topic {
+        Topic::Basics => vec![
+            gauges,
+            Step::new(
+                Place::ChartType,
+                mark("Chart type"),
+                mark(
+                    "Compare everything on one graph, enlarge one resource, or see the busiest programs over time. The button \
+             beside it chooses what the chart shows.",
+                ),
+            ),
+            range,
+            history,
+            Step::new(
+                Place::Lists,
+                mark("Lists"),
+                mark(
+                    "See what is behind the readings. Click a column to sort by it, and right-click a row for what you can do \
              with it.",
-        ),
-    ),
-    (
-        Place::Search,
-        mark("Search"),
-        mark(
-            "Type part of a name to shorten the list. Beside it, choose how many rows it has at most.",
-        ),
-    ),
-    (
-        Place::Menus,
-        mark("Menus"),
-        mark(
-            "Preferences has themes, automatic captures and what is monitored. The guide under Help explains the rest, and \
+                ),
+            ),
+            Step::new(
+                Place::Search,
+                mark("Search"),
+                mark(
+                    "Type part of a name to shorten the list. Beside it, choose how many rows it has at most.",
+                ),
+            ),
+            Step::new(
+                Place::Menus,
+                mark("Menus"),
+                mark(
+                    "Preferences has themes, automatic captures and what is monitored. The guide under Help explains the rest, and \
              this tour is there too.",
-        ),
-    ),
-];
+                ),
+            ),
+        ],
+        Topic::Gauges => vec![
+            gauges,
+            Step::new(
+                Place::Gauges,
+                mark("Gauge style"),
+                mark(
+                    "Choose another style in Preferences, under Appearance. Some show the last minutes as a small graph.",
+                ),
+            ),
+            Step::new(
+                Place::Gauges,
+                mark("Gauge peak marker"),
+                mark(
+                    "The mark shows the highest reading in this time. History gauges cover the same time.",
+                ),
+            ),
+        ],
+        Topic::Charts => vec![
+            Step::chart(
+                ChartKind::Overlay,
+                mark(
+                    "The resource lines share a timeline. Look for peaks at the same time to see which resources were busy together.",
+                ),
+            ),
+            Step::chart(
+                ChartKind::Heatmap,
+                mark(
+                    "Each resource has its own row. A stronger color means more activity. Compare rows at the same time to see what was busy.",
+                ),
+            ),
+            Step::chart(
+                ChartKind::Focus,
+                mark(
+                    "Enlarge one resource. Use the chart options to show others in smaller graphs below.",
+                ),
+            ),
+            range,
+            Step::new(
+                Place::Range,
+                mark("Pause and return to live"),
+                mark(
+                    "Select “Pause view” to hold the chart at one moment. Select “Resume live” to follow new readings again.",
+                ),
+            ),
+        ],
+        Topic::History => vec![
+            history,
+            Step::new(
+                Place::History,
+                mark("Find peak"),
+                mark(
+                    "Select Find peak to jump to the highest reading for the selected resource. Compare the readings before, during, and after that moment.",
+                ),
+            ),
+            Step::new(
+                Place::History,
+                mark("Longer trends"),
+                mark(
+                    "Choose 24 hours or 7 days to see the longer trends that ResourceMon has recorded.",
+                ),
+            ),
+            saved,
+        ],
+        Topic::Captures => {
+            let mut steps = vec![
+                Step::new(
+                    Place::Captures,
+                    mark("Automatic captures"),
+                    mark(
+                        "A rule can save the readings around a problem as an incident, or only alert you. This button lists what the rules noticed last.",
+                    ),
+                ),
+                Step::new(
+                    Place::Captures,
+                    mark("Set a rule"),
+                    mark(
+                        "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.",
+                    ),
+                ),
+                saved,
+            ];
+            // Only the service for Windows counts it.
+            if cfg!(windows) {
+                steps.push(Step::new(Place::History, mark("Disk use by program"), mark("A saved incident can tell which programs used a disk. This needs the optional background service.")));
+            }
+            steps
+        }
+        Topic::Activity => {
+            let mut steps = vec![
+                Step::new(Place::Sort, mark("Rank processes"), mark("In Processes, change Sort by to Memory to see which processes are using the most memory.")).within(Tab::Processes),
+                Step::new(Place::Search, mark("Narrow the list"), mark("Enter part of an app name in Search, or use “Apps only” in Processes. Clear the search to see the rest of the list.")).within(Tab::Processes),
+                Step::new(Place::Rows, mark("Inspect a row"), mark("Select a process to see its actions. Open Properties or Copy details to inspect it.")).within(Tab::Processes),
+            ];
+            let others = Tab::available().filter(|(tab, _)| *tab != Tab::Processes);
+            steps.extend(others.map(|(tab, name)| Step::new(Place::Tab, name, "").within(tab)));
+            steps
+        }
+    }
+}
 
 const WIDTH: f32 = 320.0;
 const GAP: f32 = 10.0;
@@ -92,8 +271,21 @@ pub fn place(ctx: &Context, place: Place, rect: Rect) {
     ctx.data_mut(|data| data.insert_temp(id(place), rect));
 }
 
+/// Whether a part of the window was drawn.
+#[cfg(test)]
+pub fn found(ctx: &Context, place: Place) -> bool {
+    ctx.data(|data| data.get_temp::<Rect>(id(place)))
+        .is_some_and(|rect| rect.is_positive())
+}
+
 pub struct Tour {
+    steps: Vec<Step>,
     step: usize,
+    /// The chart and the list from before.
+    before: (ChartKind, Resource, Tab),
+    /// What this tour chose. Whatever the user chose since then stays.
+    chart: Option<ChartKind>,
+    tab: Option<Tab>,
     /// Whether the chart and the lists were hidden before.
     hidden: [bool; 2],
     /// Whether the step is new, so that its button gets the focus.
@@ -102,27 +294,59 @@ pub struct Tour {
 
 impl Tour {
     /// Shows what the tour points at.
-    pub fn new(settings: &mut Settings) -> Self {
+    pub fn new(topic: Topic, settings: &mut Settings) -> Self {
         let hidden = [
             std::mem::take(&mut settings.chart_collapsed),
             std::mem::take(&mut settings.activity_collapsed),
         ];
-        Self {
+        let mut tour = Self {
+            steps: steps(topic),
             step: 0,
+            before: (settings.chart, settings.chart_focus, settings.activity),
+            chart: None,
+            tab: None,
             hidden,
             fresh: true,
+        };
+        tour.prepare(settings);
+        tour
+    }
+
+    /// Shows the chart and the list that the step is about.
+    fn prepare(&mut self, settings: &mut Settings) {
+        let step = &self.steps[self.step];
+        if let Some(kind) = step.chart {
+            settings.show_chart(kind, Resource::Cpu);
+            self.chart = step.chart;
+        }
+        if let Some(tab) = step.tab {
+            settings.activity = tab;
+            self.tab = step.tab;
         }
     }
 
     pub fn end(self, settings: &mut Settings) {
+        let (kind, focus, tab) = self.before;
+        if self.chart == Some(settings.chart) {
+            settings.show_chart(kind, focus);
+        }
+        if self.tab == Some(settings.activity) {
+            settings.activity = tab;
+        }
         let [chart, activity] = self.hidden;
         settings.chart_collapsed |= chart;
         settings.activity_collapsed |= activity;
     }
 
     /// Returns whether it goes on.
-    pub fn show(&mut self, ui: &Ui) -> bool {
-        let (place, title, text) = STEPS[self.step];
+    pub fn show(&mut self, ui: &Ui, settings: &mut Settings) -> bool {
+        let count = self.steps.len();
+        let step = &self.steps[self.step];
+        let (place, title) = (step.place, step.title);
+        let text = match step.tab {
+            Some(tab) if step.text.is_empty() => tab.help(),
+            _ => tr(step.text),
+        };
         let (ctx, palette) = (ui.ctx(), theme::palette(ui));
         let screen = ctx.content_rect().shrink(4.0);
         let target = ctx.data(|data| data.get_temp::<Rect>(id(place)));
@@ -149,20 +373,16 @@ impl Tour {
                     ui.set_width(WIDTH - 24.0);
                     ui.label(RichText::new(tr(title)).font(theme::semibold(16.0)));
                     ui.add_space(4.0);
-                    ui.label(tr(text));
+                    ui.label(text);
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        let step = tf!(
-                            "{step} of {count}",
-                            step = self.step + 1,
-                            count = STEPS.len()
-                        );
+                        let step = tf!("{step} of {count}", step = self.step + 1, count);
                         ui.label(RichText::new(step).weak());
                         let back = ui.add_enabled(self.step > 0, Button::new(tr("Previous")));
                         if back.clicked() {
                             go = -1;
                         }
-                        let last = self.step + 1 == STEPS.len();
+                        let last = self.step + 1 == count;
                         let next = ui.button(if last { tr("Finish") } else { tr("Next") });
                         if std::mem::take(&mut self.fresh) {
                             next.request_focus();
@@ -178,8 +398,11 @@ impl Tour {
             });
         if go != 0 {
             let step = self.step.saturating_add_signed(go);
-            open &= step < STEPS.len();
-            self.step = step.min(STEPS.len() - 1);
+            open &= step < count;
+            if open {
+                self.step = step;
+                self.prepare(settings);
+            }
             self.fresh = true;
             ctx.request_repaint();
         }

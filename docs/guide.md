@@ -1,6 +1,6 @@
 # ResourceMon guide
 
-The app shows this text under Help, Guide. "Guided tour" in the same menu points at the parts of the window.
+The app shows this text under Help, Guide. "Guided tour" in the same menu points at the parts of the window, with a tour for each: gauges, charts, history, automatic captures and the lists.
 
 ## The window at a glance
 

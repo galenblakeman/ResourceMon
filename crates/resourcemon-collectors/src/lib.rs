@@ -177,6 +177,34 @@ pub mod background {
     };
 }
 
+/// Why it is not known what programs send and receive, for when it is not.
+pub fn no_traffic() -> &'static str {
+    #[cfg(windows)]
+    {
+        use background::{State, read, state};
+        match state() {
+            Some(State::Missing) => {
+                "The traffic of programs is not counted, because the background service of ResourceMon is not \
+                installed. The user can install it in the preferences of the app."
+            }
+            Some(State::Stopped) => {
+                "The traffic of programs is not counted, because the background service of ResourceMon is stopped."
+            }
+            _ => match read() {
+                Some(live) if live.traffic.is_some() => {
+                    "The first counts of traffic are still missing. Ask again in five seconds."
+                }
+                Some(_) => {
+                    "The background service of ResourceMon cannot count the traffic of programs."
+                }
+                None => "The background service of ResourceMon does not answer this user.",
+            },
+        }
+    }
+    #[cfg(not(windows))]
+    "ResourceMon can count the traffic of programs only on Windows."
+}
+
 /// What starts when someone signs in. Reads files, so it can take a second. `None` on systems other than Windows.
 pub fn startup() -> Option<Startup> {
     #[cfg(windows)]

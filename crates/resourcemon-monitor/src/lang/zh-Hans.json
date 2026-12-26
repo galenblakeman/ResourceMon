@@ -95,6 +95,7 @@
   "By whole hours": "按整点小时",
   "CPU above a limit": "CPU 高于限值",
   "CPU and GPU": "CPU 和 GPU",
+  "CPU fan": "CPU 风扇",
   "CPU held back": "CPU 性能受限",
   "CPU in the last 60 readings, all on one scale": "最近 60 个读数中的 CPU，全部使用同一刻度",
   "CPU of the last readings. All rows have one scale.": "最近读数的 CPU。所有行使用相同的刻度。",

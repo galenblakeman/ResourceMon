@@ -35,6 +35,16 @@ The owner wants parity with WinMon's app, command line and MCP server. The three
 - A watch can ping an address, but only one that the user entered in the app. An agent can so never choose where something
   is sent, and learns only the number of the address.
 
+## Addition, 25 December 2026: no approval of its own
+
+- WinMon's server shows a dialog of Windows before it tells addresses or what is in an incident, and before it records. This
+  server does not. The client asks its user, and the descriptions tell the agent to ask before addresses and
+  recording. A dialog would exist on Windows only,
+  and would interrupt each such call.
+- The risk: a client that allows everything can get addresses and incidents without anyone noticing. Command lines, users,
+  paths and serial numbers are therefore in no answer.
+- `diagnose_system` can leave out the names of apps, modules and devices, for a report that is passed on.
+
 ## Consequences
 
 - Detailed history is only there if the app runs and "Keep history across restarts" is on. Without it, both say so.

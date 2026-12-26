@@ -6,12 +6,12 @@
 use std::{collections::BTreeMap, time::SystemTime};
 
 use resourcemon_core::{
-    BoardSensorKind, Connections, DiskSample, DiskUser, Endpoints, Event, EventKind, Events,
+    App, BoardSensorKind, Connections, DiskSample, DiskUser, Endpoints, Event, EventKind, Events,
     Failure, GROWTH_BYTES, GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods,
     ProbeOutcome, Probes, ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service,
     ServiceGroup, Signature, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo,
-    SystemSample, Trend, UsageTotals, Used, arrange, by_program, compare, disk_use, port_owners,
-    service_groups,
+    SystemSample, Trend, UsageTotals, Used, arrange, by_program, compare, disk_use, milliseconds,
+    port_owners, service_groups,
 };
 use resourcemon_storage::{Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -274,6 +274,14 @@ pub fn processes(
             "processes": shown,
         }),
     )
+}
+
+/// Adds why traffic is missing, if it is known of no process. `why` can take a while.
+pub fn explain_traffic(value: &mut Value, processes: &[ProcessSample], why: fn() -> &'static str) {
+    let known = |process: &ProcessSample| process.usage.network().is_some();
+    if !processes.iter().any(known) {
+        value["traffic_note"] = json!(why());
+    }
 }
 
 fn next(page: Page, count: usize) -> Option<usize> {
@@ -665,16 +673,29 @@ fn peak<'a>(
         .max_by(|a, b| a.1.total_cmp(&b.1))
 }
 
+/// How many programs that match are told for each sample, unless more are asked for.
+const FOLLOWED: usize = 3;
+
 /// Every sample of one measure between two moments, a page at a time.
+/// With part of a name in `program`, the programs of each sample are only those that match.
 pub fn history(
     history: &History,
     devices: &Devices,
     measure: usize,
     (from, to): (f64, f64),
     page: Page,
+    program: &str,
 ) -> Value {
     let (metric, resource, part) = MEASURES[measure];
     let key = resource.sort_key();
+    let program = program.trim().to_lowercase();
+    let follows = !program.is_empty();
+    let wanted = |app: &&App| !follows || app.name.to_lowercase().contains(&program);
+    let top = if follows {
+        page.top.max(FOLLOWED)
+    } else {
+        page.top
+    };
     let reading = |sample: &SystemSample| measures::value(devices, sample, measure);
     let parts = history.unbroken(from, to);
     let samples = || parts.iter().flatten().copied();
@@ -706,12 +727,12 @@ pub fn history(
                 "milliseconds": number(milliseconds),
             });
         }
-        if page.top > 0 {
-            let mut apps: Vec<_> = sample.apps.top.iter().collect();
-            let value = |app: &&resourcemon_core::App| app.value(key).unwrap_or(-1.0);
+        if top > 0 {
+            let mut apps: Vec<_> = sample.apps.top.iter().filter(wanted).collect();
+            let value = |app: &&App| app.value(key).unwrap_or(-1.0);
             apps.sort_by(|a, b| value(b).total_cmp(&value(a)));
             let apps = apps.into_iter().filter(|app| app.value(key).is_some());
-            let programs = apps.take(page.top).map(|app| {
+            let programs = apps.take(top).map(|app| {
                 json!({
                     "name": name(&app.name),
                     "processes": app.processes,
@@ -735,6 +756,11 @@ pub fn history(
         "next_offset": next(page, count),
         "points": points.collect::<Vec<_>>(),
     });
+    if follows {
+        let known = |app: &App| wanted(&app) && app.value(key).is_some();
+        let known = samples().filter(|sample| sample.apps.top.iter().any(known));
+        answer["program_observations"] = json!(known.count());
+    }
     if network {
         answer["address_answers"] = address_answers(samples());
     }
@@ -1008,19 +1034,62 @@ fn spread(values: impl Iterator<Item = f64>) -> Value {
     })
 }
 
-/// What every resource did between two moments, and what one process did, given its samples.
+/// Parts of a measurement, each as long as the others but the last one. For readings that come every second.
+#[derive(Clone, Copy)]
+struct Steps {
+    from: f64,
+    seconds: f64,
+    count: usize,
+}
+
+impl Steps {
+    fn new((from, to): (f64, f64), seconds: u32) -> Self {
+        let seconds = f64::from(seconds.max(1));
+        let count = ((to - from).round() / seconds).ceil().max(1.0) as usize;
+        Self {
+            from,
+            seconds,
+            count,
+        }
+    }
+
+    /// A reading is about the second before it, and can come a little early or late.
+    fn of(&self, elapsed: f64) -> usize {
+        let step = ((elapsed - self.from - 0.5) / self.seconds).max(0.0) as usize;
+        step.min(self.count - 1)
+    }
+}
+
+/// The [`spread`] of values with their times, and that of each step.
+fn spread_by(values: &[(f64, f64)], steps: Option<Steps>) -> Value {
+    let mut all = spread(values.iter().map(|(_, value)| *value));
+    if let Some(steps) = steps {
+        let step = |number| {
+            let values = values.iter().filter(move |(at, _)| steps.of(*at) == number);
+            spread(values.map(|(_, value)| *value))
+        };
+        all["intervals"] = (0..steps.count).map(step).collect();
+    }
+    all
+}
+
+/// What every resource did between two moments, and what one process did, given its samples and when they were taken.
+/// With `interval`, also what happened in each of so many seconds.
 pub fn sample(
     history: &History,
     devices: &Devices,
     (from, to): (f64, f64),
-    process: &[ProcessSample],
+    process: &[(f64, ProcessSample)],
+    interval: Option<u32>,
 ) -> Value {
+    let steps = interval.map(|seconds| Steps::new((from, to), seconds));
     let samples: Vec<&SystemSample> = history.between(from, to).collect();
     let metrics = (0..MEASURES.len()).map(|measure| {
         let (metric, resource, part) = MEASURES[measure];
-        let values = samples.iter();
-        let mut value =
-            spread(values.filter_map(|sample| measures::value(devices, sample, measure)));
+        let values = samples.iter().filter_map(|sample| {
+            Some((sample.elapsed, measures::value(devices, sample, measure)?))
+        });
+        let mut value = spread_by(&values.collect::<Vec<_>>(), steps);
         value["metric"] = json!(metric);
         value["label"] = json!(measures::name(devices, resource, part));
         value
@@ -1031,13 +1100,20 @@ pub fn sample(
         "observations": samples.len(),
         "metrics": metrics.collect::<Vec<_>>(),
     });
-    if let Some(last) = process.last() {
+    if let Some(seconds) = interval {
+        answer["interval_seconds"] = json!(seconds);
+    }
+    if let Some((_, last)) = process.last() {
+        let spread = |read: &dyn Fn(&ProcessSample) -> Option<f64>| {
+            let values = process.iter();
+            let values = values.filter_map(|(at, sample)| Some((*at, read(sample)?)));
+            spread_by(&values.collect::<Vec<_>>(), steps)
+        };
         let metrics = SORTS
             .iter()
             .filter(|(_, key)| !matches!(key, SortKey::Name | SortKey::Pid));
         let metrics = metrics.map(|(metric, key)| {
-            let values = process.iter().filter_map(|sample| key.value(&sample.usage));
-            let mut value = spread(values);
+            let mut value = spread(&|sample| key.value(&sample.usage));
             value["metric"] = json!(metric);
             value["unit"] = json!(match key {
                 SortKey::Threads | SortKey::Handles => "count",
@@ -1046,12 +1122,17 @@ pub fn sample(
             });
             value
         });
+        let mut metrics: Vec<Value> = metrics.collect();
+        let mut private = spread(&|sample| Some(sample.private? as f64));
+        private["metric"] = json!("private-memory");
+        private["unit"] = json!("bytes");
+        metrics.push(private);
         answer["process"] = json!({
             "pid": last.key.pid,
             "start_token": last.key.started.to_string(),
             "name": name(&last.name),
             "observations": process.len(),
-            "metrics": metrics.collect::<Vec<_>>(),
+            "metrics": metrics,
         });
     }
     answer
@@ -1266,6 +1347,12 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
         now.duration_since(time)
             .is_ok_and(|age| age.as_secs() <= 150)
     });
+    let end = milliseconds(now).div_euclid(60_000);
+    let hour = reader
+        .as_ref()
+        .map(|reader| reader.trends("cpu_percent", end - 60))
+        .transpose()?;
+    let hour = hour.map(|trends| trend_summary(0, &trends, (end - 60, end)));
     let settings = &saved.settings;
     Ok(answer(
         Some(now),
@@ -1282,6 +1369,8 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
             "last_background_trend_utc": background.minutes.map(|(_, last)| minute(last)),
             // Says nothing about whether the app still runs.
             "has_recent_observations": recent,
+            // Of the last 60 finished minutes.
+            "last_hour_coverage_percent": hour.map(|mut hour| hour["coverage_percent"].take()),
         }),
     ))
 }
@@ -1395,6 +1484,15 @@ mod tests {
         assert_eq!(rest["next_offset"], Value::Null);
         assert!(!value.to_string().contains("somebody"));
 
+        let mut noted = value.clone();
+        explain_traffic(&mut noted, &all, || "no service");
+        assert_eq!(noted["traffic_note"], "no service");
+        let mut counted = started(4, None, 1);
+        counted.usage.sent = Some(0.0);
+        let mut noted = value.clone();
+        explain_traffic(&mut noted, &[started(1, None, 5), counted], || "no service");
+        assert_eq!(noted, value, "nothing sent is known too");
+
         let two = details(None, &all, 2, Some("9")).unwrap();
         assert_eq!(two["process"]["parent_name"], "p1");
         assert_eq!(
@@ -1421,13 +1519,13 @@ mod tests {
             kept.push(sample(second, cpu), Duration::from_secs(1));
         }
         let devices = Devices::default();
-        let value = history(&kept, &devices, 0, (0.0, 99.0), page(39, 2));
+        let value = history(&kept, &devices, 0, (0.0, 99.0), page(39, 2), "");
         assert_eq!(value["observations"], 80);
         assert_eq!(value["peak"], 90.0);
         assert_eq!(value["points"][0]["after_gap"], false);
         assert_eq!(value["points"][1]["after_gap"], true);
         assert_eq!(value["next_offset"], 41);
-        let none = history(&kept, &devices, 0, (45.0, 50.0), page(0, 5));
+        let none = history(&kept, &devices, 0, (45.0, 50.0), page(0, 5), "");
         assert_eq!(
             (&none["average"], &none["peak"]),
             (&Value::Null, &Value::Null)
@@ -1440,7 +1538,7 @@ mod tests {
         });
         kept.push(answered, Duration::from_secs(1));
         let receive = measures::find("network_receive_bytes_per_second").unwrap();
-        let network = history(&kept, &devices, receive, (99.0, 100.0), page(0, 5));
+        let network = history(&kept, &devices, receive, (99.0, 100.0), page(0, 5), "");
         assert_eq!(network["address_answers"][0]["average_milliseconds"], 8.0);
         assert_eq!(network["points"][1]["address_answer"]["outcome"], "reply");
         assert!(
@@ -1454,6 +1552,73 @@ mod tests {
         assert!(moment(&kept, &devices, 0, Some(50.0), 3).is_none());
         let highest = moment(&kept, &devices, 0, None, 3).unwrap();
         assert_eq!(highest["value"], 90.0);
+    }
+
+    #[test]
+    fn a_program_is_followed_through_history() {
+        let mut kept = History::new(Duration::from_secs(60));
+        for second in 0..4 {
+            let mut sample = sample(second, Some(50.0));
+            let busy = (1..=6).map(|pid| started(pid, None, 1));
+            // The seventh is there half of the time, and uses least.
+            let quiet = (second % 2 == 0).then(|| {
+                let mut quiet = started(7, None, 1);
+                quiet.usage.cpu = Some(0.5);
+                quiet
+            });
+            sample.apps = resourcemon_core::Apps::new(&busy.chain(quiet).collect::<Vec<_>>());
+            kept.push(sample, Duration::from_secs(1));
+        }
+        let devices = Devices::default();
+        let ask = |program| history(&kept, &devices, 0, (0.0, 3.0), page(0, 5), program);
+        let value = ask("P7");
+        assert_eq!(value["program_observations"], 2);
+        assert_eq!(value["points"][0]["programs"][0]["value"], 0.5);
+        assert_eq!(value["points"][1]["programs"], json!([]));
+        assert_eq!(value["points"][1]["value"], 50.0, "of the whole computer");
+        assert_eq!(ask("absent")["program_observations"], 0);
+        let all = ask("");
+        assert!(all.get("program_observations").is_none());
+        assert!(all["points"][0].get("programs").is_none());
+    }
+
+    #[test]
+    fn a_measurement_is_split_into_intervals() {
+        let mut kept = History::new(Duration::from_secs(60));
+        let mut process = Vec::new();
+        for second in 0..=5_u32 {
+            let mut sample = sample(second.into(), Some(second as f32));
+            // Readings are never exactly a second apart.
+            sample.elapsed += if second % 2 == 0 { 0.02 } else { -0.02 };
+            let mut one = started(1, None, 5);
+            one.private = (second < 3).then_some(100);
+            process.push((sample.elapsed, one));
+            kept.push(sample, Duration::from_secs(1));
+        }
+        let (devices, range) = (Devices::default(), (0.02, 4.98));
+        let value = super::sample(&kept, &devices, range, &process, Some(2));
+        let cpu = &value["metrics"][0];
+        assert_eq!((&cpu["average"], &cpu["most"]), (&json!(2.5), &json!(5.0)));
+        let parts = cpu["intervals"].as_array().unwrap().iter();
+        let parts: Vec<_> = parts.map(|part| (&part["least"], &part["most"])).collect();
+        assert_eq!(
+            parts,
+            [
+                (&json!(0.0), &json!(2.0)),
+                (&json!(3.0), &json!(4.0)),
+                (&json!(5.0), &json!(5.0))
+            ],
+            "the last one is shorter"
+        );
+        let metrics = value["process"]["metrics"].as_array().unwrap();
+        let private = metrics.last().unwrap();
+        assert_eq!(
+            (&private["metric"], &private["average"]),
+            (&json!("private-memory"), &json!(100.0))
+        );
+        assert_eq!(private["intervals"][2]["average"], Value::Null);
+        let whole = super::sample(&kept, &devices, range, &[], None);
+        assert!(whole["metrics"][0].get("intervals").is_none());
     }
 
     #[test]

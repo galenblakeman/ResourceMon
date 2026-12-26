@@ -95,6 +95,7 @@
   "By whole hours": "정시 단위",
   "CPU above a limit": "CPU가 한도 초과",
   "CPU and GPU": "CPU 및 GPU",
+  "CPU fan": "CPU 팬",
   "CPU held back": "CPU 성능 제한",
   "CPU in the last 60 readings, all on one scale": "최근 측정값 60개의 CPU 사용량(모두 같은 눈금)",
   "CPU of the last readings. All rows have one scale.": "최근 측정값의 CPU입니다. 모든 행의 눈금이 같습니다.",

@@ -1025,13 +1025,7 @@ pub fn failures(answer: &Value) -> String {
     }
     if answer["moment_utc"].is_string() {
         text += &format!("\nAround {}:\n", local(&answer["moment_utc"]));
-        for event in items(&answer["events_around"]) {
-            text += &format!(
-                "    {}  {}\n",
-                local(&event["timestamp_utc"]),
-                sentence(&event["label"])
-            );
-        }
+        text += &events_around(answer);
     }
     text.push('\n');
     if answer["resources"].is_object() {
@@ -1040,6 +1034,14 @@ pub fn failures(answer: &Value) -> String {
         text += &format!("Resources: {}\n", whole(&answer["resources_missing"]));
     }
     text + "\n" + whole(&answer["next_check"]) + "\n"
+}
+
+fn events_around(answer: &Value) -> String {
+    let events = items(&answer["events_around"]).map(|event| {
+        let label = sentence(&event["label"]);
+        format!("    {}  {label}\n", local(&event["timestamp_utc"]))
+    });
+    events.collect()
 }
 
 pub fn diagnosis(answer: &Value) -> String {
@@ -1100,6 +1102,10 @@ pub fn diagnosis(answer: &Value) -> String {
         if let Some(average) = target["average_milliseconds"].as_f64() {
             text += &format!(", {average:.0} ms on average");
         }
+    }
+    let events = events_around(answer);
+    if !events.is_empty() {
+        text += &format!("\n\nIn the logs of the system:\n{}", events.trim_end());
     }
     text + "\n\nThis shows what was busy, not what caused a problem.\n"
 }

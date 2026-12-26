@@ -672,7 +672,7 @@ fn memory_growth() -> Result<Value, String> {
 fn history(measure: usize, duration: Duration, now: SystemTime) -> Result<Value, String> {
     let (history, devices) = detail(duration, now)?;
     let range = (-duration.as_secs_f64(), 0.0);
-    let value = report::history(&history, &devices, measure, range, first(0));
+    let value = report::history(&history, &devices, measure, range, first(0), "");
     Ok(report::now(value))
 }
 
@@ -789,21 +789,24 @@ fn collect(
 }
 
 fn sample(seconds: u32, pid: Option<u32>) -> Result<Value, String> {
-    let mut process: Vec<ProcessSample> = Vec::new();
+    let mut process: Vec<(f64, ProcessSample)> = Vec::new();
     let (recent, last) = collect(seconds, |_, snapshot| {
         let found = list(snapshot)
             .iter()
             .find(|found| Some(found.key.pid) == pid);
         // The number can go to another process.
-        let found =
-            found.filter(|found| process.first().is_none_or(|first| first.key == found.key));
-        process.extend(found.cloned());
+        let found = found.filter(|found| {
+            process
+                .first()
+                .is_none_or(|(_, first)| first.key == found.key)
+        });
+        process.extend(found.map(|found| (snapshot.system.elapsed, found.clone())));
         pid.is_none() || !process.is_empty()
     })?;
     if pid.is_some() && process.is_empty() {
         return Err("There is no process with that number.".into());
     }
-    let mut value = report::sample(&recent.history, &devices(&last), ALL, &process);
+    let mut value = report::sample(&recent.history, &devices(&last), ALL, &process, None);
     value["requested_seconds"] = seconds.into();
     Ok(report::now(value))
 }
@@ -900,7 +903,9 @@ fn processes(live: &Snapshot, chosen: &Processes) -> Value {
         descending: !matches!(chosen.sort, SortKey::Name | SortKey::Pid),
         ..Default::default()
     };
-    report::processes(live.system.time, list(live), &query, first(chosen.top))
+    let mut value = report::processes(live.system.time, list(live), &query, first(chosen.top));
+    report::explain_traffic(&mut value, list(live), resourcemon_collectors::no_traffic);
+    value
 }
 
 /// The first rows of a list, or all for zero.
@@ -934,7 +939,16 @@ fn slowness(
         return Err("--app is only for freeze and crash. For a slow app use details.".into());
     }
     match (at, file) {
-        (Some(at), _) => diagnosis::past(&Saved::open()?, at, now),
+        (Some(at), _) => {
+            let events = match now.duration_since(at) {
+                Ok(ago) if ago <= 90 * DAY => resourcemon_collectors::events(
+                    ago + diagnosis::NEARBY,
+                    ago.saturating_sub(diagnosis::NEARBY),
+                ),
+                _ => None,
+            };
+            diagnosis::past_with_events(&Saved::open()?, at, now, events.as_ref())
+        }
         (None, Some(file)) => diagnosis::incident(recording(file)?),
         (None, None) => {
             let (recent, last) = collect(5, |_, _| true)?;

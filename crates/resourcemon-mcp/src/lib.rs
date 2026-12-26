@@ -84,7 +84,7 @@ fn permit(from: &Semaphore) -> Result<SemaphorePermit<'_>, String> {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct ListProcesses {
-    /// cpu (default), memory, gpu, io, threads, handles, gpu-memory, name or pid
+    /// cpu (default), memory, gpu, io, network, threads, handles, gpu-memory, name or pid
     sort: Option<String>,
     /// Part of a name or of a process ID, at most 256 characters
     filter: Option<String>,
@@ -107,13 +107,18 @@ struct ProcessDetails {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct NetworkConnections {
+    /// Only this process
+    pid: Option<u32>,
+    /// start_token of that process from an earlier answer, to be sure that it is still the same
+    start_token: Option<String>,
     /// Part of a program's name or of a process ID, at most 256 characters
     filter: Option<String>,
     /// Where to go on, from next_offset
     offset: Option<usize>,
     /// 1 to 200 programs, default 50
     limit: Option<usize>,
-    /// Also list each connection with its addresses, which tell who this computer talks to. Default false
+    /// Also list each connection with its addresses, which tell who this computer talks to, so ask the
+    /// user first. Default false
     include_endpoints: Option<bool>,
 }
 
@@ -147,7 +152,7 @@ struct ListServices {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct Usage {
-    /// cpu-time, io, gpu-time, processes or last-active. Default cpu-time
+    /// cpu-time, io, network, gpu-time, processes or last-active. Default cpu-time
     sort: Option<String>,
     /// Part of a program name, at most 256 characters
     filter: Option<String>,
@@ -167,7 +172,7 @@ struct UsageHistory {
     start_date: Option<String>,
     /// The last day, at most 35 days with the first. Default: the same as start_date
     end_date: Option<String>,
-    /// cpu-time, io, gpu-time, processes or last-active. Default cpu-time
+    /// cpu-time, io, network, gpu-time, processes or last-active. Default cpu-time
     sort: Option<String>,
     /// Part of a program name, at most 256 characters
     filter: Option<String>,
@@ -195,7 +200,9 @@ struct StartupApps {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct DetailedHistory {
-    /// cpu, memory, disk, second-disk, network, gpu, or a metric name such as disk_response_milliseconds
+    /// cpu, memory, disk, second-disk, network, gpu, or a metric name such as disk_response_milliseconds,
+    /// cpu_temperature_celsius, cpu_fan_rpm, or cpu_limited_percent and gpu_hot_percent for the share of the time that
+    /// the CPU was held back and the GPU was at its temperature limit. A wrong name is answered with all of them
     metric: String,
     /// Such as 2026-01-31T08:30:00Z. At most one hour ago
     start_utc: String,
@@ -207,6 +214,9 @@ struct DetailedHistory {
     limit: Option<usize>,
     /// 0 to 5 programs for each sample, default 3
     top: Option<usize>,
+    /// Only programs with this in their name, at least 3 for each sample. A sample keeps the eight busiest for each
+    /// resource, so a program that is missing in it was not idle for sure
+    program: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -241,7 +251,7 @@ struct ResourceTrends {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct TrendSummary {
-    /// 1 to 14 different metrics, as in get_detailed_history
+    /// 1 to 22 different metrics, as in get_detailed_history
     metrics: Vec<String>,
     /// 1 to 168, default 24
     hours: Option<i64>,
@@ -285,6 +295,9 @@ struct ReadIncident {
     limit: Option<usize>,
     /// 0 to 10 programs, default 3
     top: Option<usize>,
+    /// Only programs with this in their name, at least 3 for each sample. A sample keeps the eight busiest for each
+    /// resource, so a program that is missing in it was not idle for sure
+    program: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -293,6 +306,8 @@ struct ReadIncident {
 struct SamplePerformance {
     /// 1 to 60, default 10
     duration_seconds: Option<u32>,
+    /// Also tell what happened in each so many seconds, 1 to 10. The last interval can be shorter. Default: only the whole
+    interval_seconds: Option<u32>,
     /// Also measure this process
     pid: Option<u32>,
     /// start_token of that process from an earlier answer, to be sure that it is still the same
@@ -313,6 +328,9 @@ struct PerformanceHistory {
     limit: Option<usize>,
     /// 0 to 5 programs for each sample, default 0
     top: Option<usize>,
+    /// Only programs with this in their name, at least 3 for each sample. A sample keeps the eight busiest for each
+    /// resource, so a program that is missing in it was not idle for sure
+    program: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -402,11 +420,13 @@ struct Diagnose {
     symptom: Option<String>,
     /// Only for freeze and crash: apps with this in their name
     app: Option<String>,
-    /// When it happened, such as 2026-01-31T08:30:00Z, at most seven days ago, or 90 days for freeze and crash.
-    /// Default: now, or the last failures
+    /// When it happened, such as 2026-01-31T08:30:00Z, at most 90 days ago. Readings older than seven days are only in
+    /// saved incidents, which are searched too. Default: now, or the last failures
     at_utc: Option<String>,
     /// An incident instead, as in read_incident_bundle
     file: Option<String>,
+    /// false leaves out the names of apps, modules and devices, for a report that the user passes on. Default true
+    include_names: Option<bool>,
 }
 
 fn within<T: PartialOrd + std::fmt::Display>(
@@ -548,18 +568,20 @@ where
             descending: !matches!(sort, SortKey::Name | SortKey::Pid),
             ..Default::default()
         };
-        Ok(report::processes(
-            live.system.time,
-            list(&live),
-            &query,
-            page,
-        ))
+        let mut value = report::processes(live.system.time, list(&live), &query, page);
+        report::explain_traffic(&mut value, list(&live), resourcemon_collectors::no_traffic);
+        Ok(value)
     }
 
     async fn process(&self, asked: ProcessDetails) -> Result<Value, String> {
         let live = self.live.snapshot().await?;
         let token = asked.start_token.as_deref();
-        report::details(live.system.time, list(&live), asked.pid, token)
+        let mut value = report::details(live.system.time, list(&live), asked.pid, token)?;
+        let key = report::lifetime(list(&live), asked.pid, token)?.key;
+        value["process"]["started_utc"] =
+            json!(resourcemon_collectors::started(key).map(format::utc));
+        report::explain_traffic(&mut value, list(&live), resourcemon_collectors::no_traffic);
+        Ok(value)
     }
 
     async fn signature(&self, asked: ProcessDetails) -> Result<Value, String> {
@@ -580,10 +602,18 @@ where
             limit: within("limit", asked.limit, 50, 1..=200)?,
             top: 0,
         };
+        if asked.pid.is_none() && asked.start_token.is_some() {
+            return Err("start_token needs a pid.".into());
+        }
         let live = self.live.snapshot().await?;
         let endpoints = asked.include_endpoints.unwrap_or(false);
+        let mut connections = connections()?;
+        if let Some(pid) = asked.pid {
+            report::lifetime(list(&live), pid, asked.start_token.as_deref())?;
+            connections.list.retain(|one| one.pid == Some(pid));
+        }
         Ok(report::connections(
-            &connections()?,
+            &connections,
             list(&live),
             &filter,
             page,
@@ -667,6 +697,10 @@ where
         if asked.pid.is_none() && asked.start_token.is_some() {
             return Err("start_token needs a pid.".into());
         }
+        let interval = asked
+            .interval_seconds
+            .map(|seconds| within("interval_seconds", Some(seconds), 1, 1..=10))
+            .transpose()?;
         let _permit = permit(&self.sampling)?;
         let first = self.live.snapshot().await?;
         let key = match asked.pid {
@@ -690,14 +724,14 @@ where
                 let found = list(snapshot)
                     .iter()
                     .find(|process| Some(process.key) == key);
-                process.extend(found.cloned());
+                process.extend(found.map(|found| (snapshot.system.elapsed, found.clone())));
             })
             .await?;
         let settings = self.monitoring();
         let mut value = self.live.recent(|recent| {
             let none = SystemSample::default();
             let devices = Devices::new(&settings, recent.history.latest().unwrap_or(&none));
-            report::sample(&recent.history, &devices, range, &process)
+            report::sample(&recent.history, &devices, range, &process, interval)
         });
         value["requested_seconds"] = json!(seconds);
         Ok(report::now(value))
@@ -712,6 +746,7 @@ where
             limit: within("limit", asked.limit, 120, 1..=120)?,
             top: within("top", asked.top, 0, 0..=5)?,
         };
+        let program = filter(asked.program.clone())?;
         let settings = self.monitoring();
         let value = self.live.recent(|recent| {
             let latest = recent.history.latest()?;
@@ -721,7 +756,7 @@ where
                     .map_or(0.0, |time| seconds_since(SystemTime::now(), time));
             let range = (now - f64::from(seconds), f64::INFINITY);
             let devices = Devices::new(&settings, latest);
-            let value = report::history(&recent.history, &devices, measure, range, page);
+            let value = report::history(&recent.history, &devices, measure, range, page, &program);
             (value["observations"] != 0).then_some(value)
         });
         value.map(report::now).ok_or_else(|| {
@@ -809,6 +844,15 @@ where
     }
 
     async fn diagnose(&self, asked: Diagnose) -> Result<Value, String> {
+        let names = asked.include_names.unwrap_or(true);
+        let mut value = self.diagnosis(asked).await?;
+        if !names {
+            diagnosis::without_names(&mut value);
+        }
+        Ok(value)
+    }
+
+    async fn diagnosis(&self, asked: Diagnose) -> Result<Value, String> {
         let freezes = match asked.symptom.as_deref().map(str::trim) {
             None | Some("slow") if asked.app.is_some() => {
                 return Err(
@@ -866,7 +910,16 @@ where
         match (at, file) {
             (Some(_), Some(_)) => Err("Use either at_utc or file.".into()),
             (Some(at), None) => {
-                diagnosis::past(&self.saved()?, format::from_utc(&at)?, SystemTime::now())
+                let (at, now) = (format::from_utc(&at)?, SystemTime::now());
+                let ago = now.duration_since(at);
+                let ago = ago.map_err(|_| "at_utc is in the future.")?;
+                if ago > 90 * DAY {
+                    return Err("at_utc must be at most 90 days ago.".into());
+                }
+                let since = ago + diagnosis::NEARBY;
+                let events = Self::events(since, ago.saturating_sub(diagnosis::NEARBY)).await;
+                let events = events.ok();
+                diagnosis::past_with_events(&self.saved()?, at, now, events.as_ref())
             }
             (None, Some(file)) => diagnosis::incident(recording(&self.file(&file)?)?),
             (None, None) => {
@@ -971,6 +1024,7 @@ where
             limit: within("limit", asked.limit, 30, 1..=30)?,
             top: within("top", asked.top, 3, 0..=5)?,
         };
+        let program = filter(asked.program.clone())?;
         let now = SystemTime::now();
         let start = format::from_utc(&asked.start_utc)?;
         let end = time_or(asked.end_utc.as_deref(), now)?;
@@ -979,7 +1033,7 @@ where
         }
         let (history, devices) = self.saved()?.detail(start, now)?;
         let range = (seconds_since(start, now), seconds_since(end, now));
-        let mut value = report::history(&history, &devices, measure, range, page);
+        let mut value = report::history(&history, &devices, measure, range, page, &program);
         if value["observations"] == 0 {
             value["note"] =
                 json!("Nothing was recorded then. Detail is kept for at most one hour.");
@@ -1067,6 +1121,7 @@ where
     fn incident(&self, asked: &ReadIncident) -> Result<Value, String> {
         let limit = within("limit", asked.limit, 31, 1..=120)?;
         let top = within("top", asked.top, 3, 0..=10)?;
+        let program = filter(asked.program.clone())?;
         let recording = recording(&self.file(&asked.file)?)?;
         let (header, history, devices) = captures::review(recording);
         let (subject, moment) = report::subject(&header);
@@ -1096,7 +1151,7 @@ where
         let mut value = report::incident(&header);
         value["moment"] =
             report::moment(&history, &devices, measure, at, top).unwrap_or(Value::Null);
-        value["history"] = report::history(&history, &devices, measure, range, page);
+        value["history"] = report::history(&history, &devices, measure, range, page, &program);
         value["windows_events"] = report::incident_events(&header, 100);
         Ok(report::now(value))
     }
@@ -1114,13 +1169,14 @@ where
         reply(self.snapshot().await)
     }
 
-    /// Processes with what they use, the busiest first. cpu_percent is the share of all processors together.
+    /// Processes with what they use, the busiest first. cpu_percent is the share of all processors together. Also what
+    /// each sends and receives, or in traffic_note why that is unknown.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn list_processes(&self, asked: Parameters<ListProcesses>) -> CallToolResult {
         reply(self.processes(asked.0).await)
     }
 
-    /// One process, with its publisher, version and what started it.
+    /// One process, with its publisher, version, when it started and what started it.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_process_details(&self, asked: Parameters<ProcessDetails>) -> CallToolResult {
         reply(self.process(asked.0).await)
@@ -1149,13 +1205,14 @@ where
     }
 
     /// What each program used while this server collected readings, which it does during requests and for 30 seconds
-    /// after the last one. Includes programs that ended. For longer times use get_usage_history.
+    /// after the last one, also what it sent and received. Includes programs that ended. For longer times use
+    /// get_usage_history.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_usage(&self, asked: Parameters<Usage>) -> CallToolResult {
         reply(self.usage(asked.0).await)
     }
 
-    /// What each program used in the last hours or on past days, up to 35, while the app ran. cpu_seconds are of one
+    /// What each program used, sent and received in the last hours or on past days, up to 35, while the app ran. cpu_seconds are of one
     /// logical processor. The hours are whole, so a range can begin and end up to an hour off.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_usage_history(&self, asked: Parameters<UsageHistory>) -> CallToolResult {
@@ -1178,9 +1235,9 @@ where
     }
 
     /// The first tool for a computer that is slow, freezes or crashes. Tells which resources are at their limit now, or
-    /// were at a time or in an incident, with the programs that used them most. For freeze and crash also what the logs
-    /// of Windows say about apps that failed, and what else happened around the last time. Also whether the addresses
-    /// that the user chose answered then, if the app asked them. They are numbered.
+    /// were at a time or in an incident, with the programs that used them most. For a past time also what the logs of
+    /// Windows say about it, and for freeze and crash which apps failed and what else happened around the last time. Also
+    /// whether the addresses that the user chose answered then, if the app asked them. They are numbered.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn diagnose_system(&self, asked: Parameters<Diagnose>) -> CallToolResult {
         reply(self.diagnose(asked.0).await)
@@ -1321,7 +1378,7 @@ where
         reply(self.memory_growth().await)
     }
 
-    /// Whether the app saves history, and which times it covers.
+    /// Whether the app saves history, which times it covers, and how much of the last hour was observed.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_recorder_status(&self) -> CallToolResult {
         reply(
@@ -1542,6 +1599,7 @@ mod tests {
             (&json!(300), &json!(20))
         );
         assert!(!all.to_string().contains("somebody"));
+        assert!(all["traffic_note"].is_string(), "{all}");
         let most = json!({ "limit": 200, "sort": "pid", "filter": "P" });
         let most = client.call("list_processes", most).await.unwrap();
         assert_eq!(most["processes"].as_array().unwrap().len(), 200);
@@ -1650,6 +1708,9 @@ mod tests {
                 json!({ "duration_seconds": 1, "pid": 999 }),
             ),
             ("sample_performance", json!({ "start_token": "1" })),
+            ("sample_performance", json!({ "interval_seconds": 11 })),
+            ("get_network_connections", json!({ "start_token": "1" })),
+            ("get_network_connections", json!({ "pid": 999 })),
             ("record_incident", json!({ "duration_seconds": 301 })),
             ("record_incident", json!({ "file": "a.rmincident" })),
             (
@@ -1676,6 +1737,10 @@ mod tests {
             (
                 "diagnose_system",
                 json!({ "at_utc": "2999-01-01T00:00:00Z" }),
+            ),
+            (
+                "diagnose_system",
+                json!({ "at_utc": "2020-01-01T00:00:00Z" }),
             ),
             (
                 "diagnose_system",
@@ -1750,18 +1815,22 @@ mod tests {
         assert_eq!(compared["first"]["average"], 95.0);
         assert_eq!(compared["change_second_minus_first"]["average"], 0.0);
 
-        let sample = json!({ "duration_seconds": 1, "pid": 7 });
+        let sample = json!({ "duration_seconds": 1, "pid": 7, "interval_seconds": 1 });
         let sample = client.call("sample_performance", sample).await.unwrap();
         assert_eq!(
             (&sample["process"]["name"], &sample["observations"]),
             (&json!("p7"), &json!(2))
         );
+        assert_eq!(sample["metrics"][1]["intervals"][0]["average"], 95.0);
         let history = json!({ "metric": "memory" });
         let history = client
             .call("get_performance_history", history)
             .await
             .unwrap();
         assert_eq!(history["average"], 95.0);
+        let followed = json!({ "metric": "memory", "program": "x".repeat(257) });
+        let followed = client.call("get_performance_history", followed).await;
+        assert!(followed.is_err(), "the name is too long");
         let of_file = json!({ "file": second });
         for asked in [json!({}), of_file] {
             let found = client.call("diagnose_system", asked).await.unwrap();
@@ -1822,6 +1891,8 @@ mod tests {
             assert_eq!(found["matching"], 0, "{found}");
             assert!(found["resources_missing"].is_string(), "{found}");
         }
+        let asked = json!({ "symptom": "crash", "app": none, "include_names": false });
+        assert!(client.call("diagnose_system", asked).await.is_ok());
         // A freeze that goes on is looked at now.
         let asked = json!({ "symptom": "freeze" });
         let found = client.call("diagnose_system", asked).await.unwrap();
@@ -1889,6 +1960,9 @@ mod tests {
         let history = client.call("get_detailed_history", asked).await.unwrap();
         assert_eq!(history["peak"], 99.0);
         assert_eq!(history["points"].as_array().unwrap().len(), 5);
+        let asked = json!({ "metric": "cpu", "start_utc": start, "program": "absent" });
+        let followed = client.call("get_detailed_history", asked).await.unwrap();
+        assert_eq!(followed["program_observations"], 0);
         let moment = json!({ "metric": "cpu" });
         let moment = client.call("compare_around_moment", moment).await.unwrap();
         assert_eq!(moment["value"], 99.0);
@@ -1933,6 +2007,7 @@ mod tests {
         );
         let status = client.call("get_recorder_status", json!({})).await.unwrap();
         assert_eq!(status["has_recent_observations"], true);
+        assert!(status["last_hour_coverage_percent"].is_number(), "{status}");
 
         let list = client
             .call("list_incident_bundles", json!({}))

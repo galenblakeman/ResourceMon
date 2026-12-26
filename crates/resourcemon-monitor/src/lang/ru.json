@@ -95,6 +95,7 @@
   "By whole hours": "По целым часам",
   "CPU above a limit": "CPU выше предела",
   "CPU and GPU": "CPU и GPU",
+  "CPU fan": "Вентилятор процессора",
   "CPU held back": "Процессор ограничен",
   "CPU in the last 60 readings, all on one scale": "CPU за последние 60 показаний, все в одном масштабе",
   "CPU of the last readings. All rows have one scale.": "ЦП по последним показаниям. У всех строк один масштаб.",

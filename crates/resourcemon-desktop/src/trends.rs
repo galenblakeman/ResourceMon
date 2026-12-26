@@ -23,7 +23,7 @@ use crate::{
     export, format, pictures,
     resources::{Devices, Resource},
     theme,
-    widgets::{Unit, drawn_button, round_up, select},
+    widgets::{QUARTERS, Unit, drawn_button, labels_width, round_up, select},
 };
 use crate::{
     lang::{self, tr},
@@ -305,7 +305,6 @@ impl TrendView {
         let palette = theme::palette(ui);
         let size = vec2(ui.available_width(), height);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        let area = Rect::from_min_max(rect.min + vec2(64.0, 8.0), rect.max - vec2(8.0, 24.0));
         let selected = self.selected.and_then(|index| self.trends.get(index));
         let what = selected.map(|trend| describe(trend, part));
         response.widget_info(|| {
@@ -314,24 +313,32 @@ impl TrendView {
                 .unwrap_or_else(|| tr("No minute is selected").into());
             WidgetInfo::labeled(Role::Image, true, tf!("Trend graph. {what}", what))
         });
-        if !area.is_positive() {
-            return;
-        }
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-        painter.rect_filled(area, 0, palette.card);
-        let line = Stroke::new(1.0, palette.border);
         let font = FontId::proportional(12.0);
         let from = self.until - self.days * 24 * 60;
         let minutes = (self.until + 1 - from) as f32;
         let peak = self.trends.iter().map(|trend| trend.most);
         let top = top(part, peak.fold(0.0, f64::max));
+        let value = |part_of: f32| format::short(text(part, top * f64::from(part_of)));
+        let left = labels_width(&painter, QUARTERS.map(value));
+        let area = Rect::from_min_max(rect.min + vec2(left, 8.0), rect.max - vec2(8.0, 24.0));
+        if !area.is_positive() {
+            return;
+        }
+        painter.rect_filled(area, 0, palette.card);
+        let line = Stroke::new(1.0, palette.border);
         for quarter in 0..=4_u8 {
             let part_of = f32::from(quarter) / 4.0;
             let y = area.bottom() - area.height() * part_of;
             painter.hline(area.x_range(), y, line);
-            let value = format::short(text(part, top * f64::from(part_of)));
             let at = pos2(area.left() - 6.0, y);
-            painter.text(at, Align2::RIGHT_CENTER, value, font.clone(), palette.weak);
+            painter.text(
+                at,
+                Align2::RIGHT_CENTER,
+                value(part_of),
+                font.clone(),
+                palette.weak,
+            );
             let x = area.left() + area.width() * part_of;
             painter.vline(x, area.y_range(), line);
             let at = time((from * 60_000) + (f64::from(minutes * part_of) * 6e4) as i64);

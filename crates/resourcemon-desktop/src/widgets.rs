@@ -453,6 +453,19 @@ pub fn actions_switch(ui: &mut Ui, hidden: &mut bool) {
     });
 }
 
+/// Where the scale of a graph has labels.
+pub const QUARTERS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+
+/// What a graph needs on its left for the widest of these labels of its scale.
+pub fn labels_width(painter: &egui::Painter, labels: impl IntoIterator<Item = String>) -> f32 {
+    let font = egui::FontId::proportional(12.0);
+    let width = |text| {
+        let text = painter.layout_no_wrap(text, font.clone(), Color32::PLACEHOLDER);
+        text.size().x
+    };
+    labels.into_iter().map(width).fold(0.0, f32::max).ceil() + 10.0
+}
+
 /// What stays of the bar below a list when it is hidden: what is selected, and the way back.
 pub fn actions_strip(ui: &mut Ui, title: &str, details: &str, hidden: &mut bool) {
     let palette = theme::palette(ui);

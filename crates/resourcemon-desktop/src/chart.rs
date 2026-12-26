@@ -12,14 +12,14 @@ use eframe::egui::{
     text::{LayoutJob, TextWrapping},
     vec2,
 };
-use resourcemon_core::{App, DiskSample, History, SortKey, SystemSample};
+use resourcemon_core::{App, History, SortKey, SystemSample};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     format,
     resources::{Devices, Resource},
     theme::{self, Palette},
-    widgets::{Unit, round_up},
+    widgets::{QUARTERS, Unit, labels_width, round_up},
 };
 use crate::{
     lang::{mark, tr},
@@ -35,6 +35,16 @@ const DEGREES_APART: f64 = 18.0;
 const TOP: usize = 5;
 /// The width of one column of the heatmap and of the Top processes chart.
 const COLUMN: f32 = 2.0;
+
+/// Between the labels on the left and the chart.
+const GAP: f32 = 8.0;
+
+/// The lowest row with room for its scale below its name.
+const WITH_SCALE: f32 = 28.0;
+
+fn percent(part: f32) -> String {
+    format!("{:.0}%", 100.0 * part)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -182,6 +192,14 @@ struct Trace<'a> {
     metric: Metric<'a>,
 }
 
+/// A graph of a disk below the one of its use.
+struct Detail<'a> {
+    name: &'static str,
+    scale: String,
+    top: f64,
+    metrics: Vec<Metric<'a>>,
+}
+
 /// A row of the chart with its name on the left.
 struct Lane {
     area: Rect,
@@ -216,11 +234,6 @@ impl<'a> Chart<'a> {
             .until
             .or(self.history.latest().map(|sample| sample.elapsed))
             .unwrap_or(0.0);
-        let left = match self.kind {
-            ChartKind::Overlay | ChartKind::Temperature => 46.0,
-            ChartKind::LogicalProcessors => 8.0,
-            _ => 88.0,
-        };
         let above = if self.kind == ChartKind::TopProcesses {
             28.0
         } else {
@@ -228,7 +241,7 @@ impl<'a> Chart<'a> {
         };
         let mut plot = Plot {
             painter: ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())),
-            area: Rect::from_min_max(rect.min + vec2(left, above), rect.max - vec2(10.0, 26.0)),
+            area: Rect::from_min_max(rect.min + vec2(GAP, above), rect.max - vec2(10.0, 26.0)),
             from: to - self.seconds,
             to,
             palette: self.palette,
@@ -250,7 +263,6 @@ impl<'a> Chart<'a> {
         if !plot.area.is_positive() {
             return None;
         }
-        self.time_axis(&plot, review.paused());
         let drawn = if self.kind == ChartKind::TopProcesses {
             self.top_processes(&mut plot, rect, &mut review.slots)
         } else if self.kind == ChartKind::LogicalProcessors {
@@ -259,14 +271,15 @@ impl<'a> Chart<'a> {
             plot.message(tr("No resource is chosen in the chart options."));
             Drawn::default()
         } else if self.kind == ChartKind::Temperature {
-            self.temperature(&plot)
+            self.temperature(&mut plot)
         } else if self.kind == ChartKind::Overlay {
-            self.overlay(&plot)
+            self.overlay(&mut plot)
         } else if self.kind == ChartKind::Focus {
-            self.focus(&plot, warmth)
+            self.focus(&mut plot, warmth)
         } else {
-            self.lanes(&plot)
+            self.lanes(&mut plot)
         };
+        self.time_axis(&plot, review.paused());
         plot.flags(&drawn, self.marks);
         if let Some(sample) = review.selected.and_then(|at| self.history.nearest(at)) {
             plot.mark(&drawn, sample, true);
@@ -343,8 +356,9 @@ impl<'a> Chart<'a> {
     }
 
     /// Every resource in one plot. Percentages share its scale, and each rate has its own.
-    fn overlay(&self, plot: &Plot<'_>) -> Drawn<'a> {
-        plot.guides(plot.area, |part| format!("{:.0}%", 100.0 * part));
+    fn overlay(&self, plot: &mut Plot<'_>) -> Drawn<'a> {
+        plot.make_room([percent(1.0)]);
+        plot.guides(plot.area, percent);
         // More than two of them stack into a gray film.
         let wash = if self.shown.len() <= 2 { 0.10 } else { 0.0 };
         let mut traces = Vec::new();
@@ -372,7 +386,7 @@ impl<'a> Chart<'a> {
     }
 
     /// Every temperature on one scale, which reaches from below the lowest to above the highest.
-    fn temperature(&self, plot: &Plot<'_>) -> Drawn<'a> {
+    fn temperature(&self, plot: &mut Plot<'_>) -> Drawn<'a> {
         let devices = self.devices;
         let known = |resource: Resource| {
             let samples = self.history.between(plot.from, plot.to);
@@ -389,9 +403,9 @@ impl<'a> Chart<'a> {
         }
         // A quarter of the scale is at least ten degrees, so that small changes stay small.
         let span = (most - least).max(40.0);
-        plot.guides(plot.area, |part| {
-            format::temperature(Some((least + span * f64::from(part)) as f32))
-        });
+        let degrees = |part| format::temperature(Some((least + span * f64::from(part)) as f32));
+        plot.make_room(QUARTERS.map(degrees));
+        plot.guides(plot.area, degrees);
         let traces: Vec<Trace<'a>> = warm
             .iter()
             .map(|resource| {
@@ -427,9 +441,17 @@ impl<'a> Chart<'a> {
     }
 
     /// One row for each resource, as lines or as shades.
-    fn lanes(&self, plot: &Plot<'_>) -> Drawn<'a> {
-        plot.surface(plot.area);
+    fn lanes(&self, plot: &mut Plot<'_>) -> Drawn<'a> {
         let height = plot.area.height() / self.shown.len() as f32;
+        let names = self.shown.iter().map(|one| self.devices.name(*one));
+        let scales = self.shown.iter().filter(|_| height >= WITH_SCALE);
+        let scales = scales.map(|one| {
+            let top = self.trace(plot, plot.area, *one, 0.0).top;
+            self.devices.unit(*one).scale(top)
+        });
+        let labels: Vec<String> = names.chain(scales).collect();
+        plot.make_room(labels);
+        plot.surface(plot.area);
         let mut traces = Vec::new();
         for (row, resource) in self.shown.iter().enumerate() {
             let top = plot.area.top() + height * row as f32;
@@ -477,7 +499,7 @@ impl<'a> Chart<'a> {
 
     /// One large resource with what else is known about it, and the others in small rows below.
     /// The temperature has a scale of its own on the right, from the first to the second value of `warmth`.
-    fn focus(&self, plot: &Plot<'_>, warmth: Option<[f64; 2]>) -> Drawn<'a> {
+    fn focus(&self, plot: &mut Plot<'_>, warmth: Option<[f64; 2]>) -> Drawn<'a> {
         let Some(resource) = self.focused() else {
             return Drawn::default();
         };
@@ -488,14 +510,33 @@ impl<'a> Chart<'a> {
             .filter(|other| *other != resource)
             .collect();
         let disk = matches!(resource, Resource::Disk | Resource::SecondDisk);
+        let devices = self.devices;
+        let details = if disk {
+            self.disk_details(plot, resource)
+        } else {
+            Vec::new()
+        };
+        let unit = devices.unit(resource);
+        let top = self.trace(plot, plot.area, resource, 0.0).top;
+        let value = |part: f32| match unit {
+            Unit::Percent | Unit::Share => percent(part),
+            Unit::Rate => format::short(unit.text(top * f64::from(part))),
+        };
+        let names = others.iter().map(|other| devices.name(*other));
+        // The rows below the large graph. Those with details are twice as high.
+        let height = plot.area.height() * 0.41 / (details.len() * 2 + others.len()).max(1) as f32;
+        let scales = details.iter().filter(|_| height * 2.0 >= WITH_SCALE);
+        let scales = scales.map(|detail| detail.scale.clone());
+        let titles = details.iter().map(|detail| detail.name.to_owned());
+        let labels = names.chain(scales).chain(titles);
+        let labels: Vec<String> = labels.chain(QUARTERS.map(value)).collect();
+        plot.make_room(labels);
         let mut main = plot.area;
         if disk || !others.is_empty() {
             main.set_height(main.height() * 0.55);
         }
 
-        let devices = self.devices;
         let color = self.palette.chart.of(resource);
-        let unit = devices.unit(resource);
         let mut first = self.trace(plot, main, resource, 0.10);
         first.dashed = false;
         let mut traces = Vec::new();
@@ -552,11 +593,7 @@ impl<'a> Chart<'a> {
             traces.pop();
             legend.clear();
         }
-        let top = traces[0].top;
-        plot.guides(main, |part| match unit {
-            Unit::Percent | Unit::Share => format!("{:.0}%", 100.0 * part),
-            Unit::Rate => format::short(unit.text(top * f64::from(part))),
-        });
+        plot.guides(main, value);
 
         let mut end = main.right();
         if let Some([least, most]) = warmth {
@@ -592,18 +629,7 @@ impl<'a> Chart<'a> {
             }
         }
 
-        // The rows below: details of a disk at twice the height, then the other resources.
-        let response: Metric<'a> =
-            Box::new(move |sample| devices.disk(resource, sample)?.response_ms);
-        let samples = self.history.between(plot.from, plot.to);
-        // Only Windows tells it.
-        let slowest = samples.filter_map(&response).reduce(f64::max);
-        let details = match slowest {
-            _ if !disk => 0,
-            None => 1,
-            Some(_) => 2,
-        };
-        let height = plot.area.height() * 0.41 / (details * 2 + others.len()).max(1) as f32;
+        // The rows below: details of a disk, then the other resources.
         let mut y = plot.area.top() + plot.area.height() * 0.59;
         let mut row = |height: f32| {
             let area = Rect::from_x_y_ranges(plot.area.x_range(), y..=y + height);
@@ -612,32 +638,18 @@ impl<'a> Chart<'a> {
             area
         };
         if disk {
-            let read: Metric<'a> = Box::new(move |sample| devices.disk(resource, sample)?.read);
-            let write: Metric<'a> = Box::new(move |sample| devices.disk(resource, sample)?.write);
-            let both: Metric<'_> = Box::new(|sample| {
-                devices
-                    .disk(resource, sample)
-                    .and_then(DiskSample::throughput)
-            });
-            let top = self.top(plot, Unit::Rate, &both);
-            let mut rows = vec![("I/O", Unit::Rate.scale(top), top, vec![read, write])];
-            if let Some(slowest) = slowest {
-                let slowest = round_up(slowest.max(1.0));
-                let scale = format!("0–{slowest} ms");
-                rows.push((tr("Response"), scale, slowest, vec![response]));
-            }
-            for (name, scale, top, metrics) in rows {
+            for detail in details {
                 let area = row(height * 2.0);
                 plot.lane(&Lane {
                     area,
-                    name: name.into(),
-                    scale: Some(scale),
+                    name: detail.name.into(),
+                    scale: Some(detail.scale),
                     color: self.palette.text,
                 });
-                for (index, metric) in metrics.into_iter().enumerate() {
+                for (index, metric) in detail.metrics.into_iter().enumerate() {
                     traces.push(Trace {
                         area: area.shrink2(vec2(0.0, 3.0)),
-                        top,
+                        top: detail.top,
                         color,
                         dashed: index == 1,
                         width: LINE,
@@ -673,6 +685,35 @@ impl<'a> Chart<'a> {
             graphs: vec![plot.area],
             traces,
         }
+    }
+
+    /// What the Focus chart shows of a disk below its use.
+    fn disk_details(&self, plot: &Plot<'_>, disk: Resource) -> Vec<Detail<'a>> {
+        let devices = self.devices;
+        let both: Metric<'_> = Box::new(move |sample| devices.disk(disk, sample)?.throughput());
+        let top = self.top(plot, Unit::Rate, &both);
+        let mut details = vec![Detail {
+            name: "I/O",
+            scale: Unit::Rate.scale(top),
+            top,
+            metrics: vec![
+                Box::new(move |sample| devices.disk(disk, sample)?.read),
+                Box::new(move |sample| devices.disk(disk, sample)?.write),
+            ],
+        }];
+        let response: Metric<'a> = Box::new(move |sample| devices.disk(disk, sample)?.response_ms);
+        let samples = self.history.between(plot.from, plot.to);
+        // Only Windows tells it.
+        if let Some(slowest) = samples.filter_map(&response).reduce(f64::max) {
+            let top = round_up(slowest.max(1.0));
+            details.push(Detail {
+                name: tr("Response"),
+                scale: format!("0–{top} ms"),
+                top,
+                metrics: vec![response],
+            });
+        }
+        details
     }
 
     /// A grid with a small graph for each logical processor.
@@ -808,7 +849,7 @@ impl<'a> Chart<'a> {
             return Drawn::default();
         }
 
-        let parts = self.stacks(plot, key, slots);
+        let mut parts = self.stacks(plot, key, slots);
         let peak = parts.iter().flatten().map(|(_, stack)| stack[TOP + 1]);
         let peak = peak.fold(0.0, f64::max);
         let top = match key {
@@ -817,9 +858,14 @@ impl<'a> Chart<'a> {
             _ if peak <= 0.0 => 1e6,
             _ => scale(peak),
         };
-        plot.guides(plot.area, |part| {
-            format::short(usage_text(key, Some(top * f64::from(part))))
-        });
+        let value = |part| format::short(usage_text(key, Some(top * f64::from(part))));
+        let before = plot.area;
+        plot.make_room(QUARTERS.map(value));
+        // The parts were made for the whole width.
+        for (x, _) in parts.iter_mut().flatten() {
+            *x = egui::remap(*x, before.x_range(), plot.area.x_range());
+        }
+        plot.guides(plot.area, value);
         if ranking.is_empty() {
             plot.message(tr("No process activity in this range."));
         }
@@ -1150,6 +1196,11 @@ impl Plot<'_> {
         self.text(at, Align2::CENTER_CENTER, text.into(), self.palette.weak);
     }
 
+    /// Moves the left edge as far as the widest of these labels needs. A longer name is cut.
+    fn make_room(&mut self, labels: impl IntoIterator<Item = String>) {
+        self.area.min.x += labels_width(&self.painter, labels).min(88.0) - GAP;
+    }
+
     /// The background with lines at every quarter of the time.
     fn surface(&self, area: Rect) {
         self.painter.rect_filled(area, 0, self.palette.card);
@@ -1187,7 +1238,7 @@ impl Plot<'_> {
         };
         for quarter in (0..=4_u8).step_by(every) {
             let part = f32::from(quarter) / 4.0;
-            let at = pos2(area.left() - 8.0, area.bottom() - area.height() * part);
+            let at = pos2(area.left() - GAP, area.bottom() - area.height() * part);
             self.text(at, Align2::RIGHT_CENTER, text(part), self.palette.weak);
         }
     }
@@ -1196,8 +1247,9 @@ impl Plot<'_> {
         let line = Stroke::new(1.0, self.palette.border);
         self.painter
             .hline(lane.area.x_range(), lane.area.top(), line);
-        let at = lane.area.left_center() - vec2(8.0, 0.0);
-        let scale = lane.scale.as_ref().filter(|_| lane.area.height() >= 28.0);
+        let at = lane.area.left_center() - vec2(GAP, 0.0);
+        let scale = lane.scale.as_ref();
+        let scale = scale.filter(|_| lane.area.height() >= WITH_SCALE);
         let Some(scale) = scale else {
             // Low rows get smaller names, so that these do not touch.
             let font = FontId::proportional((lane.area.height() - 1.0).clamp(8.0, LABEL));
@@ -1689,13 +1741,71 @@ mod tests {
             use egui_kittest::kittest::Queryable;
             harness.get_by_label_contains("Chart of the last").rect()
         };
-        // 46 points on the left are for the scale and 10 on the right are free, so a second is two points wide.
-        let second = |at: f32| pos2(rect.left() + 46.0 + 2.0 * at, rect.center().y);
+        // The chart begins beside its scale, and 10 points on the right are free.
+        let scale = texts(&harness).find(|(text, _)| text == "100%");
+        let left = scale.unwrap().1.right() + GAP;
+        let width = rect.right() - 10.0 - left;
+        let second = |at: f32| pos2(left + width * at / 300.0, rect.center().y);
         for (at, expected) in [(152.0, 150.0), (200.0, 200.0)] {
             harness.drag_at(second(at));
             harness.drop_at(second(at));
             harness.run();
             assert_eq!(*harness.state(), Some(expected));
+        }
+    }
+
+    /// Every text drawn, and where it is.
+    fn texts<T>(harness: &egui_kittest::Harness<'_, T>) -> impl Iterator<Item = (String, Rect)> {
+        let shapes = harness.output().shapes.iter();
+        shapes.filter_map(|shape| match &shape.shape {
+            Shape::Text(text) => {
+                let area = text.galley.rect.translate(text.pos.to_vec2());
+                Some((text.galley.text().to_owned(), area))
+            }
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn labels_begin_at_the_left_edge() {
+        let mut history = History::new(Duration::from_secs(60));
+        for second in 0..30 {
+            let sample = SystemSample {
+                elapsed: f64::from(second),
+                ..Default::default()
+            };
+            history.push(sample, Duration::from_secs(1));
+        }
+        for (kind, name, _) in ChartKind::ALL {
+            let show = |ui: &mut Ui| {
+                let chart = Chart {
+                    history: &history,
+                    devices: &Devices::default(),
+                    palette: &theme::palette(ui),
+                    kind,
+                    shown: &[Resource::Cpu, Resource::Network],
+                    focus: Resource::Network,
+                    sort: SortKey::Io,
+                    seconds: 30.0,
+                    marks: &[],
+                    titles: &Titles::new(),
+                };
+                ui.put(
+                    Rect::from_min_size(Pos2::ZERO, vec2(600.0, 300.0)),
+                    |ui: &mut Ui| {
+                        chart.show(ui, vec2(600.0, 300.0), &mut Review::default());
+                        ui.response()
+                    },
+                );
+            };
+            let mut harness = egui_kittest::Harness::new_ui(show);
+            harness.run();
+            let first = texts(&harness).map(|(_, area)| area.left());
+            let first = first.fold(f32::INFINITY, f32::min);
+            // Without readings, these two have only a time below them.
+            let bare = [ChartKind::LogicalProcessors, ChartKind::Temperature].contains(&kind);
+            let most = if bare { GAP } else { 4.0 };
+            assert!((0.0..=most).contains(&first), "{name}: {first}");
         }
     }
 }

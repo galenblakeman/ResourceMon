@@ -84,6 +84,7 @@ Not compared: Preferences and the smaller windows in themes other than dark.
 | Network in Processes | Only in Connections | A column of its own | keep ours |
 | GPU use of a process without any | "—" | "0.0%". Windows lists only processes that use a GPU, so the others use none | keep ours |
 | Network among the details | Received in this session | The same. The hint also has what was sent, and both since the adapter started. The CLI and the MCP server give only the latter, as they have no session | match, new |
+| Space left of the charts | As wide as the widest label of the scale (`CpuGraph.Plot`) | The same, also in Longer trends and the performance tests | match, new |
 | Choices beside each other | The chosen one is filled, in a color of its own for each theme (`RangeChip` in `App.xaml`) | The same colors, also for the range of the chart | match, new |
 | Bars | The bars below the chart, with the filters and of the selected process look like section headers | The same. The last one has no reflection | match, new |
 | Names of lists that are not chosen | Brighter in four themes (`ThemeFinishes.cs`) | As bright as is needed to read them in every theme, which a test checks | match, new |

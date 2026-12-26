@@ -20,7 +20,9 @@ use super::{End, Findings, Plot, Progress, Series, disk, memory, network, stress
 use crate::{
     background::Task,
     dialog, pictures, theme,
-    widgets::{Check, Draw, drawn_button, expander, page_row, told_to_close},
+    widgets::{
+        Check, Draw, QUARTERS, drawn_button, expander, labels_width, page_row, told_to_close,
+    },
 };
 use crate::{lang::tr, tf};
 
@@ -1019,10 +1021,6 @@ fn draw(ui: &mut Ui, plot: &Plot, height: f32) {
     response.widget_info(|| {
         WidgetInfo::labeled(Role::Image, true, tf!("{title} chart", title = plot.title))
     });
-    let area = Rect::from_min_max(rect.min + vec2(64.0, 8.0), rect.max - vec2(12.0, 24.0));
-    if !area.is_positive() {
-        return;
-    }
     let points = || plot.series.iter().flat_map(|series| &series.points);
     let most = |axis: usize| points().map(|at| at[axis]).fold(0.0, f64::max);
     let top = if plot.unit == "%" {
@@ -1032,6 +1030,13 @@ fn draw(ui: &mut Ui, plot: &Plot, height: f32) {
     };
     let end = most(0).max(0.01);
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let value = |part: f32| label(top * f64::from(part));
+    let scale = (some || plot.unit == "%").then(|| QUARTERS.map(value));
+    let left = labels_width(&painter, scale.into_iter().flatten());
+    let area = Rect::from_min_max(rect.min + vec2(left, 8.0), rect.max - vec2(12.0, 24.0));
+    if !area.is_positive() {
+        return;
+    }
     let grid = Stroke::new(1.0, palette.border);
     let font = FontId::proportional(12.0);
     for quarter in 0..=4_u8 {
@@ -1039,9 +1044,14 @@ fn draw(ui: &mut Ui, plot: &Plot, height: f32) {
         let y = area.bottom() - area.height() * part;
         painter.hline(area.x_range(), y, grid);
         if some || plot.unit == "%" {
-            let value = label(top * f64::from(part));
             let at = pos2(area.left() - 6.0, y);
-            painter.text(at, Align2::RIGHT_CENTER, value, font.clone(), palette.weak);
+            painter.text(
+                at,
+                Align2::RIGHT_CENTER,
+                value(part),
+                font.clone(),
+                palette.weak,
+            );
         }
         if !some {
             continue;

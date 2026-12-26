@@ -1415,4 +1415,48 @@ mod tests {
         let long = shortened(&"é".repeat(60));
         assert_eq!(long.chars().count(), 28);
     }
+
+    #[test]
+    fn a_click_near_a_mark_means_its_moment() {
+        let mut history = History::new(Duration::from_secs(600));
+        for second in 0..=300 {
+            let sample = SystemSample {
+                elapsed: second.into(),
+                ..Default::default()
+            };
+            history.push(sample, Duration::from_secs(1));
+        }
+        let devices = Devices::default();
+        let marks = [(150.0, "Something".to_owned())];
+        let show = move |ui: &mut Ui, chosen: &mut Option<f64>| {
+            let palette = theme::palette(ui);
+            let chart = Chart {
+                history: &history,
+                devices: &devices,
+                palette: &palette,
+                kind: ChartKind::Overlay,
+                shown: &[Resource::Cpu],
+                focus: Resource::Cpu,
+                sort: SortKey::Cpu,
+                seconds: 300.0,
+                marks: &marks,
+            };
+            let at = chart.show(ui, vec2(656.0, 300.0), &mut Review::default());
+            *chosen = at.or(*chosen);
+        };
+        let mut harness = egui_kittest::Harness::new_ui_state(show, None);
+        harness.run();
+        let rect = {
+            use egui_kittest::kittest::Queryable;
+            harness.get_by_label_contains("Chart of the last").rect()
+        };
+        // 46 points on the left are for the scale and 10 on the right are free, so a second is two points wide.
+        let second = |at: f32| pos2(rect.left() + 46.0 + 2.0 * at, rect.center().y);
+        for (at, expected) in [(152.0, 150.0), (200.0, 200.0)] {
+            harness.drag_at(second(at));
+            harness.drop_at(second(at));
+            harness.run();
+            assert_eq!(*harness.state(), Some(expected));
+        }
+    }
 }

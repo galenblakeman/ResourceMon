@@ -6,7 +6,8 @@ Sources: WinMon's `docs/APP.md`, `docs/CLI.md`, `docs/MCP.md` and the names of i
 **done** works and has tests. **adapted** does the same job in another way, explained in the last column. **dropped** will
 not come. **–** is not started. **n/a** means that WinMon does not have it there either.
 
-A feature counts as finished only when all of this is true. None is yet, because no one has compared them side by side:
+A feature counts as finished only when all of this is true. Many answers were compared with WinMon's on one PC, see the
+[roadmap](roadmap.md), but the windows of both were not looked at side by side, so none counts yet:
 
 - App, command line and MCP server give the same answer.
 - The answer was compared with WinMon's on the same PC.
@@ -77,10 +78,10 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Frozen program | "Not responding" (`ProcessRow.cs`) | The same | match |
 | Order and filters of lists | Remembered (`MonitorPreferences.cs`) | The same. What was searched for is not | match |
 | Startup filter | All, enabled, disabled, unknown; no "Top" there (`StartupAppsView.xaml:22`, `MainWindow.ActivityPanel.cs:93`) | The same | match |
-| Narrow lists | Columns get narrower | The last ones are left out, never the one sorted by (that part has no test). Readings stay whole | keep ours |
+| Narrow lists | Columns get narrower | The last ones are left out, never the one sorted by. Readings stay whole | keep ours |
 | Chart keys | Home, End, arrows, Ctrl+arrows between marks (`CpuGraph.cs:1253`) | The same, in History too | match |
 | Chart choices | Range and series for each view and each Focus resource (`MonitorPreferences.cs`) | The same. A reset is under Appearance | match |
-| Click on a mark | Selects its moment (`CpuGraph.cs`) | The same, not tested | match |
+| Click on a mark | Selects its moment (`CpuGraph.cs`) | The same | match |
 | History files | Ctrl+S, Ctrl+O (`FlightRecorderWindow.xaml:11`) | The same | match |
 | History tabs | Detailed, trends, incidents, reliability; only the buttons that apply (`FlightRecorderWindow.xaml:125`) | The same | match |
 | Longer trends | Range and minute are kept, else the newest is selected (`FlightRecorderWindow.xaml.cs:584`) | The same | match |
@@ -88,7 +89,7 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Another resource in History | Jumps to its peak | Keeps the moment, so that resources can be compared at it | keep ours |
 | Save an incident | A dialog of its own | The dialog of the system, with less to learn | keep ours |
 | Preferences keys | Ctrl+Tab changes the section, Enter saves (`SettingsWindow.cs:1062`, `:1558`) | The same | match |
-| Preferences again | Opens at the last section; the key brings an open one forward (`MainWindow.xaml.cs:1011`) | The same. Coming forward is not tested | match |
+| Preferences again | Opens at the last section; the key brings an open one forward (`MainWindow.xaml.cs:1011`) | The same. Coming forward is not tested, as the tests have one window only | match |
 | Wrong entries | Saving is refused, with the reason (`SettingsWindow.cs:1613`) | The same for addresses, disks, a model and an unsaved key. Not for a missing key | match |
 | Dialogs | Focus on the safe button, Esc closes (`MessageDialog.cs:36`) | The same. Resetting Usage asks first | match |
 | Second start | Brings the running window forward (`App.xaml.cs:232`) | The same for copies with the same settings file. Windows only | match |
@@ -108,7 +109,7 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Usage | "App only" and a field for the date (`UsageView.xaml:34`) | The same, and Earlier and Later. The date is typed, without a calendar to click | match |
 | Startup load | Column "Observed load" (`StartupLoad.cs`) | The same. Only the app can tell, as it must run from the start; the command line cannot | match |
 | Capture rule from a row | In the menu (`ServicesView.xaml.cs:706`) | The same. It fills in the form in Preferences and turns captures on there; Save decides | match |
-| Help on columns | Tooltips say what a number means (`UsageView.xaml.cs:294`) | The same, not tested | match |
+| Help on columns | Tooltips say what a number means (`UsageView.xaml.cs:294`) | The same | match |
 | Title bar and menus | Name, version, then the menus, also in the compact view. Compact and Keep on top are in View (`MainWindow.xaml`) | The same. The compact window grows while a menu is open, as menus cannot leave it here | match |
 | Details of the gauges | Three rows, pulled open by a handle | The same rows. Without a fan or watts: processes, threads, or the power of the GPU in percent | match |
 | Chart list and header | Focus by resource in the list; History, Auto captures, Ask AI and a chevron (`MainWindow.xaml`) | The same. Only the drawings show in a narrow window | match |

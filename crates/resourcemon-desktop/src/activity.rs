@@ -2681,4 +2681,36 @@ mod tests {
         page.filter = " 805 ".into();
         assert_eq!(names(&page, 0), ["c"]);
     }
+
+    #[test]
+    fn a_narrow_list_keeps_the_column_it_is_sorted_by() {
+        const COLUMNS: [Heading; 3] = [
+            ("One", 100.0, "What one means"),
+            ("Two", 100.0, ""),
+            ("Three", 100.0, ""),
+        ];
+        let shown = |width: f32, sort: usize| {
+            let items = [Item {
+                cells: vec![Cell::default(), Cell::default(), Cell::default()],
+                ..item("a", 1.0)
+            }];
+            let page = ListPage::new("Name", &COLUMNS, sort);
+            let show = move |ui: &mut Ui, (page, icons): &mut (ListPage, Icons)| {
+                page.show(ui, &items, 0, icons, "");
+            };
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(width, 400.0))
+                .build_ui_state(show, (page, Icons::default()));
+            harness.run();
+            harness
+        };
+        let narrow = shown(440.0, 2);
+        assert!(narrow.query_by_label("Three").is_some());
+        assert!(narrow.query_by_label("Two").is_none());
+        let mut wide = shown(900.0, 2);
+        assert!(wide.query_by_label("Two").is_some());
+        wide.get_by_label("One").hover();
+        wide.run_steps(60);
+        wide.get_by_label_contains("What one means");
+    }
 }

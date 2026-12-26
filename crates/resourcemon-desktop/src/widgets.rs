@@ -67,19 +67,30 @@ pub fn tab(ui: &mut Ui, name: &str, selected: bool, size: f32) -> Response {
 pub struct Check<'a> {
     on: &'a mut bool,
     text: String,
+    mark: Option<Color32>,
     room: f32,
 }
 
 impl<'a> Check<'a> {
     pub fn new(on: &'a mut bool, text: impl Into<String>) -> Self {
         let text = text.into();
-        let room = f32::INFINITY;
-        Self { on, text, room }
+        Self {
+            on,
+            text,
+            mark: None,
+            room: f32::INFINITY,
+        }
     }
 
     /// The width at which the text wraps in a row or a table.
     pub fn room(self, room: f32) -> Self {
         Self { room, ..self }
+    }
+
+    /// Puts a small square of this color before the text.
+    pub fn mark(mut self, color: Color32) -> Self {
+        self.mark = Some(color);
+        self
     }
 }
 
@@ -87,16 +98,25 @@ impl egui::Widget for Check<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         const BOX: f32 = 17.0;
         const GAP: f32 = 7.0;
-        let Self { on, text, room } = self;
+        const MARK: f32 = 8.0;
+        let Self {
+            on,
+            text,
+            mark,
+            room,
+        } = self;
+        let mut gap = if text.is_empty() { 0.0 } else { GAP };
+        if mark.is_some() {
+            gap += MARK + 6.0;
+        }
         let palette = theme::palette(ui);
         let wrap = if ui.layout().is_horizontal() {
-            room - BOX - GAP
+            room - BOX - gap
         } else {
-            (ui.available_width() - BOX - GAP).max(60.0)
+            (ui.available_width() - BOX - gap).max(60.0)
         };
         let font = egui::TextStyle::Body.resolve(ui.style());
         let label = ui.painter().layout(text.clone(), font, palette.text, wrap);
-        let gap = if text.is_empty() { 0.0 } else { GAP };
         let size = vec2(BOX + gap + label.size().x, label.size().y.max(24.0));
         let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
         if response.clicked() {
@@ -128,6 +148,10 @@ impl egui::Widget for Check<'_> {
                 tick,
                 Stroke::new(1.7, theme::on(palette.accent)),
             ));
+        }
+        if let Some(color) = mark {
+            let at = pos2(place.right() + GAP + MARK / 2.0, rect.center().y);
+            painter.rect_filled(Rect::from_center_size(at, Vec2::splat(MARK)), 0, color);
         }
         let at = pos2(place.right() + gap, rect.center().y - label.size().y / 2.0);
         painter.galley(at, label, palette.text);
@@ -188,6 +212,12 @@ pub fn choose<T: PartialEq>(ui: &mut Ui, value: &mut T, one: T, name: &str) -> R
 
 /// Draws a picture about 14 points wide around a point.
 pub type Draw = fn(&egui::Painter, egui::Pos2, Color32);
+
+/// A button with a drawing before its text, which may be off.
+pub fn drawn_button(ui: &mut Ui, enabled: bool, name: &str, draw: Draw) -> Response {
+    let button = |ui: &mut Ui| picture_button(ui, name, draw, [false; 3]);
+    ui.add_enabled_ui(enabled, button).inner
+}
 
 /// A button with a drawing before its text, and with a chevron after it if it opens a menu. Without room, only the
 /// drawing shows. `accent` marks the most important one.

@@ -26,8 +26,9 @@ use crate::{
     captures,
     chart::{Chart, ChartKind, Review, Titles},
     dashboard::{NEXT_LIST, PREVIOUS_LIST},
-    fields::{choice, heading, note, select, toggle},
+    fields::{self, choice, heading, note, select, toggle},
     finishes::PALETTES,
+    format,
     gauges::{self, Gauge},
     palettes::{self, Colors, CustomPalette, MAX_PALETTES},
     picture, pictures,
@@ -43,7 +44,7 @@ use crate::{
     tf,
 };
 
-const SIZE: Vec2 = vec2(780.0, 768.0);
+const SIZE: Vec2 = vec2(820.0, 768.0);
 
 /// Under which Windows lists what starts at sign-in.
 #[cfg(windows)]
@@ -68,6 +69,33 @@ enum Look {
     Charts,
     Gauges,
     Palettes,
+}
+
+/// The parts of Automatic captures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CaptureTab {
+    BuiltIn,
+    Named,
+    Alerts,
+    Report,
+}
+
+impl CaptureTab {
+    /// Where the rules of a metric are.
+    fn of(metric: Metric) -> Self {
+        if metric.only_alerts() {
+            Self::Alerts
+        } else if metric.is_named() {
+            Self::Named
+        } else {
+            Self::BuiltIn
+        }
+    }
+
+    /// Whether it lists the rules of a metric. Those that this system cannot measure are in no list.
+    fn lists(self, metric: Metric) -> bool {
+        Self::of(metric) == self && captures::is_measured(metric)
+    }
 }
 
 impl Section {
@@ -107,6 +135,7 @@ pub struct Preferences {
     ask: AskPage,
     section: Section,
     look: Look,
+    captures: CaptureTab,
     /// Made-up readings for the previews.
     example: History,
     /// The settings file.
@@ -162,6 +191,7 @@ impl Preferences {
             ask: AskPage::default(),
             section: Section::General,
             look: Look::Charts,
+            captures: CaptureTab::BuiltIn,
             example: example(),
             path: path.map(Into::into),
             pictures: Vec::new(),
@@ -189,6 +219,7 @@ impl Preferences {
     /// Begins a rule about a program or a service.
     pub fn watch(&mut self, metric: Metric, name: String) {
         self.go(Section::Captures);
+        self.captures = CaptureTab::of(metric);
         self.metric = metric;
         self.program = name;
         // The form is off without it.
@@ -297,6 +328,8 @@ impl Preferences {
             .with_min_inner_size([560.0, 420.0]);
         let id = ViewportId::from_hash_of("preferences");
         self.receive_files(ctx);
+        #[cfg(windows)]
+        self.service.follow(ctx);
         ctx.show_viewport_immediate(id, builder, |ui, _| {
             let mut closed = None;
             // A list that is open takes the key first.
@@ -434,6 +467,8 @@ impl Preferences {
             let on = match section {
                 Section::Captures => Some(self.draft.monitoring.capture),
                 Section::AskAi => Some(self.draft.ask.on),
+                #[cfg(windows)]
+                Section::Service => self.service.runs(),
                 _ => None,
             };
             let mut job = egui::text::LayoutJob::simple(name.into(), font, color, 150.0);
@@ -448,7 +483,11 @@ impl Preferences {
                 let text = if on { tr("On") } else { tr("Off") };
                 let at = area.right_center() - vec2(8.0, 0.0);
                 let font = egui::FontId::proportional(11.0);
-                let color = if selected { color } else { palette.weak };
+                let color = match (selected, on) {
+                    (true, _) => color,
+                    (false, true) => palette.accent,
+                    (false, false) => palette.weak,
+                };
                 ui.painter()
                     .text(at, egui::Align2::RIGHT_CENTER, text, font, color);
             }
@@ -477,6 +516,12 @@ impl Preferences {
             Section::Updates => {
                 choice(ui, tr("Installed version"), "", |ui| {
                     ui.label(env!("CARGO_PKG_VERSION"));
+                });
+                choice(ui, tr("Last checked"), "", |ui| {
+                    ui.label(match updates.checked {
+                        Some(time) => format::date_and_time(time),
+                        None => tr("Not checked since ResourceMon started").into(),
+                    });
                 });
                 updates.show(ui);
                 heading(ui, tr("Automatic checks"));
@@ -682,12 +727,12 @@ impl Preferences {
                 let note = tr(
                     "Each chart view remembers its selected resources and time range. Reset takes effect when you save Preferences.",
                 );
-                toggle(
-                    ui,
-                    tr("Reset chart view settings"),
-                    note,
-                    &mut self.reset_charts,
-                );
+                ui.add_space(8.0);
+                // It is off after a click, and the note goes on saying when it happens.
+                let reset = Button::new(tr("Reset chart view settings"));
+                let reset = ui.add_enabled(!self.reset_charts, reset);
+                self.reset_charts |= reset.clicked();
+                fields::note(ui, note);
             }
         }
     }
@@ -1104,243 +1149,297 @@ impl Preferences {
             "Saves these readings on this computer every minute, with the names of the busiest \
             programs. Turning this off deletes what was saved.",
         );
-        toggle(
+        let none = Kinds::default();
+        let recordings = Kinds {
+            recordings: true,
+            ..none
+        };
+        self.kept(
             ui,
-            tr("Keep history across restarts"),
-            note,
-            &mut self.draft.monitoring.keep_history,
+            [tr("Keep history across restarts"), note],
+            |monitoring| &mut monitoring.keep_history,
+            (recordings, tr("saved history")),
         );
         heading(ui, tr("Longer trends"));
         let note = tr(
             "One-minute averages and peaks for the longer trends in History. They name no \
             programs.",
         );
-        toggle(
+        let trends = Kinds {
+            trends: true,
+            ..none
+        };
+        self.kept(
             ui,
-            tr("Keep 7 days of resource trends"),
-            note,
-            &mut self.draft.monitoring.keep_trends,
+            [tr("Keep 7 days of resource trends"), note],
+            |monitoring| &mut monitoring.keep_trends,
+            (trends, tr("resource trends")),
         );
         let note = tr(
             "Processor time, reads and writes and GPU time of each program, by the hour, with the \
             names of the programs. For the list Usage, and for Memory growth the least memory of each \
             running process by the hour.",
         );
-        toggle(
+        let usage = Kinds {
+            usage: true,
+            ..none
+        };
+        self.kept(
             ui,
-            tr("Keep 35 days of usage by program"),
-            note,
-            &mut self.draft.monitoring.keep_usage,
+            [tr("Keep 35 days of usage by program"), note],
+            |monitoring| &mut monitoring.keep_usage,
+            (usage, tr("usage by program")),
         );
-        ui.add_space(12.0);
-        match self.asking {
-            None => {
-                ui.horizontal(|ui| {
-                    let none = Kinds::default();
-                    let kinds = [
-                        (
-                            Kinds {
-                                usage: true,
-                                ..none
-                            },
-                            tr("usage by program"),
-                        ),
-                        (
-                            Kinds {
-                                trends: true,
-                                ..none
-                            },
-                            tr("resource trends"),
-                        ),
-                        (
-                            Kinds {
-                                recordings: true,
-                                ..none
-                            },
-                            tr("saved history"),
-                        ),
-                    ];
-                    for (kinds, what) in kinds {
-                        if ui.button(tf!("Clear {what}…", what)).clicked() {
-                            self.asking = Some((kinds, what));
-                        }
-                    }
-                });
-            }
-            Some((kinds, what)) => {
-                ui.label(tf!(
-                    "Delete all {what} from this computer? This cannot be undone.",
-                    what
-                ));
-                ui.horizontal(|ui| {
-                    if ui.button(tr("Delete")).clicked() {
-                        self.clear = Some(kinds);
-                        self.asking = None;
-                    }
-                    if ui.button(tr("Keep")).clicked() {
-                        self.asking = None;
-                    }
-                });
-            }
-        }
         if let Some(notice) = &self.notice {
             ui.add_space(12.0);
             ui.label(RichText::new(notice).color(theme::palette(ui).critical));
         }
     }
 
+    /// Whether something is saved, with the button that deletes it at once, after a question.
+    fn kept(
+        &mut self,
+        ui: &mut Ui,
+        [label, about]: [&str; 2],
+        on: fn(&mut Monitoring) -> &mut bool,
+        (kinds, what): (Kinds, &'static str),
+    ) {
+        ui.horizontal_wrapped(|ui| {
+            ui.add(Check::new(on(&mut self.draft.monitoring), label));
+            ui.add_space(6.0);
+            if ui.button(tf!("Clear {what}…", what)).clicked() {
+                self.asking = Some((kinds, what));
+            }
+        });
+        fields::note(ui, about);
+        if self.asking.is_some_and(|(_, asked)| asked == what) {
+            ui.label(tf!(
+                "Delete all {what} from this computer? This cannot be undone.",
+                what
+            ));
+            ui.horizontal(|ui| {
+                if ui.button(tr("Delete")).clicked() {
+                    self.clear = Some(kinds);
+                    self.asking = None;
+                }
+                if ui.button(tr("Keep")).clicked() {
+                    self.asking = None;
+                }
+            });
+        }
+        ui.add_space(6.0);
+    }
+
     fn captures(&mut self, ui: &mut Ui, sample: Option<&SystemSample>) {
-        let draft = &mut self.draft;
         let note = tr(
             "When a rule below holds for its time, the 30 seconds before it and the 15 after are \
             saved as an incident, with the names of the busiest programs. The newest 200 are kept.",
         );
+        let on = &mut self.draft.monitoring.capture;
+        toggle(ui, tr("Watch for problems"), note, on);
+        let on = *on;
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            for (part, name) in [
+                (CaptureTab::BuiltIn, tr("Built-in triggers")),
+                (CaptureTab::Named, tr("Apps, services and probes")),
+                (CaptureTab::Alerts, tr("Alerts")),
+                (CaptureTab::Report, tr("Report options")),
+            ] {
+                if tab(ui, name, self.captures == part, 13.0).clicked() {
+                    self.captures = part;
+                }
+            }
+        });
+        ui.separator();
+        ui.add_enabled_ui(on, |ui| match self.captures {
+            CaptureTab::BuiltIn => {
+                self.rules(ui, sample);
+            }
+            CaptureTab::Named => {
+                let mut rules = self.draft.monitoring.rules.iter();
+                if rules.any(|rule| CaptureTab::Named.lists(rule.metric)) {
+                    self.rules(ui, sample);
+                } else {
+                    ui.weak(tr("No app or service rules yet."));
+                }
+                self.new_rule(ui);
+            }
+            CaptureTab::Alerts => {
+                ui.weak(tr("Get a notification when a drive runs low on space, an app exits or a service stops. Alerts save nothing. An app or service must be seen running first."));
+                ui.add_space(6.0);
+                self.rules(ui, sample);
+                self.new_rule(ui);
+            }
+            CaptureTab::Report => self.report(ui),
+        });
+    }
+
+    /// What happens when a rule holds.
+    fn report(&mut self, ui: &mut Ui) {
+        let monitoring = &mut self.draft.monitoring;
+        let note = tr("Rules that only alert always notify.");
         toggle(
             ui,
-            tr("Watch for problems"),
+            tr("Notify about captures"),
             note,
-            &mut draft.monitoring.capture,
+            &mut monitoring.notify,
         );
-        let empty = SystemSample::default();
-        let devices = Devices::new(&draft.monitoring, sample.unwrap_or(&empty));
-        ui.add_enabled_ui(draft.monitoring.capture, |ui| {
-            let note = tr("Rules that only alert always notify.");
-            toggle(
-                ui,
-                tr("Notify about captures"),
-                note,
-                &mut draft.monitoring.notify,
-            );
-            choice(ui, tr("Wait before a rule fires again"), "", |ui| {
-                let range = settings::COOLDOWN_MINUTES;
-                let value = DragValue::new(&mut draft.monitoring.cooldown_minutes)
-                    .range(range)
-                    .suffix(tr(" min"));
-                ui.add(value)
-                    .accessible_name(tr("Wait before a rule fires again"));
-            });
-            if let Some(beside) = self.path.as_deref().and_then(Path::parent) {
-                let folder = draft.monitoring.incidents(beside);
-                let shown = folder.display().to_string();
-                choice(ui, tr("Save incidents to"), &shown, |ui| {
-                    if ui
-                        .add_enabled(folder.is_dir(), Button::new(tr("Open")))
-                        .clicked()
-                    {
-                        crate::processes::open(&folder);
-                    }
-                    let change = Button::new(tr("Change…"));
-                    let change = ui.add_enabled(!self.files.running(), change);
-                    let help = tr("Incidents that are already saved stay where they are.");
-                    if change.on_hover_text(help).clicked() {
-                        self.files.with_dialog(ui.ctx(), move || {
-                            let dialog = rfd::FileDialog::new()
-                                .set_title(tr("Save incidents to"))
-                                .set_directory(folder);
-                            Ok(dialog.pick_folder().map_or(Done::Nothing, Done::Folder))
-                        });
-                    }
-                    if !draft.monitoring.capture_folder.is_empty()
-                        && ui.button(tr("Reset")).clicked()
-                    {
-                        draft.monitoring.capture_folder.clear();
-                    }
+        choice(ui, tr("Wait before a rule fires again"), "", |ui| {
+            let range = settings::COOLDOWN_MINUTES;
+            let value = DragValue::new(&mut monitoring.cooldown_minutes)
+                .range(range)
+                .suffix(tr(" min"));
+            ui.add(value)
+                .accessible_name(tr("Wait before a rule fires again"));
+        });
+        let Some(beside) = self.path.as_deref().and_then(Path::parent) else {
+            return;
+        };
+        let folder = monitoring.incidents(beside);
+        let shown = folder.display().to_string();
+        choice(ui, tr("Save incidents to"), &shown, |ui| {
+            if ui
+                .add_enabled(folder.is_dir(), Button::new(tr("Open")))
+                .clicked()
+            {
+                crate::processes::open(&folder);
+            }
+            let change = Button::new(tr("Change…"));
+            let change = ui.add_enabled(!self.files.running(), change);
+            let help = tr("Incidents that are already saved stay where they are.");
+            if change.on_hover_text(help).clicked() {
+                self.files.with_dialog(ui.ctx(), move || {
+                    let dialog = rfd::FileDialog::new()
+                        .set_title(tr("Save incidents to"))
+                        .set_directory(folder);
+                    Ok(dialog.pick_folder().map_or(Done::Nothing, Done::Folder))
                 });
             }
-            ui.add_space(8.0);
-            let mut removed = None;
-            Grid::new("rules")
-                .striped(true)
-                .spacing([14.0, 6.0])
-                .show(ui, |ui| {
-                    for title in [tr("Rule"), tr("Limit"), tr("For"), tr("Only alert")] {
-                        ui.label(RichText::new(title).strong());
+            if !monitoring.capture_folder.is_empty() && ui.button(tr("Reset")).clicked() {
+                monitoring.capture_folder.clear();
+            }
+        });
+    }
+
+    /// The rules of the chosen tab. Returns how wide they are.
+    fn rules(&mut self, ui: &mut Ui, sample: Option<&SystemSample>) -> f32 {
+        let monitoring = &mut self.draft.monitoring;
+        let empty = SystemSample::default();
+        let devices = Devices::new(monitoring, sample.unwrap_or(&empty));
+        let part = self.captures;
+        let mut removed = None;
+        let table = Grid::new("rules").striped(true).spacing([12.0, 6.0]);
+        // The window can be made narrower than this.
+        let shown = ScrollArea::horizontal().id_salt("rules").show(ui, |ui| {
+            table.show(ui, |ui| {
+                let titles = [tr("Rule"), tr("Limit"), tr("For"), tr("Only alert")];
+                // Alerts never do anything else.
+                let count = if part == CaptureTab::Alerts { 3 } else { 4 };
+                for (index, title) in titles[..count].iter().enumerate() {
+                    let title = RichText::new(*title).strong();
+                    if index == 3 {
+                        ui.scope(|ui| {
+                            ui.set_max_width(64.0);
+                            ui.add(egui::Label::new(title).wrap());
+                        });
+                    } else {
+                        ui.label(title);
+                    }
+                }
+                ui.end_row();
+                let rules = monitoring.rules.iter_mut().enumerate();
+                for (index, rule) in rules.filter(|(_, rule)| part.lists(rule.metric)) {
+                    if rule_row(ui, rule, &devices) {
+                        removed = Some(index);
                     }
                     ui.end_row();
-                    let rules = draft.monitoring.rules.iter_mut().enumerate();
-                    for (index, rule) in
-                        rules.filter(|(_, rule)| captures::is_measured(rule.metric))
-                    {
-                        if rule_row(ui, rule, &devices) {
-                            removed = Some(index);
-                        }
-                        ui.end_row();
+                }
+            });
+        });
+        if let Some(index) = removed {
+            monitoring.rules.remove(index);
+        }
+        shown.content_size.x
+    }
+
+    /// Adds a rule about something with a name to the chosen tab.
+    fn new_rule(&mut self, ui: &mut Ui) {
+        let alerts = self.captures == CaptureTab::Alerts;
+        let mut kinds = kinds();
+        kinds.retain(|(metric, ..)| metric.only_alerts() == alerts);
+        ui.add_space(10.0);
+        ui.label(if alerts {
+            tr("Alert when")
+        } else if cfg!(windows) {
+            tr("Watch one program, service or address")
+        } else {
+            tr("Watch one program")
+        });
+        let monitoring = &mut self.draft.monitoring;
+        ui.horizontal(|ui| {
+            let before = self.metric;
+            if before.only_alerts() != alerts {
+                self.metric = kinds[0].0;
+            }
+            let chosen = kinds.iter().find(|(metric, ..)| *metric == self.metric);
+            widgets::select(
+                ui,
+                tr("What to watch"),
+                chosen.map_or("", |kind| kind.1).into(),
+                |ui| {
+                    for (metric, name, ..) in &kinds {
+                        ui.selectable_value(&mut self.metric, *metric, *name);
+                    }
+                },
+            );
+            if before.is_probe() != self.metric.is_probe() {
+                self.program.clear();
+            }
+            if self.metric.is_probe() {
+                let known = monitoring.probed();
+                if known.is_empty() {
+                    ui.weak(tr("First choose addresses under Monitored devices."));
+                    return;
+                }
+                if !known.contains(&self.program) {
+                    self.program.clone_from(&known[0]);
+                }
+                widgets::select(ui, tr("Address"), self.program.clone(), |ui| {
+                    for address in known {
+                        ui.selectable_value(&mut self.program, address.clone(), address);
                     }
                 });
-            if let Some(index) = removed {
-                draft.monitoring.rules.remove(index);
-            }
-            ui.add_space(10.0);
-            ui.label(if cfg!(windows) {
-                tr("Watch one program, service or address")
             } else {
-                tr("Watch one program")
-            });
-            ui.horizontal(|ui| {
-                let kinds = kinds();
-                let chosen = kinds.iter().find(|(metric, ..)| *metric == self.metric);
-                let before = self.metric;
-                widgets::select(
-                    ui,
-                    tr("What to watch"),
-                    chosen.map_or("", |kind| kind.1).into(),
-                    |ui| {
-                        for (metric, name, ..) in &kinds {
-                            ui.selectable_value(&mut self.metric, *metric, *name);
-                        }
-                    },
-                );
-                if before.is_probe() != self.metric.is_probe() {
-                    self.program.clear();
-                }
-                if self.metric.is_probe() {
-                    let known = draft.monitoring.probed();
-                    if known.is_empty() {
-                        ui.weak(tr("First choose addresses under Monitored devices."));
-                        return;
-                    }
-                    if !known.contains(&self.program) {
-                        self.program.clone_from(&known[0]);
-                    }
-                    widgets::select(ui, tr("Address"), self.program.clone(), |ui| {
-                        for address in known {
-                            ui.selectable_value(&mut self.program, address.clone(), address);
-                        }
-                    });
+                let (label, hint) = if self.metric.is_service() {
+                    (tr("Service"), tr("Name, such as Spooler"))
                 } else {
-                    let (label, hint) = if self.metric.is_service() {
-                        (tr("Service"), tr("Name, such as Spooler"))
-                    } else {
-                        (tr("Program"), tr("Name, such as backup.exe"))
-                    };
-                    let name = TextEdit::singleline(&mut self.program)
-                        .hint_text(hint)
-                        .desired_width(180.0);
-                    let name = ui.add(name).accessible_name(label);
-                    if std::mem::take(&mut self.show_rule) {
-                        name.scroll_to_me(Some(Align::Center));
-                        name.request_focus();
-                    }
+                    (tr("Program"), tr("Name, such as backup.exe"))
+                };
+                let name = TextEdit::singleline(&mut self.program)
+                    .hint_text(hint)
+                    .desired_width((ui.available_width() - 110.0).max(120.0));
+                let name = ui.add(name).accessible_name(label);
+                if std::mem::take(&mut self.show_rule) {
+                    name.scroll_to_me(Some(Align::Center));
+                    name.request_focus();
                 }
-                let same = draft
-                    .monitoring
-                    .rules
-                    .iter()
-                    .filter(|rule| rule.metric == self.metric);
-                let room = same.count() < MAX_PROGRAMS;
-                let named = !self.program.trim().is_empty();
-                if ui
-                    .add_enabled(room && named, Button::new(tr("Add")))
-                    .clicked()
-                    && let Some((metric, _, limit, seconds)) = chosen
-                {
-                    draft.monitoring.rules.push(Rule {
-                        on: true,
-                        program: std::mem::take(&mut self.program).trim().into(),
-                        ..Rule::new(*metric, *limit, *seconds)
-                    });
-                }
-            });
+            }
+            let same = monitoring.rules.iter();
+            let same = same.filter(|rule| rule.metric == self.metric);
+            let room = same.count() < MAX_PROGRAMS;
+            let named = !self.program.trim().is_empty();
+            if ui
+                .add_enabled(room && named, Button::new(tr("Add")))
+                .clicked()
+                && let Some((metric, _, limit, seconds)) = chosen
+            {
+                monitoring.rules.push(Rule {
+                    on: true,
+                    program: std::mem::take(&mut self.program).trim().into(),
+                    ..Rule::new(*metric, *limit, *seconds)
+                });
+            }
         });
     }
 }
@@ -1395,20 +1494,39 @@ fn kinds() -> Vec<(Metric, &'static str, f64, u32)> {
 /// One rule in the list. Returns whether to remove it.
 fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
     // What the other columns leave at the default size. Disks and programs can have long names.
-    const ROOM: f32 = 160.0;
+    const ROOM: f32 = 195.0;
     let mut name = captures::name(rule.metric, devices);
     if rule.metric.is_named() {
         name = format!("{}: {name}", rule.program);
     }
-    ui.add(Check::new(&mut rule.on, &name).room(ROOM));
+    let palette = theme::palette(ui);
+    let color = match rule.metric {
+        // These are not about any one resource.
+        Metric::NotResponding => palette.text,
+        Metric::AnyProgram | Metric::ProgramExit | Metric::ServiceStop => palette.weak,
+        metric => palette.chart.of(captures::resource(metric)),
+    };
+    ui.add(Check::new(&mut rule.on, &name).mark(color).room(ROOM));
     if rule.metric.has_limit() {
         let below = matches!(rule.metric, Metric::DiskSpace | Metric::SecondDiskSpace);
         let limit = DragValue::new(&mut rule.limit)
             .range(rule.metric.limits())
             .prefix(if below { tr("below ") } else { tr("above ") })
-            .suffix(captures::unit(rule.metric))
             .max_decimals(1);
-        ui.add(limit).accessible_name(tf!("Limit of {name}", name));
+        let unit = captures::unit(rule.metric);
+        let label = tf!("Limit of {name}", name);
+        if matches!(
+            rule.metric,
+            Metric::AnyProgram | Metric::ProgramCpu | Metric::ServiceCpu
+        ) {
+            // This one is long.
+            ui.vertical(|ui| {
+                ui.add(limit.suffix("%")).accessible_name(&label);
+                ui.add(egui::Label::new(RichText::new(unit).small().weak()).extend());
+            });
+        } else {
+            ui.add(limit.suffix(unit)).accessible_name(&label);
+        }
     } else {
         ui.label("");
     }
@@ -1422,15 +1540,19 @@ fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
             });
     ui.add(seconds)
         .accessible_name(tf!("Duration of {name}", name));
-    let free = !rule.metric.only_alerts();
-    let only = Check::new(&mut rule.alert_only, "");
-    ui.add_enabled(free, only)
-        .accessible_name(tf!("Only alert about {name}", name));
+    if !rule.metric.only_alerts() {
+        ui.add(Check::new(&mut rule.alert_only, ""))
+            .accessible_name(tf!("Only alert about {name}", name));
+    }
     if rule.metric.is_named() {
-        return ui.button(tr("Remove")).clicked();
+        let short = [true, false, false];
+        return picture_button(ui, tr("Remove"), pictures::cancel, short).clicked();
     }
     false
 }
+
+/// The address to begin with, as in WinMon: a public name server of Google.
+const FIRST_TARGET: &str = "8.8.8.8";
 
 /// An ID and a name.
 type Device<'a> = (&'a str, &'a str);
@@ -1441,6 +1563,7 @@ fn probes(ui: &mut Ui, monitoring: &mut Monitoring) {
         "Asks one of these addresses every five seconds, and keeps for 7 days whether it answered and how \
         fast. Shown in History under Longer trends, for the network.",
     );
+    let before = monitoring.probe;
     toggle(
         ui,
         tr("Record network latency"),
@@ -1451,6 +1574,9 @@ fn probes(ui: &mut Ui, monitoring: &mut Monitoring) {
         return;
     }
     let targets = &mut monitoring.probe_targets;
+    if !before && targets.is_empty() {
+        targets.push(FIRST_TARGET.into());
+    }
     for index in 0..MAX_TARGETS {
         let mut target = targets.get(index).cloned().unwrap_or_default();
         let label = tf!("Address {number}", number = index + 1);
@@ -1592,6 +1718,44 @@ fn example_devices(example: &History) -> Devices {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rules_fit_in_the_window_in_every_language() {
+        let ctx = Context::default();
+        let run = |draw: &mut dyn FnMut(&mut Ui)| {
+            let mut output = ctx.run_ui(Default::default(), draw);
+            output.textures_delta.clear();
+        };
+        run(&mut |ui| theme::install_fonts(ui.ctx()));
+        let mut wide = Vec::new();
+        for (id, _) in lang::LANGUAGES {
+            lang::choose(id);
+            let mut settings = Settings::default();
+            for (metric, _, limit, seconds) in kinds() {
+                settings.monitoring.rules.push(Rule {
+                    program: "a-program-with-a-long-name.exe".into(),
+                    ..Rule::new(metric, limit, seconds)
+                });
+            }
+            let mut window = Preferences::new(&settings, None, tray::Status::Off);
+            for part in [CaptureTab::BuiltIn, CaptureTab::Named, CaptureTab::Alerts] {
+                window.captures = part;
+                // The size of a table is right from its second frame.
+                for frame in 0..3 {
+                    run(&mut |ui| {
+                        let salt = (id, part as u8);
+                        let rules = ui.push_id(salt, |ui| window.rules(ui, None));
+                        if frame == 2 {
+                            wide.push((id, part, rules.inner));
+                        }
+                    });
+                }
+            }
+        }
+        let room = SIZE.x - 216.0 - 48.0;
+        wide.retain(|(.., width)| *width > room);
+        assert!(wide.is_empty(), "{room}: {wide:?}");
+    }
 
     #[test]
     fn what_comes_from_files_reaches_the_draft() {

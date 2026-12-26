@@ -1795,6 +1795,13 @@ mod tests {
             .get_by_role_and_label(Role::CheckBox, "Record network latency")
             .click();
         harness.run();
+        let field = harness.get_by_role_and_label(Role::TextInput, "Address 1");
+        assert_eq!(field.accesskit_node().value().as_deref(), Some("8.8.8.8"));
+        assert!(!harness.state().keeper.asks(), "nothing before Save");
+        field.focus();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness.key_press(Key::Delete);
+        harness.run();
         for (field, text) in [("Address 1", "127.0.0.1"), ("Address 3", "no address")] {
             let field = harness.get_by_role_and_label(Role::TextInput, field);
             field.focus();
@@ -1819,6 +1826,58 @@ mod tests {
         let monitoring = &harness.state().store.settings.monitoring;
         assert_eq!(monitoring.probed(), ["127.0.0.1"]);
         assert!(harness.state().keeper.asks());
+    }
+
+    #[test]
+    fn preferences_clear_and_reset_with_buttons() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        let settings = &mut harness.state_mut().store.settings;
+        settings.show_chart(ChartKind::Heatmap, Resource::Cpu);
+        settings.chart_minutes = 10;
+        settings.show_chart(ChartKind::Overlay, Resource::Cpu);
+        let heatmap = |harness: &Harness<App>| {
+            let mut views = harness.state().store.settings.chart_views.iter();
+            let view = views.find(|view| view.kind == ChartKind::Heatmap);
+            view.unwrap().minutes
+        };
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+        harness.run();
+        let app = harness.state_mut();
+        app.preferences.as_mut().unwrap().go(Section::History);
+        harness.run();
+        let names = ["saved history", "resource trends", "usage by program"];
+        let kept = [
+            "Keep history across restarts",
+            "Keep 7 days of resource trends",
+            "Keep 35 days of usage by program",
+        ];
+        for (name, kept) in names.into_iter().zip(kept) {
+            let clear = format!("Clear {name}…");
+            let button = harness.get_by_label(&clear);
+            let kept = harness.get_by_role_and_label(Role::CheckBox, kept);
+            assert!(button.rect().y_range().contains(kept.rect().center().y));
+            button.click();
+            harness.run();
+            harness.get_by_label_contains(&format!("Delete all {name}"));
+            harness.get_by_label("Keep").click();
+            harness.run();
+            assert!(harness.query_by_label("Keep").is_none());
+        }
+        harness.get_by_label("Updates").click();
+        harness.run();
+        harness.get_by_label("Not checked since ResourceMon started");
+        harness.get_by_label("Appearance").click();
+        harness.run();
+        let reset = "Reset chart view settings";
+        harness.get_by_label(reset).click_accesskit();
+        harness.run();
+        assert!(harness.get_by_label(reset).accesskit_node().is_disabled());
+        harness.get_by_label_contains("Reset takes effect when you save");
+        assert_eq!(heatmap(&harness), 10);
+        harness.get_by_label("Save").click();
+        harness.run();
+        assert!(harness.state().preferences.is_none());
+        assert_eq!(heatmap(&harness), 2);
     }
 
     #[test]
@@ -3152,6 +3211,8 @@ mod tests {
         harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
         harness.run();
         harness.get_by_label("Automatic captures").click();
+        harness.run();
+        harness.get_by_label("Report options").click();
         let chosen = incidents.path().display().to_string();
         harness
             .state_mut()
@@ -3310,6 +3371,8 @@ mod tests {
             .get_by_role_and_label(Role::CheckBox, "Watch for problems")
             .click();
         harness.run();
+        harness.get_by_label("Alerts").click();
+        harness.run();
         harness.get_by_label("Program").focus();
         harness.run();
         harness.get_by_label("Program").type_text("backup.exe");
@@ -3371,11 +3434,14 @@ mod tests {
         let edge = harness.get_by_label("Save").rect().right();
         harness.get_by_label("Automatic captures").click();
         harness.run();
-        let only = format!("Only alert about Disk ({LONG}) free space");
-        let only = harness.get_by_label(&only).rect();
-        assert!(only.right() <= edge, "{only} is beyond {edge}");
         let title = harness.get_by_label("Only alert").rect();
         assert!(title.right() <= edge, "{title} is beyond {edge}");
+        harness.get_by_label("Alerts").click();
+        harness.run();
+        // The last column there.
+        let time = format!("Duration of Disk ({LONG}) free space");
+        let time = harness.get_by_label(&time).rect();
+        assert!(time.right() <= edge, "{time} is beyond {edge}");
     }
 
     #[cfg(windows)]
@@ -3389,7 +3455,12 @@ mod tests {
         harness.run();
         harness.get_by_label("Automatic captures").click();
         harness.run();
-        for kind in ["Service: stopped", "Address: no answer"] {
+        for (part, kind) in [
+            ("Alerts", "Service: stopped"),
+            ("Apps, services and probes", "Address: no answer"),
+        ] {
+            harness.get_by_label(part).click();
+            harness.run();
             // It is below the visible part, where its list would not open.
             harness
                 .get_by_role_and_label(Role::ComboBox, "What to watch")
@@ -3414,9 +3485,18 @@ mod tests {
             assert!(right("Add") <= right("Save"), "the row fits");
             harness.get_by_label("Add").click_accesskit();
             harness.run();
+            // Each kind of rule is listed in its own part.
+            for (rule, own) in [
+                ("Spooler: Service stop", "Alerts"),
+                ("192.0.2.1: No answer", "Apps, services and probes"),
+            ] {
+                assert_eq!(
+                    harness.query_by_label(rule).is_some(),
+                    own == part,
+                    "{rule}"
+                );
+            }
         }
-        harness.get_by_label("Spooler: Service stop");
-        harness.get_by_label("192.0.2.1: No answer");
         harness.get_by_label("Save").click();
         harness.run();
         let rules = &harness.state().store.settings.monitoring.rules;

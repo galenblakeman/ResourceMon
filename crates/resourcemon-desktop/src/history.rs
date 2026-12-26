@@ -23,18 +23,20 @@ use crate::{
     background::Task,
     captures::{self, EXTENSION, Incident},
     chart::{Chart, ChartKind, Review, Titles, usage_text},
-    format,
+    format, pictures,
     processes::recorded,
     reliability::{self, ReliabilityView},
     resources::{Devices, Resource},
     settings::Settings,
     theme,
     trends::TrendView,
-    widgets::{select, tab, told_to_close},
+    widgets::{Draw, drawn_button, picture_button, select, tab, told_to_close},
 };
 use crate::{lang::tr, tf};
 
 pub const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+/// The least size of the window. Its rows of buttons fit in every language.
+pub const SMALLEST: [f32; 2] = [690.0, 520.0];
 /// Programs in the comparison.
 const COMPARED: usize = 10;
 /// How many seconds an answer of an address may be older than the chosen moment.
@@ -342,7 +344,7 @@ impl HistoryWindow {
             .with_app_id("ResourceMon")
             .with_title(tr("ResourceMon History"))
             .with_inner_size([1_000.0, 760.0])
-            .with_min_inner_size([620.0, 520.0]);
+            .with_min_inner_size(SMALLEST);
         let id = ViewportId::from_hash_of("history");
         ctx.show_viewport_immediate(id, builder, |ui, _| {
             let palette = theme::palette(ui);
@@ -355,8 +357,8 @@ impl HistoryWindow {
                 .frame(Frame::new().fill(palette.header).inner_margin(10))
                 .show(ui, |ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let close = Button::new(tr("Close")).min_size(vec2(96.0, 28.0));
-                        open &= !ui.add(close).clicked();
+                        let close = drawn_button(ui, true, tr("Close"), pictures::cancel);
+                        open &= !close.clicked();
                         let text = self.message.as_deref().unwrap_or_default();
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                             ui.add(eframe::egui::Label::new(text).truncate());
@@ -428,12 +430,12 @@ impl HistoryWindow {
                     (tr("Refresh"), tr("Load the latest readings"))
                 };
                 let ready = !self.files.running();
-                let refresh = ui.add_enabled(ready, Button::new(name));
+                let refresh = drawn_button(ui, ready, name, pictures::refresh);
                 if refresh.on_hover_text(help).clicked() {
                     self.refresh(around);
                 }
                 if self.can_open() {
-                    let open = ui.add_enabled(ready, Button::new(tr("Open incident…")));
+                    let open = drawn_button(ui, ready, tr("Open incident…"), pictures::folder);
                     let hint = ui.ctx().format_shortcut(&OPEN);
                     if open.on_hover_text(hint).clicked() {
                         self.open_file(ui.ctx(), around.folder);
@@ -443,7 +445,10 @@ impl HistoryWindow {
                     return;
                 }
                 ui.add_enabled_ui(ready && !self.history.is_empty(), |ui| {
-                    ui.menu_button(tr("Save incident…"), |ui| {
+                    let draw = pictures::save;
+                    let button =
+                        picture_button(ui, tr("Save incident…"), draw, [false, true, false]);
+                    eframe::egui::Popup::menu(&button).show(|ui| {
                         let mut range = None;
                         for (name, seconds) in [
                             (tr("30 seconds on each side"), Some(30.0)),
@@ -533,16 +538,19 @@ impl HistoryWindow {
                 }
             });
             let some = !self.history.is_empty();
-            if ui.add_enabled(some, Button::new(tr("Find peak"))).clicked() {
+            if drawn_button(ui, some, tr("Find peak"), pictures::peak).clicked() {
                 self.find_peak();
             }
-            for (name, step) in [(tr("Previous"), -1), (tr("Next"), 1)] {
+            for (name, draw, step) in [
+                (tr("Previous"), pictures::left as Draw, -1),
+                (tr("Next"), pictures::right, 1),
+            ] {
                 let selected = self.review.selected();
                 let other = selected.and_then(|at| {
                     let sample = self.history.step(at, step)?;
                     (sample.elapsed != self.history.nearest(at)?.elapsed).then_some(sample.elapsed)
                 });
-                let button = ui.add_enabled(other.is_some(), Button::new(name));
+                let button = drawn_button(ui, other.is_some(), name, draw);
                 if button.clicked()
                     && let Some(at) = other
                 {
@@ -610,7 +618,10 @@ impl HistoryWindow {
         ui.horizontal(|ui| {
             ui.label(RichText::new(&when).font(theme::semibold(14.0)));
             // A file can come from another computer.
-            if self.can_ask && self.file.is_none() && ui.button(tr("Ask AI…")).clicked() {
+            if self.can_ask
+                && self.file.is_none()
+                && drawn_button(ui, true, tr("Ask AI…"), pictures::chat).clicked()
+            {
                 let name = self.devices.name(self.resource);
                 let value = self.devices.text(self.resource, sample);
                 self.asked = Some(tf!(
@@ -896,9 +907,8 @@ impl HistoryWindow {
                     }
                 }
             });
-        let ready = Button::new(tr("Open"));
         let chosen = incidents.get(self.chosen);
-        if ui.add_enabled(!self.files.running(), ready).clicked() {
+        if drawn_button(ui, !self.files.running(), tr("Open"), pictures::folder).clicked() {
             open = chosen.map(|incident| incident.path.clone());
         }
         if let Some(path) = open {

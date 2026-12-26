@@ -57,10 +57,11 @@ Detailed readings are lost when the app closes, unless you turn on "Keep history
 name the programs that ran, so they are off at first.
 
 In Preferences, "Automatic captures" saves an incident file when a limit is exceeded for some time, or only alerts you.
-Below the list you can also watch one program. On Windows you can watch one service too, for example whether it stops,
-and one of the addresses under "Monitored devices", whose answers are counted instead of seconds. A service that shares
+Under "Apps, services and probes" you can also watch one program. On Windows you can watch one service too, and one of
+the addresses under "Monitored devices", whose answers are counted instead of seconds. "Alerts" only tell you: when a
+drive runs low on space, a program ends or a service stops. A service that shares
 its process with others can only be watched for stopping, and limits for the network need the background service. Incident files give an address a number, not its name.
-You find the files in History, under "Saved incidents". "Save incidents to" chooses another folder, which the command line
+You find the files in History, under "Saved incidents". "Save incidents to", under "Report options", chooses another folder, which the command line
 and AI assistants then use too. "Add auto capture rule" in the menu of a program or service starts a rule about it.
 
 On Windows the files also keep the crashes, errors, updates and shutdowns that Windows wrote down in that time, with the names of the programs.
@@ -94,7 +95,8 @@ Everything stays on this computer, in the folder of the settings.
 - One-minute averages for 7 days. They name no programs.
 - What each program used, by the hour, for 35 days, and the lowest memory of running processes for 7 days.
 - Detailed readings and incident files, only if you turn them on.
-- Whether addresses answer, only if you enter some under "Monitored devices" in Preferences.
+- Whether addresses answer, only if you turn on "Record network latency" under "Monitored devices" in Preferences. It
+  begins with 8.8.8.8, a public name server of Google, if you have entered no address. Nothing is asked before you save.
 
 Each of these can be turned off in Preferences, and cleared there under History. Command lines and user names are never
 saved, except inside a memory file that you ask for.
@@ -170,7 +172,7 @@ saved, so the app must have run. `claude mcp remove resourcemon` or `codex mcp r
 
 A copy from a release asks GitHub once a day whether a new version is out, and shows "Update to" in the menu bar. Nothing is
 installed before you press "Install and restart" under Help, "About ResourceMon". On Windows, the update is installed only if
-ResourceMon signed it. On a Mac and Linux, the app opens the download page. Turn the daily question off under "General" in Preferences.
+ResourceMon signed it. On a Mac and Linux, the app opens the download page. Turn the daily question off under "Updates" in Preferences.
 On the command line: `resourcemon update` and, on Windows, `resourcemon update --install`. Copies built from source never ask
 by themselves.
 

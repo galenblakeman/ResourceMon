@@ -134,7 +134,9 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Title bar and menus | Name, version, then the menus, also in the compact view. Compact and Keep on top are in View (`MainWindow.xaml`) | The same. The compact window grows while a menu is open, as menus cannot leave it here | match |
 | Details of the gauges | Three rows, pulled open by a handle | The same rows. Without a fan or watts: processes, threads, or the power of the GPU in percent | match |
 | Chart list and header | Focus by resource in the list; History, Auto captures, Ask AI and a chevron (`MainWindow.xaml`) | The same. Only the drawings show in a narrow window | match |
-| Preferences | Order, two columns, check boxes, tabs of Appearance (`Preferences/SettingsWindow.cs`) | The same. One page about the background service stands for three of WinMon, and "Celsius" for limits stays | match |
+| Preferences | Order, two columns, check boxes, tabs of Appearance (`Preferences/SettingsWindow.cs`) | The same, with the tabs of Automatic captures, On and Off in the list of pages, and a button beside what it clears. One page about the background service stands for three of WinMon, and "Celsius" for limits stays | match |
+| History buttons | A drawing on each (`FlightRecorderWindow.cs`) | The same | match |
+| First latency address | 8.8.8.8 | The same, filled in when recording is turned on. Nothing is asked before Save | match |
 | Recommended models | Haiku and GPT mini, first in the list (`AiSettingsSection.xaml.cs`) | The same names | match |
 | Ask AI footer | Approval, suggestions by topic, Ask AI (`Ai/AiPromptSuggestions.cs`) | The same, with the 27 suggestions that need no blank filled in. A suggestion is added to a draft instead of asking to replace it | adapted |
 | Capture folder, shortcut in use | Buttons for the folder; a conflict is told while recording (`AutoCaptureSection.cs:141`, `SettingsWindow.cs:983`) | The same. The other programs use the chosen folder too | match |

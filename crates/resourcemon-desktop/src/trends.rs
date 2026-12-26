@@ -8,8 +8,8 @@ use std::{
 };
 
 use eframe::egui::{
-    Align2, Button, EventFilter, FontId, Key, Label, Pos2, Rect, RichText, Role, Sense, Shape,
-    Stroke, Ui, WidgetInfo, pos2, vec2,
+    Align2, EventFilter, FontId, Key, Label, Pos2, Rect, RichText, Role, Sense, Shape, Stroke, Ui,
+    WidgetInfo, pos2, vec2,
 };
 use resourcemon_core::{Probes, Trend, milliseconds};
 use resourcemon_monitor::{
@@ -20,10 +20,10 @@ use resourcemon_storage::Storage;
 
 use crate::{
     background::Task,
-    export, format,
+    export, format, pictures,
     resources::{Devices, Resource},
     theme,
-    widgets::{Unit, round_up, select},
+    widgets::{Unit, drawn_button, round_up, select},
 };
 use crate::{
     lang::{self, tr},
@@ -162,28 +162,25 @@ impl TrendView {
         ui.horizontal(|ui| {
             let last = self.trends.len() - 1;
             let selected = self.selected;
-            let earlier = ui.add_enabled(selected != Some(0), Button::new(tr("Earlier")));
+            let earlier = drawn_button(ui, selected != Some(0), tr("Earlier"), pictures::left);
             if earlier.clicked() {
                 self.selected = Some(selected.map_or(last, |index| index.saturating_sub(1)));
             }
             let later = selected.is_some_and(|index| index < last);
-            if ui.add_enabled(later, Button::new(tr("Later"))).clicked() {
+            if drawn_button(ui, later, tr("Later"), pictures::right).clicked() {
                 self.selected = selected.map(|index| index + 1);
             }
-            if ui.button(tr("Find peak")).clicked() {
+            if drawn_button(ui, true, tr("Find peak"), pictures::peak).clicked() {
                 let trends = self.trends.iter().enumerate();
                 let peak = trends.max_by(|(_, a), (_, b)| a.most.total_cmp(&b.most));
                 self.selected = peak.map(|(index, _)| index);
             }
-            let detail = Button::new(tr("Open detailed history"));
-            if ui.add_enabled(self.selected.is_some(), detail).clicked() {
+            let some = self.selected.is_some();
+            if drawn_button(ui, some, tr("Open detailed history"), pictures::clock).clicked() {
                 open = self.selected.map(|index| self.trends[index].peak);
             }
             let ready = !self.export.running();
-            if ui
-                .add_enabled(ready, Button::new(tr("Export CSV…")))
-                .clicked()
-            {
+            if drawn_button(ui, ready, tr("Export CSV…"), pictures::update).clicked() {
                 self.start_export(ui, storage);
             }
         });
@@ -492,6 +489,36 @@ fn describe(trend: &Trend, part: Part) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_buttons_fit_in_the_smallest_window_in_every_language() {
+        let ctx = eframe::egui::Context::default();
+        let run = |draw: &mut dyn FnMut(&mut Ui)| {
+            let mut output = ctx.run_ui(Default::default(), draw);
+            output.textures_delta.clear();
+        };
+        run(&mut |ui| theme::install_fonts(ui.ctx()));
+        let buttons = [
+            "Earlier",
+            "Later",
+            "Find peak",
+            "Open detailed history",
+            "Export CSV…",
+        ];
+        for (id, _) in lang::LANGUAGES {
+            run(&mut |ui| {
+                lang::choose(id);
+                let row = ui.horizontal(|ui| {
+                    for name in buttons {
+                        drawn_button(ui, true, tr(name), pictures::left);
+                    }
+                });
+                let room = crate::history::SMALLEST[0] - 28.0;
+                let width = row.response.rect.width();
+                assert!(width <= room, "{id}: {width} of {room}");
+            });
+        }
+    }
 
     fn trend(minute: i64, device: &str) -> Trend {
         Trend {

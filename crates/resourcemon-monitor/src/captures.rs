@@ -434,7 +434,7 @@ pub fn review(recording: Recording) -> (Header, History, Devices) {
 }
 
 /// The resource to show first for what a rule noticed.
-fn resource(metric: Metric) -> Resource {
+pub fn resource(metric: Metric) -> Resource {
     match metric {
         Metric::Memory
         | Metric::Committed

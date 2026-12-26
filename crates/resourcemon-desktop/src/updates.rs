@@ -1,11 +1,11 @@
 //! Looks for a new version once a day, and installs one when asked to.
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, Button, Ui, ViewportCommand};
 use resourcemon_monitor::update::{self, Version};
 
-use crate::{background::Task, lang::tr, tf};
+use crate::{background::Task, lang::tr, pictures, tf, widgets::drawn_button};
 
 const FIRST: Duration = Duration::from_secs(10);
 const AGAIN: Duration = Duration::from_secs(24 * 3_600);
@@ -14,6 +14,8 @@ pub struct Updates {
     check: Task<Option<Version>>,
     install: Task<()>,
     next: Instant,
+    /// When the last check that got an answer ended.
+    pub checked: Option<SystemTime>,
     /// Whether the user started the check. Only then a failure is worth a word.
     asked: bool,
     note: String,
@@ -26,6 +28,7 @@ impl Default for Updates {
             check: Task::default(),
             install: Task::default(),
             next: Instant::now() + FIRST,
+            checked: None,
             asked: false,
             note: String::new(),
             offer: None,
@@ -46,6 +49,7 @@ impl Updates {
         }
         match self.check.take() {
             Some(Ok(offer)) => {
+                self.checked = Some(SystemTime::now());
                 self.offer = offer;
                 self.note = match offer {
                     Some(_) => String::new(),
@@ -88,10 +92,7 @@ impl Updates {
                 self.install
                     .start(ui.ctx(), move || update::install(version, true));
             }
-        } else if ui
-            .add_enabled(!busy, Button::new(tr("Check for updates")))
-            .clicked()
-        {
+        } else if drawn_button(ui, !busy, tr("Check for updates"), pictures::refresh).clicked() {
             self.start(ui.ctx(), true);
         }
         if busy {
@@ -119,7 +120,8 @@ mod tests {
     #[test]
     fn a_check_tells_what_it_found_and_only_the_user_hears_of_failures() {
         let ctx = egui::Context::default();
-        let found = |check, asked| {
+        let found = |check: Result<_, String>, asked| {
+            let worked = check.is_ok();
             let mut updates = Updates {
                 check: Task::done(check),
                 asked,
@@ -127,6 +129,7 @@ mod tests {
             };
             updates.follow(&ctx, false);
             assert!(!updates.check.running());
+            assert_eq!(updates.checked.is_some(), worked, "only an answer counts");
             (updates.offer, updates.note)
         };
         let newer = Some(Version::current());

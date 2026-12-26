@@ -148,19 +148,23 @@ impl AskPage {
         };
         let saved = known.is_some_and(|(_, state)| *state == Ok(true));
         let mut change = None;
-        choice(ui, tr("API key"), "", |ui| {
-            if saved && ui.button(tr("Remove key")).clicked() {
-                change = Some(None);
-            }
+        ui.weak(tr("API key"));
+        // Keys are long, so the field has the whole width.
+        let field = TextEdit::singleline(&mut self.typed)
+            .password(true)
+            .margin(vec2(8.0, 6.0))
+            .desired_width(f32::INFINITY);
+        ui.add(field).accessible_name(tr("API key"));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
             let ready = !self.typed.trim().is_empty() && !self.looking.running();
             let save = Button::new(tr("Save key")).min_size(vec2(0.0, 28.0));
-            let save = ui.add_enabled(ready, save).clicked();
-            let field = TextEdit::singleline(&mut self.typed)
-                .password(true)
-                .desired_width(ui.available_width() - 8.0);
-            ui.add(field).accessible_name(tr("API key"));
-            if save {
+            if ui.add_enabled(ready, save).clicked() {
                 change = Some(Some(std::mem::take(&mut self.typed)));
+            }
+            let remove = Button::new(tr("Remove key")).min_size(vec2(0.0, 28.0));
+            if saved && ui.add(remove).clicked() {
+                change = Some(None);
             }
         });
         let note = tr(

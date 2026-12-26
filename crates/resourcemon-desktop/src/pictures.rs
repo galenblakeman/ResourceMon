@@ -15,6 +15,73 @@ fn lines(painter: &Painter, center: Pos2, color: Color32, paths: &[&[(f32, f32)]
     }
 }
 
+/// A part of a circle of WinMon's paths, between two angles in degrees.
+fn arc(center: (f32, f32), radius: f32, from: f32, to: f32) -> Vec<(f32, f32)> {
+    let angles = (0..=24_u8).map(|step| from + (to - from) * f32::from(step) / 24.0);
+    let angles = angles.map(f32::to_radians);
+    angles
+        .map(|angle| {
+            (
+                center.0 + radius * angle.cos(),
+                center.1 + radius * angle.sin(),
+            )
+        })
+        .collect()
+}
+
+pub fn refresh(painter: &Painter, center: Pos2, color: Color32) {
+    let arrow: &[(f32, f32)] = &[(13.0, 1.0), (13.0, 5.0), (9.0, 5.0)];
+    let turn = arc((8.2, 8.6), 6.0, -36.0, -346.0);
+    lines(painter, center, color, &[&turn, arrow]);
+}
+
+/// A small gauge.
+pub fn peak(painter: &Painter, center: Pos2, color: Color32) {
+    let scale = arc((8.0, 13.0), 6.0, 180.0, 360.0);
+    lines(
+        painter,
+        center,
+        color,
+        &[&scale, &[(9.25, 10.83), (11.75, 6.5)]],
+    );
+}
+
+pub fn left(painter: &Painter, center: Pos2, color: Color32) {
+    lines(
+        painter,
+        center,
+        color,
+        &[&[(10.0, 3.0), (5.0, 8.0), (10.0, 13.0)]],
+    );
+}
+
+pub fn right(painter: &Painter, center: Pos2, color: Color32) {
+    lines(
+        painter,
+        center,
+        color,
+        &[&[(6.0, 3.0), (11.0, 8.0), (6.0, 13.0)]],
+    );
+}
+
+pub fn folder(painter: &Painter, center: Pos2, color: Color32) {
+    let folder: &[(f32, f32)] = &[
+        (1.0, 13.0),
+        (1.0, 3.0),
+        (6.0, 3.0),
+        (8.0, 5.0),
+        (15.0, 5.0),
+        (15.0, 13.0),
+        (1.0, 13.0),
+    ];
+    lines(
+        painter,
+        center,
+        color,
+        &[folder, &[(1.0, 7.0), (15.0, 7.0)]],
+    );
+}
+
 pub fn clock(painter: &Painter, center: Pos2, color: Color32) {
     painter.circle_stroke(center, 6.0, Stroke::new(1.3, color));
     lines(

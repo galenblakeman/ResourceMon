@@ -117,7 +117,14 @@ pub struct ServicePage {
 }
 
 impl ServicePage {
-    pub fn show(&mut self, ui: &mut Ui) {
+    /// Whether the service runs, once that is known.
+    pub fn runs(&self) -> Option<bool> {
+        let (state, _) = self.status.as_ref()?;
+        state.map(|state| state == State::Running)
+    }
+
+    /// Runs while Preferences are open, as their list of pages shows it too.
+    pub fn follow(&mut self, ctx: &Context) {
         match self.reading.take() {
             Some(Ok(status)) => self.status = Some(status),
             Some(Err(_)) => self.status = None,
@@ -133,15 +140,14 @@ impl ServicePage {
                 let due = self.read_at.is_none_or(|at| at.elapsed() >= READ_EVERY);
                 if due && !self.reading.running() && !cfg!(test) {
                     self.read_at = Some(Instant::now());
-                    self.reading.start(ui.ctx(), || Ok((state(), read())));
+                    self.reading.start(ctx, || Ok((state(), read())));
                 }
-                ui.ctx().request_repaint_after(READ_EVERY);
+                ctx.request_repaint_after(READ_EVERY);
             }
         }
-        self.draw(ui);
     }
 
-    fn draw(&mut self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui) {
         ui.label(
             tr("Some things only a Windows service can do. ResourceMon works without it, and everything else stays as it is."),
         );

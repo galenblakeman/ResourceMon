@@ -84,7 +84,7 @@ fn permit(from: &Semaphore) -> Result<SemaphorePermit<'_>, String> {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct ListProcesses {
-    /// cpu (default), memory, gpu, io, threads, handles, gpu-memory, name or pid
+    /// cpu (default), memory, gpu, io, network, threads, handles, gpu-memory, name or pid
     sort: Option<String>,
     /// Part of a name or of a process ID, at most 256 characters
     filter: Option<String>,
@@ -147,7 +147,7 @@ struct ListServices {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct Usage {
-    /// cpu-time, io, gpu-time, processes or last-active. Default cpu-time
+    /// cpu-time, io, network, gpu-time, processes or last-active. Default cpu-time
     sort: Option<String>,
     /// Part of a program name, at most 256 characters
     filter: Option<String>,
@@ -167,7 +167,7 @@ struct UsageHistory {
     start_date: Option<String>,
     /// The last day, at most 35 days with the first. Default: the same as start_date
     end_date: Option<String>,
-    /// cpu-time, io, gpu-time, processes or last-active. Default cpu-time
+    /// cpu-time, io, network, gpu-time, processes or last-active. Default cpu-time
     sort: Option<String>,
     /// Part of a program name, at most 256 characters
     filter: Option<String>,
@@ -548,18 +548,17 @@ where
             descending: !matches!(sort, SortKey::Name | SortKey::Pid),
             ..Default::default()
         };
-        Ok(report::processes(
-            live.system.time,
-            list(&live),
-            &query,
-            page,
-        ))
+        let mut value = report::processes(live.system.time, list(&live), &query, page);
+        report::explain_traffic(&mut value, list(&live), resourcemon_collectors::no_traffic);
+        Ok(value)
     }
 
     async fn process(&self, asked: ProcessDetails) -> Result<Value, String> {
         let live = self.live.snapshot().await?;
         let token = asked.start_token.as_deref();
-        report::details(live.system.time, list(&live), asked.pid, token)
+        let mut value = report::details(live.system.time, list(&live), asked.pid, token)?;
+        report::explain_traffic(&mut value, list(&live), resourcemon_collectors::no_traffic);
+        Ok(value)
     }
 
     async fn signature(&self, asked: ProcessDetails) -> Result<Value, String> {
@@ -1114,7 +1113,8 @@ where
         reply(self.snapshot().await)
     }
 
-    /// Processes with what they use, the busiest first. cpu_percent is the share of all processors together.
+    /// Processes with what they use, the busiest first. cpu_percent is the share of all processors together. Also what
+    /// each sends and receives, or in traffic_note why that is unknown.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn list_processes(&self, asked: Parameters<ListProcesses>) -> CallToolResult {
         reply(self.processes(asked.0).await)
@@ -1149,13 +1149,14 @@ where
     }
 
     /// What each program used while this server collected readings, which it does during requests and for 30 seconds
-    /// after the last one. Includes programs that ended. For longer times use get_usage_history.
+    /// after the last one, also what it sent and received. Includes programs that ended. For longer times use
+    /// get_usage_history.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_usage(&self, asked: Parameters<Usage>) -> CallToolResult {
         reply(self.usage(asked.0).await)
     }
 
-    /// What each program used in the last hours or on past days, up to 35, while the app ran. cpu_seconds are of one
+    /// What each program used, sent and received in the last hours or on past days, up to 35, while the app ran. cpu_seconds are of one
     /// logical processor. The hours are whole, so a range can begin and end up to an hour off.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_usage_history(&self, asked: Parameters<UsageHistory>) -> CallToolResult {
@@ -1542,6 +1543,7 @@ mod tests {
             (&json!(300), &json!(20))
         );
         assert!(!all.to_string().contains("somebody"));
+        assert!(all["traffic_note"].is_string(), "{all}");
         let most = json!({ "limit": 200, "sort": "pid", "filter": "P" });
         let most = client.call("list_processes", most).await.unwrap();
         assert_eq!(most["processes"].as_array().unwrap().len(), 200);

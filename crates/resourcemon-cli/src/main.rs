@@ -900,7 +900,9 @@ fn processes(live: &Snapshot, chosen: &Processes) -> Value {
         descending: !matches!(chosen.sort, SortKey::Name | SortKey::Pid),
         ..Default::default()
     };
-    report::processes(live.system.time, list(live), &query, first(chosen.top))
+    let mut value = report::processes(live.system.time, list(live), &query, first(chosen.top));
+    report::explain_traffic(&mut value, list(live), resourcemon_collectors::no_traffic);
+    value
 }
 
 /// The first rows of a list, or all for zero.

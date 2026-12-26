@@ -276,6 +276,14 @@ pub fn processes(
     )
 }
 
+/// Adds why traffic is missing, if it is known of no process. `why` can take a while.
+pub fn explain_traffic(value: &mut Value, processes: &[ProcessSample], why: fn() -> &'static str) {
+    let known = |process: &ProcessSample| process.usage.network().is_some();
+    if !processes.iter().any(known) {
+        value["traffic_note"] = json!(why());
+    }
+}
+
 fn next(page: Page, count: usize) -> Option<usize> {
     Some(page.offset.saturating_add(page.limit)).filter(|next| *next < count)
 }
@@ -1394,6 +1402,15 @@ mod tests {
         assert_eq!(rest["processes"].as_array().unwrap().len(), 1);
         assert_eq!(rest["next_offset"], Value::Null);
         assert!(!value.to_string().contains("somebody"));
+
+        let mut noted = value.clone();
+        explain_traffic(&mut noted, &all, || "no service");
+        assert_eq!(noted["traffic_note"], "no service");
+        let mut counted = started(4, None, 1);
+        counted.usage.sent = Some(0.0);
+        let mut noted = value.clone();
+        explain_traffic(&mut noted, &[started(1, None, 5), counted], || "no service");
+        assert_eq!(noted, value, "nothing sent is known too");
 
         let two = details(None, &all, 2, Some("9")).unwrap();
         assert_eq!(two["process"]["parent_name"], "p1");

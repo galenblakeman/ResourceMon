@@ -17,9 +17,17 @@ and keeps them for a week. Publishing is a step of its own, by hand.
 2. In GitHub, make the environment `release`, limited to the branch `main`. Give it the secret `RESOURCEMON_SIGNING_KEY` with the
    contents of `resourcemon.key`. Give the repository the variable `RESOURCEMON_UPDATE_KEY` with the second line of
    `resourcemon.pub`.
-3. **Certificates of the systems**, which updates do not need, but people do: without one, Windows warns before the first
-   start of the installer and macOS refuses to open the app. `packaging/macos/build.sh` signs with a certificate that `SIGN_AS`
-   names. Notarizing, and signing for Windows, are not set up.
+3. **The certificate for Windows** is in Azure Artifact Signing, in the account and profile that WinMon uses. The job
+   `sign-windows` signs the programs, the installer and its uninstaller. It needs:
+
+   - an app registration in Microsoft Entra with the role "Artifact Signing Certificate Profile Signer", and a federated
+     credential for `repo:galenblakeman@4369241/ResourceMon@1510762404:environment:release`. The numbers are GitHub's IDs of the
+     owner and the repository;
+   - the secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` in the environment `release`.
+
+   Windows can still warn about a new installer until enough people have used it.
+4. **A certificate for macOS**, without which it refuses to open the app. `packaging/macos/build.sh` signs with a certificate
+   that `SIGN_AS` names. Notarizing is not set up.
 
 Programs look for updates in the releases of `galenblakeman/ResourceMon`. While that repository is private they find none.
 

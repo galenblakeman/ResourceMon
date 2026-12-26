@@ -58,10 +58,7 @@ jobs:
         name: Make the installer
         shell: pwsh
         run: |
-          $setup = "$env:RUNNER_TEMP\innosetup.exe"
-          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $setup
-          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') { throw 'Another file than expected' }
-          Start-Process $setup -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$env:RUNNER_TEMP\innosetup"
+          packaging\windows\get-innosetup.ps1 "$env:RUNNER_TEMP\innosetup"
           & "$env:RUNNER_TEMP\innosetup\ISCC.exe" /Qp "/DVersion=$env:VERSION" "/DArch=$env:PROCESSOR" packaging\windows\ResourceMon.iss
           if ($LASTEXITCODE) { throw 'The installer was not made' }
       - if: runner.os == 'Windows'
@@ -102,20 +99,95 @@ jobs:
           packaging/macos/build.sh "$VERSION" "$PROCESSOR"
           target/packages/ResourceMon.app/Contents/MacOS/resourcemon status
 
-      - uses: actions/upload-artifact@v7
+      # The job sign-windows signs the programs and makes the installer again from them.
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-${{ matrix.processor }}
+          path: |
+            target/release/resourcemon*.exe
+            target/packages/*.exe
+            THIRD-PARTY.html
+          if-no-files-found: error
+          retention-days: 7
+      - if: runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
         with:
           name: package-${{ matrix.target }}
           path: |
-            target/packages/*.exe
             target/packages/*.deb
             target/packages/*.tar.gz
             target/packages/*.zip
           if-no-files-found: error
           retention-days: 7
 
-  # Runs no code of the project, so that the key is never near a build.
-  sign:
+  # Compiles nothing, so that no dependency's build script can ask Azure for a signature.
+  sign-windows:
     needs: package
+    runs-on: windows-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: unsigned-*
+          path: unsigned
+      # The signing module needs this runtime.
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - run: Install-Module ArtifactSigning -RequiredVersion 0.1.20 -Repository PSGallery -Scope CurrentUser -Force
+      - run: packaging\windows\get-innosetup.ps1 "$env:RUNNER_TEMP\innosetup"
+      # Directly before signing, because what GitHub gives Azure is valid for only a few minutes.
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign the programs and make signed installers
+        run: |
+          $sign = "$PWD\packaging\windows\sign.ps1"
+          foreach ($processor in 'x64', 'arm64') {
+            $from = "unsigned\unsigned-$processor"
+            $names = @(Get-ChildItem "$from\target\packages" -Filter '*.exe' -Name)
+            if ($names.Count -ne 1 -or $names[0] -notmatch "^ResourceMon-(\d+\.\d+\.\d+)-Setup-$processor\.exe$") { throw "Unexpected installers: $names" }
+            $version = $Matches[1]
+            New-Item target\release -ItemType Directory -Force | Out-Null
+            Copy-Item "$from\target\release\*.exe" target\release -Force
+            Copy-Item "$from\THIRD-PARTY.html" . -Force
+            & $sign (Get-ChildItem target\release\*.exe).FullName
+            & "$env:RUNNER_TEMP\innosetup\ISCC.exe" /Qp /DSign "/Ssign=pwsh -NoProfile -File $sign `$f" "/DVersion=$version" "/DArch=$processor" packaging\windows\ResourceMon.iss
+            if ($LASTEXITCODE) { throw 'The installer was not made' }
+          }
+      - name: Check the signatures of the installers and of what one installs
+        run: |
+          $setups = (Get-ChildItem target\packages\*.exe).FullName
+          if ($setups.Count -ne 2) { throw "Expected two installers: $setups" }
+          packaging\windows\check-signature.ps1 $setups
+          $setup = Start-Process ($setups -like '*-x64.exe')[0] -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          if ($setup.ExitCode) { throw "The installer ended with $($setup.ExitCode)" }
+          $installed = (Get-ChildItem "$env:LOCALAPPDATA\Programs\ResourceMon\*.exe").FullName
+          if ($installed.Count -ne 5) { throw "Expected four programs and the uninstaller: $installed" }
+          packaging\windows\check-signature.ps1 $installed
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-windows
+          path: target/packages/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  # Runs no code of the project, so that the key is never near a build. Last, because it signs the finished installers.
+  sign:
+    needs: [package, sign-windows]
     if: vars.RESOURCEMON_UPDATE_KEY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -125,6 +197,7 @@ jobs:
       - run: cargo install rsign2 --version 0.7.0 --locked
       - uses: actions/download-artifact@v8
         with:
+          pattern: package-*
           path: packages
           merge-multiple: true
       - name: Sign the installers and check the result

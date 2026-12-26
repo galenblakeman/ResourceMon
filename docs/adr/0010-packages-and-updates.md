@@ -25,5 +25,6 @@ WinMon has an installer for each of its three programs, and updates itself from 
 
 - A lost key means that installed copies can never be updated again. A stolen one lets the thief write updates.
 - The updating works only once the releases are public.
-- Without certificates from a known authority, Windows and macOS warn about downloaded packages.
+- Windows packages are also signed with the owner's certificate in Azure, before the update signature, which covers the finished
+  file. macOS warns about downloaded packages until the app is signed and notarized.
 - The installer cannot remove the service, which needs administrator rights. It says so before it uninstalls.

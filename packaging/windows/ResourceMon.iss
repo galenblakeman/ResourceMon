@@ -40,6 +40,10 @@ OutputBaseFilename=ResourceMon-{#Version}-Setup-{#Arch}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+#ifdef Sign
+; Signs the installer and its uninstaller with the command that /Ssign= gives.
+SignTool=sign
+#endif
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"

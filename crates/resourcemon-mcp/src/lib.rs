@@ -117,7 +117,8 @@ struct NetworkConnections {
     offset: Option<usize>,
     /// 1 to 200 programs, default 50
     limit: Option<usize>,
-    /// Also list each connection with its addresses, which tell who this computer talks to. Default false
+    /// Also list each connection with its addresses, which tell who this computer talks to, so ask the
+    /// user first. Default false
     include_endpoints: Option<bool>,
 }
 

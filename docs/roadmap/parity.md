@@ -34,7 +34,7 @@ A feature counts as finished only when all of this is true. Many answers were co
 | Compare two incidents | n/a | done | done | D | In WinMon's app only through Ask AI. CLI `compare`. MCP `compare_incident_bundles` |
 | Record an incident, watch for one | adapted | done | done | D | App: automatic captures. CLI `record`, `capture`. MCP `record_incident`, `start_`, `stop_incident_watch`, `get_incident_watch_status`. They watch what the rules of the app can, but only addresses that the user entered there, and give them a number |
 | Capture rules and alerts | adapted | adapted | adapted | B | MCP `get_capture_rules`. Services, addresses and one program's network on Windows only. A program's network needs the service of ResourceMon |
-| Tracing which program used a disk during an incident | adapted | adapted | adapted | F | Windows only. A test counts real requests as administrator, but it was not tried through the installed service. The background service counts it all the time, where WinMon does it for eight seconds after a disk rule, as administrator. App: History, "Disk use by program". CLI `disk`, `moment`, `incident`. MCP `get_disk_metrics`, `compare_around_moment`, `read_incident_bundle` |
+| Tracing which program used a disk during an incident | adapted | adapted | adapted | F | Windows only. A test counts real requests as administrator, but it was not tried through the installed service. The background service counts it all the time, where WinMon does it for eight seconds after a disk rule, as administrator. App: History, "Disk use by program". CLI `disk`, `moment`, `incident`. MCP `get_system_snapshot`, `compare_around_moment` |
 | Text reports of captures | dropped | n/a | dropped | | MCP `list_capture_reports`, `read_capture_report`. Incident files hold the same |
 | CSV export | done | done | n/a | B | Also of services, connections and usage: in the app now or as kept, on the command line as they are now |
 | Measure for a while, recent live history | done | done | done | D | CLI `sample`. MCP `sample_performance`, `get_performance_history` |
@@ -46,8 +46,8 @@ A feature counts as finished only when all of this is true. Many answers were co
 | Usage by app, now and over days | done | done | done | C | By whole hours. MCP `get_usage`, `get_usage_history`, which also does the job of `get_rolling_usage` |
 | Slow memory growth of a process | done | done | done | F | Windows only, with WinMon's rule. WinMon has it only in the app. CLI `memory-growth`. MCP `get_memory_growth` |
 | Startup apps, start at sign-in | done | done | done | C | Windows only. MCP `get_startup_apps`. Starting at sign-in is a preference of the app |
-| Network traffic by app | done | done | done | E | Needs the optional service, and is not tested with it yet. Column Network. CLI `processes --sort network`. MCP: in `list_processes` and `get_usage_history`, for WinMon's `get_process_network_traffic` and `get_background_app_traffic` |
-| Temperatures, fans, disk health | adapted | adapted | adapted | E | GPU, disks and disk health on Windows without a service. CPU temperature needs the service and the PawnIO driver there. A chart of the temperatures, Fahrenheit, GPU power, CPU power (with the service), the performance limit, and rules for both limits. Fans, temperatures and voltages of MSI boards with a Nuvoton NCT668x (with the service); no other boards yet, and no hotspot of a GPU. MCP `get_live_resource_health` |
+| Network traffic by app | done | done | done | E | Needs the optional service. Read with it on one PC, but not compared with WinMon's, whose service had missed some traffic then. Column Network. CLI `processes --sort network`. MCP: in `list_processes` and `get_usage_history`, for WinMon's `get_process_network_traffic` and `get_background_app_traffic` |
+| Temperatures, fans, disk health | adapted | adapted | adapted | E | GPU, disks and disk health on Windows without a service. CPU temperature needs the service and the PawnIO driver there. A chart of the temperatures, Fahrenheit, GPU power, CPU power (with the service), the performance limit, and rules for both limits. Fans, temperatures and voltages of MSI boards with a Nuvoton NCT668x (with the service); no other boards yet, and no hotspot of a GPU. MCP `get_system_snapshot`, for WinMon's `get_live_resource_health` |
 | Hardware info | done | done | done | E | Windows; elsewhere only what the readings have. CLI `hardware`, and `F5` in the monitor. MCP `get_hardware_info`. No serial numbers and no temperatures |
 | Reliability, crashes, system events | done | done | done | E | Windows only. CLI `crashes`, `reliability`. MCP `list_crashes`, `get_system_events`. The History window lists and marks the events of the recording. Incident files keep them |
 | Network probes | adapted | done | done | E | Windows only, off at first. In the trends of the network and in detailed history. CLI `network-reliability`. MCP `get_network_reliability`. In capture rules and in the diagnosis |
@@ -166,3 +166,34 @@ that is missing here; the owner has not decided about these yet. The gaps come f
 
 Not compared: traffic in ResourceMon, as its service is not installed; `moment` and `history` with readings, as the app was not
 running; installing an update; colors by eye; macOS and Linux.
+
+## MCP server
+
+How the two servers behave, compared on 2026-12-25 by calling both on one PC: WinMon 7.1.0 (`1b83b658`) and the branch
+`mcp-parity`. Of WinMon's 35 tools, 29 are here under the same name. Two are only here: `compare_around_moment` and
+`get_memory_growth`. WinMon's tools that ask for approval first were only read in its code and guide, not called: those for
+incidents, recording, addresses and serial numbers. **match** and **keep ours** mean the same as above.
+
+| Area | WinMon | ResourceMon | Decision |
+| --- | --- | --- | --- |
+| Live health | `get_live_resource_health` | `get_system_snapshot` has all of it but the clock of the GPU | keep ours |
+| Traffic by program | `get_process_network_traffic`, `get_background_app_traffic` | `list_processes`, `get_usage` and `get_usage_history`, each sorted by `network` | keep ours |
+| Traffic that is unknown | State of the service, and when to ask again | `traffic_note` says why, and when to ask again | match |
+| Usage of 12 or 24 hours | `get_rolling_usage` | `get_usage_history` with `hours`, up to 35 days | keep ours |
+| Text reports of captures | `list_capture_reports`, `read_capture_report` | There are no such files | keep ours |
+| Intervals of a measurement | `outputIntervalSeconds`, always | `interval_seconds`, only when asked, as the answer gets long | match |
+| Private memory in a measurement, start of a process, connections of one process, coverage of the last hour | Yes | The same | match |
+| Diagnosis of a past time | Readings, captures, minutes, then the logs of Windows | The same. Of the captures only those in the folder of the app; another file with `file` | match |
+| Diagnosis without names | `includeNames` | `include_names`. Versions and codes stay, as in WinMon | match |
+| One program in history | By name, or one run of a process | By name, as history keeps programs and not processes. Only the eight busiest for each resource are kept | keep ours |
+| Trends | Also CPU limit, GPU heat limit and CPU fan | The same, the limits as the share of the time | match |
+| Starts and stops of processes in incidents | Yes | Incident files do not keep them | keep ours |
+| Approval | A dialog of Windows before addresses, serial numbers, incidents and recording | The client asks. See [ADR 0007](../adr/0007-command-line-and-mcp-server.md) | keep ours |
+| Serial numbers, labels of volumes | After approval | Never | keep ours |
+| Recording that waits for a limit | `record_incident` with `threshold` | `start_incident_watch` with `max_captures` 1 | keep ours |
+| Other history files | `filePath` | Only the history of the app. Incidents can be anywhere on a local drive | keep ours |
+| Too long answers | Cut off, and marked | Refused, with the advice to ask for less | keep ours |
+| Setup | The installer registers it with Claude Code and Codex. A plugin for Claude Code | One command for each, in the [guide](../guide.md) | keep ours |
+
+The start and the private memory of one service were the same in both. The new trends were read live, but no saved minutes
+of them were seen yet, because the app that was running then was an older one.

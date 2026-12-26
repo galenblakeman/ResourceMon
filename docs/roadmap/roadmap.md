@@ -111,6 +111,8 @@ Decided by the owner on 24 December 2026:
 - **Checked:** each change was made to a process of the tests and read back from Windows, and a suspended one was resumed
   before closing. Memory growth was tested with made-up hours only, as real ones take 14 hours.
 - **Not checked:** the dialog that chooses where a memory file goes, and the server with a real MCP client.
+- **MCP server compared with WinMon's** on 25 December 2026, tool by tool: see [parity](parity.md#mcp-server). What was worth
+  having was added.
 - **Decided by the owner on 25 December 2026:** Ask AI and hardware tests: yes. All 10 languages of WinMon. Installers and
   updates: yes. Starting and stopping services: yes. The background service of phase E: yes, also on the owner's computer.
   WinMon's incidents: only one was found, a CPU temperature capture of 1 December. ResourceMon opens it, and shows the same

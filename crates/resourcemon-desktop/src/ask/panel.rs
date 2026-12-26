@@ -6,8 +6,8 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Button, Frame, Key, KeyboardShortcut, Label, Layout, Modifiers, Panel, RichText,
-    ScrollArea, Stroke, TextEdit, Ui, vec2,
+    self, Align, Button, Color32, Frame, Key, KeyboardShortcut, Label, Layout, Modifiers, Panel,
+    RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, vec2,
 };
 use resourcemon_core::{History, Rule, milliseconds};
 use resourcemon_monitor::{format, measures};
@@ -21,7 +21,14 @@ use super::{
     talk::{Event, Question, REFUSED, Reading, Talk},
     text,
 };
-use crate::{captures, pictures, resources::Devices, theme, widgets::picture_button};
+use crate::{
+    captures, pictures,
+    resources::Devices,
+    theme,
+    widgets::{
+        Draw, button_width, drawn_button, expander, icon_button, menu_button, picture_button,
+    },
+};
 use crate::{
     lang::{mark, tr},
     tf,
@@ -270,36 +277,24 @@ impl AskPanel {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(tr("Ask AI")).font(theme::semibold(15.0)));
+                    let names = [tr("New chat"), tr("History")];
+                    let widths = names.map(|name| button_width(ui, name) + 8.0);
+                    let short = ui.available_width() < widths.iter().sum::<f32>() + 28.0;
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button(tr("Close")).clicked() {
+                        if icon_button(ui, tr("Close"), pictures::cancel).clicked() {
                             self.open = false;
                         }
-                        if ui.selectable_label(self.browsing, tr("Chats")).clicked() {
+                        let new = [short, false, false];
+                        if picture_button(ui, names[0], pictures::new_chat, new).clicked() {
+                            self.start_over(Chat::default());
+                        }
+                        let history = [short, false, self.browsing];
+                        if picture_button(ui, names[1], pictures::history, history).clicked() {
                             self.browsing = !self.browsing;
                             self.clearing = false;
                         }
-                        if ui.button(tr("New chat")).clicked() {
-                            self.start_over(Chat::default());
-                        }
                     });
                 });
-                let connection = around.ask.connection();
-                let model = match connection.model.as_str() {
-                    "" => tr("no model chosen"),
-                    model => model,
-                };
-                let name = format!("{} · {model}", around.ask.provider.name());
-                let link = ui.add(
-                    Label::new(RichText::new(name).small().weak())
-                        .truncate()
-                        .sense(egui::Sense::click()),
-                );
-                if link
-                    .on_hover_text(tr("Change this in Preferences"))
-                    .clicked()
-                {
-                    asked = Some(Asked::Preferences);
-                }
             });
         if self.browsing {
             let frame = Frame::new().fill(palette.card).inner_margin(10);
@@ -311,7 +306,11 @@ impl AskPanel {
         Panel::bottom("ask-question")
             .show_separator_line(false)
             .frame(Frame::new().fill(palette.header).inner_margin(8))
-            .show(ui, |ui| self.compose(ui, &mut around));
+            .show(ui, |ui| {
+                if self.compose(ui, &mut around) {
+                    asked = Some(Asked::Preferences);
+                }
+            });
         egui::CentralPanel::default()
             .frame(Frame::new().fill(palette.card).inner_margin(10))
             .show(ui, |ui| {
@@ -364,12 +363,16 @@ impl AskPanel {
         card(ui, |ui| {
             let name = provider.name();
             ui.strong(tf!("Send these readings to {name}?", name));
-            show_readings(ui, false, readings);
+            for (index, reading) in readings.iter().enumerate() {
+                let id = ui.scope_id().with(("reading", index));
+                let title = tf!("Read: {list}", list = readable(&reading.tool));
+                expander(ui, id, &title, |ui| show_reading(ui, reading));
+            }
             ui.horizontal(|ui| {
-                if ui.button(tr("Send readings")).clicked() {
+                if drawn_button(ui, true, tr("Send readings"), pictures::send).clicked() {
                     decided = Some(true);
                 }
-                if ui.button(tr("Don't send")).clicked() {
+                if drawn_button(ui, true, tr("Don't send"), pictures::cancel).clicked() {
                     decided = Some(false);
                 }
             });
@@ -402,7 +405,14 @@ impl AskPanel {
             .map(|rule| Rule { on, ..rule })
     }
 
-    fn compose(&mut self, ui: &mut Ui, around: &mut Around<'_>) {
+    /// The question and what goes with it. Returns whether to open Preferences.
+    fn compose(&mut self, ui: &mut Ui, around: &mut Around<'_>) -> bool {
+        let used = self.chat.turns.iter().map(|turn| turn.tokens);
+        let used: u64 = used.map(|tokens| tokens.input + tokens.output).sum();
+        if around.ask.show_tokens && used > 0 {
+            let text = tf!("Chat total · {count} tokens", count = format::count(used));
+            ui.label(RichText::new(text).weak());
+        }
         if let Some(problem) = &self.problem {
             ui.colored_label(theme::palette(ui).critical, problem);
         }
@@ -423,11 +433,11 @@ impl AskPanel {
                     self.asking = false;
                 }
             });
-            return;
+            return false;
         }
         if self.chat.turns.len() >= MAX_TURNS && self.talk.is_none() {
             ui.label(tr("This chat is full. Start a new one."));
-            return;
+            return false;
         }
         let id = egui::Id::unique("ask-field");
         // Before the field, which would otherwise begin a new line. Shift+Enter still does.
@@ -444,29 +454,18 @@ impl AskPanel {
         if std::mem::take(&mut self.focus) {
             response.request_focus();
         }
-        let mut suggested = None;
+        let (mut suggested, mut preferences) = (None, false);
         ui.horizontal(|ui| {
-            data_mode(ui, around.ask);
-            // The drawings, the chevron and what is between the two buttons.
-            let room = [tr("Suggestions"), tr("Ask AI")]
-                .map(|name| {
-                    let font = egui::FontId::proportional(13.0);
-                    let color = theme::palette(ui).text;
-                    let text = ui.painter().layout_no_wrap(name.into(), font, color);
-                    text.size().x + 38.0
-                })
-                .iter()
-                .sum::<f32>()
-                + 24.0;
-            let short = ui.available_width() < room;
-            let suggestions =
-                picture_button(ui, tr("Suggestions"), pictures::bulb, [short, true, false]);
+            preferences = data_mode(ui, around.ask);
+            let suggestions = menu_button(ui, tr("Suggestions"), tr("Suggestions"));
             egui::Popup::menu(&suggestions)
                 .align(egui::RectAlign::TOP_START)
                 .show(|ui| suggested = suggestions::menu(ui));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let button =
-                    |ui: &mut Ui, name, draw| picture_button(ui, name, draw, [false, false, true]);
+                let button = |ui: &mut Ui, name, draw| {
+                    let short = ui.available_width() < button_width(ui, name);
+                    picture_button(ui, name, draw, [short, false, true])
+                };
                 if self.talk.is_some() {
                     if button(ui, tr("Stop"), pictures::stop).clicked() {
                         self.stop();
@@ -488,6 +487,7 @@ impl AskPanel {
         if let Some(question) = suggested {
             self.propose(question);
         }
+        preferences
     }
 
     /// Puts a suggestion into the field, after what the user wrote there.
@@ -558,7 +558,13 @@ impl AskPanel {
     }
 }
 
-fn data_mode(ui: &mut Ui, ask: &mut Ask) {
+/// Chooses what the model may read. Returns whether to open Preferences.
+fn data_mode(ui: &mut Ui, ask: &mut Ask) -> bool {
+    let short = |data| match data {
+        Data::Off => tr("Off"),
+        Data::Review => tr("Review"),
+        Data::Auto => tr("Auto"),
+    };
     let name = |data| match data {
         Data::Off => tr("No readings"),
         Data::Review => tr("Review every time"),
@@ -569,22 +575,30 @@ fn data_mode(ui: &mut Ui, ask: &mut Ask) {
     } else {
         &[Data::Auto, Data::Off]
     };
-    let mut data = ask.data();
-    let button = picture_button(ui, name(data), pictures::shield, [false, true, false]);
+    let (mut data, mut preferences) = (ask.data(), false);
+    let button = menu_button(ui, short(data), name(data));
     let help =
         tr("Whether the model may read this computer, and whether you see the readings first.");
     let button = button.on_hover_text(help);
     egui::Popup::menu(&button)
         .align(egui::RectAlign::TOP_START)
         .show(|ui| {
-            ui.weak(ask.provider.name());
+            let connection = ask.connection();
+            let model = match connection.model.as_str() {
+                "" => tr("no model chosen"),
+                model => model,
+            };
+            ui.weak(format!("{} · {model}", ask.provider.name()));
             for mode in modes {
                 ui.selectable_value(&mut data, *mode, name(*mode));
             }
+            ui.separator();
+            preferences = ui.button(tr("Change this in Preferences")).clicked();
         });
     if data != ask.data() {
         ask.data.insert(ask.provider, data);
     }
+    preferences
 }
 
 fn card(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
@@ -600,65 +614,84 @@ fn card(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
         });
 }
 
-fn show_turn(ui: &mut Ui, turn: &Turn, show_tokens: bool) {
+/// What one side said, below its drawing and name.
+fn said(ui: &mut Ui, name: &str, draw: Draw, color: Color32, contents: impl FnOnce(&mut Ui)) {
     let palette = theme::palette(ui);
     Frame::new()
-        .fill(palette.background)
+        .fill(palette.header)
+        .stroke(Stroke::new(1.0, palette.border))
         .corner_radius(4)
         .inner_margin(8)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(&turn.question);
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
+                draw(ui.painter(), rect.center(), color);
+                let name = RichText::new(name).font(theme::semibold(14.0));
+                ui.add(Label::new(name).truncate());
+            });
+            ui.add_space(2.0);
+            contents(ui);
         });
-    ui.add_space(4.0);
-    text::show(ui, &turn.answer);
-    if !turn.note.is_empty() {
-        ui.label(RichText::new(tr(&turn.note)).color(palette.critical));
-    }
-    if !turn.readings.is_empty() {
-        show_readings(ui, true, &turn.readings);
-    } else if !turn.read.is_empty() {
-        let read: Vec<_> = turn.read.iter().map(|tool| readable(tool)).collect();
-        ui.label(
-            RichText::new(tf!("Used: {list}", list = read.join(", ")))
-                .small()
-                .weak(),
-        );
-    }
-    if show_tokens && turn.tokens != Tokens::default() {
-        let Tokens { input, output } = turn.tokens;
-        let (input, output) = (format::count(input), format::count(output));
-        let used = tf!(
-            "{by} · {input} tokens read, {output} written",
-            by = turn.by,
-            input,
-            output
-        );
-        ui.label(RichText::new(used).small().weak());
-    }
-    ui.add_space(12.0);
+    ui.add_space(8.0);
 }
 
-fn show_readings(ui: &mut Ui, used: bool, readings: &[Reading]) {
-    for (index, reading) in readings.iter().enumerate() {
-        let list = readable(&reading.tool);
-        let title = if used {
-            tf!("Used: {list}", list)
-        } else {
-            tf!("Read: {list}", list)
-        };
-        egui::CollapsingHeader::new(RichText::new(title).small())
-            .id_salt(("reading", index))
-            .show(ui, |ui| {
-                let text = |text: &str| RichText::new(text).monospace().small();
-                if reading.arguments != "{}" {
-                    ui.label(text(&reading.arguments));
-                }
-                ScrollArea::vertical()
-                    .max_height(220.0)
-                    .show(ui, |ui| ui.add(Label::new(text(&reading.result)).wrap()));
-            });
+fn show_turn(ui: &mut Ui, turn: &Turn, show_tokens: bool) {
+    let palette = theme::palette(ui);
+    said(ui, tr("You"), pictures::person, palette.weak, |ui| {
+        ui.label(&turn.question);
+    });
+    if turn.answer.is_empty() && turn.note.is_empty() {
+        return;
     }
+    said(ui, &turn.by, pictures::robot, palette.accent, |ui| {
+        text::show(ui, &turn.answer);
+        if !turn.note.is_empty() {
+            ui.label(RichText::new(tr(&turn.note)).color(palette.critical));
+        }
+        if !turn.read.is_empty() {
+            ui.add_space(4.0);
+            let id = ui.scope_id().with("data");
+            expander(ui, id, tr("ResourceMon data used"), |ui| {
+                // Earlier chats keep only the names.
+                for tool in turn.read.iter().filter(|_| turn.readings.is_empty()) {
+                    ui.label(readable(tool));
+                }
+                for (index, reading) in turn.readings.iter().enumerate() {
+                    ui.label(RichText::new(readable(&reading.tool)).strong());
+                    ui.push_id(index, |ui| show_reading(ui, reading));
+                }
+            });
+        }
+        let Tokens { input, output } = turn.tokens;
+        if show_tokens && input + output > 0 {
+            let count = format::count(input + output);
+            let id = ui.scope_id().with("tokens");
+            expander(ui, id, &tf!("{count} tokens", count), |ui| {
+                let (input, output) = (format::count(input), format::count(output));
+                ui.weak(tf!("{input} input · {output} output", input, output));
+                match turn.requests {
+                    0 => {}
+                    1 => {
+                        ui.weak(tr("1 model request"));
+                    }
+                    count => {
+                        ui.weak(tf!("{count} model requests", count));
+                    }
+                }
+            });
+        }
+    });
+}
+
+fn show_reading(ui: &mut Ui, reading: &Reading) {
+    let text = |text: &str| RichText::new(text).monospace().small();
+    if reading.arguments != "{}" {
+        ui.label(text(&reading.arguments));
+    }
+    ScrollArea::vertical()
+        .max_height(220.0)
+        .show(ui, |ui| ui.add(Label::new(text(&reading.result)).wrap()));
 }
 
 /// `list_processes` as `list processes`.
@@ -766,7 +799,11 @@ mod tests {
         assert!(!panel.is_news(Provider::OpenAi) && !panel.is_news(Provider::Ollama));
         let mut harness = harness(panel, Provider::Claude);
         harness.run_steps(3);
-        harness.get_by_label("Used: list processes");
+        harness.get_by_label("OpenAI · x");
+        assert!(harness.query_by_label("list processes").is_none());
+        harness.get_by_label("ResourceMon data used").click();
+        harness.run_steps(30);
+        harness.get_by_label("list processes");
         harness
             .get_by_role_and_label(egui::Role::Button, "Ask AI")
             .click();
@@ -776,6 +813,45 @@ mod tests {
         harness.get_by_label("Cancel").click();
         harness.run_steps(3);
         assert_eq!(harness.state().panel.question, "And now?");
+    }
+
+    #[test]
+    fn tokens_show_only_when_wanted() {
+        let mut panel = AskPanel::default();
+        let tokens = Tokens {
+            input: 1_200,
+            output: 34,
+        };
+        let one = Turn {
+            tokens,
+            requests: 2,
+            ..turn("Claude · x")
+        };
+        panel.chat.turns = vec![one.clone(), one];
+        let mut harness = harness(panel, Provider::Claude);
+        harness.state_mut().ask.show_tokens = false;
+        harness.run_steps(3);
+        assert!(harness.query_by_label_contains("tokens").is_none());
+        harness.state_mut().ask.show_tokens = true;
+        harness.run_steps(3);
+        harness.get_by_label("Chat total · 2,468 tokens");
+        let turns = harness.get_all_by_label("1,234 tokens");
+        turns.last().unwrap().click();
+        harness.run_steps(30);
+        harness.get_by_label("1,200 input · 34 output");
+        harness.get_by_label("2 model requests");
+    }
+
+    #[test]
+    fn the_menu_of_the_readings_names_the_model_and_leads_to_preferences() {
+        let mut harness = harness(AskPanel::default(), Provider::Claude);
+        harness.run_steps(3);
+        harness.get_by_label("Review every time").click();
+        harness.run_steps(3);
+        harness.get_by_label_contains("Claude · ");
+        harness.get_by_label("Change this in Preferences").click();
+        harness.run_steps(3);
+        assert!(matches!(harness.state().asked, Some(Asked::Preferences)));
     }
 
     #[test]

@@ -92,6 +92,63 @@ pub fn clock(painter: &Painter, center: Pos2, color: Color32) {
     );
 }
 
+/// A clock whose hands were turned back.
+pub fn history(painter: &Painter, center: Pos2, color: Color32) {
+    let turn = arc((7.67, 7.96), 6.0, -160.9, 149.5);
+    let arrow: &[(f32, f32)] = &[(2.0, 2.0), (2.0, 6.0), (6.0, 6.0)];
+    let hands: &[(f32, f32)] = &[(8.0, 4.0), (8.0, 8.0), (11.0, 10.0)];
+    lines(painter, center, color, &[&turn, arrow, hands]);
+}
+
+pub fn new_chat(painter: &Painter, center: Pos2, color: Color32) {
+    let bubble: &[(f32, f32)] = &[
+        (2.0, 2.0),
+        (14.0, 2.0),
+        (14.0, 11.0),
+        (7.0, 11.0),
+        (3.0, 14.0),
+        (3.0, 11.0),
+        (2.0, 11.0),
+        (2.0, 2.0),
+    ];
+    let plus: [&[(f32, f32)]; 2] = [&[(5.5, 6.5), (10.5, 6.5)], &[(8.0, 4.0), (8.0, 9.0)]];
+    lines(painter, center, color, &[bubble, plus[0], plus[1]]);
+}
+
+pub fn person(painter: &Painter, center: Pos2, color: Color32) {
+    let head = arc((8.0, 4.25), 2.75, 0.0, 360.0);
+    let mut body = vec![(3.0, 14.5)];
+    // Shoulders are wider than high.
+    let shoulders = arc((0.0, 0.0), 1.0, 180.0, 360.0);
+    body.extend(
+        shoulders
+            .iter()
+            .map(|(x, y)| (8.0 + 5.0 * x, 12.5 + 4.0 * y)),
+    );
+    body.extend([(13.0, 14.5), (3.0, 14.5)]);
+    lines(painter, center, color, &[&head, &body]);
+}
+
+pub fn robot(painter: &Painter, center: Pos2, color: Color32) {
+    let scale = 14.0 / 16.0;
+    let head = Rect::from_center_size(center + vec2(0.0, 1.5) * scale, vec2(11.0, 9.0) * scale);
+    let line = Stroke::new(1.3, color);
+    painter.rect_stroke(head, 2.2, line, StrokeKind::Middle);
+    lines(
+        painter,
+        center,
+        color,
+        &[
+            &[(8.0, 5.0), (8.0, 2.0)],
+            &[(1.0, 8.0), (1.0, 11.0)],
+            &[(15.0, 8.0), (15.0, 11.0)],
+        ],
+    );
+    for side in [-2.0, 2.0] {
+        painter.circle_filled(center + vec2(side, 1.5) * scale, 1.0, color);
+    }
+}
+
 pub fn chat(painter: &Painter, center: Pos2, color: Color32) {
     let bubble: &[(f32, f32)] = &[
         (2.0, 2.0),
@@ -132,25 +189,6 @@ pub fn play(painter: &Painter, center: Pos2, color: Color32) {
     let corners = [(-3.0, -5.0), (5.0, 0.0), (-3.0, 5.0)];
     let corners = corners.map(|(x, y)| center + vec2(x, y)).to_vec();
     painter.add(Shape::convex_polygon(corners, color, Stroke::NONE));
-}
-
-pub fn bulb(painter: &Painter, center: Pos2, color: Color32) {
-    painter.circle_stroke(center - vec2(0.0, 1.5), 4.3, Stroke::new(1.3, color));
-    let foot: &[(f32, f32)] = &[(6.0, 13.0), (10.0, 13.0)];
-    lines(painter, center, color, &[foot, &[(7.0, 15.0), (9.0, 15.0)]]);
-}
-
-pub fn shield(painter: &Painter, center: Pos2, color: Color32) {
-    let shield: &[(f32, f32)] = &[
-        (8.0, 1.0),
-        (14.0, 3.5),
-        (13.0, 10.0),
-        (8.0, 15.0),
-        (3.0, 10.0),
-        (2.0, 3.5),
-        (8.0, 1.0),
-    ];
-    lines(painter, center, color, &[shield]);
 }
 
 /// A funnel, for what the rules catch.

@@ -45,6 +45,18 @@ pub fn show(ui: &mut Ui, text: &str) {
                 ui.label("•");
                 ui.vertical(|ui| inline(ui, point));
             });
+        } else if let Some((number, item)) = numbered(trimmed) {
+            let depth = (line.len() - line.trim_start().len()).min(8) as f32;
+            ui.horizontal_top(|ui| {
+                let font = eframe::egui::TextStyle::Body.resolve(ui.style());
+                let color = ui.visuals().text_color();
+                let number = ui.painter().layout_no_wrap(number.into(), font, color);
+                // Up to two digits end in the same place, so the text of all begins in the same place too.
+                let before = (20.0 - number.size().x).max(0.0);
+                ui.add_space(depth * 5.0 + before);
+                ui.label(number);
+                ui.vertical(|ui| inline(ui, item));
+            });
         } else {
             inline(ui, trimmed);
         }
@@ -61,6 +73,15 @@ fn point(line: &str) -> Option<&str> {
     ["- ", "* ", "• "]
         .iter()
         .find_map(|mark| line.strip_prefix(mark))
+}
+
+/// The number of a point with its mark, and the rest.
+fn numbered(line: &str) -> Option<(&str, &str)> {
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    let (number, rest) = line.split_at(digits);
+    let has_mark = rest.starts_with(". ") || rest.starts_with(") ");
+    ((1..=3).contains(&number.len()) && has_mark)
+        .then(|| (&line[..=digits], line[digits + 2..].trim_start()))
 }
 
 fn table(ui: &mut Ui, index: usize, rows: &[&str]) {
@@ -167,5 +188,10 @@ mod tests {
         assert_eq!(joined("**half"), "**half");
         assert_eq!((heading("## Two"), heading("#no")), (Some("Two"), None));
         assert_eq!(point("- one"), Some("one"));
+        assert_eq!(numbered("12. twelve"), Some(("12.", "twelve")));
+        assert_eq!(numbered("3) é"), Some(("3)", "é")));
+        for text in ["1.5 GB", "2026. A year", ". no", "7", ""] {
+            assert_eq!(numbered(text), None, "{text}");
+        }
     }
 }

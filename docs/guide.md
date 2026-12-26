@@ -135,7 +135,7 @@ readings" does not ask, and "No readings" sends none. Readings can contain names
 never command lines or user names.
 
 The model can only read. If you ask it to watch for something, it can suggest a capture rule, which you turn on yourself.
-Answers can be wrong, so check them against the readings listed below each one. Chats stay on this computer, and "Chats"
+Answers can be wrong, so check them against the readings listed below each one. Chats stay on this computer, and "History"
 in the panel deletes them.
 
 ## Command line

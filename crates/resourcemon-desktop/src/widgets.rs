@@ -261,15 +261,102 @@ pub fn picture_button(
     }
     if menu {
         let at = pos2(rect.right() - 11.0, rect.center().y);
-        let points = [vec2(-3.5, -1.5), vec2(0.0, 2.0), vec2(3.5, -1.5)];
-        let points = points.map(|by| at + by).to_vec();
-        painter.add(Shape::line(points, Stroke::new(1.3, palette.text)));
+        chevron(painter, at, palette.text, 0.0);
     }
     if short {
         response.on_hover_text(name)
     } else {
         response
     }
+}
+
+/// How wide a button with a drawing and text is.
+pub fn button_width(ui: &Ui, name: &str) -> f32 {
+    let font = egui::FontId::proportional(13.0);
+    let text = ui
+        .painter()
+        .layout_no_wrap(name.to_owned(), font, Color32::WHITE);
+    text.size().x + 38.0
+}
+
+/// A button that opens a menu, with a chevron after its text. `name` is what screen readers read.
+pub fn menu_button(ui: &mut Ui, text: &str, name: &str) -> Response {
+    let palette = theme::palette(ui);
+    let font = egui::FontId::proportional(13.0);
+    let text = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, palette.text);
+    let size = vec2(text.size().x + 30.0, 28.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+    let look = ui.style().interact(&response);
+    let painter = ui.painter();
+    let inside = egui::StrokeKind::Inside;
+    painter.rect(rect, 4, look.weak_bg_fill, look.bg_stroke, inside);
+    let at = pos2(rect.left() + 8.0, rect.center().y - text.size().y / 2.0);
+    painter.galley(at, text, palette.text);
+    let at = pos2(rect.right() - 11.0, rect.center().y);
+    chevron(painter, at, palette.text, 0.0);
+    response
+}
+
+/// Points down, or to the right after a quarter turn back, which `turned` counts.
+pub fn chevron(painter: &egui::Painter, center: egui::Pos2, color: Color32, turned: f32) {
+    let turn = egui::emath::Rot2::from_angle(-turned * std::f32::consts::FRAC_PI_2);
+    let points = [vec2(-3.5, -1.8), vec2(0.0, 1.8), vec2(3.5, -1.8)];
+    let points = points.map(|by| center + turn * by).to_vec();
+    painter.add(Shape::line(points, Stroke::new(1.3, color)));
+}
+
+/// Something that opens below its name, which has a round button with a chevron before it.
+pub fn expander(ui: &mut Ui, id: egui::Id, name: &str, contents: impl FnOnce(&mut Ui)) {
+    const ROUND: f32 = 19.0;
+    let palette = theme::palette(ui);
+    let mut state =
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    let font = egui::FontId::proportional(13.0);
+    let room = (ui.available_width() - ROUND - 8.0).max(40.0);
+    let text = ui
+        .painter()
+        .layout(name.to_owned(), font, palette.text, room);
+    let size = vec2(ROUND + 8.0 + text.size().x, text.size().y.max(24.0));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if response.clicked() {
+        state.toggle(ui);
+    }
+    let (enabled, open) = (ui.is_enabled(), state.is_open());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_expanded(open));
+    let look = ui.style().interact(&response);
+    let center = pos2(rect.left() + ROUND / 2.0, rect.center().y);
+    let line = if response.has_focus() || response.hovered() {
+        Stroke::new(1.0, palette.accent)
+    } else {
+        look.bg_stroke
+    };
+    let painter = ui.painter();
+    painter.circle(center, ROUND / 2.0 - 0.5, look.weak_bg_fill, line);
+    chevron(
+        painter,
+        center,
+        palette.text,
+        2.0 * state.openness(ui.ctx()),
+    );
+    let at = pos2(
+        rect.left() + ROUND + 8.0,
+        rect.center().y - text.size().y / 2.0,
+    );
+    painter.galley(at, text, palette.text);
+    state.show_body_unindented(ui, |ui| {
+        let inside = egui::Margin {
+            left: 27,
+            bottom: 4,
+            ..Default::default()
+        };
+        Frame::new().inner_margin(inside).show(ui, contents);
+    });
 }
 
 /// A magnifier.

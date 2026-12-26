@@ -120,3 +120,49 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 
 Seen in the running ResourceMon with real readings, at 600, 700, 900 and 1,300 to 1,400 points: the lists and their keys,
 search, History, Preferences, the Startup filter, a second start and the window position. Screen readers were not tried.
+
+## Command line
+
+How the two command line programs behave, compared on 2026-12-25 by running both on one PC: WinMon 7.1.0 (`1b83b658`) and
+ResourceMon 7.1.0 with the changes that were not committed then. The monitors were driven with keys in a console of 60, 80,
+100 and 120 columns. Only read in the guide, help or code of WinMon, and not tried: starting and installing its service,
+recording history from its monitor, other history files, its commands for settings, apps only outside Processes, and
+sorting Connections. **match** and **keep ours** mean the same as above. **gap** means that WinMon does something useful
+that is missing here; the owner has not decided about these yet. The gaps come first, the most important at the top.
+
+| Area | WinMon | ResourceMon | Decision |
+| --- | --- | --- | --- |
+| Ctrl+C while an incident is recorded | `incident watch` saves what it has, and ends with code 130 | `capture` is ended by Windows (code 0xC000013A), and the incident is lost | gap |
+| Traffic by program in the monitor | Connections: receive and send, now and added up over 1, 5 or 30 minutes or since the start (`R`), and sorted by them | Connections: only the numbers of TCP and UDP. The app has the traffic | gap |
+| No service for traffic | Says so, and which command helps | A column of dashes, also after `processes --sort network`, which then sorts by nothing | gap |
+| Traffic as a command | `traffic`, and `history export --kind traffic` | `processes --sort network` and `usage`, without totals received and sent. No CSV file of it | gap |
+| Service for traffic | `network start`, `network install` | Only in the app's Preferences | gap |
+| Filters in the monitor | A line shows the state of each: apps only, pinned only, grouped, Top | Processes with only apps or only pinned ones say "14 of 481 processes", but not why | gap |
+| Nothing found in the monitor | "No matching processes." | An empty list. The commands do say it | gap |
+| Keys at the bottom, 80 columns | All fit | Cut off after "P Pin", so that "Q Quit" is missing | gap |
+| Columns that do not fit | Left and Right scroll to them, and a hint says so | Left out without a hint. Enter shows them, and sorting by one brings it back | gap |
+| Esc while searching | Goes back to the search before | Clears it | gap |
+| Apps only | In Processes, Connections and Usage | In Processes | gap |
+| Sorting Connections | By traffic, TCP or UDP | Always by the number of connections | gap |
+| Which disk and adapter | Named in the monitor | Not named there. `status` names the disks | gap |
+| Scale of the small charts | Told below each, such as "60s, 0–100%" | Not told | gap |
+| History without the app | `watch --keep-history`, `--record-trends` | Only the app or the service records | gap |
+| Another history file | `--file` for history, trends and usage | Only the one of the app. Incidents can be anywhere | gap |
+| Saved settings of the monitor | `settings show`, `set`, `reset` | `watch --reset` | keep ours |
+| Keys for Top and Tree | `T` is Top. There is no tree | `T` is Tree, `M` is Top | keep ours |
+| A minute back | Alt+Left, Alt+Right | `{` and `}`. Alt+Left does nothing, so both could work | gap |
+| Tabs, sorting, search, pins, pause, details, `[` and `]`, quit | F1 to F5, digits, `/`, `P`, `N`, Space, Enter, `Q` | The same | match |
+| Details of a process | Path, start and product too | Parent, children and whether it responds instead | keep ours |
+| Smallest terminal | 80 × 20, with 4 rows of processes | 60 × 14. At 80 × 20 there are 10 rows | keep ours |
+| Paused | "PAUSED" | Also the time, and how long ago that was | keep ours |
+| Names | Of the product, such as Google Chrome | Of the file, such as chrome.exe, as everywhere in ResourceMon | keep ours |
+| JSON | `--format json` for each command | `--json` for all. Both have a version of the format and null for what is missing | keep ours |
+| Text that is redirected | Frames in the code page of the console, wrapped at 80 columns | Plain columns in UTF-8 | keep ours |
+| `trends` as text | A row for each minute: 2,886 lines for a day | About 20 rows, and a summary | keep ours |
+| Wrong arguments | Code 1, and the whole help | Code 2, the values that are possible, and a guess for a mistyped command | keep ours |
+| Output of `watch` redirected | Refused, with the command to use instead | The same | match |
+| Services, crashes, hardware | | The same five largest services with the same private memory within 1%, the same five groups of failures, the same parts | match |
+| Only here | | Tree, `diagnose`, `compare`, `port`, `startup`, `reliability`, `network-reliability`, `memory-growth`, `sample`, `rules`, `recorder` | keep ours |
+
+Not compared: traffic in ResourceMon, as its service is not installed; `moment` and `history` with readings, as the app was not
+running; installing an update; colors by eye; macOS and Linux.

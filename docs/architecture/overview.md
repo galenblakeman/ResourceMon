@@ -41,7 +41,7 @@ used in the present hour, once a minute the new samples if the user wants histor
 for the disk. If the disk does not answer, the queue fills and new work is dropped and reported. See
 [ADR 0005](../adr/0005-saved-history.md).
 
-**The background service** is optional and only for Windows. It publishes traffic by process and the processor's temperature on
+**The background service** is optional and only for Windows. It publishes traffic and disk use by process and the processor's temperature on
 a pipe, which `SystemCollector` reads in each pass, and it records trends and usage with the same `Recorder` as the app. Whoever
 reads history gets both files as one. See [ADR 0008](../adr/0008-background-service.md).
 

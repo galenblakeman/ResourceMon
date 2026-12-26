@@ -218,7 +218,28 @@ pub fn disks(answer: &Value) -> String {
     let head = [
         "Volume", "Name", "Free", "Size", "Active", "Read", "Write", "Response",
     ];
-    table(2, &head, rows.collect())
+    let mut text = table(2, &head, rows.collect());
+    let users = items(&answer["disks"]).flat_map(|disk| {
+        items(&disk["programs"]).map(|user| {
+            let mut row = vec![name(&disk["id"])];
+            row.extend(disk_user(name(&user["name"]), user));
+            row
+        })
+    });
+    let users: Vec<_> = users.collect();
+    if !users.is_empty() {
+        text += "\n";
+        text += &table(2, &["Volume", "Program", "Read", "Write"], users);
+    }
+    text
+}
+
+fn disk_user(title: String, of: &Value) -> Vec<String> {
+    vec![
+        title,
+        rate(&of["read_bytes_per_second"]),
+        rate(&of["write_bytes_per_second"]),
+    ]
 }
 
 pub fn networks(answer: &Value) -> String {
@@ -792,13 +813,25 @@ pub fn moment(answer: &Value) -> String {
     let programs = items(&answer["programs"]);
     rows.extend(programs.map(|of| row(name(&of["name"]), of, &program)));
     let head = ["", "Before", "During", "After", "Change"];
-    format!(
+    let mut text = format!(
         "{} {} at {}\n\n{}",
         name(&answer["label"]),
         reading(answer, &answer["value"]),
         local(&answer["at_utc"]),
         table(1, &head, rows)
-    )
+    );
+    let used = &answer["disk_programs"];
+    if used.is_object() {
+        let users = items(&used["programs"]);
+        let mut rows: Vec<_> = users
+            .map(|user| disk_user(name(&user["name"]), user))
+            .collect();
+        rows.push(disk_user("Others".into(), &used["others"]));
+        rows.push(disk_user("Whole disk".into(), used));
+        text += "\n";
+        text += &table(1, &["On the disk, during", "Read", "Write"], rows);
+    }
+    text
 }
 
 pub fn update(answer: &Value) -> String {

@@ -158,6 +158,44 @@ pub struct DiskSample {
     pub response_ms: Option<f64>,
     pub temperature: Option<f32>,
     pub health: Option<DiskHealth>,
+    /// The programs that used it most, the busiest first. `None` when that is not known, and empty when nobody did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub users: Option<Box<[DiskUser]>>,
+}
+
+/// What one program reads from and writes to a disk, in bytes per second. Unlike its I/O, this is only what reached the disk.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiskUser {
+    pub name: Arc<str>,
+    pub read: f32,
+    pub write: f32,
+}
+
+impl DiskUser {
+    /// How many programs a sample keeps for a disk.
+    const KEPT: usize = 5;
+
+    /// Adds up the processes of each program.
+    pub fn busiest(users: impl Iterator<Item = Self>) -> Box<[Self]> {
+        let mut programs: Vec<Self> = Vec::new();
+        for user in users {
+            match programs.iter_mut().find(|known| known.name == user.name) {
+                Some(known) => {
+                    known.read += user.read;
+                    known.write += user.write;
+                }
+                None => programs.push(user),
+            }
+        }
+        Self::sort(&mut programs);
+        programs.truncate(Self::KEPT);
+        programs.into()
+    }
+
+    pub(crate) fn sort(users: &mut [Self]) {
+        users.sort_by(|a, b| (b.read + b.write).total_cmp(&(a.read + a.write)));
+    }
 }
 
 /// What an NVMe drive says about itself.

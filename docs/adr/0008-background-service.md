@@ -26,6 +26,10 @@ has three services for them. The owner wants all three things, and ResourceMon m
 - It runs as the system account, because reading the driver and the network events needs that, and gives up all special
   rights but two.
 - It works out traffic from sizes and process numbers only. Addresses and contents are not looked at.
+- It counts which program reads from and writes to which volume, all the time. WinMon starts such a trace when a disk rule
+  fires, for eight seconds, and needs an administrator then. Counting all the time needs no request from the app, so the service
+  still takes none, and the seconds before the rule are known too. It uses places on the disk and thread numbers only, never
+  names of files. If Windows had to throw events away, there is no answer instead of a wrong one.
 - The temperature and the power come from the PawnIO driver if that is installed. ResourceMon does not install it. The three signed modules
   that the driver runs are part of the program; see [their note](../../crates/resourcemon-collectors/src/windows/background/modules/README.md).
 

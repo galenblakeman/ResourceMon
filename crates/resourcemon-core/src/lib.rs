@@ -23,15 +23,15 @@ mod trends;
 mod usage;
 
 pub use apps::{App, Apps, group};
-pub use compare::{Mean, Periods, compare};
+pub use compare::{DiskUse, Mean, Periods, compare, disk_use};
 pub use connections::{Connection, Connections, Endpoints, Protocol, by_program, port_owners};
 pub use growth::{GROWTH_BYTES, GROWTH_HOURS, Growth, HourlyLows, LowMeter};
 pub use hardware::{Adapter, Board, Drive, Hardware, MemoryModule, Processor};
 pub use history::{History, MAX_HISTORY_SAMPLES};
 pub use model::{
-    BoardSensor, BoardSensorKind, CpuSample, DiskHealth, DiskSample, GpuSample, Icon, MemorySample,
-    NetworkSample, ProcessKey, ProcessSample, Program, Signature, Snapshot, SystemInfo,
-    SystemSample, ThermalZone, Usage,
+    BoardSensor, BoardSensorKind, CpuSample, DiskHealth, DiskSample, DiskUser, GpuSample, Icon,
+    MemorySample, NetworkSample, ProcessKey, ProcessSample, Program, Signature, Snapshot,
+    SystemInfo, SystemSample, ThermalZone, Usage,
 };
 pub use moments::{Moment, Moments};
 pub use probe::{MAX_TARGETS, ProbeOutcome, ProbeReading, Probes, is_target};

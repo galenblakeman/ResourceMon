@@ -12,8 +12,8 @@ use eframe::egui::{
 };
 use egui_extras::{Column, TableBuilder};
 use resourcemon_core::{
-    Event, Events, History, Periods, ProbeOutcome, ProbeReading, SortKey, SystemInfo, SystemSample,
-    compare,
+    DiskUse, DiskUser, Event, Events, History, Periods, ProbeOutcome, ProbeReading, SortKey,
+    SystemInfo, SystemSample, compare, disk_use,
 };
 use resourcemon_monitor::measures;
 use resourcemon_storage::{Header, Recording, Storage};
@@ -53,6 +53,7 @@ enum Tab {
 enum Below {
     Periods,
     Moment,
+    Disk,
     Events,
 }
 
@@ -621,12 +622,20 @@ impl HistoryWindow {
         if let Some(text) = heard {
             ui.label(text);
         }
+        let disk = matches!(self.resource, Resource::Disk | Resource::SecondDisk);
+        if self.below == Below::Disk && !disk {
+            self.below = Below::Periods;
+        }
         ui.horizontal(|ui| {
             for (below, name) in [
                 (Below::Periods, tr("Compare periods")),
                 (Below::Moment, tr("Selected moment")),
+                (Below::Disk, tr("Disk use by program")),
                 (Below::Events, tr("Windows events")),
             ] {
+                if below == Below::Disk && !disk {
+                    continue;
+                }
                 if below == Below::Events && (!cfg!(windows) || self.file.is_some()) {
                     continue;
                 }
@@ -637,6 +646,12 @@ impl HistoryWindow {
         });
         if self.below == Below::Events {
             self.events(ui);
+            return;
+        }
+        if self.below == Below::Disk {
+            let disk = self.devices.disk(self.resource, sample);
+            let used = disk.and_then(|disk| disk_use(&self.history, sample.elapsed, &disk.id));
+            disk_users(ui, used.as_ref());
             return;
         }
         let key = self.resource.sort_key();
@@ -951,11 +966,98 @@ fn open(path: PathBuf) -> Result<Done, String> {
     Ok(Done::Opened(path, Box::new(recording)))
 }
 
+fn disk_users(ui: &mut Ui, used: Option<&DiskUse>) {
+    let Some(used) = used else {
+        ui.label(tr(
+            "Not known for this moment. Windows tells only the background service who uses a disk.",
+        ));
+        return;
+    };
+    let note = tr(
+        "Averages of 10 s around the moment. Only what reached the disk counts. What Windows writes later on behalf of \
+        programs counts for System.",
+    );
+    ui.label(RichText::new(note).small().weak());
+    let user = |user: &DiskUser| (user.name.to_string(), user.read.into(), user.write.into());
+    let mut rows: Vec<(String, f64, f64)> = used.users.iter().map(user).collect();
+    let (read, write) = used.rest();
+    rows.push((tr("Others").into(), read, write));
+    rows.push((tr("Whole disk").into(), used.read, used.write));
+    let right = Layout::right_to_left(Align::Center);
+    TableBuilder::new(ui)
+        .id_salt("disk users")
+        .striped(true)
+        .auto_shrink(false)
+        .cell_layout(Layout::left_to_right(Align::Center))
+        .column(Column::remainder().clip(true))
+        .columns(Column::exact(120.0), 2)
+        .header(24.0, |mut header| {
+            header.col(|ui| {
+                ui.strong(tr("Program"));
+            });
+            for name in [tr("Read"), tr("Write")] {
+                header.col(|ui| {
+                    ui.with_layout(right, |ui| ui.strong(name));
+                });
+            }
+        })
+        .body(|body| {
+            body.rows(24.0, rows.len(), |mut row| {
+                let (name, read, write) = &rows[row.index()];
+                row.col(|ui| {
+                    ui.add(eframe::egui::Label::new(name).truncate());
+                });
+                for value in [read, write] {
+                    row.col(|ui| {
+                        ui.with_layout(right, |ui| ui.label(format::rate(Some(*value))));
+                    });
+                }
+            });
+        });
+}
+
 #[cfg(test)]
 mod tests {
+    use egui_kittest::{Harness, kittest::Queryable};
     use resourcemon_core::EventKind;
 
     use super::*;
+
+    #[test]
+    fn who_used_a_disk_is_listed_with_the_rest() {
+        let used = DiskUse {
+            users: vec![DiskUser {
+                name: "copy.exe".into(),
+                read: 3e6,
+                write: 0.0,
+            }],
+            read: 5e6,
+            write: 1e6,
+            samples: 10,
+        };
+        let mut ready = false;
+        let mut harness = Harness::new_ui_state(
+            move |ui, used: &mut Option<DiskUse>| {
+                if !std::mem::replace(&mut ready, true) {
+                    crate::theme::install_fonts(ui.ctx());
+                    return;
+                }
+                disk_users(ui, used.as_ref());
+            },
+            Some(used),
+        );
+        harness.run_steps(3);
+        for label in ["copy.exe", "Others", "Whole disk"] {
+            harness.get_by_label(label);
+        }
+        assert_eq!(
+            harness.query_all_by_label(&format::rate(Some(1e6))).count(),
+            2
+        );
+        *harness.state_mut() = None;
+        harness.run_steps(2);
+        harness.get_by_label_contains("Not known for this moment.");
+    }
 
     #[test]
     fn an_event_belongs_to_the_nearest_reading() {

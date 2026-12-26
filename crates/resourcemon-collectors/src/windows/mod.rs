@@ -27,9 +27,9 @@ pub mod title_bar;
 
 pub use end::Target;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
-use resourcemon_core::{GpuSample, ThermalZone};
+use resourcemon_core::{DiskUser, GpuSample, ThermalZone};
 use sysinfo::{Disk, System};
 
 use crate::{DiskActivity, InterfaceCounters, PlatformSample};
@@ -42,6 +42,8 @@ pub struct Platform {
     drives: drives::Drives,
     background: background::Reader,
     rated_mhz: Option<u32>,
+    /// The programs of the last pass by process ID, for those that used a disk and ended since.
+    ran: HashMap<u32, Arc<str>>,
 }
 
 /// More than any computer has.
@@ -109,6 +111,7 @@ impl Platform {
             drives: drives::Drives::default(),
             background: background::Reader::default(),
             rated_mhz: power::rated_mhz(),
+            ran: HashMap::new(),
         }
     }
 
@@ -118,7 +121,7 @@ impl Platform {
 
     pub fn collect(&mut self, system: &mut System, _seconds: f64) -> PlatformSample {
         let mut processes = self.processes.read();
-        let (sensors, traffic) = self.background.read();
+        let (sensors, traffic, disk_rates) = self.background.read();
         let background::Sensors {
             temperature,
             power,
@@ -187,6 +190,25 @@ impl Platform {
         for (volume, drive) in self.drives.read() {
             let disk = disks.entry(volume).or_default();
             (disk.temperature, disk.health) = (drive.temperature, drive.health);
+        }
+        if let Some(rates) = disk_rates {
+            let present = processes.iter().flatten();
+            let present: HashMap<u32, Arc<str>> = present
+                .map(|process| (process.key.pid, process.name.clone()))
+                .collect();
+            for (letter, users) in rates {
+                let users = users.iter().filter_map(|(pid, (read, write))| {
+                    let name = present.get(pid).or_else(|| self.ran.get(pid))?;
+                    Some(DiskUser {
+                        name: name.clone(),
+                        read: *read as f32,
+                        write: *write as f32,
+                    })
+                });
+                let disk = disks.entry(format!("{letter}:")).or_default();
+                disk.users = Some(DiskUser::busiest(users));
+            }
+            self.ran = present;
         }
         let mut single = |counter: &Option<pdh::Counter>| {
             let mut only = None;

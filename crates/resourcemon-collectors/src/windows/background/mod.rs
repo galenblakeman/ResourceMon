@@ -8,6 +8,8 @@ mod driver;
 pub mod install;
 mod pipe;
 mod processor;
+mod requests;
+mod trace;
 mod traffic;
 
 use std::{
@@ -39,6 +41,7 @@ use windows::{
 pub use board::Board;
 pub use pipe::{Live, Publisher, Reader, Sensors, read};
 pub use processor::Processor;
+pub use requests::Requests;
 pub use traffic::Traffic;
 
 pub const NAME: &str = "ResourceMonBackground";

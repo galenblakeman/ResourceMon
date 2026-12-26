@@ -146,7 +146,7 @@ Ctrl+Alt+Shift+M and not WinMon's Ctrl+Shift+M, so that both programs can run. C
 not work under Wayland. High contrast was checked with made-up colors, not by turning on that mode in Windows, and
 keeps the colors of resources where WinMon uses only the text color.
 
-Left out of stage 5: disk tracing, see [parity](parity.md). Notifications
+Notifications
 use the icon in the notification area on Windows. Elsewhere the program asks for attention in the Dock or task bar.
 Memory passes the 100 MB target by about 0.5 MB after ten minutes with the default 30 minutes of history. See the
 [measurements](../benchmarks/results.md).

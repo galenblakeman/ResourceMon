@@ -22,7 +22,7 @@ use windows::{
             IO::DeviceIoControl,
             Ioctl::{
                 IOCTL_STORAGE_QUERY_PROPERTY, StorageDeviceProtocolSpecificProperty,
-                StorageDeviceTemperatureProperty,
+                StorageDeviceTemperatureProperty, VOLUME_DISK_EXTENTS,
             },
             Power::GetDevicePowerState,
         },
@@ -32,6 +32,8 @@ use windows::{
 
 /// They change slowly, and asking costs the drive some work.
 const INTERVAL: Duration = Duration::from_secs(30);
+/// Not in the `windows` crate.
+const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x0056_0000;
 const FIXED: u32 = 3;
 const NVME: u32 = 3;
 const NVME_LOG: u32 = 2;
@@ -88,7 +90,8 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-fn ask(volume: &str) -> Option<Drive> {
+/// Opens a volume without any access rights, which allows questions only.
+fn open(volume: &str) -> Option<Owned<HANDLE>> {
     let path = wide(&format!(r"\\.\{volume}"));
     let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
     let none = FILE_FLAGS_AND_ATTRIBUTES(0);
@@ -105,7 +108,62 @@ fn ask(volume: &str) -> Option<Drive> {
         )
     };
     // SAFETY: the handle belongs to this value alone.
-    let handle: Owned<HANDLE> = unsafe { Owned::new(opened.ok()?) };
+    Some(unsafe { Owned::new(opened.ok()?) })
+}
+
+/// The part of a physical disk that a volume is, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Extent {
+    pub disk: u32,
+    pub from: u64,
+    pub to: u64,
+}
+
+impl Extent {
+    pub fn contains(&self, disk: u32, place: u64) -> bool {
+        disk == self.disk && (self.from..self.to).contains(&place)
+    }
+}
+
+/// Where the volumes are, by letter. One that is spread over several disks is left out.
+pub fn extents() -> Vec<(char, Extent)> {
+    let volumes = volumes().filter_map(|volume| Some((volume.chars().next()?, extent(&volume)?)));
+    volumes.collect()
+}
+
+fn extent(volume: &str) -> Option<Extent> {
+    let handle = open(volume)?;
+    let mut answer = VOLUME_DISK_EXTENTS::default();
+    let mut length = 0;
+    // SAFETY: the handle is open, and the answer has its size and outlives the call.
+    unsafe {
+        DeviceIoControl(
+            *handle,
+            IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
+            None,
+            0,
+            Some((&raw mut answer).cast()),
+            size_of_val(&answer) as u32,
+            Some(&mut length),
+            None,
+        )
+    }
+    .ok()?;
+    let [part] = answer.Extents;
+    let (from, size) = (part.StartingOffset, part.ExtentLength);
+    let whole = answer.NumberOfDiskExtents == 1 && length as usize == size_of_val(&answer);
+    let from = u64::try_from(from).ok().filter(|_| whole)?;
+    let to = from.checked_add(u64::try_from(size).ok()?)?;
+    // A drive without a medium says that it has no length.
+    (from < to).then_some(Extent {
+        disk: part.DiskNumber,
+        from,
+        to,
+    })
+}
+
+fn ask(volume: &str) -> Option<Drive> {
+    let handle = open(volume)?;
     let mut awake = BOOL(1);
     // SAFETY: the handle is open and the answer outlives the call.
     let known = unsafe { GetDevicePowerState(*handle, &mut awake) }.as_bool();
@@ -214,5 +272,15 @@ mod tests {
             }
         }
         assert!(ask("1:").is_none());
+        assert!(extent("1:").is_none());
+        // A computer can have its system on several disks, but then the others are still sensible.
+        for (letter, extent) in extents() {
+            assert!(
+                letter.is_ascii_uppercase() && extent.from < extent.to,
+                "{letter}: {extent:?}"
+            );
+            assert!(extent.contains(extent.disk, extent.from));
+            assert!(!extent.contains(extent.disk, extent.to));
+        }
     }
 }

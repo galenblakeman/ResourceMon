@@ -179,6 +179,9 @@ impl ServicePage {
                 facts.push(tr("From an older version of ResourceMon").to_owned());
             }
             facts.extend(counted.map(|count| tf!("Traffic of {count} processes counted", count)));
+            if live.disks.is_some() {
+                facts.push(tr("Disk use by program counted").to_owned());
+            }
             let degrees = live.processor;
             facts.extend(degrees.map(|degrees| {
                 tf!(
@@ -293,6 +296,7 @@ mod tests {
         let live = Live {
             processor: Some(61.0),
             traffic: Some([(4, (1, 2))].into()),
+            disks: Some(Default::default()),
             notes: vec!["Something is missing".into()],
             ..Default::default()
         };
@@ -315,6 +319,7 @@ mod tests {
         harness.get_by_label("The service runs.");
         harness.get_by_label("Something is missing.");
         harness.get_by_label_contains("Traffic of 1 processes counted");
+        harness.get_by_label_contains("Disk use by program counted");
         assert!(harness.query_by_label("Delete the history").is_none());
         harness.get_by_label("Remove the service…").click();
         harness.run_steps(2);

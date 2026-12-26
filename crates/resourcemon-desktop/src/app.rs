@@ -1340,6 +1340,7 @@ mod tests {
                 available: 25 << 30,
                 read: Some(5e6),
                 write: Some(0.0),
+                users: None,
             }],
             networks: vec![NetworkSample {
                 id: "Ethernet".into(),
@@ -2540,6 +2541,7 @@ mod tests {
         harness.get_by_label("Selected moment").click();
         harness.run();
         harness.get_by_label_contains("The busiest programs at");
+        assert!(harness.query_by_label("Disk use by program").is_none());
 
         // It is frozen until it is refreshed, and then keeps the moment.
         let sample = full(130.0, vec![]).system;

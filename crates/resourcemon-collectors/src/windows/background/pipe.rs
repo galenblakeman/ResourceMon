@@ -32,7 +32,11 @@ use windows::{
     core::PCWSTR,
 };
 
-use super::{Access, wide};
+use super::{
+    Access,
+    requests::{DiskTotals, MAX_USERS},
+    wide,
+};
 
 const PIPE: &str = r"\\.\pipe\ResourceMonBackground";
 const FIRST: &str = "resourcemon 1";
@@ -42,7 +46,7 @@ const MAX_NOTES: usize = 8;
 const MAX_BOARD: usize = 64;
 const MAX_NAME: usize = 64;
 const MAX_VERSION: usize = 32;
-const MAX_TEXT: usize = 512 << 10;
+const MAX_TEXT: usize = 640 << 10;
 /// Windows and administrators do everything. One user reads.
 const WHO: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;";
 
@@ -60,12 +64,17 @@ pub struct Live {
     pub board: Vec<BoardSensor>,
     /// Bytes received and sent since the service started, by process ID. `None` when they cannot be counted.
     pub traffic: Option<HashMap<u32, (u64, u64)>>,
+    /// Who used the disks. `None` when that cannot be counted.
+    pub disks: Option<DiskTotals>,
     /// Why something is missing, for people.
     pub notes: Vec<String>,
 }
 
 /// Received and sent bytes per second, by process ID.
 pub type Rates = HashMap<u32, (f64, f64)>;
+
+/// The bytes per second that processes read and write, by the letter of the volume. A volume that nobody used is there too.
+pub type DiskRates = HashMap<char, Vec<(u32, (f64, f64))>>;
 
 /// What only the service can read about the processor and the main board.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -80,15 +89,38 @@ pub struct Sensors {
 pub struct Reader {
     last: Option<Live>,
     rates: Option<Rates>,
+    disks: Option<DiskRates>,
+}
+
+/// Bytes per second between two counts. Counting begins again when another process gets the ID.
+fn rate(before: (u64, u64), now: (u64, u64), seconds: f64) -> (f64, f64) {
+    let rate = |before, now: u64| now.checked_sub(before).unwrap_or(now) as f64 / seconds;
+    (rate(before.0, now.0), rate(before.1, now.1))
+}
+
+/// `None` if Windows threw events away in between, because then somebody's share would look too small.
+fn disk_rates(before: &DiskTotals, now: &DiskTotals, seconds: f64) -> Option<DiskRates> {
+    if before.lost != now.lost {
+        return None;
+    }
+    let mut rates: DiskRates = now.volumes.chars().map(|letter| (letter, vec![])).collect();
+    for (user, bytes) in &now.bytes {
+        let before = before.bytes.get(user).copied().unwrap_or_default();
+        let rate = rate(before, *bytes, seconds);
+        if let Some(users) = rates.get_mut(&user.0).filter(|_| rate != (0.0, 0.0)) {
+            users.push((user.1, rate));
+        }
+    }
+    Some(rates)
 }
 
 impl Reader {
-    /// What is known about the processor, and the traffic of the processes that had any.
-    pub fn read(&mut self) -> (Sensors, Option<&Rates>) {
+    /// What is known about the processor, the traffic of the processes that had any, and who used the disks.
+    pub fn read(&mut self) -> (Sensors, Option<&Rates>, Option<&DiskRates>) {
         self.take(read())
     }
 
-    fn take(&mut self, live: Option<Live>) -> (Sensors, Option<&Rates>) {
+    fn take(&mut self, live: Option<Live>) -> (Sensors, Option<&Rates>, Option<&DiskRates>) {
         let Some(live) = live else {
             *self = Self::default();
             return Default::default();
@@ -96,18 +128,18 @@ impl Reader {
         let before = self.last.as_ref();
         // The service may not have counted again since the last time. Then the last rates still count.
         if before.is_none_or(|last| last.elapsed != live.elapsed) {
-            self.rates = live.traffic.as_ref().and_then(|now| {
-                let last = before?;
-                let seconds = Some(live.elapsed - last.elapsed).filter(|seconds| *seconds > 0.0)?;
-                let last = last.traffic.as_ref()?;
+            let before = before.map(|last| (last, live.elapsed - last.elapsed));
+            let before = before.filter(|(_, seconds)| *seconds > 0.0);
+            self.rates = before.and_then(|(last, seconds)| {
+                let (last, now) = (last.traffic.as_ref()?, live.traffic.as_ref()?);
                 let rates = now.iter().map(|(pid, now)| {
-                    let (received, sent) = last.get(pid).copied().unwrap_or_default();
-                    // Counting begins again when another process gets the ID.
-                    let rate =
-                        |now: u64, last| now.checked_sub(last).unwrap_or(now) as f64 / seconds;
-                    (*pid, (rate(now.0, received), rate(now.1, sent)))
+                    let last = last.get(pid).copied().unwrap_or_default();
+                    (*pid, rate(last, *now, seconds))
                 });
                 Some(rates.collect())
+            });
+            self.disks = before.and_then(|(last, seconds)| {
+                disk_rates(last.disks.as_ref()?, live.disks.as_ref()?, seconds)
             });
         }
         let last = self.last.insert(live);
@@ -116,7 +148,7 @@ impl Reader {
             power: last.power,
             board: last.board.clone(),
         };
-        (sensors, self.rates.as_ref())
+        (sensors, self.rates.as_ref(), self.disks.as_ref())
     }
 }
 
@@ -139,6 +171,13 @@ impl Live {
         for note in self.notes.iter().take(MAX_NOTES) {
             let note = note.replace(char::is_control, " ");
             let _ = writeln!(text, "note {}", note.chars().take(200).collect::<String>());
+        }
+        // Each line has a name, so that an app from before leaves it out.
+        if let Some(disks) = &self.disks {
+            let _ = writeln!(text, "disks {} {}", disks.lost, disks.volumes);
+            for ((letter, pid), (read, written)) in disks.bytes.iter().take(MAX_USERS) {
+                let _ = writeln!(text, "disk {letter} {pid} {read} {written}");
+            }
         }
         if let Some(traffic) = &self.traffic {
             text += "traffic\n";
@@ -187,6 +226,27 @@ impl Live {
                 live.notes.push(note.to_owned());
             } else if let Some(version) = line.strip_prefix("version ") {
                 live.version = (version.len() <= MAX_VERSION).then(|| version.to_owned());
+            } else if let Some(rest) = line.strip_prefix("disks ") {
+                let (lost, volumes) = rest.split_once(' ')?;
+                if volumes.len() > 26 || !volumes.chars().all(|c| c.is_ascii_uppercase()) {
+                    return None;
+                }
+                live.disks = Some(DiskTotals {
+                    lost: lost.parse().ok()?,
+                    volumes: volumes.to_owned(),
+                    bytes: HashMap::new(),
+                });
+            } else if let Some(rest) = line.strip_prefix("disk ") {
+                let mut parts = rest.split(' ');
+                let letter = parts.next()?.parse().ok()?;
+                let pid = parts.next()?.parse().ok()?;
+                let mut number = || parts.next()?.parse::<u64>().ok();
+                let bytes = (number()?, number()?);
+                let disks = live.disks.as_mut()?;
+                if disks.bytes.len() == MAX_USERS {
+                    return None;
+                }
+                disks.bytes.insert((letter, pid), bytes);
             } else if line == "traffic" {
                 live.traffic = Some(HashMap::new());
             } else if line.starts_with(|first: char| first.is_ascii_lowercase()) {
@@ -354,6 +414,11 @@ mod tests {
                 sensor(BoardSensorKind::Temperature, "VRM MOS", 48.5),
             ],
             traffic: Some(HashMap::from([(4, (1, 2)), (90, (u64::MAX, 0))])),
+            disks: Some(DiskTotals {
+                lost: 3,
+                volumes: "CD".into(),
+                bytes: HashMap::from([(('C', 4), (5, u64::MAX)), (('D', 4), (0, 1))]),
+            }),
             notes: vec!["no driver".into()],
         };
         assert_eq!(Live::parse(&live.text()), Some(live.clone()));
@@ -370,6 +435,9 @@ mod tests {
             "resourcemon 1\nelapsed 1\nboard-fan fast CPU Fan\nend\n",
             "resourcemon 1\nelapsed 1\ntraffic\n-4 1 2\nend\n",
             "resourcemon 1\nelapsed 1\ntraffic\n4 1\nend\n",
+            "resourcemon 1\nelapsed 1\ndisk C 4 1 2\nend\n",
+            "resourcemon 1\nelapsed 1\ndisks 0 C\ndisk C 4 1\nend\n",
+            "resourcemon 1\nelapsed 1\ndisks 0 c:\nend\n",
         ] {
             assert_eq!(Live::parse(bad), None, "{bad:?}");
         }
@@ -418,6 +486,28 @@ mod tests {
     }
 
     #[test]
+    fn who_used_a_disk_is_known_unless_events_were_lost() {
+        let live = |elapsed, lost, read| {
+            Some(Live {
+                elapsed,
+                disks: Some(DiskTotals {
+                    lost,
+                    volumes: "CD".into(),
+                    bytes: HashMap::from([(('C', 7), (read, 10)), (('C', 8), (1, 1))]),
+                }),
+                ..Default::default()
+            })
+        };
+        let mut reader = Reader::default();
+        assert_eq!(reader.take(live(1.0, 0, 100)).2, None);
+        let rates = reader.take(live(3.0, 0, 300)).2.cloned();
+        let expected = HashMap::from([('C', vec![(7, (100.0, 0.0))]), ('D', vec![])]);
+        assert_eq!(rates, Some(expected));
+        assert_eq!(reader.take(live(4.0, 5, 900)).2, None, "events were lost");
+        assert!(reader.take(live(5.0, 5, 901)).2.is_some());
+    }
+
+    #[test]
     fn everyone_who_opens_the_pipe_gets_the_present_text() {
         const NAME: &str = r"\\.\pipe\ResourceMonTest";
         let trust = |server| server == std::process::id();
@@ -436,6 +526,7 @@ mod tests {
                 power: None,
                 board: Vec::new(),
                 traffic: Some(traffic),
+                disks: None,
                 notes: Vec::new(),
             };
             publisher.set(&live);

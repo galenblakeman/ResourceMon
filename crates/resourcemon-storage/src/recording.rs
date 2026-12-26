@@ -224,6 +224,10 @@ fn check(sample: &SystemSample) -> io::Result<()> {
         numbers.push(disk.active.map(f64::from));
         numbers.push(disk.temperature.map(f64::from));
         names.extend([&*disk.id, &*disk.name]);
+        for user in disk.users.iter().flatten() {
+            numbers.extend([user.read, user.write].map(|value| Some(f64::from(value))));
+            names.push(&user.name);
+        }
     }
     for network in &sample.networks {
         numbers.extend([network.receive, network.transmit]);
@@ -249,6 +253,12 @@ fn check(sample: &SystemSample) -> io::Result<()> {
         sample.cpu.zones.len(),
         sample.board.len(),
         sample.disks.len(),
+        sample
+            .disks
+            .iter()
+            .flat_map(|disk| &disk.users)
+            .map(|users| users.len())
+            .sum(),
         sample.networks.len(),
         sample.gpus.len(),
         sample.apps.top.len(),
@@ -271,7 +281,11 @@ pub struct Names(HashSet<Arc<str>>);
 impl Names {
     pub fn share(&mut self, sample: &mut SystemSample) {
         let disks = sample.disks.iter_mut();
-        let disks = disks.flat_map(|disk| [&mut disk.id, &mut disk.name]);
+        let disks = disks.flat_map(|disk| {
+            let users = disk.users.iter_mut().flatten();
+            let users = users.map(|user| &mut user.name);
+            [&mut disk.id, &mut disk.name].into_iter().chain(users)
+        });
         let networks = sample.networks.iter_mut().map(|network| &mut network.id);
         let gpus = sample.gpus.iter_mut();
         let gpus = gpus.flat_map(|gpu| [&mut gpu.id, &mut gpu.name]);

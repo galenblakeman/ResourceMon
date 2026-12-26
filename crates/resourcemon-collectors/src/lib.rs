@@ -11,7 +11,7 @@ use std::{
 };
 
 use resourcemon_core::{
-    Apps, BoardSensor, Collector, Connections, CpuSample, DiskHealth, DiskSample, Events,
+    Apps, BoardSensor, Collector, Connections, CpuSample, DiskHealth, DiskSample, DiskUser, Events,
     GpuSample, Hardware, MemorySample, NetworkSample, ProbeOutcome, ProcessKey, ProcessSample,
     RateTable, Service, Signature, Snapshot, Startup, SystemInfo, SystemSample, ThermalZone,
 };
@@ -171,7 +171,7 @@ pub fn service_helper() -> Option<i32> {
 #[cfg(windows)]
 pub mod background {
     pub use super::platform::background::{
-        Board, Live, NAME, Processor, Publisher, Stop, Traffic,
+        Board, Live, NAME, Processor, Publisher, Requests, Stop, Traffic,
         install::{Change, State, ask, beside, change, history, is_user, state},
         read, run,
     };
@@ -311,6 +311,7 @@ struct PlatformSample {
 
 #[derive(Default)]
 struct DiskActivity {
+    users: Option<Box<[DiskUser]>>,
     active: Option<f32>,
     response_ms: Option<f64>,
     temperature: Option<f32>,
@@ -552,6 +553,7 @@ impl SystemCollector {
                     response_ms: activity.and_then(|activity| activity.response_ms),
                     temperature: activity.and_then(|activity| activity.temperature),
                     health: activity.and_then(|activity| activity.health),
+                    users: activity.and_then(|activity| activity.users.clone()),
                 }
             })
             .collect()

@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
-use crate::{History, SortKey, SystemSample};
+use crate::{DiskUser, History, SortKey, SystemSample};
 
 /// Seconds from the moment. The start belongs to a period, and the end to the next one.
 const PERIODS: [(f64, f64); 3] = [(-15.0, -5.0), (-5.0, 5.0), (5.0, 15.0)];
@@ -78,6 +78,73 @@ pub fn compare(history: &History, at: f64, key: SortKey, count: usize) -> Vec<(A
     programs
 }
 
+/// Who used a disk during a moment, as means in bytes per second.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiskUse {
+    /// The busiest first.
+    pub users: Vec<DiskUser>,
+    /// What the disk read and wrote altogether. More than the users did, because samples keep only the busiest programs.
+    pub read: f64,
+    pub write: f64,
+    /// How many samples know who used it.
+    pub samples: usize,
+}
+
+impl DiskUse {
+    /// What programs did that no sample names.
+    pub fn rest(&self) -> (f64, f64) {
+        let sum = |part: fn(&DiskUser) -> f32| -> f64 {
+            self.users.iter().map(|user| f64::from(part(user))).sum()
+        };
+        // The counts are not taken at the same instant, so the users can seem to have done more.
+        (
+            (self.read - sum(|user| user.read)).max(0.0),
+            (self.write - sum(|user| user.write)).max(0.0),
+        )
+    }
+}
+
+/// `None` if no sample of that time knows who used the disk.
+pub fn disk_use(history: &History, at: f64, disk: &str) -> Option<DiskUse> {
+    let (from, to) = PERIODS[1];
+    let samples = history.between(at + from, at + to);
+    let samples = samples.filter(|sample| sample.elapsed < at + to);
+    let mut disks = Vec::new();
+    for sample in samples {
+        let found = sample.disks.iter().find(|one| &*one.id == disk);
+        disks.extend(found.and_then(|disk| Some((disk, disk.users.as_deref()?))));
+    }
+    if disks.is_empty() {
+        return None;
+    }
+    let count = disks.len();
+    let mean = |part: fn(&crate::DiskSample) -> Option<f64>| -> f64 {
+        disks.iter().filter_map(|(disk, _)| part(disk)).sum::<f64>() / count as f64
+    };
+    let mut users: Vec<DiskUser> = Vec::new();
+    for user in disks.iter().flat_map(|(_, users)| users.iter()) {
+        let (read, write) = (user.read / count as f32, user.write / count as f32);
+        match users.iter_mut().find(|known| known.name == user.name) {
+            Some(known) => {
+                known.read += read;
+                known.write += write;
+            }
+            None => users.push(DiskUser {
+                name: user.name.clone(),
+                read,
+                write,
+            }),
+        }
+    }
+    DiskUser::sort(&mut users);
+    Some(DiskUse {
+        users,
+        read: mean(|disk| disk.read),
+        write: mean(|disk| disk.write),
+        samples: count,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -126,6 +193,46 @@ mod tests {
         assert_eq!(periods.change(), Some(40.0));
         let early = Periods::new(&history, 0.0, cpu);
         assert_eq!((early.0[0], early.change()), (None, None));
+    }
+
+    #[test]
+    fn who_used_a_disk_is_averaged_over_the_samples_that_know_it() {
+        let mut history = History::new(Duration::from_secs(100));
+        for second in 0..12_u32 {
+            let user = |name: &str, read, write| DiskUser {
+                name: name.into(),
+                read,
+                write,
+            };
+            let mut users = vec![user("copy", 100.0, 0.0), user("copy", 0.0, 100.0)];
+            if second >= 6 {
+                users.push(user("late", 1_000.0, 0.0));
+            }
+            let disk = crate::DiskSample {
+                id: "C:".into(),
+                read: Some(1_200.0),
+                write: Some(80.0),
+                users: (second != 5).then(|| DiskUser::busiest(users.into_iter())),
+                ..Default::default()
+            };
+            let sample = SystemSample {
+                elapsed: second.into(),
+                disks: vec![disk],
+                ..Default::default()
+            };
+            history.push(sample, Duration::from_secs(1));
+        }
+        // From 1 until before 11, without 5: "late" is in five of nine.
+        let found = disk_use(&history, 6.0, "C:").unwrap();
+        assert_eq!(found.samples, 9);
+        let names: Vec<&str> = found.users.iter().map(|user| &*user.name).collect();
+        assert_eq!(names, ["late", "copy"]);
+        assert!((found.users[0].read - 5_000.0 / 9.0).abs() < 0.1);
+        let rest = found.rest();
+        assert!((rest.0 - (1_200.0 - 100.0 - 5_000.0 / 9.0)).abs() < 0.1);
+        assert_eq!(rest.1, 0.0, "never below zero");
+        assert_eq!(disk_use(&history, 6.0, "D:"), None);
+        assert_eq!(disk_use(&history, 90.0, "C:"), None);
     }
 
     #[test]

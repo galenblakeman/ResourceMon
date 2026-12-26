@@ -62,6 +62,10 @@ its process with others can only be watched for stopping, and limits for the net
 You find the files in History, under "Saved incidents". "Save incidents to" chooses another folder, which the command line
 and AI assistants then use too. "Add auto capture rule" in the menu of a program or service starts a rule about it.
 
+With the background service, History also tells which programs used a disk: choose the disk, a moment, and then "Disk use by
+program". Incident files keep it. Only what reached the disk counts. Windows often keeps what a program writes in memory and
+writes it later, and that counts for "System".
+
 ## Slow memory growth
 
 Tools, Memory growth lists running processes whose memory kept rising for hours, judged by the lowest amount of each

@@ -7,7 +7,7 @@ use std::{
 
 use resourcemon_collectors::{
     SystemCollector,
-    background::{self, Board, Live, Processor, Publisher, Stop, Traffic},
+    background::{self, Board, Live, Processor, Publisher, Requests, Stop, Traffic},
 };
 use resourcemon_core::{Collector, Sampler, Snapshot, SystemInfo, SystemSample};
 use resourcemon_monitor::{Devices, Monitoring, recorder::Recorder};
@@ -88,6 +88,9 @@ fn work(stop: &Stop) -> Result<(), String> {
     let traffic = Traffic::start("ResourceMon network traffic")
         .map_err(|error| or_note("Traffic is not counted", error))
         .ok();
+    let mut disks = Requests::start("ResourceMon disk use")
+        .map_err(|error| or_note("Disk use by program is not counted", error))
+        .ok();
     let mut processor = Processor::open()
         .map_err(|error| or_note("The processor's temperature is not read", error))
         .ok();
@@ -108,6 +111,7 @@ fn work(stop: &Stop) -> Result<(), String> {
             power: processor.as_mut().and_then(Processor::power),
             board: board.as_mut().map(Board::read).unwrap_or_default(),
             traffic: traffic.as_ref().and_then(Traffic::read),
+            disks: disks.as_mut().and_then(Requests::read),
             notes: notes.clone(),
         };
         live.notes.extend(recorder.storage.problem());
@@ -118,9 +122,14 @@ fn work(stop: &Stop) -> Result<(), String> {
             detail.add(&snapshot, &recorder.storage);
             let processes = snapshot.processes.as_deref();
             recorder.count(&snapshot.system, processes, &snapshot.info, RECORD);
-            if let (Some(traffic), Some(processes)) = (&traffic, processes) {
+            if let Some(processes) = processes {
                 let run: HashSet<u32> = processes.iter().map(|one| one.key.pid).collect();
-                traffic.keep(|pid| run.contains(&pid));
+                if let Some(traffic) = &traffic {
+                    traffic.keep(|pid| run.contains(&pid));
+                }
+                if let Some(disks) = &disks {
+                    disks.keep(|pid| run.contains(&pid));
+                }
             }
         });
         if stop.wait(PUBLISH) {

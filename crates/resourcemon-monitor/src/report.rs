@@ -6,11 +6,11 @@
 use std::{collections::BTreeMap, time::SystemTime};
 
 use resourcemon_core::{
-    BoardSensorKind, Connections, DiskSample, Endpoints, EventKind, Events, Failure, GROWTH_BYTES,
-    GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods, ProbeOutcome, Probes,
-    ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service, ServiceGroup, Signature,
-    SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo, SystemSample, Trend,
-    UsageTotals, Used, arrange, by_program, compare, port_owners, service_groups,
+    BoardSensorKind, Connections, DiskSample, DiskUser, Endpoints, EventKind, Events, Failure,
+    GROWTH_BYTES, GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods, ProbeOutcome,
+    Probes, ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service, ServiceGroup,
+    Signature, SortKey, StartMode, Startup, StartupApp, StartupSource, SystemInfo, SystemSample,
+    Trend, UsageTotals, Used, arrange, by_program, compare, disk_use, port_owners, service_groups,
 };
 use resourcemon_storage::{Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -194,6 +194,33 @@ fn disk(disk: &DiskSample) -> Value {
             "spare_percent": health.spare_percent,
             "warning": health.warning,
         })),
+        "programs": disk.users.as_deref().map(|users| users.iter().map(disk_user).collect::<Vec<_>>()),
+    })
+}
+
+/// What one program did that reached the disk.
+fn disk_user(user: &DiskUser) -> Value {
+    json!({
+        "name": name(&user.name),
+        "read_bytes_per_second": number(Some(user.read)),
+        "write_bytes_per_second": number(Some(user.write)),
+    })
+}
+
+/// Who used a disk around a moment. Null if that was not counted then.
+fn disk_programs(history: &History, at: f64, disk: &str) -> Value {
+    disk_use(history, at, disk).map_or(Value::Null, |used| {
+        let (read, write) = used.rest();
+        json!({
+            "samples": used.samples,
+            "read_bytes_per_second": number(Some(used.read)),
+            "write_bytes_per_second": number(Some(used.write)),
+            "programs": used.users.iter().map(disk_user).collect::<Vec<_>>(),
+            "others": {
+                "read_bytes_per_second": number(Some(read)),
+                "write_bytes_per_second": number(Some(write)),
+            },
+        })
     })
 }
 
@@ -778,6 +805,11 @@ pub fn moment(
         value
     });
     value["programs"] = programs.collect();
+    if let Some(disk) = devices.disk(resource, sample)
+        && matches!(resource, Resource::Disk | Resource::SecondDisk)
+    {
+        value["disk_programs"] = disk_programs(history, at, &disk.id);
+    }
     value["metric"] = json!(metric);
     value["label"] = json!(measures::name(devices, resource, part));
     value["programs_ranked_by"] = json!(ranked_by(key));
@@ -1273,11 +1305,17 @@ mod tests {
     fn unavailable_is_null_and_not_zero() {
         let mut sample = sample(0, None);
         sample.disks.push(DiskSample::default());
+        sample.disks.push(DiskSample {
+            users: Some([].into()),
+            ..Default::default()
+        });
         let info = SystemInfo::default();
         let value = snapshot(&info, &sample, &Devices::default());
         assert_eq!(value["cpu"]["percent"], Value::Null);
         assert_eq!(value["memory"], Value::Null);
         assert_eq!(value["disks"][0]["read_bytes_per_second"], Value::Null);
+        assert_eq!(value["disks"][0]["programs"], Value::Null);
+        assert_eq!(value["disks"][1]["programs"], json!([]));
         assert_eq!(value["timestamp_utc"], "1970-01-01T00:00:00.000Z");
         let cpu = section(value, "cpu");
         assert_eq!(cpu["schema_version"], SCHEMA);

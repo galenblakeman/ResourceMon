@@ -8,7 +8,9 @@ use std::{
 
 use eframe::egui::{
     self, Align2, Color32, EventFilter, FontId, Key, Mesh, Painter, Pos2, Rect, Response, RichText,
-    Role, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
+    Role, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2,
 };
 use resourcemon_core::{App, DiskSample, History, SortKey, SystemSample};
 use serde::{Deserialize, Serialize};
@@ -1096,12 +1098,20 @@ impl Plot<'_> {
         let Some(scale) = scale else {
             // Low rows get smaller names, so that these do not touch.
             let font = FontId::proportional((lane.area.height() - 1.0).clamp(8.0, LABEL));
-            let align = Align2::RIGHT_CENTER;
-            self.painter.text(at, align, &lane.name, font, lane.color);
+            self.lane_name(at, Align2::RIGHT_CENTER, lane, font);
             return;
         };
-        self.text(at, Align2::RIGHT_BOTTOM, lane.name.clone(), lane.color);
+        self.lane_name(at, Align2::RIGHT_BOTTOM, lane, FontId::proportional(LABEL));
         self.text(at, Align2::RIGHT_TOP, scale.clone(), self.palette.weak);
+    }
+
+    /// The name on the left, cut where the chart ends. Disks can have long ones.
+    fn lane_name(&self, at: Pos2, align: Align2, lane: &Lane, font: FontId) {
+        let mut job = LayoutJob::simple_singleline(lane.name.clone(), font, lane.color);
+        job.wrap = TextWrapping::truncate_at_width(at.x - self.painter.clip_rect().left());
+        let name = self.painter.layout_job(job);
+        let place = align.anchor_size(at, name.size());
+        self.painter.galley(place.min, name, lane.color);
     }
 
     /// Short samples of lines with their names. Leaves out those that do not fit.

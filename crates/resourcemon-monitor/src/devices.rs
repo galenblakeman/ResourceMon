@@ -130,11 +130,16 @@ impl Devices {
     /// A chosen device stays chosen while it is disconnected, and then has no readings.
     pub fn new(settings: &Monitoring, sample: &SystemSample) -> Self {
         let chosen = |id: &str| (!id.is_empty()).then(|| Arc::from(id));
-        let volumes = || sample.disks.iter().map(|disk| &disk.id);
-        let disk = chosen(&settings.disk).or_else(|| volumes().next().cloned());
+        let first = || sample.disks.first().map(|disk| disk.id.clone());
+        let disk = chosen(&settings.disk).or_else(first);
+        // A mounted disk image is not worth a gauge of its own, unless someone chooses it.
+        let mut others = sample.disks.iter().filter(|disk| !disk.read_only);
         let second_disk = match settings.second_disk.as_str() {
             NO_DISK => None,
-            id => chosen(id).or_else(|| volumes().find(|id| Some(*id) != disk.as_ref()).cloned()),
+            id => chosen(id).or_else(|| {
+                let other = others.find(|other| Some(&other.id) != disk.as_ref())?;
+                Some(other.id.clone())
+            }),
         };
         Self {
             second_disk: second_disk.filter(|id| Some(id) != disk.as_ref()),
@@ -791,6 +796,34 @@ mod tests {
         let devices = Devices::new(&settings, &sample);
         assert_eq!(devices.name(Resource::Disk), "Disk (E:)");
         assert_eq!(devices.value(Resource::Disk, &sample), None);
+    }
+
+    #[test]
+    fn a_disk_image_is_only_the_second_disk_when_it_is_chosen() {
+        let read_only = |id| DiskSample {
+            read_only: true,
+            ..disk(id, None, None)
+        };
+        // As on a Mac, where the system volume is read-only too.
+        let mut sample = sample(vec![read_only("/"), read_only("/Volumes/Install")]);
+        let mut settings = Monitoring::default();
+        let second = |settings: &Monitoring, sample: &SystemSample| {
+            let devices = Devices::new(settings, sample);
+            assert_eq!(devices.name(Resource::Disk), "Disk (/)");
+            devices.second_disk
+        };
+        assert_eq!(second(&settings, &sample), None);
+        settings.second_disk = "/Volumes/Install".into();
+        assert_eq!(
+            second(&settings, &sample).as_deref(),
+            Some("/Volumes/Install")
+        );
+        settings.second_disk.clear();
+        sample.disks.push(disk("/Volumes/Backup", None, None));
+        assert_eq!(
+            second(&settings, &sample).as_deref(),
+            Some("/Volumes/Backup")
+        );
     }
 
     #[test]

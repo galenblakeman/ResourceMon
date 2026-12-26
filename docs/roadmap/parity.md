@@ -54,7 +54,7 @@ A feature counts as finished only when all of this is true. Many answers were co
 | Recording while the app is closed | done | done | done | E | Needs the optional service. Trends, usage and the last hour in detail were read from its history alone. It recorded ten hours of a night without a gap. It has not found memory growth yet, as that needs 14 hours |
 | Guide, setup of MCP clients | adapted | done | done | F | [One guide](../guide.md), and a tour of the main window, both under Help in the app. WinMon has six tours, plays them by itself and reads them aloud |
 | 10 languages | done | n/a | n/a | F | Those of WinMon. Translated by a model and not checked by a speaker. The guide, files, the command line and the MCP server stay in English |
-| Installers | adapted | adapted | adapted | F | One package with all programs: Windows installer, Debian package, Mac app. Written, but first built and tried by the workflow "Packages", which has not run yet. `packaging/manifests.sh` writes the files for WinGet and Homebrew, which are not submitted |
+| Installers | adapted | adapted | adapted | F | One package with all programs: Windows installer, Debian package, Mac app. Written, but first built and tried by the workflow "Packages", which has not run yet. Only the Mac app was made once by hand, for a test. `packaging/manifests.sh` writes the files for WinGet and Homebrew, which are not submitted |
 | Updates | adapted | adapted | n/a | F | Windows only installs; elsewhere the app opens the page. CLI `update`. The MCP server is updated with the others. Not tried with a real release, as none is published. See [ADR 0010](../adr/0010-packages-and-updates.md) |
 | Import of WinMon's data | done | done | adapted | F | Incidents only, with their Windows events and disk traces. App: Open incident. CLI `import`. MCP reads them. No history. The one real file at hand has neither, so both were tested with made-up files |
 | Hardware tests | done | n/a | n/a | F | CPU and GPU load, memory, disk and network speed. The GPU part is for Windows only, with a small moving picture of its work. Cloudflare only, not M-Lab, which publishes addresses |
@@ -67,7 +67,7 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 
 | Area | WinMon | ResourceMon | Decision |
 | --- | --- | --- | --- |
-| History key | F7 (`MainWindow.xaml`) | F7, and Ctrl+H as before. Keep on top has no key any more | match |
+| History key | F7 (`MainWindow.xaml`) | F7, and Ctrl+H as before, but not on a Mac, where Command+H hides the app. Keep on top has no key any more | match |
 | Change list | Ctrl+Tab, Ctrl+Shift+Tab (`MainWindow.xaml`) | The same, and it opens a collapsed list | match |
 | Search | Ctrl+F reveals the list, Esc clears before it returns to live (`MainWindow.ActivityPanel.cs`) | The same. One text for all lists, and a row of its own in a narrow window | match |
 | Enter, double-click | Properties (`ConnectionsView.xaml.cs`, `ServicesView.xaml.cs`) | The same in every list | match |

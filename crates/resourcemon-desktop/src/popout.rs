@@ -15,7 +15,7 @@ use crate::{
     format,
     resources::{Devices, Resource},
     theme,
-    widgets::Check,
+    widgets::{Check, told_to_close},
 };
 use crate::{lang::tr, tf};
 
@@ -151,7 +151,7 @@ impl PopOut {
             egui::CentralPanel::default().frame(frame).show(ui, |ui| {
                 self.contents(ui);
             });
-            !ui.input(|input| input.viewport().close_requested())
+            !ui.input(told_to_close)
         })
     }
 

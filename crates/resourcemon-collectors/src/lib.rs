@@ -578,6 +578,7 @@ impl SystemCollector {
                     id,
                     total: disk.total_space(),
                     available: disk.available_space(),
+                    read_only: disk.is_read_only(),
                     read,
                     write,
                     active: activity.and_then(|activity| activity.active),

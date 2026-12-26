@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 
 use crate::lang::tr;
-use crate::theme;
+use crate::{theme, widgets::told_to_close};
 
 const TEXT: &str = include_str!("../../../docs/guide.md");
 
@@ -27,7 +27,7 @@ pub fn show(ctx: &Context) -> bool {
             ui.add_space(6.0);
             ScrollArea::vertical().auto_shrink(false).show(ui, content);
         });
-        !ui.input(|input| input.key_pressed(Key::Escape) || input.viewport().close_requested())
+        !ui.input(|input| input.key_pressed(Key::Escape) || told_to_close(input))
     })
 }
 

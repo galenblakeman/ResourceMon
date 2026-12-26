@@ -736,9 +736,13 @@ impl Monitor {
         }
         let rows = &self.list.rows;
         let place = |id: &String| rows.iter().position(|row| row.id == *id);
-        let place = self.selected.as_ref().and_then(place);
+        let Some(selected) = &self.selected else {
+            // Until someone chooses a row it is the first one, whichever that is now. Following it would leave the top.
+            self.table.select((!rows.is_empty()).then_some(0));
+            return;
+        };
         // What ended leaves the selection where it was.
-        let place = place.or(self.table.selected()).unwrap_or(0);
+        let place = place(selected).or(self.table.selected()).unwrap_or(0);
         self.select(place);
     }
 
@@ -1184,7 +1188,8 @@ impl Monitor {
         let processes = latest.and_then(|latest| latest.processes.as_deref());
         let processes = processes.unwrap_or_default();
         let id = |process: &ProcessSample| format!("{} {}", process.key.pid, process.key.started);
-        let selected = |process: &&ProcessSample| Some(id(process)) == self.selected;
+        let row = self.table.selected().and_then(|at| self.list.rows.get(at));
+        let selected = |process: &&ProcessSample| row.is_some_and(|row| row.id == id(process));
         let Some(key) = processes.iter().find(selected).map(|process| process.key) else {
             return;
         };
@@ -1776,6 +1781,8 @@ impl Monitor {
         let selected = self.table.selected().unwrap_or(0);
         let offset = self.table.offset();
         let offset = offset
+            // A search can leave fewer rows than were above.
+            .min(list.rows.len().saturating_sub(self.height))
             .min(selected)
             .max((selected + 1).saturating_sub(self.height));
         *self.table.offset_mut() = offset;
@@ -2004,6 +2011,26 @@ mod tests {
         assert_eq!(monitor.selected.as_deref(), Some("1 1"));
         monitor.observe(snapshot(4, Vec::new()));
         assert_eq!(monitor.selected, None);
+    }
+
+    #[test]
+    fn it_opens_at_the_top_and_a_search_shows_all_that_it_found() {
+        let mut monitor = monitor(&Watch::default());
+        let many = |busy: u32| {
+            let cpu = |pid| if pid == busy { 9.0 } else { 0.0 };
+            let name = |pid| format!("p{pid}{}", if pid % 10 == 0 { "ten" } else { "" });
+            let all = 1..=100;
+            all.map(|pid| process(pid, &name(pid), cpu(pid))).collect()
+        };
+        monitor.observe(snapshot(1, many(1)));
+        monitor.observe(snapshot(2, many(77)));
+        assert_eq!(monitor.table.selected(), Some(0));
+        assert!(screen(&mut monitor, 80, 24).contains("p77"));
+        monitor.select(usize::MAX);
+        screen(&mut monitor, 80, 24);
+        press(&mut monitor, "/ten");
+        let found = screen(&mut monitor, 80, 24);
+        assert_eq!(found.matches("0ten").count(), 10, "{found}");
     }
 
     struct Script(u32);

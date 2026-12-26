@@ -30,7 +30,7 @@ use crate::{
     settings::Settings,
     theme,
     trends::TrendView,
-    widgets::{select, tab},
+    widgets::{select, tab, told_to_close},
 };
 use crate::{lang::tr, tf};
 
@@ -347,7 +347,7 @@ impl HistoryWindow {
             let palette = theme::palette(ui);
             let escape = ui.input(|input| input.key_pressed(Key::Escape))
                 && !eframe::egui::Popup::is_any_open(ui.ctx());
-            let mut open = !escape && !ui.input(|input| input.viewport().close_requested());
+            let mut open = !escape && !ui.input(told_to_close);
             self.keys(ui, around);
             Panel::bottom("close")
                 .resizable(false)

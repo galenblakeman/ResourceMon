@@ -52,7 +52,7 @@ use crate::{
 const GUIDE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F1);
 const PREFERENCES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
 const HISTORY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F7);
-/// What opened History before it had WinMon's key.
+/// What opened History before it had WinMon's key. macOS hides the app with it.
 const HISTORY_TOO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::H);
 pub const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
@@ -561,8 +561,11 @@ impl App {
     fn menus(&mut self, ui: &mut Ui) -> [f32; 2] {
         let mut free = [0.0; 2];
         let mut open_preferences = ui.input_mut(|input| input.consume_shortcut(&PREFERENCES));
-        let keys = [HISTORY, HISTORY_TOO];
-        if ui.input_mut(|input| keys.iter().any(|key| input.consume_shortcut(key))) {
+        let history = ui.input_mut(|input| {
+            input.consume_shortcut(&HISTORY)
+                || !cfg!(target_os = "macos") && input.consume_shortcut(&HISTORY_TOO)
+        });
+        if history {
             self.open_history(ui.ctx());
         }
         if ui.input_mut(|input| input.consume_shortcut(&OPEN)) {
@@ -1377,6 +1380,7 @@ mod tests {
                 queue: Some(2.0),
                 total: 100 << 30,
                 available: 25 << 30,
+                read_only: false,
                 read: Some(5e6),
                 write: Some(0.0),
                 users: None,
@@ -2458,7 +2462,8 @@ mod tests {
             harness.run();
             harness.key_press_modifiers(modifiers, key);
             harness.run();
-            assert!(harness.state().history.is_some());
+            let opens = key == Key::F7 || !cfg!(target_os = "macos");
+            assert_eq!(harness.state().history.is_some(), opens);
             assert!(!harness.state().store.settings.on_top);
         }
     }
@@ -2588,7 +2593,11 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         harness.get_by_label_contains("Motherboard: ");
-        harness.get_by_label("Close").click();
+        if cfg!(target_os = "macos") {
+            harness.key_press_modifiers(Modifiers::COMMAND, Key::W);
+        } else {
+            harness.get_by_label("Close").click();
+        }
         harness.run_steps(2);
         assert!(harness.state().hardware.is_none());
     }
@@ -2627,7 +2636,7 @@ mod tests {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.run();
         fill(&mut harness);
-        harness.key_press_modifiers(Modifiers::COMMAND, Key::H);
+        harness.key_press(Key::F7);
         harness.run();
         let selected =
             |harness: &Harness<'static, App>| harness.state().history.as_ref().unwrap().selected();
@@ -2806,7 +2815,7 @@ mod tests {
         wait(&mut second, |app| app.state().readings.history.len() > 100);
         let earlier = second.state().readings.history.samples().next().unwrap();
         assert!(earlier.elapsed < 0.0);
-        second.key_press_modifiers(Modifiers::COMMAND, Key::H);
+        second.key_press(Key::F7);
         second.run();
         second.get_by_label("Longer trends").click();
         wait(&mut second, |app| {
@@ -3017,6 +3026,7 @@ mod tests {
         assert!(harness.state().store.settings.lists.no_traffic_hint);
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn connections_have_columns_for_counted_traffic() {
         let _listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -3144,6 +3154,53 @@ mod tests {
         harness.get_by_label("Auto captures").click();
         harness.run();
         harness.get_by_label("The rules have not noticed anything yet.");
+    }
+
+    const LONG: &str = "/Volumes/Install ChatGPT and a longer name";
+
+    fn with_a_long_name() -> Snapshot {
+        let mut only = full(0.0, vec![]);
+        only.system.disks = ["/", LONG]
+            .map(|id| resourcemon_core::DiskSample {
+                id: id.into(),
+                name: id.into(),
+                ..Default::default()
+            })
+            .into();
+        only
+    }
+
+    #[test]
+    fn the_long_name_of_a_disk_is_cut_beside_its_graph() {
+        let mut harness = harness(vec![with_a_long_name()]);
+        let settings = &mut harness.state_mut().store.settings;
+        settings.show_chart(crate::chart::ChartKind::SmallMultiples, Resource::Cpu);
+        harness.run_steps(3);
+        let shapes = &harness.output().shapes;
+        let names = shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.elided && text.galley.text().contains(LONG) => {
+                Some((text.visual_bounding_rect().left(), shape.clip_rect.left()))
+            }
+            _ => None,
+        });
+        let names: Vec<_> = names.collect();
+        assert!(!names.is_empty());
+        assert!(names.iter().all(|(name, edge)| name >= edge), "{names:?}");
+    }
+
+    #[test]
+    fn the_long_name_of_a_disk_leaves_room_for_the_rest() {
+        let mut harness = harness(vec![with_a_long_name()]);
+        harness.state_mut().store.settings.monitoring.capture = true;
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+        harness.run();
+        // Before the list opens, as the window grows with it here. A real one does not.
+        let edge = harness.get_by_label("Save").rect().right();
+        harness.get_by_label("Automatic captures").click();
+        harness.run();
+        let only = format!("Only alert about Disk ({LONG}) free space");
+        let only = harness.get_by_label(&only).rect();
+        assert!(only.right() <= edge, "{only} is beyond {edge}");
     }
 
     #[cfg(windows)]

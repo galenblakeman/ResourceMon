@@ -10,7 +10,7 @@ use resourcemon_core::{SystemInfo, SystemSample};
 use resourcemon_monitor::hardware::{self, Section};
 
 use crate::lang::tr;
-use crate::{background::Task, theme};
+use crate::{background::Task, theme, widgets::told_to_close};
 
 #[derive(Default)]
 pub struct HardwareWindow {
@@ -56,9 +56,8 @@ impl HardwareWindow {
             .with_min_inner_size([460.0, 360.0]);
         ctx.show_viewport_immediate(Self::id(), builder, |ui, _| {
             let palette = theme::palette(ui);
-            let mut open = !ui.input(|input| {
-                input.key_pressed(Key::Escape) || input.viewport().close_requested()
-            });
+            let mut open =
+                !ui.input(|input| input.key_pressed(Key::Escape) || told_to_close(input));
             Panel::bottom("close")
                 .resizable(false)
                 .frame(Frame::new().fill(palette.header).inner_margin(10))

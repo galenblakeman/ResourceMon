@@ -486,6 +486,26 @@ pub fn value(metric: Metric, devices: &Devices, sample: &SystemSample) -> Option
     }
 }
 
+/// Whether this system tells what a rule watches. The table in `docs/architecture/metrics.md` says the same.
+pub fn is_measured(metric: Metric) -> bool {
+    match metric {
+        Metric::Cpu
+        | Metric::Memory
+        | Metric::Network
+        | Metric::Gpu
+        | Metric::DiskSpace
+        | Metric::SecondDiskSpace
+        | Metric::AnyProgram
+        | Metric::ProgramCpu
+        | Metric::ProgramMemory
+        | Metric::ProgramExit => true,
+        Metric::Disk | Metric::SecondDisk | Metric::CpuTemperature => {
+            cfg!(any(windows, target_os = "linux"))
+        }
+        _ => cfg!(windows),
+    }
+}
+
 /// The number that Preferences gives to the address of a rule. Incident files and other programs get only this, because
 /// an address can tell where someone works.
 pub fn address(rule: &Rule, settings: &Monitoring) -> Option<usize> {

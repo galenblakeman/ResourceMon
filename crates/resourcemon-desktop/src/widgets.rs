@@ -16,6 +16,12 @@ use crate::{lang::tr, tf};
 
 const MAX_ICONS: usize = 512;
 
+/// Whether a window beside the main one is to close. On a Mac, Command+W means that too, and nothing else handles it.
+pub fn told_to_close(input: &egui::InputState) -> bool {
+    let key = cfg!(target_os = "macos") && input.modifiers.command;
+    input.viewport().close_requested() || key && input.key_pressed(egui::Key::W)
+}
+
 /// A drop-down list. Screen readers read its name.
 pub fn select(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&mut Ui)) {
     ComboBox::from_id_salt(name)
@@ -61,12 +67,19 @@ pub fn tab(ui: &mut Ui, name: &str, selected: bool, size: f32) -> Response {
 pub struct Check<'a> {
     on: &'a mut bool,
     text: String,
+    room: f32,
 }
 
 impl<'a> Check<'a> {
     pub fn new(on: &'a mut bool, text: impl Into<String>) -> Self {
         let text = text.into();
-        Self { on, text }
+        let room = f32::INFINITY;
+        Self { on, text, room }
+    }
+
+    /// The width at which the text wraps in a row or a table.
+    pub fn room(self, room: f32) -> Self {
+        Self { room, ..self }
     }
 }
 
@@ -74,10 +87,10 @@ impl egui::Widget for Check<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         const BOX: f32 = 17.0;
         const GAP: f32 = 7.0;
-        let Self { on, text } = self;
+        let Self { on, text, room } = self;
         let palette = theme::palette(ui);
         let wrap = if ui.layout().is_horizontal() {
-            f32::INFINITY
+            room - BOX - GAP
         } else {
             (ui.available_width() - BOX - GAP).max(60.0)
         };

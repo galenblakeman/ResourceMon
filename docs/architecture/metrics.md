@@ -30,7 +30,7 @@ zero.
 | GPU at its temperature limit | From the temperature that the driver warns of, or else the highest one that it names | yes | no | no |
 | Disk temperature | The sensor of the whole drive, every 30 seconds | yes | no | no |
 | Disk health | Life used, spare blocks and warnings of NVMe drives | yes | no | no |
-| CPU temperature | The warmest sensor of the processor | with the service and PawnIO, tested on one Ryzen 9 9950X3D | yes, not tested | yes, not tested |
+| CPU temperature | The warmest sensor of the processor | with the service and PawnIO, tested on one Ryzen 9 9950X3D | yes, not tested | no. The sensors that `sysinfo` finds on an M2 Pro, "PMU tdie", hardly follow the load: 27 °C where the cores had 37 |
 | CPU package power | The energy counter of the processor, in watts | with the service and PawnIO. Read on one Ryzen 9 9950X3D, not compared with another program | no | no |
 | Fans, temperatures and voltages of the main board | The monitoring chip, a Nuvoton NCT6683, NCT6686 or NCT6687, as on most MSI boards. A fan shows up once it has turned | with the service and PawnIO. The values of one board (PRO X870E-P WIFI) were checked, and arrive through the service. A fan can differ by 30% for one reading | no | no |
 | CPU performance limit | How fast Windows lets it run. Less than 100% is held back | yes | no | no |
@@ -53,7 +53,8 @@ it takes the busiest one.
   use. The virtual GPU in WSL is not listed.
 - **GPU, macOS:** use only. Memory is shared with the system.
 - **Processes, macOS:** other users' processes are listed, but their readings need administrator rights.
-- **Disks:** the dashboard shows two volumes, chosen in Preferences. On macOS the hidden volumes under `/System/Volumes` are left out, because they
+- **Disks:** the dashboard shows two volumes, chosen in Preferences. A read-only one, such as a mounted disk image, becomes
+  the second only when it is chosen. On macOS the hidden volumes under `/System/Volumes` are left out, because they
   repeat the figures of the startup disk. Volumes without
   counters, such as network drives or the root disk of some cloud machines, show a dash.
 - **Networks:** interfaces are not added up, because virtual switches, bridges and VPNs repeat traffic. The dashboard
@@ -63,22 +64,30 @@ it takes the busiest one.
 
 ## Platforms
 
-Tested on 24 December 2026.
+Tested on 24 December 2026, and again on the M2 Pro on 26 December 2026.
 
 | Platform | Builds, lints and tests | Real readings | Desktop app |
 | --- | --- | --- | --- |
 | Windows x64 | pass | pass, Windows 11 and CI | runs, measured |
 | Linux x64 | pass | pass, Ubuntu 24.04 in WSL 2 and CI | see below |
 | Linux ARM64 | pass | pass, CI | see below |
-| macOS ARM64 | pass | pass, M2 Pro with macOS 26.6.2 and CI | runs, not measured |
-| macOS x64 | pass | pass, CI | see below |
+| macOS ARM64 | passed in CI on 25 December. A day later two tests failed on the M2 Pro; both are corrected and were not run there again | pass, M2 Pro with macOS 26.6.2 and CI | runs, measured |
+| macOS x64 | passed in CI on 25 December, not run since | pass, CI | see below |
 | Windows ARM64 | pass | pass, CI | not run |
 
 The [CI workflow](../../.github/workflows/ci.yml) builds, tests and takes real readings on a machine of each kind, on
 Macs only when it is started by hand. Its machines have no screen, so it tests the interface without opening a window.
 
 On the M2 Pro the first version, which had pages instead of the dashboard, showed live data. That run found three faults, since corrected: disk activity counted twice,
-available memory too high, and an empty GPU memory card. The window has not been opened there since.
+available memory too high, and an empty GPU memory card.
+
+On 26 December 2026 the whole app was tried there, in a package made for the test. Its readings agreed with those of macOS: the
+processor within 0.6 points of `top`, memory within 5 MB of `vm_stat`, swap to the byte, and disks and networks within 3% of
+`iostat` and `netstat`. The two older faults with disks and memory had not come back. With the window in sight it took 70 MB as
+Activity Monitor counts, or 120 MB of resident memory, and 0.48% of the whole machine, which is 4.8% of one core. One sampling
+pass over 717 processes took 36 ms. The faults found are corrected, but were not looked at there since: the processor's
+temperature, two tests, the first row of the terminal monitor, Command+H, disk images and their long names, and the name in the menu.
+The speed of Wi-Fi is what macOS tells for that moment, which can be far below what the connection reaches.
 
 The owner also ran the desktop app on Linux and reported that it looked right. The processor, desktop and graphics
-hardware are not recorded. Memory and processor time were not measured on either system.
+hardware are not recorded. Memory and processor time were not measured there.

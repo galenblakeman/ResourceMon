@@ -63,6 +63,10 @@ winit = { version = "0.30", default-features = false }
 # Not used directly: turns on the window frame that GNOME on Wayland expects applications to draw.
 winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita", "wayland-dlopen"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Names the program in its menu. The version that the clipboard and the dialogs use.
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSProcessInfo", "NSString"] }
+
 [build-dependencies]
 winresource = "0.1.34"
 

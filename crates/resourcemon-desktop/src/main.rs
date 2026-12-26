@@ -139,6 +139,10 @@ fn main() -> eframe::Result {
     settings.compact = settings.starts_compact();
     settings.speak();
     let glass = theme::glass_supported();
+    // The app menu says "About", "Hide" and "Quit" with this name, not with the one of the package.
+    #[cfg(target_os = "macos")]
+    objc2_foundation::NSProcessInfo::processInfo()
+        .setProcessName(&objc2_foundation::NSString::from_str("ResourceMon"));
     let options = eframe::NativeOptions {
         viewport: viewport(settings, glass),
         renderer: eframe::Renderer::Glow,

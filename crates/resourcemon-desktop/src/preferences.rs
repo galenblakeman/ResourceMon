@@ -36,7 +36,7 @@ use crate::{
     theme::{self, Palette},
     tray,
     updates::Updates,
-    widgets::{self, Check, Draw, picture_button, tab},
+    widgets::{self, Check, Draw, picture_button, tab, told_to_close},
 };
 use crate::{
     lang::{self, mark, tr},
@@ -301,7 +301,7 @@ impl Preferences {
             // A list that is open takes the key first.
             let open = egui::Popup::is_any_open(ui.ctx());
             let escape = !self.recording && ui.input(|input| input.key_pressed(Key::Escape));
-            if (escape && !open) || ui.input(|input| input.viewport().close_requested()) {
+            if (escape && !open) || ui.input(told_to_close) {
                 closed = Some(Closed::Cancelled);
             }
             let mut save = false;
@@ -1255,7 +1255,10 @@ impl Preferences {
                         ui.label(RichText::new(title).strong());
                     }
                     ui.end_row();
-                    for (index, rule) in draft.monitoring.rules.iter_mut().enumerate() {
+                    let rules = draft.monitoring.rules.iter_mut().enumerate();
+                    for (index, rule) in
+                        rules.filter(|(_, rule)| captures::is_measured(rule.metric))
+                    {
                         if rule_row(ui, rule, &devices) {
                             removed = Some(index);
                         }
@@ -1389,11 +1392,13 @@ fn kinds() -> Vec<(Metric, &'static str, f64, u32)> {
 
 /// One rule in the list. Returns whether to remove it.
 fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
+    // What the other columns leave at the default size. Disks and programs can have long names.
+    const ROOM: f32 = 160.0;
     let mut name = captures::name(rule.metric, devices);
     if rule.metric.is_named() {
         name = format!("{}: {name}", rule.program);
     }
-    ui.add(Check::new(&mut rule.on, &name));
+    ui.add(Check::new(&mut rule.on, &name).room(ROOM));
     if rule.metric.has_limit() {
         let below = matches!(rule.metric, Metric::DiskSpace | Metric::SecondDiskSpace);
         let limit = DragValue::new(&mut rule.limit)

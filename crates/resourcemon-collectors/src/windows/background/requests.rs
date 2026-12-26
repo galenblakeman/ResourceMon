@@ -202,20 +202,22 @@ mod tests {
 
     /// Writes and reads past what Windows keeps in memory.
     fn use_the_disk(path: &std::path::Path, bytes: usize) {
+        /// Small enough for the stack.
+        const PIECE: usize = 64 << 10;
         #[repr(align(4096))]
-        struct Aligned([u8; 1 << 20]);
+        struct Aligned([u8; PIECE]);
         let flags = FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH;
-        let mut data = Box::new(Aligned([7; 1 << 20]));
+        let mut data = Box::new(Aligned([7; PIECE]));
         let mut options = OpenOptions::new();
         options.custom_flags(flags.0).write(true).create_new(true);
         let mut file = options.open(path).unwrap();
-        for _ in 0..bytes >> 20 {
+        for _ in 0..bytes / PIECE {
             file.write_all(&data.0).unwrap();
         }
         drop(file);
         let mut options = OpenOptions::new();
         let mut file = options.custom_flags(flags.0).read(true).open(path).unwrap();
-        for _ in 0..bytes >> 20 {
+        for _ in 0..bytes / PIECE {
             file.read_exact(&mut data.0).unwrap();
         }
     }

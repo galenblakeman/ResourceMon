@@ -87,7 +87,7 @@ compares what the sensors say.
 "Program usage" leads from the processor, memory, disks and GPU to the programs that use most of them, up to ten if
 the chart is tall enough: on average over the time shown, or at the moment that you chose. A full bar is all of a
 resource. No system tells how busy a program keeps a disk, so that part is an estimate from what each program reads and
-writes, also over the network.
+writes, also over the network. Nor does it tell which disk, so two disks are one bar, as full as the busier one.
 
 With the background service, "Program usage" shows the network too. A full bar is then the speed of its link, which an
 internet connection may never reach.

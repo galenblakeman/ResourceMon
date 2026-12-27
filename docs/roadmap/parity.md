@@ -74,7 +74,7 @@ is corrected. Not looked at: these windows with a picture behind the main window
 | Area | WinMon | ResourceMon | Decision |
 | --- | --- | --- | --- |
 | Names in Top processes | Product names, and how many other programs there are | The same names, and how many other processes. A program that ended before the app started keeps its file name | match, new |
-| Program usage chart | None | Bands from the processor, memory, disks and GPU to the busiest programs, up to ten if the chart is tall enough, on average over the time shown. The share of a disk is estimated from the I/O of each program. With the background service also the network, as a part of the speed of its link | new |
+| Program usage chart | None | Bands from the processor, memory, disks and GPU to the busiest programs, up to ten if the chart is tall enough, on average over the time shown. The share of a disk is estimated from the I/O of each program, which does not tell the disk, so two disks are one bar with the level of the busier one. With the background service also the network, as a part of the speed of its link | new |
 | Names of protected programs | Known, such as Desktop Window Manager | The same, asked of Windows without opening the process | match, new |
 | GPU gauge | Clock and temperature | The same. The memory shows there only without a clock, and always among the details. `status` has both | match, new |
 | Temperature in Focus | A thin line with its own scale on the right, for CPU, disks and GPU (`CpuGraph.Temperature.cs`) | The same, with WinMon's color for it in each palette. The hint tells it too. Its scale follows at once, WinMon's shrinks in steps | match, new |

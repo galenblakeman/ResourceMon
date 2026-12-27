@@ -108,7 +108,7 @@ impl ChartKind {
         ),
         (
             Self::Flow,
-            mark("Flow"),
+            mark("Program usage"),
             mark(
                 "See which programs use the processor, memory, disks and GPU. A wider band means more use.",
             ),
@@ -132,8 +132,8 @@ pub struct Review {
     /// The right edge while paused, in elapsed seconds.
     until: Option<f64>,
     selected: Option<f64>,
-    /// The program that each color of the Top processes chart and each place in Flow stands for. It keeps it while it
-    /// stays among them.
+    /// The program that each color of the Top processes chart and each place in Program usage stands for. It
+    /// keeps it while it stays among them.
     slots: [Option<Arc<str>>; TOP],
     /// Whether the chart should take the keyboard focus.
     focus: bool,

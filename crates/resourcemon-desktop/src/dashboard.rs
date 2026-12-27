@@ -844,7 +844,7 @@ fn chart_options(ui: &mut Ui, settings: &mut Settings, devices: &Devices, resour
         ui.label(tr("This chart does not show separate resources."));
         return;
     }
-    // Flow has no network.
+    // Program usage has no network.
     let without = (settings.chart == ChartKind::Flow).then_some(Resource::Network);
     let resources = resources.iter().filter(|one| Some(**one) != without);
     let hidden = &mut settings.chart_hidden;

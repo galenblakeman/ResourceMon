@@ -321,6 +321,7 @@ fn process(process: &ProcessSample) -> Value {
         "responding": process.hung.map(|hung| !hung),
         "cpu_percent": number(usage.cpu),
         "gpu_percent": number(usage.gpu),
+        "gpu_engine": usage.gpu_engine.as_deref().map(name),
         "memory_bytes": usage.memory,
         "private_memory_bytes": process.private,
         "gpu_memory_bytes": usage.gpu_memory,

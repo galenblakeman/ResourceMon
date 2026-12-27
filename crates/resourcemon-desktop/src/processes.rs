@@ -835,11 +835,16 @@ impl ProcessPage {
                     }
                     for (key, ..) in &columns {
                         let value = usage_text(*key, key.value(&row.usage));
-                        line.col(|ui| {
+                        let (_, cell) = line.col(|ui| {
                             ui.with_layout(right, |ui| {
                                 ui.add(Label::new(value).selectable(false));
                             });
                         });
+                        if *key == SortKey::Gpu
+                            && let Some(engine) = &row.usage.gpu_engine
+                        {
+                            cell.on_hover_text(format!("{} · {engine}", tr("Busiest engine")));
+                        }
                     }
                     let response = line.response();
                     row_item(&response, Some(selected), &row_name(row, process), || {
@@ -1463,6 +1468,11 @@ fn properties(
         if let Some(value) = key.value(&usage) {
             list.push((tr(name), usage_text(key, Some(value))));
         }
+        if key == SortKey::Gpu
+            && let Some(engine) = &usage.gpu_engine
+        {
+            list.push((tr("Busiest engine"), engine.to_string()));
+        }
     }
     if let (Some(read), Some(write)) = (usage.read, usage.write) {
         let text = tf!(
@@ -1804,6 +1814,7 @@ mod tests {
         child.private = Some(1 << 20);
         child.usage.read = Some(1e6);
         child.usage.write = Some(0.0);
+        child.usage.gpu_engine = Some("VideoDecode".into());
         child.program = Some(std::sync::Arc::new(resourcemon_core::Program {
             path: "C:\\b.exe".into(),
             version: Some("5".into()),
@@ -1825,6 +1836,10 @@ mod tests {
             Some("1.0 MiB")
         );
         assert_eq!(of(&both, None, "File").as_deref(), Some("C:\\b.exe"));
+        assert_eq!(
+            of(&both, None, "Busiest engine").as_deref(),
+            Some("VideoDecode")
+        );
         assert_eq!(of(&both, None, "File version").as_deref(), Some("5.1"));
         assert_eq!(of(&both, None, "Signature"), None);
         let user = |session, elevated| {
@@ -1899,6 +1914,7 @@ mod tests {
             process.usage = Usage {
                 cpu: Some(n.into()),
                 gpu: Some(10.0 * f32::from(n)),
+                gpu_engine: None,
                 memory: Some(100 * u64::from(n)),
                 gpu_memory: Some(1_000 * u64::from(n)),
                 read: Some(0.25),

@@ -28,8 +28,8 @@ pub struct Loads {
     engines: HashMap<EngineKey, Engine>,
     memory: HashMap<Luid, f64>,
     shared: HashMap<Luid, f64>,
-    /// Each process's busiest engine.
-    processes: HashMap<u32, f64>,
+    /// Each process's busiest engine and what that does, once it has worked.
+    processes: HashMap<u32, (f64, Option<Arc<str>>)>,
     process_memory: HashMap<u32, f64>,
 }
 
@@ -49,10 +49,13 @@ impl Loads {
                     .into(),
             });
             engine.load += percent;
-        }
-        if let Some(pid) = pid(instance) {
-            let busiest = self.processes.entry(pid).or_default();
-            *busiest = busiest.max(percent);
+            if let Some(pid) = pid(instance) {
+                let busiest = self.processes.entry(pid).or_default();
+                if percent > busiest.0 {
+                    let kind = Some(&engine.kind).filter(|kind| !kind.is_empty());
+                    *busiest = (percent, kind.cloned());
+                }
+            }
         }
     }
 
@@ -65,8 +68,15 @@ impl Loads {
 
     /// Windows lists only processes that use a GPU, so one that is missing uses none, as long as any are listed.
     pub fn process_usage(&self, pid: u32) -> Option<f32> {
-        let usage = self.processes.get(&pid).copied().unwrap_or(0.0);
+        let usage = self
+            .processes
+            .get(&pid)
+            .map_or(0.0, |(percent, _)| *percent);
         (!self.processes.is_empty()).then(|| usage.clamp(0.0, 100.0) as f32)
+    }
+
+    pub fn process_engine(&self, pid: u32) -> Option<Arc<str>> {
+        self.processes.get(&pid)?.1.clone()
     }
 
     pub fn process_memory(&self, pid: u32) -> Option<u64> {
@@ -425,6 +435,8 @@ mod tests {
             [process(4), process(8), process(9)],
             [30.0, 99.0, 0.0].map(Some)
         );
+        assert_eq!(loads.process_engine(8).as_deref(), Some("3D"));
+        assert_eq!(loads.process_engine(9), None);
         assert_eq!(
             loads.process_memory(4),
             None,

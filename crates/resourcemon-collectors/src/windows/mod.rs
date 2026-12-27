@@ -251,6 +251,7 @@ impl Platform {
         });
         for process in processes.iter_mut().flatten() {
             process.usage.gpu = loads.process_usage(process.key.pid);
+            process.usage.gpu_engine = loads.process_engine(process.key.pid);
             process.usage.gpu_memory = loads.process_memory(process.key.pid);
         }
 

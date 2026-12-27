@@ -1,8 +1,10 @@
 //! The tour that points at the parts of the window, one after another. The window stays usable meanwhile.
 
+use std::time::Duration;
+
 use eframe::egui::{
-    Area, Context, Frame, Id, LayerId, Order, Pos2, Rect, RichText, Stroke, StrokeKind, Ui, Vec2,
-    pos2, vec2,
+    Align, Area, Context, Event, Frame, Id, LayerId, Layout, Order, Pos2, Rect, RichText, Stroke,
+    StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 use resourcemon_monitor::Resource;
@@ -14,7 +16,7 @@ use crate::{
     pictures,
     settings::Settings,
     tf, theme,
-    widgets::drawn_button,
+    widgets::{Draw, announced, drawn_button, picture_button},
 };
 
 /// What a step points at.
@@ -268,6 +270,9 @@ pub fn steps(topic: Topic) -> Vec<Step> {
 /// Wide enough for the buttons in every language.
 const WIDTH: f32 = 400.0;
 const GAP: f32 = 10.0;
+/// Seconds for a step while the tour plays, as in WinMon. Longer texts get the time to read them.
+const READING: f64 = 8.0;
+const LETTERS_PER_SECOND: f64 = 15.0;
 
 fn id(place: Place) -> Id {
     Id::unique(("tour", place))
@@ -297,6 +302,10 @@ pub struct Tour {
     hidden: [bool; 2],
     /// Whether the step is new, so that its button gets the focus.
     fresh: bool,
+    /// Whether it goes on by itself, as it does until the user does something.
+    playing: bool,
+    /// When the time of this step began.
+    since: Option<f64>,
 }
 
 impl Tour {
@@ -314,6 +323,8 @@ impl Tour {
             tab: None,
             hidden,
             fresh: true,
+            playing: true,
+            since: None,
         };
         tour.prepare(settings);
         tour
@@ -372,15 +383,41 @@ impl Tour {
         let size = ctx.memory(|memory| memory.area_rect(card));
         let size = size.map_or(vec2(WIDTH, 140.0), |rect| rect.size());
         let (mut go, mut open) = (0, true);
+        let last = self.step + 1 == count;
+        self.playing &= !last;
+        if self.playing && self.since.is_some() && used(ctx, card) {
+            self.playing = false;
+        }
         Area::new(card)
             .order(Order::Foreground)
             .fixed_pos(beside(screen, target, size))
             .show(ctx, |ui| {
                 Frame::popup(ui.style()).inner_margin(12).show(ui, |ui| {
                     ui.set_width(WIDTH - 24.0);
-                    ui.label(RichText::new(tr(title)).font(theme::semibold(16.0)));
+                    ui.horizontal(|ui| {
+                        let title = RichText::new(tr(title)).font(theme::semibold(16.0));
+                        ui.label(title);
+                        if last {
+                            return;
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let (name, draw): (_, Draw) = if self.playing {
+                                (tr("Pause tour"), pictures::pause)
+                            } else {
+                                (tr("Play tour"), pictures::play)
+                            };
+                            let play = picture_button(ui, name, draw, [true, false, false]);
+                            if play.clicked() {
+                                self.playing = !self.playing;
+                                self.since = None;
+                            }
+                        });
+                    });
                     ui.add_space(4.0);
-                    ui.label(text);
+                    let text = ui.label(text);
+                    if self.playing {
+                        announced(&text);
+                    }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         let step = tf!("{step} of {count}", step = self.step + 1, count);
@@ -390,7 +427,6 @@ impl Tour {
                         if back.clicked() {
                             go = -1;
                         }
-                        let last = self.step + 1 == count;
                         let next = if last {
                             ui.button(tr("Finish"))
                         } else {
@@ -410,17 +446,49 @@ impl Tour {
                 });
             });
         if go != 0 {
+            self.playing = false;
+            self.fresh = true;
+        } else if self.playing {
+            let now = ctx.input(|input| input.time);
+            let time = READING.max(text.chars().count() as f64 / LETTERS_PER_SECOND);
+            let left = *self.since.get_or_insert(now) + time - now;
+            if left <= 0.0 {
+                go = 1;
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f64(left));
+            }
+        }
+        if go != 0 {
             let step = self.step.saturating_add_signed(go);
             open &= step < count;
             if open {
                 self.step = step;
                 self.prepare(settings);
             }
-            self.fresh = true;
+            self.since = None;
             ctx.request_repaint();
         }
         open
     }
+}
+
+/// Whether the user did something in the window, other than on the card.
+fn used(ctx: &Context, card: Id) -> bool {
+    let card = ctx.memory(|memory| memory.area_rect(card));
+    let on_card = |at: Option<Pos2>| at.zip(card).is_some_and(|(at, card)| card.contains(at));
+    let focus = ctx.memory(|memory| memory.focused());
+    let focus = focus.and_then(|focus| ctx.read_response(focus));
+    let focus = focus.map(|response| response.rect.center());
+    ctx.input(|input| {
+        input.events.iter().any(|event| match event {
+            Event::PointerButton {
+                pos, pressed: true, ..
+            } => !on_card(Some(*pos)),
+            Event::MouseWheel { .. } => !on_card(input.pointer.latest_pos()),
+            Event::Key { pressed: true, .. } => !on_card(focus),
+            _ => false,
+        })
+    })
 }
 
 /// Where a card goes: below what it is about, or above it, or over it if neither has room.

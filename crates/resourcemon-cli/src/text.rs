@@ -835,6 +835,7 @@ pub fn process_lines(process: &Value) -> Vec<String> {
         ("Started by", parent),
         ("Children", count(&process["children"])),
         ("Responds", responds.into()),
+        ("GPU engine", name(&process["gpu_engine"])),
     ]);
     text.lines().map(str::to_owned).collect()
 }

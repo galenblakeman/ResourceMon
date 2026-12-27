@@ -352,6 +352,8 @@ pub struct Usage {
     pub cpu: Option<f32>,
     /// Its busiest GPU engine.
     pub gpu: Option<f32>,
+    /// What that engine does, as in [`GpuSample::engine`].
+    pub gpu_engine: Option<Arc<str>>,
     /// Resident memory, including shared pages.
     pub memory: Option<u64>,
     pub gpu_memory: Option<u64>,

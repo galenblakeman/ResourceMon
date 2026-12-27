@@ -2592,7 +2592,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
                 } else {
                     process.private
                 },
-                ..process.usage
+                ..process.usage.clone()
             };
             let mut cells = vec![Cell::default()];
             cells.extend(of(&usage));

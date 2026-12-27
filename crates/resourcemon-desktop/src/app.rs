@@ -4299,6 +4299,49 @@ mod tests {
     }
 
     #[test]
+    fn a_tour_plays_until_someone_does_something() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        harness.state_mut().start_tour(Topic::Charts);
+        harness.run();
+        let wait = |harness: &mut Harness<'_, App>, seconds: f64| {
+            let now = harness.ctx.input(|input| input.time);
+            harness.input_mut().time = Some(now + seconds);
+            harness.run();
+        };
+        harness.get_by_label("1 of 5");
+        wait(&mut harness, 7.0);
+        harness.get_by_label("1 of 5");
+        wait(&mut harness, 5.0);
+        harness.get_by_label("2 of 5");
+        // The focus is on the card, so this is for its buttons.
+        harness.key_press(Key::Home);
+        harness.run();
+        harness.get_by_label("Pause tour").click();
+        harness.run();
+        wait(&mut harness, 60.0);
+        harness.get_by_label("2 of 5");
+        harness.get_by_label("Play tour").click();
+        harness.run();
+        for step in ["3 of 5", "4 of 5"] {
+            wait(&mut harness, 15.0);
+            harness.get_by_label(step);
+        }
+        // Anywhere but on the card.
+        let edge = egui::pos2(3.0, 300.0);
+        harness.drag_at(edge);
+        harness.drop_at(edge);
+        harness.run();
+        harness.get_by_label("Play tour").click();
+        harness.run();
+        wait(&mut harness, 15.0);
+        harness.get_by_label("5 of 5");
+        assert!(harness.query_by_label("Play tour").is_none(), "the end");
+        wait(&mut harness, 60.0);
+        harness.get_by_label("5 of 5");
+    }
+
+    #[test]
     fn a_tour_keeps_what_was_chosen_meanwhile() {
         let mut settings = Settings::default();
         let tour = Tour::new(Topic::Charts, &mut settings);

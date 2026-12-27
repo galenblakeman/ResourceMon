@@ -1366,7 +1366,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        activity::Tab,
+        activity::{SERVICES, Tab},
         chart::ChartKind,
         resources::Resource,
         settings::{ChartPalette, Gauges},
@@ -1840,7 +1840,7 @@ mod tests {
                     harness.run();
                     assert_eq!(harness.state().store.settings.chart_minutes, minutes);
                 }
-                for (name, list) in [("Services", Tab::Services), ("Processes", Tab::Processes)] {
+                for (name, list) in [(SERVICES, Tab::Services), ("Processes", Tab::Processes)] {
                     harness
                         .get_by_role_and_label(Role::RadioButton, name)
                         .click();

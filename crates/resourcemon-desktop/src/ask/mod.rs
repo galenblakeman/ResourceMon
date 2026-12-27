@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub use page::AskPage;
-pub use panel::{Around, AskPanel, Asked, MAX_WIDTH, MIN_WIDTH};
+pub use panel::{Around, AskPanel, Asked, MAX_WIDTH, MIN_WIDTH, describe};
 pub use provider::Provider;
 
 /// Whether the model may read this computer.

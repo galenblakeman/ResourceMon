@@ -24,8 +24,8 @@ use crate::{
     background::Task,
     dialog, pictures, theme,
     widgets::{
-        Check, Draw, QUARTERS, announced, drawn_button, expander, labels_width, page_row,
-        told_to_close,
+        Check, Draw, QUARTERS, announced, drawn_button, expander, labels_width, named_list,
+        page_row, told_to_close,
     },
 };
 use crate::{lang::tr, tf};
@@ -800,13 +800,12 @@ fn field(ui: &mut Ui, name: &str, selected: &str, width: f32, options: impl FnOn
     ui.vertical(|ui| {
         ui.set_width(width);
         ui.label(name);
-        ComboBox::from_id_salt(name)
+        let list = ComboBox::from_id_salt(name)
             .width(width)
             .truncate()
             .selected_text(selected)
-            .show_ui(ui, options)
-            .response
-            .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, name));
+            .show_ui(ui, options);
+        named_list(list.response, name);
     });
 }
 

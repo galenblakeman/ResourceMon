@@ -5,7 +5,7 @@ use eframe::egui::{Align, ComboBox, Layout, RichText, Ui, vec2};
 
 use crate::{
     theme,
-    widgets::{Check, as_block},
+    widgets::{Check, as_block, named_list},
 };
 
 /// The title of a group of settings.
@@ -53,5 +53,5 @@ pub fn select(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&m
         .width(ui.available_width())
         .truncate();
     let list = as_block(ui, |ui| list.show_ui(ui, options));
-    list.response.accessible_name(name);
+    named_list(list.response, name);
 }

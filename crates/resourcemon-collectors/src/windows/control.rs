@@ -249,13 +249,18 @@ mod tests {
     fn a_dump_is_written_for_the_process_that_was_meant() {
         let (mut child, key) = child();
         let folder = std::env::temp_dir().join(format!("resourcemon-dump-{}", child.id()));
-        let file = File::create(&folder).unwrap();
         let another = ProcessKey {
             started: key.started + 1,
             ..key
         };
-        assert!(dump(another, &file, false).is_err());
-        dump(key, &file, false).unwrap();
+        let file = || File::create(&folder).unwrap();
+        assert!(dump(another, &file(), false).is_err());
+        // Windows cannot read a process that has not finished starting, which takes longer on a busy machine.
+        let begun = std::time::Instant::now();
+        while let Err(error) = dump(key, &file(), false) {
+            assert!(begun.elapsed().as_secs() < 10, "{error}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let start = std::fs::read(&folder).unwrap();
         std::fs::remove_file(&folder).unwrap();
         child.kill().unwrap();

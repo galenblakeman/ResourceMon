@@ -670,7 +670,7 @@ impl App {
         self.lead_tour(ui.ctx());
         if let Some(tour) = self.tour.as_mut().filter(|tour| !tour.in_history) {
             tour.escape(ui.ctx());
-            tour.show(ui);
+            tour.show(ui, Some(&mut self.store.settings));
         }
     }
 
@@ -679,7 +679,8 @@ impl App {
         let Some(mut tour) = self.tour.take() else {
             return;
         };
-        let over = tour.over || self.store.settings.compact;
+        let compact = self.store.settings.compact;
+        let over = compact || tour.over && !tour.asks(&self.store.settings);
         if !over && std::mem::take(&mut tour.moved) {
             tour.prepare(&mut self.store.settings);
             let tab = tour.step().history;
@@ -4443,6 +4444,51 @@ mod tests {
         assert!(harness.query_by_label("Play tour").is_none(), "the end");
         wait(&mut harness, 60.0);
         harness.get_by_label("5 of 5");
+    }
+
+    #[test]
+    fn a_tour_lets_one_try_gauges_and_practice_a_rule() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let rules = harness.state().store.settings.monitoring.rules.clone();
+        let before = harness.state().store.settings.peak_minutes;
+        assert_ne!(before, 5);
+        for (button, after) in [("Restore settings", before), ("Keep changes", 5)] {
+            harness.state_mut().start_tour(Topic::Gauges);
+            let tour = harness.state_mut().tour.as_mut().unwrap();
+            (tour.moved, tour.step) = (true, 2);
+            harness.run();
+            let list =
+                harness.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Gauge peak marker");
+            list.click();
+            harness.run();
+            harness.get_by_label("5 minutes").click();
+            harness.run();
+            assert_eq!(harness.state().store.settings.peak_minutes, 5);
+            harness.get_by_label("Finish").click();
+            harness.run();
+            harness.get_by_label("Keep the changes?");
+            harness.get_by_label(button).click();
+            harness.run();
+            assert!(harness.state().tour.is_none());
+            assert_eq!(harness.state().store.settings.peak_minutes, after);
+        }
+
+        harness.state_mut().start_tour(Topic::Captures);
+        harness.run();
+        harness.get_by_label("Next").click();
+        harness.run();
+        assert!(harness.query_by_label("Pause tour").is_none(), "it waits");
+        harness.get_by_label("CPU: 90%, for 10 s. Saves an incident.");
+        let duration = harness.get_by_label("Duration of CPU");
+        duration.focus();
+        harness.key_press(Key::ArrowUp);
+        harness.run();
+        harness.get_by_label("CPU: 90%, for 11 s. Saves an incident.");
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(harness.state().tour.is_none(), "nothing to keep");
+        assert_eq!(harness.state().store.settings.monitoring.rules, rules);
     }
 
     #[test]

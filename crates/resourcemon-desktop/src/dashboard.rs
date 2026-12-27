@@ -28,7 +28,7 @@ use crate::{
     tour::{self, Place},
     widgets::{
         Check, Draw, announced, as_block, block, choose, chosen, collapse, dialog_open,
-        icon_button, magnifier, picture_button, search_button, tab,
+        icon_button, magnifier, named_list, picture_button, search_button, tab,
     },
 };
 use crate::{lang::tr, tf};
@@ -384,7 +384,7 @@ impl App {
                     }
                 })
             });
-            let kinds = list.response.accessible_name(tr("Chart type"));
+            let kinds = named_list(list.response, tr("Chart type"));
             let options = icon_button(ui, tr("Chart options"), gear);
             let both = kinds.rect.union(options.rect);
             tour::place(ui.ctx(), Place::ChartType, both);
@@ -669,7 +669,7 @@ impl App {
                 }
             })
         });
-        list.response.accessible_name(tr("Number of rows"));
+        named_list(list.response, tr("Number of rows"));
     }
 
     fn activity(&mut self, ui: &mut Ui, beside: Option<Rect>) {

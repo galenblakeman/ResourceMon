@@ -1069,29 +1069,11 @@ impl Preferences {
 
     fn gauge_style(&mut self, ui: &mut Ui, sample: Option<&SystemSample>) {
         let draft = &mut self.draft;
-        let own = theme::finish(draft.theme, ui.visuals().dark_mode)
-            .design
-            .gauges;
-        let default = tf!("{name} (theme default)", name = tr(own.name()));
         let mut browse = false;
         choice(ui, tr("Gauge style"), "", |ui| {
             let button = tinted(ui, |ui| ui.button(tr("Browse…")));
             browse = button.on_hover_text(tr("Choose a gauge style")).clicked();
-            select(
-                ui,
-                tr("Gauge style"),
-                if draft.gauges == Gauges::Theme {
-                    default.clone()
-                } else {
-                    tr(draft.gauges.name()).into()
-                },
-                |ui| {
-                    ui.selectable_value(&mut draft.gauges, Gauges::Theme, default);
-                    for (gauges, name) in Gauges::ALL {
-                        ui.selectable_value(&mut draft.gauges, gauges, tr(name));
-                    }
-                },
-            );
+            select_gauges(ui, draft);
         });
         let about = tr("All gauges have this style. Their own styles return when this is off.");
         toggle(ui, tr("Sync gauges"), about, &mut draft.sync_gauges);
@@ -1099,12 +1081,7 @@ impl Preferences {
             "The mark shows the highest reading in this time. History gauges cover the same time.",
         );
         choice(ui, tr("Gauge peak marker"), note, |ui| {
-            let selected = minutes(draft.peak_minutes);
-            select(ui, tr("Gauge peak marker"), selected, |ui| {
-                for choice in settings::PEAK_MINUTES {
-                    ui.selectable_value(&mut draft.peak_minutes, choice, minutes(choice));
-                }
-            });
+            select_peak(ui, &mut draft.peak_minutes);
         });
         if browse {
             let title = tr("Choose a gauge style").into();
@@ -1853,6 +1830,33 @@ fn device(
                 }
             }
         });
+    });
+}
+
+/// The style of the gauges, to choose.
+pub fn select_gauges(ui: &mut Ui, settings: &mut Settings) {
+    let own = theme::finish(settings.theme, ui.visuals().dark_mode)
+        .design
+        .gauges;
+    let default = tf!("{name} (theme default)", name = tr(own.name()));
+    let selected = match settings.gauges {
+        Gauges::Theme => default.clone(),
+        chosen => tr(chosen.name()).into(),
+    };
+    select(ui, tr("Gauge style"), selected, |ui| {
+        ui.selectable_value(&mut settings.gauges, Gauges::Theme, default);
+        for (gauges, name) in Gauges::ALL {
+            ui.selectable_value(&mut settings.gauges, gauges, tr(name));
+        }
+    });
+}
+
+/// The time in which a gauge looks for its peak, to choose.
+pub fn select_peak(ui: &mut Ui, chosen: &mut u32) {
+    select(ui, tr("Gauge peak marker"), minutes(*chosen), |ui| {
+        for choice in settings::PEAK_MINUTES {
+            ui.selectable_value(chosen, choice, minutes(choice));
+        }
     });
 }
 

@@ -392,7 +392,7 @@ impl HistoryWindow {
                 }
             });
             if let Some(tour) = &mut tour {
-                tour.show(ui);
+                tour.show(ui, None);
             }
             open
         })

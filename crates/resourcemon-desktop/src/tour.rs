@@ -7,15 +7,18 @@ use eframe::egui::{
     RichText, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
+use resourcemon_core::{Metric, Rule, SystemSample};
 use resourcemon_monitor::Resource;
 
 use crate::{
     activity::Tab,
+    ask, captures,
     chart::ChartKind,
     history,
     lang::{mark, tr},
-    pictures,
-    settings::Settings,
+    pictures, preferences,
+    resources::Devices,
+    settings::{Gauges, Settings},
     tf, theme,
     widgets::{Draw, announced, drawn_button, picture_button},
 };
@@ -61,6 +64,15 @@ impl Topic {
     ];
 }
 
+/// What can be tried on the card of a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trial {
+    GaugeStyle,
+    Peak,
+    /// A rule that is only for practice.
+    Rule,
+}
+
 pub struct Step {
     pub place: Place,
     title: &'static str,
@@ -72,6 +84,7 @@ pub struct Step {
     pub tab: Option<Tab>,
     /// The tab of the History window that it is about.
     pub history: Option<history::Tab>,
+    trial: Option<Trial>,
 }
 
 impl Step {
@@ -83,6 +96,14 @@ impl Step {
             chart: None,
             tab: None,
             history: None,
+            trial: None,
+        }
+    }
+
+    fn trying(self, trial: Trial) -> Self {
+        Self {
+            trial: Some(trial),
+            ..self
         }
     }
 
@@ -186,16 +207,18 @@ pub fn steps(topic: Topic) -> Vec<Step> {
                 Place::Gauges,
                 mark("Gauge style"),
                 mark(
-                    "Choose another style in Preferences, under Appearance. Some show the last minutes as a small graph.",
+                    "Try another style here, or choose one later in Preferences, under Appearance. Some show the last minutes as a small graph.",
                 ),
-            ),
+            )
+            .trying(Trial::GaugeStyle),
             Step::new(
                 Place::Gauges,
                 mark("Gauge peak marker"),
                 mark(
                     "The mark shows the highest reading in this time. History gauges cover the same time.",
                 ),
-            ),
+            )
+            .trying(Trial::Peak),
         ],
         Topic::Charts => vec![
             Step::chart(
@@ -258,7 +281,8 @@ pub fn steps(topic: Topic) -> Vec<Step> {
                     mark(
                         "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.",
                     ),
-                ),
+                )
+                .trying(Trial::Rule),
                 saved,
             ];
             // Only the service for Windows counts it.
@@ -311,6 +335,13 @@ pub struct Tour {
     /// What this tour chose. Whatever the user chose since then stays.
     chart: Option<ChartKind>,
     tab: Option<Tab>,
+    /// The gauge style and the time for its peak from before.
+    gauges: (Gauges, u32),
+    /// What was tried on the card.
+    tried: Option<(Gauges, u32)>,
+    rule: Rule,
+    /// Whether the card asks if what was tried should stay.
+    asking: bool,
     /// Whether the chart and the lists were hidden before.
     hidden: [bool; 2],
     /// Whether the step is new, so that its button gets the focus.
@@ -342,6 +373,10 @@ impl Tour {
             before: (settings.chart, settings.chart_focus, settings.activity),
             chart: None,
             tab: None,
+            gauges: gauges(settings),
+            tried: None,
+            rule: Rule::new(Metric::Cpu, 90.0, 10),
+            asking: false,
             hidden,
             fresh: true,
             playing: true,
@@ -372,6 +407,17 @@ impl Tour {
         }
     }
 
+    /// Whether to ask first if what was tried should stay. It asks only once.
+    pub fn asks(&mut self, settings: &Settings) -> bool {
+        let now = gauges(settings);
+        let changed = self.tried == Some(now) && now != self.gauges;
+        if self.asking || !changed {
+            return false;
+        }
+        (self.asking, self.over, self.fresh) = (true, false, true);
+        true
+    }
+
     pub fn end(self, settings: &mut Settings) {
         let (kind, focus, tab) = self.before;
         if self.chart == Some(settings.chart) {
@@ -379,6 +425,9 @@ impl Tour {
         }
         if self.tab == Some(settings.activity) {
             settings.activity = tab;
+        }
+        if self.tried == Some(gauges(settings)) {
+            (settings.gauges, settings.peak_minutes) = self.gauges;
         }
         let [chart, activity] = self.hidden;
         settings.chart_collapsed |= chart;
@@ -391,15 +440,21 @@ impl Tour {
         self.over |= free && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
     }
 
-    /// Shows the card beside what it is about.
-    pub fn show(&mut self, ui: &Ui) {
+    /// Shows the card beside what it is about. Only the main window lets one try its settings.
+    pub fn show(&mut self, ui: &Ui, settings: Option<&mut Settings>) {
         let count = self.steps.len();
         let step = &self.steps[self.step];
-        let (place, title) = (step.place, step.title);
-        let text = match step.tab {
+        let (place, mut title, trial) = (step.place, step.title, step.trial);
+        let mut text = match step.tab {
             Some(tab) if step.text.is_empty() => tab.help(),
             _ => tr(step.text),
         };
+        if self.asking {
+            title = mark("Keep the changes?");
+            text = tr(
+                "You tried other settings for the gauges. Keep them, or restore the ones from before.",
+            );
+        }
         let (ctx, palette) = (ui.ctx(), theme::palette(ui));
         let screen = ctx.content_rect().shrink(4.0);
         let target = ctx.data(|data| data.get_temp::<Rect>(id(place)));
@@ -419,7 +474,9 @@ impl Tour {
         let size = size.map_or(vec2(WIDTH, 140.0), |rect| rect.size());
         let mut go = 0;
         let last = self.step + 1 == count;
-        self.playing &= !last;
+        // Nobody can practice while it goes on.
+        let plays = !last && !self.asking && trial != Some(Trial::Rule);
+        self.playing &= plays;
         if self.playing && self.since.is_some() && used(ctx, card) {
             self.playing = false;
         }
@@ -432,7 +489,7 @@ impl Tour {
                     ui.horizontal(|ui| {
                         let title = RichText::new(tr(title)).font(theme::semibold(16.0));
                         ui.label(title);
-                        if last {
+                        if !plays {
                             return;
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -450,10 +507,28 @@ impl Tour {
                     });
                     ui.add_space(4.0);
                     let text = ui.label(text);
-                    if self.playing {
+                    if self.playing || self.asking {
                         announced(&text);
                     }
                     ui.add_space(8.0);
+                    if self.asking {
+                        ui.horizontal(|ui| {
+                            let keep = ui.button(tr("Keep changes"));
+                            if std::mem::take(&mut self.fresh) {
+                                keep.request_focus();
+                            }
+                            if keep.clicked() {
+                                self.tried = None;
+                                self.over = true;
+                            }
+                            self.over |= ui.button(tr("Restore settings")).clicked();
+                        });
+                        return;
+                    }
+                    if let Some((trial, settings)) = trial.zip(settings) {
+                        self.trial(ui, trial, settings);
+                        ui.add_space(8.0);
+                    }
                     ui.horizontal(|ui| {
                         let step = tf!("{step} of {count}", step = self.step + 1, count);
                         ui.label(RichText::new(step).weak());
@@ -507,6 +582,34 @@ impl Tour {
             ctx.request_repaint();
         }
     }
+
+    fn trial(&mut self, ui: &mut Ui, trial: Trial, settings: &mut Settings) {
+        let before = gauges(settings);
+        match trial {
+            Trial::GaugeStyle => preferences::select_gauges(ui, settings),
+            Trial::Peak => preferences::select_peak(ui, &mut settings.peak_minutes),
+            Trial::Rule => {
+                let devices = Devices::new(&settings.monitoring, &SystemSample::default());
+                let name = captures::name(self.rule.metric, &devices);
+                ui.horizontal(|ui| {
+                    ui.label(&name);
+                    preferences::rule_limit(ui, &mut self.rule, &name);
+                    preferences::rule_seconds(ui, &mut self.rule, &name);
+                });
+                ui.label(ask::describe(&self.rule, &devices));
+                ui.weak(tr("Only for practice. Your rules stay as they are."));
+            }
+        }
+        let now = gauges(settings);
+        if now != before {
+            self.tried = Some(now);
+            self.playing = false;
+        }
+    }
+}
+
+fn gauges(settings: &Settings) -> (Gauges, u32) {
+    (settings.gauges, settings.peak_minutes)
 }
 
 /// Whether the user did something in the window, other than on the card.
@@ -569,6 +672,26 @@ mod tests {
                 assert!(width <= WIDTH - 24.0, "{id}: {width}");
             });
         }
+    }
+
+    #[test]
+    fn the_card_asks_once_about_what_was_tried_and_puts_back_only_that() {
+        let mut settings = Settings::default();
+        let before = gauges(&settings);
+        let mut tour = Tour::new(Topic::Gauges, &mut settings);
+        assert!(!tour.asks(&settings), "nothing was tried");
+        settings.peak_minutes = 10;
+        tour.tried = Some(gauges(&settings));
+        assert!(tour.asks(&settings) && !tour.asks(&settings));
+        tour.end(&mut settings);
+        assert_eq!(gauges(&settings), before);
+
+        let mut tour = Tour::new(Topic::Gauges, &mut settings);
+        tour.tried = Some((Gauges::Theme, 5));
+        settings.peak_minutes = 10;
+        assert!(!tour.asks(&settings), "chosen in Preferences since then");
+        tour.end(&mut settings);
+        assert_eq!(settings.peak_minutes, 10);
     }
 
     #[test]

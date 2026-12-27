@@ -4,8 +4,8 @@ use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 
 use eframe::egui::{
     self, Align, Align2, Button, Color32, ColorImage, ComboBox, Frame, Label, Layout, Rect,
-    Response, RichText, Role, Sense, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo, pos2,
-    vec2,
+    Response, RichText, Role, Sense, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo,
+    accesskit::Action, pos2, vec2,
 };
 use egui_extras::TableRow;
 use resourcemon_core::Program;
@@ -34,7 +34,28 @@ pub fn select(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&m
         // All choices show without scrolling.
         .height(400.0);
     let list = as_block(ui, |ui| list.show_ui(ui, options));
-    list.response.accessible_name(name);
+    named_list(list.response, name);
+}
+
+/// Names a drop-down list for screen readers, and lets them open and close it.
+pub fn named_list(list: Response, name: &str) -> Response {
+    let ctx = list.ctx.clone();
+    let open = ComboBox::is_open(&ctx, list.id);
+    let wanted = if open {
+        Action::Collapse
+    } else {
+        Action::Expand
+    };
+    ctx.accesskit_node_builder(list.id, |node| {
+        node.set_expanded(open);
+        node.add_action(wanted);
+    });
+    if ctx.input(|input| input.has_accesskit_action_request(list.id, wanted)) {
+        // The name that egui gives to the open list.
+        egui::Popup::toggle_id(&ctx, list.id.with("popup"));
+        ctx.request_repaint();
+    }
+    list.accessible_name(name)
 }
 
 /// A tab, underlined while it is selected.
@@ -248,7 +269,7 @@ pub fn pick<T: PartialEq + Copy>(
             }
         })
     });
-    list.response.accessible_name(name)
+    named_list(list.response, name)
 }
 
 /// Shows a drop-down list in the colors that buttons have in the theme.
@@ -1001,6 +1022,33 @@ fn named_badge(ui: &mut Ui, name: Label, status: &str, color: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screen_reader_opens_and_closes_a_drop_down_list() {
+        use egui_kittest::{
+            Harness,
+            kittest::{NodeT, Queryable},
+        };
+        let mut chosen = 1;
+        let mut harness = Harness::new_ui(|ui| {
+            pick(ui, "Sort by", &mut chosen, &[(1, "First"), (2, "Second")]);
+        });
+        for (action, open) in [(Action::Expand, true), (Action::Collapse, false)] {
+            let list = harness.get_by_role(Role::ComboBox);
+            assert_eq!(list.accesskit_node().data().is_expanded(), Some(!open));
+            let (target_node, target_tree) = list.accesskit_node().locate();
+            harness.event(egui::Event::AccessKitActionRequest(
+                egui::accesskit::ActionRequest {
+                    action,
+                    target_tree,
+                    target_node,
+                    data: None,
+                },
+            ));
+            harness.run();
+            assert_eq!(harness.query_by_label("Second").is_some(), open);
+        }
+    }
 
     #[test]
     fn a_line_parts_pinned_rows_from_the_others() {

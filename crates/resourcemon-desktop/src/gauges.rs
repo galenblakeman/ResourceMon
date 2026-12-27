@@ -668,15 +668,16 @@ pub fn small(
             marks.blocks(tile.with_max_x(tile.left() + 22.0));
             (tile.right_center(), Align2::RIGHT_CENTER, color)
         }
-        Gauges::SegmentedBar => {
+        Gauges::BottomBar | Gauges::SegmentedBar => {
             let bar = tile.with_min_y(tile.bottom() - 16.0);
-            marks.bar(bar.with_max_y(bar.top() + 8.0), true);
+            let segmented = design.gauges == Gauges::SegmentedBar;
+            marks.bar(bar.with_max_y(bar.top() + 8.0), segmented);
             let at = tile.left_center() - vec2(0.0, 8.0);
             (at, Align2::LEFT_CENTER, color)
         }
         _ => {
             let arc = Arc::new(tile.shrink2(vec2(0.0, 6.0)), 8.0, 1.2);
-            marks.arc(&arc, false);
+            marks.arc(&arc, design.gauges == Gauges::SegmentedArc);
             (arc.center, Align2::CENTER_BOTTOM, color)
         }
     };
@@ -772,7 +773,8 @@ impl Marks {
             });
             points.collect::<Vec<_>>()
         };
-        let light = 0.45 + 0.55 * self.value.unwrap_or(0.0);
+        // Faint without a load, or it would outshine a low value.
+        let light = 0.15 + 0.85 * self.value.unwrap_or(0.0);
         let disc = if self.value.is_some() {
             self.accent.gamma_multiply(light)
         } else {

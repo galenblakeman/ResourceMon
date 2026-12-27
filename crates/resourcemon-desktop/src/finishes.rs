@@ -520,6 +520,7 @@ pub static FINISHES: [Finish; 22] = [
         design: Design {
             display: Typeface::Oxanium,
             corners: Corners::Cut,
+            gauges: Gauges::SegmentedArc,
             alert: Some(Alert {
                 warning: hex(0xFFC23D),
                 critical: hex(0xFF4F8F),
@@ -730,7 +731,7 @@ pub static FINISHES: [Finish; 22] = [
             chrome: 208,
         }),
         design: Design {
-            gauges: Gauges::Trail,
+            gauges: Gauges::BottomBar,
             lines: Lines::GLOWING,
             frames: Frames::Edge,
             alert: Some(Alert {

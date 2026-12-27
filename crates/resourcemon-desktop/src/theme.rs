@@ -1329,7 +1329,10 @@ mod tests {
             let finish = finish(theme, true);
             Palette::new(finish, named_colors(finish, ChartPalette::Theme), false)
         };
-        let (plain, alert) = (look(settings::Theme::Dark), look(settings::Theme::Lcars));
+        let (plain, alert) = (
+            look(settings::Theme::Gunmetal),
+            look(settings::Theme::Lcars),
+        );
         assert_eq!(plain.alert(Some(100.0)), None);
         for (percent, color) in [
             (None, None),

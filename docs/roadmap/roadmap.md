@@ -245,7 +245,7 @@ On the same day WinMon's named themes got designs too, but for Copper, which onl
 Dark got round buttons with a tint. See
 [Looks](parity.md#looks). The blurred glass of Slate and Sapphire was not looked at with them.
 
-- The needle in Copper would hide the clock and the temperature, so it keeps the bowl.
+- The needle in Copper would hide the clock and the temperature, so it has the gauge Geiger, which has a needle and shows both.
 - WinMon's Frost was removed on the same day: once Light had round, tinted buttons, both looked nearly the same. Settings with
   Frost open with Light and keep the rest. Its chart palette, High contrast, can still be chosen.
 - The gauge of a theme is only its default: every gauge and palette can be used in every theme.
@@ -262,7 +262,7 @@ Later that day the parts of a design became independent of each other, so that a
   its panels. Menus and dialogs have a soft shadow in Candy and Porcelain, which was not looked at.
 - `display` is a font for headings, tabs and the values of gauges. Crystal has Oxanium there and Midnight has Exo 2, with the
   font of the system for the rest.
-- `Alert` colors a gauge from 85% and from 95%, in the six themes that WinMon does not have. In LCARS and Photon the bands or lines around the chart
+- `Alert` colors a gauge from 85% and from 95%, in the six themes that WinMon does not have, and in Light and Dark. In LCARS and Photon the bands or lines around the chart
   and the lists turn red too. Rates have no such level. Looked at with lower limits. High contrast has no alerts.
 
 ## WinMon's keys and habits

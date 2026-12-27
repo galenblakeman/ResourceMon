@@ -350,6 +350,11 @@ pub static FINISHES: [Finish; 19] = [
         design: Design {
             corners: Corners::Round,
             blocks: Some([hex(0xCFE1F2), hex(0xCFE1F2), hex(0xCFE1F2), hex(0x1469B5)]),
+            alert: Some(Alert {
+                warning: hex(0x9C5700),
+                critical: hex(0xC8102E),
+                frames: false,
+            }),
             ..Design::PLAIN
         },
     },
@@ -377,6 +382,11 @@ pub static FINISHES: [Finish; 19] = [
         design: Design {
             corners: Corners::Round,
             blocks: Some([hex(0x3B4551), hex(0x3B4551), hex(0x3B4551), hex(0xD5DEE8)]),
+            alert: Some(Alert {
+                warning: hex(0xFFC24D),
+                critical: hex(0xFF5C5C),
+                frames: false,
+            }),
             ..Design::PLAIN
         },
     },
@@ -387,7 +397,7 @@ pub static FINISHES: [Finish; 19] = [
         surface: hex(0xFFF8F1),
         raised: hex(0xFFFFFF),
         chrome: hex(0xF7A6C7),
-        header: hex(0xF7A6C7),
+        header: hex(0xFBD3E2),
         plot: hex(0xFFFCF9),
         selected: hex(0xC71D68),
         selected_text: hex(0xFFFFFF),
@@ -404,6 +414,10 @@ pub static FINISHES: [Finish; 19] = [
         design: Design {
             corners: Corners::Round,
             blocks: Some([hex(0xFFE9A8), hex(0xE3D0FF), hex(0xFFD0B5), hex(0xA9EFE3)]),
+            lines: Lines {
+                fade: true,
+                ..Lines::PLAIN
+            },
             ..Design::PLAIN
         },
     },
@@ -415,7 +429,7 @@ pub static FINISHES: [Finish; 19] = [
         raised: hex(0x71503E),
         chrome: hex(0xA67556),
         header: hex(0x77513C),
-        plot: hex(0x171D24),
+        plot: hex(0x1E1511),
         selected: hex(0xB77A4D),
         selected_text: hex(0x15191E),
         segment: hex(0x96664B),
@@ -423,12 +437,19 @@ pub static FINISHES: [Finish; 19] = [
         text: hex(0xFFF1E6),
         muted: hex(0xE0BEAA),
         line: hex(0x956E59),
-        track: hex(0xA47D68),
+        track: hex(0x7D5F4E),
         highlight: hex(0xEFC398),
         accent: Some(hex(0xEFC398)),
         layers: Layers::BRUSHED,
         glass: None,
-        design: Design::PLAIN,
+        design: Design {
+            gauges: Gauges::Geiger,
+            lines: Lines {
+                guides: Guides::Dots,
+                ..Lines::PLAIN
+            },
+            ..Design::PLAIN
+        },
     },
     Finish {
         theme: Theme::Crystal,
@@ -478,14 +499,17 @@ pub static FINISHES: [Finish; 19] = [
         text: hex(0xEFF3EA),
         muted: hex(0xBFCCBE),
         line: hex(0x52665A),
-        track: hex(0x627968),
+        track: hex(0x3D5045),
         highlight: hex(0x78967A),
         accent: Some(hex(0x87B782)),
         layers: Layers::PLAIN,
         glass: None,
         design: Design {
             corners: Corners::Round,
-            lines: Lines::NAMED,
+            lines: Lines {
+                fade: true,
+                ..Lines::NAMED
+            },
             ..Design::PLAIN
         },
     },
@@ -548,7 +572,7 @@ pub static FINISHES: [Finish; 19] = [
     },
     Finish {
         theme: Theme::Porcelain,
-        palette: ChartPalette::EarthTones,
+        palette: ChartPalette::Ocean,
         light: true,
         surface: hex(0xF5F2EB),
         raised: hex(0xFFFEFA),
@@ -589,7 +613,7 @@ pub static FINISHES: [Finish; 19] = [
         text: hex(0xF1F2FF),
         muted: hex(0xC0C3E0),
         line: hex(0x5467A0),
-        track: hex(0x636F93),
+        track: hex(0x3F4A6B),
         highlight: hex(0x8C76D7),
         accent: Some(hex(0x8DCAFF)),
         layers: Layers::SHEEN,
@@ -601,7 +625,10 @@ pub static FINISHES: [Finish; 19] = [
         }),
         design: Design {
             corners: Corners::Cut,
-            lines: Lines::GLOWING,
+            lines: Lines {
+                guides: Guides::Dots,
+                ..Lines::GLOWING
+            },
             ..Design::PLAIN
         },
     },
@@ -687,7 +714,7 @@ pub static FINISHES: [Finish; 19] = [
         text: hex(0xFFF1FA),
         muted: hex(0xD0AFC8),
         line: hex(0x69405F),
-        track: hex(0x796878),
+        track: hex(0x4F3A4C),
         highlight: hex(0xBA5A8A),
         accent: Some(hex(0xE36B9D)),
         layers: Layers::PLAIN,
@@ -1346,7 +1373,7 @@ pub static PALETTES: [Colors; 25] = [
         dark: [
             hex(0xFFA04A),
             hex(0x8CCBE0),
-            hex(0xF0705C),
+            hex(0xE58FB0),
             hex(0x5FC7AE),
             hex(0xF0EBDD),
             hex(0xCDB67E),
@@ -1355,7 +1382,7 @@ pub static PALETTES: [Colors; 25] = [
         light: [
             hex(0xFFA04A),
             hex(0x8CCBE0),
-            hex(0xF0705C),
+            hex(0xE58FB0),
             hex(0x5FC7AE),
             hex(0xF0EBDD),
             hex(0xCDB67E),

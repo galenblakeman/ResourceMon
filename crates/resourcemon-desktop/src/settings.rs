@@ -9,6 +9,7 @@ use resourcemon_core::{SortKey, View};
 pub use resourcemon_monitor::settings::{
     COOLDOWN_MINUTES, HISTORY_MINUTES, INTERVALS_MS, Monitoring, NO_DISK, default_path, replace,
 };
+use resourcemon_monitor::{measures::Part, reading::Reading};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -17,7 +18,7 @@ use crate::{
     chart::ChartKind,
     palettes::{CustomPalette, MAX_PALETTES},
     picture::is_stored,
-    resources::Resource,
+    resources::{Devices, Resource},
     tray,
 };
 use crate::{
@@ -30,6 +31,8 @@ pub const PICTURE_OPACITY: std::ops::RangeInclusive<u8> = 5..=40;
 pub const PROCESS_TOP: [usize; 5] = [0, 5, 10, 20, 50];
 /// A limit for a file edited by hand.
 const MAX_PINNED: usize = 500;
+/// More would leave too little room for the chart and the lists.
+pub const MAX_GAUGES: usize = 12;
 pub const MIN_WINDOW: [f32; 2] = [600.0, 480.0];
 pub const MAX_WINDOW: f32 = 16_384.0;
 
@@ -189,6 +192,13 @@ pub enum Gauges {
     Trail,
     Blocks,
     Geiger,
+    Cockpit,
+    Thermometer,
+    Turbine,
+    Mirror,
+    Honeycomb,
+    Tape,
+    CoreMap,
     /// Numbers without a drawing.
     #[serde(alias = "values")]
     None,
@@ -196,7 +206,7 @@ pub enum Gauges {
 
 impl Gauges {
     /// Without [`Self::Theme`], which has no name of its own.
-    pub const ALL: [(Self, &str); 15] = [
+    pub const ALL: [(Self, &str); 22] = [
         (Self::Bowl, mark("Bowl")),
         (Self::Needle, mark("Needle")),
         (Self::SegmentedArc, mark("Segmented arc")),
@@ -211,6 +221,13 @@ impl Gauges {
         (Self::Trail, mark("Light trail")),
         (Self::Blocks, mark("Blocks")),
         (Self::Geiger, mark("Geiger")),
+        (Self::Cockpit, mark("Cockpit")),
+        (Self::Thermometer, mark("Thermometer")),
+        (Self::Turbine, mark("Turbine")),
+        (Self::Mirror, mark("Mirror")),
+        (Self::Honeycomb, mark("Honeycomb")),
+        (Self::Tape, mark("Tape")),
+        (Self::CoreMap, mark("Core map")),
         (Self::None, mark("None")),
     ];
 
@@ -219,9 +236,38 @@ impl Gauges {
         named.map_or("", |(_, name)| name)
     }
 
+    /// What suits a reading, or [`Self::Theme`] where that is what all gauges have.
+    fn suited(part: Part) -> Self {
+        match part {
+            Part::Temperature => Self::Thermometer,
+            Part::Fan => Self::Turbine,
+            Part::Power | Part::PowerShare => Self::Tape,
+            Part::Memory | Part::Committed => Self::Honeycomb,
+            _ => Self::Theme,
+        }
+    }
+
     /// These, or those of the theme.
     pub fn or(self, theme: Self) -> Self {
         if self == Self::Theme { theme } else { self }
+    }
+}
+
+/// One gauge of the dashboard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownGauge {
+    /// As [`Reading::key`] writes it.
+    pub reading: String,
+    /// [`Gauges::Theme`] is what all gauges have.
+    pub style: Gauges,
+}
+
+impl ShownGauge {
+    pub fn new(reading: Reading) -> Self {
+        Self {
+            reading: reading.key().into(),
+            style: Gauges::suited(reading.part()),
+        }
     }
 }
 
@@ -309,6 +355,8 @@ pub struct Settings {
     pub theme: Theme,
     pub palette: ChartPalette,
     pub gauges: Gauges,
+    /// Whether all gauges have the style of `gauges`. Their own styles are kept for later.
+    pub sync_gauges: bool,
     pub window: [f32; 2],
     /// The corner of the window in pixels of the desktop. Only on Windows.
     pub position: Option<[i32; 2]>,
@@ -368,6 +416,8 @@ pub struct Settings {
     pub lists: ListChoices,
     /// The charts that are not shown now. `chart_hidden` and `chart_minutes` belong to the one that is.
     pub chart_views: Vec<ChartView>,
+    /// The gauges in their order, at most [`MAX_GAUGES`].
+    pub shown_gauges: Vec<ShownGauge>,
 }
 
 impl Default for Settings {
@@ -377,6 +427,7 @@ impl Default for Settings {
             theme: Theme::System,
             palette: ChartPalette::Theme,
             gauges: Gauges::Theme,
+            sync_gauges: true,
             window: [1_000.0, 860.0],
             position: None,
             compact: false,
@@ -413,6 +464,10 @@ impl Default for Settings {
             palettes: Vec::new(),
             lists: ListChoices::default(),
             chart_views: Vec::new(),
+            shown_gauges: Reading::all()
+                .filter(|reading| reading.part() == Part::Level)
+                .map(ShownGauge::new)
+                .collect(),
         }
     }
 }
@@ -425,6 +480,31 @@ impl Settings {
             lang::choose(&sys_locale::get_locale().unwrap_or_default());
         } else {
             lang::choose(&self.language);
+        }
+    }
+
+    /// The gauges to draw with their styles. Those of a second disk need one. If none is left, all resources show.
+    pub fn gauges(&self, devices: &Devices) -> Vec<(Reading, Gauges)> {
+        let resources: Vec<Resource> = devices.shown().collect();
+        let list = |gauges: &[ShownGauge]| -> Vec<(Reading, Gauges)> {
+            let known = gauges.iter().filter_map(|gauge| {
+                let own = if self.sync_gauges {
+                    Gauges::Theme
+                } else {
+                    gauge.style
+                };
+                let style = own.or(self.gauges);
+                Some((Reading::find(&gauge.reading)?, style))
+            });
+            known
+                .filter(|(reading, _)| resources.contains(&reading.resource()))
+                .collect()
+        };
+        let shown = list(&self.shown_gauges);
+        if shown.is_empty() {
+            list(&Self::default().shown_gauges)
+        } else {
+            shown
         }
     }
 
@@ -518,6 +598,16 @@ impl Settings {
             .retain(|view| HISTORY_MINUTES.contains(&view.minutes));
         self.chart_views
             .truncate(ChartKind::ALL.len() + Resource::ALL.len());
+        let mut seen = Vec::new();
+        self.shown_gauges.retain(|gauge| {
+            let new = Reading::find(&gauge.reading).filter(|one| !seen.contains(one));
+            seen.extend(new);
+            new.is_some()
+        });
+        self.shown_gauges.truncate(MAX_GAUGES);
+        if self.shown_gauges.is_empty() {
+            self.shown_gauges = defaults.shown_gauges;
+        }
         if ![1, 7].contains(&self.trend_days) {
             self.trend_days = defaults.trend_days;
         }
@@ -687,6 +777,57 @@ mod tests {
                 .unwrap()
                 .contains("theme = \"light\"")
         );
+    }
+
+    #[test]
+    fn gauges_keep_their_order_and_what_does_not_fit_is_left_out() {
+        let gauge = |reading: &str, style| ShownGauge {
+            reading: reading.into(),
+            style,
+        };
+        let settings = Settings {
+            gauges: Gauges::Needle,
+            sync_gauges: false,
+            shown_gauges: vec![
+                gauge("gpu_power_percent", Gauges::Tape),
+                gauge("no_such_reading", Gauges::Tape),
+                gauge("cpu", Gauges::Theme),
+                gauge("cpu", Gauges::Rings),
+                gauge("second-disk", Gauges::Theme),
+            ],
+            ..Default::default()
+        }
+        .sanitized();
+        // The second disk stays chosen, but has no gauge while there is none.
+        assert_eq!(settings.shown_gauges.len(), 3);
+        let shown = settings.gauges(&Devices::default());
+        let shown: Vec<_> = shown
+            .iter()
+            .map(|(one, style)| (one.key(), *style))
+            .collect();
+        assert_eq!(
+            shown,
+            [("gpu_power_percent", Gauges::Tape), ("cpu", Gauges::Needle)]
+        );
+        // In step they all have the general style, and keep their own.
+        let mut synced = settings.clone();
+        synced.sync_gauges = true;
+        let all = synced.gauges(&Devices::default());
+        assert!(all.iter().all(|(_, style)| *style == Gauges::Needle));
+        assert_eq!(synced.shown_gauges, settings.shown_gauges);
+        let text = toml::to_string(&settings).unwrap();
+        assert_eq!(toml::from_str::<Settings>(&text).unwrap(), settings);
+        // Files from before gauges could be chosen, and lists without a usable one.
+        for text in ["theme = \"dark\"", "shown_gauges = []"] {
+            let settings = toml::from_str::<Settings>(text).unwrap();
+            let settings = settings.sanitized();
+            assert_eq!(settings.shown_gauges, Settings::default().shown_gauges);
+        }
+        let many = Settings {
+            shown_gauges: Reading::all().map(ShownGauge::new).collect(),
+            ..Default::default()
+        };
+        assert_eq!(many.sanitized().shown_gauges.len(), MAX_GAUGES);
     }
 
     #[test]

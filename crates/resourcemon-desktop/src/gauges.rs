@@ -9,10 +9,14 @@ use eframe::egui::{
     vec2,
 };
 use resourcemon_core::{History, SystemSample};
+use resourcemon_monitor::reading::Reading;
 
 use crate::{
     chart,
     finishes::Design,
+    format,
+    lang::tr,
+    resources::{Devices, Resource},
     settings::Gauges,
     theme::{self, Palette},
     widgets::Unit,
@@ -26,23 +30,55 @@ const BLOCKS: u8 = 14;
 const SEGMENTS: u8 = 10;
 /// Room above full scale for the peak mark of a history.
 const HISTORY_TOP: f32 = 3.0;
+/// The cells of a honeycomb, in rows of four.
+const CELLS: u8 = 16;
+const BLADES: u8 = 9;
+/// The most cells of a core map. With more processors, each cell has the average of a few.
+const CORES: usize = 256;
+/// Narrower tiles have no room beside a drawing.
+const NARROW: f32 = 130.0;
 
-pub struct Gauge<'a> {
-    pub name: String,
-    pub color: Color32,
-    pub unit: Unit,
-    pub metric: &'a dyn Fn(&SystemSample) -> Option<f64>,
+struct Gauge<'a> {
+    name: String,
+    color: Color32,
+    unit: Unit,
+    metric: &'a dyn Fn(&SystemSample) -> Option<f64>,
     /// The current value.
-    pub text: String,
-    pub detail: String,
+    text: String,
+    detail: String,
     /// What to write beside the peak mark, for the sample with the peak.
-    pub peak_text: &'a dyn Fn(&SystemSample) -> String,
+    peak_text: &'a dyn Fn(&SystemSample) -> String,
+    /// How close it is to too much, in percent, if there is a too much.
+    strain: Option<f64>,
+    /// How busy each processor is, for a gauge of all of them.
+    cores: &'a [f32],
 }
 
-/// Draws one gauge in the width that is available. Its peak and history cover the last `seconds`.
+/// Draws the gauge of one reading in the width that is available. Its peak and history cover the last `seconds`.
 /// Rates have no natural maximum, so their peak decides the scale.
-pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: &Gauge<'_>) {
+pub fn show(
+    ui: &mut Ui,
+    history: &History,
+    (reading, style): (Reading, Gauges),
+    seconds: f64,
+    devices: &Devices,
+    sample: &SystemSample,
+) {
     let palette = theme::palette(ui);
+    let gauge = Gauge {
+        name: reading.name(devices),
+        color: palette.readout.of(reading.resource()),
+        unit: reading.unit(devices),
+        metric: &|sample| reading.value(devices, sample),
+        text: reading.text(devices, sample),
+        detail: reading.detail(devices, sample),
+        peak_text: &|sample| reading.peak_text(devices, sample),
+        strain: reading.strain(devices, sample),
+        cores: match reading {
+            Reading::Whole(Resource::Cpu) => &sample.cpu.logical,
+            _ => &[],
+        },
+    };
     let metric = |sample: &SystemSample| (gauge.metric)(sample).filter(|value| value.is_finite());
     let value = history.latest().and_then(metric);
     let now = history.latest().map_or(0.0, |sample| sample.elapsed);
@@ -54,9 +90,10 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
     let peak = highest.map(|(value, _)| value);
     let top = gauge.unit.axis_top(peak.unwrap_or(0.0));
     let level = |value: f64| (value / top).clamp(0.0, 1.0) as f32;
-    // A rate has no level at which it is too much.
-    let percent = value.filter(|_| gauge.unit != Unit::Rate);
-    let color = palette.alert(percent).unwrap_or(gauge.color);
+    let alert = palette.alert(gauge.strain);
+    let color = alert.unwrap_or(gauge.color);
+    // Of a number beside a drawing that already has the color.
+    let ink = alert.unwrap_or(palette.text);
     let marks = Marks {
         painter: ui.painter().clone(),
         fill: color,
@@ -87,8 +124,20 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
             tile.right_top() + vec2(0.0, bottom),
         )
     };
-    if matches!(style, Gauges::Orbit | Gauges::Geiger) && tile.width() < 130.0 {
-        // There is no room beside the ring or the dial.
+    style = match style {
+        Gauges::CoreMap if gauge.cores.is_empty() => Gauges::Honeycomb,
+        Gauges::Mirror if reading.directions(devices, sample).is_none() => Gauges::HistoryBars,
+        other => other,
+    };
+    let beside = [
+        Gauges::Orbit,
+        Gauges::Geiger,
+        Gauges::Cockpit,
+        Gauges::Turbine,
+        Gauges::Honeycomb,
+        Gauges::CoreMap,
+    ];
+    if beside.contains(&style) && tile.width() < NARROW {
         style = Gauges::Bowl;
     }
     let left = Layout::left_to_right(Align::Center);
@@ -110,7 +159,7 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
         put(ui, row, left, name.clone())
     };
     let peak_beside = |ui: &mut Ui, title: Rect| {
-        if let Some((_, sample)) = highest.filter(|_| tile.width() >= 130.0) {
+        if let Some((_, sample)) = highest.filter(|_| tile.width() >= NARROW) {
             let text = (gauge.peak_text)(sample);
             let font = TextStyle::Small.resolve(ui.style());
             let wide = ui
@@ -134,6 +183,14 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
     let header_with_peak = |ui: &mut Ui| {
         let title = header(ui, 0.0);
         peak_beside(ui, title);
+    };
+
+    // The value and what is below it, beside a drawing that is `indent` wide.
+    let texts_beside = |ui: &mut Ui, indent: f32| {
+        let row = |top, bottom| row(top, bottom).with_min_x(tile.left() + indent);
+        let text = number(ui, tile.width() - indent, [25.0, 14.0], ink);
+        put(ui, row(32.0, 66.0), left, text);
+        put(ui, row(66.0, 82.0), left, detail(11.0));
     };
 
     match style {
@@ -234,8 +291,8 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
             marks.rings(center, radius, recent);
             // A rate has its unit below it, as both do not fit beside each other.
             let (text, below) = match gauge.unit {
-                Unit::Rate => gauge.text.split_once(' ').unwrap_or((&gauge.text, "")),
-                _ => (gauge.text.as_str(), ""),
+                Unit::Percent | Unit::Share => (gauge.text.as_str(), ""),
+                _ => gauge.text.split_once(' ').unwrap_or((&gauge.text, "")),
             };
             let width = 2.0 * (radius - 15.0);
             let text = fitted(ui, text, Unit::Percent, width, [20.0, 12.0], palette.text);
@@ -263,7 +320,80 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
             labels(ui, 30.0, color);
             marks.blocks(Rect::from_min_size(tile.min, vec2(22.0, HEIGHT)));
         }
+        Gauges::Cockpit => {
+            header_with_peak(ui);
+            let center = pos2(tile.center().x, tile.top() + 52.0);
+            marks.cockpit(center);
+            let place = Rect::from_center_size(center, vec2(78.0, 30.0));
+            let text = number(ui, place.width(), [22.0, 13.0], ink);
+            put(ui, place, centered, text);
+            put(ui, row(82.0, 98.0), centered, detail(12.0));
+        }
+        Gauges::Thermometer => {
+            header_with_peak(ui);
+            marks.thermometer(tile.min + vec2(12.0, 26.0));
+            texts_beside(ui, 38.0);
+        }
+        Gauges::Turbine => {
+            header_with_peak(ui);
+            marks.turbine(tile.min + vec2(36.0, 59.0));
+            texts_beside(ui, 80.0);
+        }
+        Gauges::Honeycomb => {
+            header_with_peak(ui);
+            marks.honeycomb(tile.min + vec2(0.0, 24.0));
+            texts_beside(ui, 82.0);
+        }
+        Gauges::CoreMap => {
+            header_with_peak(ui);
+            marks.cores(tile.min + vec2(0.0, 25.0), gauge.cores);
+            texts_beside(ui, 80.0);
+        }
+        Gauges::Tape => {
+            header_with_peak(ui);
+            let text = number(ui, tile.width(), [25.0, 14.0], ink);
+            put(ui, row(20.0, 52.0), centered, text);
+            // A rate counts in the unit of its full scale, as its text would change the unit on the way.
+            let whole = leading(&gauge.unit.text(top));
+            let label = |part: f64| match gauge.unit {
+                Unit::Rate => whole * part,
+                unit => leading(&unit.text(top * part)),
+            };
+            marks.tape(row(54.0, 98.0), palette.weak, &label);
+            // There is no room for the detail.
+            response.on_hover_text(&gauge.detail);
+        }
+        Gauges::Mirror => {
+            header_with_peak(ui);
+            let sides = [0, 1].map(|side| {
+                let metric = move |sample: &SystemSample| {
+                    let value = reading.directions(devices, sample)?[side];
+                    value.filter(|value| value.is_finite())
+                };
+                bars(history, seconds, &metric, 24).0
+            });
+            let texts = if reading.resource() == Resource::Network {
+                [gauge.text.clone(), gauge.detail.clone()]
+            } else {
+                let rates = reading.directions(devices, sample).unwrap_or_default();
+                let [read, write] = rates.map(format::rate);
+                [
+                    format!("{} {read}", tr("Read")),
+                    format!("{} {write}", tr("Write")),
+                ]
+            };
+            marks.mirror(row(38.0, 80.0), &sides);
+            let [above, below] = texts.map(|text| RichText::new(text).size(13.0));
+            put(ui, row(19.0, 37.0), left, above.color(ink));
+            put(ui, row(81.0, 98.0), left, below);
+        }
     }
+}
+
+/// The number at the start of a text.
+fn leading(text: &str) -> f64 {
+    let end = text.find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-');
+    text[..end.unwrap_or(text.len())].parse().unwrap_or(0.0)
 }
 
 /// A small gauge with a mark across its arc, as in WinMon.
@@ -331,6 +461,11 @@ pub fn widest(unit: Unit) -> &'static str {
     match unit {
         Unit::Percent | Unit::Share => "100.0%",
         Unit::Rate => "↓888.8 MB/s",
+        Unit::Celsius => "888 °C",
+        Unit::Turns => "8888 RPM",
+        Unit::Watts => "888 W",
+        Unit::Milliseconds => "888.8 ms",
+        Unit::PerSecond => "88888/s",
     }
 }
 
@@ -655,6 +790,213 @@ impl Marks {
             };
             self.painter.rect_filled(block, 0, color);
         }
+    }
+
+    /// The value on a curved scale on the left, and the peak on one on the right, around the number.
+    fn cockpit(&self, center: Pos2) {
+        const RADIUS: f32 = 48.0;
+        const PARTS: u8 = 14;
+        // How far each scale reaches above and below the middle, as a part of a turn.
+        const REACH: f32 = 0.09;
+        for (side, level) in [(-1.0, self.value), (1.0, self.peak)] {
+            let turn = |level: f32| side * (0.25 + REACH - 2.0 * REACH * level);
+            let count = f32::from(PARTS);
+            let lit = level.map_or(0, |level| (level * count).ceil() as u8);
+            let color = if side < 0.0 {
+                self.fill
+            } else {
+                self.fill.gamma_multiply(0.5)
+            };
+            for part in 0..PARTS {
+                let [from, to] = [0.14, 0.86].map(|by| turn((f32::from(part) + by) / count));
+                let color = if part < lit { color } else { self.track };
+                let ends = [from.min(to), from.max(to)];
+                self.painter
+                    .add(round(center, RADIUS, ends, Stroke::new(7.0, color)));
+            }
+            if let Some(level) = level {
+                let at = turn(level);
+                let arrow = [(5.0, 0.0), (10.0, 0.009), (10.0, -0.009)];
+                let arrow = arrow.map(|(out, by)| around(center, RADIUS + out, at + by));
+                self.solid(arrow.to_vec(), self.mark);
+            }
+        }
+    }
+
+    /// The value as the liquid in a tube. `top` is the middle of its upper end.
+    fn thermometer(&self, top: Pos2) {
+        const HIGH: f32 = 50.0;
+        let bulb = top + vec2(0.0, HIGH + 9.0);
+        let at = |level: f32| top.y + HIGH * (1.0 - level);
+        let column = |from: f32, to: f32, wide: f32| {
+            let corners = [pos2(top.x - wide / 2.0, from), pos2(top.x + wide / 2.0, to)];
+            Rect::from_two_pos(corners[0], corners[1])
+        };
+        let painter = &self.painter;
+        painter.rect_filled(column(top.y - 4.0, bulb.y, 10.0), 5, self.track);
+        painter.circle_filled(bulb, 11.0, self.track);
+        for tick in 0..=4_u8 {
+            let long = if tick % 2 == 0 { 6.0 } else { 3.0 };
+            let y = at(f32::from(tick) / 4.0);
+            let line = Stroke::new(1.0, self.track);
+            painter.hline(top.x + 9.0..=top.x + 9.0 + long, y, line);
+        }
+        if let Some(value) = self.value {
+            painter.rect_filled(column(at(value), bulb.y, 6.0), 3, self.fill);
+            painter.circle_filled(bulb, 9.0, self.fill);
+        }
+        if let Some(peak) = self.peak {
+            painter.hline(top.x - 7.0..=top.x + 7.0, at(peak), self.mark_line());
+        }
+    }
+
+    /// The blades of a fan, of which the value lights some, clockwise from the top.
+    fn turbine(&self, center: Pos2) {
+        const RADIUS: f32 = 31.0;
+        let count = f32::from(BLADES);
+        let lit = self.value.map_or(0, |value| (value * count).ceil() as u8);
+        for blade in 0..BLADES {
+            let at = |radius, by: f32| around(center, radius, (f32::from(blade) + by) / count);
+            // Swept back, and convex, as the painter needs it.
+            let edge = [0.2, 0.42, 0.64, 0.86].map(|by| at(RADIUS, by));
+            let mut shape = vec![at(9.0, 0.0)];
+            shape.extend(edge);
+            shape.push(at(9.0, 0.6));
+            let color = if blade < lit { self.fill } else { self.track };
+            self.solid(shape, color);
+        }
+        let hub = if self.value.is_some() {
+            self.mark
+        } else {
+            self.track
+        };
+        self.painter.circle_filled(center, 5.5, hub);
+        if let Some(peak) = self.peak {
+            let ends = [RADIUS - 1.0, RADIUS + 4.0].map(|radius| around(center, radius, peak));
+            self.painter.line_segment(ends, self.mark_line());
+        }
+    }
+
+    /// Cells that the value fills from the bottom.
+    fn honeycomb(&self, corner: Pos2) {
+        const WIDE: f32 = 16.0;
+        const RADIUS: f32 = 8.2;
+        let count = f32::from(CELLS);
+        let at = |level: f32| (level * count).ceil().clamp(0.0, count) as u8;
+        let lit = self.value.map_or(0, at);
+        let peak = self.peak.map(|peak| at(peak).max(1) - 1);
+        for cell in 0..CELLS {
+            let (row, column) = (f32::from(cell / 4), f32::from(cell % 4));
+            let shift = if cell / 4 % 2 == 0 { 0.0 } else { WIDE / 2.0 };
+            let center = corner + vec2(9.0 + column * WIDE + shift, 57.0 - row * 14.0);
+            let shape = [0, 1, 2, 3, 4, 5_u8].map(|k| around(center, RADIUS, f32::from(k) / 6.0));
+            let color = if cell < lit { self.fill } else { self.track };
+            self.solid(shape.to_vec(), color);
+            if Some(cell) == peak {
+                let line = Stroke::new(1.5, self.mark);
+                self.painter.add(Shape::closed_line(shape.to_vec(), line));
+            }
+        }
+    }
+
+    /// A square for each processor, filled as far as it is busy.
+    fn cores(&self, corner: Pos2, cores: &[f32]) {
+        const SIZE: f32 = 68.0;
+        let group = cores.len().div_ceil(CORES).max(1);
+        let cells = cores.chunks(group);
+        let columns = (cells.len() as f32).sqrt().ceil().max(1.0);
+        let pitch = SIZE / columns;
+        let gap = if pitch < 10.0 { 1.0 } else { 2.0 };
+        for (index, cell) in cells.enumerate() {
+            let busy = cell.iter().sum::<f32>() / cell.len() as f32 / 100.0;
+            let index = index as f32;
+            let place = vec2(index % columns, (index / columns).floor()) * pitch;
+            let square = Rect::from_min_size(corner + place, Vec2::splat(pitch - gap));
+            self.painter.rect_filled(square, 0, self.track);
+            if busy.is_finite() {
+                let top = square.bottom() - square.height() * busy.clamp(0.0, 1.0);
+                self.painter
+                    .rect_filled(square.with_min_y(top), 0, self.fill);
+            }
+        }
+    }
+
+    /// A scale that moves below a pointer in the middle. `label` is the number at a part of the full scale.
+    fn tape(&self, area: Rect, text: Color32, label: &dyn Fn(f64) -> f64) {
+        /// The length of a tenth of the scale, which has five ticks.
+        const TENTH: f32 = 36.0;
+        let y = area.top() + 12.0;
+        let line = |width, color| Stroke::new(width, color);
+        let Some(value) = self.value else {
+            self.painter.hline(area.x_range(), y, line(4.0, self.track));
+            return;
+        };
+        let middle = area.center().x;
+        let at = |level: f32| middle + (level - value) * TENTH * 10.0;
+        let inside = area.x_range();
+        let start = at(0.0).max(inside.min);
+        let end = at(1.0).min(inside.max);
+        self.painter.hline(start..=middle, y, line(4.0, self.fill));
+        self.painter.hline(middle..=end, y, line(4.0, self.track));
+        for tick in 0..=50_u8 {
+            let x = at(f32::from(tick) / 50.0);
+            if !inside.contains(x) {
+                continue;
+            }
+            let named = tick % 5 == 0;
+            let long = if named { 13.0 } else { 8.0 };
+            self.painter
+                .vline(x, y + 4.0..=y + long, line(1.0, self.track));
+            if named {
+                let number = label(f64::from(tick) / 50.0);
+                let number = format!("{number:.1}").trim_end_matches(".0").to_owned();
+                let font = FontId::proportional(11.0);
+                let number = self.painter.layout_no_wrap(number, font, text);
+                let place = pos2(x - number.size().x / 2.0, y + 15.0);
+                // A number that would be cut is left out.
+                if inside.contains(place.x) && inside.contains(place.x + number.size().x) {
+                    self.painter.galley(place, number, text);
+                }
+            }
+        }
+        if let Some(peak) = self.peak.map(at).filter(|x| inside.contains(*x)) {
+            self.painter
+                .vline(peak, y - 5.0..=y + 3.0, self.mark_line());
+        }
+        let arrow = [vec2(0.0, -3.0), vec2(-5.0, -11.0), vec2(5.0, -11.0)];
+        let arrow = arrow.map(|by| pos2(middle, y) + by);
+        self.solid(arrow.to_vec(), self.mark);
+    }
+
+    /// The history of two directions, one up and one down from a line in the middle, on one scale.
+    fn mirror(&self, area: Rect, sides: &[Vec<Option<f64>>; 2]) {
+        let highest = sides.iter().flatten().flatten().copied();
+        let top = Unit::Rate.axis_top(highest.fold(0.0, f64::max));
+        let middle = area.center().y;
+        let room = area.height() / 2.0 - 1.0;
+        for ((side, up), strength) in sides.iter().zip([-1.0, 1.0]).zip([1.0, 0.55]) {
+            let pitch = area.width() / side.len() as f32;
+            for (index, value) in side.iter().enumerate() {
+                let Some(value) = value.filter(|value| *value > 0.0) else {
+                    continue;
+                };
+                let level = (value / top).clamp(0.0, 1.0) as f32;
+                let left = area.left() + index as f32 * pitch;
+                let near = middle + up;
+                let far = near + up * (room * level).max(1.0);
+                let bar = Rect::from_two_pos(pos2(left, near), pos2(left + pitch - 1.5, far));
+                self.painter
+                    .rect_filled(bar, 0, self.fill.gamma_multiply(strength));
+            }
+        }
+        let line = Stroke::new(1.0, self.track);
+        self.painter.hline(area.x_range(), middle, line);
+    }
+
+    /// A convex shape.
+    fn solid(&self, points: Vec<Pos2>, color: Color32) {
+        self.painter
+            .add(Shape::convex_polygon(points, color, Stroke::NONE));
     }
 
     fn segments(&self) -> impl Iterator<Item = (u8, Color32)> {

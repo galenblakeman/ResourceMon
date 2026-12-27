@@ -13,6 +13,7 @@ pub mod http;
 pub mod lang;
 pub mod measures;
 pub mod probe;
+pub mod reading;
 pub mod recent;
 pub mod recorder;
 pub mod report;

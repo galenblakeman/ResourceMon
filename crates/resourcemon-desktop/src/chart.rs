@@ -666,7 +666,7 @@ impl<'a> Chart<'a> {
         let top = self.trace(plot, plot.area, resource, 0.0).top;
         let value = |part: f32| match unit {
             Unit::Percent | Unit::Share => percent(part),
-            Unit::Rate => format::short(unit.text(top * f64::from(part))),
+            _ => format::short(unit.text(top * f64::from(part))),
         };
         let names = others.iter().map(|other| devices.name(*other));
         // The rows below the large graph. Those with details are twice as high.

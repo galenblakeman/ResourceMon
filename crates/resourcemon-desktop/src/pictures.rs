@@ -64,6 +64,14 @@ pub fn right(painter: &Painter, center: Pos2, color: Color32) {
     );
 }
 
+pub fn up(painter: &Painter, center: Pos2, color: Color32) {
+    crate::widgets::chevron(painter, center, color, 2.0);
+}
+
+pub fn down(painter: &Painter, center: Pos2, color: Color32) {
+    crate::widgets::chevron(painter, center, color, 0.0);
+}
+
 pub fn folder(painter: &Painter, center: Pos2, color: Color32) {
     let folder: &[(f32, f32)] = &[
         (1.0, 13.0),

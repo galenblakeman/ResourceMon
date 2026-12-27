@@ -1374,12 +1374,14 @@ mod tests {
         MemorySample, NetworkSample, ProcessKey, Snapshot, ThermalZone, Usage,
     };
 
+    use resourcemon_monitor::{measures::Part, reading::Reading};
+
     use super::*;
     use crate::{
         activity::{SERVICES, Tab},
         chart::ChartKind,
         resources::Resource,
-        settings::{ChartPalette, Gauges},
+        settings::{ChartPalette, Gauges, ShownGauge},
     };
 
     /// Replays snapshots, then repeats the last one.
@@ -1602,9 +1604,90 @@ mod tests {
                     // The other one is a column of the process table.
                     let gauges = labels.filter(|label| label.rect().top() < 60.0);
                     assert_eq!(gauges.count(), 1, "{name}");
+                    assert_eq!(harness.query_all_by_label("Network").count(), 1, "{name}");
                 }
             }
         });
+    }
+
+    #[test]
+    fn chosen_gauges_continue_in_another_row_and_have_their_own_details() {
+        let mut harness = harness(vec![full(0.0, vec![]), full(1.0, vec![])]);
+        let state = harness.state_mut();
+        let keys = [
+            "cpu_temperature_celsius",
+            "cpu_fan_rpm",
+            "gpu_power_percent",
+        ];
+        let readings = Reading::all().filter(|one| one.part() == Part::Level);
+        let more = keys.map(|key| Reading::find(key).unwrap());
+        let shown = readings.chain(more).map(ShownGauge::new);
+        state.store.settings.shown_gauges = shown.collect();
+        state.store.settings.sync_gauges = false;
+        state.store.settings.gauge_details = true;
+        let top = |harness: &Harness<'_, App>, name: &str| {
+            let all = harness.query_all_by_label(name);
+            let tops = all.map(|label| label.rect().top());
+            tops.fold(f32::INFINITY, f32::min)
+        };
+        for (width, rows) in [(1_400.0, 1), (1_000.0, 2), (600.0, 2)] {
+            harness.set_size(Vec2::new(width, 900.0));
+            harness.run();
+            let [first, last] = ["CPU", "GPU power of its limit"].map(|name| top(&harness, name));
+            assert_eq!(last > first + 98.0, rows == 2, "{width}");
+            assert!(last < 400.0, "{width}: {last}");
+            // The temperature and the fan have the only rows with a lowest value in these units.
+            harness.get_by_label("Lowest: 64 °C");
+            harness.get_by_label("Average: 1240 RPM");
+            harness.get_by_label("Highest: 8.2%");
+        }
+    }
+
+    #[test]
+    fn gauges_are_added_moved_and_removed_in_preferences() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_200.0, 1_400.0));
+        harness
+            .state_mut()
+            .open_preferences()
+            .go(Section::Appearance);
+        harness.run();
+        let list = harness.get_all_by_label("Gauges");
+        list.last().unwrap().click();
+        harness.run();
+        // There is only one disk here, so the second one has no row.
+        assert!(harness.query_by_label("Remove Disk").is_none());
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Add a gauge")
+            .click();
+        harness.run();
+        // The list is longer than its window.
+        harness.get_by_label("CPU temperature").scroll_to_me();
+        harness.run();
+        harness.get_by_label("CPU temperature").click();
+        harness.run();
+        harness.get_by_label("Move CPU temperature up").click();
+        harness.run();
+        harness.get_by_label("Remove Memory").click();
+        harness.run();
+        // The new gauge has a style of its own, which shows only while the gauges are not in step.
+        harness.get_by_label("Sync gauges").click();
+        harness.run();
+        harness.get_by_label("Save").click();
+        harness.run();
+        let settings = &harness.state().store.settings;
+        let shown = settings.gauges(&harness.state().devices);
+        let shown: Vec<_> = shown
+            .iter()
+            .map(|(one, style)| (one.key(), *style))
+            .collect();
+        let expected = [("cpu", Gauges::Theme), ("disk", Gauges::Theme)];
+        assert_eq!(shown[..2], expected);
+        assert_eq!(
+            shown[shown.len() - 2],
+            ("cpu_temperature_celsius", Gauges::Thermometer)
+        );
+        assert_eq!(shown[shown.len() - 1], ("gpu", Gauges::Theme));
     }
 
     #[test]

@@ -18,7 +18,7 @@ use resourcemon_core::{
 
 use resourcemon_storage::Kinds;
 
-use resourcemon_monitor::update;
+use resourcemon_monitor::{reading::Reading, update};
 
 use crate::{
     ask::AskPage,
@@ -31,11 +31,14 @@ use crate::{
     finishes::{Frames, PALETTES},
     format,
     gallery::{Gallery, Outcome},
-    gauges::{self, Gauge},
+    gauges,
     palettes::{self, Colors, CustomPalette, MAX_PALETTES},
     picture, pictures,
     resources::{Devices, Resource},
-    settings::{self, ChartPalette, Gauges, Monitoring, NO_DISK, Settings, StartView, Theme},
+    settings::{
+        self, ChartPalette, Gauges, MAX_GAUGES, Monitoring, NO_DISK, Settings, ShownGauge,
+        StartView, Theme,
+    },
     theme::{self, Palette},
     tray,
     updates::Updates,
@@ -510,7 +513,7 @@ impl Preferences {
         ui.add_space(10.0);
         match self.section {
             Section::General => self.general(ui),
-            Section::Appearance => self.appearance(ui),
+            Section::Appearance => self.appearance(ui, sample),
             Section::Devices => self.devices(ui, sample),
             Section::History => self.history(ui),
             Section::Captures => self.captures(ui, sample),
@@ -705,7 +708,7 @@ impl Preferences {
         }
     }
 
-    fn appearance(&mut self, ui: &mut Ui) {
+    fn appearance(&mut self, ui: &mut Ui, sample: Option<&SystemSample>) {
         ui.horizontal(|ui| {
             for (look, name) in [
                 (Look::Charts, tr("Theme and charts")),
@@ -720,7 +723,7 @@ impl Preferences {
         });
         below_tabs(ui);
         match self.look {
-            Look::Gauges => self.gauge_style(ui),
+            Look::Gauges => self.gauge_style(ui, sample),
             Look::Palettes => {
                 self.custom_palettes(ui);
                 self.file_problem(ui);
@@ -1028,7 +1031,7 @@ impl Preferences {
         }
     }
 
-    fn gauge_style(&mut self, ui: &mut Ui) {
+    fn gauge_style(&mut self, ui: &mut Ui, sample: Option<&SystemSample>) {
         let draft = &mut self.draft;
         let own = theme::finish(draft.theme, ui.visuals().dark_mode)
             .design
@@ -1051,6 +1054,8 @@ impl Preferences {
                 },
             );
         });
+        let about = tr("All gauges have this style. Their own styles return when this is off.");
+        toggle(ui, tr("Sync gauges"), about, &mut draft.sync_gauges);
         let note = tr(
             "The mark shows the highest reading in this time. History gauges cover the same time.",
         );
@@ -1062,32 +1067,122 @@ impl Preferences {
                 }
             });
         });
+        self.shown_gauges(ui, sample);
         ui.add_space(8.0);
-        let colors = theme::palette(ui);
         let devices = example_devices(&self.example);
         let Some(sample) = self.example.latest() else {
             return;
         };
-        ui.columns(3, |columns| {
-            for (column, resource) in
-                columns
-                    .iter_mut()
-                    .zip([Resource::Cpu, Resource::Disk, Resource::Network])
-            {
-                let gauge = Gauge {
-                    name: devices.name(resource),
-                    color: colors.readout.of(resource),
-                    unit: devices.unit(resource),
-                    metric: &|sample| devices.value(resource, sample),
-                    text: devices.text(resource, sample),
-                    detail: devices.detail(resource, sample),
-                    peak_text: &|sample| devices.peak_text(resource, sample),
-                };
-                let style = draft.gauges.or(own);
-                gauges::show(column, &self.example, style, EXAMPLE_SECONDS, &gauge);
-            }
-        });
+        let shown = self.draft.gauges(&devices);
+        for row in shown.chunks(3) {
+            ui.columns(3, |columns| {
+                for (column, (reading, style)) in columns.iter_mut().zip(row) {
+                    let gauge = (*reading, style.or(own));
+                    gauges::show(
+                        column,
+                        &self.example,
+                        gauge,
+                        EXAMPLE_SECONDS,
+                        &devices,
+                        sample,
+                    );
+                }
+            });
+            ui.add_space(8.0);
+        }
         ui.label(RichText::new(tr("Example readings")).small().weak());
+    }
+
+    /// Which gauges there are, in which order, and which of them have a style of their own.
+    fn shown_gauges(&mut self, ui: &mut Ui, sample: Option<&SystemSample>) {
+        heading(ui, tr("Shown gauges"));
+        let empty = SystemSample::default();
+        let devices = Devices::new(&self.draft.monitoring, sample.unwrap_or(&empty));
+        let resources: Vec<Resource> = devices.shown().collect();
+        let here = |reading: &Reading| resources.contains(&reading.resource());
+        let own_styles = !self.draft.sync_gauges;
+        let gauges = &mut self.draft.shown_gauges;
+        // Those of a second disk stay in the list while there is none, but nobody sees them.
+        let rows: Vec<(usize, Reading)> = gauges
+            .iter()
+            .enumerate()
+            .filter_map(|(at, gauge)| Some((at, Reading::find(&gauge.reading).filter(here)?)))
+            .collect();
+        let (mut swap, mut remove) = (None, None);
+        for (row, (at, reading)) in rows.iter().enumerate() {
+            let name = reading.name(&devices);
+            ui.horizontal(|ui| {
+                ui.set_min_height(32.0);
+                let width = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    vec2((width - 300.0).max(80.0), 32.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.add(egui::Label::new(&name).truncate());
+                    },
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let mut button = |enabled: bool, label: String, draw: Draw| {
+                        let button = |ui: &mut Ui| widgets::icon_button(ui, &label, draw);
+                        ui.add_enabled_ui(enabled, button).inner.clicked()
+                    };
+                    if button(rows.len() > 1, tf!("Remove {name}", name), pictures::cancel) {
+                        remove = Some(*at);
+                    }
+                    let next = rows.get(row + 1);
+                    if button(
+                        next.is_some(),
+                        tf!("Move {name} down", name),
+                        pictures::down,
+                    ) {
+                        swap = next.map(|next| (*at, next.0));
+                    }
+                    let last = row.checked_sub(1).map(|row| rows[row].0);
+                    if button(last.is_some(), tf!("Move {name} up", name), pictures::up) {
+                        swap = last.map(|last| (*at, last));
+                    }
+                    let style = &mut gauges[*at].style;
+                    let general = tr("As chosen above");
+                    let selected = match *style {
+                        Gauges::Theme => general,
+                        style => tr(style.name()),
+                    };
+                    let label = tf!("Style of {name}", name);
+                    ui.add_enabled_ui(own_styles, |ui| {
+                        select(ui, &label, selected.into(), |ui| {
+                            ui.selectable_value(style, Gauges::Theme, general);
+                            for (gauges, name) in Gauges::ALL {
+                                ui.selectable_value(style, gauges, tr(name));
+                            }
+                        });
+                    });
+                });
+            });
+        }
+        if let Some((one, other)) = swap {
+            gauges.swap(one, other);
+        }
+        if let Some(at) = remove {
+            gauges.remove(at);
+        }
+        let others = Reading::all().filter(here);
+        let others = others.filter(|reading| rows.iter().all(|(_, shown)| shown != reading));
+        let others: Vec<Reading> = others.collect();
+        let about = tr(
+            "A reading that this computer does not tell stays a dash. Core map needs the CPU, and Mirror a network or a disk.",
+        );
+        ui.add_enabled_ui(gauges.len() < MAX_GAUGES && !others.is_empty(), |ui| {
+            choice(ui, tr("Add a gauge"), about, |ui| {
+                select(ui, tr("Add a gauge"), tr("Choose…").into(), |ui| {
+                    for reading in others {
+                        if ui.selectable_label(false, reading.name(&devices)).clicked() {
+                            gauges.push(ShownGauge::new(reading));
+                        }
+                    }
+                });
+            });
+        });
     }
 
     fn devices(&mut self, ui: &mut Ui, sample: Option<&SystemSample>) {
@@ -1715,7 +1810,19 @@ fn example() -> History {
             ..Default::default()
         };
         sample.cpu.total = Some((32.0 + 40.0 * spike) as f32);
+        sample.cpu.logical = (0..16_u8)
+            .map(|core| (12.0 + 5.0 * f32::from(core * 7 % 16) + 30.0 * spike as f32).min(100.0))
+            .collect();
+        sample.cpu.temperature = Some((48.0 + 30.0 * spike) as f32);
+        sample.cpu.power = Some((35.0 + 60.0 * spike) as f32);
+        sample.board = vec![resourcemon_core::BoardSensor {
+            kind: resourcemon_core::BoardSensorKind::Fan,
+            name: "CPU".into(),
+            value: (900.0 + 700.0 * spike) as f32,
+        }];
         sample.memory.total = 32 << 30;
+        sample.memory.committed = Some(24 << 30);
+        sample.memory.commit_limit = Some(48 << 30);
         sample.memory.used = (f64::from(17_u32 << 10) + 4_000.0 * spike) as u64 * (1 << 20);
         sample.disks = vec![
             disk("C:", 6.0 + 60.0 * spike),
@@ -1734,8 +1841,11 @@ fn example() -> History {
             id: "1".into(),
             name: Arc::from("GPU"),
             usage: Some((10.0 + 40.0 * spike) as f32),
-            memory_used: None,
-            memory_total: None,
+            memory_used: Some(6 << 30),
+            memory_total: Some(16 << 30),
+            temperature: Some((44.0 + 20.0 * spike) as f32),
+            power: Some((40.0 + 120.0 * spike) as f32),
+            power_percent: Some((15.0 + 45.0 * spike) as f32),
             ..Default::default()
         }];
         history.push(sample, Duration::from_secs(1));

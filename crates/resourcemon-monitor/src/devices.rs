@@ -21,6 +21,12 @@ pub enum Unit {
     /// A percentage that is usually small, so its scale follows it.
     Share,
     Rate,
+    Celsius,
+    /// Turns of a fan in a minute.
+    Turns,
+    Watts,
+    Milliseconds,
+    PerSecond,
 }
 
 impl Unit {
@@ -28,6 +34,11 @@ impl Unit {
         match self {
             Self::Percent | Self::Share => format::percent(Some(value as f32)),
             Self::Rate => format::rate(Some(value)),
+            Self::Celsius => format::temperature(Some(value as f32)),
+            Self::Turns => format!("{value:.0} RPM"),
+            Self::Watts => format::watts(Some(value as f32)),
+            Self::Milliseconds => format!("{value:.1} ms"),
+            Self::PerSecond => format!("{value:.0}/s"),
         }
     }
 
@@ -39,10 +50,13 @@ impl Unit {
     /// The top of the scale for values up to `peak`.
     pub fn axis_top(self, peak: f64) -> f64 {
         match self {
-            Self::Percent => 100.0,
+            Self::Percent | Self::Celsius => 100.0,
             Self::Share => round_up(peak.max(1.0)).min(100.0),
             // Quiet devices still show a scale instead of magnifying noise.
             Self::Rate => round_up(peak.max(100_000.0)),
+            Self::Turns => round_up(peak.max(2_000.0)),
+            Self::Watts | Self::PerSecond => round_up(peak.max(100.0)),
+            Self::Milliseconds => round_up(peak.max(10.0)),
         }
     }
 }
@@ -530,7 +544,7 @@ pub struct Row {
 }
 
 impl Row {
-    fn new(name: &'static str, value: String) -> Self {
+    pub(crate) fn new(name: &'static str, value: String) -> Self {
         let help = String::new();
         Self { name, value, help }
     }

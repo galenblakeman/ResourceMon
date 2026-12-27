@@ -267,6 +267,23 @@ Later that day the parts of a design became independent of each other, so that a
 - `Alert` colors a gauge from 85% and from 95%, in the six themes that WinMon does not have, and in Light and Dark. In LCARS and Photon the bands or lines around the chart
   and the lists turn red too. Rates have no such level. Looked at with lower limits. High contrast has no alerts.
 
+## Gauges to choose
+
+Done on 27 December 2026. WinMon does not have this. Preferences, Appearance, Gauges lists the gauges of the dashboard: up to 12,
+in any order, each with the style of all gauges or one of its own. The six resources stay the default. More than six continue in a
+second row where the window is too narrow, and the drawer below opens for both rows.
+
+- A gauge shows a resource or one of the measures that trends record (`resourcemon-monitor/src/reading.rs`), so the command line
+  and the MCP server have the same readings. New among them: the memory of the GPU in percent, the power of the CPU in watts, and
+  that of the GPU in watts or in percent of its limit. Windows only tells the percentage, so the gauge in watts is not offered there.
+- Seven new styles, all drawn with plain shapes: Cockpit, Thermometer, Turbine, Mirror, Honeycomb, Tape and Core map. A new gauge
+  begins with the one that suits its reading. Mirror needs two directions and Core map the processors: for other readings they are
+  History bars and Honeycomb. In narrow tiles those with a number beside the drawing become Bowl, as Orbit and Geiger do.
+- "Sync gauges" is on by default and gives all gauges the general style, so a new theme changes all of them. The styles of single
+  gauges are kept and return when it is off.
+- A temperature has the color of a warning from the limit of its capture rule on, and that of a critical one ten degrees above.
+- Looked at on Windows only, in English, in ten setups of theme, width and style.
+
 ## WinMon's keys and habits
 
 On 2026-12-25 the desktop app was given the keys, menus and remembered choices of WinMon, and then what its lists still

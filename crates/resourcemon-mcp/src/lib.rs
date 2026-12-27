@@ -201,7 +201,7 @@ struct StartupApps {
 #[serde(deny_unknown_fields)]
 struct DetailedHistory {
     /// cpu, memory, disk, second-disk, network, gpu, or a metric name such as disk_response_milliseconds,
-    /// cpu_temperature_celsius, cpu_fan_rpm, or cpu_limited_percent and gpu_hot_percent for the share of the time that
+    /// cpu_temperature_celsius, cpu_fan_rpm, gpu_memory_percent, gpu_power_percent, or cpu_limited_percent and gpu_hot_percent for the share of the time that
     /// the CPU was held back and the GPU was at its temperature limit. A wrong name is answered with all of them
     metric: String,
     /// Such as 2026-01-31T08:30:00Z. At most one hour ago

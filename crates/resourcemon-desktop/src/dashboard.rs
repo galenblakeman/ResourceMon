@@ -11,6 +11,7 @@ use eframe::egui::{
     vec2,
 };
 use resourcemon_core::SystemSample;
+use resourcemon_monitor::reading::Reading;
 
 use crate::{
     activity::{Around, Event, Recorded, Tab},
@@ -18,17 +19,15 @@ use crate::{
     captures::{Captures, Outcome},
     chart::{self, Chart, ChartKind},
     finishes::Frames,
-    format,
-    gauges::{self, Gauge},
-    pictures,
+    format, gauges, pictures,
     processes::AVERAGE_SECONDS,
     rail,
     resources::{Devices, Resource, Row},
-    settings::{HISTORY_MINUTES, PROCESS_TOP, Settings},
+    settings::{Gauges, HISTORY_MINUTES, PROCESS_TOP, Settings},
     theme::{self, Palette},
     tour::{self, Place},
     widgets::{
-        Check, Draw, Unit, announced, as_block, block, choose, chosen, collapse, dialog_open,
+        Check, Draw, announced, as_block, block, choose, chosen, collapse, dialog_open,
         icon_button, magnifier, picture_button, search_button, tab,
     },
 };
@@ -127,10 +126,10 @@ impl App {
         let frames = palette.design.alert.is_some_and(|alert| alert.frames);
         let latest = self.readings.latest().filter(|_| frames);
         let critical = latest.is_some_and(|sample| {
-            let shown = self.devices.shown();
-            let mut shown = shown.filter(|one| self.devices.unit(*one) != Unit::Rate);
-            shown
-                .any(|one| palette.alert(self.devices.value(one, sample)) == Some(palette.critical))
+            let mut shown = self.store.settings.gauges(&self.devices).into_iter();
+            shown.any(|(one, _)| {
+                palette.alert(one.strain(&self.devices, sample)) == Some(palette.critical)
+            })
         });
         if critical {
             palette.critical
@@ -160,7 +159,9 @@ impl App {
         framed(ui, activity, accent, |ui| self.activity(ui, below));
     }
 
-    pub fn gauge_strip(&mut self, ui: &mut Ui) {
+    /// Draws gauges beside each other, and below them as much of their details as `open` says. The last row can have
+    /// fewer of them than `columns`.
+    fn gauge_row(&self, ui: &mut Ui, shown: &[(Reading, Gauges)], columns: usize, open: f32) {
         let palette = theme::palette(ui);
         let frames = palette.design.frames;
         let panel = match frames {
@@ -168,23 +169,12 @@ impl App {
             Frames::Wrapped => Some((egui::CornerRadius::ZERO, Color32::TRANSPARENT)),
             _ => None,
         };
-        let settings = &mut self.store.settings;
         let empty = SystemSample::default();
         let sample = self.readings.latest().unwrap_or(&empty);
-        let devices = &self.devices;
-        let shown: Vec<Resource> = devices.shown().collect();
-        let seconds = f64::from(settings.peak_minutes) * 60.0;
-        let (columns, bottom) = ui.columns(shown.len(), |columns| {
-            for (column, resource) in columns.iter_mut().zip(&shown) {
-                let gauge = Gauge {
-                    name: devices.name(*resource),
-                    color: palette.readout.of(*resource),
-                    unit: devices.unit(*resource),
-                    metric: &|sample| devices.value(*resource, sample),
-                    text: devices.text(*resource, sample),
-                    detail: devices.detail(*resource, sample),
-                    peak_text: &|sample| devices.peak_text(*resource, sample),
-                };
+        let (devices, history) = (&self.devices, &self.readings.history);
+        let seconds = f64::from(self.store.settings.peak_minutes) * 60.0;
+        let (columns, bottom) = ui.columns(columns, |columns| {
+            for (column, gauge) in columns.iter_mut().zip(shown) {
                 // A panel needs room between it and what is in it.
                 let margin = match frames {
                     Frames::Cut | Frames::Wrapped => vec2(12.0, 9.0),
@@ -194,9 +184,9 @@ impl App {
                 let below = column.painter().add(egui::Shape::Noop);
                 let tile = Frame::new().inner_margin(margin).show(column, |ui| {
                     let info = &self.readings.info;
-                    let details = || devices.details(*resource, info, sample);
+                    let details = || devices.details(gauge.0.resource(), info, sample);
                     let tile = ui.scope(|ui| {
-                        gauges::show(ui, &self.readings.history, settings.gauges, seconds, &gauge);
+                        gauges::show(ui, history, *gauge, seconds, devices, sample);
                     });
                     tile.response.on_hover_ui(|ui| {
                         for (name, value) in details() {
@@ -216,7 +206,7 @@ impl App {
                 .iter()
                 .map(|column| column.min_rect().bottom())
                 .fold(0.0, f32::max);
-            for column in columns.iter().skip(1) {
+            for column in columns.iter().skip(1).take(shown.len()) {
                 if frames != Frames::None {
                     break;
                 }
@@ -227,23 +217,18 @@ impl App {
             let places = columns.iter().map(|column| column.max_rect().x_range());
             (places.collect::<Vec<_>>(), height)
         });
-        let id = ui.scope_id().with("gauge details");
-        // How far the handle was dragged, while it is.
-        let pulled: f32 = ui.data(|data| data.get_temp(id)).unwrap_or(0.0);
-        let settled = if settings.gauge_details { DETAILS } else { 0.0 };
-        let open = (settled + pulled).clamp(0.0, DETAILS);
         if open > 0.0 {
             let size = vec2(ui.available_width(), open);
             let (area, _) = ui.allocate_exact_size(size, Sense::hover());
             let line = Stroke::new(1.0, palette.border);
             ui.painter().hline(area.x_range(), area.top(), line);
             let processes = self.readings.processes.as_deref();
-            for (index, (column, resource)) in columns.iter().zip(&shown).enumerate() {
+            for (index, (column, (reading, _))) in columns.iter().zip(shown).enumerate() {
                 if index > 0 {
                     let x = column.min;
                     ui.painter().vline(x, bottom..=area.bottom(), line);
                 }
-                let rows = devices.rows(*resource, sample, processes);
+                let rows = reading.rows(devices, sample, processes, history, seconds);
                 for (index, row) in rows.iter().enumerate() {
                     let top = area.top() + index as f32 * DETAIL;
                     let place = Rect::from_x_y_ranges(*column, top..=top + DETAIL);
@@ -254,13 +239,38 @@ impl App {
                 }
             }
         }
+    }
+
+    pub fn gauge_strip(&mut self, ui: &mut Ui) {
+        let palette = theme::palette(ui);
+        let frames = palette.design.frames;
+        let line = Stroke::new(1.0, palette.border);
+        let settings = &self.store.settings;
+        let id = ui.scope_id().with("gauge details");
+        // How far the handle was dragged, while it is.
+        let pulled: f32 = ui.data(|data| data.get_temp(id)).unwrap_or(0.0);
+        let settled = if settings.gauge_details { DETAILS } else { 0.0 };
+        let open = (settled + pulled).clamp(0.0, DETAILS);
+        let shown = settings.gauges(&self.devices);
+        let columns = gauges_in_row(shown.len(), ui.available_width());
+        let rows = shown.chunks(columns);
+        let count = rows.len();
+        for (index, row) in rows.enumerate() {
+            if index > 0 && frames == Frames::None {
+                let across = ui.available_rect_before_wrap().x_range();
+                ui.painter().hline(across, ui.cursor().top(), line);
+            }
+            self.gauge_row(ui, row, columns, open);
+        }
+        let settings = &mut self.store.settings;
         let size = vec2(ui.available_width(), SPLITTER);
         // An id of its own keeps the focus when the rows above appear.
         let (_, handle) = ui.allocate_space(size);
         let response = ui.interact(handle, id.with("handle"), Sense::click_and_drag());
         let response = response.on_hover_and_drag_cursor(CursorIcon::ResizeVertical);
         if response.dragged() {
-            let pulled = pulled + response.drag_delta().y;
+            // Every row of gauges opens as far, and together they follow the pointer.
+            let pulled = pulled + response.drag_delta().y / count as f32;
             ui.data_mut(|data| data.insert_temp(id, pulled));
         } else if pulled != 0.0 {
             settings.gauge_details = open >= DETAILS / 2.0;
@@ -289,7 +299,6 @@ impl App {
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
         grip(ui, handle, response.hovered() || response.has_focus());
         if frames == Frames::None {
-            let line = Stroke::new(1.0, palette.border);
             ui.painter().hline(handle.x_range(), handle.bottom(), line);
         }
         if response.on_hover_text(label).clicked() {
@@ -929,6 +938,15 @@ fn grip(ui: &Ui, handle: Rect, active: bool) {
     let bar = Align2::CENTER_CENTER.align_size_within_rect(vec2(32.0, 3.0), handle);
     let color = if active { palette.accent } else { palette.weak };
     ui.painter().rect_filled(bar, 1.5, color);
+}
+
+/// How many of `count` gauges are beside each other. As many as there are resources always fit, so there are at most
+/// two rows. More need a width in which every style has room.
+fn gauges_in_row(count: usize, width: f32) -> usize {
+    const LEAST: f32 = 150.0;
+    let fit = ((width / LEAST) as usize).max(Resource::ALL.len());
+    // Rows of about the same length.
+    count.div_ceil(count.div_ceil(fit).max(1)).max(1)
 }
 
 /// Shows the chart or the lists in the frame that the theme has for them.

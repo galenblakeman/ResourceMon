@@ -56,6 +56,12 @@ one to see what it means. On Linux and on a Mac they are those of LnxMon and Mac
 memory pressure, compressed and cached memory, and what the graphics card draws. A Mac tells the fan and the power of the GPU
 only with Apple silicon.
 
+Preferences, under "Appearance" and "Gauges", chooses which gauges there are, in which order and in which style. There can
+be up to 12, such as the temperature of the CPU, the memory of the GPU or the power that each draws.
+
+"Sync gauges" gives every gauge the same style, which follows the theme unless you choose another. Turn it off to give each
+gauge its own style. ResourceMon keeps those styles while it is on.
+
 The chart shows the last minutes. The lists are below it. Their tabs are for processes, services, connections, usage and
 startup apps.
 

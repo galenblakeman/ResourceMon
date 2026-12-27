@@ -116,7 +116,9 @@ Decided by the owner on 24 December 2026:
 - **Checked:** each change was made to a process of the tests and read back from Windows, and a suspended one was resumed
   before closing. Memory growth was tested with made-up hours. By 2026-12-26 the app had looked at 406 real processes
   for 17 hours and found none that kept growing.
-- **Not checked:** the dialog that chooses where a memory file goes, and the server with a real MCP client.
+- **The MCP server with a real client:** on 26 December 2026 the client of the official Rust SDK connected and listed all 31 tools. It
+  called those that only read, except the two for incident files that need a file name, and got an answer from each. No model has used the server yet.
+- **Not checked:** the dialog that chooses where a memory file goes.
 - **MCP server compared with WinMon's** on 25 December 2026, tool by tool: see [parity](parity.md#mcp-server). What was worth
   having was added.
 - **Decided by the owner on 25 December 2026:** Ask AI and hardware tests: yes. All 10 languages of WinMon. Installers and
@@ -245,7 +247,7 @@ On the same day WinMon's named themes got designs too, but for Copper, which onl
 Dark got round buttons with a tint. See
 [Looks](parity.md#looks). The blurred glass of Slate and Sapphire was not looked at with them.
 
-- The needle in Copper would hide the clock and the temperature, so it keeps the bowl.
+- The needle in Copper would hide the clock and the temperature, so it has the gauge Geiger, which has a needle and shows both.
 - WinMon's Frost was removed on the same day: once Light had round, tinted buttons, both looked nearly the same. Settings with
   Frost open with Light and keep the rest. Its chart palette, High contrast, can still be chosen.
 - The gauge of a theme is only its default: every gauge and palette can be used in every theme.
@@ -253,6 +255,17 @@ Dark got round buttons with a tint. See
 - Cost, with five release builds running at the same time for 25 seconds: 21 to 26 ms of processor time per second and 106 to
   110 MB of private memory, against 24 ms and 107 MB with Dark.
 - Looked at on Windows only, and only in English. There are no light versions.
+
+Later that day the parts of a design became independent of each other, so that a new theme can combine them without new drawing code:
+
+- `Lines` has separate fields for the form of the lines, what is behind them, their ends, glow, fill and patterns. A comparison of
+  4,123 drawings of the charts and the gallery showed no difference in any theme.
+- `Layers` took the place of a single texture: a reflection, a light, a pattern and a halo. Helix got hexagons and a glow around
+  its panels. Menus and dialogs have a soft shadow in Candy and Porcelain, which was not looked at.
+- `display` is a font for headings, tabs and the values of gauges. Crystal has Oxanium there and Midnight has Exo 2, with the
+  font of the system for the rest.
+- `Alert` colors a gauge from 85% and from 95%, in the six themes that WinMon does not have, and in Light and Dark. In LCARS and Photon the bands or lines around the chart
+  and the lists turn red too. Rates have no such level. Looked at with lower limits. High contrast has no alerts.
 
 ## WinMon's keys and habits
 

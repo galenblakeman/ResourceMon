@@ -104,8 +104,8 @@ is corrected. Not looked at: these windows with a picture behind the main window
 | Bars | The bars below the chart, with the filters and of the selected process look like section headers | The same. The last one has no reflection | match, new |
 | Names of lists that are not chosen | Brighter in four themes (`ThemeFinishes.cs`) | As bright as is needed to read them in every theme, which a test checks | match, new |
 | Frost | A pale blue theme with blurred glass | Removed, as Light looks nearly the same. Settings with Frost open with Light | keep ours |
-| Designs of themes | All themes have one font, one shape of corners and one gauge | The named themes but Copper have designs of their own: corners, a gauge, a font, glowing lines or names at the ends of the lines. Light and Dark, and so System, only have round buttons with a tint. Any gauge can be chosen in every theme | keep ours |
-| Colors of themes | Copper and Gunmetal have the CPU color as accent, Candy a mint choice, Dark a gray one, Cool tech a dark blue network | Accents of their own, raspberry, light gray, and a light blue that is easier to read | keep ours |
+| Designs of themes | All themes have one font, one shape of corners and one gauge | The named themes have designs of their own: corners, a gauge, a font, glowing lines, dots instead of a grid or names at the ends of the lines. Light and Dark, and so System, only have round buttons with a tint, and gauges that change color from 85% and 95%. Any gauge can be chosen in every theme | keep ours |
+| Colors of themes | Copper and Gunmetal have the CPU color as accent, Candy a mint choice, Dark a gray one, Cool tech a dark blue network | Accents of their own, raspberry, light gray, and a light blue that is easier to read. The empty part of gauges is darker in Copper, Evergreen, Prism and Wildberry, the chart of Copper is a warm black, the bars of Candy are a paler pink, and Porcelain has the palette Ocean, because three browns of Earth tones look alike | keep ours |
 | Other windows | Their title and background have the surface color of the theme (`WindowTheme.cs`) | The same on Windows 11. Elsewhere the system draws the title | match, new |
 
 ## Interaction
@@ -140,7 +140,7 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Another resource in History | Jumps to its peak | Keeps the moment, so that resources can be compared at it | keep ours |
 | Save an incident | A dialog of its own | The dialog of the system, with less to learn | keep ours |
 | Preferences keys | Ctrl+Tab changes the section, Enter saves (`SettingsWindow.cs:1062`, `:1558`) | The same | match |
-| Preferences again | Opens at the last section; the key brings an open one forward (`MainWindow.xaml.cs:1011`) | The same. Coming forward is not tested, as the tests have one window only | match |
+| Preferences again | Opens at the last section; the key brings an open one forward (`MainWindow.xaml.cs:1011`) | The same. Coming forward was tried in the running app | match |
 | Wrong entries | Saving is refused, with the reason (`SettingsWindow.cs:1613`) | The same for addresses, disks, a model and an unsaved key. Not for a missing key | match |
 | Dialogs | Focus on the safe button, Esc closes (`MessageDialog.cs:36`) | The same. Resetting Usage asks first | match |
 | Second start | Brings the running window forward (`App.xaml.cs:232`) | The same for copies with the same settings file. Windows only | match |
@@ -178,9 +178,10 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Capture folder, shortcut in use | Buttons for the folder; a conflict is told while recording (`AutoCaptureSection.cs:141`, `SettingsWindow.cs:983`) | The same. The other programs use the chosen folder too | match |
 
 Seen in the running ResourceMon with real readings, at 600, 700, 900 and 1,300 to 1,400 points: the lists and their keys,
-search, History, Preferences, the Startup filter, a second start and the window position. Screen readers: on 2026-12-26 the names that Windows gives them were read from the running app. All windows but the main one were
+search, History, Preferences, the Startup filter, a second start and the window position. Screen readers: on 2026-12-26 the names that Windows gives them were read from the running app. All windows but the main one, pop-out monitors among them, were
 empty, which is corrected, see [ADR 0013](../adr/0013-patched-eframe.md). Everything that takes keys in the windows seen has a name.
-Nobody has listened to Narrator yet.
+A row of a list is one item with its readings, as in WinMon, and can be selected by a screen reader. What is selected, a paused chart
+and messages are announced when they change, and nothing is while no one does anything. Nobody has listened to Narrator yet.
 
 ## Command line
 

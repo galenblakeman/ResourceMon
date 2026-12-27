@@ -54,9 +54,12 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
     let peak = highest.map(|(value, _)| value);
     let top = gauge.unit.axis_top(peak.unwrap_or(0.0));
     let level = |value: f64| (value / top).clamp(0.0, 1.0) as f32;
+    // A rate has no level at which it is too much.
+    let percent = value.filter(|_| gauge.unit != Unit::Rate);
+    let color = palette.alert(percent).unwrap_or(gauge.color);
     let marks = Marks {
         painter: ui.painter().clone(),
-        fill: gauge.color,
+        fill: color,
         seconds,
         track: palette.track,
         mark: palette.text,
@@ -136,7 +139,7 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
     match style {
         Gauges::None => {
             header(ui, 0.0);
-            labels(ui, 0.0, gauge.color);
+            labels(ui, 0.0, color);
         }
         Gauges::Theme | Gauges::Bowl | Gauges::SegmentedArc => {
             header_with_peak(ui);
@@ -144,7 +147,7 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
             marks.arc(&arc, style == Gauges::SegmentedArc);
             let width = 2.0 * arc.radius.x - 2.0 * arc.thickness;
             let place = Rect::from_center_size(arc.center - vec2(0.0, 14.0), vec2(width, 28.0));
-            let text = number(ui, width, [22.0, 13.0], gauge.color);
+            let text = number(ui, width, [22.0, 13.0], color);
             put(ui, place, centered, text);
             put(ui, row(82.0, 98.0), centered, detail(12.0));
         }
@@ -155,30 +158,28 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
             marks.arc(&arc, false);
             if let Some(value) = marks.value {
                 let ends = [arc.center, arc.at(value, -arc.thickness / 2.0 - 1.0)];
-                marks
-                    .painter
-                    .line_segment(ends, Stroke::new(3.0, gauge.color));
-                marks.painter.circle_filled(arc.center, 4.0, gauge.color);
+                marks.painter.line_segment(ends, Stroke::new(3.0, color));
+                marks.painter.circle_filled(arc.center, 4.0, color);
             }
-            let text = number(ui, tile.width(), [22.0, 13.0], gauge.color);
+            let text = number(ui, tile.width(), [22.0, 13.0], color);
             put(ui, row(72.0, 98.0), centered, text);
             // There is no room for the detail.
             response.on_hover_text(&gauge.detail);
         }
         Gauges::LeftBar => {
             header(ui, 28.0);
-            labels(ui, 28.0, gauge.color);
+            labels(ui, 28.0, color);
             let rail = Rect::from_min_size(tile.min + vec2(0.0, 6.0), vec2(22.0, 76.0));
             marks.rail(rail, palette.header);
         }
         Gauges::BottomBar | Gauges::SegmentedBar => {
             header(ui, 0.0);
-            labels(ui, 0.0, gauge.color);
+            labels(ui, 0.0, color);
             marks.bar(row(85.0, 93.0), style == Gauges::SegmentedBar);
         }
         Gauges::HistoryLine | Gauges::HistoryBars => {
             header_with_peak(ui);
-            let text = number(ui, tile.width(), [22.0, 13.0], gauge.color);
+            let text = number(ui, tile.width(), [22.0, 13.0], color);
             let place = put(ui, row(19.0, 44.0), left, text);
             let font = FontId::proportional(11.0);
             let short = ui.painter().layout_no_wrap(
@@ -259,7 +260,7 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
         Gauges::Blocks => {
             let title = header(ui, 30.0);
             peak_beside(ui, title);
-            labels(ui, 30.0, gauge.color);
+            labels(ui, 30.0, color);
             marks.blocks(Rect::from_min_size(tile.min, vec2(22.0, HEIGHT)));
         }
     }
@@ -301,7 +302,7 @@ fn fitted(
 ) -> LayoutJob {
     let job = |text: &str, size: [f32; 2]| {
         let mut job = LayoutJob::default();
-        let fonts = size.map(FontId::proportional);
+        let fonts = size.map(theme::numbers);
         let [large, small] = ui.fonts_mut(|all| [0, 1].map(|index| all.row_height(&fonts[index])));
         // Text is aligned by its lower edge, so the unit is raised by as much as the number reaches lower.
         let heights = [large, small + (large - small) * 0.17];
@@ -481,7 +482,7 @@ pub fn small(
         list.transform_range(first, last, shrink);
     });
     let text = format!("{:.0}%", value * 100.0);
-    let font = theme::lettering(design.font, 8.0);
+    let font = theme::lettering(design.display, 8.0);
     painter.text(shrink * at, align, text, font, color);
 }
 

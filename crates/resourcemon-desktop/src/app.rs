@@ -45,7 +45,7 @@ use crate::{
 use crate::{
     lang::tr,
     tf,
-    widgets::{Check, chosen, dialog_open},
+    widgets::{Check, announced, chosen, dialog_open},
 };
 
 pub const GUIDE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F1);
@@ -617,7 +617,7 @@ impl App {
                 .show(ui, |ui| {
                     let area = ui.max_rect();
                     palette.paint_glow(ui.painter(), area);
-                    palette.paint_grain(&ui.painter().with_clip_rect(area), area);
+                    palette.paint_pattern(&ui.painter().with_clip_rect(area), area);
                     palette.paint_picture(ui.painter(), area, false);
                     self.problems(ui);
                     if self.store.settings.compact {
@@ -960,7 +960,7 @@ impl App {
                 .corner_radius(4)
                 .inner_margin(8)
                 .outer_margin(8)
-                .show(ui, |ui| ui.label(text));
+                .show(ui, |ui| announced(&ui.label(text)));
         };
         if self.status == SamplerStatus::Stopped {
             problem(
@@ -1866,6 +1866,40 @@ mod tests {
     }
 
     #[test]
+    fn the_frames_of_some_themes_have_the_color_of_an_alert_while_a_gauge_is_full() {
+        for theme in [Theme::Lcars, Theme::Photon, Theme::Helix] {
+            for (cpu, full_up) in [(42.0, false), (99.0, true)] {
+                let mut snapshot = full(0.0, vec![]);
+                snapshot.system.cpu.total = Some(cpu);
+                let mut harness = harness(vec![snapshot]);
+                harness.state_mut().store.settings.theme = theme;
+                let settings = harness.state().store.settings.clone();
+                theme::select(&harness.ctx, &settings, &Surroundings::default());
+                harness.run();
+                let look = theme::palette_of(&harness.ctx, true);
+                let area = harness.ctx.content_rect();
+                // The bands of LCARS and the lines of Photon are wider than any gauge.
+                let wide = harness
+                    .output()
+                    .shapes
+                    .iter()
+                    .any(|shape| match &shape.shape {
+                        egui::Shape::Rect(rect) => {
+                            rect.fill == look.critical && rect.rect.width() > area.width() / 3.0
+                        }
+                        egui::Shape::LineSegment { points, stroke } => {
+                            let width = (points[1].x - points[0].x).abs();
+                            stroke.color == look.critical && width > area.width() / 3.0
+                        }
+                        _ => false,
+                    });
+                let expected = full_up && theme != Theme::Helix;
+                assert_eq!(wide, expected, "{theme:?} at {cpu}");
+            }
+        }
+    }
+
+    #[test]
     fn preferences_apply_when_saved_and_not_when_cancelled() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         for (button, theme) in [("Cancel", Theme::System), ("Save", Theme::Copper)] {
@@ -2511,6 +2545,35 @@ mod tests {
     }
 
     #[test]
+    fn screen_readers_get_rows_as_items_and_hear_what_is_selected() {
+        let mut harness = harness(vec![full(0.0, programs())]);
+        harness.run_steps(3);
+        let rows = |harness: &Harness<'_, App>| {
+            let rows = harness.get_all_by_role(Role::ListItem);
+            let rows = rows.map(|row| {
+                let row = row.accesskit_node();
+                let texts = (row.label().unwrap(), row.description().unwrap());
+                (texts, row.is_selected() == Some(true))
+            });
+            rows.collect::<Vec<_>>()
+        };
+        let before = rows(&harness);
+        assert!(before.iter().all(|(_, selected)| !selected));
+        let ((name, readings), _) = &before[0];
+        assert!(name.contains(" · PID "), "{name}");
+        assert!(readings.starts_with("CPU "), "{readings}");
+        harness.key_press(Key::ArrowDown);
+        harness.run_steps(3);
+        let chosen = rows(&harness).into_iter().filter(|(_, selected)| *selected);
+        assert_eq!(chosen.count(), 1);
+        let live = |node: &egui_kittest::Node<'_>| {
+            node.accesskit_node().live() == egui::accesskit::Live::Polite
+        };
+        let said = harness.get_all_by_role(Role::Label).filter(live);
+        assert_eq!(said.count(), 2, "the name and the details");
+    }
+
+    #[test]
     fn keys_and_a_double_click_work_on_rows() {
         let mut harness = harness(vec![full(0.0, programs())]);
         harness.run_steps(3);
@@ -3113,7 +3176,7 @@ mod tests {
         let selected =
             |harness: &Harness<'static, App>| harness.state().history.as_ref().unwrap().selected();
         assert_eq!(selected(&harness), Some(60.0));
-        harness.get_by_label("CPU, whole machine");
+        harness.get_by_role_and_label(Role::ListItem, "CPU, whole machine");
         // The machine and the only program.
         assert_eq!(harness.query_all_by_label("+8.5%").count(), 2);
         harness.get_by_label("Next").click();

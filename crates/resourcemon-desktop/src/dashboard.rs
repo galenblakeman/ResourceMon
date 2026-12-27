@@ -25,11 +25,11 @@ use crate::{
     rail,
     resources::{Devices, Resource, Row},
     settings::{HISTORY_MINUTES, PROCESS_TOP, Settings},
-    theme,
+    theme::{self, Palette},
     tour::{self, Place},
     widgets::{
-        Check, Draw, as_block, block, choose, chosen, collapse, dialog_open, icon_button,
-        magnifier, picture_button, search_button, tab,
+        Check, Draw, Unit, announced, as_block, block, choose, chosen, collapse, dialog_open,
+        icon_button, magnifier, picture_button, search_button, tab,
     },
 };
 use crate::{lang::tr, tf};
@@ -112,7 +112,9 @@ impl App {
         let strip = ui.scope_builder(UiBuilder::new().max_rect(rest), |ui| self.gauge_strip(ui));
         let gauges = rest.with_max_y(strip.response.rect.bottom());
         tour::place(ui.ctx(), Place::Gauges, gauges);
-        let (accent, behind) = (palette.accent, palette.background);
+        let (accent, behind) = (self.accent(&palette), palette.background);
+        let alert = accent != palette.accent;
+        let colors = if alert { [accent; 4] } else { colors };
         rail::bands(ui.painter(), column, gauges, colors, accent, behind);
         rest.min.y = gauges.bottom() + rail::BANDS;
         ui.scope_builder(UiBuilder::new().max_rect(rest), |ui| {
@@ -120,9 +122,27 @@ impl App {
         });
     }
 
+    /// The color of what is around the chart and the lists, which can be that of an alert.
+    fn accent(&self, palette: &Palette) -> Color32 {
+        let frames = palette.design.alert.is_some_and(|alert| alert.frames);
+        let latest = self.readings.latest().filter(|_| frames);
+        let critical = latest.is_some_and(|sample| {
+            let shown = self.devices.shown();
+            let mut shown = shown.filter(|one| self.devices.unit(*one) != Unit::Rate);
+            shown
+                .any(|one| palette.alert(self.devices.value(one, sample)) == Some(palette.critical))
+        });
+        if critical {
+            palette.critical
+        } else {
+            palette.accent
+        }
+    }
+
     /// The chart and the lists. `column` is where their choices have a place on the left, if they have one.
     fn sections(&mut self, ui: &mut Ui, column: Option<egui::Rangef>) {
         let area = ui.available_rect_before_wrap();
+        let accent = self.accent(&theme::palette(ui));
         let settings = &mut self.store.settings;
         let heights = split(area.height(), settings);
         if !settings.chart_collapsed && !settings.activity_collapsed {
@@ -136,8 +156,8 @@ impl App {
         let activity = Rect::from_min_max(pos2(area.left(), area.bottom() - heights[1]), area.max);
         let beside = |area: Rect| Some(Rect::from_x_y_ranges(column?, area.y_range()));
         let (left, below) = (beside(chart).map(rail::below_band), beside(activity));
-        framed(ui, chart, |ui| self.chart(ui, left));
-        framed(ui, activity, |ui| self.activity(ui, below));
+        framed(ui, chart, accent, |ui| self.chart(ui, left));
+        framed(ui, activity, accent, |ui| self.activity(ui, below));
     }
 
     pub fn gauge_strip(&mut self, ui: &mut Ui) {
@@ -491,7 +511,10 @@ impl App {
                     let button = picture_button(ui, pause, picture, [false; 3]);
                     toggled |= button.on_hover_text(hint).clicked();
                 }
-                ui.add(egui::Label::new(RichText::new(status).small()).truncate());
+                if !status.is_empty() {
+                    let status = egui::Label::new(RichText::new(status).small());
+                    announced(&ui.add(status.truncate()));
+                }
             });
         });
         let history = &mut self.readings.history;
@@ -909,7 +932,7 @@ fn grip(ui: &Ui, handle: Rect, active: bool) {
 }
 
 /// Shows the chart or the lists in the frame that the theme has for them.
-fn framed(ui: &mut Ui, area: Rect, contents: impl FnOnce(&mut Ui)) {
+fn framed(ui: &mut Ui, area: Rect, accent: Color32, contents: impl FnOnce(&mut Ui)) {
     const CUT: u8 = 12;
     let palette = theme::palette(ui);
     let frames = palette.design.frames;
@@ -920,6 +943,10 @@ fn framed(ui: &mut Ui, area: Rect, contents: impl FnOnce(&mut Ui)) {
             let window = ui.ctx().content_rect().bottom();
             area.max.y = area.max.y.min(window - 6.0).max(area.min.y);
             if !palette.has_picture() {
+                // One around cut corners would fill what is cut off.
+                let halo = palette.halo().filter(|_| frames == Frames::Brackets);
+                ui.painter()
+                    .extend(halo.map(|halo| halo.as_shape(area, 0).into()));
                 ui.painter().rect_filled(area, 0, palette.card);
             }
             area
@@ -927,7 +954,7 @@ fn framed(ui: &mut Ui, area: Rect, contents: impl FnOnce(&mut Ui)) {
     };
     ui.scope_builder(UiBuilder::new().max_rect(area), contents);
     if frames == Frames::Edge {
-        let line = Stroke::new(2.0, palette.accent);
+        let line = Stroke::new(2.0, accent);
         ui.painter().hline(area.x_range(), area.top() + 1.0, line);
     }
     if frames == Frames::Brackets {
@@ -936,7 +963,7 @@ fn framed(ui: &mut Ui, area: Rect, contents: impl FnOnce(&mut Ui)) {
         let faint = Stroke::new(1.0, palette.border);
         ui.painter().rect_stroke(area, 0, faint, inside);
         let area = area.shrink(0.75);
-        let line = Stroke::new(1.5, palette.accent);
+        let line = Stroke::new(1.5, accent);
         for (corner, x, y) in [
             (area.left_top(), LONG, LONG),
             (area.right_top(), -LONG, LONG),

@@ -141,6 +141,8 @@ hour in detail. ResourceMon uses the internet for these things only:
 - A released copy asks GitHub once a day whether a new version is out. You can turn that off.
 - Ask AI, the network test and the network probes are off until you use them, and say what they send.
 
+The [privacy policy](docs/PRIVACY.md) lists what is saved, for how long, and how to delete it.
+
 ## Status
 
 Version 8.3.0. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on

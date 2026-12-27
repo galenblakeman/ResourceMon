@@ -67,6 +67,7 @@ PackageName: ResourceMon
 PackageUrl: $page
 License: MIT
 LicenseUrl: $page/blob/v$version/LICENSE
+PrivacyUrl: $page/blob/main/docs/PRIVACY.md
 ShortDescription: $about
 Tags:
 - cli

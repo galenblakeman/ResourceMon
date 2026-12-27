@@ -132,9 +132,10 @@ pub struct Review {
     /// The right edge while paused, in elapsed seconds.
     until: Option<f64>,
     selected: Option<f64>,
-    /// The program that each color of the Top processes chart and each place in Program usage stands for. It
-    /// keeps it while it stays among them.
+    /// The program that each color of the Top processes chart stands for. It keeps it while it stays among them.
     slots: [Option<Arc<str>>; TOP],
+    /// The same for each place in Program usage.
+    places: [Option<Arc<str>>; flow::MOST],
     /// Whether the chart should take the keyboard focus.
     focus: bool,
 }
@@ -1083,7 +1084,7 @@ impl<'a> Chart<'a> {
         let parts = self.history.unbroken(plot.from, plot.to);
         parts
             .iter()
-            .flat_map(|part| part.split(|sample| !ranks(sample, key)))
+            .flat_map(|part| part.split(|sample| !sample.apps.knows(key)))
             .filter(|part| !part.is_empty())
             .map(|part| {
                 let column = |sample: &&SystemSample| (plot.x(sample.elapsed) / COLUMN).floor();
@@ -1282,7 +1283,7 @@ impl<'a> Chart<'a> {
                     Some((self.slot_color(slot), title, value))
                 });
                 let rest = (self.palette.weak, others(Some(sample), slots), rest);
-                let known = ranks(sample, key);
+                let known = sample.apps.knows(key);
                 named
                     .chain([rest])
                     .map(|(color, name, value)| {
@@ -1692,7 +1693,7 @@ impl Trace<'_> {
 }
 
 /// Gives the best programs a place each. Those that had one before keep it.
-fn keep(slots: &mut [Option<Arc<str>>; TOP], best: &[&Arc<str>]) {
+fn keep(slots: &mut [Option<Arc<str>>], best: &[&Arc<str>]) {
     for slot in slots.iter_mut() {
         if !slot.as_ref().is_some_and(|name| best.contains(&name)) {
             *slot = None;
@@ -1796,13 +1797,6 @@ fn scale(peak: f64) -> f64 {
         .map(|step| step * magnitude)
         .find(|scale| *scale >= peak)
         .unwrap_or(peak)
-}
-
-/// Whether a sample knows what programs used. Without a list of processes it does not.
-fn ranks(sample: &SystemSample, key: SortKey) -> bool {
-    let apps = &sample.apps;
-    let mut apps = apps.top.iter().chain(&apps.rest);
-    apps.any(|app| app.value(key).is_some())
 }
 
 /// Names the processes of a sample that have no color of their own, with their number.
@@ -2417,23 +2411,39 @@ mod tests {
 
     #[test]
     fn flow_leads_to_the_busiest_programs_at_every_height() {
-        let process = |index: u16| resourcemon_core::ProcessSample {
+        let process = |index: u16, received| resourcemon_core::ProcessSample {
             name: format!("program {index}").into(),
             usage: resourcemon_core::Usage {
-                cpu: Some(f32::from(index)),
+                received,
+                cpu: Some(f32::from(index) / 2.0),
+                // History keeps the eight busiest for each reading, so these are the others.
+                memory: Some(u64::from(13 - index)),
                 ..Default::default()
             },
             ..Default::default()
         };
-        let processes: Vec<_> = (1..=7).map(process).collect();
-        let mut sample = SystemSample {
-            apps: resourcemon_core::Apps::new(&processes),
-            ..Default::default()
+        let history = |received| {
+            let processes = (1..=12).map(|index| process(index, received));
+            let mut sample = SystemSample {
+                apps: resourcemon_core::Apps::new(&processes.collect::<Vec<_>>()),
+                ..Default::default()
+            };
+            sample.cpu.total = Some(40.0);
+            let mut history = History::new(Duration::from_secs(60));
+            history.push(sample, Duration::from_secs(1));
+            history
         };
-        sample.cpu.total = Some(40.0);
-        let mut history = History::new(Duration::from_secs(60));
-        history.push(sample, Duration::from_secs(1));
-        for (height, programs) in [(400.0, 5), (150.0, 5), (90.0, 2), (45.0, 0), (20.0, 0)] {
+        let cases = [
+            (500.0, 10, None),
+            (500.0, 10, Some(1e6)),
+            (150.0, 5, None),
+            (120.0, 4, None),
+            (90.0, 2, None),
+            (45.0, 0, None),
+            (20.0, 0, None),
+        ];
+        for (height, programs, received) in cases {
+            let history = history(received);
             let show = |ui: &mut Ui| {
                 let chart = Chart {
                     history: &history,
@@ -2457,19 +2467,17 @@ mod tests {
                 .filter(|(text, _)| text.starts_with("program"))
                 .collect();
             assert!(named.len() >= programs, "{height}: {all:?}");
-            assert!(!all.iter().any(|(text, _)| text == "Network"), "{all:?}");
+            // Only if it is known what programs received.
+            let network = all.iter().any(|(text, _)| text == "Network");
+            assert_eq!(network, received.is_some(), "{all:?}");
+            let level = all.iter().any(|(text, _)| text == "40.0%");
+            assert!(level || height < 120.0, "{height}: {all:?}");
             if height > 300.0 {
                 let names: Vec<&str> = named.iter().map(|(text, _)| &**text).collect();
-                let best = [
-                    "program 7",
-                    "program 6",
-                    "program 5",
-                    "program 4",
-                    "program 3",
-                ];
+                let best: Vec<_> = (3..=12).rev().map(|one| format!("program {one}")).collect();
                 assert_eq!(names, best);
-                // Of the 40%, 25 are theirs. Memory has no reading.
-                for text in ["CPU 7%", "CPU 15%", "40.0%", format::MISSING] {
+                // Of the 40%, 37.5 are theirs. Memory has no reading.
+                for text in ["CPU 6%", "40.0%", format::MISSING] {
                     assert!(all.iter().any(|(one, _)| one == text), "{text}: {all:?}");
                 }
             }
@@ -2483,12 +2491,12 @@ mod tests {
                 use egui_kittest::kittest::Queryable;
                 harness.hover_at(named[0].1.center());
                 harness.run();
-                harness.get_by_label("CPU  7.0%");
+                harness.get_by_label("CPU  6.0%");
                 let level = all.iter().find(|(text, _)| text == "40.0%").unwrap();
                 harness.hover_at(level.1.center());
                 harness.run();
                 harness.get_by_label("CPU  40.0%");
-                harness.get_by_label("Everything else  15.0%");
+                harness.get_by_label("Everything else  2.5%");
             }
         }
     }

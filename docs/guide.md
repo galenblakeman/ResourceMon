@@ -80,9 +80,13 @@ Compare resources over time.
 "Overlay" puts everything in one chart, "Focus" shows one resource with its scale and temperature, and "Temperature"
 compares what the sensors say.
 
-"Program usage" leads from the processor, memory, disks and GPU to the five programs that use most of them: on average
-over the time shown, or at the moment that you chose. A full bar is all of a resource. No system tells how busy a program
-keeps a disk, so that part is an estimate from what each program reads and writes, also over the network.
+"Program usage" leads from the processor, memory, disks and GPU to the programs that use most of them, up to ten if
+the chart is tall enough: on average over the time shown, or at the moment that you chose. A full bar is all of a
+resource. No system tells how busy a program keeps a disk, so that part is an estimate from what each program reads and
+writes, also over the network.
+
+With the background service, "Program usage" shows the network too. A full bar is then the speed of its link, which an
+internet connection may never reach.
 
 After you choose a moment, the lists show that moment: services and connections for the last two minutes, and usage for as
 long as the chart is. History keeps only the busiest programs of each moment, so usage adds up the rest as "Other

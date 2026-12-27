@@ -9,7 +9,7 @@ use crate::{ProcessSample, SortKey, Usage};
 /// How many programs a sample keeps for each reading. The rest are added up.
 const KEPT: usize = 8;
 
-/// The readings that history keeps for programs.
+/// The readings that history keeps for programs, besides the network.
 const KEYS: [SortKey; 5] = [
     SortKey::Cpu,
     SortKey::Gpu,
@@ -27,6 +27,9 @@ pub struct App {
     /// In the order of [`KEYS`]. Not a number means unavailable.
     #[serde(with = "values")]
     values: [f32; KEYS.len()],
+    /// Received and sent. Not one of the values, so that versions before and after this one read each other's recordings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    network: Option<f32>,
 }
 
 /// The busiest programs of one sample, and what all others add up to.
@@ -57,8 +60,11 @@ mod values {
 
 impl App {
     pub fn value(&self, key: SortKey) -> Option<f64> {
-        let index = KEYS.iter().position(|kept| *kept == key)?;
-        Some(f64::from(self.values[index])).filter(|value| value.is_finite())
+        let value = match key {
+            SortKey::Network => self.network?,
+            _ => self.values[KEYS.iter().position(|kept| *kept == key)?],
+        };
+        Some(f64::from(value)).filter(|value| value.is_finite())
     }
 }
 
@@ -103,11 +109,17 @@ pub fn group(processes: &[ProcessSample]) -> Vec<(Usage, Vec<usize>)> {
 }
 
 impl Apps {
+    /// Whether it is known what programs used. Without a list of processes it is not.
+    pub fn knows(&self, key: SortKey) -> bool {
+        let mut apps = self.top.iter().chain(&self.rest);
+        apps.any(|app| app.value(key).is_some())
+    }
+
     pub fn new(processes: &[ProcessSample]) -> Self {
         let groups = group(processes);
         let mut kept = vec![false; groups.len()];
         let mut order: Vec<usize> = Vec::with_capacity(groups.len());
-        for key in KEYS {
+        for key in KEYS.into_iter().chain([SortKey::Network]) {
             let value = |index: &usize| key.value(&groups[*index].0).unwrap_or(0.0);
             order.clear();
             order.extend((0..groups.len()).filter(|index| value(index) > 0.0));
@@ -123,6 +135,7 @@ impl Apps {
             name,
             processes: processes as u32,
             values: KEYS.map(|key| key.value(usage).map_or(f32::NAN, |value| value as f32)),
+            network: usage.network().map(|value| value as f32),
         };
         let mut top = Vec::new();
         let mut rest = (Usage::default(), 0);
@@ -199,5 +212,18 @@ mod tests {
         assert!((total - 199.0).abs() < 0.01);
         assert_eq!(rest.value(SortKey::Gpu), None);
         assert!(Apps::new(&[]).rest.is_none());
+    }
+
+    #[test]
+    fn programs_that_are_busy_only_on_the_network_are_kept() {
+        let mut processes: Vec<_> = (0..200)
+            .map(|pid| process(pid, &format!("p{pid}"), pid as f32 * 0.01, None))
+            .collect();
+        assert!(!Apps::new(&processes).knows(SortKey::Network));
+        (processes[0].usage.received, processes[0].usage.sent) = (Some(3e6), Some(1e6));
+        let apps = Apps::new(&processes);
+        let app = apps.top.iter().find(|app| &*app.name == "p0").unwrap();
+        assert_eq!(app.value(SortKey::Network), Some(4e6));
+        assert_eq!(app.value(SortKey::Gpu), None);
     }
 }

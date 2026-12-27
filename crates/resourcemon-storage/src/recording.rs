@@ -427,7 +427,21 @@ pub mod tests {
             interval_ms: 1_000,
             ..Default::default()
         };
-        let samples = [sample(1.0), sample(2.0)];
+        let mut samples = [sample(1.0), sample(2.0)];
+        // Without the traffic of programs, a sample looks as before it was kept.
+        assert!(
+            !serde_json::to_string(&samples[0].apps)
+                .unwrap()
+                .contains("network")
+        );
+        samples[1].apps = Apps::new(&[ProcessSample {
+            name: "chrome.exe".into(),
+            usage: Usage {
+                received: Some(4e6),
+                ..Default::default()
+            },
+            ..Default::default()
+        }]);
         header.save(&path, &samples).unwrap();
         assert_eq!(Header::open(&path).unwrap().reason, "CPU above 90%");
         let read = Recording::open(&path).unwrap();

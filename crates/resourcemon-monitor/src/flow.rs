@@ -27,14 +27,26 @@ impl Flow {
         for sample in samples {
             for (index, resource) in resources.iter().enumerate() {
                 let level = devices.value(*resource, sample);
-                let percent = devices.unit(*resource) == Unit::Percent;
-                let Some(level) = level.filter(|level| percent && level.is_finite()) else {
+                let network = *resource == Resource::Network;
+                // A network has a rate, which is a part of the speed of its link.
+                let scale = if network {
+                    link_share(devices, sample)
+                } else {
+                    Some(1.0)
+                };
+                let known = network || devices.unit(*resource) == Unit::Percent;
+                let level = level.zip(scale).map(|(level, scale)| level * scale);
+                let Some(level) = level.filter(|level| known && level.is_finite()) else {
                     continue;
                 };
                 let level = level.clamp(0.0, 100.0);
                 levels[index].0 += level;
                 levels[index].1 += 1;
-                let key = resource.sort_key();
+                let key = if network {
+                    SortKey::Network
+                } else {
+                    resource.sort_key()
+                };
                 let value = |app: &App| app.value(key).unwrap_or(0.0).max(0.0);
                 let apps = &sample.apps;
                 let all: f64 = apps.top.iter().chain(&apps.rest).map(value).sum();
@@ -47,7 +59,8 @@ impl Flow {
                     // An estimate: no system tells how busy a program keeps a disk, and its I/O is not only that of disks.
                     SortKey::Io => most,
                     SortKey::Memory => most.min(100.0 / sample.memory.total as f64),
-                    _ => most.min(1.0),
+                    // Programs also have what they receive and send within this computer.
+                    _ => most.min(scale.unwrap_or(1.0)),
                 };
                 for app in apps.top.iter().filter(|app| value(app) > 0.0) {
                     let parts = programs.entry(&app.name);
@@ -78,9 +91,17 @@ impl Flow {
     }
 }
 
+/// The percentage of a link that one byte per second is. `None` without a known speed, or if nobody tells the traffic of
+/// programs, which only the background service can.
+fn link_share(devices: &Devices, sample: &SystemSample) -> Option<f64> {
+    let link = devices.network(sample)?.link_bits_per_second?;
+    let known = link > 0 && sample.apps.knows(SortKey::Network);
+    known.then_some(800.0 / link as f64)
+}
+
 #[cfg(test)]
 mod tests {
-    use resourcemon_core::{Apps, DiskSample, ProcessSample, Usage};
+    use resourcemon_core::{Apps, DiskSample, NetworkSample, ProcessSample, Usage};
 
     use super::*;
 
@@ -130,7 +151,7 @@ mod tests {
             40.0,
             &[("a", 10.0, 600, 3e6), ("b", 20.0, 200, 1e6)],
         )]);
-        // A network has no percentage.
+        // There is no network here.
         assert_eq!(flow.levels, [Some(40.0), Some(40.0), Some(50.0), None]);
         // Processor time that no process has stays out. Memory that is counted twice shrinks to what is in use.
         let expected = [
@@ -154,6 +175,52 @@ mod tests {
         assert_eq!(flow.levels[0], Some(30.0));
         assert_eq!(flow.programs[0], ("a".into(), vec![20.0, 0.0, 0.0, 0.0]));
         assert_eq!(flow.programs[1], ("b".into(), vec![5.0, 0.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_network_is_a_part_of_its_link() {
+        let with = |programs: &[(&str, f64, f64)]| {
+            let processes = programs.iter().map(|(name, received, sent)| ProcessSample {
+                name: (*name).into(),
+                usage: Usage {
+                    received: Some(*received),
+                    sent: Some(*sent),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            let mut one = sample(0.0, &[]);
+            one.apps = Apps::new(&processes.collect::<Vec<_>>());
+            one.networks = vec![NetworkSample {
+                receive: Some(30e6),
+                transmit: Some(10e6),
+                link_bits_per_second: Some(1_000_000_000),
+                ..Default::default()
+            }];
+            one
+        };
+        let close = |flow: &Flow, name: &str, value: f64| {
+            let (_, parts) = flow
+                .programs
+                .iter()
+                .find(|(one, _)| &**one == name)
+                .unwrap();
+            assert!((parts[3] - value).abs() < 0.001, "{name}: {parts:?}");
+        };
+        // The busier direction is 240 of 1,000 Mbit/s. Both directions of programs add up to no more than that.
+        let busy = flow(&[with(&[("a", 25e6, 5e6), ("b", 5e6, 5e6)])]);
+        assert!((busy.levels[3].unwrap() - 24.0).abs() < 0.001);
+        close(&busy, "a", 18.0);
+        close(&busy, "b", 6.0);
+        // What no program has stays out.
+        close(&flow(&[with(&[("a", 10e6, 0.0)])]), "a", 8.0);
+        // Not zero without a speed or without the service.
+        let mut unknown = with(&[("a", 1e6, 0.0)]);
+        unknown.networks[0].link_bits_per_second = None;
+        assert_eq!(flow(&[unknown]).levels[3], None);
+        let mut alone = with(&[]);
+        alone.apps = sample(0.0, &[("a", 1.0, 1, 1.0)]).apps;
+        assert_eq!(flow(&[alone]).levels[3], None);
     }
 
     #[test]

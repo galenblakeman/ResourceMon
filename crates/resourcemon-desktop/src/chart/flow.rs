@@ -1,6 +1,7 @@
 //! The Program usage chart: bands lead from each resource to the programs that use it. It has no time axis.
 
 use eframe::egui::{Align2, Color32, Rect, Response, RichText, Shape, Stroke, Ui, pos2, vec2};
+use resourcemon_core::{SortKey, SystemSample};
 use resourcemon_monitor::flow::Flow;
 
 use super::{
@@ -15,6 +16,8 @@ const APART: f32 = 14.0;
 /// The height of one line of text, and of a name with a line below it.
 const ROW: f32 = 17.0;
 const ROWS: f32 = 32.0;
+/// The most programs shown on their own.
+pub(super) const MOST: usize = 10;
 
 /// What is at the right end of bands, with its part of each resource.
 struct End {
@@ -38,14 +41,20 @@ impl Chart<'_> {
         response: &Response,
         review: &mut Review,
     ) {
-        // Nothing tells the share of a network that a program uses.
+        let chosen = review.selected.and_then(|at| self.history.nearest(at));
+        // Only the background service tells what programs receive and send.
+        let traffic = |sample: &SystemSample| sample.apps.knows(SortKey::Network);
+        let traffic = match chosen {
+            Some(sample) => traffic(sample),
+            None => self.history.between(plot.from, plot.to).any(traffic),
+        };
         let shown = self.shown.iter().copied();
-        let resources: Vec<Resource> = shown.filter(|one| *one != Resource::Network).collect();
+        let shown = shown.filter(|one| *one != Resource::Network || traffic);
+        let resources: Vec<Resource> = shown.collect();
         if resources.is_empty() {
             plot.message(tr("No resource is chosen in the chart options."));
             return;
         }
-        let chosen = review.selected.and_then(|at| self.history.nearest(at));
         let flow = match chosen {
             Some(sample) => Flow::new(self.devices, &resources, std::iter::once(sample)),
             None => {
@@ -57,10 +66,13 @@ impl Chart<'_> {
 
         let height = plot.area.height();
         let names = flow.programs.iter().map(|(name, _)| name);
-        let names: Vec<_> = names.take(TOP.min((height / ROW) as usize)).collect();
-        keep(&mut review.slots, &names);
+        // More than a few only if each has room for two lines, and "Everything else" too.
+        let roomy = ((height / ROWS) as usize).saturating_sub(1);
+        let count = roomy.clamp(TOP, MOST).min((height / ROW) as usize);
+        let names: Vec<_> = names.take(count).collect();
+        keep(&mut review.places, &names);
         let mut ends: Vec<End> = Vec::new();
-        for slot in review.slots.iter().flatten() {
+        for slot in review.places.iter().flatten() {
             let program = flow.programs.iter().find(|(name, _)| name == slot);
             ends.extend(program.map(|(_, parts)| End {
                 name: shortened(self.title(slot)),
@@ -167,8 +179,8 @@ impl Chart<'_> {
                 continue;
             }
             plot.lane(&Lane {
-                // Without a width, so that no line crosses the bands.
-                area: bar.with_max_x(bar.left()),
+                // Without a width, so that no line crosses the bands. Two lines may use the room between bars.
+                area: bar.with_max_x(bar.left()).expand2(vec2(0.0, gap / 2.0)),
                 name: self.devices.name(*resource),
                 scale: Some(format::percent(level.map(|level| level as f32))),
                 color: self.palette.readout.of(*resource),

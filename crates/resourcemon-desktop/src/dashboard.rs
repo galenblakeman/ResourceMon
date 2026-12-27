@@ -10,7 +10,7 @@ use eframe::egui::{
     text_edit::TextEditState,
     vec2,
 };
-use resourcemon_core::SystemSample;
+use resourcemon_core::{SortKey, SystemSample};
 use resourcemon_monitor::reading::Reading;
 
 use crate::{
@@ -315,6 +315,9 @@ impl App {
         let ask_key = ui.ctx().format_shortcut(&ASK);
         let settings = &mut self.store.settings;
         let resources: Vec<Resource> = self.devices.shown().collect();
+        // Only the background service tells what programs receive and send.
+        let latest = self.readings.history.latest();
+        let traffic = latest.is_some_and(|sample| sample.apps.knows(SortKey::Network));
         header(ui, |ui| {
             ui.label(RichText::new(tr("Chart")).font(theme::semibold(15.0)));
             let before = (settings.chart, settings.chart_focus);
@@ -359,7 +362,7 @@ impl App {
             tour::place(ui.ctx(), Place::ChartType, both);
             egui::Popup::menu(&options)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| chart_options(ui, settings, &self.devices, &resources));
+                .show(|ui| chart_options(ui, settings, &self.devices, &resources, traffic));
             if before != (kind, focus) {
                 settings.show_chart(kind, focus);
                 settings.chart_collapsed = false;
@@ -843,8 +846,14 @@ fn captures_menu(ui: &mut Ui, captures: &Captures, on: bool, short: bool) -> Opt
     open
 }
 
-/// Which resources the chart shows.
-fn chart_options(ui: &mut Ui, settings: &mut Settings, devices: &Devices, resources: &[Resource]) {
+/// Which resources the chart shows. `traffic` is whether the network of programs is known.
+fn chart_options(
+    ui: &mut Ui,
+    settings: &mut Settings,
+    devices: &Devices,
+    resources: &[Resource],
+    traffic: bool,
+) {
     ui.set_min_width(170.0);
     ui.label(RichText::new(tr("Resources")).strong());
     if matches!(
@@ -854,8 +863,8 @@ fn chart_options(ui: &mut Ui, settings: &mut Settings, devices: &Devices, resour
         ui.label(tr("This chart does not show separate resources."));
         return;
     }
-    // Program usage has no network.
-    let without = (settings.chart == ChartKind::Flow).then_some(Resource::Network);
+    let without = settings.chart == ChartKind::Flow && !traffic;
+    let without = without.then_some(Resource::Network);
     let resources = resources.iter().filter(|one| Some(**one) != without);
     let hidden = &mut settings.chart_hidden;
     let shown = resources.clone().filter(|name| !hidden.contains(name));

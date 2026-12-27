@@ -353,6 +353,10 @@ addresses that you entered in Preferences.
 `resourcemon-mcp` lets an AI agent read what ResourceMon knows. The client starts it by itself. It never tells command
 lines, user names or paths, but it does tell the names of running programs, and the client passes them to its AI model.
 
+Under "AI agents" in Preferences, a button adds it to Claude Code or Codex, and another removes it again. The installer
+for Windows offers it too. On the command line, `resourcemon mcp add` and `resourcemon mcp remove` do the same. For another
+agent, or to do it by hand:
+
 The file is beside the app. On Windows that is `%LOCALAPPDATA%\Programs\ResourceMon\resourcemon-mcp.exe`, on Linux
 `/usr/bin/resourcemon-mcp`, and on a Mac `/Applications/ResourceMon.app/Contents/MacOS/resourcemon-mcp`.
 
@@ -366,6 +370,9 @@ For Codex:
 
 Start a new session after that, and ask why the computer is slow. Trends, history and incidents come from what the app
 saved, so the app must have run. `claude mcp remove resourcemon` or `codex mcp remove resourcemon` undoes it.
+
+Before you remove ResourceMon from a Mac or a Linux computer, remove it from the agents too, because they would go on looking
+for it. The uninstaller for Windows does that by itself.
 
 ### Updates
 

@@ -16,7 +16,10 @@ use std::{
 };
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use resourcemon_collectors::SystemCollector;
+use resourcemon_collectors::{
+    SystemCollector,
+    agents::{Agent, Entry},
+};
 use resourcemon_core::{
     Collector, Connections, Events, History, ProcessQuery, ProcessSample, Service, Snapshot,
     SortKey, Traffic, milliseconds,
@@ -133,6 +136,11 @@ enum Command {
     Background {
         #[command(subcommand)]
         change: Option<Background>,
+    },
+    /// Whether Claude Code and Codex use the MCP server, which lets them read what ResourceMon knows
+    Mcp {
+        #[command(subcommand)]
+        change: Option<Mcp>,
     },
     /// What each program used on past days, as the app saved it
     UsageHistory {
@@ -306,6 +314,22 @@ enum Background {
         /// Also delete what it recorded
         #[arg(long)]
         with_history: bool,
+    },
+}
+
+#[derive(Clone, Copy, Subcommand)]
+enum Mcp {
+    /// Add the MCP server to an agent, for all your projects. It starts the server by itself
+    Add {
+        /// claude-code or codex. Without it, all that are on this computer
+        #[arg(value_parser = agent)]
+        agent: Option<Agent>,
+    },
+    /// Remove it again. The server of another copy of ResourceMon stays
+    Remove {
+        /// claude-code or codex. Without it, all that use the server of this copy
+        #[arg(value_parser = agent)]
+        agent: Option<Agent>,
     },
 }
 
@@ -553,6 +577,7 @@ fn run(cli: &Cli) -> Result<String, String> {
             (traffic(*seconds, &asked), text::traffic)
         }
         Command::Background { change } => (background(*change), text::background),
+        Command::Mcp { change } => (mcp(*change), text::mcp),
         Command::UsageHistory {
             hours,
             days,
@@ -945,6 +970,68 @@ fn background(change: Option<Background>) -> Result<Value, String> {
 #[cfg(not(windows))]
 fn background(_: Option<Background>) -> Result<Value, String> {
     Err("ResourceMon has a background service only on Windows.".into())
+}
+
+fn agent(name: &str) -> Result<Agent, String> {
+    let found = Agent::ALL
+        .into_iter()
+        .find(|agent| agent_id(*agent) == name);
+    found.ok_or_else(|| "it is claude-code or codex".into())
+}
+
+fn agent_id(agent: Agent) -> &'static str {
+    match agent {
+        Agent::ClaudeCode => "claude-code",
+        Agent::Codex => "codex",
+    }
+}
+
+fn mcp(change: Option<Mcp>) -> Result<Value, String> {
+    let changed: Vec<(Agent, Result<(), String>)> = match change {
+        None => Vec::new(),
+        Some(Mcp::Add { agent: Some(agent) }) => vec![(agent, agent.add())],
+        Some(Mcp::Remove { agent: Some(agent) }) => vec![(agent, agent.remove())],
+        Some(Mcp::Add { agent: None }) => {
+            let there = Agent::ALL.into_iter();
+            let there = there.filter(|agent| agent.look().program.is_some());
+            let added: Vec<_> = there.map(|agent| (agent, agent.add())).collect();
+            if added.is_empty() {
+                return Err("Neither Claude Code nor Codex was found.".into());
+            }
+            added
+        }
+        Some(Mcp::Remove { agent: None }) => {
+            let ours = Agent::ALL.into_iter();
+            let ours =
+                ours.filter(|agent| matches!(agent.look().entry, Ok(Entry::Ours | Entry::Off)));
+            ours.map(|agent| (agent, agent.remove())).collect()
+        }
+    };
+    if changed.iter().any(|(_, done)| done.is_err()) {
+        // What worked too, because it stays.
+        let lines = changed.iter().map(|(agent, done)| match done {
+            Ok(()) => format!("{}: done.", agent.name()),
+            Err(problem) => format!("{problem}."),
+        });
+        return Err(lines.collect::<Vec<_>>().join("\n"));
+    }
+    let agents = Agent::ALL.map(|agent| {
+        let found = agent.look();
+        serde_json::json!({
+            "agent": agent_id(agent),
+            "name": agent.name(),
+            "installed": found.program.is_some(),
+            "server": match &found.entry {
+                Ok(Entry::Missing) => Some("missing"),
+                Ok(Entry::Ours) => Some("added"),
+                Ok(Entry::Off) => Some("off"),
+                Ok(Entry::Other(_)) => Some("another"),
+                Err(_) => None,
+            },
+            "problem": found.entry.err(),
+        })
+    });
+    Ok(report::now(serde_json::json!({ "agents": agents })))
 }
 
 fn sample(seconds: u32, pid: Option<u32>) -> Result<Value, String> {

@@ -318,6 +318,41 @@ fn the_service_and_traffic_tell_whether_they_are_there() {
 }
 
 #[test]
+fn an_agent_with_another_server_keeps_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let run = |arguments: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_resourcemon"))
+            .args(arguments)
+            .env("CLAUDE_CONFIG_DIR", folder.path())
+            .env("CODEX_HOME", folder.path())
+            .output()
+            .unwrap();
+        let [text, error] =
+            [output.stdout, output.stderr].map(|text| String::from_utf8(text).unwrap());
+        (output.status.success(), text, error)
+    };
+    let (worked, text, _) = run(&["mcp", "--json"]);
+    let answer: Value = serde_json::from_str(&text).unwrap();
+    assert!(worked);
+    assert_eq!(answer["agents"][0]["server"], "missing", "{answer}");
+    let settings = "[mcp_servers.resourcemon]\ncommand = 'other'\n";
+    let file = folder.path().join("config.toml");
+    fs::write(&file, settings).unwrap();
+    // The server is beside the program only after a build of everything, and then this is refused for its own reason.
+    assert!(!run(&["mcp", "add", "codex"]).0);
+    let (worked, _, error) = run(&["mcp", "remove", "codex"]);
+    assert!(!worked && error.contains("another server"), "{error}");
+    let (worked, text, _) = run(&["mcp", "remove"]);
+    assert!(worked && text.contains("uses another copy"), "{text}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), settings);
+    assert!(
+        run(&["mcp", "add", "emacs"])
+            .2
+            .contains("claude-code or codex")
+    );
+}
+
+#[test]
 fn without_history_a_command_says_so() {
     let folder = tempfile::tempdir().unwrap();
     let folder = folder.path();

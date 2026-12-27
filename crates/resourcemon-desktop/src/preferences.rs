@@ -21,6 +21,7 @@ use resourcemon_storage::Kinds;
 use resourcemon_monitor::{reading::Reading, update};
 
 use crate::{
+    agents::AgentsPage,
     ask::AskPage,
     background::Task,
     captures,
@@ -68,6 +69,7 @@ pub enum Section {
     Service,
     Captures,
     AskAi,
+    Agents,
     Updates,
 }
 
@@ -121,6 +123,7 @@ impl Section {
             pictures::capture,
         ),
         (Self::AskAi, mark("Ask AI"), pictures::chat),
+        (Self::Agents, mark("AI agents"), pictures::send),
         (Self::Updates, mark("Updates"), pictures::update),
     ];
 }
@@ -141,6 +144,7 @@ pub struct Preferences {
     #[cfg(windows)]
     service: crate::service::ServicePage,
     ask: AskPage,
+    agents: AgentsPage,
     section: Section,
     look: Look,
     captures: CaptureTab,
@@ -205,6 +209,7 @@ impl Preferences {
             #[cfg(windows)]
             service: Default::default(),
             ask: AskPage::default(),
+            agents: Default::default(),
             section: Section::General,
             look: Look::Charts,
             captures: CaptureTab::BuiltIn,
@@ -554,6 +559,7 @@ impl Preferences {
             Section::History => self.history(ui),
             Section::Captures => self.captures(ui, sample),
             Section::AskAi => self.ask.show(ui, &mut self.draft.ask),
+            Section::Agents => self.agents.show(ui),
             #[cfg(windows)]
             Section::Service => self.service.show(ui),
             Section::Updates => {

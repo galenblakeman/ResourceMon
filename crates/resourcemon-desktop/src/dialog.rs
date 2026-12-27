@@ -7,7 +7,7 @@ use eframe::egui::{
 
 use crate::{
     lang::tr,
-    pictures, theme,
+    pictures, theme, title as title_bar,
     widgets::{default_button, drawn_button},
 };
 
@@ -130,9 +130,10 @@ pub fn show<T>(
     smallest: [f32; 2],
     mut contents: impl FnMut(&mut Ui) -> T,
 ) -> T {
+    let above = title_bar::height(ctx);
+    let [size, smallest] = [size, smallest].map(|[width, height]| [width, height + above]);
     let mut builder = ViewportBuilder::default()
         .with_app_id("ResourceMon")
-        .with_title(title)
         .with_min_inner_size(smallest);
     let key = Id::unique(("opening", id));
     if !ctx.input(|input| input.raw.viewports.contains_key(&id)) {
@@ -150,7 +151,7 @@ pub fn show<T>(
                 .with_position((corner / place.scale).to_pos2());
         }
     }
-    ctx.show_viewport_immediate(id, builder, |ui, _| {
+    title_bar::show_window(ctx, id, title, builder, |ui| {
         let result = contents(ui);
         settle(ui.ctx(), key);
         result

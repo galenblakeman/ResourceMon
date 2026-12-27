@@ -409,9 +409,10 @@ pub fn picture_button(
     let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
-    let (mut fill, mut line, ink) = palette.button(ui, &response);
+    let (mut fill, mut line, mut ink) = palette.button(ui, &response);
     if accent && let Some([.., last]) = palette.design.blocks {
         fill = last;
+        ink = theme::on(last);
     } else if accent {
         fill = fill.lerp_to_gamma(palette.accent, 0.18);
         line = Stroke::new(1.0, palette.accent);
@@ -1008,6 +1009,33 @@ mod tests {
         narrow.get_by_label("2 pinned").hover();
         narrow.run_steps(60);
         narrow.get_by_label_contains("12.5% unattributed\nWhat");
+    }
+
+    #[test]
+    fn a_marked_button_has_text_for_its_own_color() {
+        for finish in crate::finishes::FINISHES
+            .iter()
+            .filter(|finish| finish.design.blocks.is_some())
+        {
+            let ctx = egui::Context::default();
+            let look = theme::own_look(&ctx, finish);
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                theme::with_look(ui, finish, &look, |ui| {
+                    picture_button(ui, "Ask AI", pictures::chat, [false, false, true]);
+                });
+            });
+            output.textures_delta.clear();
+            let shapes = || output.shapes.iter().map(|shape| &shape.shape);
+            let fill = shapes().find_map(|shape| match shape {
+                Shape::Rect(rect) => Some(rect.fill),
+                _ => None,
+            });
+            let ink = shapes().find_map(|shape| match shape {
+                Shape::Text(text) => text.override_text_color,
+                _ => None,
+            });
+            assert_eq!(ink, fill.map(theme::on), "{:?}", finish.theme);
+        }
     }
 
     #[test]

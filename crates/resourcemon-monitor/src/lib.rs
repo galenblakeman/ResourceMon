@@ -20,6 +20,8 @@ pub mod report;
 pub mod saved;
 pub mod settings;
 pub mod update;
+#[cfg(target_os = "macos")]
+mod update_mac;
 pub mod winmon;
 
 pub use devices::{Devices, Resource, Unit, round_up};

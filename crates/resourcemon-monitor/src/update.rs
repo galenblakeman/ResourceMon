@@ -1,9 +1,13 @@
-//! New versions, from the releases on GitHub. Only an installer that the owner's key signed is started.
+//! New versions, from the releases on GitHub. Only a package that the owner's key signed is installed.
 
-use std::{env, fs, io, path::PathBuf, time::Duration};
+use std::time::Duration;
+#[cfg(not(target_os = "macos"))]
+use std::{env, fs, io, path::PathBuf};
 
 use minisign_verify::{PublicKey, Signature};
 
+#[cfg(target_os = "macos")]
+use crate::update_mac;
 use crate::{http, lang::tr, tf};
 
 pub const PAGE: &str = "https://github.com/galenblakeman/ResourceMon/releases/latest";
@@ -15,7 +19,7 @@ fn key() -> Option<&'static str> {
     option_env!("RESOURCEMON_UPDATE_KEY").filter(|key| !key.is_empty())
 }
 const MAX_ANSWER: u64 = 1 << 20;
-const MAX_INSTALLER: u64 = 200 << 20;
+const MAX_PACKAGE: u64 = 200 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version([u32; 3]);
@@ -35,14 +39,18 @@ impl Version {
         parts.next().is_none().then_some(Self(version))
     }
 
-    /// The name of the installer for this kind of computer. Its signature has the same name.
-    fn installer(self) -> String {
+    /// The name of the package for this kind of computer. Its signature has the same name.
+    fn package(self) -> String {
         let processor = if cfg!(target_arch = "aarch64") {
             "arm64"
         } else {
             "x64"
         };
-        format!("ResourceMon-{self}-Setup-{processor}.exe")
+        if cfg!(target_os = "macos") {
+            format!("ResourceMon-{self}-macos-{processor}.zip")
+        } else {
+            format!("ResourceMon-{self}-Setup-{processor}.exe")
+        }
     }
 }
 
@@ -58,7 +66,14 @@ pub fn is_release() -> bool {
     key().is_some()
 }
 
+/// Whether [`install`] can replace this copy: only an app in a folder that the user may change.
+#[cfg(target_os = "macos")]
+pub fn installs_itself() -> bool {
+    is_release() && update_mac::app().is_some()
+}
+
 /// Whether [`install`] can replace this copy: only one that the installer for Windows put there.
+#[cfg(not(target_os = "macos"))]
 pub fn installs_itself() -> bool {
     let installed = |program: PathBuf| program.with_file_name("unins000.exe").is_file();
     cfg!(windows) && is_release() && env::current_exe().is_ok_and(installed)
@@ -86,8 +101,9 @@ fn newest(release: &[u8]) -> Option<Version> {
     Version::parse(release["tag_name"].as_str()?.strip_prefix('v')?)
 }
 
-/// Downloads the installer of a version, checks who signed it, and starts it. The caller then closes, so that its file can
-/// be replaced. With `reopen` the installer starts the app when it is done.
+/// Downloads the package of a version, checks who signed it, and installs it. On Windows that only starts the installer, and
+/// the caller then closes, so that its file can be replaced. On a Mac the new app is in place when this returns. With
+/// `reopen` the app starts again: on Windows when the installer is done, on a Mac when the caller has closed.
 pub fn install(version: Version, reopen: bool) -> Result<(), String> {
     let key = key().filter(|_| installs_itself());
     let key = key.ok_or_else(|| {
@@ -96,7 +112,7 @@ pub fn install(version: Version, reopen: bool) -> Result<(), String> {
             page = PAGE
         )
     })?;
-    let name = version.installer();
+    let name = version.package();
     let agent = http::downloads(Duration::from_secs(600));
     let get = |name: &str, limit: u64| {
         let mut answer = agent.get(format!("{FILES}/v{version}/{name}")).call()?;
@@ -105,12 +121,30 @@ pub fn install(version: Version, reopen: bool) -> Result<(), String> {
     };
     let failed = |error: ureq::Error| tf!("The update could not be downloaded: {error}", error);
     let signature = get(&format!("{name}.minisig"), MAX_ANSWER).map_err(failed)?;
-    let installer = get(&name, MAX_INSTALLER).map_err(failed)?;
-    if !signed(key, &name, &installer, &signature) {
+    let package = get(&name, MAX_PACKAGE).map_err(failed)?;
+    if !signed(key, &name, &package, &signature) {
         return Err(tr("The update is not signed by ResourceMon, and was not installed.").into());
     }
-    start(&installer, reopen)
-        .map_err(|error| tf!("The update could not be started: {error}", error))
+    put(&package, reopen)
+}
+
+#[cfg(target_os = "macos")]
+fn put(archive: &[u8], reopen: bool) -> Result<(), String> {
+    let replaced = || {
+        let app = update_mac::app().ok_or(std::io::ErrorKind::PermissionDenied)?;
+        update_mac::replace(&app, archive)?;
+        if reopen {
+            update_mac::reopen(&app)?;
+        }
+        Ok(())
+    };
+    replaced()
+        .map_err(|error: std::io::Error| tf!("The update could not be installed: {error}", error))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn put(installer: &[u8], reopen: bool) -> Result<(), String> {
+    start(installer, reopen).map_err(|error| tf!("The update could not be started: {error}", error))
 }
 
 /// The signature covers the name too. Without that, an old installer could pass as a new one.
@@ -123,6 +157,7 @@ fn signed(key: &str, name: &str, file: &[u8], signature: &[u8]) -> bool {
     })
 }
 
+#[cfg(not(target_os = "macos"))]
 fn start(installer: &[u8], reopen: bool) -> io::Result<()> {
     let folder = dirs::cache_dir().ok_or(io::ErrorKind::NotFound)?;
     let folder = folder.join("ResourceMon").join("updates");

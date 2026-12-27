@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Takes the pictures of the README from a release build on Windows, with real readings.
+Takes the pictures of the README and of docs/themes.md from a release build on Windows, with real readings.
 Starts its own copies with temporary settings and closes them again, and keeps the screen on meanwhile. Do some work until it
 ends, such as a build, so that the charts have something to show.
 The picture of History names a running program: look at every picture before you commit it.
@@ -10,7 +10,8 @@ cargo build --release; pwsh scripts/screenshots.ps1
 param(
     [string]$Exe = "$PSScriptRoot/../target/release/resourcemon-desktop.exe",
     [string]$Out = "$PSScriptRoot/../docs/images",
-    [string[]]$Themes = @('orbital', 'helix', 'photon', 'lcars', 'phosphor', 'phosphoramber', 'singularity', 'corona', 'solarstorm'),
+    [string[]]$Themes = @('orbital', 'helix', 'photon', 'lcars', 'phosphor', 'phosphoramber', 'singularity', 'corona', 'solarstorm',
+        'light', 'dark', 'candy', 'copper', 'crystal', 'evergreen', 'gunmetal', 'midnight', 'porcelain', 'prism', 'sapphire', 'slate', 'wildberry'),
     # Long enough to fill a chart of two minutes.
     [int]$Warmup = 135
 )

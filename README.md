@@ -39,6 +39,8 @@ Dark to Candy and Midnight, and every gauge and chart palette works in every the
 | [![Singularity](docs/images/theme-singularity.png)](docs/images/theme-singularity.png) **Singularity** | [![Corona](docs/images/theme-corona.png)](docs/images/theme-corona.png) **Corona** |
 | [![Solar Storm](docs/images/theme-solarstorm.png)](docs/images/theme-solarstorm.png) **Solar Storm** | |
 
+**[See all 22 themes](docs/themes.md)**
+
 ## Install
 
 Download a package from the [latest release](https://github.com/galenblakeman/ResourceMon/releases/latest). Each has the app, the

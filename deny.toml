@@ -12,13 +12,16 @@ targets = [
 
 [advisories]
 unmaintained = "all"
-# All four are Linux only. Replacements exist, but the crates that bring them in have not switched yet.
+# All five are Linux only. Replacements exist, but the crates that bring them in have not switched yet.
 # Remove each entry when they do: accesskit_unix to zbus 6, and winit to a sctk-adwaita that uses skrifa.
+# The last one also needs tray-icon, keyring and our own zbus to switch, all to 6.9 or later. Until then a program of
+# the same user can cut ResourceMon off from the bus. Nobody else can, because it never connects to the system bus.
 ignore = [
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser: draws the GNOME title bar text, through sctk-adwaita" },
     { id = "RUSTSEC-2026-0370", reason = "zvariant: screen reader support, through accesskit_unix" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names: screen reader support, through accesskit_unix" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: screen reader support, through accesskit_unix" },
+    { id = "RUSTSEC-2026-0724", reason = "zbus: screen readers, tray icon and API keys, only on buses of the user" },
 ]
 
 [licenses]

@@ -4407,13 +4407,16 @@ mod tests {
     fn a_tour_plays_until_someone_does_something() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.run();
-        harness.state_mut().start_tour(Topic::Charts);
-        harness.run();
+        // Each frame would add to the time, and lists that arrive meanwhile ask for more frames.
         let wait = |harness: &mut Harness<'_, App>, seconds: f64| {
-            let now = harness.ctx.input(|input| input.time);
-            harness.input_mut().time = Some(now + seconds);
-            harness.run();
+            let then = harness.ctx.input(|input| input.time) + seconds;
+            for _ in 0..4 {
+                harness.input_mut().time = Some(then);
+                harness.step();
+            }
         };
+        harness.state_mut().start_tour(Topic::Charts);
+        wait(&mut harness, 0.0);
         harness.get_by_label("1 of 5");
         wait(&mut harness, 7.0);
         harness.get_by_label("1 of 5");

@@ -348,7 +348,7 @@ were then photographed side by side, see [Looks](parity.md#looks). The themes wi
 
 ## Distribution
 
-8.0.0, 8.1.0 and 8.3.0 are on GitHub, signed and with the notices of the dependencies and fonts. The other channels are open.
+8.0.0, 8.1.0, 8.3.0 and 8.3.1 are on GitHub, signed and with the notices of the dependencies and fonts. The other channels are open.
 
 | Channel | Needs |
 | --- | --- |

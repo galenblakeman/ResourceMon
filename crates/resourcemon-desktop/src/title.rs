@@ -1,9 +1,11 @@
 //! The menus in the title bar, as in WinMon. On Windows the frame stays the one of the system, which also decides what a click
-//! on this row means. On Linux, if the user wants it, the row does what the title of the desktop would do.
+//! on this row means. On Linux, if the user wants it, the row does what the title of the desktop would do, and the app's other
+//! windows get a row like it with their name.
 
 use eframe::egui::{
     self, Color32, CursorIcon, Id, Label, Pos2, Rect, ResizeDirection, RichText, Role, Sense,
-    Stroke, TextureHandle, Ui, Vec2, ViewportCommand, WidgetInfo, pos2, vec2,
+    Stroke, TextureHandle, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId, WidgetInfo,
+    pos2, vec2,
 };
 
 use crate::{lang::tr, theme};
@@ -66,6 +68,7 @@ impl Title {
     /// Follows the preference on Linux.
     #[cfg(not(windows))]
     pub fn choose(&mut self, ctx: &egui::Context, wanted: bool) {
+        ctx.data_mut(|data| data.insert_temp(others(), wanted));
         if self.shown != wanted {
             self.shown = wanted;
             ctx.send_viewport_cmd(ViewportCommand::Decorations(!wanted));
@@ -86,17 +89,21 @@ impl Title {
         if !self.shown {
             return;
         }
-        let icon = self.icon.get_or_insert_with(|| load_icon(ui.ctx()));
-        ui.add_space(6.0);
-        ui.image((icon.id(), Vec2::splat(ICON)));
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let name = RichText::new("ResourceMon").font(theme::semibold(14.0));
-        ui.add(Label::new(name).selectable(false));
+        self.show_icon(ui, "ResourceMon");
         let version = RichText::new(env!("CARGO_PKG_VERSION"))
             .size(12.0)
             .color(theme::palette(ui).title_weak);
         ui.add(Label::new(version).selectable(false));
         ui.add_space(4.0);
+    }
+
+    fn show_icon(&mut self, ui: &mut Ui, name: &str) {
+        let icon = self.icon.get_or_insert_with(|| load_icon(ui.ctx()));
+        ui.add_space(6.0);
+        ui.image((icon.id(), Vec2::splat(ICON)));
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let name = RichText::new(name).font(theme::semibold(14.0));
+        ui.add(Label::new(name).selectable(false).truncate());
     }
 
     /// Keeps the right end of the row free for the buttons.
@@ -179,6 +186,69 @@ impl Title {
             let (hovered, held) = (response.hovered(), response.is_pointer_button_down_on());
             paint(ui, area, button, maximized, focused, hovered, held);
         }
+    }
+}
+
+/// Where the context keeps whether the app's other windows have a title of the app too.
+fn others() -> Id {
+    Id::unique("own titles")
+}
+
+/// What the title of the app adds to the height of its other windows. Nothing where the system draws it.
+pub fn height(ctx: &egui::Context) -> f32 {
+    let own = ctx.data(|data| data.get_temp(others()));
+    if own == Some(true) { HEIGHT } else { 0.0 }
+}
+
+/// Shows another window of the app, with the same title and border as the first one.
+pub fn show_window<T>(
+    ctx: &egui::Context,
+    id: ViewportId,
+    name: &str,
+    mut builder: ViewportBuilder,
+    mut contents: impl FnMut(&mut Ui) -> T,
+) -> T {
+    let own = height(ctx) > 0.0;
+    builder = builder.with_title(name);
+    if cfg!(target_os = "linux") {
+        builder = builder.with_decorations(!own);
+    }
+    ctx.show_viewport_immediate(id, builder, |ui, class| {
+        // Inside another window, as in the tests, egui draws a title.
+        if own && class != egui::ViewportClass::EmbeddedWindow {
+            show_row(ui, name);
+        }
+        contents(ui)
+    })
+}
+
+/// The title of another window, above its contents.
+fn show_row(ui: &mut Ui, name: &str) {
+    let key = Id::unique("title icon");
+    let mut title = Title {
+        shown: true,
+        ..Title::default()
+    };
+    title.icon = ui.data(|data| data.get_temp(key));
+    egui::Panel::top("window title")
+        .exact_size(HEIGHT)
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(egui::Frame::new())
+        .show(ui, |ui| {
+            let row = ui.max_rect();
+            theme::palette(ui).paint_title(&ui.painter().with_clip_rect(row), row);
+            let end = (row.right() - BUTTONS).max(row.left());
+            let left = Rect::from_min_max(row.min, pos2(end, row.bottom()));
+            // The row of the first window has this margin.
+            let inside = left.with_min_x(row.left() + 4.0);
+            let layout = egui::Layout::left_to_right(egui::Align::Center);
+            let left_part = egui::UiBuilder::new().max_rect(inside).layout(layout);
+            ui.scope_builder(left_part, |ui| title.show_icon(ui, name));
+            title.show(ui, row, [left.left(), left.right()]);
+        });
+    if let Some(icon) = title.icon {
+        ui.data_mut(|data| data.insert_temp(key, icon));
     }
 }
 
@@ -425,6 +495,38 @@ mod tests {
             harness.step();
             let sent = &harness.output().viewport_output[&egui::ViewportId::ROOT].commands;
             assert!(sent.contains(&command), "{name}: {sent:?}");
+        }
+    }
+
+    #[test]
+    fn another_window_has_its_name_and_buttons_above_its_contents() {
+        let mut themed = false;
+        let mut harness = Harness::builder()
+            .with_size([600.0, 400.0])
+            .build_ui(move |ui| {
+                if std::mem::replace(&mut themed, true) {
+                    show_row(ui, "History");
+                    ui.label("Contents");
+                } else {
+                    // They are there from the next frame.
+                    theme::install_fonts(ui.ctx());
+                }
+            });
+        harness.get_by_label("History");
+        assert!(harness.get_by_label("Contents").rect().top() >= HEIGHT);
+        harness.get_by_label("Close").click();
+        harness.step();
+        let sent = &harness.output().viewport_output[&ViewportId::ROOT].commands;
+        assert!(sent.contains(&ViewportCommand::Close), "{sent:?}");
+    }
+
+    #[test]
+    fn other_windows_follow_the_preference() {
+        let ctx = egui::Context::default();
+        assert_eq!(height(&ctx), 0.0);
+        for (own, expected) in [(true, HEIGHT), (false, 0.0)] {
+            ctx.data_mut(|data| data.insert_temp(others(), own));
+            assert_eq!(height(&ctx), expected);
         }
     }
 }

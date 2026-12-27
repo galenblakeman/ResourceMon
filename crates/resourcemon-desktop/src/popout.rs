@@ -14,7 +14,7 @@ use crate::{
     chart::{Chart, ChartKind, Review, Titles},
     format, pictures,
     resources::{Devices, Resource},
-    theme,
+    theme, title,
     widgets::{Check, Draw, announced, choose, drawn_button, told_to_close},
 };
 use crate::{lang::tr, tf};
@@ -136,17 +136,18 @@ impl PopOut {
 
     /// Shows the window. Returns whether it stays open.
     pub fn show(&mut self, ctx: &Context) -> bool {
+        let name = format!("{} - ResourceMon", self.title);
+        let above = title::height(ctx);
         let builder = ViewportBuilder::default()
             .with_app_id("ResourceMon")
-            .with_title(format!("{} - ResourceMon", self.title))
-            .with_inner_size([710.0, 450.0])
-            .with_min_inner_size([550.0, 360.0])
+            .with_inner_size([710.0, 450.0 + above])
+            .with_min_inner_size([550.0, 360.0 + above])
             .with_window_level(if self.on_top {
                 WindowLevel::AlwaysOnTop
             } else {
                 WindowLevel::Normal
             });
-        ctx.show_viewport_immediate(self.viewport(), builder, |ui, _| {
+        title::show_window(ctx, self.viewport(), &name, builder, |ui| {
             let palette = theme::palette(ui);
             let frame = Frame::new().fill(palette.surface);
             egui::CentralPanel::default().frame(frame).show(ui, |ui| {

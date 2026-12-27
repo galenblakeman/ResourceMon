@@ -46,6 +46,16 @@ Follow a spike from the chart to the program behind it.
 2. In Processes, choose CPU under "Sort by" and look at the first rows.
 3. Choose "Resume live" when you are done.
 
+### Try it: ask what was busy
+
+Let Ask AI read the last minutes, and check its answer against the readings.
+
+1. Open "Ask AI" above the chart. The first time, choose who answers in Preferences, under "Ask AI".
+2. Choose "What was busy in the last 5 minutes?" under "Suggestions", and send it. An online provider gets readings
+   only after you allow it.
+3. Compare the answer with the charts below it. "ResourceMon data used" lists what the model read.
+4. Use the buttons below the charts to see that moment in History, or a program that the answer names in Processes.
+
 ## Feature reference
 
 ### The window at a glance
@@ -55,6 +65,9 @@ the gauges down for three more rows of readings each, such as the fan, the power
 one to see what it means. On Linux and on a Mac they are those of LnxMon and MacMon: time in programs and in the system,
 memory pressure, compressed and cached memory, and what the graphics card draws. A Mac tells the fan and the power of the GPU
 only with Apple silicon.
+
+A gauge changes color when its reading is almost full, from 85% and again from 95%. In a low window, only the chart or
+the lists are open; the arrow at the right of the other one opens that instead.
 
 Preferences, under "Appearance" and "Gauges", chooses which gauges there are, in which order and in which style. There can
 be up to 12, such as the temperature of the CPU, the memory of the GPU or the power that each draws.
@@ -77,6 +90,15 @@ On Windows, starting ResourceMon again brings the running window to the front, a
 in the title bar there and on Linux; drag the window by the free room between them. On Linux you can turn that off under
 "Appearance" in Preferences. On a Mac the menus are at the top of the screen. The menu ResourceMon there has "About
 ResourceMon" and Preferences, which macOS calls Settings. Preferences are in the File menu too.
+
+### Themes and colors
+
+Choose how the window looks, in Preferences under "Appearance" and "Theme and charts".
+
+1. Choose "Browse…" beside the theme to see a picture of each. Tabs such as "Space" and "Retro" show only those of one
+   kind.
+2. "Chart palette" gives the chart other colors, in any theme. Make colors of your own under "Custom palettes".
+3. "Background picture" puts a picture of yours behind the window. Then save.
 
 ### Charts and history
 

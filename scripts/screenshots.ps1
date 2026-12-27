@@ -4,6 +4,7 @@ Takes the pictures of the README and of docs/themes.md from a release build on W
 Starts its own copies with temporary settings and closes them again, and keeps the screen on meanwhile. Do some work until it
 ends, such as a build, so that the charts have something to show.
 The picture of History names a running program: look at every picture before you commit it.
+ask-ai.png is not taken here, because it needs a chat with an answer.
 .EXAMPLE
 cargo build --release; pwsh scripts/screenshots.ps1
 #>

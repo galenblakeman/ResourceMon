@@ -23,13 +23,23 @@ Linux, written in Rust.
 
 ![The History window at a peak of the processor, with rustc.exe as the program that rose most](docs/images/history.png)
 
-There is more: a compact view, small windows that follow one program, automatic captures and alerts, CSV export, tests that
-measure your hardware, and an optional [Ask AI](docs/guide.md#ask-ai) panel.
+### Ask what was busy
+
+![Ask AI beside the chart, with the question what was busy in the last five minutes, an answer that names two compilers, and charts of the processor and the memory](docs/images/ask-ai.png)
+
+Ask in your own words. The optional [Ask AI](docs/guide.md#ask-ai) panel answers from your readings, shows the charts behind its
+answer, and leads to the moment or the program. Claude, OpenAI or a model on your own computer answers, and it is off until
+you choose one. The readings in this picture are real, and the answer is an example.
+[Try it](docs/guide.md#try-it-ask-what-was-busy) in four steps.
+
+There is more: a chart that leads from each resource to the programs that use it, up to four disks, a compact view, small
+windows that follow one program, automatic captures and alerts, CSV export, and tests that measure your hardware.
 
 ## Make it yours
 
 Nine themes have a design of their own, with their own font, gauges and way to draw the chart. Another 13 go from plain Light and
-Dark to Candy and Midnight, and every gauge and chart palette works in every theme.
+Dark to Candy and Midnight. Choose up to 12 gauges and drag them into your order. Their 24 styles and the 28 chart palettes work
+in every theme.
 
 | | |
 | --- | --- |
@@ -87,9 +97,11 @@ resourcemon history --metric disk --duration 1h
 resourcemon incidents
 resourcemon memory-growth      # running processes whose memory kept rising for hours
 resourcemon services --state running
+resourcemon traffic            # what each program receives and sends; needs the background service
 resourcemon import old.wmincident
 resourcemon usage-history --days 7
 resourcemon capture --metric cpu --limit 90 --hold 10 --duration 1h
+resourcemon capture --metric any-disk-space --limit 10 --duration 1d   # tell when a drive is almost full
 resourcemon export --kind trends --duration 7d --output trends.csv
 ```
 
@@ -122,7 +134,8 @@ its AI model.
 ## Privacy
 
 Your readings stay on your computer: one-minute averages and what each program used are
-saved there, and detailed readings only if you turn that on. The background service, if you install it, also keeps the last
+saved there, and detailed readings only if you turn that on. Ask AI also keeps your chats there, with the readings that they used.
+You can delete them in the panel. The background service, if you install it, also keeps the last
 hour in detail. ResourceMon uses the internet for these things only:
 
 - A released copy asks GitHub once a day whether a new version is out. You can turn that off.
@@ -130,7 +143,7 @@ hour in detail. ResourceMon uses the internet for these things only:
 
 ## Status
 
-Version 8.1.0. Tests pass on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
+Version 8.3.0. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
 Windows 11 x64, on a Mac with an Apple processor and on Ubuntu under X11; see
 [platforms](docs/architecture/metrics.md#platforms). The pictures above are from Windows 11.
 

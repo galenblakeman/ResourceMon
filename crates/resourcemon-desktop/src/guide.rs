@@ -100,7 +100,8 @@ fn place(topic: &str) -> Option<Place> {
         "Performance tests" => Place::Tests,
         #[cfg(windows)]
         "Background service" => Place::Preferences(Section::Service),
-        "Ask AI" => Place::Preferences(Section::AskAi),
+        "Try it: ask what was busy" | "Ask AI" => Place::Preferences(Section::AskAi),
+        "Themes and colors" => Place::Preferences(Section::Appearance),
         "Updates" => Place::Preferences(Section::Updates),
         "Language" => Place::Preferences(Section::General),
         _ => return None,

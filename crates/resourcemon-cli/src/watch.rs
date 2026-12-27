@@ -81,6 +81,8 @@ const RESOURCES: [(Resource, &str, Color); 5] = [
     (Resource::Network, "Network", Color::Indexed(170)),
     (Resource::Gpu, "GPU", Color::Indexed(80)),
 ];
+/// Columns that a panel needs.
+const PANEL: u16 = 24;
 /// Keys, and nothing else that is text.
 const ACCENT: Color = Color::Indexed(44);
 const ON: Color = Color::Indexed(71);
@@ -1558,11 +1560,18 @@ impl Monitor {
             return;
         }
         let wide = area.width >= WIDE.0 && area.height >= WIDE.1;
+        // The list needs the rows of a small terminal.
+        let room = if wide {
+            area.width / PANEL
+        } else {
+            RESOURCES.len() as u16 + area.height.saturating_sub(WIDE.1)
+        };
+        let shown = self.resources(room.into());
         let searching = self.editing.is_some() || !self.filter().is_empty();
         let rows = [
             Constraint::Length(1),
             Constraint::Length(1),
-            Constraint::Length(if wide { 7 } else { 5 }),
+            Constraint::Length(if wide { 7 } else { shown.len() as u16 }),
             Constraint::Length((self.tab != Tab::Hardware).into()),
             Constraint::Length(searching.into()),
             Constraint::Min(3),
@@ -1574,9 +1583,9 @@ impl Monitor {
         self.draw_title(frame, title);
         self.draw_tabs(frame, tabs);
         if wide {
-            self.draw_panels(frame, resources);
+            self.draw_panels(frame, resources, &shown);
         } else {
-            self.draw_lines(frame, resources);
+            self.draw_lines(frame, resources, &shown);
         }
         frame.render_widget(self.filters_line(area.width.into()), filters);
         if searching {
@@ -1649,7 +1658,7 @@ impl Monitor {
         let sample = self.shown()?;
         let devices = Devices::new(&self.settings, sample);
         let id = match resource {
-            Resource::Disk(0) => &devices.disk(resource, sample)?.id,
+            Resource::Disk(_) => &devices.disk(resource, sample)?.id,
             Resource::Network => &devices.network(sample)?.id,
             _ => return None,
         };
@@ -1664,9 +1673,29 @@ impl Monitor {
         devices.unit(resource).axis_top(values.fold(0.0, f64::max))
     }
 
-    fn draw_panels(&self, frame: &mut Frame, area: Rect) {
-        let areas: [Rect; 5] = Layout::horizontal([Constraint::Fill(1); 5]).areas(area);
-        for ((resource, name, color), area) in RESOURCES.into_iter().zip(areas) {
+    /// What the top shows, with as many of the other disks of the app as there is room for.
+    fn resources(&self, room: usize) -> Vec<(Resource, &'static str, Color)> {
+        let mut resources = RESOURCES.to_vec();
+        if let Some(sample) = self.shown() {
+            let devices = Devices::new(&self.settings, sample);
+            let others = devices
+                .shown()
+                .filter(|one| matches!(one, Resource::Disk(1..)));
+            let others = others.take(room.saturating_sub(RESOURCES.len()));
+            let (_, name, color) = RESOURCES[2];
+            resources.splice(3..3, others.map(|disk| (disk, name, color)));
+        }
+        resources
+    }
+
+    fn draw_panels(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        resources: &[(Resource, &'static str, Color)],
+    ) {
+        let areas = Layout::horizontal(vec![Constraint::Fill(1); resources.len()]).split(area);
+        for (&(resource, name, color), &area) in resources.iter().zip(areas.iter()) {
             let style = self.style(color);
             let device = self.device(resource);
             let name = device.map_or(name.into(), |device| format!("{name} ({device})"));
@@ -1729,8 +1758,13 @@ impl Monitor {
         values
     }
 
-    fn draw_lines(&self, frame: &mut Frame, area: Rect) {
-        let lines = RESOURCES.map(|(resource, name, color)| {
+    fn draw_lines(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        resources: &[(Resource, &'static str, Color)],
+    ) {
+        let lines = resources.iter().map(|&(resource, name, color)| {
             let (value, detail, share) = self.reading(resource);
             Line::from(vec![
                 Span::styled(format!("{name:8} "), self.style(color)),
@@ -1743,7 +1777,7 @@ impl Monitor {
                 ),
             ])
         });
-        frame.render_widget(Paragraph::new(lines.to_vec()), area);
+        frame.render_widget(Paragraph::new(lines.collect::<Vec<_>>()), area);
     }
 
     fn draw_tabs(&self, frame: &mut Frame, area: Rect) {
@@ -2259,6 +2293,34 @@ mod tests {
             narrow.contains("  C:") && narrow.contains("  Ethernet"),
             "{narrow}"
         );
+    }
+
+    #[test]
+    fn other_disks_come_where_there_is_room() {
+        let mut monitor = monitor(&Watch::default());
+        monitor.settings.third_disk = "E:\\".into();
+        let mut first = snapshot(1, Vec::new());
+        first.system.disks = ["C:\\", "D:\\", "E:\\"]
+            .map(|id| resourcemon_core::DiskSample {
+                id: id.into(),
+                ..Default::default()
+            })
+            .into();
+        monitor.observe(first);
+        for (width, height, disks) in [
+            (120, 24, 1),
+            (144, 24, 2),
+            (168, 24, 3),
+            (80, 24, 1),
+            (80, 25, 2),
+            (80, 40, 3),
+        ] {
+            let text = screen(&mut monitor, width, height);
+            let found = ["C:", "D:", "E:"].map(|id| text.contains(id));
+            let expected = [0, 1, 2].map(|at| at < disks);
+            assert_eq!(found, expected, "{width} x {height}: {text}");
+            assert!(text.contains("GPU") && text.contains("Network"), "{text}");
+        }
     }
 
     #[test]

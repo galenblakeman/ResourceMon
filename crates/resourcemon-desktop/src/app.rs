@@ -1510,6 +1510,7 @@ mod tests {
                 fan_rpm: Some(1_200),
                 power_percent: Some(8.25),
                 power: Some(21.4),
+                engine: Some("3D".into()),
                 clock_mhz: Some(697.2),
                 warning: Some(83.0),
                 maximum: Some(93.0),

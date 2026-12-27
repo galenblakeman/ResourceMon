@@ -257,6 +257,8 @@ pub struct GpuSample {
     pub id: Arc<str>,
     pub name: Arc<str>,
     pub usage: Option<f32>,
+    /// What the engine with that usage does, in the words of the system, such as "3D" or "VideoDecode".
+    pub engine: Option<Arc<str>>,
     pub memory_used: Option<u64>,
     pub memory_total: Option<u64>,
     /// Memory of the computer that the GPU uses besides its own.

@@ -301,6 +301,7 @@ fn check(sample: &SystemSample) -> io::Result<usize> {
         ];
         numbers.extend(all.map(|value| value.map(f64::from)));
         names.extend([&*gpu.id, &*gpu.name]);
+        names.extend(gpu.engine.as_deref());
     }
     if let Some(ProbeOutcome::Reply(milliseconds)) = sample.probe.map(|probe| probe.outcome) {
         numbers.push(Some(milliseconds));
@@ -347,7 +348,10 @@ impl Names {
         });
         let networks = sample.networks.iter_mut().map(|network| &mut network.id);
         let gpus = sample.gpus.iter_mut();
-        let gpus = gpus.flat_map(|gpu| [&mut gpu.id, &mut gpu.name]);
+        let gpus = gpus.flat_map(|gpu| {
+            let named = [&mut gpu.id, &mut gpu.name].into_iter();
+            named.chain(&mut gpu.engine)
+        });
         let apps = sample.apps.top.iter_mut().map(|app| &mut app.name);
         let zones = sample.cpu.zones.iter_mut().map(|zone| &mut zone.name);
         let board = sample.board.iter_mut().map(|sensor| &mut sensor.name);

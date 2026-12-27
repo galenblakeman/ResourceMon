@@ -74,7 +74,7 @@ pub fn resources(history: &History, devices: &Devices, from: f64, to: f64) -> St
         third_disk_temperature_celsius,\
         fourth_disk_name,fourth_disk_active_percent,fourth_disk_read_bytes_per_second,\
         fourth_disk_write_bytes_per_second,fourth_disk_response_milliseconds,\
-        fourth_disk_temperature_celsius";
+        fourth_disk_temperature_celsius,gpu_busiest_engine";
     let width = columns.split(',').count();
     let mut table = Table::new(columns);
     let mut last: Option<f64> = None;
@@ -152,6 +152,8 @@ fn resource_row(sample: &SystemSample, devices: &Devices, since: Option<String>)
         row.extend(cells(disk(at)));
         row.push(warmth(disk(at)));
     }
+    let engine = gpu.and_then(|gpu| gpu.engine.as_deref());
+    row.push(engine.map_or_else(String::new, safe));
     row
 }
 
@@ -421,6 +423,10 @@ mod tests {
             };
             sample.cpu.total = Some(12.5);
             sample.memory.standby = Some(4_096);
+            sample.gpus = vec![resourcemon_core::GpuSample {
+                engine: Some("VideoDecode".into()),
+                ..Default::default()
+            }];
             history.push(sample, Duration::from_secs(1));
         }
         history
@@ -445,6 +451,7 @@ mod tests {
         assert_eq!(rows[1][column("cpu_percent")], "12.5");
         assert_eq!(rows[1][column("memory_standby_bytes")], "4096");
         assert_eq!(rows[1][column("memory_free_bytes")], "");
+        assert_eq!(rows[1][column("gpu_busiest_engine")], "VideoDecode");
         for name in ["gpu_percent", "memory_used_bytes", "disk_active_percent"] {
             assert_eq!(rows[1][column(name)], "", "{name}");
         }

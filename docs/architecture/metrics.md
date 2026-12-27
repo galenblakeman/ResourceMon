@@ -33,6 +33,7 @@ zero.
 | GPU temperature and fan | What the driver reports, as in Task Manager | yes | AMD, the fan only | Apple silicon, the temperature only |
 | GPU power | On Windows percent of the most that the card may draw, from the driver. Not in watts: only NVIDIA's own library tells those, and it takes 19 MB of memory | yes | AMD, in watts | Apple silicon, in watts |
 | GPU clock | Of the busiest engine that draws, from the driver | yes | no | no |
+| GPU engine | What the busiest engine does, such as "3D" or "VideoDecode", in the words of Windows. None at rest | yes | no | no |
 | GPU at its temperature limit | From the temperature that the driver warns of, or else the highest one that it names | yes | no | no |
 | Disk temperature | The sensor of the whole drive, on Windows every 30 seconds | yes | no | Apple silicon, the built-in disk |
 | Disk health | Life used, spare blocks and warnings of NVMe drives | yes | no | no |

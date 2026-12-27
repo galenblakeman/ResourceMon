@@ -272,13 +272,15 @@ pub fn gpus(answer: &Value) -> String {
                 percent(&gpu["percent"]),
                 bytes(&gpu["memory_used_bytes"]),
                 bytes(&gpu["memory_total_bytes"]),
+                name(&gpu["busiest_engine"]),
             ]
         })
         .collect();
     if rows.is_empty() {
         return "No supported GPU found.\n".into();
     }
-    table(1, &["Adapter", "Use", "Memory used", "Memory"], rows)
+    let head = ["Adapter", "Use", "Memory used", "Memory", "Busiest engine"];
+    table(1, &head, rows)
 }
 
 /// What a list of connections may lack.

@@ -334,7 +334,7 @@ server. See [ADR 0014](../adr/0014-four-disks.md).
 
 - The alert "Any disk, free space" watches all drives, shown or not.
 - Incident files hold which volumes were shown, so that they open with the same disks.
-- The terminal monitor still shows the first disk only.
+- The terminal monitor shows as many of them as there is room for, and always the first.
 
 ## WinMon's keys and habits
 
@@ -345,7 +345,7 @@ were then photographed side by side, see [Looks](parity.md#looks). The themes wi
 
 ## Distribution
 
-8.0.0 is on GitHub, signed and with the notices of the dependencies and fonts. The other channels are open.
+8.0.0, 8.1.0 and 8.3.0 are on GitHub, signed and with the notices of the dependencies and fonts. The other channels are open.
 
 | Channel | Needs |
 | --- | --- |

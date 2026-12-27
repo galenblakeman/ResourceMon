@@ -793,6 +793,9 @@ fn gpu_details(gpu: &GpuSample) -> Details {
     if gpu.usage.is_none() {
         details.push((tr("Utilization"), tr("Not reported").into()));
     }
+    if let Some(engine) = &gpu.engine {
+        details.push((tr("Busiest engine"), engine.to_string()));
+    }
     if let Some(mhz) = gpu.clock_mhz {
         details.push((tr("Clock"), format::gpu_clock(mhz)));
     }
@@ -952,6 +955,7 @@ mod tests {
                 fan_rpm: Some(900),
                 power_percent: Some(49.6),
                 clock_mhz: Some(1_860.4),
+                engine: Some("3D".into()),
                 warning: Some(83.0),
                 maximum: Some(88.0),
                 ..Default::default()
@@ -1016,9 +1020,10 @@ mod tests {
         );
         let gpu = devices.details(Resource::Gpu, &info, &sample);
         assert_eq!(value(&gpu, "Clock"), "1860 MHz");
+        assert_eq!(value(&gpu, "Busiest engine"), "3D");
         assert_eq!(value(&gpu, "Fan"), "900 RPM");
         assert_eq!(value(&gpu, "Power"), "50% of the limit");
-        assert_eq!(gpu.len(), 8);
+        assert_eq!(gpu.len(), 9);
         assert!(
             !names(&gpu).contains(&"Utilization"),
             "only when it is missing"

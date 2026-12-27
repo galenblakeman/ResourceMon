@@ -260,6 +260,7 @@ fn gpu(gpu: &GpuSample) -> Value {
     json!({
         "name": name(&gpu.name),
         "percent": number(gpu.usage),
+        "busiest_engine": gpu.engine.as_deref().map(name),
         "memory_used_bytes": gpu.memory_used,
         "memory_total_bytes": gpu.memory_total,
         "shared_memory_used_bytes": gpu.memory_shared,

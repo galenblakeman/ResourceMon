@@ -1,9 +1,6 @@
 //! GPU adapters from DXGI, matched with the load that performance counters report for each.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
 use resourcemon_core::GpuSample;
 
@@ -15,13 +12,20 @@ pub fn id(luid: windows::Win32::Foundation::LUID) -> String {
     format!("{:08x}-{:08x}", luid.HighPart as u32, luid.LowPart)
 }
 
+/// An engine of a part of an adapter.
+type EngineKey = (Luid, u32, u32);
+
+struct Engine {
+    /// Summed over the processes using it.
+    load: f64,
+    /// What it does, in the words of Windows.
+    kind: Arc<str>,
+}
+
 /// Counter values for one pass, added up per adapter.
 #[derive(Default)]
 pub struct Loads {
-    /// Each engine's load, summed over the processes using it.
-    engines: HashMap<(Luid, u32, u32), f64>,
-    /// Those of them that draw.
-    graphics: HashSet<(Luid, u32, u32)>,
+    engines: HashMap<EngineKey, Engine>,
     memory: HashMap<Luid, f64>,
     shared: HashMap<Luid, f64>,
     /// Each process's busiest engine.
@@ -36,11 +40,15 @@ impl Loads {
             && let Some(adapter) = number(instance, "_phys_")
             && let Some(engine) = number(instance, "_eng_")
         {
-            let engine = (luid, adapter, engine);
-            *self.engines.entry(engine).or_default() += percent;
-            if instance.ends_with("_engtype_3D") {
-                self.graphics.insert(engine);
-            }
+            let engine = self.engines.entry((luid, adapter, engine));
+            let engine = engine.or_insert_with(|| Engine {
+                load: 0.0,
+                kind: instance
+                    .split_once("_engtype_")
+                    .map_or("", |(_, kind)| kind)
+                    .into(),
+            });
+            engine.load += percent;
         }
         if let Some(pid) = pid(instance) {
             let busiest = self.processes.entry(pid).or_default();
@@ -82,11 +90,28 @@ impl Loads {
 
     /// The part and the number of the busiest engine that draws. Its clock is the one that people mean.
     fn graphics(&self, adapter: Luid) -> Option<(u32, u32)> {
-        let engines = self.graphics.iter().filter(|(luid, ..)| *luid == adapter);
-        let load = |engine| self.engines.get(engine).copied().unwrap_or(0.0);
-        engines
-            .max_by(|a, b| load(a).total_cmp(&load(b)).then_with(|| b.cmp(a)))
-            .map(|(_, part, engine)| (*part, *engine))
+        let ((_, part, engine), _) = self.busiest(adapter, |engine| &*engine.kind == "3D")?;
+        Some((*part, *engine))
+    }
+
+    /// The first of the busiest ones, so that it does not change between equal ones.
+    fn busiest(
+        &self,
+        adapter: Luid,
+        of: impl Fn(&Engine) -> bool,
+    ) -> Option<(&EngineKey, &Engine)> {
+        self.engines
+            .iter()
+            .filter(|((luid, ..), engine)| *luid == adapter && of(engine))
+            .max_by(|(a, one), (b, other)| one.load.total_cmp(&other.load).then_with(|| b.cmp(a)))
+    }
+
+    /// What the busiest engine does. An adapter at rest has none.
+    fn kind(&self, adapter: Luid) -> Option<Arc<str>> {
+        self.busiest(adapter, |engine| {
+            engine.load > 0.0 && !engine.kind.is_empty()
+        })
+        .map(|(_, engine)| engine.kind.clone())
     }
 
     /// The busiest engine, as Task Manager shows. Engines run in parallel, so adding them could pass 100%.
@@ -94,11 +119,8 @@ impl Loads {
     /// Windows lists only engines that a process has open. An adapter it counts memory for but no engine is idle,
     /// as long as engines are being reported at all.
     fn usage(&self, adapter: Luid) -> Option<f32> {
-        self.engines
-            .iter()
-            .filter(|((luid, ..), _)| *luid == adapter)
-            .map(|(_, percent)| percent.clamp(0.0, 100.0) as f32)
-            .reduce(f32::max)
+        self.busiest(adapter, |_| true)
+            .map(|(_, engine)| engine.load.clamp(0.0, 100.0) as f32)
             .or_else(|| {
                 let idle = !self.engines.is_empty() && self.memory.contains_key(&adapter);
                 idle.then_some(0.0)
@@ -155,6 +177,7 @@ impl Adapters {
                     id: adapter.id.clone(),
                     name: adapter.name.clone(),
                     usage: loads.usage(adapter.luid),
+                    engine: loads.kind(adapter.luid),
                     memory_used: loads.memory.get(&adapter.luid).map(|bytes| *bytes as u64),
                     memory_total: adapter.memory,
                     memory_shared: loads.shared.get(&adapter.luid).map(|bytes| *bytes as u64),
@@ -357,6 +380,7 @@ mod tests {
             5.0,
         );
         assert_eq!(loads.usage(GPU), Some(0.0));
+        assert_eq!(loads.kind(GPU), None, "it is at rest");
         assert_eq!(loads.usage((0, 2)), None, "no counter knows this adapter");
     }
 
@@ -370,6 +394,7 @@ mod tests {
         }
         assert_eq!(loads.graphics(GPU), Some((0, 4)));
         assert_eq!(loads.graphics((0, 2)), None);
+        assert_eq!(loads.kind(GPU).as_deref(), Some("Copy"));
     }
 
     #[test]
@@ -393,6 +418,7 @@ mod tests {
             99.0,
         );
         assert_eq!(loads.usage(GPU), Some(55.0));
+        assert_eq!(loads.kind(GPU).as_deref(), Some("3D"));
         // A process has its own busiest engine, and one without engines is idle.
         let process = |pid| loads.process_usage(pid);
         assert_eq!(

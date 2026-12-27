@@ -149,6 +149,7 @@ struct Resources {
     gpu_name: Option<Arc<str>>,
     gpu_id: Option<Arc<str>>,
     gpu_percent: Option<f32>,
+    gpu_engine: Option<Arc<str>>,
     gpu_memory_used_bytes: Option<u64>,
     gpu_memory_total_bytes: Option<u64>,
     gpu_shared_memory_used_bytes: Option<u64>,
@@ -449,6 +450,7 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
         GpuSample {
             id: all.gpu_id.unwrap_or_else(|| name.clone()),
             usage: all.gpu_percent,
+            engine: all.gpu_engine.filter(|engine| !engine.is_empty()),
             memory_used: all.gpu_memory_used_bytes,
             memory_total: all.gpu_memory_total_bytes,
             memory_shared: all.gpu_shared_memory_used_bytes,
@@ -543,7 +545,7 @@ mod tests {
         "Resources":{"CpuTemperature":{"HardwareName":"A CPU","Celsius":90.875},"TotalMemoryBytes":1000,
             "CpuPerformanceLimitPercent":87,"ThermalZones":[{"Name":"TZ00","Celsius":27.9,"Unchanging":false}],
             "UsedMemoryBytes":600,"DiskName":"C:","DiskResponseSeconds":0.004,"DiskTemperatureCelsius":57,
-            "GpuName":"A GPU","GpuThermals":[{"Name":"A GPU","TemperatureCelsius":41.6,"FanRpm":0,"WarningCelsius":83}],
+            "GpuName":"A GPU","GpuEngine":"3D","GpuThermals":[{"Name":"A GPU","TemperatureCelsius":41.6,"FanRpm":0,"WarningCelsius":83}],
             "NetworkName":null}},"Network":null}"#;
 
     fn incident(version: u32, clocks: &[i64]) -> Vec<u8> {
@@ -579,6 +581,7 @@ mod tests {
         assert_eq!(sample.disks[0].response_ms, Some(4.0));
         assert_eq!(sample.gpus[0].temperature, Some(41.6));
         assert_eq!(sample.gpus[0].warning, Some(83.0));
+        assert_eq!(sample.gpus[0].engine.as_deref(), Some("3D"));
         assert_eq!(sample.cpu.is_limited(), Some(true));
         assert_eq!(&*sample.cpu.zones[0].name, "TZ00");
         assert!(sample.networks.is_empty());

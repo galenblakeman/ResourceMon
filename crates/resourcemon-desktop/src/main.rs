@@ -147,6 +147,14 @@ fn main() -> eframe::Result {
         .with(terminal.with_filter(wanted))
         .with(logs.as_ref().map(logs::Logs::layer))
         .init();
+    // A released copy has no console. What the message says stays out of the log, because it can quote any text.
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        if let Some(place) = panic.location() {
+            tracing::error!("failed at {place}");
+        }
+        usual(panic);
+    }));
 
     let mut store = settings::Store::open(path);
     #[cfg(windows)]
@@ -189,6 +197,7 @@ fn main() -> eframe::Result {
             )
         }),
     )
+    .inspect_err(|error| tracing::error!("the window did not open: {error}"))
 }
 
 #[cfg(test)]

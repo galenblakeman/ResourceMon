@@ -1,6 +1,6 @@
 //! The times that questions about usage cover, as whole hours since 1970. The last one is never included.
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 pub use jiff::civil::Date;
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
@@ -8,6 +8,7 @@ use resourcemon_core::milliseconds;
 use resourcemon_storage::USAGE_DAYS;
 
 const HOUR: i64 = 3_600_000;
+pub const DAY: Duration = Duration::from_secs(86_400);
 
 /// A day in the calendar of this computer, such as `2026-01-31`.
 pub fn date(text: &str) -> Result<Date, String> {

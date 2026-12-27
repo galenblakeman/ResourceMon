@@ -4,10 +4,11 @@
 use resourcemon_core::ProcessKey;
 use windows::{
     Win32::{
-        Foundation::{E_ACCESSDENIED, FILETIME, HANDLE},
+        Foundation::{E_ACCESSDENIED, FILETIME, HANDLE, STILL_ACTIVE},
         System::Threading::{
-            GetProcessTimes, IsProcessCritical, OpenProcess, PROCESS_ACCESS_RIGHTS,
-            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+            GetExitCodeProcess, GetProcessTimes, IsProcessCritical, OpenProcess,
+            PROCESS_ACCESS_RIGHTS, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+            TerminateProcess,
         },
     },
     core::{BOOL, Owned},
@@ -22,10 +23,21 @@ impl Target {
         open(key, PROCESS_TERMINATE).map(Self)
     }
 
+    /// Also succeeds if it ended by itself, for which Windows refuses.
     pub fn end(self) -> Result<(), &'static str> {
         // SAFETY: the handle is open and allows this.
-        unsafe { TerminateProcess(*self.0, 1) }.map_err(|_| "Windows refused")
+        match unsafe { TerminateProcess(*self.0, 1) } {
+            Err(_) if !has_ended(*self.0) => Err("Windows refused"),
+            _ => Ok(()),
+        }
     }
+}
+
+fn has_ended(process: HANDLE) -> bool {
+    let mut code = 0;
+    // SAFETY: the handle is open and `code` outlives the call.
+    let read = unsafe { GetExitCodeProcess(process, &mut code) };
+    read.is_ok() && code != STILL_ACTIVE.0 as u32
 }
 
 /// Opens a process. Refuses one that Windows depends on, one without permission, and another one with the same ID.
@@ -98,6 +110,17 @@ pub mod tests {
         assert!(child.try_wait().unwrap().is_none(), "it still runs");
         Target::open(key).unwrap().end().unwrap();
         assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+
+    #[test]
+    fn a_process_that_ended_meanwhile_is_no_failure() {
+        let (mut child, key) = child();
+        let target = Target::open(key).unwrap();
+        assert!(!has_ended(*target.0));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(has_ended(*target.0));
+        assert_eq!(target.end(), Ok(()));
     }
 
     #[test]

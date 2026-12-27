@@ -265,6 +265,9 @@ mod tests {
                 "{read} {written}"
             );
         }
+        // What this process did last has to be read before it is forgotten.
+        requests.read(clock()).unwrap();
+        requests.read(clock()).unwrap();
         requests.keep(|_| false);
         // Others go on using the disk, but this process does not.
         let user = (letter, std::process::id());

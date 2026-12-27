@@ -5,7 +5,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use resourcemon_core::{BoardSensorKind, DiskSample, SystemSample};
+use resourcemon_core::{BoardSensorKind, DiskSample, SystemSample, milliseconds};
 
 use crate::{
     devices::{Devices, Resource, Unit},
@@ -329,6 +329,11 @@ pub fn text(part: Part, value: f64) -> String {
     unit(part).text(value)
 }
 
+/// Seconds from `now` until a time, so negative before.
+pub fn seconds_since(time: SystemTime, now: SystemTime) -> f64 {
+    (milliseconds(time) - milliseconds(now)) as f64 / 1_000.0
+}
+
 /// A time from milliseconds since 1970.
 pub fn time(milliseconds: i64) -> SystemTime {
     let away = Duration::from_millis(milliseconds.unsigned_abs());
@@ -342,9 +347,18 @@ pub fn time(milliseconds: i64) -> SystemTime {
 
 #[cfg(test)]
 mod tests {
-    use resourcemon_core::milliseconds;
-
     use super::*;
+
+    #[test]
+    fn every_measure_can_be_asked_for_at_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let storage = resourcemon_storage::Storage::open(folder.path(), None, || {});
+        let waiting = MEASURES.map(|(key, ..)| (key, storage.trends(key, 0)));
+        for (key, trends) in waiting {
+            let answer = trends.recv_timeout(std::time::Duration::from_secs(20));
+            assert_eq!(answer, Ok(Vec::new()), "{key}");
+        }
+    }
 
     #[test]
     fn names_of_measures_are_different() {

@@ -1150,6 +1150,16 @@ pub struct Colors {
     pub light: [Color32; 7],
 }
 
+/// For themes that are dark in both modes.
+const fn same(palette: ChartPalette, name: &'static str, colors: [Color32; 7]) -> Colors {
+    Colors {
+        palette,
+        name,
+        dark: colors,
+        light: colors,
+    }
+}
+
 pub static PALETTES: [Colors; 28] = [
     Colors {
         palette: ChartPalette::Classic,
@@ -1570,10 +1580,10 @@ pub static PALETTES: [Colors; 28] = [
             hex(0x17668D),
         ],
     },
-    Colors {
-        palette: ChartPalette::Orbital,
-        name: mark("Orbital"),
-        dark: [
+    same(
+        ChartPalette::Orbital,
+        mark("Orbital"),
+        [
             hex(0xFFA04A),
             hex(0x8CCBE0),
             hex(0xE58FB0),
@@ -1582,20 +1592,11 @@ pub static PALETTES: [Colors; 28] = [
             hex(0xCDB67E),
             hex(0xC9A2F0),
         ],
-        light: [
-            hex(0xFFA04A),
-            hex(0x8CCBE0),
-            hex(0xE58FB0),
-            hex(0x5FC7AE),
-            hex(0xF0EBDD),
-            hex(0xCDB67E),
-            hex(0xC9A2F0),
-        ],
-    },
-    Colors {
-        palette: ChartPalette::Helix,
-        name: mark("Helix"),
-        dark: [
+    ),
+    same(
+        ChartPalette::Helix,
+        mark("Helix"),
+        [
             hex(0x7FE6FF),
             hex(0x6FA8FF),
             hex(0xFFC85A),
@@ -1604,20 +1605,11 @@ pub static PALETTES: [Colors; 28] = [
             hex(0xBBA8FF),
             hex(0xFF9E8A),
         ],
-        light: [
-            hex(0x7FE6FF),
-            hex(0x6FA8FF),
-            hex(0xFFC85A),
-            hex(0x58E0BC),
-            hex(0xEDF8FF),
-            hex(0xBBA8FF),
-            hex(0xFF9E8A),
-        ],
-    },
-    Colors {
-        palette: ChartPalette::Photon,
-        name: mark("Photon"),
-        dark: [
+    ),
+    same(
+        ChartPalette::Photon,
+        mark("Photon"),
+        [
             hex(0x19E3FF),
             hex(0x4C93FF),
             hex(0xFF8A2B),
@@ -1626,20 +1618,11 @@ pub static PALETTES: [Colors; 28] = [
             hex(0xFFD84D),
             hex(0xFF7FA8),
         ],
-        light: [
-            hex(0x19E3FF),
-            hex(0x4C93FF),
-            hex(0xFF8A2B),
-            hex(0xF4FCFF),
-            hex(0xCB86FF),
-            hex(0xFFD84D),
-            hex(0xFF7FA8),
-        ],
-    },
-    Colors {
-        palette: ChartPalette::Lcars,
-        name: "LCARS",
-        dark: [
+    ),
+    same(
+        ChartPalette::Lcars,
+        "LCARS",
+        [
             hex(0xFF9A3C),
             hex(0x9DB4FF),
             hex(0xFFCF87),
@@ -1648,16 +1631,7 @@ pub static PALETTES: [Colors; 28] = [
             hex(0xEE8278),
             hex(0xFFF4E2),
         ],
-        light: [
-            hex(0xFF9A3C),
-            hex(0x9DB4FF),
-            hex(0xFFCF87),
-            hex(0xCBA2F0),
-            hex(0x7FD6C9),
-            hex(0xEE8278),
-            hex(0xFFF4E2),
-        ],
-    },
+    ),
     Colors {
         palette: ChartPalette::Phosphor,
         name: mark("Phosphor"),
@@ -1702,10 +1676,10 @@ pub static PALETTES: [Colors; 28] = [
             hex(0x8A4322),
         ],
     },
-    Colors {
-        palette: ChartPalette::Singularity,
-        name: mark("Singularity"),
-        dark: [
+    same(
+        ChartPalette::Singularity,
+        mark("Singularity"),
+        [
             hex(0xFFA84A),
             hex(0xFFF3DF),
             hex(0xFF7B45),
@@ -1714,20 +1688,11 @@ pub static PALETTES: [Colors; 28] = [
             hex(0xBE8D74),
             hex(0xFFD9A8),
         ],
-        light: [
-            hex(0xFFA84A),
-            hex(0xFFF3DF),
-            hex(0xFF7B45),
-            hex(0x8CC4FF),
-            hex(0xD7A5FF),
-            hex(0xBE8D74),
-            hex(0xFFD9A8),
-        ],
-    },
-    Colors {
-        palette: ChartPalette::Corona,
-        name: mark("Corona"),
-        dark: [
+    ),
+    same(
+        ChartPalette::Corona,
+        mark("Corona"),
+        [
             hex(0x5CF0A0),
             hex(0xEAF4FF),
             hex(0xFFB36B),
@@ -1736,20 +1701,11 @@ pub static PALETTES: [Colors; 28] = [
             hex(0xA9BBB4),
             hex(0xFFE08A),
         ],
-        light: [
-            hex(0x5CF0A0),
-            hex(0xEAF4FF),
-            hex(0xFFB36B),
-            hex(0x6CC8FF),
-            hex(0xC79BFF),
-            hex(0xA9BBB4),
-            hex(0xFFE08A),
-        ],
-    },
-    Colors {
-        palette: ChartPalette::SolarStorm,
-        name: mark("Solar Storm"),
-        dark: [
+    ),
+    same(
+        ChartPalette::SolarStorm,
+        mark("Solar Storm"),
+        [
             hex(0xFF85CB),
             hex(0xFFF0FA),
             hex(0xFFBE70),
@@ -1758,14 +1714,5 @@ pub static PALETTES: [Colors; 28] = [
             hex(0xC4AEC4),
             hex(0xFFE08A),
         ],
-        light: [
-            hex(0xFF85CB),
-            hex(0xFFF0FA),
-            hex(0xFFBE70),
-            hex(0x7CCBFF),
-            hex(0x7CF2B0),
-            hex(0xC4AEC4),
-            hex(0xFFE08A),
-        ],
-    },
+    ),
 ];

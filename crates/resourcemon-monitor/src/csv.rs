@@ -339,14 +339,15 @@ pub fn usage(totals: &UsageTotals, from: Option<SystemTime>, to: Option<SystemTi
     );
     let period = [utc(from), utc(to), totals.seconds.to_string()];
     let mut programs: Vec<_> = totals.programs.iter().collect();
-    programs.sort_by(|(a, x), (b, y)| y.cpu.total_cmp(&x.cpu).then_with(|| a.cmp(b)));
+    let spent = |used: &resourcemon_core::Used| used.cpu.unwrap_or(-1.0);
+    programs.sort_by(|(a, x), (b, y)| spent(y).total_cmp(&spent(x)).then_with(|| a.cmp(b)));
     for (name, used) in programs {
         table.row(period.clone().into_iter().chain([
             safe(name),
             true.to_string(),
-            used.cpu.to_string(),
+            number(used.cpu),
             number(totals.share(used)),
-            used.io.to_string(),
+            number(used.io),
             number(used.received),
             number(used.sent),
             number(used.gpu),
@@ -536,7 +537,8 @@ mod tests {
             ..Default::default()
         };
         let used = |cpu| Used {
-            cpu,
+            cpu: Some(cpu),
+            io: Some(0.0),
             ..Default::default()
         };
         totals.programs.insert("less".into(), used(1.0));

@@ -7,14 +7,15 @@ use std::{
 };
 
 use resourcemon_core::{
-    Event, EventKind, Events, History, Metric, ProcessSample, Rule, SortKey, SystemSample, Trend,
-    milliseconds,
+    Event, EventKind, Events, History, Metric, ProcessSample, Rule, Snapshot, SortKey,
+    SystemSample, Trend, milliseconds,
 };
 use resourcemon_storage::Recording;
 use serde_json::{Value, json};
 
 use crate::{
     captures,
+    dates::DAY,
     devices::Devices,
     report::{self, Page, minute, name, number, utc},
     saved::Saved,
@@ -150,6 +151,33 @@ fn answer(source: &str, mut findings: Vec<Value>, unavailable: Vec<Metric>) -> V
         "unavailable": unavailable,
         "note": NOTE,
     })
+}
+
+/// For how many seconds to read before telling what is busy now. One reading says little.
+pub const LOOK: u32 = 5;
+
+/// What was busy in the last ten seconds, as far as they are known, and what addresses answered lately.
+pub fn present(
+    history: &History,
+    devices: &Devices,
+    last: &Snapshot,
+    saved: Option<&Saved>,
+) -> Result<Value, String> {
+    let to = history.latest().map_or(0.0, |sample| sample.elapsed);
+    let processors = last.info.logical_processors;
+    let processes = last.processes.as_deref();
+    let mut value = recorded(
+        "now",
+        history,
+        devices,
+        (to - 10.0, to),
+        processors,
+        processes,
+    )?;
+    if let Some(saved) = saved {
+        add_answers(&mut value, saved, latest_minutes(SystemTime::now()));
+    }
+    Ok(value)
 }
 
 /// What was busy between two moments. `processes` are those of now, if that is what is asked about.
@@ -377,7 +405,6 @@ fn is_offered(saved: &Saved, metric: Metric) -> bool {
 const NEARBY: Duration = Duration::from_secs(300);
 /// Without a time, failures of so many days count.
 const FAILURE_DAYS: u32 = 30;
-const DAY: Duration = Duration::from_secs(86_400);
 /// The logs are not searched further back.
 const OLDEST_DAYS: u32 = 90;
 

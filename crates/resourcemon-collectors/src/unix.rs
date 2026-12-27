@@ -34,7 +34,8 @@ pub struct Platform {
     processor_time: ProcessorTime,
     #[cfg(target_os = "macos")]
     mac: Mac,
-    programs: HashMap<ProcessKey, Arc<Program>>,
+    /// Those of the last pass. `None` for one whose file is hidden.
+    programs: HashMap<ProcessKey, Option<Arc<Program>>>,
     first_pass: bool,
     /// The bytes in a page of memory. `None` on macOS.
     page: Option<u64>,
@@ -129,11 +130,19 @@ impl Target {
     }
 
     /// Asks it to end, so that it can save its work.
-    pub fn end(self) -> Result<(), &'static str> {
+    pub fn end(mut self) -> Result<(), &'static str> {
         let process = self.0.process(self.1).ok_or(crate::ENDED)?;
-        match process.kill_with(Signal::Term) {
-            Some(true) => Ok(()),
-            _ => Err("the system did not allow it"),
+        let started = process.start_time();
+        if process.kill_with(Signal::Term) == Some(true) {
+            return Ok(());
+        }
+        // It may have ended by itself meanwhile.
+        let kind = ProcessRefreshKind::nothing().without_tasks();
+        self.0
+            .refresh_processes_specifics(ProcessesToUpdate::Some(&[self.1]), true, kind);
+        match self.0.process(self.1) {
+            Some(process) if process.start_time() == started => Err("the system did not allow it"),
+            _ => Ok(()),
         }
     }
 }
@@ -259,15 +268,16 @@ impl Platform {
                     pid: process.pid().as_u32(),
                     started: process.start_time(),
                 };
-                let program = before.remove(&key).or_else(|| {
+                let known = before.remove(&key);
+                // The first reading of a process has no time before it to compare with, and sysinfo gives zero.
+                let compared = known.is_some();
+                let program = known.flatten().or_else(|| {
                     Some(Arc::new(Program {
                         path: process.exe()?.to_string_lossy().into(),
                         ..Default::default()
                     }))
                 });
-                if let Some(program) = &program {
-                    self.programs.insert(key, program.clone());
-                }
+                self.programs.insert(key, program.clone());
                 ProcessSample {
                     key,
                     program,
@@ -277,7 +287,7 @@ impl Platform {
                         .into(),
                     private: self.page.and_then(|page| private(key.pid, page)),
                     usage: Usage {
-                        cpu: (readable && !first_pass && cpu.is_finite())
+                        cpu: (readable && compared && cpu.is_finite())
                             .then(|| cpu.clamp(0.0, 100.0)),
                         memory: readable.then(|| process.memory()),
                         read: rate(files.read_bytes),

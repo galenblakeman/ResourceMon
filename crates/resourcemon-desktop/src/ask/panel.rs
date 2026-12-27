@@ -213,8 +213,8 @@ impl AskPanel {
         }
     }
 
-    /// Takes in what came since the last frame.
-    fn receive(&mut self) {
+    /// Takes in what came since the last time, also while the panel is closed.
+    pub fn receive(&mut self) {
         while let Some((same, talk)) = &self.talk {
             let event = match talk.events.try_recv() {
                 Ok(event) => event,
@@ -256,10 +256,11 @@ impl AskPanel {
         }
     }
 
-    /// Whether the chat has text that the provider has not seen, and that would leave the computer.
+    /// Whether the chat has text that the provider has not seen, and that would leave the computer. The one that was asked
+    /// last got everything before that too.
     fn is_news(&self, provider: Provider) -> bool {
         let seen = |turn: &Turn| turn.by.starts_with(provider.name());
-        provider.is_cloud() && !self.chat.turns.iter().all(seen)
+        provider.is_cloud() && !self.chat.turns.last().is_none_or(seen)
     }
 
     fn send(&mut self, ui: &Ui, around: &Around<'_>) {
@@ -1001,6 +1002,10 @@ mod tests {
         panel.chat.turns = vec![turn("OpenAI · x")];
         panel.question = "And now?".into();
         assert!(!panel.is_news(Provider::OpenAi) && !panel.is_news(Provider::Ollama));
+        // Once the user agreed, it is not asked again before each question.
+        let mut agreed = AskPanel::default();
+        agreed.chat.turns = vec![turn("OpenAI · x"), turn("Claude · x")];
+        assert!(!agreed.is_news(Provider::Claude) && agreed.is_news(Provider::OpenAi));
         let mut harness = harness(panel, Provider::Claude);
         harness.run_steps(3);
         harness.get_by_label("OpenAI · x");

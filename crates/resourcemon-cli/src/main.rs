@@ -22,10 +22,12 @@ use resourcemon_core::{
     SortKey, Traffic, milliseconds,
 };
 use resourcemon_monitor::{
-    Devices, Monitoring, captures, csv, dates, diagnosis, format, hardware,
-    measures::{self, MEASURES, time},
+    Devices, Monitoring, captures, csv,
+    dates::{self, DAY},
+    diagnosis, format, hardware,
+    measures::{self, MEASURES, seconds_since, time},
     recent::{self, Recent, Sources, Watch},
-    report::{self, Page, UsageAsked},
+    report::{self, Page, UsageAsked, list},
     saved::{MAX_DETAIL, Saved},
     settings, update,
 };
@@ -834,11 +836,6 @@ fn record(file: Option<&Path>, seconds: u32, measure: usize) -> Result<Value, St
     Ok(report::now(value))
 }
 
-/// Seconds from `now` until a time, so negative before.
-fn seconds_since(time: SystemTime, now: SystemTime) -> f64 {
-    (milliseconds(time) - milliseconds(now)) as f64 / 1_000.0
-}
-
 /// Whole minutes since 1970, up to and with the present one.
 fn minutes(duration: Duration, now: SystemTime) -> (i64, i64) {
     let to = milliseconds(now) / 60_000 + 1;
@@ -1060,10 +1057,6 @@ fn section(part: &str) -> Result<Value, String> {
     Ok(report::section(snapshot, part))
 }
 
-fn list(live: &Snapshot) -> &[ProcessSample] {
-    live.processes.as_deref().unwrap_or_default()
-}
-
 fn processes(live: &Snapshot, chosen: &Processes) -> Value {
     let query = ProcessQuery {
         filter: chosen.filter.clone(),
@@ -1085,16 +1078,13 @@ fn first(top: usize) -> Page {
     }
 }
 
-const DAY: Duration = Duration::from_secs(86_400);
-
 fn events(days: u32) -> Result<Events, String> {
     events_between(days * DAY, Duration::ZERO)
 }
 
 /// Both are how long ago.
 fn events_between(since: Duration, until: Duration) -> Result<Events, String> {
-    resourcemon_collectors::events(since, until)
-        .ok_or("ResourceMon can read these only on Windows.".into())
+    resourcemon_collectors::events(since, until).ok_or(report::ONLY_WINDOWS.into())
 }
 
 fn slowness(
@@ -1114,17 +1104,9 @@ fn slowness(
         }
         (None, Some(file)) => diagnosis::incident(recording(file)?),
         (None, None) => {
-            let (recent, last) = collect(5, |_, _| true)?;
-            let processors = last.info.logical_processors;
-            let processes = last.processes.as_deref();
-            let devices = devices(&last);
-            let history = &recent.history;
-            let mut value =
-                diagnosis::recorded("now", history, &devices, ALL, processors, processes)?;
-            if let Ok(saved) = Saved::open() {
-                diagnosis::add_answers(&mut value, &saved, diagnosis::latest_minutes(now));
-            }
-            Ok(value)
+            let (recent, last) = collect(diagnosis::LOOK, |_, _| true)?;
+            let saved = Saved::open().ok();
+            diagnosis::present(&recent.history, &devices(&last), &last, saved.as_ref())
         }
     }
 }
@@ -1147,8 +1129,7 @@ fn failures(
 }
 
 fn connections() -> Result<Connections, String> {
-    resourcemon_collectors::connections()
-        .ok_or("ResourceMon cannot read connections on this system yet.".into())
+    resourcemon_collectors::connections().ok_or(report::NO_CONNECTIONS.into())
 }
 
 /// The processes of now, without their rates.
@@ -1194,15 +1175,13 @@ fn recording(file: &Path) -> Result<Recording, String> {
 fn incident(file: &Path, metric: Option<usize>, chosen: &At) -> Result<Value, String> {
     let recording = recording(file)?;
     let (header, history, devices) = captures::review(recording);
-    let (subject, moment) = report::subject(&header);
-    let measure = metric.unwrap_or(subject);
+    let (measure, moment) = report::subject(&header, metric);
     let at = match (chosen.at, history.latest()) {
         (Some(at), Some(last)) => {
             let time = last.time.ok_or("This incident has no times.")?;
             Some(last.elapsed + seconds_since(at, time))
         }
-        // The moment belongs to the metric it was saved for.
-        _ => moment.filter(|_| measure == subject),
+        _ => moment,
     };
     let moment = report::moment(&history, &devices, measure, at, chosen.top);
     let mut value = report::incident(&header);

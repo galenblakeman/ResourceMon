@@ -1,6 +1,10 @@
 //! Application state, menus and dialogs.
 
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 #[cfg(windows)]
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -85,11 +89,15 @@ impl Readings {
     }
 }
 
+/// How often settings are saved. Windows can end the app without a word when it shuts down.
+const SAVE: Duration = Duration::from_secs(60);
 /// The height of the longest menu.
 const MENU_ROOM: f32 = 230.0;
 
 pub struct App {
     pub store: Store,
+    /// When the settings were last saved because of the time.
+    saved: Instant,
     sampler: Sampler,
     status: SamplerStatus,
     pub readings: Readings,
@@ -215,6 +223,7 @@ impl App {
             had_focus: false,
             lost_focus: f64::NEG_INFINITY,
             backdrop: None,
+            saved: Instant::now(),
             #[cfg(windows)]
             titles: 0,
             title: Title::default(),
@@ -1322,6 +1331,18 @@ fn load_picture(ctx: &egui::Context, store: &Store) -> Option<egui::TextureHandl
     picture::load(ctx, folder, &store.settings.picture)
 }
 
+impl App {
+    /// Keeps what would be lost if the app ended now.
+    fn keep(&mut self, now: Instant) {
+        self.ask.receive();
+        // The tour changes settings only while it runs.
+        if now.duration_since(self.saved) >= SAVE && self.tour.is_none() {
+            self.saved = now;
+            self.store.save();
+        }
+    }
+}
+
 impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         // The panels cover the whole window. Anything here would tint the glass.
@@ -1338,6 +1359,7 @@ impl eframe::App for App {
             .follow(ctx, &self.store.settings.service_offered);
         self.follow_tray(ctx, _frame);
         self.remember_place(ctx);
+        self.keep(Instant::now());
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
@@ -1359,6 +1381,8 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         let (history, info) = (&self.readings.history, &self.readings.info);
         self.captures.close(history);
+        self.ask.receive();
+        self.ask.stop();
         if let Some(tour) = self.tour.take() {
             tour.end(&mut self.store.settings);
         }
@@ -3104,6 +3128,40 @@ mod tests {
         assert_eq!(harness.state().store.settings.activity, Tab::Processes);
         assert!(harness.state().process_page.selected_program().is_some());
         assert!(harness.query_by_label("gamma ×2").is_some());
+    }
+
+    #[test]
+    fn a_program_is_found_in_a_list_that_hides_it() {
+        let mut store = Store::open(None);
+        store.settings.activity = Tab::Usage;
+        store.settings.lists.usage_apps_only = true;
+        let mut harness = harness_in(store, vec![full(0.0, programs()), full(1.0, programs())]);
+        harness.run_steps(3);
+        // While another one is selected there, which has a bar of its own.
+        for name in ["beta", "alpha"] {
+            harness.state_mut().activity.look_for(Tab::Usage, name);
+            harness.state_mut().store.settings.process_top = 1;
+            harness.run_steps(4);
+            assert_eq!(harness.query_all_by_label(name).count(), 2, "{name}");
+        }
+    }
+
+    #[test]
+    fn settings_are_saved_while_the_app_runs() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        let mut harness = harness_in(Store::open(Some(path.clone())), vec![full(0.0, vec![])]);
+        harness.run_steps(3);
+        let app = harness.state_mut();
+        app.store.settings.process_top = 7;
+        app.keep(app.saved);
+        assert!(!path.exists());
+        app.keep(app.saved + SAVE);
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("process_top = 7")
+        );
     }
 
     #[test]

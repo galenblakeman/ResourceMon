@@ -30,6 +30,8 @@ mod linux;
 mod macos;
 #[cfg(target_os = "macos")]
 mod macos_readings;
+#[cfg(not(windows))]
+mod run;
 #[cfg(any(target_os = "linux", test))]
 mod sockets;
 #[cfg(target_os = "linux")]
@@ -44,7 +46,8 @@ mod platform;
 
 /// Ends all of these processes, or none if one of them must not be ended. A process that ended by itself is skipped.
 ///
-/// Returns why nothing was ended, with the process that caused it.
+/// Returns the first one that could not be ended, and why. If the system refuses only when it is told to end one, the
+/// others are ended.
 pub fn end_processes(keys: &[ProcessKey]) -> Result<(), (ProcessKey, &'static str)> {
     let mut targets = Vec::new();
     for key in keys {
@@ -57,10 +60,12 @@ pub fn end_processes(keys: &[ProcessKey]) -> Result<(), (ProcessKey, &'static st
             Err(reason) => return Err((*key, reason)),
         }
     }
+    let mut all = Ok(());
     for (key, target) in targets {
-        target.end().map_err(|reason| (key, reason))?;
+        // `and` ends this one too after a failure, and keeps the first.
+        all = all.and(target.end().map_err(|reason| (key, reason)));
     }
-    Ok(())
+    all
 }
 
 /// How much a process is preferred to others.

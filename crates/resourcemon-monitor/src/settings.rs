@@ -1,7 +1,8 @@
 //! What the user chose about collecting, watching and keeping readings. The app adds its own settings in the same file.
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write},
     ops::RangeInclusive,
     path::{Path, PathBuf},
     time::Duration,
@@ -217,7 +218,7 @@ pub fn default_path() -> Option<PathBuf> {
     }
 }
 
-/// Replaces a file in one step, so that a crash leaves either the old one or the new one.
+/// Replaces a file in one step, so that a crash or a power cut leaves either the old one or the new one.
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
@@ -225,7 +226,9 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(".tmp");
     let temporary = path.with_file_name(name);
-    let written = fs::write(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
+    let written = fs::File::create(&temporary)
+        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+        .and_then(|()| fs::rename(&temporary, path));
     if written.is_err() {
         let _ = fs::remove_file(&temporary);
     }

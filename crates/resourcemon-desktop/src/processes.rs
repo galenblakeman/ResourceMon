@@ -7,8 +7,8 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Button, Color32, Frame, Grid, Key, Label, Layout, Rect, RichText, Role,
-    ScrollArea, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
+    self, Align, Button, Color32, Frame, Key, Label, Layout, Rect, RichText, Role, Sense, Shape,
+    Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use egui_extras::{Column, TableBuilder};
 use resourcemon_collectors::Identity;
@@ -29,7 +29,7 @@ use crate::{
     theme, tour,
     widgets::{
         Check, Icons, Ranked, actions_bar, actions_strip, actions_switch, choose, common_actions,
-        default_button, dialog_open, drawn_button, filters, heading_notes, nothing_matches, pick,
+        default_button, dialog_open, filters, heading_notes, nothing_matches, pick,
         pinned_background, pinned_note, row_item, row_lines, sort_heading,
     },
 };
@@ -1060,7 +1060,7 @@ impl ProcessPage {
             }
             Action::Copy if matches!(selected, Selected::Program(_)) => {
                 let properties = properties(&selected, processes, None);
-                ui.ctx().copy_text(as_text(&properties));
+                ui.ctx().copy_text(dialog::as_text(&properties));
             }
             Action::Copy => {
                 self.identify(ui, &selected);
@@ -1118,7 +1118,7 @@ impl ProcessPage {
             let facts = result.unwrap_or_default();
             if let Some(selected) = self.copying.take() {
                 let properties = properties(&selected, processes, Some(&facts));
-                ui.ctx().copy_text(as_text(&properties));
+                ui.ctx().copy_text(dialog::as_text(&properties));
             } else if let Some(Dialog::Properties(_, place)) = &mut self.dialog {
                 *place = Some(facts);
             }
@@ -1132,29 +1132,8 @@ impl ProcessPage {
             match dialog {
                 Dialog::Properties(selected, identity) => {
                     let properties = properties(selected, processes, identity.as_ref());
-                    ui.label(RichText::new(tr("Properties")).font(theme::semibold(18.0)));
-                    ui.add_space(8.0);
-                    // Command lines can be very long.
-                    ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
-                        Grid::new("properties")
-                            .num_columns(2)
-                            .spacing([18.0, 5.0])
-                            .show(ui, |ui| {
-                                for (name, value) in &properties {
-                                    ui.label(RichText::new(*name).weak());
-                                    ui.add(Label::new(value).wrap());
-                                    ui.end_row();
-                                }
-                            });
-                    });
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if drawn_button(ui, true, tr("Copy"), pictures::copy).clicked() {
-                            ui.ctx().copy_text(as_text(&properties));
-                        }
-                        default_button(ui, tr("Close")).clicked()
-                    })
-                    .inner
+                    let copied = || dialog::as_text(&properties);
+                    dialog::properties(ui, tr("Properties"), &properties, copied)
                 }
                 Dialog::End {
                     title,
@@ -1494,13 +1473,6 @@ fn properties(
         list.push((tr("Transfers"), text));
     }
     list
-}
-
-fn as_text(properties: &[(&str, String)]) -> String {
-    let lines = properties
-        .iter()
-        .map(|(name, value)| format!("{name}: {value}\n"));
-    lines.collect()
 }
 
 /// Asks before ending processes. Returns whether to close the dialog.

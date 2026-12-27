@@ -645,10 +645,10 @@ impl<'a> Step<'a> {
             metric if !metric.has_limit() => (value >= 1.0, value < 1.0),
             metric if metric.is_space() => (value < limit, value > limit * 1.1),
             Metric::Network | Metric::ProgramNetwork | Metric::ServiceNetwork => {
-                (value > limit, value < limit * 0.9)
+                (value >= limit, value < limit * 0.9)
             }
             // Never more than half the limit, so that a low one can be left again.
-            _ => (value > limit, value < limit - (limit / 2.0).min(5.0)),
+            _ => (value >= limit, value < limit - (limit / 2.0).min(5.0)),
         };
         match (holds, clear) {
             (true, _) => Level::Holds,
@@ -777,7 +777,9 @@ mod tests {
         let new = || Rules::new(&[rule(Metric::Cpu, 90.0, 10)], Duration::ZERO);
         assert_eq!(fired(&mut new(), values(&[(9, 95.0), (5, 0.0)])), [0; 0]);
         assert_eq!(fired(&mut new(), values(&[(3, 0.0), (30, 95.0)])), [12]);
-        assert_eq!(fired(&mut new(), values(&[(30, 90.0)])), [0; 0], "at limit");
+        assert_eq!(fired(&mut new(), values(&[(30, 89.9)])), [0; 0]);
+        // Nothing passes 100%, so a rule with that limit would otherwise never fire.
+        assert_eq!(fired(&mut new(), values(&[(30, 90.0)])), [9], "at limit");
     }
 
     #[test]

@@ -1,11 +1,15 @@
 //! Opens the app's other windows in the middle of it.
 
 use eframe::egui::{
-    Context, Frame, Id, Margin, Modal, Rect, Ui, Vec2, ViewportBuilder, ViewportCommand,
-    ViewportId, pos2, vec2,
+    Context, Frame, Grid, Id, Label, Margin, Modal, Rect, RichText, ScrollArea, Ui, Vec2,
+    ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2,
 };
 
-use crate::theme;
+use crate::{
+    lang::tr,
+    pictures, theme,
+    widgets::{default_button, drawn_button},
+};
 
 /// Where the app is. In pixels, as points differ between screens.
 #[derive(Clone, Copy)]
@@ -78,6 +82,43 @@ pub fn modal(ctx: &Context, id: Id) -> Modal {
         .fill(palette.surface)
         .inner_margin(Margin::symmetric(16, 10));
     Modal::new(id).frame(frame)
+}
+
+/// A line for each name with its value.
+pub fn as_text<N: AsRef<str>>(rows: &[(N, String)]) -> String {
+    let lines = rows.iter();
+    let lines = lines.map(|(name, value)| format!("{}: {value}\n", name.as_ref()));
+    lines.collect()
+}
+
+/// Fills a dialog with names and their values, and a button that copies what `copied` gives. Returns whether to close it.
+pub fn properties<N: AsRef<str>>(
+    ui: &mut Ui,
+    title: &str,
+    rows: &[(N, String)],
+    copied: impl FnOnce() -> String,
+) -> bool {
+    ui.label(RichText::new(title).font(theme::semibold(18.0)));
+    ui.add_space(8.0);
+    // Command lines can be very long.
+    ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
+        let grid = Grid::new("properties").num_columns(2).spacing([18.0, 5.0]);
+        grid.show(ui, |ui| {
+            for (name, value) in rows {
+                ui.label(RichText::new(name.as_ref()).weak());
+                ui.add(Label::new(value).wrap());
+                ui.end_row();
+            }
+        });
+    });
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        if drawn_button(ui, true, tr("Copy"), pictures::copy).clicked() {
+            ui.ctx().copy_text(copied());
+        }
+        default_button(ui, tr("Close")).clicked()
+    })
+    .inner
 }
 
 /// Shows a window with this size in points and the smallest one. It is placed only when it opens.

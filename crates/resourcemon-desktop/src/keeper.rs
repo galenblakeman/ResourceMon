@@ -230,7 +230,7 @@ mod tests {
         for hour in [hour - 1, hour] {
             let totals = reader.usage(hour, hour + 1).unwrap();
             assert_eq!((totals.seconds, totals.busy), (2.0, 4.0));
-            assert_eq!(totals.programs[""].cpu, 2.0);
+            assert_eq!(totals.programs[""].cpu, Some(2.0));
         }
         let both = reader.usage(hour - 1, hour + 1).unwrap();
         assert_eq!(both.programs[""].processes, 1, "it is one process");

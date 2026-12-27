@@ -33,7 +33,7 @@ use resourcemon_monitor::{
     Devices, Monitoring, Resource, format, hardware,
     recent::Recent,
     recorder::Recorder,
-    report::{self, Page, SERVICE_SORTS, SORTS, USAGE_SORTS, UsageAsked},
+    report::{self, MAX_FILTER, Page, SERVICE_SORTS, SORTS, USAGE_SORTS, UsageAsked},
     saved::Saved,
     settings,
 };
@@ -51,7 +51,6 @@ const HISTORY: Duration = Duration::from_secs(30 * 60);
 /// The smallest terminal with charts beside each other.
 const WIDE: (u16, u16) = (120, 24);
 const SMALLEST: (u16, u16) = (60, 14);
-const MAX_FILTER: usize = 256;
 /// More pins than anyone sets, so that a broken file cannot fill the memory.
 const MAX_PINS: usize = 200;
 /// Programs that had a window, for lists that show only those.

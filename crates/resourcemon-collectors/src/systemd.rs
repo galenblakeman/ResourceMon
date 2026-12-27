@@ -5,16 +5,14 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    io::Read,
-    process::{Command, Stdio},
-    sync::{Mutex, PoisonError, mpsc},
-    thread,
+    process::Command,
+    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 use resourcemon_core::{EXITED, FAILED, ProcessKey, RUNNING, STOPPED, Service, StartMode};
 
-use crate::ServiceAction;
+use crate::{ServiceAction, run::run};
 
 /// Reading how services start takes systemd about a second, and it rarely changes.
 const INSTALLED_AGE: Duration = Duration::from_secs(600);
@@ -265,58 +263,20 @@ pub fn change(name: &str, action: ServiceAction, host: Option<ProcessKey>) -> Re
 
 /// What `systemctl` prints, or the first line of why it failed.
 fn systemctl(arguments: &[&str], limit: Duration) -> Result<String, String> {
-    let mut child = Command::new("systemctl")
-        .args(["--system", "--no-pager"])
-        .args(arguments)
-        .env("LC_ALL", "C")
-        // Without a terminal there, it leaves the question for a password to the desktop.
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("systemctl did not start: {error}"))?;
-    let (send, receive) = mpsc::channel();
-    // Both at once, because it waits when nobody reads one of them.
-    let output = child.stdout.take().map(|pipe| collect(pipe, send.clone()));
-    let errors = child.stderr.take().map(|pipe| collect(pipe, send));
-    let until = Instant::now() + limit;
-    for _ in 0..2 {
-        let left = until.saturating_duration_since(Instant::now());
-        if receive.recv_timeout(left).is_err() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("systemd did not answer in time".into());
-        }
+    let mut command = Command::new("systemctl");
+    command.args(["--system", "--no-pager"]).args(arguments);
+    // It has no terminal there, so it leaves the question for a password to the desktop.
+    let printed = run(&mut command, limit, MAX_OUTPUT)?;
+    if printed.succeeded {
+        return Ok(printed.text);
     }
-    let status = child.wait().map_err(|error| error.to_string())?;
-    let text = |thread: Option<thread::JoinHandle<Vec<u8>>>| {
-        let bytes = thread.and_then(|thread| thread.join().ok());
-        String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned()
-    };
-    let (output, errors) = (text(output), text(errors));
-    if status.success() {
-        return Ok(output);
-    }
-    let line = errors.lines().find(|line| !line.trim().is_empty());
+    let line = printed.errors.lines().find(|line| !line.trim().is_empty());
     let line = line.unwrap_or("systemd refused it").trim();
     Err(line
         .trim_end_matches('.')
         .chars()
         .take(300)
         .collect::<String>())
-}
-
-/// Reads everything on a thread of its own, and tells when that is done.
-fn collect(
-    pipe: impl Read + Send + 'static,
-    done: mpsc::Sender<()>,
-) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = pipe.take(MAX_OUTPUT).read_to_end(&mut bytes);
-        let _ = done.send(());
-        bytes
-    })
 }
 
 #[cfg(test)]

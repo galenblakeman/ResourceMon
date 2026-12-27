@@ -1,6 +1,9 @@
 //! Bytes per process, up to a moment that has passed.
 
-use std::{collections::HashMap, hash::Hash};
+use std::{
+    collections::{HashMap, HashSet},
+    hash::Hash,
+};
 
 /// Bytes that came in, and bytes that went out.
 pub type Bytes<K> = HashMap<K, (u64, u64)>;
@@ -12,6 +15,8 @@ pub struct Counts<K> {
     until: i64,
     before: Bytes<K>,
     after: Bytes<K>,
+    /// Those with bytes that the last reading did not give yet.
+    waiting: HashSet<K>,
 }
 
 impl<K> Default for Counts<K> {
@@ -20,6 +25,7 @@ impl<K> Default for Counts<K> {
             until: 0,
             before: HashMap::new(),
             after: HashMap::new(),
+            waiting: HashSet::new(),
         }
     }
 }
@@ -44,7 +50,9 @@ impl<K: Copy + Eq + Hash> Counts<K> {
     pub fn read(&mut self, now: i64, most: usize) -> Bytes<K> {
         let bytes = self.before.clone();
         let until = std::mem::replace(&mut self.until, now);
-        for (user, more) in std::mem::take(&mut self.after) {
+        let after = std::mem::take(&mut self.after);
+        self.waiting = after.keys().copied().collect();
+        for (user, more) in after {
             self.add(until, user, more, most);
         }
         bytes
@@ -52,7 +60,9 @@ impl<K: Copy + Eq + Hash> Counts<K> {
 
     /// Forgets users that are gone. What they did since the last reading still counts in the next.
     pub fn keep(&mut self, stays: impl Fn(&K) -> bool) {
-        self.before.retain(|user, _| stays(user));
+        let waiting = &self.waiting;
+        self.before
+            .retain(|user, _| stays(user) || waiting.contains(user));
     }
 }
 
@@ -85,8 +95,11 @@ mod tests {
         counts.add(11, 0, (5, 5), 3);
         assert_eq!(counts.read(20, 3).len(), 3);
         counts.add(21, 1, (7, 0), 3);
-        counts.keep(|_| false);
         counts.read(30, 3);
-        assert_eq!(counts.read(40, 3), HashMap::from([(1, (7, 0))]));
+        // As in the service: it ended after its last bytes, and before a reading gave them.
+        counts.keep(|_| false);
+        assert_eq!(counts.read(40, 3), HashMap::from([(1, (8, 1))]));
+        counts.keep(|_| false);
+        assert_eq!(counts.read(50, 3), HashMap::new());
     }
 }

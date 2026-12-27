@@ -9,9 +9,9 @@ use resourcemon_core::{
     App, BoardSensorKind, Connections, DiskSample, DiskUser, Endpoints, Event, EventKind, Events,
     Failure, GROWTH_BYTES, GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods,
     ProbeOutcome, Probes, ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service,
-    ServiceGroup, Signature, SortKey, StartMode, Startup, StartupApp, SystemInfo, SystemSample,
-    TRAFFIC_SPAN, Traffic, Trend, UsageTotals, Used, arrange, by_program, compare, disk_use,
-    milliseconds, port_owners, service_groups,
+    ServiceGroup, Signature, Snapshot, SortKey, StartMode, Startup, StartupApp, SystemInfo,
+    SystemSample, TRAFFIC_SPAN, Traffic, Trend, UsageTotals, Used, arrange, by_program, compare,
+    disk_use, milliseconds, port_owners, service_groups,
 };
 use resourcemon_storage::{Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -20,10 +20,22 @@ use crate::{
     captures::{self, Incident},
     devices::{Devices, Resource},
     format,
+    lang::mark,
     measures::{self, MEASURES, time},
     saved::Saved,
     settings::Monitoring,
 };
+
+/// Why there are no events and no crashes.
+pub const ONLY_WINDOWS: &str = mark("ResourceMon can read these only on Windows.");
+pub const NO_CONNECTIONS: &str = "ResourceMon cannot read connections on this system yet.";
+/// The longest text to search for, in characters.
+pub const MAX_FILTER: usize = 256;
+
+/// The processes of now, none if they could not be listed.
+pub fn list(live: &Snapshot) -> &[ProcessSample] {
+    live.processes.as_deref().unwrap_or_default()
+}
 
 /// Goes up when the meaning of a field changes or one goes away.
 pub const SCHEMA: u32 = 1;
@@ -458,19 +470,51 @@ pub struct Services<'a> {
     pub workers: bool,
 }
 
+/// Some scheduled tasks have the user's name or identifier in theirs. Only whole words are replaced, because a name can be
+/// short.
+fn without_identity(name: &str, user: &str) -> String {
+    let length = |text: &str| {
+        let same = |start: &str| !user.is_empty() && start.eq_ignore_ascii_case(user);
+        if text.get(..user.len()).is_some_and(same) {
+            return Some(user.len());
+        }
+        let numbers = text.strip_prefix("S-1-")?;
+        let end = numbers.find(|next: char| !next.is_ascii_digit() && next != '-');
+        Some(text.len() - numbers.len() + end.unwrap_or(numbers.len()))
+    };
+    let (mut shown, mut rest) = (String::new(), name);
+    while let Some(first) = rest.chars().next() {
+        let begins = !shown.ends_with(char::is_alphanumeric);
+        let ends = |length: &usize| !rest[*length..].starts_with(char::is_alphanumeric);
+        if let Some(length) = length(rest).filter(|length| begins && ends(length)) {
+            shown.push('~');
+            rest = &rest[length..];
+        } else {
+            shown.push(first);
+            rest = &rest[first.len_utf8()..];
+        }
+    }
+    shown
+}
+
 /// What starts when someone signs in. Their commands stay out, because they can contain private paths.
 pub fn startup(startup: &Startup, filter: &str, windows_tasks: bool, page: Page) -> Value {
     let filter = filter.trim().to_lowercase();
-    let mut apps: Vec<&StartupApp> = startup.apps.iter().collect();
-    apps.retain(|app| {
+    let user = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default();
+    let apps = startup.apps.iter();
+    let mut apps: Vec<(String, &StartupApp)> = apps
+        .map(|app| (without_identity(&app.name, &user), app))
+        .collect();
+    apps.retain(|(shown, app)| {
         (windows_tasks || !app.source.is_of_system())
-            && (filter.is_empty() || app.name.to_lowercase().contains(&filter))
+            && (filter.is_empty() || shown.to_lowercase().contains(&filter))
     });
-    let count = |state| apps.iter().filter(|app| app.enabled == state).count();
-    let shown = apps.iter().skip(page.offset).take(page.limit).map(|app| {
+    let count = |state| apps.iter().filter(|(_, app)| app.enabled == state).count();
+    let shown = apps.iter().skip(page.offset).take(page.limit);
+    let shown = shown.map(|(shown, app)| {
         let program = app.program.as_deref();
         json!({
-            "name": name(&app.name),
+            "name": name(shown),
             "source": app.source.name(),
             "enabled": app.enabled,
             "publisher": program.and_then(|one| one.publisher.as_deref()).map(name),
@@ -500,8 +544,8 @@ pub const USAGE_SORTS: [&str; 6] = [
 
 pub fn usage_sort(name: &str) -> Result<fn(&Used) -> f64, String> {
     Ok(match name.trim() {
-        "cpu-time" => |used| used.cpu,
-        "io" => |used| used.io,
+        "cpu-time" => |used| used.cpu.unwrap_or(-1.0),
+        "io" => |used| used.io.unwrap_or(-1.0),
         "network" => |used| used.network().unwrap_or(-1.0),
         "gpu-time" => |used| used.gpu.unwrap_or(-1.0),
         "processes" => |used| used.processes.into(),
@@ -540,9 +584,9 @@ pub fn usage(
         });
         json!({
             "name": name(program),
-            "cpu_seconds": number(Some(used.cpu)),
+            "cpu_seconds": number(used.cpu),
             "cpu_share_percent": number(totals.share(used)),
-            "io_bytes": number(Some(used.io.round())),
+            "io_bytes": number(used.io.map(f64::round)),
             "received_bytes": number(used.received.map(f64::round)),
             "sent_bytes": number(used.sent.map(f64::round)),
             "gpu_seconds": number(used.gpu),
@@ -852,11 +896,11 @@ fn address_answers<'a>(samples: impl Iterator<Item = &'a SystemSample>) -> Value
     }
     let all = all
         .iter()
-        .map(|(target, sum)| target_answers((*target).into(), sum));
+        .map(|(target, sum)| target_answers(Some((*target).into()), sum));
     all.collect()
 }
 
-fn target_answers(number_of: usize, sum: &Probes) -> Value {
+fn target_answers(number_of: Option<usize>, sum: &Probes) -> Value {
     json!({
         "target": number_of,
         "replies": sum.replies,
@@ -1034,8 +1078,8 @@ pub fn memory_growth(
     }))
 }
 
-/// What the addresses in the settings answered from one minute until another. They have numbers in the order of the
-/// settings here, because an address can tell where someone works.
+/// What addresses answered from one minute until another. They have the numbers of the settings here, because an address
+/// can tell where someone works. One that is not in the settings any more has none.
 pub fn network_reliability(
     minutes: &[Probes],
     settings: &Monitoring,
@@ -1045,8 +1089,9 @@ pub fn network_reliability(
     let mut observed: Vec<i64> = minutes.iter().map(|one| one.minute).collect();
     observed.dedup();
     let sums = Probes::sum(minutes, &settings.probe_targets);
-    let targets = sums.iter().take(SHOWN).enumerate();
-    let targets = targets.map(|(index, sum)| target_answers(index + 1, sum));
+    let targets = sums.iter().take(SHOWN);
+    let targets =
+        targets.map(|sum| target_answers(captures::number_of(&sum.target, settings), sum));
     now(json!({
         "from_utc": minute(from),
         "to_utc": minute(to),
@@ -1071,9 +1116,12 @@ pub fn incidents(incidents: &[Incident], limit: usize) -> Value {
     json!({ "incidents": shown.collect::<Vec<_>>(), "more": incidents.len() > limit })
 }
 
-/// The measure and the moment that an incident is about.
-pub fn subject(header: &Header) -> (usize, Option<f64>) {
-    (measures::find(&header.resource).unwrap_or(0), header.moment)
+/// The measure to show of an incident, by default its own, and the moment that it was saved for. That moment says nothing
+/// about another measure, whose peak counts instead.
+pub fn subject(header: &Header, asked: Option<usize>) -> (usize, Option<f64>) {
+    let own = measures::find(&header.resource).unwrap_or(0);
+    let measure = asked.unwrap_or(own);
+    (measure, header.moment.filter(|_| measure == own))
 }
 
 pub fn incident(header: &Header) -> Value {
@@ -1221,16 +1269,14 @@ pub fn compare_incidents(
     measure: Option<usize>,
 ) -> Result<Value, String> {
     let reviewed = recordings.map(captures::review);
-    let subjects = [&reviewed[0], &reviewed[1]].map(|(header, _, _)| subject(header));
+    let subjects = [&reviewed[0], &reviewed[1]].map(|(header, _, _)| subject(header, None).0);
     let measure = match measure {
         Some(measure) => measure,
-        None if subjects[0].0 == subjects[1].0 => subjects[0].0,
+        None if subjects[0] == subjects[1] => subjects[0],
         None => return Err("The incidents are about different metrics. Choose one.".into()),
     };
-    let sides = [0, 1].map(|index| {
-        let (header, history, devices) = &reviewed[index];
-        let (about, at) = subjects[index];
-        let at = at.filter(|_| about == measure);
+    let sides = reviewed.each_ref().map(|(header, history, devices)| {
+        let (_, at) = subject(header, Some(measure));
         let values = history.samples();
         let mut value =
             spread(values.filter_map(|sample| measures::value(devices, sample, measure)));
@@ -1869,8 +1915,8 @@ mod tests {
     #[test]
     fn usage_is_sorted_and_adds_up() {
         let used = |cpu, last| Used {
-            cpu,
-            io: 5.4,
+            cpu: Some(cpu),
+            io: Some(5.4),
             gpu: None,
             processes: 2,
             last,
@@ -1912,6 +1958,55 @@ mod tests {
         );
         assert_eq!(ask("io", "b.").unwrap()["matching"], 1);
         assert!(ask("size", "").is_err());
+    }
+
+    #[test]
+    fn the_moment_of_an_incident_belongs_to_its_measure() {
+        let header = Header {
+            resource: "memory_used_percent".into(),
+            moment: Some(5.0),
+            ..Default::default()
+        };
+        let own = measures::find("memory_used_percent").unwrap();
+        assert_eq!(subject(&header, None), (own, Some(5.0)));
+        assert_eq!(subject(&header, Some(own)), (own, Some(5.0)));
+        assert_eq!(subject(&header, Some(0)), (0, None), "its peak counts");
+    }
+
+    #[test]
+    fn names_of_tasks_do_not_tell_who_uses_the_computer() {
+        for (task, shown) in [
+            ("Autorun for Ann", "Autorun for ~"),
+            ("ann_Annual report (ANN)", "~_Annual report (~)"),
+            (
+                "OneDrive Startup Task-S-1-5-21-12-3-1001",
+                "OneDrive Startup Task-~",
+            ),
+            ("S-1-5-21-7 é", "~ é"),
+            ("Updater", "Updater"),
+        ] {
+            assert_eq!(without_identity(task, "Ann"), shown);
+        }
+        assert_eq!(without_identity("Autorun", ""), "Autorun");
+    }
+
+    #[test]
+    fn addresses_have_the_numbers_of_the_settings() {
+        let settings = Monitoring {
+            probe_targets: vec!["new.example".into(), "b.example".into()],
+            ..Default::default()
+        };
+        let minute = |target: &str| Probes {
+            minute: 1,
+            target: target.into(),
+            replies: 1,
+            ..Default::default()
+        };
+        // The first one was replaced, and has no minutes yet.
+        let minutes = [minute("old.example"), minute("b.example")];
+        let answer = network_reliability(&minutes, &settings, (0, 2));
+        assert_eq!(answer["targets"][0]["target"], 2);
+        assert_eq!(answer["targets"][1]["target"], Value::Null);
     }
 
     #[test]

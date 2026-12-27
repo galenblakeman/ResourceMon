@@ -28,8 +28,9 @@ pub const KEPT_DAYS: u32 = 7;
 pub const USAGE_DAYS: u32 = 35;
 /// How long samples are kept, which is the longest history that can be chosen.
 const KEPT_SAMPLES: Duration = Duration::from_secs(3_600);
-/// Work that may wait. There is a little each minute, so more means that the disk does not answer.
-const QUEUE: usize = 32;
+/// Work that may wait. There is a little each minute, and an export asks for all measures at once, so more means that the
+/// disk does not answer.
+const QUEUE: usize = 64;
 /// The name of the database in its folder.
 pub const FILE: &str = "history.db";
 const ELSEWHERE: &str = "another ResourceMon that is running saves it";
@@ -398,6 +399,7 @@ fn perform(
         let hours = now / 3_600_000 - i64::from(USAGE_DAYS) * 24;
         database.clean(future, oldest, minutes, hours)
     };
+    // `and` cleans after a failed save too. A full database would otherwise stay full.
     match work {
         Work::Record(header, samples) => {
             let Some(last) = samples.iter().filter_map(|sample| sample.time).max() else {
@@ -409,12 +411,12 @@ fn perform(
                 .map_err(|error| error.to_string())?;
             database
                 .save_recording(milliseconds(last), &data)
-                .and_then(|()| clean(database))
+                .and(clean(database))
                 .map_err(text)
         }
         Work::Trends(trends) => database
             .save_trends(&trends)
-            .and_then(|()| clean(database))
+            .and(clean(database))
             .map_err(text),
         Work::Restore {
             since,
@@ -440,7 +442,7 @@ fn perform(
         }
         Work::Probes(minutes) => database
             .save_probes(&minutes)
-            .and_then(|()| clean(database))
+            .and(clean(database))
             .map_err(text),
         Work::ReadProbes(from, reply) => {
             let _ = reply.try_send(database.probes(from, i64::MAX).map_err(text)?);
@@ -448,11 +450,11 @@ fn perform(
         }
         Work::Usage(hour, totals) => database
             .save_usage(hour, &totals)
-            .and_then(|()| clean(database))
+            .and(clean(database))
             .map_err(text),
         Work::Lows(hour, lows) => database
             .save_lows(hour, &lows)
-            .and_then(|()| clean(database))
+            .and(clean(database))
             .map_err(text),
         Work::ReadGrowing(reply) => {
             let service = merge::beside(beside);
@@ -670,6 +672,22 @@ mod tests {
         perform(&mut database, None, save(minute), false).unwrap();
         assert_eq!(database.trends("cpu", 0).unwrap().len(), 1);
         perform(&mut database, None, save(minute + 1), true).unwrap();
+        assert!(database.trends("cpu", 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_save_that_fails_still_deletes_what_is_old() {
+        let folder = tempfile::tempdir().unwrap();
+        let ((mut database, _lock), _) = open(folder.path()).unwrap();
+        database.save_trends(&[("cpu", trend(1))]).unwrap();
+        let refuse =
+            "CREATE TRIGGER full BEFORE INSERT ON trends BEGIN SELECT RAISE(ABORT, 'full'); END";
+        let other = rusqlite::Connection::open(folder.path().join(FILE)).unwrap();
+        other.execute_batch(refuse).unwrap();
+        let minute = milliseconds(SystemTime::now()) / 60_000;
+        let save = Work::Trends(vec![("cpu", trend(minute))]);
+        let failed = perform(&mut database, None, save, true);
+        assert!(failed.unwrap_err().contains("full"));
         assert!(database.trends("cpu", 0).unwrap().is_empty());
     }
 

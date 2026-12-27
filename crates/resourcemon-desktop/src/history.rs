@@ -15,7 +15,7 @@ use resourcemon_core::{
     Changed, DiskUse, DiskUser, Event, Events, History, Periods, ProbeOutcome, ProbeReading,
     SortKey, SystemInfo, SystemSample, compare, disk_use,
 };
-use resourcemon_monitor::measures;
+use resourcemon_monitor::{measures, report::ONLY_WINDOWS};
 use resourcemon_storage::{Header, Recording, Storage};
 
 use crate::{
@@ -719,8 +719,7 @@ impl HistoryWindow {
             let ago = |time: SystemTime| time.elapsed().unwrap_or_default();
             let (since, until) = (ago(first), ago(last));
             self.reading.start(ctx, move || {
-                resourcemon_collectors::events(since, until)
-                    .ok_or_else(|| tr("ResourceMon can read these only on Windows.").into())
+                resourcemon_collectors::events(since, until).ok_or_else(|| tr(ONLY_WINDOWS).into())
             });
         }
     }

@@ -193,7 +193,7 @@ impl Record {
 fn work(stop: &Stop) -> Result<(), String> {
     let user = std::env::args().nth(2).unwrap_or_default();
     let began = Instant::now();
-    let publisher = Publisher::start(&user)?;
+    let mut publisher = None;
     let mut sources = Sources::open();
     let folder = background::history().ok_or("there is no folder for history")?;
     let mut record = Record::new(Storage::open(&folder, None, || {}));
@@ -202,7 +202,11 @@ fn work(stop: &Stop) -> Result<(), String> {
     let ended = publish_until(stop, PUBLISH, || {
         let mut live = sources.read(began);
         live.notes.extend(record.recorder.storage.problem());
-        publisher.set(&live);
+        // Another program can hold the name of the pipe. The history goes on, and the pipe follows when the name is free.
+        publisher = publisher.take().or_else(|| Publisher::start(&user).ok());
+        if let Some(publisher) = &publisher {
+            publisher.set(&live);
+        }
         sampler.drain(|snapshot| {
             record.add(&snapshot);
             if let Some(processes) = &snapshot.processes {

@@ -8,7 +8,7 @@ flowchart LR
     S -.->|repaint request| A
     A --> H[History<br>bounded]
     A --> D[Dashboard, History and Preferences]
-    A -->|queue of 32| T[Storage thread<br>resourcemon-storage]
+    A -->|queue of 64| T[Storage thread<br>resourcemon-storage]
     T --> F[(history.db)]
 ```
 

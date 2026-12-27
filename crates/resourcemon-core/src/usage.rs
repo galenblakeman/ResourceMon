@@ -15,10 +15,10 @@ pub const OTHERS: &str = "Other programs";
 /// What one program used, all its processes together.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Used {
-    /// Seconds of one logical processor.
-    pub cpu: f64,
+    /// Seconds of one logical processor. Like the others, `None` if it was never readable.
+    pub cpu: Option<f64>,
     /// Bytes from and to files, networks and devices.
-    pub io: f64,
+    pub io: Option<f64>,
     /// Seconds that its busiest engine worked.
     pub gpu: Option<f64>,
     /// Bytes from and to networks. `None` if nobody counted them.
@@ -55,6 +55,13 @@ pub(crate) fn seconds(last: Option<f64>, elapsed: f64, interval: Duration) -> f6
         .unwrap_or(interval)
 }
 
+/// Adds what is known.
+fn join(sum: &mut Option<f64>, more: Option<f64>) {
+    if let Some(more) = more {
+        *sum.get_or_insert(0.0) += more;
+    }
+}
+
 fn part(percent: f64) -> f64 {
     percent.clamp(0.0, 100.0) / 100.0
 }
@@ -88,16 +95,14 @@ impl UsageTotals {
                 .chain(rest)
             {
                 let used = totals.program(name);
-                let cpu = part(app.value(SortKey::Cpu).unwrap_or(0.0)) * whole;
-                let io = app.value(SortKey::Io).unwrap_or(0.0).max(0.0) * seconds;
-                used.cpu += cpu;
-                used.io += io;
+                let cpu = app.value(SortKey::Cpu).map(|cpu| part(cpu) * whole);
+                let io = app.value(SortKey::Io).map(|io| io.max(0.0) * seconds);
                 let gpu = app.value(SortKey::Gpu).map(|gpu| part(gpu) * seconds);
-                if let Some(gpu) = gpu {
-                    *used.gpu.get_or_insert(0.0) += gpu;
-                }
+                join(&mut used.cpu, cpu);
+                join(&mut used.io, io);
+                join(&mut used.gpu, gpu);
                 used.processes = used.processes.max(app.processes);
-                if cpu > 0.0 || io > 0.0 || gpu > Some(0.0) {
+                if [cpu, io, gpu].iter().any(|one| *one > Some(0.0)) {
                     used.last = time.or(used.last);
                 }
             }
@@ -107,28 +112,24 @@ impl UsageTotals {
 
     /// Busy seconds that belong to no program, such as those of processes that ran only between two samples.
     pub fn unattributed(&self) -> f64 {
-        let known: f64 = self.programs.values().map(|used| used.cpu).sum();
+        let known: f64 = self.programs.values().filter_map(|used| used.cpu).sum();
         (self.busy - known).max(0.0)
     }
 
     /// Share of the busy time in percent.
     pub fn share(&self, used: &Used) -> Option<f64> {
-        (self.busy > 0.0).then(|| (used.cpu / self.busy * 100.0).min(100.0))
+        let cpu = used.cpu.filter(|_| self.busy > 0.0)?;
+        Some((cpu / self.busy * 100.0).min(100.0))
     }
 
     /// Adds what was observed at another time.
     pub fn add(&mut self, other: Self) {
-        fn join(a: &mut Option<f64>, b: Option<f64>) {
-            if let Some(b) = b {
-                *a.get_or_insert(0.0) += b;
-            }
-        }
         self.seconds += other.seconds;
         self.busy += other.busy;
         for (name, more) in other.programs {
             let used = self.program(&name);
-            used.cpu += more.cpu;
-            used.io += more.io;
+            join(&mut used.cpu, more.cpu);
+            join(&mut used.io, more.io);
             join(&mut used.gpu, more.gpu);
             join(&mut used.received, more.received);
             join(&mut used.sent, more.sent);
@@ -169,11 +170,10 @@ impl UsageMeter {
         let Some(processes) = processes else { return };
         self.since = self.since.or(system.time);
         let seconds = seconds(self.last.replace(system.elapsed), system.elapsed, interval);
-        let all = |percent: Option<f32>| part(percent.unwrap_or(0.0).into());
         let whole = seconds * processors as f64;
-        if system.cpu.total.is_some() {
+        if let Some(busy) = system.cpu.total {
             self.totals.seconds += seconds;
-            self.totals.busy += all(system.cpu.total) * whole;
+            self.totals.busy += part(busy.into()) * whole;
         }
         let time = system.time.map(milliseconds);
         for process in processes {
@@ -181,23 +181,19 @@ impl UsageMeter {
             if !self.known.contains(&process.key) {
                 used.processes += 1;
             }
-            let cpu = all(process.usage.cpu) * whole;
-            let io = process.usage.io().unwrap_or(0.0).max(0.0) * seconds;
-            let gpu = process.usage.gpu.map(|gpu| all(Some(gpu)) * seconds);
-            used.cpu += cpu;
-            used.io += io;
-            if let Some(gpu) = gpu {
-                *used.gpu.get_or_insert(0.0) += gpu;
-            }
+            let cpu = process.usage.cpu.map(|cpu| part(cpu.into()) * whole);
+            let io = process.usage.io().map(|io| io.max(0.0) * seconds);
+            let gpu = process.usage.gpu.map(|gpu| part(gpu.into()) * seconds);
+            join(&mut used.cpu, cpu);
+            join(&mut used.io, io);
+            join(&mut used.gpu, gpu);
             for (total, rate) in [
                 (&mut used.received, process.usage.received),
                 (&mut used.sent, process.usage.sent),
             ] {
-                if let Some(rate) = rate {
-                    *total.get_or_insert(0.0) += rate.max(0.0) * seconds;
-                }
+                join(total, rate.map(|rate| rate.max(0.0) * seconds));
             }
-            if cpu > 0.0 || io > 0.0 || gpu > Some(0.0) {
+            if [cpu, io, gpu].iter().any(|one| *one > Some(0.0)) {
                 used.last = time.or(used.last);
             }
         }
@@ -253,6 +249,8 @@ mod tests {
         let mut meter = UsageMeter::default();
         let first = [process(1, "a", None), process(2, "a", None)];
         meter.observe(&sample(1.0, None), Some(&first), 4, SECOND);
+        let a = meter.totals.programs["a"];
+        assert_eq!((a.cpu, a.io), (None, None), "not zero");
         // Without processes nothing is known, and they do not count again afterwards.
         meter.observe(&sample(2.0, Some(90.0)), None, 4, SECOND);
         let second = [process(1, "a", Some(25.0)), process(3, "b", Some(0.0))];
@@ -261,7 +259,10 @@ mod tests {
         // Two seconds passed since the last list of processes.
         assert_eq!((totals.seconds, totals.busy), (2.0, 4.0));
         let a = totals.programs["a"];
-        assert_eq!((a.cpu, a.io, a.gpu, a.processes), (2.0, 200.0, None, 2));
+        assert_eq!(
+            (a.cpu, a.io, a.gpu, a.processes),
+            (Some(2.0), Some(200.0), None, 2)
+        );
         assert_eq!(a.last, Some(3_000));
         assert_eq!((totals.unattributed(), totals.share(&a)), (2.0, Some(50.0)));
 
@@ -301,11 +302,14 @@ mod tests {
         let totals = UsageTotals::recorded(&history, (2.0, 4.0), 4, SECOND);
         assert_eq!((totals.seconds, totals.busy), (3.0, 6.0));
         let first = totals.programs["p0"];
-        assert_eq!((first.cpu, first.io, first.processes), (3.0, 300.0, 1));
+        assert_eq!(
+            (first.cpu, first.io, first.processes),
+            (Some(3.0), Some(300.0), 1)
+        );
         assert_eq!(first.last, Some(4_000));
-        let known: f64 = totals.programs.values().map(|used| used.cpu).sum();
+        let known: f64 = totals.programs.values().filter_map(|used| used.cpu).sum();
         assert!((known - 4.32).abs() < 1e-6, "with the others: {known}");
-        assert!(totals.programs[OTHERS].cpu > 0.0);
+        assert!(totals.programs[OTHERS].cpu > Some(0.0));
     }
 
     #[test]

@@ -248,9 +248,13 @@ impl Captures {
         history: &History,
         now: f64,
     ) {
-        for pending in self.pending.extract_if(.., |pending| pending.until <= now) {
+        for mut pending in self.pending.extract_if(.., |pending| pending.until <= now) {
             let samples = history.between(pending.from, pending.until);
             let samples: Vec<SystemSample> = samples.cloned().collect();
+            // A rule can last longer than history does, which then lost its peak.
+            if let (Some(moment), Some(first)) = (&mut pending.header.moment, samples.first()) {
+                *moment = moment.max(first.elapsed);
+            }
             let wake = wake.clone();
             let kept = if self.on_request { usize::MAX } else { KEPT };
             let read = self.read_events;
@@ -509,16 +513,34 @@ pub fn is_measured(metric: Metric) -> bool {
             | Metric::ProgramMemory
             | Metric::ProgramExit
     );
-    let on_linux = matches!(metric, Metric::Disk | Metric::CpuTemperature);
-    everywhere || cfg!(windows) || cfg!(target_os = "linux") && on_linux
+    let on_linux = matches!(
+        metric,
+        Metric::Disk | Metric::DiskResponse | Metric::CpuTemperature
+    );
+    // Only Apple silicon tells temperatures.
+    let on_mac = metric == Metric::DiskResponse
+        || cfg!(target_arch = "aarch64")
+            && matches!(
+                metric,
+                Metric::CpuTemperature | Metric::GpuTemperature | Metric::DiskTemperature
+            );
+    everywhere
+        || cfg!(windows)
+        || cfg!(target_os = "linux") && on_linux
+        || cfg!(target_os = "macos") && on_mac
 }
 
-/// The number that Preferences gives to the address of a rule. Incident files and other programs get only this, because
-/// an address can tell where someone works.
-pub fn address(rule: &Rule, settings: &Monitoring) -> Option<usize> {
+/// The number that Preferences gives to an address. Incident files and other programs get only this, because an address
+/// can tell where someone works.
+pub fn number_of(address: &str, settings: &Monitoring) -> Option<usize> {
     let mut known = settings.probe_targets.iter();
-    let place = known.position(|target| target.eq_ignore_ascii_case(&rule.program));
-    place.filter(|_| rule.metric.is_probe()).map(|at| at + 1)
+    let place = known.position(|target| target.eq_ignore_ascii_case(address));
+    place.map(|at| at + 1)
+}
+
+/// The number of the address of a rule.
+pub fn address(rule: &Rule, settings: &Monitoring) -> Option<usize> {
+    number_of(&rule.program, settings).filter(|_| rule.metric.is_probe())
 }
 
 /// What a rule watches, for lists.
@@ -819,6 +841,27 @@ mod tests {
         history.push(sample, SECOND);
         captures.close(&history);
         assert_eq!(list(&folder.path().join("captures")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_moment_of_a_long_rule_is_in_its_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut rule = Rule::new(Metric::Cpu, 50.0, 30);
+        rule.on = true;
+        let settings = settings(vec![rule]);
+        let mut captures = Captures::new(Some(folder.path()), &settings);
+        let mut history = History::new(20 * SECOND);
+        let info = SystemInfo::default();
+        for second in 0..40 {
+            let sample = sample(second, 60.0);
+            captures.observe(&sample, None, &info, &Devices::default(), &settings);
+            history.push(sample, SECOND);
+        }
+        captures.close(&history);
+        let incidents = list(captures.folder.as_ref().unwrap()).unwrap();
+        let recording = Recording::open(&incidents[0].path).unwrap();
+        let first = recording.samples[0].elapsed;
+        assert_eq!((first, recording.header.moment), (19.0, Some(19.0)));
     }
 
     #[test]

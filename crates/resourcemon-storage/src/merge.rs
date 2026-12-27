@@ -253,7 +253,7 @@ mod tests {
             programs: [(
                 "a".into(),
                 Used {
-                    cpu,
+                    cpu: Some(cpu),
                     processes: 1,
                     ..Default::default()
                 },
@@ -287,7 +287,7 @@ mod tests {
         let both = [Some(&own), Some(&service)];
         let found = usage(both, 0, 100).unwrap();
         assert_eq!(found.busy, 8.0 + 16.0 + 2.0 + 4.0);
-        assert_eq!(found.programs["a"].cpu, found.busy);
+        assert_eq!(found.programs["a"].cpu, Some(found.busy));
         assert_eq!(found.seconds, 60.0 + 3_600.0 + 3_600.0 + 5.0);
         assert_eq!(usage(both, 10, 11).unwrap().busy, 16.0);
         let found = trends(both, "cpu", 0).unwrap();

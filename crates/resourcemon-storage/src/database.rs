@@ -10,7 +10,7 @@ use resourcemon_core::{Growth, HourlyLows, Probes, ProcessKey, Trend, UsageTotal
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, params};
 
 /// What each version added. A file gets the steps that it does not have yet.
-const STEPS: [&str; 5] = [
+const STEPS: [&str; 6] = [
     "CREATE TABLE recordings (
         id INTEGER PRIMARY KEY,
         last INTEGER NOT NULL,
@@ -66,6 +66,9 @@ const STEPS: [&str; 5] = [
     // Bytes from and to networks.
     "ALTER TABLE usage ADD COLUMN received REAL;
     ALTER TABLE usage ADD COLUMN sent REAL;",
+    // What a program used can be unknown, which is not zero.
+    "ALTER TABLE usage ALTER COLUMN cpu DROP NOT NULL;
+    ALTER TABLE usage ALTER COLUMN io DROP NOT NULL;",
 ];
 const VERSION: usize = STEPS.len();
 /// The file never grows beyond this many pages of 4 KiB, which is 256 MiB.
@@ -329,8 +332,8 @@ impl Database {
             let mut insert = transaction.prepare(
                 "INSERT INTO usage VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                 ON CONFLICT DO UPDATE SET
-                    cpu = cpu + excluded.cpu,
-                    io = io + excluded.io,
+                    cpu = coalesce(cpu + excluded.cpu, cpu, excluded.cpu),
+                    io = coalesce(io + excluded.io, io, excluded.io),
                     gpu = coalesce(gpu + excluded.gpu, gpu, excluded.gpu),
                     received = coalesce(received + excluded.received, received, excluded.received),
                     sent = coalesce(sent + excluded.sent, sent, excluded.sent),
@@ -702,8 +705,8 @@ mod tests {
         let path = folder.path().join("history.db");
         let mut database = Database::open(&path).unwrap().0;
         let used = |cpu, gpu, last| Used {
-            cpu,
-            io: 10.0,
+            cpu: Some(cpu),
+            io: Some(10.0),
             gpu,
             processes: 1,
             last,
@@ -730,7 +733,7 @@ mod tests {
             (180.0, 27.0, 2)
         );
         let a = both.programs["a"];
-        assert_eq!((a.cpu, a.io, a.gpu), (5.0, 30.0, Some(1.0)));
+        assert_eq!((a.cpu, a.io, a.gpu), (Some(5.0), Some(30.0), Some(1.0)));
         assert_eq!((a.received, a.sent), (Some(1.0), None));
         // Two in one hour. Those of the next can be the same ones.
         assert_eq!((a.processes, a.last), (2, Some(5)));
@@ -744,6 +747,26 @@ mod tests {
         };
         database.clear(usage).unwrap();
         assert_eq!(database.usage(0, 200).unwrap(), UsageTotals::default());
+
+        // Nobody could read the second one, and of the first only once.
+        let unknown = Used {
+            cpu: None,
+            io: None,
+            ..used(0.0, None, None)
+        };
+        for a in [used(1.0, None, None), unknown] {
+            let totals = totals([("a", a), ("unknown", unknown)]);
+            database.save_usage(100, &totals).unwrap();
+        }
+        let programs = database.usage(100, 101).unwrap().programs;
+        assert_eq!(
+            (programs["a"].cpu, programs["a"].io),
+            (Some(1.0), Some(10.0))
+        );
+        assert_eq!(
+            (programs["unknown"].cpu, programs["unknown"].io),
+            (None, None)
+        );
     }
 
     #[test]
@@ -853,6 +876,34 @@ mod tests {
         };
         database.save_usage(1, &totals).unwrap();
         assert!(Database::open_to_read(&path).is_ok());
+    }
+
+    #[test]
+    fn usage_that_was_never_unknown_survives_the_update() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("history.db");
+        let connection = Connection::open(&path).unwrap();
+        connection.execute_batch(&STEPS[..5].concat()).unwrap();
+        let row = "INSERT INTO usage VALUES (100, 'a', 1.5, 20, NULL, 1, 7, NULL, 3)";
+        connection.execute_batch(row).unwrap();
+        connection.pragma_update(None, "user_version", 5).unwrap();
+        drop(connection);
+        let old = Database::open_to_read(&path).unwrap();
+        let before = old.usage(100, 101).unwrap();
+        drop(old);
+        let mut database = Database::open(&path).unwrap().0;
+        assert_eq!(database.usage(100, 101).unwrap(), before);
+        assert_eq!(before.programs["a"].cpu, Some(1.5));
+        let unknown = Used {
+            processes: 1,
+            ..Default::default()
+        };
+        let totals = UsageTotals {
+            programs: [("b".into(), unknown)].into(),
+            ..Default::default()
+        };
+        database.save_usage(100, &totals).unwrap();
+        assert_eq!(database.usage(100, 101).unwrap().programs["b"].cpu, None);
     }
 
     #[test]

@@ -38,7 +38,8 @@ pub struct Recent {
 impl Recent {
     pub fn new(interval: Duration) -> Self {
         Self {
-            history: History::new(REMEMBERED),
+            // A rule can last that long, and its incident has what came before and after it too.
+            history: History::new(REMEMBERED + Duration::from_secs(60)),
             meter: UsageMeter::default(),
             interval,
             watch: None,

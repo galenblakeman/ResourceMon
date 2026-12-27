@@ -5,15 +5,13 @@ use std::time::{Duration, SystemTime};
 use eframe::egui::{Align, Label, Layout, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use resourcemon_core::{Event, Events};
-use resourcemon_monitor::format;
+use resourcemon_monitor::{dates::DAY, format, report::ONLY_WINDOWS};
 
 use crate::{
     background::Task,
     widgets::{row_item, row_lines, select},
 };
 use crate::{lang::tr, tf};
-
-const DAY: Duration = Duration::from_secs(86_400);
 
 pub struct ReliabilityView {
     days: u32,
@@ -51,7 +49,7 @@ impl ReliabilityView {
             let days = self.days;
             self.reading.start(ui.ctx(), move || {
                 let events = resourcemon_collectors::events(days * DAY, Duration::ZERO);
-                let mut events = events.ok_or(tr("ResourceMon can read these only on Windows."))?;
+                let mut events = events.ok_or(tr(ONLY_WINDOWS))?;
                 events.list.retain(|event| event.kind.is_problem());
                 Ok((events, days))
             });

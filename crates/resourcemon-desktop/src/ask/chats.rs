@@ -121,14 +121,9 @@ pub fn load(path: &Path) -> Result<Vec<Chat>, String> {
 
 /// Renames a damaged file, and moves the readings of its chats away too, which saving would otherwise delete.
 fn set_aside(path: &Path) -> io::Result<()> {
-    let aside = path.with_extension("invalid.json");
-    fs::rename(path, &aside)?;
-    let moved = move_readings(path);
-    if moved.is_err() {
-        // Then nothing may be saved, now or after the next start.
-        fs::rename(&aside, path)?;
-    }
-    moved
+    // The readings first. If that fails or is interrupted, the damaged file is still there at the next start.
+    move_readings(path)?;
+    fs::rename(path, path.with_extension("invalid.json"))
 }
 
 fn move_readings(path: &Path) -> io::Result<()> {
@@ -332,6 +327,22 @@ mod tests {
         let aside = folder.path().join("chat-readings.invalid");
         assert!(aside.join("1.json").exists() && !aside.join("2.json").exists());
         assert!(readings_file(&path, 2).exists());
+    }
+
+    #[test]
+    fn a_damaged_file_stays_until_its_readings_are_moved() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("chats.json");
+        save_readings(&path, &chat(1, &["Yes"])).unwrap();
+        fs::write(&path, "[{").unwrap();
+        // The readings cannot go into a folder that is a file.
+        let aside = folder.path().join("chat-readings.invalid");
+        fs::write(&aside, "").unwrap();
+        assert!(load(&path).is_err());
+        assert!(path.exists() && readings_file(&path, 1).exists());
+        fs::remove_file(&aside).unwrap();
+        assert_eq!(load(&path), Ok(Vec::new()));
+        assert!(aside.join("1.json").exists());
     }
 
     #[test]

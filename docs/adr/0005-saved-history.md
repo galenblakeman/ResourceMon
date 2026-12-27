@@ -18,7 +18,7 @@ again and passed on. Readings name programs, so what is saved is also a question
 | Detailed samples with the busiest programs | table `recordings`, one packed block a minute | 1 hour | off |
 | Incidents | `.rmincident` files, packed JSON lines | the newest 200 automatic ones, all saved by hand | captures off |
 
-- One thread owns the connection. Work reaches it through a queue of 32. Write-ahead logging lets others read meanwhile.
+- One thread owns the connection. Work reaches it through a queue of 64. Write-ahead logging lets others read meanwhile.
 - A lock file lets only one copy of the program save. Another one says so in its History window.
 - Samples are stored in blocks, not as rows. They are only ever read back whole, and packed blocks are smaller.
 - The database cannot grow beyond 256 MiB. A damaged one is renamed and reported, not deleted.
@@ -49,3 +49,8 @@ Version 4 of the database adds the table `lows`: the least private memory of eac
 It is on with the usage of programs. Processes that ended are forgotten at the next hour, because their memory was
 returned. The rows have no names; those come from the processes that run when someone asks. 500 processes over 7 days take
 about 1.5 MB.
+
+## Addition, 27 December 2026: use that is unknown
+
+Version 6 lets the processor time and the bytes of a program be unknown. They were saved as zero before, which
+[ADR 0004](0004-unavailable-is-not-zero.md) rules out. Older rows keep their zeros, because nobody can tell them apart now.

@@ -9,8 +9,7 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Frame, Grid, Key, Label, Layout, Rect, RichText, ScrollArea, Sense, TextEdit, Ui,
-    UiBuilder, vec2,
+    self, Align, Frame, Key, Label, Layout, Rect, RichText, Sense, TextEdit, Ui, UiBuilder, vec2,
 };
 use egui_extras::{Column, TableBuilder};
 use resourcemon_collectors::ServiceAction;
@@ -479,6 +478,7 @@ impl Activity {
         }
         if let Some(list) = self.list(tab) {
             list.page.pinned_only = false;
+            list.page.apps_only = false;
             list.page.wanted = Some(name.to_owned());
         }
     }
@@ -1591,7 +1591,9 @@ impl ListPage {
                 .resizable(false)
                 .show_separator_line(false)
                 .frame(Frame::new())
-                .show(ui, |ui| event = self.action_bar(ui, &selected, icons));
+                .show(ui, |ui| {
+                    event = self.action_bar(ui, &selected, icons).or(event.take());
+                });
         }
         if shown.is_empty() && !items.is_empty() {
             nothing_matches(ui);
@@ -2002,26 +2004,7 @@ impl ListPage {
         let modal = dialog::modal(ui.ctx(), egui::Id::unique(("properties", self.first)));
         let modal = modal.show(ui.ctx(), |ui| {
             ui.set_width(460.0);
-            ui.label(RichText::new(&item.name).font(theme::semibold(18.0)));
-            ui.add_space(8.0);
-            ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
-                let grid = Grid::new("properties").num_columns(2).spacing([18.0, 5.0]);
-                grid.show(ui, |ui| {
-                    for (name, value) in &item.properties {
-                        ui.label(RichText::new(name).weak());
-                        ui.add(Label::new(value).wrap());
-                        ui.end_row();
-                    }
-                });
-            });
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if drawn_button(ui, true, tr("Copy"), pictures::copy).clicked() {
-                    ui.ctx().copy_text(as_text(item));
-                }
-                default_button(ui, tr("Close")).clicked()
-            })
-            .inner
+            dialog::properties(ui, &item.name, &item.properties, || as_text(item))
         });
         if modal.inner || modal.should_close() {
             self.properties = false;
@@ -2052,9 +2035,7 @@ fn small_bars(painter: &egui::Painter, values: &[f32], color: egui::Color32) {
 }
 
 fn as_text(item: &Item) -> String {
-    let lines = item.properties.iter();
-    let lines = lines.map(|(name, value)| format!("{name}: {value}\n"));
-    format!("{}\n{}", item.name, lines.collect::<String>())
+    format!("{}\n{}", item.name, dialog::as_text(&item.properties))
 }
 
 const TRAFFIC_HELP: &str = mark(
@@ -2729,9 +2710,12 @@ fn used_by(
     };
     let share_text = format::percent(share.map(|share| share as f32));
     let values = [
-        (format::spent(Some(used.cpu)), used.cpu),
-        (share_text, used.cpu),
-        (format::bytes(Some(used.io as u64)), used.io),
+        (format::spent(used.cpu), used.cpu.unwrap_or(-1.0)),
+        (share_text, used.cpu.unwrap_or(-1.0)),
+        (
+            format::bytes(used.io.map(|bytes| bytes as u64)),
+            used.io.unwrap_or(-1.0),
+        ),
         (
             format::bytes(used.network().map(|bytes| bytes as u64)),
             used.network().unwrap_or(-1.0),
@@ -2832,8 +2816,8 @@ fn startup_app(app: &StartupApp, processes: &[ProcessSample], load: &StartLoad) 
     let program = app.program.as_deref();
     let used = program.and_then(|program| load.of(&program.path));
     let load = used.map_or(format::MISSING.to_owned(), |used| {
-        let time = format::spent(Some(used.cpu));
-        format!("CPU {time} · I/O {}", format::bytes(Some(used.io as u64)))
+        let (time, bytes) = (used.cpu, used.io.map(|bytes| bytes as u64));
+        format!("CPU {} · I/O {}", format::spent(time), format::bytes(bytes))
     });
     let publisher = program.and_then(|program| program.publisher.as_deref());
     let version = program.and_then(|program| program.version.as_deref());
@@ -2861,7 +2845,7 @@ fn startup_app(app: &StartupApp, processes: &[ProcessSample], load: &StartLoad) 
         process: process.map(|process| process.name.clone()),
         cells: vec![
             cell(state, order),
-            cell(&load, used.map_or(-1.0, |used| used.cpu)),
+            cell(&load, used.and_then(|used| used.cpu).unwrap_or(-1.0)),
             // In the order in which the places are declared.
             cell(tr(app.source.name()), f64::from(app.source as u8)),
         ],
@@ -3286,24 +3270,24 @@ mod tests {
         ];
         let mut totals = UsageTotals::default();
         for name in ["a.exe", "b.exe"] {
-            totals.programs.entry(name.into()).or_default().cpu = 3.0;
+            totals.programs.entry(name.into()).or_default().cpu = Some(3.0);
         }
         let mut load = StartLoad::default();
         load.observe(5.0, &all, &totals);
         load.observe(124.0, &all, &totals);
         assert!(load.of("C:\\a.exe").is_none(), "it is not over");
         load.observe(125.0, &all, &totals);
-        assert_eq!(load.of("c:\\A.exe").unwrap().cpu, 3.0);
+        assert_eq!(load.of("c:\\A.exe").unwrap().cpu, Some(3.0));
         assert!(load.of("C:\\1\\b.exe").is_none(), "it may be the other one");
-        totals.programs.get_mut("a.exe").unwrap().cpu = 9.0;
+        totals.programs.get_mut("a.exe").unwrap().cpu = Some(9.0);
         load.observe(300.0, &all, &totals);
-        assert_eq!(load.of("C:\\a.exe").unwrap().cpu, 3.0);
+        assert_eq!(load.of("C:\\a.exe").unwrap().cpu, Some(3.0));
     }
 
     #[test]
     fn usage_names_programs_that_run_and_those_that_ended() {
         let used = |cpu, last| Used {
-            cpu,
+            cpu: Some(cpu),
             processes: 3,
             last,
             ..Default::default()

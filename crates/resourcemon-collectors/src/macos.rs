@@ -7,9 +7,8 @@ use std::{
     io::{self, Read},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::{Arc, mpsc},
-    thread,
+    process::Command,
+    sync::Arc,
     time::Duration,
 };
 
@@ -18,6 +17,8 @@ use resourcemon_core::{
     Connection, Connections, Program, Protocol, RUNNING, STOPPED, Service, Startup, StartupApp,
     StartupSource,
 };
+
+use crate::run::run;
 
 /// These answer within some milliseconds.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -29,31 +30,9 @@ const MAX_FILES: usize = 10_000;
 
 /// What a program of the system prints, and whether it succeeded. `None` if it takes too long or prints too much.
 pub fn output(program: &str, arguments: &[&str]) -> Option<(String, bool)> {
-    let mut child = Command::new(program)
-        .args(arguments)
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .inspect_err(|error| tracing::warn!("{program} did not start: {error}"))
-        .ok()?;
-    let printed = child.stdout.take()?;
-    let (send, receive) = mpsc::channel();
-    // Ends with the program, whose output ends then.
-    thread::spawn(move || {
-        let mut text = Vec::new();
-        let read = printed.take(MAX_OUTPUT + 1).read_to_end(&mut text);
-        let _ = send.send(read.ok().map(|_| text));
-    });
-    let text = receive.recv_timeout(PATIENCE).ok().flatten();
-    let text = text.filter(|text| text.len() as u64 <= MAX_OUTPUT);
-    if text.is_none() {
-        tracing::warn!("{program} gave no usable answer");
-        let _ = child.kill();
-    }
-    let succeeded = child.wait().is_ok_and(|status| status.success());
-    Some((String::from_utf8_lossy(&text?).into_owned(), succeeded))
+    let printed = run(Command::new(program).args(arguments), PATIENCE, MAX_OUTPUT);
+    let printed = printed.inspect_err(|problem| tracing::warn!("{problem}"));
+    printed.ok().map(|one| (one.text, one.succeeded))
 }
 
 /// Without administrator rights, macOS tells only about the programs of this user.

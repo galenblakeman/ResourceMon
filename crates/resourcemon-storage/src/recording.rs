@@ -105,7 +105,10 @@ impl Header {
         name.push(".tmp");
         let temporary = path.with_file_name(name);
         let written = File::create(&temporary)
-            .and_then(|file| self.write(BufWriter::new(file), samples))
+            .and_then(|file| {
+                self.write(BufWriter::new(&file), samples)?;
+                file.sync_all()
+            })
             .and_then(|()| std::fs::rename(&temporary, path));
         if written.is_err() {
             let _ = std::fs::remove_file(&temporary);

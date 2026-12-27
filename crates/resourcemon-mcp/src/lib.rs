@@ -11,22 +11,25 @@ use std::{
 
 use live::{INTERVAL, Live};
 use resourcemon_core::{
-    Collector, Connections, Events, MAX_HISTORY_SAMPLES, ProcessKey, ProcessQuery, ProcessSample,
-    Snapshot, SortKey, SystemSample, milliseconds,
+    Collector, Connections, Events, MAX_HISTORY_SAMPLES, ProcessKey, ProcessQuery, SortKey,
+    SystemSample, milliseconds,
 };
 use resourcemon_monitor::{
-    Devices, Monitoring, captures, dates, diagnosis, format, hardware,
-    measures::{self, MEASURES},
+    Devices, Monitoring, captures,
+    dates::{self, DAY},
+    diagnosis, format, hardware,
+    measures::{self, MEASURES, seconds_since},
     recent::{self, REMEMBERED, Sources, Watch},
-    report::{self, Page, UsageAsked},
+    report::{self, MAX_FILTER, Page, UsageAsked, list},
     saved::Saved,
 };
 use resourcemon_storage::{KEPT_DAYS, Recording, USAGE_DAYS};
 use rmcp::{
-    ServerHandler, ServiceExt,
+    RoleServer, ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,
     model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
     schemars::{self, JsonSchema},
+    service::RequestContext,
     tool, tool_handler, tool_router,
     transport::async_rw::AsyncRwTransport,
 };
@@ -40,8 +43,6 @@ use tokio::{
 /// A request is one line. None of them needs more.
 const MAX_REQUEST: usize = 1 << 20;
 const MAX_ANSWER: usize = 256 << 10;
-const DAY: Duration = Duration::from_secs(86_400);
-const MAX_FILTER: usize = 256;
 
 const INSTRUCTIONS: &str = "Reads this computer's resource use, now and in the history that the \
 ResourceMon app saved. Only record_incident and start_incident_watch write: files \
@@ -446,11 +447,6 @@ fn within<T: PartialOrd + std::fmt::Display>(
     }
 }
 
-/// Seconds from `now` until a time, so negative before.
-fn seconds_since(time: SystemTime, now: SystemTime) -> f64 {
-    (milliseconds(time) - milliseconds(now)) as f64 / 1_000.0
-}
-
 fn time_or(text: Option<&str>, usual: SystemTime) -> Result<SystemTime, String> {
     text.map_or(Ok(usual), format::from_utc)
 }
@@ -470,8 +466,19 @@ fn local(path: &str) -> Result<&Path, String> {
 }
 
 fn connections() -> Result<Connections, String> {
-    resourcemon_collectors::connections()
-        .ok_or("ResourceMon cannot read connections on this system yet.".into())
+    resourcemon_collectors::connections().ok_or(report::NO_CONNECTIONS.into())
+}
+
+/// Works until the client cancels its request, which would otherwise go on and save its file.
+async fn while_wanted<T>(
+    context: RequestContext<RoleServer>,
+    work: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    tokio::select! {
+        biased;
+        () = context.ct.cancelled() => Err("The request was cancelled.".into()),
+        done = work => done,
+    }
 }
 
 /// Text to search for.
@@ -484,10 +491,6 @@ fn filter(text: Option<String>) -> Result<String, String> {
 
 fn recording(path: &Path) -> Result<Recording, String> {
     captures::open(path).map_err(|error| format!("The incident could not be opened: {error}."))
-}
-
-fn list(live: &Snapshot) -> &[ProcessSample] {
-    live.processes.as_deref().unwrap_or_default()
 }
 
 /// The first and the last minute of some hours, the last one not included.
@@ -910,30 +913,12 @@ where
             }
             (None, Some(file)) => diagnosis::incident(recording(&self.file(&file)?)?),
             (None, None) => {
-                // One reading says little.
-                let (last, (_, to)) = self.live.collect(4, |_, _| ()).await?;
-                let processors = last.info.logical_processors;
+                let (last, _) = self.live.collect(diagnosis::LOOK, |_, _| ()).await?;
                 let devices = Devices::new(&self.monitoring(), &last.system);
-                self.live
-                    .recent(|recent| {
-                        let range = (to - 10.0, to);
-                        let processes = last.processes.as_deref();
-                        diagnosis::recorded(
-                            "now",
-                            &recent.history,
-                            &devices,
-                            range,
-                            processors,
-                            processes,
-                        )
-                    })
-                    .map(|mut value| {
-                        if let Ok(saved) = self.saved() {
-                            let minutes = diagnosis::latest_minutes(SystemTime::now());
-                            diagnosis::add_answers(&mut value, &saved, minutes);
-                        }
-                        value
-                    })
+                self.live.recent(|recent| {
+                    let saved = self.saved().ok();
+                    diagnosis::present(&recent.history, &devices, &last, saved.as_ref())
+                })
             }
         }
         .map(report::now)
@@ -944,7 +929,7 @@ where
         let read = move || resourcemon_collectors::events(since, until);
         let events = tokio::task::spawn_blocking(read).await;
         let events = events.map_err(|error| error.to_string())?;
-        events.ok_or("ResourceMon can read these only on Windows.".into())
+        events.ok_or(report::ONLY_WINDOWS.into())
     }
 
     async fn hardware(&self) -> Result<Value, String> {
@@ -1111,11 +1096,8 @@ where
         let program = filter(asked.program.clone())?;
         let recording = recording(&self.file(&asked.file)?)?;
         let (header, history, devices) = captures::review(recording);
-        let (subject, moment) = report::subject(&header);
-        let measure = asked
-            .metric
-            .as_deref()
-            .map_or(Ok(subject), measures::find)?;
+        let measure = asked.metric.as_deref().map(measures::find).transpose()?;
+        let (measure, moment) = report::subject(&header, measure);
         let last = history.latest().ok_or("The incident has no readings.")?;
         let at = match &asked.at_utc {
             Some(at) => {
@@ -1210,8 +1192,12 @@ where
 
     /// The average, lowest and highest of every resource during the next seconds, and of one process if wanted.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
-    async fn sample_performance(&self, asked: Parameters<SamplePerformance>) -> CallToolResult {
-        reply(self.sample(asked.0).await)
+    async fn sample_performance(
+        &self,
+        asked: Parameters<SamplePerformance>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply(while_wanted(context, self.sample(asked.0)).await)
     }
 
     /// The readings of one metric that this server collected in the last minutes. Does not start to collect. A reading
@@ -1240,8 +1226,12 @@ where
         destructive_hint = false,
         open_world_hint = false
     ))]
-    async fn record_incident(&self, asked: Parameters<RecordIncident>) -> CallToolResult {
-        reply(self.record(asked.0).await)
+    async fn record_incident(
+        &self,
+        asked: Parameters<RecordIncident>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply(while_wanted(context, self.record(asked.0)).await)
     }
 
     /// Watches one reading in the background, and saves an incident each time it stays at its limit: 30 seconds before
@@ -1446,7 +1436,7 @@ where
 mod tests {
     use std::sync::Arc;
 
-    use resourcemon_core::{Probes, Program, SystemInfo, Trend};
+    use resourcemon_core::{Probes, ProcessSample, Program, Snapshot, SystemInfo, Trend};
     use resourcemon_storage::{Header, Storage};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
@@ -1579,6 +1569,29 @@ mod tests {
             assert!(tool["description"].as_str().unwrap().len() > 20);
             assert_eq!(tool["inputSchema"]["type"], "object");
         }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_recording_ends_without_a_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut client = Client::new(folder.path()).await;
+        let path = |name: &str| folder.path().join(name);
+        let record =
+            |name: &str, seconds: u32| json!({ "file": path(name), "duration_seconds": seconds });
+        let long =
+            json!({ "name": "record_incident", "arguments": record("long.rmincident", 300) });
+        let long = json!({ "jsonrpc": "2.0", "id": 900, "method": "tools/call", "params": long });
+        client.send(&long.to_string()).await;
+        let next = record("next.rmincident", 1);
+        let busy = client.call("record_incident", next.clone()).await;
+        assert!(busy.is_err(), "one at a time");
+        let params = json!({ "requestId": 900 });
+        let cancel =
+            json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": params });
+        client.send(&cancel.to_string()).await;
+        client.call("list_processes", json!({})).await.unwrap();
+        client.call("record_incident", next).await.unwrap();
+        assert!(path("next.rmincident").exists() && !path("long.rmincident").exists());
     }
 
     #[tokio::test]

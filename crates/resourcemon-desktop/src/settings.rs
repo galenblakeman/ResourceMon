@@ -37,13 +37,14 @@ pub const MAX_WINDOW: f32 = 16_384.0;
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
     System,
+    // Frost was a theme until 26 December 2026.
+    #[serde(alias = "frost")]
     Light,
     Dark,
     Candy,
     Copper,
     Crystal,
     Evergreen,
-    Frost,
     Gunmetal,
     Midnight,
     Porcelain,
@@ -56,10 +57,12 @@ pub enum Theme {
     Helix,
     Photon,
     Lcars,
+    Phosphor,
+    PhosphorAmber,
 }
 
 impl Theme {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::System,
         Self::Light,
         Self::Dark,
@@ -67,7 +70,6 @@ impl Theme {
         Self::Copper,
         Self::Crystal,
         Self::Evergreen,
-        Self::Frost,
         Self::Gunmetal,
         Self::Midnight,
         Self::Porcelain,
@@ -79,10 +81,12 @@ impl Theme {
         Self::Helix,
         Self::Photon,
         Self::Lcars,
+        Self::Phosphor,
+        Self::PhosphorAmber,
     ];
 
     /// In the order of a list: the plain ones, then the others by their names in the language of the window.
-    pub fn listed() -> [Self; 19] {
+    pub fn listed() -> [Self; 20] {
         // shortcut: compares letters by their codes, so Łupek comes last in Polish; needs a collator if that bothers.
         let mut themes = Self::ALL;
         themes[3..].sort_by_cached_key(|theme| theme.name().to_lowercase());
@@ -92,6 +96,7 @@ impl Theme {
     pub fn name(self) -> String {
         match self {
             Self::Lcars => "LCARS".into(),
+            Self::PhosphorAmber => tr("Phosphor Amber").into(),
             theme => tr(&format!("{theme:?}")).into(),
         }
     }
@@ -129,10 +134,12 @@ pub enum ChartPalette {
     Helix,
     Photon,
     Lcars,
+    Phosphor,
+    PhosphorAmber,
 }
 
 impl ChartPalette {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::Theme,
         Self::Classic,
         Self::Ocean,
@@ -157,6 +164,8 @@ impl ChartPalette {
         Self::Helix,
         Self::Photon,
         Self::Lcars,
+        Self::Phosphor,
+        Self::PhosphorAmber,
     ];
 }
 
@@ -179,6 +188,7 @@ pub enum Gauges {
     Rings,
     Trail,
     Blocks,
+    Geiger,
     /// Numbers without a drawing.
     #[serde(alias = "values")]
     None,
@@ -186,7 +196,7 @@ pub enum Gauges {
 
 impl Gauges {
     /// Without [`Self::Theme`], which has no name of its own.
-    pub const ALL: [(Self, &str); 14] = [
+    pub const ALL: [(Self, &str); 15] = [
         (Self::Bowl, mark("Bowl")),
         (Self::Needle, mark("Needle")),
         (Self::SegmentedArc, mark("Segmented arc")),
@@ -200,6 +210,7 @@ impl Gauges {
         (Self::Rings, mark("Rings")),
         (Self::Trail, mark("Light trail")),
         (Self::Blocks, mark("Blocks")),
+        (Self::Geiger, mark("Geiger")),
         (Self::None, mark("None")),
     ];
 
@@ -663,6 +674,20 @@ mod tests {
 
     use super::*;
     use crate::palettes::Colors;
+
+    #[test]
+    fn settings_with_the_removed_theme_open_with_light_and_keep_the_rest() {
+        let old = "theme = \"frost\"\npalette = \"ocean\"\nchart_minutes = 10\n";
+        let settings: Settings = toml::from_str(old).unwrap();
+        assert_eq!(settings.theme, Theme::Light);
+        assert_eq!(settings.palette, ChartPalette::Ocean);
+        assert_eq!(settings.chart_minutes, 10);
+        assert!(
+            toml::to_string(&settings)
+                .unwrap()
+                .contains("theme = \"light\"")
+        );
+    }
 
     #[test]
     fn themes_are_listed_by_name_after_the_plain_ones() {

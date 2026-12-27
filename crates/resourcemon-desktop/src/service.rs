@@ -6,7 +6,11 @@ use eframe::egui::{Context, Id, RichText, Ui};
 use resourcemon_collectors::background::{Change, Live, State, ask, beside, read, state};
 use resourcemon_monitor::{format, update::Version};
 
-use crate::{background::Task, dialog, pictures, theme, widgets::drawn_button};
+use crate::{
+    background::Task,
+    dialog, pictures, theme,
+    widgets::{drawn_button, tinted},
+};
 use crate::{lang::tr, tf};
 
 const READ_EVERY: Duration = Duration::from_secs(2);
@@ -217,7 +221,7 @@ impl ServicePage {
                         (tr("Keep the history"), Change::Remove),
                         (tr("Delete the history"), Change::RemoveWithHistory),
                     ] {
-                        if ui.button(name).clicked() {
+                        if tinted(ui, |ui| ui.button(name)).clicked() {
                             change = Some(choice);
                             self.asking = false;
                         }
@@ -234,10 +238,11 @@ impl ServicePage {
                     } else {
                         tr("Update or repair…")
                     };
-                    if ui.button(name).clicked() {
+                    if tinted(ui, |ui| ui.button(name)).clicked() {
                         change = Some(Change::Install);
                     }
-                    if !missing && ui.button(tr("Remove the service…")).clicked() {
+                    if !missing && tinted(ui, |ui| ui.button(tr("Remove the service…"))).clicked()
+                    {
                         self.asking = true;
                     }
                 });

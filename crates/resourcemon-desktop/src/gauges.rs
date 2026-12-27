@@ -5,11 +5,18 @@ use std::f32::consts::{PI, TAU};
 
 use eframe::egui::{
     Align, Align2, Color32, FontId, Label, Layout, Painter, Pos2, Rect, RichText, Sense, Shape,
-    Stroke, TextFormat, TextStyle, Ui, UiBuilder, Vec2, pos2, text::LayoutJob, vec2,
+    Stroke, TextFormat, TextStyle, Ui, UiBuilder, Vec2, emath::TSTransform, pos2, text::LayoutJob,
+    vec2,
 };
 use resourcemon_core::{History, SystemSample};
 
-use crate::{chart, settings::Gauges, theme, widgets::Unit};
+use crate::{
+    chart,
+    finishes::Design,
+    settings::Gauges,
+    theme::{self, Palette},
+    widgets::Unit,
+};
 
 /// Every style but the rings has this height, so that a change of style does not move the charts below.
 const HEIGHT: f32 = 98.0;
@@ -77,8 +84,8 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
             tile.right_top() + vec2(0.0, bottom),
         )
     };
-    if style == Gauges::Orbit && tile.width() < 130.0 {
-        // There is no room beside the ring.
+    if matches!(style, Gauges::Orbit | Gauges::Geiger) && tile.width() < 130.0 {
+        // There is no room beside the ring or the dial.
         style = Gauges::Bowl;
     }
     let left = Layout::left_to_right(Align::Center);
@@ -208,6 +215,14 @@ pub fn show(ui: &mut Ui, history: &History, style: Gauges, seconds: f64, gauge: 
             let text = number(ui, beside.width(), [28.0, 15.0], palette.text);
             put(ui, beside, left, text);
             put(ui, row(82.0, 98.0), left, detail(12.0));
+        }
+        Gauges::Geiger => {
+            header_with_peak(ui);
+            marks.geiger(tile.min + vec2(31.0, 64.0));
+            let beside = row(34.0, 72.0).with_min_x(tile.left() + 66.0);
+            let text = number(ui, beside.width(), [28.0, 15.0], palette.text);
+            put(ui, beside, Layout::right_to_left(Align::Center), text);
+            put(ui, row(80.0, 98.0), left, detail(12.0));
         }
         Gauges::Rings => {
             header_with_peak(ui);
@@ -391,6 +406,85 @@ impl Arc {
 
 type Metric<'a> = &'a dyn Fn(&SystemSample) -> Option<f64>;
 
+/// Draws the gauge of a theme in a small size, with only its number, for a picture of the theme.
+pub fn small(
+    painter: &Painter,
+    cell: Rect,
+    design: &Design,
+    palette: &Palette,
+    color: Color32,
+    [value, peak]: [f32; 2],
+) {
+    // The drawings have fixed sizes, so they are made in one of theirs and then shrunk.
+    const HIGH: f32 = 64.0;
+    let scale = cell.height() / HIGH;
+    let tile = Rect::from_min_size(cell.min, cell.size() / scale);
+    let shrink = TSTransform::new(cell.min.to_vec2() * (1.0 - scale), scale);
+    // That of the picture, before it is shrunk with the rest.
+    let mut large = painter.clone();
+    large.set_clip_rect(shrink.inverse() * painter.clip_rect());
+    let marks = Marks {
+        painter: large,
+        fill: color,
+        track: palette.track,
+        mark: palette.text,
+        behind: palette.card,
+        value: Some(value),
+        peak: Some(peak),
+        seconds: 0.0,
+    };
+    let count = || {
+        let layer = painter.layer_id();
+        painter
+            .ctx()
+            .graphics_mut(|all| all.entry(layer).next_idx())
+    };
+    let first = count();
+    let beside = (tile.right_center(), Align2::RIGHT_CENTER, palette.text);
+    let (at, align, color) = match design.gauges {
+        Gauges::Orbit => {
+            marks.orbit(tile.left_center() + vec2(31.0, 0.0));
+            beside
+        }
+        Gauges::Geiger => {
+            marks.geiger(tile.left_center() + vec2(31.0, 14.0));
+            beside
+        }
+        Gauges::Rings => {
+            let recent = (0..44_u8).map(|index| Some(0.4 + 0.3 * f32::from(index).sin()));
+            marks.rings(tile.center(), 32.0, recent.collect::<Vec<_>>().into_iter());
+            (tile.center(), Align2::CENTER_CENTER, palette.text)
+        }
+        Gauges::Trail => {
+            marks.trail(tile.shrink(4.0));
+            (tile.center(), Align2::CENTER_CENTER, palette.text)
+        }
+        Gauges::Blocks => {
+            marks.blocks(tile.with_max_x(tile.left() + 22.0));
+            (tile.right_center(), Align2::RIGHT_CENTER, color)
+        }
+        Gauges::SegmentedBar => {
+            let bar = tile.with_min_y(tile.bottom() - 16.0);
+            marks.bar(bar.with_max_y(bar.top() + 8.0), true);
+            let at = tile.left_center() - vec2(0.0, 8.0);
+            (at, Align2::LEFT_CENTER, color)
+        }
+        _ => {
+            let arc = Arc::new(tile.shrink2(vec2(0.0, 6.0)), 8.0, 1.2);
+            marks.arc(&arc, false);
+            (arc.center, Align2::CENTER_BOTTOM, color)
+        }
+    };
+    let last = count();
+    painter.ctx().graphics_mut(|all| {
+        let list = all.entry(painter.layer_id());
+        list.transform_range(first, last, shrink);
+    });
+    let text = format!("{:.0}%", value * 100.0);
+    let font = theme::lettering(design.font, 8.0);
+    painter.text(shrink * at, align, text, font, color);
+}
+
 /// What is common to the drawings. Levels are parts of the full scale, or `None` without a reading.
 struct Marks {
     painter: Painter,
@@ -452,6 +546,35 @@ impl Marks {
                 Stroke::new(3.0, self.fill),
             ));
             painter.circle_filled(around(center, RADIUS, value), 4.5, self.fill);
+        }
+    }
+
+    /// The value as a needle over a half circle of ticks, which are lit up to it.
+    fn geiger(&self, center: Pos2) {
+        let arc = Arc {
+            center,
+            radius: Vec2::splat(31.0),
+            thickness: 2.0,
+        };
+        for tick in 0..=20_u8 {
+            let level = f32::from(tick) / 20.0;
+            let long = if tick % 5 == 0 { 9.0 } else { 5.0 };
+            let lit = self.value.is_some_and(|value| level <= value);
+            let color = if lit { self.fill } else { self.track };
+            let ends = [arc.at(level, 0.0), arc.at(level, -long)];
+            self.painter
+                .line_segment(ends, Stroke::new(arc.thickness, color));
+        }
+        if let Some(peak) = self.peak {
+            let ends = [arc.at(peak, -2.0), arc.at(peak, 5.0)];
+            let line = Stroke::new(3.0, self.mark);
+            self.painter.line_segment(ends, line);
+        }
+        if let Some(value) = self.value {
+            let line = Stroke::new(2.0, self.mark);
+            self.painter
+                .line_segment([center, arc.at(value, -8.0)], line);
+            self.painter.circle_filled(center, 3.5, self.mark);
         }
     }
 

@@ -203,7 +203,7 @@ Dark, its 19 chart palettes and its 10 gauge styles. Choose them in Preferences.
 | Part | Result |
 | --- | --- |
 | Colors | WinMon's own values, in `finishes.rs`. Colors that are hard to see on a theme become lighter or darker by WinMon's rule. Tests check the contrast of text and of every palette in every theme. |
-| Blurred window | Crystal and Prism use Mica; Frost, Sapphire and Slate use Acrylic. Windows draws it from one safe call in `winit`, so no unsafe code was needed. The blur was captured in title bars. The content is drawn with WinMon's opacities but was captured only from the app itself, because the display was off. |
+| Blurred window | Crystal and Prism use Mica; Sapphire and Slate use Acrylic. Windows draws it from one safe call in `winit`, so no unsafe code was needed. The blur was captured in title bars. The content is drawn with WinMon's opacities but was captured only from the app itself, because the display was off. |
 | Metal and glass headers | Copper and Gunmetal have fine lines, Crystal and Prism a reflection. The reflection is weaker than WinMon's in Copper and Crystal, to keep text on it readable. |
 | Gauges | All styles have WinMon's shapes, peak marks and layout, and one height. Numbers shrink to fit a narrow window. |
 | Directions | Read and receive are solid lines, write and transmit dashed, in the color of the resource. |
@@ -217,7 +217,7 @@ of a card and of a processor were only tested with made-up files.
 
 ## Themes with a design of their own
 
-Done on 26 December 2026: Orbital, Helix, Photon and LCARS. WinMon does not have them. Besides colors, each has a `Design` in
+Done on 26 December 2026: Orbital, Helix, Photon, LCARS, Phosphor and Phosphor Amber. WinMon does not have them. Besides colors, each has a `Design` in
 `finishes.rs`: a font, the shape of corners, a gauge, and how the chart's lines and the panels are drawn.
 
 | Theme | Design |
@@ -226,12 +226,23 @@ Done on 26 December 2026: Orbital, Helix, Photon and LCARS. WinMon does not have
 | Helix | Exo 2, round buttons, the gauge Rings, lines that glow, light from above |
 | Photon | Oxanium, square corners, the gauge Light trail, lines in steps |
 | LCARS | Antonio, buttons in blocks of color, the gauge Blocks, small multiples as columns. In windows of at least 860 points, the ranges of the chart and the names of the lists are blocks on the left |
+| Phosphor, Phosphor Amber | An old terminal in one color: Share Tech Mono, square corners, the gauge Geiger, faint lines of a screen behind everything, a line that wraps around the chosen tab |
 
-On the same day WinMon's named themes got designs too, but for Copper, which only got an accent of its own. See
+In the two of Phosphor one hue has to do for all resources, so each has its own brightness and most have dashes of their own, with
+names at the ends of the lines. The lines of the screen are a whole number of pixels apart, which was measured at 125, 150, 175 and
+200%, and are never drawn over text. They cost 22 to 23 ms of processor time per second and 109 MB, against 24 ms and 104 MB with Dark.
+
+"Browse…" beside the theme in Preferences opens a window with a picture of every theme (`gallery.rs`). The pictures are drawn from
+the themes themselves, with made-up readings and each theme's own gauge, palette and font. A click shows that window alone in the
+colors of the theme. In high contrast it keeps the colors of the system, which was not looked at.
+
+On the same day WinMon's named themes got designs too, but for Copper, which only got an accent of its own. Light and
+Dark got round buttons with a tint. See
 [Looks](parity.md#looks). The blurred glass of Slate and Sapphire was not looked at with them.
 
-- The needle in Copper would hide the clock and the temperature, and the glow of Rings looks smudged on Frost's light
-  background, so both keep the bowl.
+- The needle in Copper would hide the clock and the temperature, so it keeps the bowl.
+- WinMon's Frost was removed on the same day: once Light had round, tinted buttons, both looked nearly the same. Settings with
+  Frost open with Light and keep the rest. Its chart palette, High contrast, can still be chosen.
 - The gauge of a theme is only its default: every gauge and palette can be used in every theme.
 - Characters that a font lacks, such as Japanese, come from the system's font.
 - Cost, with five release builds running at the same time for 25 seconds: 21 to 26 ms of processor time per second and 106 to

@@ -10,7 +10,7 @@ use crate::{
     background::Task,
     fields::{choice, select},
     theme,
-    widgets::Check,
+    widgets::{Check, tinted},
 };
 use crate::{lang::tr, tf};
 
@@ -159,11 +159,11 @@ impl AskPage {
         ui.horizontal(|ui| {
             let ready = !self.typed.trim().is_empty() && !self.looking.running();
             let save = Button::new(tr("Save key")).min_size(vec2(0.0, 28.0));
-            if ui.add_enabled(ready, save).clicked() {
+            if tinted(ui, |ui| ui.add_enabled(ready, save)).clicked() {
                 change = Some(Some(std::mem::take(&mut self.typed)));
             }
             let remove = Button::new(tr("Remove key")).min_size(vec2(0.0, 28.0));
-            if saved && ui.add(remove).clicked() {
+            if saved && tinted(ui, |ui| ui.add(remove)).clicked() {
                 change = Some(None);
             }
         });
@@ -242,9 +242,10 @@ impl AskPage {
         });
         ui.horizontal(|ui| {
             let ready = !self.loading.running();
-            if ui
-                .add_enabled(ready, Button::new(tr("Load models")))
-                .clicked()
+            if tinted(ui, |ui| {
+                ui.add_enabled(ready, Button::new(tr("Load models")))
+            })
+            .clicked()
             {
                 self.problem = None;
                 let place = place.clone();

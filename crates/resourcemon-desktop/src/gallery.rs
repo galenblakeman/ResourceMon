@@ -1,0 +1,440 @@
+//! A window with a picture of every theme, to choose one from. The pictures are drawn from the themes themselves.
+
+use std::sync::Arc;
+
+use eframe::egui::{
+    self, Align, Align2, Button, CentralPanel, Color32, Context, Frame, Key, Label, Layout, Margin,
+    Modifiers, Painter, Panel, Rect, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui,
+    ViewportId, WidgetInfo, accesskit::Role, pos2, vec2,
+};
+use resourcemon_monitor::Resource;
+
+use crate::{
+    chart, dialog,
+    finishes::{FINISHES, Finish, Frames, Lines},
+    gauges,
+    lang::tr,
+    settings::Theme,
+    theme::{self, Palette, lettering},
+    widgets::{chip, tinted, told_to_close},
+};
+
+const SIZE: [f32; 2] = [700.0, 620.0];
+const SMALLEST: [f32; 2] = [420.0, 340.0];
+const GAP: f32 = 14.0;
+/// The least width of a card. As many as fit are beside each other.
+const CARD: f32 = 150.0;
+const NAME: f32 = 26.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Filter {
+    All,
+    Light,
+    Dark,
+    Glass,
+}
+
+impl Filter {
+    /// System is both light and dark, and it is how to go back.
+    fn shows(self, theme: Theme) -> bool {
+        let finish = theme::finish(theme, true);
+        match self {
+            _ if theme == Theme::System => true,
+            Self::All => true,
+            Self::Light => finish.light,
+            Self::Dark => !finish.light,
+            Self::Glass => finish.glass.is_some(),
+        }
+    }
+}
+
+pub enum Outcome {
+    Chosen(Theme),
+    Cancelled,
+}
+
+type Look = (&'static Finish, Arc<Palette>);
+
+pub struct Gallery {
+    /// The theme that the app has now.
+    in_use: Theme,
+    chosen: Theme,
+    filter: Filter,
+    looks: Vec<Look>,
+    /// Whether the chosen theme was brought into view.
+    placed: bool,
+}
+
+impl Gallery {
+    pub fn new(ctx: &Context, in_use: Theme, chosen: Theme) -> Self {
+        let looks = FINISHES.iter();
+        Self {
+            in_use,
+            chosen,
+            filter: Filter::All,
+            looks: looks
+                .map(|finish| (finish, theme::own_look(ctx, finish)))
+                .collect(),
+            placed: false,
+        }
+    }
+
+    pub fn id() -> ViewportId {
+        ViewportId::from_hash_of("themes")
+    }
+
+    fn look(&self, theme: Theme, dark: bool) -> Look {
+        let finish = theme::finish(theme, dark);
+        let look = self.looks.iter().find(|(one, _)| one.theme == finish.theme);
+        look.unwrap_or(&self.looks[0]).clone()
+    }
+
+    /// Shows the window in the colors of the chosen theme. The other windows keep theirs.
+    pub fn show(&mut self, ctx: &Context) -> Option<Outcome> {
+        let title = tr("Choose a theme");
+        dialog::show(ctx, Self::id(), title, SIZE, SMALLEST, |ui| {
+            let dark = ui.ctx().system_theme() != Some(egui::Theme::Light);
+            let (finish, palette) = self.look(self.chosen, dark);
+            if theme::high_contrast(ui.ctx()) {
+                return self.contents(ui, finish);
+            }
+            theme::with_look(ui, finish, &palette, |ui| self.contents(ui, finish))
+        })
+    }
+
+    fn contents(&mut self, ui: &mut Ui, finish: &Finish) -> Option<Outcome> {
+        let mut outcome = None;
+        if ui.input(|input| input.key_pressed(Key::Escape)) || ui.input(told_to_close) {
+            outcome = Some(Outcome::Cancelled);
+        }
+        let palette = theme::palette(ui);
+        let frame = Frame::new()
+            .fill(palette.surface)
+            .inner_margin(Margin::symmetric(20, 12));
+        Panel::bottom("chosen theme")
+            .resizable(false)
+            .frame(frame)
+            .show(ui, |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let line = Stroke::new(1.0, palette.accent);
+                    let button = Button::new(tr("Use this theme")).stroke(line);
+                    let free = ui.memory(|memory| memory.focused().is_none());
+                    let enter = free
+                        && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+                    if tinted(ui, |ui| ui.add(button)).clicked() || enter {
+                        outcome = Some(Outcome::Chosen(self.chosen));
+                    }
+                    if tinted(ui, |ui| ui.button(tr("Cancel"))).clicked() {
+                        outcome = Some(Outcome::Cancelled);
+                    }
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.add(Label::new(RichText::new(self.chosen.name()).size(16.0)).truncate());
+                        let about = RichText::new(describe(self.chosen, finish)).weak();
+                        ui.add(Label::new(about.size(12.0)).truncate());
+                    });
+                });
+            });
+        Panel::top("filters")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(frame)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (filter, name) in [
+                        (Filter::All, tr("All")),
+                        (Filter::Light, tr("Light")),
+                        (Filter::Dark, tr("Dark")),
+                        (Filter::Glass, tr("Glass")),
+                    ] {
+                        if chip(ui, name, self.filter == filter).clicked() {
+                            self.filter = filter;
+                        }
+                    }
+                });
+            });
+        let frame = Frame::new()
+            .fill(palette.surface)
+            .inner_margin(Margin::symmetric(20, 4));
+        CentralPanel::default().frame(frame).show(ui, |ui| {
+            ScrollArea::vertical()
+                .id_salt(self.filter as u8)
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    // The focus is drawn around the cards.
+                    ui.add_space(4.0);
+                    ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+                    let room = ui.available_width() - 8.0;
+                    let across = ((room + GAP) / (CARD + GAP)).floor().max(1.0);
+                    let width = (room + GAP) / across - GAP;
+                    let themes = Theme::listed().into_iter();
+                    let themes: Vec<Theme> =
+                        themes.filter(|theme| self.filter.shows(*theme)).collect();
+                    for row in themes.chunks(across as usize) {
+                        ui.horizontal(|ui| {
+                            ui.add_space(4.0);
+                            for theme in row {
+                                if self.card(ui, *theme, width) {
+                                    outcome = Some(Outcome::Chosen(*theme));
+                                }
+                            }
+                        });
+                    }
+                });
+        });
+        outcome
+    }
+
+    /// Returns whether it was clicked twice, which chooses and closes.
+    fn card(&mut self, ui: &mut Ui, theme: Theme, width: f32) -> bool {
+        let palette = theme::palette(ui);
+        let size = vec2(width, (width * 0.68).round() + NAME);
+        let (area, response) = ui.allocate_exact_size(size, Sense::click());
+        let (selected, name) = (self.chosen == theme, theme.name());
+        let in_use = (self.in_use == theme).then(|| tr("In use"));
+        let label = match in_use {
+            Some(in_use) => format!("{name}, {in_use}"),
+            None => name.clone(),
+        };
+        response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, &label));
+        if response.gained_focus() {
+            response.scroll_to_me(None);
+        }
+        if selected && !self.placed {
+            response.scroll_to_me(Some(Align::Center));
+            self.placed = true;
+        }
+        if response.clicked() {
+            self.chosen = theme;
+        }
+        if !ui.is_rect_visible(area) {
+            return false;
+        }
+        let place = area.with_max_y(area.bottom() - NAME);
+        if theme == Theme::System {
+            // Half of each of the two that it chooses from.
+            let middle = place.center().x;
+            for (dark, half) in [
+                (false, place.with_max_x(middle)),
+                (true, place.with_min_x(middle)),
+            ] {
+                let (finish, look) = self.look(theme, dark);
+                let clip = half.intersect(ui.clip_rect());
+                picture(&ui.painter().with_clip_rect(clip), place, finish, &look);
+            }
+        } else {
+            let (finish, look) = self.look(theme, true);
+            let clip = place.intersect(ui.clip_rect());
+            picture(&ui.painter().with_clip_rect(clip), place, finish, &look);
+        }
+        let painter = ui.painter();
+        let line = if selected {
+            Stroke::new(3.0, palette.accent)
+        } else if response.hovered() {
+            Stroke::new(1.0, palette.text)
+        } else {
+            Stroke::new(1.0, palette.border)
+        };
+        painter.rect_stroke(place, 0, line, StrokeKind::Outside);
+        if response.has_focus() {
+            let line = Stroke::new(1.0, palette.text);
+            painter.rect_stroke(area.expand(4.0), 0, line, StrokeKind::Inside);
+        }
+        let mut right = area.right();
+        if let Some(in_use) = in_use {
+            let at = pos2(right, area.bottom() - NAME / 2.0);
+            let font = egui::FontId::proportional(11.0);
+            let color = palette.accent_text;
+            right = painter
+                .text(at, Align2::RIGHT_CENTER, in_use, font, color)
+                .left()
+                - 6.0;
+        }
+        let font = lettering(theme::finish(theme, true).design.font, 13.0);
+        let mut name = egui::text::LayoutJob::simple_singleline(name, font, palette.text);
+        name.wrap = egui::text::TextWrapping::truncate_at_width(right - area.left());
+        let name = painter.layout_job(name);
+        let top = area.bottom() - NAME / 2.0 - name.size().y / 2.0;
+        painter.galley(pos2(area.left(), top), name, palette.text);
+        response.double_clicked()
+    }
+}
+
+/// What comes with a theme, in one line.
+fn describe(theme: Theme, finish: &Finish) -> String {
+    if theme == Theme::System {
+        return tr("Light or dark, as the system is.").into();
+    }
+    let light = if finish.light {
+        tr("Light")
+    } else {
+        tr("Dark")
+    };
+    let mut parts = vec![light.to_owned()];
+    parts.extend(finish.glass.as_ref().map(|_| tr("Glass").into()));
+    let gauges = tr(finish.design.gauges.name());
+    parts.push(format!("{}: {gauges}", tr("Gauges")));
+    let palette = theme::palette_name_of(finish);
+    parts.push(format!("{}: {palette}", tr("Chart palette")));
+    parts.join(" · ")
+}
+
+/// Draws the main window in small, with made-up readings.
+fn picture(painter: &Painter, area: Rect, finish: &Finish, palette: &Palette) {
+    const LEVELS: [(Resource, [f32; 2]); 3] = [
+        (Resource::Cpu, [0.42, 0.7]),
+        (Resource::Memory, [0.61, 0.66]),
+        (Resource::Gpu, [0.18, 0.45]),
+    ];
+    let design = &finish.design;
+    let part = |area: Rect, from: f32, to: f32| {
+        let at = |part: f32| area.top() + area.height() * part;
+        Rect::from_x_y_ranges(area.x_range(), at(from)..=at(to))
+    };
+    // Stands for text.
+    let bar = |left: f32, y: f32, width: f32, color: Color32| {
+        let bar = Rect::from_min_size(pos2(left, y - 1.0), vec2(width, 2.0));
+        painter.rect_filled(bar, 0, color);
+    };
+    painter.rect_filled(area, 0, palette.background);
+    palette.paint_glow(painter, area);
+    palette.paint_grain(painter, area);
+
+    let title = part(area, 0.0, 0.08);
+    palette.paint_title(painter, title);
+    bar(area.left() + 5.0, title.center().y, 26.0, palette.text);
+    for index in 0..3_u8 {
+        let x = area.right() - 5.0 - 6.0 * f32::from(index);
+        painter.circle_filled(pos2(x, title.center().y), 1.2, palette.title_weak);
+    }
+
+    let mut rest = part(area, 0.08, 1.0);
+    if let Some(colors) = design.blocks.filter(|_| design.frames == Frames::Rail) {
+        let rail = rest.with_max_x(rest.left() + 14.0);
+        for (index, color) in (0_u8..).zip(colors) {
+            let from = f32::from(index) / 4.0;
+            let block = part(rail, from, from + 0.25);
+            painter.rect_filled(block.with_max_y(block.bottom() - 1.5), 0, color);
+        }
+        rest.min.x = rail.right() + 2.0;
+    }
+
+    let strip = part(rest, 0.02, 0.36);
+    let width = strip.width() / 3.0;
+    for (index, (resource, levels)) in (0_u8..).zip(LEVELS) {
+        let corner = strip.min + vec2(width * f32::from(index), 0.0);
+        let cell = Rect::from_min_size(corner, vec2(width, strip.height())).shrink(3.0);
+        let color = palette.readout.of(resource);
+        gauges::small(painter, cell, design, palette, color, levels);
+    }
+
+    let header = part(rest, 0.38, 0.47);
+    painter.add(palette.header_shape(header));
+    let line = Stroke::new(1.0, palette.border);
+    painter.hline(header.x_range(), header.top(), line);
+    bar(header.left() + 5.0, header.center().y, 18.0, palette.text);
+    for (index, chosen) in [(0_u8, false), (1, true)] {
+        let right = header.right() - 5.0 - 15.0 * f32::from(index);
+        let button = Rect::from_x_y_ranges(right - 12.0..=right, header.y_range()).shrink(1.0);
+        let fill = match design.blocks {
+            _ if chosen => palette.segment,
+            Some([color, ..]) => color,
+            None => palette.control,
+        };
+        painter.rect(
+            button,
+            palette.corners(4),
+            fill,
+            Stroke::NONE,
+            StrokeKind::Inside,
+        );
+    }
+
+    let plot = part(rest, 0.47, 0.74);
+    painter.rect_filled(plot, 0, palette.card);
+    palette.paint_screen(painter, plot);
+    painter.hline(plot.x_range(), plot.bottom(), line);
+    for (index, (resource, [level, _])) in (0_u8..).zip(LEVELS) {
+        lines(painter, plot.shrink(2.0), design.lines, level, index)
+            .into_iter()
+            .for_each(|(points, width, faint)| {
+                let color = palette.chart.of(resource).gamma_multiply(faint);
+                painter.add(Shape::line(points, Stroke::new(width, color)));
+            });
+    }
+
+    for index in 0..3_u8 {
+        let from = 0.76 + 0.08 * f32::from(index);
+        let row = part(rest, from, from + 0.075);
+        let (text, weak) = if index == 0 {
+            painter.rect_filled(row, 0, palette.selected);
+            (palette.selected_text, palette.selected_text)
+        } else {
+            painter.hline(row.x_range(), row.bottom(), line);
+            (palette.text, palette.weak)
+        };
+        let y = row.center().y;
+        bar(row.left() + 5.0, y, 30.0 - 6.0 * f32::from(index), text);
+        for column in 0..3_u8 {
+            bar(row.right() - 14.0 - 17.0 * f32::from(column), y, 9.0, weak);
+        }
+    }
+}
+
+/// One line of the chart: its points, and how wide and how strong to draw them, the glow first.
+fn lines(
+    painter: &Painter,
+    area: Rect,
+    style: Lines,
+    level: f32,
+    index: u8,
+) -> Vec<(Vec<egui::Pos2>, f32, f32)> {
+    const POINTS: u8 = 24;
+    let points = (0..=POINTS).map(|step| {
+        let at = f32::from(step) / f32::from(POINTS);
+        let phase = f32::from(index) * 2.1;
+        let wave = 0.13 * (at * 15.0 + phase).sin() + 0.07 * (at * 41.0 + phase).sin();
+        let up = (level + wave).clamp(0.02, 0.98);
+        pos2(
+            area.left() + area.width() * at,
+            area.bottom() - area.height() * up,
+        )
+    });
+    let mut points: Vec<_> = points.collect();
+    if style == Lines::Steps {
+        points = chart::steps(&points);
+        // Between pixels, level lines would look faint.
+        for point in &mut points {
+            point.y = painter.round_to_pixel_center(point.y);
+        }
+    }
+    let mut lines = Vec::new();
+    if matches!(style, Lines::Glowing | Lines::Steps | Lines::Patterns) {
+        lines.push((points.clone(), 4.0, 0.2));
+    }
+    lines.push((points, 1.2, 1.0));
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_filter_shows_system_and_what_it_says() {
+        let shown = |filter: Filter| Theme::ALL.into_iter().filter(move |one| filter.shows(*one));
+        assert_eq!(shown(Filter::All).count(), Theme::ALL.len());
+        let parted = shown(Filter::Light).count() + shown(Filter::Dark).count();
+        // System is in both.
+        assert_eq!(parted, Theme::ALL.len() + 1);
+        let glass: Vec<Theme> = shown(Filter::Glass).collect();
+        let expected = [
+            Theme::System,
+            Theme::Crystal,
+            Theme::Prism,
+            Theme::Sapphire,
+            Theme::Slate,
+        ];
+        assert_eq!(glass, expected);
+    }
+}

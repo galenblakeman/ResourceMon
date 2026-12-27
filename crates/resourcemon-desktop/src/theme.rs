@@ -19,7 +19,7 @@ use resourcemon_monitor::Resource;
 
 use crate::{
     finishes::{
-        Colors, Corners, DARK, Design, FINISHES, Finish, LIGHT, PALETTES, Texture, Typeface,
+        Colors, Corners, DARK, Design, FINISHES, Finish, Frames, LIGHT, PALETTES, Texture, Typeface,
     },
     settings::{self, ChartPalette},
 };
@@ -57,6 +57,15 @@ struct Picture {
     panel: f32,
 }
 
+/// What makes the window look like an old screen.
+#[derive(Clone)]
+struct Screen {
+    /// Stretched over the window.
+    light: TextureHandle,
+    /// One of the lines and the space above it.
+    lines: TextureHandle,
+}
+
 #[derive(Clone, Default)]
 pub struct Palette {
     pub background: Color32,
@@ -68,6 +77,7 @@ pub struct Palette {
     /// The middle of the reflection across a header.
     sheen: Option<Color32>,
     glow: Option<Color32>,
+    screen: Option<Screen>,
     /// The lines of brushed metal.
     grain: Option<TextureHandle>,
     picture: Option<Picture>,
@@ -144,7 +154,9 @@ impl Palette {
                 light,
             ),
             sheen: sheen(finish).map(header),
-            glow: (finish.texture == Texture::Glow).then_some(finish.highlight),
+            glow: matches!(finish.texture, Texture::Glow | Texture::Screen)
+                .then_some(finish.highlight),
+            screen: None,
             grain: None,
             picture: None,
             card: finish.plot,
@@ -179,6 +191,15 @@ impl Palette {
         }
     }
 
+    /// Behind a button that is pressed or has the focus. Its text keeps its color, which some selections would hide.
+    fn pressed(&self) -> Color32 {
+        if contrast(self.text, self.selected) >= 4.5 {
+            self.selected
+        } else {
+            self.hover
+        }
+    }
+
     /// The corners of a control, which are `usual` in themes without a design of their own.
     pub fn corners(&self, usual: u8) -> CornerRadius {
         match self.design.corners {
@@ -206,6 +227,10 @@ impl Palette {
 
     /// Paints the light from above that some themes have on their background.
     pub fn paint_glow(&self, painter: &Painter, area: Rect) {
+        if self.screen.is_some() {
+            self.paint_screen(painter, area);
+            return;
+        }
         let Some(glow) = self.glow.filter(|_| !self.has_picture()) else {
             return;
         };
@@ -219,6 +244,22 @@ impl Palette {
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(1, 2, 3);
         painter.add(mesh);
+    }
+
+    /// Paints the part of the old screen that lies behind an area, in the themes that have one.
+    pub fn paint_screen(&self, painter: &Painter, area: Rect) {
+        let Some(screen) = self.screen.as_ref().filter(|_| !self.has_picture()) else {
+            return;
+        };
+        let window = painter.ctx().content_rect();
+        let place = |point: Pos2| ((point - window.min) / window.size()).to_pos2();
+        let part = Rect::from_min_max(place(area.min), place(area.max));
+        painter.image(screen.light.id(), area, part, Color32::WHITE);
+        // Whole pixels, or some lines would be thicker than others.
+        let pixels = painter.ctx().pixels_per_point();
+        let apart = (SCAN_LINES * pixels).round() / pixels;
+        let part = Rect::from_x_y_ranges(0.0..=1.0, area.top() / apart..=area.bottom() / apart);
+        painter.image(screen.lines.id(), area, part, Color32::WHITE);
     }
 
     /// Puts a picture behind the window. `opacity` is in percent.
@@ -270,6 +311,10 @@ impl Palette {
     }
 
     pub fn header_shape(&self, area: Rect) -> Shape {
+        if self.screen.is_some() {
+            // The screen goes on behind it.
+            return Shape::Noop;
+        }
         let Some(sheen) = self.sheen else {
             return Shape::rect_filled(area, 0, self.header);
         };
@@ -306,7 +351,7 @@ impl Palette {
 /// WinMon's reflection. Page names cross it here, so it is dimmed where they would be hard to read.
 fn sheen(finish: &Finish) -> Option<Color32> {
     let strength = match finish.texture {
-        Texture::Plain | Texture::Glow => return None,
+        Texture::Plain | Texture::Glow | Texture::Screen => return None,
         Texture::Brushed => 1.0 / 5.0,
         Texture::Sheen => 1.0 / 3.0,
     };
@@ -383,6 +428,28 @@ pub fn swatches(ui: &egui::Ui, settings: &settings::Settings) -> [Color32; 6] {
 }
 
 const GRAIN_HEIGHT: usize = 16;
+/// How far apart the lines of an old screen are.
+const SCAN_LINES: f32 = 3.0;
+
+fn scan_lines() -> ColorImage {
+    let dark = Color32::from_black_alpha(0x48);
+    ColorImage::new(
+        [1, 3],
+        vec![Color32::TRANSPARENT, Color32::TRANSPARENT, dark],
+    )
+}
+
+/// Light that fades from a little above the middle to the edges.
+fn screen_light(color: Color32) -> ColorImage {
+    const SIZE: u8 = 64;
+    let at = |step: u8| (f32::from(step) + 0.5) / f32::from(SIZE);
+    let pixels = (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (at(x), at(y))));
+    let pixels = pixels.map(|(x, y)| {
+        let away = Vec2::new((x - 0.5) / 0.5, (y - 0.42) / 0.58).length();
+        color.gamma_multiply((1.0 - away / 1.1).max(0.0))
+    });
+    ColorImage::new([SIZE.into(); 2], pixels.collect())
+}
 
 /// WinMon's fine lines: every 1.4 points, a third of them light and the rest dark.
 fn grain(light: bool) -> ColorImage {
@@ -600,6 +667,15 @@ pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
 }
 
+/// The regular font of a theme, whatever theme is chosen.
+pub fn lettering(typeface: Typeface, size: f32) -> FontId {
+    let family = match typeface {
+        Typeface::System => FontFamily::Proportional,
+        own => FontFamily::Name(format!("{own:?}").into()),
+    };
+    FontId::new(size, family)
+}
+
 /// Text of a size for one of two lines in a row. The lines of some fonts are too high for two of them.
 pub fn snug(ui: &egui::Ui, text: impl Into<egui::RichText>, size: f32) -> egui::RichText {
     let text = text.into().size(size);
@@ -671,6 +747,14 @@ fn typeface(typeface: Typeface) -> Option<[FontData; 2]> {
         Typeface::Exo => weights(include_bytes!("../assets/fonts/Exo2.ttf"), 1.0, 0.0),
         Typeface::Oxanium => weights(include_bytes!("../assets/fonts/Oxanium.ttf"), 1.0, 0.2),
         Typeface::Antonio => weights(include_bytes!("../assets/fonts/Antonio.ttf"), 1.1, 0.0),
+        // It has only one weight.
+        Typeface::ShareTech => Some([(); 2].map(|()| {
+            FontData::from_static(include_bytes!("../assets/fonts/ShareTechMono-Regular.ttf"))
+                .tweak(FontTweak {
+                    scale: 1.06,
+                    ..Default::default()
+                })
+        })),
     }
 }
 
@@ -699,6 +783,20 @@ fn set_fonts(ctx: &egui::Context, chosen: Typeface) {
             names.insert(0, name.clone());
             fonts.font_data.insert(name, font.into());
         }
+        fonts.families.insert(family, names);
+    }
+    // For the names of the themes, each in its own font.
+    for typeface in Typeface::OWN {
+        let Some([font, _]) = self::typeface(typeface) else {
+            continue;
+        };
+        let name = format!("{typeface:?}");
+        let mut names = vec![name.clone()];
+        let system = SYSTEM_FONTS[0];
+        names.extend(fonts.font_data.contains_key(system).then(|| system.into()));
+        names.extend(bundled.clone());
+        fonts.font_data.insert(name.clone(), font.into());
+        let family = FontFamily::Name(name.into());
         fonts.families.insert(family, names);
     }
     ctx.set_fonts(fonts);
@@ -772,10 +870,83 @@ impl Surroundings {
     }
 }
 
+/// The colors of a theme with the textures that it draws.
+fn dressed(ctx: &egui::Context, finish: &Finish, colors: [Color32; 7], glass: bool) -> Palette {
+    let mut palette = Palette::new(finish, colors, glass);
+    if finish.texture == Texture::Brushed {
+        let options = TextureOptions {
+            wrap_mode: TextureWrapMode::Repeat,
+            ..TextureOptions::NEAREST
+        };
+        palette.grain = Some(ctx.load_texture("grain", grain(finish.light), options));
+    }
+    if finish.texture == Texture::Screen {
+        let lines = TextureOptions {
+            wrap_mode: TextureWrapMode::Repeat,
+            ..TextureOptions::NEAREST
+        };
+        let light = screen_light(finish.highlight);
+        palette.screen = Some(Screen {
+            light: ctx.load_texture("screen light", light, TextureOptions::LINEAR),
+            lines: ctx.load_texture("screen lines", scan_lines(), lines),
+        });
+    }
+    palette
+}
+
+/// A theme with its own chart palette and without glass, for a picture of it.
+pub fn own_look(ctx: &egui::Context, finish: &Finish) -> Arc<Palette> {
+    let colors = named_colors(finish, ChartPalette::Theme);
+    Arc::new(dressed(ctx, finish, colors, false))
+}
+
+/// The name of the chart palette that belongs to a theme.
+pub fn palette_name_of(finish: &Finish) -> &'static str {
+    crate::lang::tr(colors(finish, ChartPalette::Theme).name)
+}
+
+/// Shows something as if another theme was chosen, in its font where egui draws the text.
+pub fn with_look<R>(
+    ui: &mut egui::Ui,
+    finish: &Finish,
+    palette: &Arc<Palette>,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let (theme, visuals) = if finish.light {
+        (Theme::Light, Visuals::light())
+    } else {
+        (Theme::Dark, Visuals::dark())
+    };
+    let ctx = ui.ctx().clone();
+    let mut style = (*ctx.style_of(theme)).clone();
+    apply(&mut style, palette, visuals);
+    for (kind, font) in &mut style.text_styles {
+        if *kind != TextStyle::Monospace {
+            *font = lettering(finish.design.font, font.size);
+        }
+    }
+    let id = Id::unique(("palette", !finish.light));
+    let own: Option<Arc<Palette>> = ctx.data(|data| data.get_temp(id));
+    ctx.data_mut(|data| data.insert_temp(id, palette.clone()));
+    let builder = egui::UiBuilder::new().max_rect(ui.max_rect()).style(style);
+    let result = ui.scope_builder(builder, contents).inner;
+    if let Some(own) = own {
+        ctx.data_mut(|data| data.insert_temp(id, own));
+    }
+    result
+}
+
+/// Whether the system asks for high contrast, which no theme changes.
+pub fn high_contrast(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp(Id::unique("high contrast")))
+        .unwrap_or(false)
+}
+
 pub fn select(ctx: &egui::Context, settings: &settings::Settings, around: &Surroundings) {
     let theme = settings.theme;
     let contrast = around.contrast.as_ref().map(contrast_finish);
     ctx.add_plugin(CutCorners);
+    ctx.data_mut(|data| data.insert_temp(Id::unique("high contrast"), contrast.is_some()));
     let font = contrast.as_ref().unwrap_or(finish(theme, true)).design.font;
     if ctx.data(|data| data.get_temp(typeface_id())) != Some(font) {
         set_fonts(ctx, font);
@@ -790,18 +961,11 @@ pub fn select(ctx: &egui::Context, settings: &settings::Settings, around: &Surro
             Some(_) => named_colors(finish, ChartPalette::Theme),
             None => chart_colors(finish, settings),
         };
-        let mut palette = Palette::new(finish, colors, around.shows_glass());
+        let mut palette = dressed(ctx, finish, colors, around.shows_glass());
         if let Some(picture) = &around.picture
             && contrast.is_none()
         {
             palette = palette.with_picture(picture.clone(), settings.picture_opacity, finish.light);
-        }
-        if finish.texture == Texture::Brushed {
-            let options = TextureOptions {
-                wrap_mode: TextureWrapMode::Repeat,
-                ..TextureOptions::NEAREST
-            };
-            palette.grain = Some(ctx.load_texture("grain", grain(finish.light), options));
         }
         let visuals = if dark {
             Visuals::dark()
@@ -863,12 +1027,18 @@ fn apply(style: &mut Style, palette: &Palette, mut visuals: Visuals) {
     visuals.error_fg_color = palette.critical;
     visuals.selection.bg_fill = palette.selected;
     visuals.selection.stroke = Stroke::new(1.0, palette.selected_text);
+    // An outline is all that a button has on an old screen.
+    let edge = if palette.design.frames == Frames::Wrapped {
+        palette.weak
+    } else {
+        palette.border
+    };
     let widgets = &mut visuals.widgets;
     for (widget, fill) in [
         (&mut widgets.noninteractive, palette.control),
         (&mut widgets.inactive, palette.control),
         (&mut widgets.hovered, palette.hover),
-        (&mut widgets.active, palette.selected),
+        (&mut widgets.active, palette.pressed()),
         (&mut widgets.open, palette.hover),
     ] {
         widget.bg_fill = fill;
@@ -879,6 +1049,8 @@ fn apply(style: &mut Style, palette: &Palette, mut visuals: Visuals) {
         widget.expansion = 0.0;
     }
     // Keyboard focus must be easy to see.
+    widgets.inactive.bg_stroke = Stroke::new(1.0, edge);
+    widgets.open.bg_stroke = Stroke::new(1.0, edge);
     widgets.hovered.bg_stroke = Stroke::new(1.0, palette.weak);
     widgets.active.bg_stroke = Stroke::new(1.5, palette.accent);
     style.visuals = visuals;
@@ -910,7 +1082,7 @@ mod tests {
         use winit::platform::windows::{BackdropType, Color};
         for (theme, behind) in [
             (settings::Theme::Crystal, BackdropType::MainWindow),
-            (settings::Theme::Frost, BackdropType::TransientWindow),
+            (settings::Theme::Sapphire, BackdropType::TransientWindow),
         ] {
             let finish = finish(theme, true);
             assert_eq!(backdrop(finish, true), (behind, Color::SYSTEM_DEFAULT));
@@ -953,6 +1125,11 @@ mod tests {
                     check("weak", palette.weak, background);
                     if let Some(glow) = palette.glow {
                         check("weak in the light", palette.weak, glow);
+                        if finish.texture == Texture::Screen {
+                            for resource in Resource::ALL {
+                                check("name in the light", palette.readout.of(resource), glow);
+                            }
+                        }
                     }
                     for block in palette.design.blocks.into_iter().flatten() {
                         check("block", on(block), block);
@@ -969,6 +1146,7 @@ mod tests {
                     check("control", palette.text, palette.control);
                     check("quiet control", palette.header_weak, palette.control);
                     check("hover", palette.text, palette.hover);
+                    check("pressed", palette.text, palette.pressed());
                     check("card", palette.text, palette.card);
                     check("weak card", palette.weak, palette.card);
                     check("selected", palette.selected_text, palette.selected);

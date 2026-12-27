@@ -12,7 +12,10 @@ use resourcemon_core::Program;
 
 pub use resourcemon_monitor::{Unit, round_up};
 
-use crate::{finishes::Corners, processes, theme};
+use crate::{
+    finishes::{Corners, Frames},
+    processes, theme,
+};
 use crate::{lang::tr, pictures, tf};
 
 const MAX_ICONS: usize = 512;
@@ -25,14 +28,13 @@ pub fn told_to_close(input: &egui::InputState) -> bool {
 
 /// A drop-down list. Screen readers read its name.
 pub fn select(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&mut Ui)) {
-    ComboBox::from_id_salt(name)
+    let list = ComboBox::from_id_salt(name)
         .selected_text(selected)
         .width(200.0)
         // All choices show without scrolling.
-        .height(400.0)
-        .show_ui(ui, options)
-        .response
-        .accessible_name(name);
+        .height(400.0);
+    let list = as_block(ui, |ui| list.show_ui(ui, options));
+    list.response.accessible_name(name);
 }
 
 /// A tab, underlined while it is selected.
@@ -49,7 +51,8 @@ pub fn tab(ui: &mut Ui, name: &str, selected: bool, size: f32) -> Response {
         egui::FontId::proportional(size)
     };
     let text = ui.painter().layout_no_wrap(name.to_owned(), font, color);
-    let padding = vec2(8.0, 8.0);
+    let wrapped = palette.design.frames == Frames::Wrapped;
+    let padding = vec2(if wrapped { 14.0 } else { 8.0 }, 8.0);
     let (rect, response) = ui.allocate_exact_size(text.size() + 2.0 * padding, Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, name));
     if response.hovered() && !selected {
@@ -58,7 +61,27 @@ pub fn tab(ui: &mut Ui, name: &str, selected: bool, size: f32) -> Response {
     }
     let corner = Align2::CENTER_CENTER.align_size_within_rect(text.size(), rect);
     ui.painter().galley(corner.min, text, color);
-    if selected {
+    if selected && wrapped {
+        // Along the whole row, and around the name up to half of its height.
+        let row = ui.max_rect();
+        // In a header it is the line below that.
+        let (low, high) = ((rect.bottom() + 6.0).min(row.bottom()), rect.center().y);
+        let line = Stroke::new(1.5, palette.weak);
+        let beside = padding.x - 5.0;
+        for (end, side, inwards) in [
+            (row.left(), rect.left(), beside),
+            (row.right(), rect.right(), -beside),
+        ] {
+            let points = [
+                (end, low),
+                (side, low),
+                (side, high),
+                (side + inwards, high),
+            ];
+            let points = points.map(|(x, y)| pos2(x, y)).to_vec();
+            ui.painter().line(points, line);
+        }
+    } else if selected {
         let line = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 3.0), rect.max);
         ui.painter().rect_filled(line, 1.5, palette.accent);
     }
@@ -228,7 +251,18 @@ pub fn pick<T: PartialEq + Copy>(
 
 /// Shows a drop-down list in the colors that buttons have in the theme.
 pub fn as_block<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
-    let Some([_, color, ..]) = theme::palette(ui).design.blocks else {
+    let blocks = theme::palette(ui).design.blocks;
+    colored(ui, blocks.map(|[_, color, ..]| color), contents)
+}
+
+/// The same for a button that egui draws.
+pub fn tinted<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let blocks = theme::palette(ui).design.blocks;
+    colored(ui, blocks.map(|[color, ..]| color), contents)
+}
+
+fn colored<R>(ui: &mut Ui, color: Option<Color32>, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let Some(color) = color else {
         return contents(ui);
     };
     ui.scope(|ui| {

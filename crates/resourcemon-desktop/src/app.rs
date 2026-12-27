@@ -1812,7 +1812,8 @@ mod tests {
     fn themes_with_a_design_of_their_own_keep_every_choice() {
         let mut harness = harness(vec![full(0.0, vec![process(1, "one", 1.0)])]);
         let themes = [Theme::Orbital, Theme::Helix, Theme::Photon, Theme::Lcars];
-        for theme in themes.into_iter().chain([Theme::Candy, Theme::Porcelain]) {
+        let others = [Theme::Phosphor, Theme::Candy, Theme::Porcelain];
+        for theme in themes.into_iter().chain(others) {
             harness.state_mut().store.settings.theme = theme;
             let settings = harness.state().store.settings.clone();
             theme::select(&harness.ctx, &settings, &Surroundings::default());
@@ -1869,6 +1870,58 @@ mod tests {
         }
         let palette = harness.state().store.settings.palette;
         assert_eq!(palette, ChartPalette::HighContrast);
+    }
+
+    #[test]
+    fn a_theme_can_be_chosen_from_pictures() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_200.0, 1_000.0));
+        harness
+            .state_mut()
+            .open_preferences()
+            .go(Section::Appearance);
+        harness.run();
+        let look = |harness: &Harness<'_, App>| {
+            let dark = harness.ctx.global_style().visuals.dark_mode;
+            theme::palette_of(&harness.ctx, dark).background
+        };
+        let before = look(&harness);
+        let theme = |harness: &Harness<'_, App>| {
+            let list = harness.get_by_role_and_label(Role::ComboBox, "Theme");
+            list.accesskit_node().value()
+        };
+        for (button, shown) in [("Cancel", "System"), ("Use this theme", "Midnight")] {
+            harness.get_by_label("Browse…").click();
+            harness.run();
+            assert!(harness.query_by_label("System, In use").is_some());
+            harness
+                .get_by_role_and_label(Role::RadioButton, "Glass")
+                .click();
+            harness.run();
+            assert!(harness.query_by_label("Midnight").is_none());
+            harness
+                .get_by_role_and_label(Role::RadioButton, "All")
+                .click();
+            harness.run();
+            // With the keyboard.
+            harness
+                .get_by_role_and_label(Role::RadioButton, "Midnight")
+                .focus();
+            harness.run();
+            harness.key_press(Key::Space);
+            harness.run();
+            let about = "Dark · Gauges: Bowl · Chart palette: ";
+            assert!(harness.query_by_label_contains(about).is_some());
+            // Only the window with the pictures has its colors.
+            assert_eq!(look(&harness), before);
+            harness.get_all_by_label(button).last().unwrap().click();
+            harness.run();
+            assert!(harness.query_by_label("Use this theme").is_none());
+            assert_eq!(theme(&harness).as_deref(), Some(shown), "{button}");
+        }
+        harness.get_by_label("Save").click();
+        harness.run();
+        assert_eq!(harness.state().store.settings.theme, Theme::Midnight);
     }
 
     /// Asks only this computer.
@@ -4122,6 +4175,7 @@ mod tests {
             Theme::Helix,
             Theme::Photon,
             Theme::Lcars,
+            Theme::Phosphor,
         ] {
             let settings = &mut harness.state_mut().store.settings;
             (settings.theme, settings.gauges) = (theme, Gauges::Theme);

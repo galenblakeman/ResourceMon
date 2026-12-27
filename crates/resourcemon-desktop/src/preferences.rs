@@ -28,8 +28,9 @@ use crate::{
     dashboard::{NEXT_LIST, PREVIOUS_LIST},
     dialog,
     fields::{self, choice, heading, note, select, toggle},
-    finishes::PALETTES,
+    finishes::{Frames, PALETTES},
     format,
+    gallery::{Gallery, Outcome},
     gauges::{self, Gauge},
     palettes::{self, Colors, CustomPalette, MAX_PALETTES},
     picture, pictures,
@@ -38,7 +39,9 @@ use crate::{
     theme::{self, Palette},
     tray,
     updates::Updates,
-    widgets::{self, Check, Draw, drawn_button, page_row, picture_button, tab, told_to_close},
+    widgets::{
+        self, Check, Draw, drawn_button, page_row, picture_button, tab, tinted, told_to_close,
+    },
 };
 use crate::{
     lang::{self, mark, tr},
@@ -169,6 +172,10 @@ pub struct Preferences {
     pub reset_charts: bool,
     /// Why the settings were not saved.
     refused: Option<String>,
+    /// The theme of the app until this is saved.
+    theme: Theme,
+    /// The pictures of the themes, while they are open.
+    gallery: Option<Gallery>,
 }
 
 /// What came of a file dialog.
@@ -210,6 +217,8 @@ impl Preferences {
             problem: None,
             reset_charts: false,
             refused: None,
+            theme: settings.theme,
+            gallery: None,
         }
     }
 
@@ -327,10 +336,10 @@ impl Preferences {
         self.receive_files(ctx);
         #[cfg(windows)]
         self.service.follow(ctx);
-        dialog::show(ctx, id, title, SIZE.into(), [560.0, 420.0], |ui| {
+        let closed = dialog::show(ctx, id, title, SIZE.into(), [560.0, 420.0], |ui| {
             let mut closed = None;
-            // A list that is open takes the key first.
-            let open = egui::Popup::is_any_open(ui.ctx());
+            // A list or the pictures of the themes take the key first.
+            let open = egui::Popup::is_any_open(ui.ctx()) || self.gallery.is_some();
             let escape = !self.recording && ui.input(|input| input.key_pressed(Key::Escape));
             if (escape && !open) || ui.input(told_to_close) {
                 closed = Some(Closed::Cancelled);
@@ -412,7 +421,17 @@ impl Preferences {
                     .show(ui, |ui| self.section(ui, sample, updates));
             });
             closed
-        })
+        });
+        if closed.is_none()
+            && let Some(gallery) = &mut self.gallery
+            && let Some(outcome) = gallery.show(ctx)
+        {
+            self.gallery = None;
+            if let Outcome::Chosen(theme) = outcome {
+                choose_theme(&mut self.draft, theme, ctx.global_style().visuals.dark_mode);
+            }
+        }
+        closed
     }
 
     /// Returns false, and says why, if Windows does not allow it.
@@ -600,11 +619,11 @@ impl Preferences {
             None => tr("Works while another program has the focus."),
         };
         choice(ui, tr("Show or hide ResourceMon"), note, |ui| {
-            if ui.button(tr("Reset")).clicked() {
+            if tinted(ui, |ui| ui.button(tr("Reset"))).clicked() {
                 *shortcut = tray::DEFAULT.into();
                 self.recording = false;
             }
-            if ui.button(tr("Off")).clicked() {
+            if tinted(ui, |ui| ui.button(tr("Off"))).clicked() {
                 *shortcut = tray::OFF.into();
                 self.recording = false;
             }
@@ -698,7 +717,7 @@ impl Preferences {
                 }
             }
         });
-        ui.separator();
+        below_tabs(ui);
         match self.look {
             Look::Gauges => self.gauge_style(ui),
             Look::Palettes => {
@@ -714,7 +733,7 @@ impl Preferences {
                 ui.add_space(8.0);
                 // It is off after a click, and the note goes on saying when it happens.
                 let reset = Button::new(tr("Reset chart view settings"));
-                let reset = ui.add_enabled(!self.reset_charts, reset);
+                let reset = tinted(ui, |ui| ui.add_enabled(!self.reset_charts, reset));
                 self.reset_charts |= reset.clicked();
                 fields::note(ui, note);
             }
@@ -740,20 +759,22 @@ impl Preferences {
             );
         }
         choice(ui, tr("Theme"), "", |ui| {
-            let before = draft.theme;
-            select(ui, tr("Theme"), draft.theme.name(), |ui| {
+            let browse = tinted(ui, |ui| ui.button(tr("Browse…")));
+            if browse.on_hover_text(tr("Choose a theme")).clicked() {
+                if self.gallery.is_some() {
+                    let front = egui::ViewportCommand::Focus;
+                    ui.ctx().send_viewport_cmd_to(Gallery::id(), front);
+                } else {
+                    self.gallery = Some(Gallery::new(ui.ctx(), self.theme, draft.theme));
+                }
+            }
+            let mut chosen = draft.theme;
+            select(ui, tr("Theme"), chosen.name(), |ui| {
                 for theme in Theme::listed() {
-                    ui.selectable_value(&mut draft.theme, theme, theme.name());
+                    ui.selectable_value(&mut chosen, theme, theme.name());
                 }
             });
-            // Whoever had the palette or the gauges of the theme gets those of the new theme.
-            let old = theme::finish(before, ui.visuals().dark_mode);
-            if draft.theme != before && draft.palette == old.palette {
-                draft.palette = ChartPalette::Theme;
-            }
-            if draft.theme != before && draft.gauges == old.design.gauges {
-                draft.gauges = Gauges::Theme;
-            }
+            choose_theme(draft, chosen, ui.visuals().dark_mode);
         });
         let dark = ui.visuals().dark_mode;
         choice(ui, tr("Chart palette"), "", |ui| {
@@ -875,7 +896,7 @@ impl Preferences {
                         Ok(Done::Nothing)
                     });
                 }
-                if ui.add_enabled(free, Button::new(tr("Import…"))).clicked() {
+                if tinted(ui, |ui| ui.add_enabled(free, Button::new(tr("Import…")))).clicked() {
                     self.problem = None;
                     self.files.with_dialog(ui.ctx(), || {
                         let path = rfd::FileDialog::new()
@@ -888,7 +909,7 @@ impl Preferences {
                     });
                 }
                 let room = self.draft.palettes.len() < MAX_PALETTES;
-                let new = ui.add_enabled(room, Button::new(tr("New")));
+                let new = tinted(ui, |ui| ui.add_enabled(room, Button::new(tr("New"))));
                 if new
                     .on_hover_text(tr("Start from the current colors"))
                     .clicked()
@@ -930,7 +951,7 @@ impl Preferences {
         let mut palette = self.draft.palettes.remove(place);
         let mut delete = false;
         choice(ui, tr("Name"), "", |ui| {
-            delete = ui.button(tr("Delete")).clicked();
+            delete = tinted(ui, |ui| ui.button(tr("Delete"))).clicked();
             let mut name = palette.name.clone();
             let edit = egui::TextEdit::singleline(&mut name).desired_width(200.0);
             let edit = ui.add(edit).accessible_name(tr("Palette name"));
@@ -981,7 +1002,7 @@ impl Preferences {
                     self.picture = None;
                 }
                 let ready = !self.files.running() && folder.is_some();
-                if ui.add_enabled(ready, Button::new(tr("Choose…"))).clicked()
+                if tinted(ui, |ui| ui.add_enabled(ready, Button::new(tr("Choose…")))).clicked()
                     && let Some(folder) = folder.clone()
                 {
                     self.problem = None;
@@ -1200,7 +1221,7 @@ impl Preferences {
         ui.horizontal_wrapped(|ui| {
             ui.add(Check::new(on(&mut self.draft.monitoring), label));
             ui.add_space(6.0);
-            if ui.button(tf!("Clear {what}…", what)).clicked() {
+            if tinted(ui, |ui| ui.button(tf!("Clear {what}…", what))).clicked() {
                 self.asking = Some((kinds, what));
             }
         });
@@ -1211,11 +1232,11 @@ impl Preferences {
                 what
             ));
             ui.horizontal(|ui| {
-                if ui.button(tr("Delete")).clicked() {
+                if tinted(ui, |ui| ui.button(tr("Delete"))).clicked() {
                     self.clear = Some(kinds);
                     self.asking = None;
                 }
-                if ui.button(tr("Keep")).clicked() {
+                if tinted(ui, |ui| ui.button(tr("Keep"))).clicked() {
                     self.asking = None;
                 }
             });
@@ -1244,7 +1265,7 @@ impl Preferences {
                 }
             }
         });
-        ui.separator();
+        below_tabs(ui);
         ui.add_enabled_ui(on, |ui| match self.captures {
             CaptureTab::BuiltIn => {
                 self.rules(ui, sample);
@@ -1296,7 +1317,7 @@ impl Preferences {
                 crate::processes::open(&folder);
             }
             let change = Button::new(tr("Change…"));
-            let change = ui.add_enabled(!self.files.running(), change);
+            let change = tinted(ui, |ui| ui.add_enabled(!self.files.running(), change));
             let help = tr("Incidents that are already saved stay where they are.");
             if change.on_hover_text(help).clicked() {
                 self.files.with_dialog(ui.ctx(), move || {
@@ -1306,7 +1327,9 @@ impl Preferences {
                     Ok(dialog.pick_folder().map_or(Done::Nothing, Done::Folder))
                 });
             }
-            if !monitoring.capture_folder.is_empty() && ui.button(tr("Reset")).clicked() {
+            if !monitoring.capture_folder.is_empty()
+                && tinted(ui, |ui| ui.button(tr("Reset"))).clicked()
+            {
                 monitoring.capture_folder.clear();
             }
         });
@@ -1424,9 +1447,10 @@ impl Preferences {
             let same = same.filter(|rule| rule.metric == self.metric);
             let room = same.count() < MAX_PROGRAMS;
             let named = !self.program.trim().is_empty();
-            if ui
-                .add_enabled(room && named, Button::new(tr("Add")))
-                .clicked()
+            if tinted(ui, |ui| {
+                ui.add_enabled(room && named, Button::new(tr("Add")))
+            })
+            .clicked()
                 && let Some((metric, _, limit, seconds)) = chosen
             {
                 monitoring.rules.push(Rule {
@@ -1709,6 +1733,30 @@ fn example() -> History {
 fn example_devices(example: &History) -> Devices {
     let sample = example.latest().cloned().unwrap_or_default();
     Devices::new(&Settings::default().monitoring, &sample)
+}
+
+/// Whoever had the palette or the gauges of the theme gets those of the new theme.
+fn choose_theme(draft: &mut Settings, theme: Theme, dark: bool) {
+    if draft.theme == theme {
+        return;
+    }
+    let old = theme::finish(draft.theme, dark);
+    if draft.palette == old.palette {
+        draft.palette = ChartPalette::Theme;
+    }
+    if draft.gauges == old.design.gauges {
+        draft.gauges = Gauges::Theme;
+    }
+    draft.theme = theme;
+}
+
+/// Separates tabs from their page, in the themes whose tabs do not have a line of their own.
+fn below_tabs(ui: &mut Ui) {
+    if theme::palette(ui).design.frames == Frames::Wrapped {
+        ui.add_space(8.0);
+    } else {
+        ui.separator();
+    }
 }
 
 #[cfg(test)]

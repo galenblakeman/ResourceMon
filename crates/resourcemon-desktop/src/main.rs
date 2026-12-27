@@ -14,6 +14,7 @@ mod dialog;
 mod export;
 mod fields;
 mod finishes;
+mod gallery;
 mod gauges;
 mod growth;
 mod guide;

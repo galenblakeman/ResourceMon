@@ -3,7 +3,10 @@
 
 use eframe::egui::{Align, ComboBox, Layout, RichText, Ui, vec2};
 
-use crate::{theme, widgets::Check};
+use crate::{
+    theme,
+    widgets::{Check, as_block},
+};
 
 /// The title of a group of settings.
 pub fn heading(ui: &mut Ui, text: &str) {
@@ -45,11 +48,10 @@ pub fn toggle(ui: &mut Ui, label: &str, about: &str, on: &mut bool) {
 
 /// A drop-down list as wide as the room for it. Screen readers read its name.
 pub fn select(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&mut Ui)) {
-    ComboBox::from_id_salt(name)
+    let list = ComboBox::from_id_salt(name)
         .selected_text(selected)
         .width(ui.available_width())
-        .truncate()
-        .show_ui(ui, options)
-        .response
-        .accessible_name(name);
+        .truncate();
+    let list = as_block(ui, |ui| list.show_ui(ui, options));
+    list.response.accessible_name(name);
 }

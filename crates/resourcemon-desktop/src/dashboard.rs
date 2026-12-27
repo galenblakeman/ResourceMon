@@ -143,7 +143,11 @@ impl App {
     pub fn gauge_strip(&mut self, ui: &mut Ui) {
         let palette = theme::palette(ui);
         let frames = palette.design.frames;
-        let panels = frames == Frames::Cut;
+        let panel = match frames {
+            Frames::Cut => Some((theme::cut(10), palette.card)),
+            Frames::Wrapped => Some((egui::CornerRadius::ZERO, Color32::TRANSPARENT)),
+            _ => None,
+        };
         let settings = &mut self.store.settings;
         let empty = SystemSample::default();
         let sample = self.readings.latest().unwrap_or(&empty);
@@ -163,7 +167,7 @@ impl App {
                 };
                 // A panel needs room between it and what is in it.
                 let margin = match frames {
-                    Frames::Cut => vec2(12.0, 9.0),
+                    Frames::Cut | Frames::Wrapped => vec2(12.0, 9.0),
                     Frames::Edge => vec2(6.0, 7.0),
                     _ => vec2(9.0, 4.0),
                 };
@@ -180,17 +184,11 @@ impl App {
                         }
                     });
                 });
-                if panels {
+                if let Some((corners, fill)) = panel {
                     let panel = tile.response.rect.shrink2(vec2(3.0, 2.0));
                     let line = Stroke::new(1.0, palette.border);
                     let inside = egui::StrokeKind::Inside;
-                    let panel = egui::epaint::RectShape::new(
-                        panel,
-                        theme::cut(10),
-                        palette.card,
-                        line,
-                        inside,
-                    );
+                    let panel = egui::epaint::RectShape::new(panel, corners, fill, line, inside);
                     column.painter().set(below, panel);
                 }
             }
@@ -904,7 +902,7 @@ fn framed(ui: &mut Ui, area: Rect, contents: impl FnOnce(&mut Ui)) {
     let palette = theme::palette(ui);
     let frames = palette.design.frames;
     let area = match frames {
-        Frames::None | Frames::Edge | Frames::Rail => area,
+        Frames::None | Frames::Edge | Frames::Wrapped | Frames::Rail => area,
         Frames::Cut | Frames::Brackets => {
             let mut area = area.shrink2(vec2(8.0, 0.0));
             let window = ui.ctx().content_rect().bottom();

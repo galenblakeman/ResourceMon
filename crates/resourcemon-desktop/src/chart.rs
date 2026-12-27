@@ -193,6 +193,8 @@ enum Look {
     Solid,
     Dashed,
     Dotted,
+    LongDashed,
+    DashDotted,
     /// Only the area below it is filled.
     Band,
 }
@@ -368,11 +370,8 @@ impl<'a> Chart<'a> {
             area,
             top: self.top(plot, devices.unit(resource), &metric),
             color: self.palette.chart.of(resource),
-            look: look_of(resource),
-            width: match self.palette.design.lines {
-                Lines::Columns => 2.5,
-                _ => LINE,
-            },
+            look: look_of(resource, self.palette.design.lines),
+            width: width_of(resource, self.palette.design.lines),
             wash,
             banded: true,
             metric,
@@ -389,7 +388,8 @@ impl<'a> Chart<'a> {
         let mut traces = Vec::new();
         let mut label = plot.area.right_top() + vec2(-4.0, 4.0);
         for (index, resource) in self.shown.iter().enumerate() {
-            let shines = index == 0 && self.palette.design.lines == Lines::Glowing;
+            let lines = self.palette.design.lines;
+            let shines = index == 0 && matches!(lines, Lines::Glowing | Lines::Patterns);
             let wash = if shines { 0.3 } else { wash };
             let trace = self.trace(plot, plot.area, *resource, wash);
             if self.devices.unit(*resource) == Unit::Rate {
@@ -420,7 +420,7 @@ impl<'a> Chart<'a> {
     /// Moves the right edge for names beside the ends of the lines, if the theme has them and they fit.
     fn room_for_names(&self, plot: &mut Plot<'_>) -> bool {
         let high = plot.area.height() >= NAME_APART * self.shown.len() as f32;
-        if self.palette.design.lines != Lines::Named || plot.area.width() < 560.0 || !high {
+        if !self.palette.design.lines.named() || plot.area.width() < 560.0 || !high {
             return false;
         }
         // As much as the longest value needs, so that the edge does not move with each reading.
@@ -430,8 +430,16 @@ impl<'a> Chart<'a> {
             plot.layout(text, self.palette.weak).size().x
         };
         let widest = self.shown.iter().map(width).fold(0.0, f32::max);
-        plot.area.max.x -= widest + LEADER;
+        plot.area.max.x -= widest + self.leader();
         true
+    }
+
+    /// The room between the end of a line and its name. A pattern needs more to be recognized.
+    fn leader(&self) -> f32 {
+        match self.palette.design.lines {
+            Lines::Patterns => 2.0 * LEADER,
+            _ => LEADER,
+        }
     }
 
     /// Marks where the lines are now, in the themes in which they glow.
@@ -468,7 +476,7 @@ impl<'a> Chart<'a> {
             .iter()
             .zip(traces)
             .filter_map(|(resource, trace)| {
-                Some((*resource, trace.color, trace.y((trace.metric)(last)?)))
+                Some((*resource, trace, trace.y((trace.metric)(last)?)))
             });
         let mut ends: Vec<_> = ends.collect();
         ends.sort_by(|(.., a), (.., b)| a.total_cmp(b));
@@ -479,20 +487,26 @@ impl<'a> Chart<'a> {
             NAME_APART,
             [plot.area.top() + half, plot.area.bottom() - half],
         );
-        let x = plot.area.right();
-        for ((resource, color, y), place) in ends.into_iter().zip(places) {
+        let (x, leader) = (plot.area.right(), self.leader());
+        for ((resource, trace, y), place) in ends.into_iter().zip(places) {
+            let color = trace.color;
             let line = vec![
                 pos2(x + 4.0, y),
                 pos2(x + 14.0, place),
-                pos2(x + LEADER - 6.0, place),
+                pos2(x + leader - 6.0, place),
             ];
-            let stroke = Stroke::new(1.0, color.gamma_multiply(0.7));
-            plot.painter.add(Shape::line(line, stroke));
+            if self.palette.design.lines == Lines::Patterns {
+                let stroke = Stroke::new(trace.width, color);
+                plot.painter.extend(trace.look.shapes(line, stroke));
+            } else {
+                let stroke = Stroke::new(1.0, color.gamma_multiply(0.7));
+                plot.painter.add(Shape::line(line, stroke));
+            }
             plot.painter.circle_filled(pos2(x, y), 3.0, color);
             let name = self.devices.name(resource);
             let text = format!("{name} {}", self.devices.text(resource, last));
             let color = self.palette.readout.of(resource);
-            plot.text(pos2(x + LEADER, place), Align2::LEFT_CENTER, text, color);
+            plot.text(pos2(x + leader, place), Align2::LEFT_CENTER, text, color);
         }
     }
 
@@ -525,7 +539,7 @@ impl<'a> Chart<'a> {
                     area: plot.area,
                     top: span,
                     color: self.palette.chart.of(resource),
-                    look: look_of(resource),
+                    look: look_of(resource, self.palette.design.lines),
                     width: LINE,
                     wash: 0.0,
                     banded: false,
@@ -1336,6 +1350,7 @@ impl Plot<'_> {
 
     fn background(&self, area: Rect) {
         self.painter.rect_filled(area, 0, self.palette.card);
+        self.palette.paint_screen(&self.painter, area);
         if self.picture {
             self.palette.paint_picture(&self.painter, area, true);
         }
@@ -1353,6 +1368,19 @@ impl Plot<'_> {
                 self.painter.hline(at.x - 3.5..=at.x + 3.5, at.y, line);
                 self.painter.vline(at.x, at.y - 3.5..=at.y + 3.5, line);
             }
+        }
+    }
+
+    /// The background with dots at every quarter of the height.
+    fn dots(&self, area: Rect) {
+        self.background(area);
+        let line = Stroke::new(1.0, self.palette.track);
+        self.painter.hline(area.x_range(), area.bottom(), line);
+        for quarter in 0..4_u8 {
+            let y = area.top() + area.height() * f32::from(quarter) / 4.0;
+            let ends = [pos2(area.left(), y), pos2(area.right(), y)];
+            self.painter
+                .extend(Shape::dashed_line(&ends, line, 1.5, 8.5));
         }
     }
 
@@ -1385,6 +1413,8 @@ impl Plot<'_> {
     fn guides(&self, area: Rect, text: impl Fn(f32) -> String) {
         if self.palette.design.lines == Lines::Named {
             self.crosses(area);
+        } else if self.palette.design.lines == Lines::Patterns {
+            self.dots(area);
         } else {
             self.surface(area);
             if self.palette.design.lines != Lines::Columns {
@@ -1475,7 +1505,8 @@ impl Plot<'_> {
             // Shorter steps would not look like steps.
             resolution *= 4.0;
         }
-        let glows = matches!(lines, Lines::Glowing | Lines::Steps) && trace.look == Look::Solid;
+        let glows = matches!(lines, Lines::Glowing | Lines::Steps | Lines::Patterns)
+            && trace.look == Look::Solid;
         let place = |[at, value]: [f64; 2]| pos2(self.x_in(area, at), trace.y(value));
         let thinned = if trace.banded { 0.0 } else { resolution };
         for run in history.runs(self.from, self.to, thinned, &trace.metric) {
@@ -1495,7 +1526,7 @@ impl Plot<'_> {
             if trace.wash > 0.0 {
                 let color = trace.color.gamma_multiply(trace.wash);
                 let bottom = std::iter::repeat(area.bottom());
-                let end = if lines == Lines::Glowing {
+                let end = if matches!(lines, Lines::Glowing | Lines::Patterns) {
                     Color32::TRANSPARENT
                 } else {
                     color
@@ -1624,16 +1655,31 @@ impl Look {
             Self::Solid => vec![Shape::line(line, stroke)],
             Self::Dashed => Shape::dashed_line(&line, stroke, 5.0, 3.0),
             Self::Dotted => Shape::dashed_line(&line, stroke, 1.5, 4.5),
+            Self::LongDashed => Shape::dashed_line(&line, stroke, 9.0, 4.0),
+            Self::DashDotted => {
+                Shape::dashed_line_with_offset(&line, stroke, &[10.0, 2.0], &[4.0, 4.0], 0.0)
+            }
             Self::Band => Vec::new(),
         }
     }
 }
 
-/// Both disks can have the same color.
-fn look_of(resource: Resource) -> Look {
-    match resource {
-        Resource::SecondDisk => Look::Dashed,
+/// Both disks can have the same color, and with patterns all resources do.
+fn look_of(resource: Resource, lines: Lines) -> Look {
+    match (resource, lines) {
+        (Resource::Disk, Lines::Patterns) => Look::LongDashed,
+        (Resource::SecondDisk, Lines::Patterns) => Look::Dotted,
+        (Resource::Network, Lines::Patterns) => Look::DashDotted,
+        (Resource::SecondDisk, _) => Look::Dashed,
         _ => Look::Solid,
+    }
+}
+
+fn width_of(resource: Resource, lines: Lines) -> f32 {
+    match (lines, resource) {
+        (Lines::Columns, _) | (Lines::Patterns, Resource::Cpu) => 2.5,
+        (Lines::Patterns, Resource::Gpu | Resource::SecondDisk) => 2.0,
+        _ => LINE,
     }
 }
 
@@ -1796,7 +1842,7 @@ pub fn glow(width: f32, color: Color32) -> [(f32, Color32); 2] {
 }
 
 /// A line that keeps each value until the next one.
-fn steps(line: &[Pos2]) -> Vec<Pos2> {
+pub fn steps(line: &[Pos2]) -> Vec<Pos2> {
     let first = line.first().copied();
     let rest = line
         .windows(2)
@@ -1937,6 +1983,22 @@ pub fn card(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_palette_of_one_hue_has_a_pattern_for_each_resource() {
+        let finish = theme::finish(crate::settings::Theme::Phosphor, true);
+        let lines = finish.design.lines;
+        let colors = theme::chart_colors(finish, &Default::default());
+        let palette = Palette::new(finish, colors, false);
+        for (index, one) in Resource::ALL.into_iter().enumerate() {
+            for other in Resource::ALL.into_iter().skip(index + 1) {
+                let color = palette.chart.of(one) == palette.chart.of(other);
+                assert!(!color, "{one:?} and {other:?}");
+            }
+        }
+        let dashed = [Resource::Disk, Resource::SecondDisk, Resource::Network];
+        assert!(dashed.iter().all(|one| look_of(*one, lines) != Look::Solid));
+    }
 
     #[test]
     fn names_at_the_ends_of_lines_do_not_touch() {

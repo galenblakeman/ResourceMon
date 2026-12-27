@@ -130,7 +130,6 @@ pub const ELSEWHERE: &[&str] = &[
     "Copper",
     "Crystal",
     "Evergreen",
-    "Frost",
     "Gunmetal",
     "Midnight",
     "Porcelain",
@@ -141,6 +140,8 @@ pub const ELSEWHERE: &[&str] = &[
     "Orbital",
     "Helix",
     "Photon",
+    "Phosphor",
+    "Phosphor Amber",
     // Kinds of reliability events.
     "App crashed",
     "App stopped responding",

@@ -1,5 +1,5 @@
-//! WinMon's themes and chart palettes, copied from its `ThemeFinishes.cs`, `ApplicationTheme.cs` and `ChartPalettes.cs`, and
-//! Orbital, Helix, Photon and LCARS, which WinMon does not have. The designs, and the accents of Copper and Gunmetal, are not
+//! WinMon's themes but for Frost, and its chart palettes, copied from its `ThemeFinishes.cs`, `ApplicationTheme.cs` and `ChartPalettes.cs`, and
+//! Orbital, Helix, Photon, LCARS and the two of Phosphor, which WinMon does not have. The designs, and the accents of Copper and Gunmetal, are not
 //! from WinMon either.
 
 use eframe::egui::Color32;
@@ -74,6 +74,18 @@ pub enum Typeface {
     Exo,
     Oxanium,
     Antonio,
+    ShareTech,
+}
+
+impl Typeface {
+    /// Those that come with the app.
+    pub const OWN: [Self; 5] = [
+        Self::Saira,
+        Self::Exo,
+        Self::Oxanium,
+        Self::Antonio,
+        Self::ShareTech,
+    ];
 }
 
 /// The corners of buttons, menus and dialogs.
@@ -100,6 +112,15 @@ pub enum Lines {
     Steps,
     /// Thicker, without a grid, and as columns in Small multiples.
     Columns,
+    /// Named and glowing, with a width and dashes for each resource, because one hue cannot tell them apart.
+    Patterns,
+}
+
+impl Lines {
+    /// Whether the lines of Overlay have their names at their ends.
+    pub fn named(self) -> bool {
+        matches!(self, Self::Named | Self::Patterns)
+    }
 }
 
 /// What is around each gauge, the chart and the lists.
@@ -113,6 +134,8 @@ pub enum Frames {
     Brackets,
     /// A bright line above the chart and above the lists.
     Edge,
+    /// A line around each gauge, and one below tabs that rises around the chosen one.
+    Wrapped,
     /// Blocks of color on the left, which hold the choices of the chart and of the lists.
     Rail,
 }
@@ -126,6 +149,8 @@ pub enum Texture {
     Sheen,
     /// Light that comes from above, in the highlight color, on the background of the window.
     Glow,
+    /// The lines of an old screen, lit in the middle in the highlight color, behind everything.
+    Screen,
 }
 
 /// What Windows draws behind the window, and how opaque the surfaces over it are.
@@ -153,7 +178,17 @@ const fn hex(rgb: u32) -> Color32 {
 pub const LIGHT: &Finish = &FINISHES[0];
 pub const DARK: &Finish = &FINISHES[1];
 
-pub static FINISHES: [Finish; 18] = [
+/// Of an old terminal with one color.
+const PHOSPHOR: Design = Design {
+    font: Typeface::ShareTech,
+    corners: Corners::Square,
+    gauges: Gauges::Geiger,
+    lines: Lines::Patterns,
+    frames: Frames::Wrapped,
+    blocks: None,
+};
+
+pub static FINISHES: [Finish; 19] = [
     Finish {
         theme: Theme::Light,
         palette: ChartPalette::Classic,
@@ -175,7 +210,11 @@ pub static FINISHES: [Finish; 18] = [
         accent: Some(hex(0x1469B5)),
         texture: Texture::Plain,
         glass: None,
-        design: Design::PLAIN,
+        design: Design {
+            corners: Corners::Round,
+            blocks: Some([hex(0xCFE1F2), hex(0xCFE1F2), hex(0xCFE1F2), hex(0x1469B5)]),
+            ..Design::PLAIN
+        },
     },
     Finish {
         theme: Theme::Dark,
@@ -188,8 +227,8 @@ pub static FINISHES: [Finish; 18] = [
         plot: hex(0x15191E),
         selected: hex(0x3D4855),
         selected_text: hex(0xEDF2F6),
-        segment: hex(0x3D4855),
-        segment_text: hex(0xEDF2F6),
+        segment: hex(0xD5DEE8),
+        segment_text: hex(0x15191E),
         text: hex(0xEDF2F6),
         muted: hex(0xB3BDC8),
         line: hex(0x35404B),
@@ -198,7 +237,11 @@ pub static FINISHES: [Finish; 18] = [
         accent: None,
         texture: Texture::Plain,
         glass: None,
-        design: Design::PLAIN,
+        design: Design {
+            corners: Corners::Round,
+            blocks: Some([hex(0x3B4551), hex(0x3B4551), hex(0x3B4551), hex(0xD5DEE8)]),
+            ..Design::PLAIN
+        },
     },
     Finish {
         theme: Theme::Candy,
@@ -305,37 +348,6 @@ pub static FINISHES: [Finish; 18] = [
         design: Design {
             corners: Corners::Round,
             lines: Lines::Named,
-            ..Design::PLAIN
-        },
-    },
-    Finish {
-        theme: Theme::Frost,
-        palette: ChartPalette::HighContrast,
-        light: true,
-        surface: hex(0xF2F4F6),
-        raised: hex(0xFFFFFF),
-        chrome: hex(0xEDF2F8),
-        header: hex(0xF1F5FA),
-        plot: hex(0xFFFFFF),
-        selected: hex(0x38698E),
-        selected_text: hex(0xFFFFFF),
-        segment: hex(0xDCE9F3),
-        segment_text: hex(0x202B39),
-        text: hex(0x202B39),
-        muted: hex(0x536476),
-        line: hex(0xB9C8D5),
-        track: hex(0xC4D0DA),
-        highlight: hex(0xFFFFFF),
-        accent: Some(hex(0x38698E)),
-        texture: Texture::Plain,
-        glass: Some(Glass {
-            blur: Blur::Acrylic,
-            surface: 226,
-            header: 230,
-            chrome: 212,
-        }),
-        design: Design {
-            corners: Corners::Round,
             ..Design::PLAIN
         },
     },
@@ -667,6 +679,52 @@ pub static FINISHES: [Finish; 18] = [
             blocks: Some([hex(0xCBA2F0), hex(0x9DB4FF), hex(0xFFCF87), hex(0xEE8278)]),
         },
     },
+    Finish {
+        theme: Theme::Phosphor,
+        palette: ChartPalette::Phosphor,
+        light: false,
+        surface: hex(0x031008),
+        raised: hex(0x06200F),
+        chrome: hex(0x031008),
+        header: hex(0x031008),
+        plot: hex(0x031008),
+        selected: hex(0x3DFF74),
+        selected_text: hex(0x031008),
+        segment: hex(0x3DFF74),
+        segment_text: hex(0x031008),
+        text: hex(0xB6FFC4),
+        muted: hex(0x27B553),
+        line: hex(0x125C2B),
+        track: hex(0x125C2B),
+        highlight: hex(0x0B2A15),
+        accent: Some(hex(0x3DFF74)),
+        texture: Texture::Screen,
+        glass: None,
+        design: PHOSPHOR,
+    },
+    Finish {
+        theme: Theme::PhosphorAmber,
+        palette: ChartPalette::PhosphorAmber,
+        light: false,
+        surface: hex(0x120B02),
+        raised: hex(0x221504),
+        chrome: hex(0x120B02),
+        header: hex(0x120B02),
+        plot: hex(0x120B02),
+        selected: hex(0xFFB02E),
+        selected_text: hex(0x120B02),
+        segment: hex(0xFFB02E),
+        segment_text: hex(0x120B02),
+        text: hex(0xFFE6B0),
+        muted: hex(0xC98518),
+        line: hex(0x6B440A),
+        track: hex(0x6B440A),
+        highlight: hex(0x2B1C05),
+        accent: Some(hex(0xFFB02E)),
+        texture: Texture::Screen,
+        glass: None,
+        design: PHOSPHOR,
+    },
 ];
 
 /// Colors in WinMon's order: CPU, memory, disk, network, GPU, second disk, temperature.
@@ -677,7 +735,7 @@ pub struct Colors {
     pub light: [Color32; 7],
 }
 
-pub static PALETTES: [Colors; 23] = [
+pub static PALETTES: [Colors; 25] = [
     Colors {
         palette: ChartPalette::Classic,
         name: mark("Classic"),
@@ -1183,6 +1241,50 @@ pub static PALETTES: [Colors; 23] = [
             hex(0x7FD6C9),
             hex(0xEE8278),
             hex(0xFFF4E2),
+        ],
+    },
+    Colors {
+        palette: ChartPalette::Phosphor,
+        name: mark("Phosphor"),
+        dark: [
+            hex(0xB6FFC4),
+            hex(0x3DFF74),
+            hex(0x7DDC93),
+            hex(0x27B553),
+            hex(0x38B05E),
+            hex(0x5FC27A),
+            hex(0xD8FFB0),
+        ],
+        light: [
+            hex(0x0B4A20),
+            hex(0x14733A),
+            hex(0x2B6B3E),
+            hex(0x1E8A43),
+            hex(0x3A7D4F),
+            hex(0x4B8A5E),
+            hex(0x4F6B12),
+        ],
+    },
+    Colors {
+        palette: ChartPalette::PhosphorAmber,
+        name: mark("Phosphor Amber"),
+        dark: [
+            hex(0xFFE6B0),
+            hex(0xFFB02E),
+            hex(0xE8BE74),
+            hex(0xC98518),
+            hex(0xBE8328),
+            hex(0xD3A052),
+            hex(0xFFD9C2),
+        ],
+        light: [
+            hex(0x5A3A06),
+            hex(0x8A5A0A),
+            hex(0x74501A),
+            hex(0x9C6A12),
+            hex(0x856022),
+            hex(0x8F6A30),
+            hex(0x8A4322),
         ],
     },
 ];

@@ -1,4 +1,4 @@
-//! The Flow chart: bands lead from each resource to the programs that use it. It has no time axis.
+//! The Program usage chart: bands lead from each resource to the programs that use it. It has no time axis.
 
 use eframe::egui::{Align2, Color32, Rect, Response, RichText, Shape, Stroke, Ui, pos2, vec2};
 use resourcemon_monitor::flow::Flow;

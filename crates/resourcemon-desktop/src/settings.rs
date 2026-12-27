@@ -62,10 +62,11 @@ pub enum Theme {
     Lcars,
     Phosphor,
     PhosphorAmber,
+    Singularity,
 }
 
 impl Theme {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::System,
         Self::Light,
         Self::Dark,
@@ -86,10 +87,11 @@ impl Theme {
         Self::Lcars,
         Self::Phosphor,
         Self::PhosphorAmber,
+        Self::Singularity,
     ];
 
     /// In the order of a list: the plain ones, then the others by their names in the language of the window.
-    pub fn listed() -> [Self; 20] {
+    pub fn listed() -> [Self; 21] {
         // shortcut: compares letters by their codes, so Łupek comes last in Polish; needs a collator if that bothers.
         let mut themes = Self::ALL;
         themes[3..].sort_by_cached_key(|theme| theme.name().to_lowercase());
@@ -139,10 +141,11 @@ pub enum ChartPalette {
     Lcars,
     Phosphor,
     PhosphorAmber,
+    Singularity,
 }
 
 impl ChartPalette {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Theme,
         Self::Classic,
         Self::Ocean,
@@ -169,6 +172,7 @@ impl ChartPalette {
         Self::Lcars,
         Self::Phosphor,
         Self::PhosphorAmber,
+        Self::Singularity,
     ];
 }
 
@@ -199,6 +203,7 @@ pub enum Gauges {
     Honeycomb,
     Tape,
     CoreMap,
+    BlackHole,
     /// Numbers without a drawing.
     #[serde(alias = "values")]
     None,
@@ -206,7 +211,7 @@ pub enum Gauges {
 
 impl Gauges {
     /// Without [`Self::Theme`], which has no name of its own.
-    pub const ALL: [(Self, &str); 22] = [
+    pub const ALL: [(Self, &str); 23] = [
         (Self::Bowl, mark("Bowl")),
         (Self::Needle, mark("Needle")),
         (Self::SegmentedArc, mark("Segmented arc")),
@@ -228,6 +233,7 @@ impl Gauges {
         (Self::Honeycomb, mark("Honeycomb")),
         (Self::Tape, mark("Tape")),
         (Self::CoreMap, mark("Core map")),
+        (Self::BlackHole, mark("Black hole")),
         (Self::None, mark("None")),
     ];
 

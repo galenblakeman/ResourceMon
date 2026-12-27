@@ -1,5 +1,5 @@
 //! WinMon's themes but for Frost, and its chart palettes, copied from its `ThemeFinishes.cs`, `ApplicationTheme.cs` and `ChartPalettes.cs`, and
-//! Orbital, Helix, Photon, LCARS and the two of Phosphor, which WinMon does not have. The designs, and the accents of Copper and Gunmetal, are not
+//! Orbital, Helix, Photon, LCARS, the two of Phosphor and Singularity, which WinMon does not have. The designs, and the accents of Copper and Gunmetal, are not
 //! from WinMon either.
 
 use eframe::egui::Color32;
@@ -277,6 +277,8 @@ pub enum Pattern {
     /// Fine horizontal lines, as on brushed metal.
     Grain,
     Hexagons,
+    /// Behind charts too.
+    Stars,
 }
 
 /// What Windows draws behind the window, and how opaque the surfaces over it are.
@@ -325,7 +327,7 @@ const PHOSPHOR: Design = Design {
     }),
 };
 
-pub static FINISHES: [Finish; 19] = [
+pub static FINISHES: [Finish; 20] = [
     Finish {
         theme: Theme::Light,
         palette: ChartPalette::Classic,
@@ -938,6 +940,50 @@ pub static FINISHES: [Finish; 19] = [
             ..PHOSPHOR
         },
     },
+    Finish {
+        theme: Theme::Singularity,
+        palette: ChartPalette::Singularity,
+        light: false,
+        surface: hex(0x000000),
+        raised: hex(0x1A100A),
+        chrome: hex(0x000000),
+        header: hex(0x000000),
+        plot: hex(0x000000),
+        selected: hex(0x4A2A10),
+        selected_text: hex(0xFFF1DE),
+        segment: hex(0xFFA84A),
+        segment_text: hex(0x1E0F02),
+        text: hex(0xFFF1DE),
+        muted: hex(0xCDAE8E),
+        line: hex(0x4B3220),
+        track: hex(0x3A2719),
+        highlight: hex(0xFFD9A8),
+        accent: Some(hex(0xFF9A3D)),
+        layers: Layers {
+            pattern: Pattern::Stars,
+            halo: Some(Color32::from_rgba_premultiplied(0x38, 0x1E, 0x0A, 0x38)),
+            ..Layers::PLAIN
+        },
+        glass: None,
+        design: Design {
+            font: Typeface::Exo,
+            display: Typeface::Exo,
+            corners: Corners::Round,
+            gauges: Gauges::BlackHole,
+            lines: Lines {
+                guides: Guides::None,
+                ends: Ends::Names,
+                ..Lines::GLOWING
+            },
+            frames: Frames::None,
+            blocks: None,
+            alert: Some(Alert {
+                warning: hex(0xFFD34D),
+                critical: hex(0xFF5247),
+                frames: false,
+            }),
+        },
+    },
 ];
 
 /// Colors in WinMon's order: CPU, memory, disk, network, GPU, second disk, temperature.
@@ -948,7 +994,7 @@ pub struct Colors {
     pub light: [Color32; 7],
 }
 
-pub static PALETTES: [Colors; 25] = [
+pub static PALETTES: [Colors; 26] = [
     Colors {
         palette: ChartPalette::Classic,
         name: mark("Classic"),
@@ -1498,6 +1544,28 @@ pub static PALETTES: [Colors; 25] = [
             hex(0x856022),
             hex(0x8F6A30),
             hex(0x8A4322),
+        ],
+    },
+    Colors {
+        palette: ChartPalette::Singularity,
+        name: mark("Singularity"),
+        dark: [
+            hex(0xFFA84A),
+            hex(0xFFF3DF),
+            hex(0xFF7B45),
+            hex(0x8CC4FF),
+            hex(0xD7A5FF),
+            hex(0xBE8D74),
+            hex(0xFFD9A8),
+        ],
+        light: [
+            hex(0xFFA84A),
+            hex(0xFFF3DF),
+            hex(0xFF7B45),
+            hex(0x8CC4FF),
+            hex(0xD7A5FF),
+            hex(0xBE8D74),
+            hex(0xFFD9A8),
         ],
     },
 ];

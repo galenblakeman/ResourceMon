@@ -277,8 +277,11 @@ impl Palette {
         painter.add(mesh);
     }
 
-    /// Paints the part of the old screen that lies behind an area, in the themes that have one.
+    /// Paints the part of the old screen or of the stars that lies behind a chart, in the themes that have them.
     pub fn paint_screen(&self, painter: &Painter, area: Rect) {
+        if self.layers.pattern == Pattern::Stars && !self.has_picture() {
+            self.paint_pattern(painter, area);
+        }
         let Some(screen) = self.screen.as_ref().filter(|_| !self.has_picture()) else {
             return;
         };
@@ -375,7 +378,13 @@ impl Palette {
 
     fn pattern_shape(&self, area: Rect) -> Option<Shape> {
         let (texture, size) = self.pattern.as_ref()?;
-        let part = Rect::from_min_size(Pos2::ZERO, area.size() / *size);
+        // Stars stay where they are in the window, or each header would begin with the same ones.
+        let from = if self.layers.pattern == Pattern::Stars {
+            (area.min.to_vec2() / *size).to_pos2()
+        } else {
+            Pos2::ZERO
+        };
+        let part = Rect::from_min_size(from, area.size() / *size);
         Some(Shape::image(texture.id(), area, part, Color32::WHITE))
     }
 }
@@ -466,6 +475,8 @@ const HEXAGONS: [u8; 2] = [28, 48];
 const HEXAGON_LINE: u8 = 14;
 /// How far apart the lines of an old screen are.
 const SCAN_LINES: f32 = 3.0;
+/// The size of the tile with stars, with one pixel for each point.
+const SKY: [u16; 2] = [512, 320];
 
 fn scan_lines() -> ColorImage {
     let dark = Color32::from_black_alpha(0x48);
@@ -530,6 +541,33 @@ fn hexagons(light: bool) -> ColorImage {
     };
     let pixels = (0..high).flat_map(|y| (0..wide).map(move |x| (x, y)));
     ColorImage::new([wide, high], pixels.map(|(x, y)| pixel(x, y)).collect())
+}
+
+/// Points of different brightness, some with a faint edge. They are always at the same places.
+fn stars() -> ColorImage {
+    let [wide, high] = SKY.map(u32::from);
+    let mut pixels = vec![Color32::TRANSPARENT; (wide * high) as usize];
+    let mut seed = 7_u32;
+    let mut random = |below: u32| {
+        // The numbers of a common generator, whose upper bits are the better ones.
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 16) % below
+    };
+    for star in 0..110 {
+        // Away from the edges, so that none is cut.
+        let at = (1 + random(high - 2)) * wide + 1 + random(wide - 2);
+        let opacity = 30 + random(90) as u8;
+        let mut light = |at: u32, opacity| {
+            pixels[at as usize] = Color32::from_rgba_unmultiplied(0xFF, 0xE9, 0xD0, opacity);
+        };
+        if star % 6 == 0 {
+            for near in [at - 1, at + 1, at - wide, at + wide] {
+                light(near, opacity / 3);
+            }
+        }
+        light(at, opacity);
+    }
+    ColorImage::new(SKY.map(usize::from), pixels)
 }
 
 fn translucent(color: Color32, opacity: u8) -> Color32 {
@@ -961,6 +999,10 @@ fn dressed(ctx: &egui::Context, finish: &Finish, colors: [Color32; 7], glass: bo
         Pattern::Hexagons => {
             let size = HEXAGONS.map(f32::from).into();
             Some((hexagons(finish.light), size, TextureOptions::LINEAR))
+        }
+        Pattern::Stars => {
+            let size = SKY.map(f32::from).into();
+            Some((stars(), size, TextureOptions::LINEAR))
         }
     };
     palette.pattern = pattern.map(|(tile, size, options)| {

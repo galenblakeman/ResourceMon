@@ -5,7 +5,10 @@ use std::f32::consts::{PI, TAU};
 
 use eframe::egui::{
     Align, Align2, Color32, FontId, Label, Layout, Painter, Pos2, Rect, RichText, Sense, Shape,
-    Stroke, TextFormat, TextStyle, Ui, UiBuilder, Vec2, emath::TSTransform, pos2, text::LayoutJob,
+    Stroke, TextFormat, TextStyle, Ui, UiBuilder, Vec2,
+    emath::{Rot2, TSTransform},
+    pos2,
+    text::LayoutJob,
     vec2,
 };
 use resourcemon_core::{History, SystemSample};
@@ -64,6 +67,7 @@ pub fn needs_room(style: Gauges) -> bool {
             | Gauges::Turbine
             | Gauges::Honeycomb
             | Gauges::CoreMap
+            | Gauges::BlackHole
     )
 }
 
@@ -114,6 +118,7 @@ pub fn show(
         track: palette.track,
         mark: palette.text,
         behind: palette.card,
+        accent: palette.accent,
         value: value.map(level),
         peak: peak.map(level),
     };
@@ -271,9 +276,14 @@ pub fn show(
             header_with_peak(ui);
             labels(ui, 0.0, palette.text);
         }
-        Gauges::Orbit => {
+        Gauges::Orbit | Gauges::BlackHole => {
             header_with_peak(ui);
-            marks.orbit(tile.min + vec2(32.0, 52.0));
+            let center = tile.min + vec2(32.0, 52.0);
+            if style == Gauges::Orbit {
+                marks.orbit(center);
+            } else {
+                marks.black_hole(center);
+            }
             let beside = row(30.0, 70.0).with_min_x(tile.left() + 74.0);
             let text = number(ui, beside.width(), [28.0, 15.0], palette.text);
             put(ui, beside, left, text);
@@ -570,6 +580,7 @@ pub fn small(
         track: palette.track,
         mark: palette.text,
         behind: palette.card,
+        accent: palette.accent,
         value: Some(value),
         peak: Some(peak),
         seconds: 0.0,
@@ -585,6 +596,10 @@ pub fn small(
     let (at, align, color) = match design.gauges {
         Gauges::Orbit => {
             marks.orbit(tile.left_center() + vec2(31.0, 0.0));
+            beside
+        }
+        Gauges::BlackHole => {
+            marks.black_hole(tile.left_center() + vec2(32.0, 0.0));
             beside
         }
         Gauges::Geiger => {
@@ -638,6 +653,7 @@ struct Marks {
     mark: Color32,
     /// The background of a gauge in a panel.
     behind: Color32,
+    accent: Color32,
     value: Option<f32>,
     peak: Option<f32>,
     /// The time a history covers.
@@ -691,6 +707,48 @@ impl Marks {
                 Stroke::new(3.0, self.fill),
             ));
             painter.circle_filled(around(center, RADIUS, value), 4.5, self.fill);
+        }
+    }
+
+    /// The value as a ring of light around a black hole, and as the brightness of the disc that circles it.
+    fn black_hole(&self, center: Pos2) {
+        const RADIUS: f32 = 21.0;
+        let painter = &self.painter;
+        // Half of the disc, which leans to one side: the far one, or the near one from half a turn on.
+        let half = |from: f32| {
+            let points = (0..=24_u8).map(|step| {
+                let angle = PI * (from + f32::from(step) / 24.0);
+                let flat = vec2(31.0 * angle.cos(), 8.0 * angle.sin());
+                center + Rot2::from_angle(-0.31) * flat
+            });
+            points.collect::<Vec<_>>()
+        };
+        let light = 0.45 + 0.55 * self.value.unwrap_or(0.0);
+        let disc = if self.value.is_some() {
+            self.accent.gamma_multiply(light)
+        } else {
+            self.track
+        };
+        painter.add(Shape::line(half(1.0), Stroke::new(2.5, disc)));
+        painter.circle_filled(center, RADIUS - 3.0, Color32::BLACK);
+        painter.circle_stroke(center, RADIUS, Stroke::new(1.5, self.track));
+        if let Some(value) = self.value.filter(|value| *value > 0.0) {
+            let ring = |width, color| {
+                let line = Stroke::new(width, color);
+                painter.add(round(center, RADIUS, [0.0, value], line));
+            };
+            for (width, color) in chart::glow(3.0, self.fill) {
+                ring(width, color);
+            }
+            ring(3.0, self.fill);
+        }
+        for (width, color) in chart::glow(2.5, disc) {
+            painter.add(Shape::line(half(0.0), Stroke::new(width, color)));
+        }
+        painter.add(Shape::line(half(0.0), Stroke::new(2.5, disc)));
+        if let Some(peak) = self.peak {
+            let ends = [RADIUS - 3.0, RADIUS + 5.0].map(|radius| around(center, radius, peak));
+            painter.line_segment(ends, self.mark_line());
         }
     }
 

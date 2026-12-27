@@ -142,6 +142,7 @@ pub const ELSEWHERE: &[&str] = &[
     "Photon",
     "Phosphor",
     "Phosphor Amber",
+    "Singularity",
     // Kinds of reliability events.
     "App crashed",
     "App stopped responding",

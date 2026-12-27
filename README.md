@@ -28,7 +28,7 @@ measure your hardware, and an optional [Ask AI](docs/guide.md#ask-ai) panel.
 
 ## Make it yours
 
-Six themes have a design of their own, with their own font, gauges and way to draw the chart. Another 13 go from plain Light and
+Seven themes have a design of their own, with their own font, gauges and way to draw the chart. Another 13 go from plain Light and
 Dark to Candy and Midnight, and every gauge and chart palette works in every theme.
 
 | | |
@@ -36,6 +36,7 @@ Dark to Candy and Midnight, and every gauge and chart palette works in every the
 | [![Orbital](docs/images/theme-orbital.png)](docs/images/theme-orbital.png) **Orbital** | [![Helix](docs/images/theme-helix.png)](docs/images/theme-helix.png) **Helix** |
 | [![Photon](docs/images/theme-photon.png)](docs/images/theme-photon.png) **Photon** | [![LCARS](docs/images/theme-lcars.png)](docs/images/theme-lcars.png) **LCARS** |
 | [![Phosphor](docs/images/theme-phosphor.png)](docs/images/theme-phosphor.png) **Phosphor** | [![Phosphor Amber](docs/images/theme-phosphoramber.png)](docs/images/theme-phosphoramber.png) **Phosphor Amber** |
+| [![Singularity](docs/images/theme-singularity.png)](docs/images/theme-singularity.png) **Singularity** | |
 
 ## Install
 

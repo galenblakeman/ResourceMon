@@ -269,6 +269,14 @@ Later that day the parts of a design became independent of each other, so that a
 - `Alert` colors a gauge from 85% and from 95%, in the six themes that WinMon does not have, and in Light and Dark. In LCARS and Photon the bands or lines around the chart
   and the lists turn red too. Rates have no such level. Looked at with lower limits. High contrast has no alerts.
 
+On 27 December 2026 Singularity followed: warm light on black, Exo 2, round buttons, no grid, and names at the ends of lines
+that glow. It has two new parts, which other themes can use too:
+
+- The gauge Black hole: the value is a ring of light, and the disc around it is brighter the higher the value is. The disc has the
+  accent color of the theme.
+- The pattern `Stars`, a tile that is drawn once. Unlike the other patterns it also lies behind charts.
+  The stars keep their places in the window. They are faint, because they are behind the text of the lists too.
+
 ## Gauges to choose
 
 Done on 27 December 2026. WinMon does not have this. Preferences, Appearance, Gauges lists the gauges of the dashboard: up to 12,

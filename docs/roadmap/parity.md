@@ -17,7 +17,7 @@ the owner has not used both side by side for a time, so none counts yet:
 | Feature | App | CLI | MCP | Phase | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Live CPU, memory, GPU, disk and network readings | done | done | done | B | CLI `status`, `cpu`, `memory`, `gpu`, `disk`, `network`. MCP `get_system_snapshot` |
-| Paging, commit and memory in reserve | adapted | adapted | adapted | B | Windows only. Standby, modified, free memory and the compression store are not in the CSV file |
+| Paging, commit and memory in reserve | adapted | adapted | adapted | B | Windows only. Also in the CSV file, with the shared memory of the GPU. The name of its busiest engine, which WinMon has there, is not |
 | Process list: sort, filter, limit | done | done | done | B | CLI `processes`. MCP `list_processes` |
 | Process groups, tree and pins | done | done | n/a | B, D | Pins also in the monitor, apart from those of the app |
 | Properties of a process | done | n/a | done | B | MCP `get_process_details`. Command line and user only in the app: [ADR 0006](../adr/0006-command-lines-and-users.md) |
@@ -229,8 +229,13 @@ columns and with the real service, except `background install` and `background r
 | Services, crashes, hardware | | The same five largest services with the same private memory within 1%, the same five groups of failures, the same parts | match |
 | Only here | | Tree, `diagnose`, `compare`, `port`, `startup`, `reliability`, `network-reliability`, `memory-growth`, `sample`, `rules`, `recorder` | keep ours |
 
-Not compared: `moment` and `history` with readings, as the app was not
-running; installing an update; colors by eye; macOS and Linux.
+Compared on 2026-12-27 with both apps recording on one PC: `moment` found the same peak at the same second as
+`history investigate`. It compares 5 readings before, during and after, where WinMon takes 10. `export` of the same 12 minutes had nearly
+the same readings. "Automatic" is the busiest network adapter of each reading, where WinMon had the virtual one of Windows, so
+traffic of virtual machines counts here. In `trends` of a day, 1,439 minutes were in both, and the averages of memory, disk and GPU
+were equal to two decimals; CPU was 9.05% and 8.82%. WinMon keeps no average of temperatures, but the peaks agree.
+
+Not compared: installing an update; colors by eye; macOS and Linux.
 
 ## MCP server
 

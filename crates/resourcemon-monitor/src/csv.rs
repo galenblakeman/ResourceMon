@@ -67,7 +67,8 @@ pub fn resources(history: &History, devices: &Devices, from: f64, to: f64) -> St
         network_send_bytes_per_second,cpu_temperature_celsius,gpu_temperature_celsius,\
         disk_temperature_celsius,secondary_disk_temperature_celsius,cpu_package_power_watts,\
         cpu_performance_limit_percent,gpu_power_percent,memory_paging_reads_per_second,\
-        gpu_clock_mhz";
+        gpu_clock_mhz,memory_standby_bytes,memory_modified_bytes,memory_free_bytes,\
+        memory_compression_store_bytes,gpu_memory_shared_bytes";
     let width = columns.split(',').count();
     let mut table = Table::new(columns);
     let mut last: Option<f64> = None;
@@ -133,8 +134,13 @@ fn resource_row(sample: &SystemSample, devices: &Devices, since: Option<String>)
         number(cpu.power),
         number(cpu.performance_limit),
         number(gpu.and_then(|gpu| gpu.power_percent)),
-        number(sample.memory.paging),
+        number(memory.paging),
         number(gpu.and_then(|gpu| gpu.clock_mhz)),
+        number(memory.standby),
+        number(memory.modified),
+        number(memory.free),
+        number(memory.compressed),
+        number(gpu.and_then(|gpu| gpu.memory_shared)),
     ]);
     row
 }
@@ -403,6 +409,7 @@ mod tests {
                 ..Default::default()
             };
             sample.cpu.total = Some(12.5);
+            sample.memory.standby = Some(4_096);
             history.push(sample, Duration::from_secs(1));
         }
         history
@@ -425,6 +432,8 @@ mod tests {
         assert_eq!(rows[3][column("interval_seconds")], "19.000");
         assert_eq!(rows[1][0], "1970-01-01T00:00:00.000Z");
         assert_eq!(rows[1][column("cpu_percent")], "12.5");
+        assert_eq!(rows[1][column("memory_standby_bytes")], "4096");
+        assert_eq!(rows[1][column("memory_free_bytes")], "");
         for name in ["gpu_percent", "memory_used_bytes", "disk_active_percent"] {
             assert_eq!(rows[1][column(name)], "", "{name}");
         }

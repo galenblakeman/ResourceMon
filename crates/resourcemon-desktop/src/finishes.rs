@@ -566,6 +566,7 @@ pub static FINISHES: [Finish; 19] = [
         design: Design {
             display: Typeface::Exo,
             corners: Corners::Round,
+            gauges: Gauges::Cockpit,
             lines: Lines::GLOWING,
             ..Design::PLAIN
         },

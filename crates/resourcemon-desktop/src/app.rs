@@ -2082,7 +2082,7 @@ mod tests {
             harness.run();
             harness.key_press(Key::Space);
             harness.run();
-            let about = "Dark · Gauges: Bowl · Chart palette: ";
+            let about = "Dark · Gauges: Cockpit · Chart palette: ";
             assert!(harness.query_by_label_contains(about).is_some());
             // Only the window with the pictures has its colors.
             assert_eq!(look(&harness), before);

@@ -596,6 +596,10 @@ pub fn small(
             marks.rings(tile.center(), 32.0, recent.collect::<Vec<_>>().into_iter());
             (tile.center(), Align2::CENTER_CENTER, palette.text)
         }
+        Gauges::Cockpit => {
+            marks.cockpit(tile.center());
+            (tile.center(), Align2::CENTER_CENTER, palette.text)
+        }
         Gauges::Trail => {
             marks.trail(tile.shrink(4.0));
             (tile.center(), Align2::CENTER_CENTER, palette.text)

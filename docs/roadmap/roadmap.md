@@ -251,6 +251,8 @@ Dark got round buttons with a tint. See
 - WinMon's Frost was removed on the same day: once Light had round, tinted buttons, both looked nearly the same. Settings with
   Frost open with Light and keep the rest. Its chart palette, High contrast, can still be chosen.
 - The gauge of a theme is only its default: every gauge and palette can be used in every theme.
+- Since 27 December 2026 Midnight has the gauge Cockpit instead of Bowl. Memory did not become Honeycomb in any theme: at the
+  usual width of the window it cuts off the amount.
 - Characters that a font lacks, such as Japanese, come from the system's font.
 - Cost, with five release builds running at the same time for 25 seconds: 21 to 26 ms of processor time per second and 106 to
   110 MB of private memory, against 24 ms and 107 MB with Dark.

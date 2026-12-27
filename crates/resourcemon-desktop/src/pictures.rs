@@ -272,6 +272,16 @@ pub fn more(painter: &Painter, center: Pos2, color: Color32) {
     }
 }
 
+/// Six dots, for what can be dragged.
+pub fn grip(painter: &Painter, center: Pos2, color: Color32) {
+    for (x, y) in [-2.5, 2.5]
+        .into_iter()
+        .flat_map(|x| [-5.0, 0.0, 5.0].map(|y| (x, y)))
+    {
+        painter.circle_filled(center + vec2(x, y), 1.4, color);
+    }
+}
+
 /// Three sliders.
 pub fn general(painter: &Painter, center: Pos2, color: Color32) {
     for (y, knob) in [(4.0, 10.0), (8.0, 5.0), (12.0, 11.0)] {

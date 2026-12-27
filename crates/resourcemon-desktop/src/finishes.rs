@@ -381,7 +381,7 @@ pub static FINISHES: [Finish; 22] = [
             corners: Corners::Round,
             blocks: Some([hex(0xCFE1F2), hex(0xCFE1F2), hex(0xCFE1F2), hex(0x1469B5)]),
             alert: Some(Alert {
-                warning: hex(0x9C5700),
+                warning: hex(0x833D07),
                 critical: hex(0xC8102E),
                 frames: false,
             }),
@@ -413,7 +413,7 @@ pub static FINISHES: [Finish; 22] = [
             corners: Corners::Round,
             blocks: Some([hex(0x3B4551), hex(0x3B4551), hex(0x3B4551), hex(0xD5DEE8)]),
             alert: Some(Alert {
-                warning: hex(0xFFC24D),
+                warning: hex(0xFFA53D),
                 critical: hex(0xFF5C5C),
                 frames: false,
             }),
@@ -448,6 +448,11 @@ pub static FINISHES: [Finish; 22] = [
                 fade: true,
                 ..Lines::PLAIN
             },
+            alert: Some(Alert {
+                warning: hex(0x915808),
+                critical: hex(0xD6004F),
+                frames: false,
+            }),
             ..Design::PLAIN
         },
     },
@@ -478,6 +483,11 @@ pub static FINISHES: [Finish; 22] = [
                 guides: Guides::Dots,
                 ..Lines::PLAIN
             },
+            alert: Some(Alert {
+                warning: hex(0xFFA914),
+                critical: hex(0xFF9D86),
+                frames: false,
+            }),
             ..Design::PLAIN
         },
     },
@@ -510,6 +520,11 @@ pub static FINISHES: [Finish; 22] = [
         design: Design {
             display: Typeface::Oxanium,
             corners: Corners::Cut,
+            alert: Some(Alert {
+                warning: hex(0xFFC23D),
+                critical: hex(0xFF4F8F),
+                frames: false,
+            }),
             ..Design::PLAIN
         },
     },
@@ -540,6 +555,11 @@ pub static FINISHES: [Finish; 22] = [
                 fade: true,
                 ..Lines::NAMED
             },
+            alert: Some(Alert {
+                warning: hex(0xFFC629),
+                critical: hex(0xFF475C),
+                frames: false,
+            }),
             ..Design::PLAIN
         },
     },
@@ -569,6 +589,11 @@ pub static FINISHES: [Finish; 22] = [
             display: Typeface::Saira,
             corners: Corners::Cut,
             gauges: Gauges::SegmentedArc,
+            alert: Some(Alert {
+                warning: hex(0xF7DA6E),
+                critical: hex(0xFF5289),
+                frames: false,
+            }),
             ..Design::PLAIN
         },
     },
@@ -598,6 +623,11 @@ pub static FINISHES: [Finish; 22] = [
             corners: Corners::Round,
             gauges: Gauges::Cockpit,
             lines: Lines::GLOWING,
+            alert: Some(Alert {
+                warning: hex(0xFFBF52),
+                critical: hex(0xFF5266),
+                frames: false,
+            }),
             ..Design::PLAIN
         },
     },
@@ -625,6 +655,11 @@ pub static FINISHES: [Finish; 22] = [
         design: Design {
             gauges: Gauges::Orbit,
             lines: Lines::NAMED,
+            alert: Some(Alert {
+                warning: hex(0x6B400F),
+                critical: hex(0xCB0B2B),
+                frames: false,
+            }),
             ..Design::PLAIN
         },
     },
@@ -660,6 +695,11 @@ pub static FINISHES: [Finish; 22] = [
                 guides: Guides::Dots,
                 ..Lines::GLOWING
             },
+            alert: Some(Alert {
+                warning: hex(0xFFC23D),
+                critical: hex(0xFF7F7A),
+                frames: false,
+            }),
             ..Design::PLAIN
         },
     },
@@ -693,6 +733,11 @@ pub static FINISHES: [Finish; 22] = [
             gauges: Gauges::Trail,
             lines: Lines::GLOWING,
             frames: Frames::Edge,
+            alert: Some(Alert {
+                warning: hex(0xFFD666),
+                critical: hex(0xF8818F),
+                frames: false,
+            }),
             ..Design::PLAIN
         },
     },
@@ -726,6 +771,11 @@ pub static FINISHES: [Finish; 22] = [
             corners: Corners::Square,
             gauges: Gauges::SegmentedBar,
             lines: Lines::NAMED,
+            alert: Some(Alert {
+                warning: hex(0xFFFC66),
+                critical: hex(0xFF8165),
+                frames: false,
+            }),
             ..Design::PLAIN
         },
     },
@@ -754,6 +804,11 @@ pub static FINISHES: [Finish; 22] = [
             corners: Corners::Round,
             gauges: Gauges::Rings,
             lines: Lines::GLOWING,
+            alert: Some(Alert {
+                warning: hex(0xEBF20D),
+                critical: hex(0xFF6052),
+                frames: false,
+            }),
             ..Design::PLAIN
         },
     },
@@ -827,7 +882,7 @@ pub static FINISHES: [Finish; 22] = [
             frames: Frames::Brackets,
             blocks: None,
             alert: Some(Alert {
-                warning: hex(0xFFC85A),
+                warning: hex(0xFF9B29),
                 critical: hex(0xFF6B6B),
                 frames: false,
             }),
@@ -868,7 +923,7 @@ pub static FINISHES: [Finish; 22] = [
             frames: Frames::Edge,
             blocks: None,
             alert: Some(Alert {
-                warning: hex(0xFFD84D),
+                warning: hex(0xFFB000),
                 critical: hex(0xFF4060),
                 frames: true,
             }),

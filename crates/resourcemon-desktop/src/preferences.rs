@@ -7,9 +7,9 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Button, CentralPanel, Context, DragValue, Frame, Grid, Key, Layout, Margin, Panel,
-    Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextureHandle, Ui, Vec2,
-    ViewportId, vec2,
+    self, Align, Button, CentralPanel, Context, CursorIcon, DragValue, Frame, Grid, Id, Key,
+    Layout, Margin, Panel, Rangef, Rect, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind,
+    TextEdit, TextureHandle, Ui, Vec2, ViewportId, vec2,
 };
 use resourcemon_core::{
     DiskSample, History, MAX_PROGRAMS, MAX_TARGETS, Metric, NetworkSample, Rule, SortKey,
@@ -180,6 +180,8 @@ pub struct Preferences {
     theme: Theme,
     /// The pictures of the themes, while they are open.
     gallery: Option<Gallery>,
+    /// The gauges as they were before the one being dragged moved, for Escape.
+    before_drag: Option<Vec<ShownGauge>>,
 }
 
 /// What came of a file dialog.
@@ -223,11 +225,17 @@ impl Preferences {
             refused: None,
             theme: settings.theme,
             gallery: None,
+            before_drag: None,
         }
     }
 
     pub fn show_ask(&mut self) {
         self.go(Section::AskAi);
+    }
+
+    pub fn show_gauges(&mut self) {
+        self.go(Section::Appearance);
+        self.look = Look::Gauges;
     }
 
     /// Begins a rule about a program or a service.
@@ -249,6 +257,7 @@ impl Preferences {
         self.section = section;
         self.recording = false;
         self.problem = None;
+        self.before_drag = None;
     }
 
     /// What saving would drop or could not use, and where that is. The rest is limited by its controls.
@@ -345,6 +354,12 @@ impl Preferences {
             // A list or the pictures of the themes take the key first.
             let open = egui::Popup::is_any_open(ui.ctx()) || self.gallery.is_some();
             let escape = !self.recording && ui.input(|input| input.key_pressed(Key::Escape));
+            // So does a gauge that is being dragged, which returns to its place.
+            let before = escape.then(|| self.before_drag.take()).flatten();
+            let escape = escape && before.is_none();
+            if let Some(before) = before {
+                self.draft.shown_gauges = before;
+            }
             if (escape && !open) || ui.input(told_to_close) {
                 closed = Some(Closed::Cancelled);
             }
@@ -1109,9 +1124,17 @@ impl Preferences {
             .filter_map(|(at, gauge)| Some((at, Reading::find(&gauge.reading).filter(here)?)))
             .collect();
         let (mut swap, mut remove) = (None, None);
+        let palette = theme::palette(ui);
+        let mut dragging = false;
         for (row, (at, reading)) in rows.iter().enumerate() {
             let name = reading.name(&devices);
-            ui.horizontal(|ui| {
+            let next = rows.get(row + 1).map(|next| next.0);
+            let last = row.checked_sub(1).map(|row| rows[row].0);
+            // Named after the reading, so that the drag stays with the gauge when it changes rows.
+            let id = Id::unique(("drag gauge", reading.key()));
+            let held = ui.ctx().is_being_dragged(id);
+            let behind = ui.painter().add(Shape::Noop);
+            let line = ui.horizontal(|ui| {
                 ui.set_min_height(32.0);
                 let width = ui.available_width();
                 ui.allocate_ui_with_layout(
@@ -1119,7 +1142,24 @@ impl Preferences {
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         ui.set_min_width(ui.available_width());
-                        ui.add(egui::Label::new(&name).truncate());
+                        if rows.len() > 1 {
+                            // No stop for Tab: the arrows do the same with keys.
+                            let drag = ui.interact(ui.max_rect(), id, Sense::DRAG);
+                            let drag = drag.on_hover_and_drag_cursor(if held {
+                                CursorIcon::Grabbing
+                            } else {
+                                CursorIcon::Grab
+                            });
+                            let (dots, _) =
+                                ui.allocate_exact_size(vec2(12.0, 16.0), Sense::hover());
+                            let color = if held || drag.hovered() {
+                                palette.accent
+                            } else {
+                                palette.weak
+                            };
+                            pictures::grip(ui.painter(), dots.center(), color);
+                        }
+                        ui.add(egui::Label::new(&name).truncate().selectable(false));
                     },
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1130,15 +1170,13 @@ impl Preferences {
                     if button(rows.len() > 1, tf!("Remove {name}", name), pictures::cancel) {
                         remove = Some(*at);
                     }
-                    let next = rows.get(row + 1);
                     if button(
                         next.is_some(),
                         tf!("Move {name} down", name),
                         pictures::down,
                     ) {
-                        swap = next.map(|next| (*at, next.0));
+                        swap = next.map(|next| (*at, next));
                     }
-                    let last = row.checked_sub(1).map(|row| rows[row].0);
                     if button(last.is_some(), tf!("Move {name} up", name), pictures::up) {
                         swap = last.map(|last| (*at, last));
                     }
@@ -1159,9 +1197,43 @@ impl Preferences {
                     });
                 });
             });
+            if held {
+                dragging = true;
+                let area = line.response.rect;
+                let shape = egui::epaint::RectShape::new(
+                    area.expand2(vec2(4.0, 1.0)),
+                    palette.corners(4),
+                    palette.hover,
+                    Stroke::new(1.0, palette.accent),
+                    StrokeKind::Inside,
+                );
+                ui.painter().set(behind, shape);
+                // With half of the gap on each side the rows touch, so a gauge between two of them stays still.
+                let area = area.expand2(vec2(0.0, ui.spacing().item_spacing.y / 2.0));
+                if let Some(pointer) = ui.ctx().pointer_interact_pos() {
+                    let to = if pointer.y > area.bottom() {
+                        next
+                    } else if pointer.y < area.top() {
+                        last
+                    } else {
+                        None
+                    };
+                    swap = to.map(|to| (*at, to));
+                }
+                // A row that the edge of the page cuts off comes into view. Beyond the edge the list scrolls on.
+                let pace = egui::style::ScrollAnimation::new(200.0, Rangef::new(0.1, 0.3));
+                ui.scroll_to_rect_animation(area, None, pace);
+            }
+        }
+        if !dragging {
+            self.before_drag = None;
+        } else if self.before_drag.is_none() {
+            self.before_drag = Some(gauges.clone());
         }
         if let Some((one, other)) = swap {
             gauges.swap(one, other);
+            // A quick drag passes more than one row.
+            ui.ctx().request_repaint();
         }
         if let Some(at) = remove {
             gauges.remove(at);

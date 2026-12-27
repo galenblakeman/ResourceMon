@@ -493,6 +493,11 @@ fn around(center: Pos2, radius: f32, turn: f32) -> Pos2 {
     center + radius * Vec2::angled(TAU * turn - PI / 2.0)
 }
 
+/// The turn of a level on a circle that is open at the bottom, so that empty and full are not at the same place.
+fn turn(level: f32) -> f32 {
+    -0.375 + 0.75 * level
+}
+
 /// A part of a circle.
 fn round(center: Pos2, radius: f32, [from, to]: [f32; 2], stroke: Stroke) -> Shape {
     let steps = (72.0 * (to - from)).ceil().clamp(2.0, 72.0) as u8;
@@ -728,26 +733,29 @@ impl Marks {
     fn orbit(&self, center: Pos2) {
         const RADIUS: f32 = 24.0;
         let painter = &self.painter;
-        painter.circle_stroke(center, RADIUS, Stroke::new(1.0, self.track));
+        let arc = |to, width, color| {
+            round(
+                center,
+                RADIUS,
+                [turn(0.0), turn(to)],
+                Stroke::new(width, color),
+            )
+        };
+        painter.add(arc(1.0, 1.0, self.track));
         painter.circle_filled(center, 2.0, self.track);
-        for tick in 0..20_u8 {
-            let turn = f32::from(tick) / 20.0;
+        for tick in 0..=20_u8 {
+            let at = turn(f32::from(tick) / 20.0);
             let end = if tick % 5 == 0 { 31.0 } else { 29.5 };
-            let ends = [28.0, end].map(|radius| around(center, radius, turn));
+            let ends = [28.0, end].map(|radius| around(center, radius, at));
             painter.line_segment(ends, Stroke::new(1.0, self.track));
         }
         if let Some(peak) = self.peak {
             let line = Stroke::new(1.5, self.mark);
-            painter.circle(around(center, RADIUS, peak), 3.0, self.behind, line);
+            painter.circle(around(center, RADIUS, turn(peak)), 3.0, self.behind, line);
         }
         if let Some(value) = self.value {
-            painter.add(round(
-                center,
-                RADIUS,
-                [0.0, value],
-                Stroke::new(3.0, self.fill),
-            ));
-            painter.circle_filled(around(center, RADIUS, value), 4.5, self.fill);
+            painter.add(arc(value, 3.0, self.fill));
+            painter.circle_filled(around(center, RADIUS, turn(value)), 4.5, self.fill);
         }
     }
 
@@ -772,23 +780,24 @@ impl Marks {
         };
         painter.add(Shape::line(half(1.0), Stroke::new(2.5, disc)));
         painter.circle_filled(center, RADIUS - 3.0, Color32::BLACK);
-        painter.circle_stroke(center, RADIUS, Stroke::new(1.5, self.track));
+        let ring = |to, width, color| {
+            let line = Stroke::new(width, color);
+            painter.add(round(center, RADIUS, [turn(0.0), turn(to)], line));
+        };
+        ring(1.0, 1.5, self.track);
         if let Some(value) = self.value.filter(|value| *value > 0.0) {
-            let ring = |width, color| {
-                let line = Stroke::new(width, color);
-                painter.add(round(center, RADIUS, [0.0, value], line));
-            };
             for (width, color) in chart::glow(3.0, self.fill) {
-                ring(width, color);
+                ring(value, width, color);
             }
-            ring(3.0, self.fill);
+            ring(value, 3.0, self.fill);
         }
         for (width, color) in chart::glow(2.5, disc) {
             painter.add(Shape::line(half(0.0), Stroke::new(width, color)));
         }
         painter.add(Shape::line(half(0.0), Stroke::new(2.5, disc)));
         if let Some(peak) = self.peak {
-            let ends = [RADIUS - 3.0, RADIUS + 5.0].map(|radius| around(center, radius, peak));
+            let ends =
+                [RADIUS - 3.0, RADIUS + 5.0].map(|radius| around(center, radius, turn(peak)));
             painter.line_segment(ends, self.mark_line());
         }
     }
@@ -903,8 +912,6 @@ impl Marks {
 
     /// The value and the peak as arcs in each other, and the recent levels as rays around them.
     fn rings(&self, center: Pos2, radius: f32, recent: impl ExactSizeIterator<Item = Option<f32>>) {
-        // Open at the bottom.
-        let turn = |level: f32| -0.375 + 0.75 * level;
         let arc = |inwards: f32, to: f32, width: f32, color: Color32| {
             let part = [turn(0.0), turn(to)];
             round(center, radius - inwards, part, Stroke::new(width, color))
@@ -1059,7 +1066,9 @@ impl Marks {
         };
         self.painter.circle_filled(center, 5.5, hub);
         if let Some(peak) = self.peak {
-            let ends = [RADIUS - 1.0, RADIUS + 4.0].map(|radius| around(center, radius, peak));
+            // At the blade that the peak lit last, as a whole turn would end where it began.
+            let at = ((peak * count).ceil().max(1.0) - 0.5) / count;
+            let ends = [RADIUS - 1.0, RADIUS + 4.0].map(|radius| around(center, radius, at));
             self.painter.line_segment(ends, self.mark_line());
         }
     }

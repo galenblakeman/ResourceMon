@@ -32,14 +32,17 @@ const MAX_READINGS: usize = 12;
 const EVENTS: usize = 256;
 pub const REFUSED: &str = mark("The model declined to answer this.");
 const PROPOSE: &str = "propose_capture_rule";
+pub const RECORD: &str = "record_incident";
+/// Seconds that can be recorded, as in WinMon.
+const RECORDING: std::ops::RangeInclusive<u64> = 1..=300;
 
 const SYSTEM: &str = "You are Ask AI in ResourceMon, a system monitor. You answer questions about the computer it runs \
 on, for its owner.
 
 Read before you answer: your tools read this computer now and in the history that ResourceMon saved. Request everything \
 you already know you need together, and go on reading only while the readings do not answer the question. Use readings \
-from earlier in the chat for questions about that time. You can only read. If the user wants something changed, such as \
-a program closed, say how they can do it.
+from earlier in the chat for questions about that time. You can only read, record an incident and suggest a capture \
+rule. If the user wants anything else changed, such as a program closed, say how they can do it.
 
 null means that a reading is unavailable, which is not zero. Tools take and return universal time; each question comes \
 with the local time, so convert, and answer in local time. Say so when history does not cover the time that was asked \
@@ -70,6 +73,10 @@ pub enum Event {
     /// Readings that wait for the user before they are sent.
     Review(Vec<Reading>),
     Proposed(Box<Rule>),
+    /// Seconds to record, which waits for the user.
+    Record(u64),
+    /// The file name of the incident that was recorded.
+    Recorded(String),
     Done(Box<Answer>),
     Failed(String),
 }
@@ -233,7 +240,7 @@ impl Thread {
             .as_ref()
             .map_or(Vec::new(), |tools| tools.list.clone());
         if tools.is_some() {
-            list.push(propose_tool());
+            list.extend([propose_tool(), record_tool()]);
         }
         let frame = Frame {
             system: if tools.is_some() { SYSTEM } else { NO_DATA },
@@ -311,6 +318,9 @@ impl Thread {
         if call.name == PROPOSE {
             return self.propose(arguments);
         }
+        if call.name == RECORD {
+            return self.record(arguments, tools);
+        }
         if readings.len() >= MAX_READINGS {
             return Err(
                 "Not read: this question has used all its readings. Answer from those.".into(),
@@ -330,6 +340,27 @@ impl Thread {
     fn may_send(&self, readings: &[Reading]) -> Result<bool, String> {
         self.tell(Event::Review(readings.to_vec()));
         self.allowed.recv().map_err(|_| tr("Stopped.").into())
+    }
+
+    /// Records after the user has agreed. The model gets the name of the file, but no readings.
+    fn record(&self, arguments: &Value, tools: &mut Tools) -> Result<String, String> {
+        let seconds = match &arguments["seconds"] {
+            Value::Null => Some(30),
+            seconds => seconds.as_u64(),
+        };
+        let seconds = seconds.filter(|seconds| RECORDING.contains(seconds));
+        let seconds = seconds.ok_or("seconds must be a whole number from 1 to 300.")?;
+        self.tell(Event::Record(seconds));
+        let allowed = self.allowed.recv().map_err(|_| tr("Stopped."))?;
+        if !allowed {
+            return Err("The user did not want this recorded.".into());
+        }
+        self.tell(Event::Reads(RECORD.into()));
+        let file = tools.record(seconds, &self.stop)?;
+        self.tell(Event::Recorded(file.clone()));
+        Ok(format!(
+            "Saved as the incident {file}. The user has a button to open it."
+        ))
     }
 
     /// Shows a rule to the user, who alone can turn it on.
@@ -402,6 +433,24 @@ fn propose_tool() -> Tool {
     }
 }
 
+fn record_tool() -> Tool {
+    Tool {
+        name: RECORD.into(),
+        description:
+            "Records everything from now on for some seconds and saves it as an incident on this computer, after \
+            asking the user. Returns the name of the file, without readings. Only when the user asks to record \
+            something."
+                .into(),
+        schema: json!({
+            "type": "object",
+            "properties": {
+                "seconds": { "type": "integer", "description": "1 to 300. Default 30" },
+            },
+            "additionalProperties": false,
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -420,6 +469,50 @@ mod tests {
             messages: vec![json!({ "role": "user", "content": "Is it busy?" })],
             settings: None,
             earlier: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_recording_waits_for_the_user_and_stays_here() {
+        let folder = tempfile::tempdir().unwrap();
+        let settings = folder.path().join("settings.toml");
+        let captures = folder.path().join("captures");
+        std::fs::create_dir(&captures).unwrap();
+        for allowed in [false, true] {
+            let answers = [
+                claude_call(RECORD, r#"{"seconds": 301}"#),
+                claude_call(RECORD, r#"{"seconds": 1}"#),
+                claude_text("Done.", "end_turn"),
+            ];
+            let (address, serving) = serve(answers.map(|answer| (200, answer)).into());
+            let client = client(Provider::Claude, address, Some("key"));
+            let question = Question {
+                settings: Some(settings.clone()),
+                ..question(Data::Review)
+            };
+            let talk = Talk::with(|| {}, move |thread| thread.answer(client, busy, question));
+            let (mut asked, mut recorded) = (Vec::new(), None);
+            for event in &talk.events {
+                match event {
+                    Event::Record(seconds) => {
+                        assert_eq!(std::fs::read_dir(&captures).unwrap().count(), 0);
+                        asked.push(seconds);
+                        talk.allow(allowed);
+                    }
+                    Event::Recorded(file) => recorded = Some(file),
+                    Event::Review(_) => panic!("there are no readings to send"),
+                    Event::Failed(problem) => panic!("{problem}"),
+                    _ => {}
+                }
+            }
+            assert_eq!(asked, [1], "too long is refused without asking");
+            let requests = serving.join().unwrap();
+            let last = requests.last().unwrap().1.to_string();
+            assert!(!last.contains("busy.exe"));
+            assert_eq!(last.contains("did not want"), !allowed);
+            assert_eq!(recorded.is_some(), allowed);
+            let saved = recorded.is_some_and(|file| captures.join(file).is_file());
+            assert_eq!(saved, allowed);
         }
     }
 

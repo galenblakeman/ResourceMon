@@ -10,7 +10,7 @@ use eframe::egui::{
     RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, vec2,
 };
 use resourcemon_core::{History, ProcessSample, Rule, milliseconds};
-use resourcemon_monitor::{dates, format, measures};
+use resourcemon_monitor::{Monitoring, dates, format, measures};
 use serde_json::{Value, json};
 
 use super::{
@@ -19,11 +19,11 @@ use super::{
     provider::Tokens,
     seen::{self, Seen},
     suggestions,
-    talk::{Event, Question, REFUSED, Reading, Talk},
+    talk::{Event, Question, RECORD, REFUSED, Reading, Talk},
     text,
 };
 use crate::{
-    captures, pictures,
+    captures, pictures, preferences,
     resources::Devices,
     theme,
     trends::TREND_DAYS,
@@ -59,6 +59,8 @@ pub enum Asked {
     /// A moment in milliseconds since 1970, and what was measured.
     History(i64, usize),
     Processes(String),
+    /// The file name of a recording.
+    Incident(String),
 }
 
 /// What was pressed below an answer.
@@ -75,6 +77,8 @@ pub struct Around<'a> {
     pub devices: &'a Devices,
     /// Those that run now.
     pub processes: &'a [ProcessSample],
+    /// With the rules that there are.
+    pub monitoring: &'a Monitoring,
 }
 
 /// What has to stay the same for a conversation to go on as it was sent.
@@ -95,6 +99,8 @@ pub struct AskPanel {
     /// What is being read.
     reads: Option<String>,
     review: Option<Vec<Reading>>,
+    /// Seconds that the model wants to record.
+    record: Option<u64>,
     rule: Option<Rule>,
     /// Whether the user is asked if the earlier chat may go to another provider.
     asking: bool,
@@ -167,6 +173,7 @@ impl AskPanel {
         self.talk = None;
         self.reads = None;
         self.review = None;
+        self.record = None;
         self.sent = None;
         if self
             .chat
@@ -217,6 +224,8 @@ impl AskPanel {
                 Event::Reads(tool) => self.reads = Some(tool),
                 Event::Review(readings) => self.review = Some(readings),
                 Event::Proposed(rule) => self.rule = Some(*rule),
+                Event::Record(seconds) => self.record = Some(seconds),
+                Event::Recorded(file) => turn.incident = Some(file),
                 Event::Failed(problem) => self.finish(&problem),
                 Event::Done(answer) => {
                     self.talk = None;
@@ -372,13 +381,17 @@ impl AskPanel {
                             None => {}
                         }
                         self.review(ui);
-                        if let Some(rule) = self.show_rule(ui, around.devices) {
+                        self.ask_to_record(ui);
+                        if let Some(rule) = self.show_rule(ui, &around) {
                             asked = Some(Asked::Rule(rule));
                         }
-                        if self.talk.is_some() && self.review.is_none() {
+                        if self.talk.is_some() && self.review.is_none() && self.record.is_none() {
                             ui.horizontal(|ui| {
                                 ui.spinner();
                                 ui.label(match &self.reads {
+                                    Some(tool) if tool == RECORD => {
+                                        tr("Recording the incident…").into()
+                                    }
                                     Some(tool) => {
                                         tf!("Reading: {tool}", tool = readable(tool))
                                     }
@@ -430,12 +443,52 @@ impl AskPanel {
         }
     }
 
-    fn show_rule(&mut self, ui: &mut Ui, devices: &Devices) -> Option<Rule> {
-        let rule = self.rule.as_ref()?;
+    /// Nothing is recorded before the user agrees.
+    fn ask_to_record(&mut self, ui: &mut Ui) {
+        let (Some(seconds), Some((_, talk))) = (self.record, &self.talk) else {
+            return;
+        };
+        let mut decided = None;
+        card(ui, |ui| {
+            ui.strong(tf!("Record this computer for {seconds} s?", seconds));
+            ui.label(tr("Saves the readings and the names of the busiest programs as an incident on this computer."));
+            ui.horizontal_wrapped(|ui| {
+                if drawn_button(ui, true, tr("Record"), pictures::capture).clicked() {
+                    decided = Some(true);
+                }
+                if drawn_button(ui, true, tr("Don't record"), pictures::cancel).clicked() {
+                    decided = Some(false);
+                }
+            });
+        });
+        if let Some(allowed) = decided {
+            talk.allow(allowed);
+            self.record = None;
+        }
+    }
+
+    fn show_rule(&mut self, ui: &mut Ui, around: &Around<'_>) -> Option<Rule> {
+        let rule = self.rule.as_mut()?;
         let mut decided = None;
         card(ui, |ui| {
             ui.strong(tr("Suggested capture rule"));
-            ui.label(describe(rule, devices));
+            let name = named(rule, around.devices);
+            ui.label(&name);
+            ui.horizontal_wrapped(|ui| {
+                if rule.metric.has_limit() {
+                    preferences::rule_limit(ui, rule, &name);
+                }
+                ui.label(tr("For"));
+                preferences::rule_seconds(ui, rule, &name);
+            });
+            let monitoring = around.monitoring;
+            if let Some(present) = monitoring.rule_like(rule).filter(|present| present.on) {
+                let present = describe(present, around.devices);
+                ui.weak(tf!("Replaces your rule: {present}", present));
+            }
+            if !monitoring.capture {
+                ui.weak(tr("Automatic captures are off. This turns them on, with every rule that is on in Preferences."));
+            }
             ui.horizontal(|ui| {
                 if ui.button(tr("Turn on")).clicked() {
                     decided = Some(true);
@@ -727,7 +780,7 @@ fn show_turn(ui: &mut Ui, turn: &Turn, around: &Around<'_>, again: bool) -> Opti
         for (index, chart) in turn.seen.charts.iter().enumerate() {
             ui.push_id(("chart", index), |ui| seen::show(ui, chart, around.devices));
         }
-        if let Some(place) = places(ui, &turn.seen, around.processes) {
+        if let Some(place) = places(ui, turn, around.processes) {
             pressed = Some(Pressed::Show(place));
         }
         if !turn.read.is_empty() {
@@ -767,7 +820,8 @@ fn show_turn(ui: &mut Ui, turn: &Turn, around: &Around<'_>, again: bool) -> Opti
 }
 
 /// The way to what an answer is about, as long as it is there.
-fn places(ui: &mut Ui, seen: &Seen, processes: &[ProcessSample]) -> Option<Asked> {
+fn places(ui: &mut Ui, turn: &Turn, processes: &[ProcessSample]) -> Option<Asked> {
+    let (seen, incident) = (&turn.seen, turn.incident.as_deref());
     let mut asked = None;
     let mut button = |ui: &mut Ui, text: String, place: Asked| {
         if ui.add(Button::new(text).wrap()).clicked() {
@@ -785,6 +839,9 @@ fn places(ui: &mut Ui, seen: &Seen, processes: &[ProcessSample]) -> Option<Asked
         };
         let text = tf!("Show {time} in History", time);
         button(ui, text, Asked::History(at, measure));
+    }
+    if let Some(file) = incident {
+        button(ui, tr("Open incident").into(), Asked::Incident(file.into()));
     }
     let runs = |name: &&String| processes.iter().any(|process| *process.name == ***name);
     if let Some(name) = seen.programs.iter().find(runs) {
@@ -809,13 +866,18 @@ fn readable(tool: &str) -> String {
     tool.trim_start_matches("get_").replace('_', " ")
 }
 
-fn describe(rule: &Rule, devices: &Devices) -> String {
+/// What a rule watches.
+fn named(rule: &Rule, devices: &Devices) -> String {
     let name = captures::name(rule.metric, devices);
-    let of = if rule.program.is_empty() {
-        String::new()
+    if rule.program.is_empty() {
+        name
     } else {
-        tf!(" of {program}", program = rule.program)
-    };
+        name + &tf!(" of {program}", program = rule.program)
+    }
+}
+
+fn describe(rule: &Rule, devices: &Devices) -> String {
+    let name = named(rule, devices);
     let limit = if rule.metric.has_limit() {
         format!(": {}{}", rule.limit, captures::unit(rule.metric))
     } else {
@@ -827,9 +889,8 @@ fn describe(rule: &Rule, devices: &Devices) -> String {
         tr("Saves an incident")
     };
     tf!(
-        "{name}{of}{limit}, for {seconds} s. {result}.",
+        "{name}{limit}, for {seconds} s. {result}.",
         name,
-        of,
         limit,
         seconds = rule.seconds,
         result
@@ -847,6 +908,7 @@ mod tests {
         panel: AskPanel,
         ask: Ask,
         asked: Option<Asked>,
+        monitoring: Monitoring,
     }
 
     fn harness(panel: AskPanel, provider: Provider) -> Harness<'static, State> {
@@ -859,6 +921,7 @@ mod tests {
             panel,
             ask,
             asked: None,
+            monitoring: Monitoring::default(),
         };
         let mut themed = false;
         Harness::builder()
@@ -878,6 +941,7 @@ mod tests {
                             name: "busy.exe".into(),
                             ..Default::default()
                         }],
+                        monitoring: &state.monitoring,
                     };
                     state.asked = state.panel.show(ui, around).or(state.asked.take());
                 },
@@ -975,8 +1039,29 @@ mod tests {
             ..Default::default()
         };
         let mut harness = harness(panel, Provider::Claude);
+        let mut present = Rule::new(Metric::Cpu, 80.0, 10);
+        present.on = true;
+        harness.state_mut().monitoring.rules = vec![present];
         harness.run_steps(3);
-        harness.get_by_label("CPU: 90%, for 30 s. Saves an incident.");
+        harness.get_by_label("Replaces your rule: CPU: 80%, for 10 s. Saves an incident.");
+        harness.get_by_label_contains("This turns them on");
+        harness.state_mut().monitoring = Monitoring {
+            capture: true,
+            rules: Vec::new(),
+            ..Default::default()
+        };
+        // Both numbers can be changed first.
+        for (label, key) in [
+            ("Limit of CPU", Key::ArrowUp),
+            ("Duration of CPU", Key::ArrowUp),
+        ] {
+            harness.get_by_label(label).focus();
+            harness.run_steps(2);
+            harness.key_press(key);
+            harness.run_steps(2);
+        }
+        assert!(harness.query_by_label_contains("Replaces").is_none());
+        assert!(harness.query_by_label_contains("turns them on").is_none());
         assert!(harness.state().asked.is_none());
         harness.get_by_label("Turn on").click();
         harness.run_steps(3);
@@ -984,6 +1069,37 @@ mod tests {
             panic!("no rule");
         };
         assert!(rule.on && harness.state().panel.rule.is_none());
+        assert_eq!((rule.limit, rule.seconds), (91.0, 31));
+    }
+
+    #[test]
+    fn a_recording_waits_for_the_user_and_can_then_be_opened() {
+        let panel = AskPanel {
+            chat: Chat {
+                id: 5,
+                turns: vec![Turn {
+                    incident: Some("recording-1.rmincident".into()),
+                    ..turn("Claude · x")
+                }],
+            },
+            talk: Some((
+                (Provider::Claude, Connection::default(), true),
+                Talk::waiting(),
+            )),
+            record: Some(20),
+            ..Default::default()
+        };
+        let mut harness = harness(panel, Provider::Claude);
+        harness.run_steps(3);
+        harness.get_by_label("Record this computer for 20 s?");
+        harness.get_by_label("Open incident").click();
+        harness.run_steps(3);
+        assert!(
+            matches!(&harness.state().asked, Some(Asked::Incident(file)) if file == "recording-1.rmincident")
+        );
+        harness.get_by_label("Don't record").click();
+        harness.run_steps(3);
+        assert!(harness.state().panel.record.is_none());
     }
 
     #[test]

@@ -1,7 +1,11 @@
 //! What the model can read: the tools of the MCP server, which runs inside the app while a question is answered.
 
 use crate::lang::{self, tr};
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use resourcemon_core::{Collector, SystemSample};
 use serde_json::{Value, json};
@@ -12,10 +16,12 @@ use tokio::{
 
 /// Longer than the longest reading takes.
 const PATIENCE: Duration = Duration::from_secs(90);
+/// How soon a recording ends after the user stopped it.
+const LOOK: Duration = Duration::from_millis(200);
 /// More is slow to send, costly, and too much for many models.
 const MAX_RESULT: usize = 48 << 10;
 /// Small models get lost among all of them, and their context is short.
-const FEW: [&str; 10] = [
+const FEW: [&str; 14] = [
     "get_system_snapshot",
     "list_processes",
     "get_process_details",
@@ -26,6 +32,10 @@ const FEW: [&str; 10] = [
     "get_startup_apps",
     "get_resource_trend_summary",
     "diagnose_system",
+    "list_services",
+    "get_network_connections",
+    "list_incident_bundles",
+    "read_incident_bundle",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -103,6 +113,17 @@ impl Tools {
     }
 
     fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        self.request_until(method, params, PATIENCE, &AtomicBool::new(false))
+    }
+
+    /// Gives up after a time, or soon after `stop` is set.
+    fn request_until(
+        &mut self,
+        method: &str,
+        params: Value,
+        patience: Duration,
+        stop: &AtomicBool,
+    ) -> Result<Value, String> {
         self.next += 1;
         let id = self.next;
         self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))?;
@@ -110,7 +131,7 @@ impl Tools {
         // The model reads English, and the tools answer on this thread.
         let answer = lang::in_english(|| {
             self.runtime.block_on(async {
-                tokio::time::timeout(PATIENCE, async {
+                let answered = tokio::time::timeout(patience, async {
                     loop {
                         let mut line = String::new();
                         let read = stream.read_line(&mut line).await;
@@ -123,8 +144,17 @@ impl Tools {
                             return Ok(answer);
                         }
                     }
-                })
-                .await
+                });
+                let mut answered = std::pin::pin!(answered);
+                loop {
+                    match tokio::time::timeout(LOOK, answered.as_mut()).await {
+                        Ok(answer) => return answer,
+                        Err(_) if stop.load(Ordering::Relaxed) => {
+                            return Ok(Err("Stopped.".into()));
+                        }
+                        Err(_) => {}
+                    }
+                }
             })
         });
         let mut answer = answer.map_err(|_| tr("The reading took too long."))??;
@@ -139,18 +169,35 @@ impl Tools {
             return Err("There is no such tool.".into());
         }
         let params = json!({ "name": name, "arguments": arguments });
-        let result = self.request("tools/call", params)?;
-        let text = result["content"][0]["text"].as_str().unwrap_or_default();
-        if result["isError"] == true {
-            return Err(text.into());
-        }
+        let text = said(&self.request("tools/call", params)?)?;
         if text.len() > MAX_RESULT {
             return Err(
                 "That is too much for one answer. Ask for fewer with limit, filter or a shorter time."
                     .into(),
             );
         }
-        Ok(text.into())
+        Ok(text)
+    }
+
+    /// Records an incident, for which the user must have been asked. Returns the name of its file. After a stop
+    /// nothing is saved, as the server ends with these tools.
+    pub fn record(&mut self, seconds: u64, stop: &AtomicBool) -> Result<String, String> {
+        let params =
+            json!({ "name": "record_incident", "arguments": { "duration_seconds": seconds } });
+        let patience = PATIENCE + Duration::from_secs(seconds);
+        let text = said(&self.request_until("tools/call", params, patience, stop)?)?;
+        let saved: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+        let file = saved["file"].as_str().ok_or("Nothing was saved.")?;
+        Ok(file.into())
+    }
+}
+
+/// What a tool answered, or why it did not.
+fn said(result: &Value) -> Result<String, String> {
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    match result["isError"] == true {
+        true => Err(text.into()),
+        false => Ok(text.into()),
     }
 }
 
@@ -228,6 +275,23 @@ pub mod tests {
         let refused = tools.call("list_processes", &json!({ "limit": 0 }));
         assert!(refused.unwrap_err().contains("limit"));
         assert!(tools.call("record_incident", &json!({})).is_err());
+    }
+
+    #[test]
+    fn a_recording_is_saved_unless_it_is_stopped() {
+        let folder = tempfile::tempdir().unwrap();
+        let settings = Some(folder.path().join("settings.toml"));
+        let captures = folder.path().join("captures");
+        std::fs::create_dir(&captures).unwrap();
+        let stop = AtomicBool::new(false);
+        let start = || Tools::start(busy, settings.clone(), Vec::new(), false).unwrap();
+        let file = start().record(1, &stop).unwrap();
+        assert!(captures.join(&file).is_file(), "{file}");
+        stop.store(true, Ordering::Relaxed);
+        let begun = std::time::Instant::now();
+        assert_eq!(start().record(300, &stop).unwrap_err(), "Stopped.");
+        assert!(begun.elapsed() < Duration::from_secs(20));
+        assert_eq!(std::fs::read_dir(&captures).unwrap().count(), 1);
     }
 
     #[test]

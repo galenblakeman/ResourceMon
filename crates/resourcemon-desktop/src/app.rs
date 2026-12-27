@@ -827,6 +827,7 @@ impl App {
             history: &self.readings.history,
             devices: &self.devices,
             processes: self.readings.processes.as_deref().unwrap_or_default(),
+            monitoring: &self.store.settings.monitoring,
             ask,
         };
         let shown = panel.show(ui, |ui| self.ask.show(ui, around));
@@ -853,6 +854,11 @@ impl App {
                 self.process_page.look_for(&name);
                 // It would hide them.
                 self.ask.open = beside;
+            }
+            Some(Asked::Incident(file)) => {
+                if let Some(folder) = self.captures.folder.clone() {
+                    self.open_incident(ui.ctx(), folder.join(file));
+                }
             }
             None => {}
         }

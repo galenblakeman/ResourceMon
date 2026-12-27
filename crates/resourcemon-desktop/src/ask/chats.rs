@@ -31,6 +31,9 @@ pub struct Turn {
     pub requests: u32,
     /// The names of what was read.
     pub read: Vec<String>,
+    /// The file name of an incident that was recorded for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incident: Option<String>,
     #[serde(skip)]
     pub readings: Vec<Reading>,
     #[serde(skip)]

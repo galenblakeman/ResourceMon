@@ -59,7 +59,7 @@ the owner has not used both side by side for a time, so none counts yet:
 | Updates | adapted | adapted | n/a | F | Windows only installs; elsewhere the app opens the page. CLI `update`. The MCP server is updated with the others. Installing an update was not tried, as there is no version after the first release yet. See [ADR 0010](../adr/0010-packages-and-updates.md) |
 | Import of WinMon's data | done | done | adapted | F | Incidents only, with their Windows events and disk traces. App: Open incident. CLI `import`. MCP reads them. No history. The one real file at hand has neither, so both were tested with made-up files |
 | Hardware tests | done | n/a | n/a | F | CPU and GPU load, memory, disk and network speed. The GPU part is for Windows only, with a moving picture of its work. The network with M-Lab or Cloudflare. The owner confirmed the test with M-Lab |
-| Ask AI | adapted | n/a | n/a | F | Seven providers, as in WinMon. Not there: recording from the panel, changing a suggested rule before it is turned on, readings in earlier chats, and services, network and incidents for local models. The automatic tests use stand-in servers. The owner confirmed it with a real provider; which of the seven was not noted |
+| Ask AI | adapted | n/a | n/a | F | Seven providers, as in WinMon. A recording from the panel waits for the user, lasts up to five minutes and has no condition of its own; a suggested rule does that. Its limit and duration can be changed before it is turned on. Local models get 14 of the tools, with services, connections and incidents among them. Not there: readings in earlier chats. The automatic tests use stand-in servers. The owner confirmed it with a real provider; which of the seven was not noted |
 
 ## Looks
 
@@ -134,7 +134,7 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Longer trends | Range and minute are kept, else the newest is selected (`FlightRecorderWindow.xaml.cs:584`) | The same | match |
 | Events in History | Read when it opens, listed beside the tables (`FlightRecorderWindow.xaml.cs:1108`) | Read when it opens. A tab of their own, which fits narrow windows | match |
 | Starts and stops in History | Processes that started and ended since the reading before (`FlightRecorderWindow.xaml.cs:392`) | The same, at most ten of each by name. Not for readings from before the app started, nor in incident files. MCP `get_performance_history` | adapted |
-| Copy readings | Resources, the processes that the list shows, and the connections of the busiest programs with their traffic (`MainWindow.Snapshot.cs:30`) | Resources, the busiest programs, and how many connections each program had in the last two minutes, without traffic | adapted |
+| Copy readings | Resources, the processes that the list shows, and the connections of the busiest programs with their traffic (`MainWindow.Snapshot.cs:30`) | Resources, the busiest programs, and how many connections each program had in the last two minutes, with what it received and sent then if the background service counts it | match |
 | User in Properties | Account, session and whether it is elevated; versions of the file and the product (`Monitoring/ProcessDetailsSnapshot.cs:136`) | The same. The version of the file shows where it differs | match |
 | Another resource in History | Jumps to its peak | Keeps the moment, so that resources can be compared at it | keep ours |
 | Save an incident | A dialog of its own | The dialog of the system, with less to learn | keep ours |

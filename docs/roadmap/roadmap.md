@@ -126,6 +126,8 @@ Decided by the owner on 24 December 2026:
 - **Ask AI** ran in the real app against a stand-in for a model server, with real readings. The owner then
   confirmed it with a real provider; which of the seven was not noted.
   Copy, Retry, charts and buttons to History and Processes came on 26 December 2026, checked in tests and drawn images only.
+  Recording from the panel and changing a suggested rule came later that day, and were tried in the real app with a stand-in for a
+  local model. How well a real local model chooses among its 14 tools was not tried.
 - **Hardware tests** ran on one PC: the processor and graphics adapter stayed at 100%, and the app still got a reading every
   second. Results were not compared with WinMon's side by side. On an M2 Pro and on a laptop with Linux the processor, memory,
   drive and network tests ran; the one for graphics is for Windows only.

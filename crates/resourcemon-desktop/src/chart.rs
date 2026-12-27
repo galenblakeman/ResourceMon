@@ -12,7 +12,9 @@ use eframe::egui::{
     text::{LayoutJob, TextWrapping},
     vec2,
 };
-use resourcemon_core::{App, History, Moment, Protocol, SortKey, SystemSample, by_program};
+use resourcemon_core::{
+    App, History, Moment, Protocol, SortKey, SystemSample, Traffic, by_program,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -1881,6 +1883,7 @@ fn as_text(
     resources: &[Resource],
     sample: &SystemSample,
     moment: Option<&Moment>,
+    traffic: &Traffic,
     when: &str,
 ) -> String {
     let mut text = format!("ResourceMon, {when}\n");
@@ -1899,16 +1902,28 @@ fn as_text(
         // The lists are kept less often than the readings.
         let time = moment.time.map(format::time).unwrap_or_default();
         let time = tf!("Recorded at {when}", when = time);
+        // Only the background service counts it.
+        let counted = traffic.known();
+        let rates = match counted {
+            true => format!("\t{}\t{}", tr("Receive/s"), tr("Send/s")),
+            false => String::new(),
+        };
         text += &format!(
-            "\n{} · {time}\n{}\tTCP\tUDP\n",
+            "\n{} · {time}\n{}\tTCP\tUDP{rates}\n",
             tr("Connections"),
             tr("Program")
         );
         for program in by_program(&connections.list, &moment.processes()) {
-            let name = program.name.as_deref();
-            let name = name.unwrap_or(tr("Closed, or owner not known"));
+            let known = program.name.as_deref();
+            let name = known.unwrap_or(tr("Closed, or owner not known"));
             let [tcp, udp] = [Protocol::Tcp, Protocol::Udp].map(|one| program.count(one));
-            text += &format!("{name}\t{tcp}\t{udp}\n");
+            text += &format!("{name}\t{tcp}\t{udp}");
+            if counted {
+                let rates = known.map(|name| traffic.of(name, None, moment.elapsed, None));
+                let [received, sent, ..] = rates.unwrap_or_default().map(format::rate);
+                text += &format!("\t{received}\t{sent}");
+            }
+            text.push('\n');
         }
     }
     text
@@ -1921,6 +1936,7 @@ pub fn card(
     chart: &Chart<'_>,
     sample: &SystemSample,
     moment: Option<&Moment>,
+    traffic: &Traffic,
     until: f64,
 ) -> bool {
     let palette = chart.palette;
@@ -1968,7 +1984,7 @@ pub fn card(
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if drawn_button(ui, true, tr("Copy readings"), pictures::copy).clicked() {
-                        let text = as_text(chart, &resources, sample, moment, &when);
+                        let text = as_text(chart, &resources, sample, moment, traffic, &when);
                         ui.ctx().copy_text(text);
                     }
                     drawn_button(ui, true, tr("Resume live"), pictures::play).clicked()
@@ -2183,16 +2199,35 @@ mod tests {
             marks: &[],
             titles: &Titles::new(),
         };
-        let text = |moment| as_text(&chart, &[Resource::Cpu], &sample, moment, "12:00:00");
-        let alone = text(None);
+        let mut traffic = Traffic::default();
+        let text = |moment, traffic: &Traffic| {
+            as_text(
+                &chart,
+                &[Resource::Cpu],
+                &sample,
+                moment,
+                traffic,
+                "12:00:00",
+            )
+        };
+        let alone = text(None, &traffic);
         assert!(alone.starts_with("ResourceMon, 12:00:00\nCPU: "), "{alone}");
         assert!(
             alone.ends_with("\n\nProgram\tCPU\nbusy\t9.0%\nidle\t1.0%\n"),
             "{alone}"
         );
-        let whole = text(Some(&moment));
+        let whole = text(Some(&moment), &traffic);
         let connections = "\nProgram\tTCP\tUDP\nbusy\t2\t0\nClosed, or owner not known\t1\t0\n";
         assert!(whole.ends_with(connections), "{whole}");
+
+        let mut busy = process(2, "busy", 9.0);
+        (busy.usage.received, busy.usage.sent) = (Some(2_000_000.0), Some(1_000.0));
+        traffic.observe(0.0, Some(&[busy]), Duration::from_secs(1));
+        let whole = text(Some(&moment), &traffic);
+        let connections =
+            "\nProgram\tTCP\tUDP\tReceive/s\tSend/s\nbusy\t2\t0\t2.0 MB/s\t1.0 KB/s\n";
+        assert!(whole.contains(connections), "{whole}");
+        assert!(whole.ends_with("not known\t1\t0\t–\t–\n"), "{whole}");
     }
 
     #[test]

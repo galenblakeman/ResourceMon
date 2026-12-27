@@ -1303,6 +1303,8 @@ impl Preferences {
             let range = settings::COOLDOWN_MINUTES;
             let value = DragValue::new(&mut monitoring.cooldown_minutes)
                 .range(range)
+                // The default is less than one, which the arrow keys would round away.
+                .speed(1.0)
                 .suffix(tr(" min"));
             ui.add(value)
                 .accessible_name(tr("Wait before a rule fires again"));
@@ -1527,38 +1529,11 @@ fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
     };
     ui.add(Check::new(&mut rule.on, &name).mark(color).room(ROOM));
     if rule.metric.has_limit() {
-        let below = matches!(rule.metric, Metric::DiskSpace | Metric::SecondDiskSpace);
-        let limit = DragValue::new(&mut rule.limit)
-            .range(rule.metric.limits())
-            .prefix(if below { tr("below ") } else { tr("above ") })
-            .max_decimals(1);
-        let unit = captures::unit(rule.metric);
-        let label = tf!("Limit of {name}", name);
-        if matches!(
-            rule.metric,
-            Metric::AnyProgram | Metric::ProgramCpu | Metric::ServiceCpu
-        ) {
-            // This one is long.
-            ui.vertical(|ui| {
-                ui.add(limit.suffix("%")).accessible_name(&label);
-                ui.add(egui::Label::new(RichText::new(unit).small().weak()).extend());
-            });
-        } else {
-            ui.add(limit.suffix(unit)).accessible_name(&label);
-        }
+        rule_limit(ui, rule, &name);
     } else {
         ui.label("");
     }
-    let seconds =
-        DragValue::new(&mut rule.seconds)
-            .range(1..=300)
-            .suffix(if rule.metric.is_probe() {
-                tr(" in a row")
-            } else {
-                " s"
-            });
-    ui.add(seconds)
-        .accessible_name(tf!("Duration of {name}", name));
+    rule_seconds(ui, rule, &name);
     if !rule.metric.only_alerts() {
         ui.add(Check::new(&mut rule.alert_only, ""))
             .accessible_name(tf!("Only alert about {name}", name));
@@ -1568,6 +1543,43 @@ fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
         return picture_button(ui, tr("Remove"), pictures::cancel, short).clicked();
     }
     false
+}
+
+/// The limit of a rule that has one, to change.
+pub fn rule_limit(ui: &mut Ui, rule: &mut Rule, name: &str) {
+    let below = matches!(rule.metric, Metric::DiskSpace | Metric::SecondDiskSpace);
+    let limit = DragValue::new(&mut rule.limit)
+        .range(rule.metric.limits())
+        .prefix(if below { tr("below ") } else { tr("above ") })
+        .max_decimals(1);
+    let unit = captures::unit(rule.metric);
+    let label = tf!("Limit of {name}", name);
+    if matches!(
+        rule.metric,
+        Metric::AnyProgram | Metric::ProgramCpu | Metric::ServiceCpu
+    ) {
+        // This one is long.
+        ui.vertical(|ui| {
+            ui.add(limit.suffix("%")).accessible_name(&label);
+            ui.add(egui::Label::new(RichText::new(unit).small().weak()).extend());
+        });
+    } else {
+        ui.add(limit.suffix(unit)).accessible_name(&label);
+    }
+}
+
+/// How long it must hold, to change.
+pub fn rule_seconds(ui: &mut Ui, rule: &mut Rule, name: &str) {
+    let seconds = DragValue::new(&mut rule.seconds)
+        .range(1..=300)
+        .speed(1.0)
+        .suffix(if rule.metric.is_probe() {
+            tr(" in a row")
+        } else {
+            " s"
+        });
+    ui.add(seconds)
+        .accessible_name(tf!("Duration of {name}", name));
 }
 
 /// The address to begin with, as in WinMon: a public name server of Google.

@@ -10,12 +10,13 @@ MCP server whose tools have limits, checks and privacy rules.
 ## Decision
 
 - **One set of tools.** The app runs the MCP server inside itself while a question is answered, and speaks MCP with it over
-  memory. The model gets the tools that only read. What an agent may not see, Ask AI cannot see either.
+  memory. The model gets the tools that only read, and one that records an incident, which first asks the user each time. What an agent may not see, Ask AI cannot see either.
 - **Off by default.** The user chooses among Claude, OpenAI, and five local programs: Ollama, LM Studio, Jan, Unsloth
   Desktop and llama.cpp.
 - **Readings are shown before they leave the computer.** With an online provider the user reviews each batch, unless they
   choose "Send readings" or "No readings". A chat goes to another online provider only after a question.
-- **The model changes nothing.** It can suggest one capture rule, and only the user's button turns it on.
+- **The model changes nothing by itself.** It can suggest one capture rule, and only the user's button turns it on. It can record
+  an incident, and only after the user agrees to that recording. It gets the name of the file, not its readings.
 - **Keys** are in the system's store for passwords (`keyring`), never in settings, logs or chats. The key of a local program
   belongs to its address. Local addresses must be `127.0.0.1` or `[::1]`, and redirections are not followed.
 - **Plain requests, not an SDK.** All providers but Claude share the form of chat completions. One small reader with firm limits
@@ -32,4 +33,4 @@ MCP server whose tools have limits, checks and privacy rules.
 - Claude Opus 5.6, the first choice, needs an organization that allows 30 days of retention. A declined question is not sent to
   another model automatically; the panel says so.
 - On Linux, keys need a running Secret Service, such as GNOME Keyring or KWallet.
-- Local models get ten tools instead of all, because their context is short.
+- Local models get 14 tools instead of all, because their context is short.

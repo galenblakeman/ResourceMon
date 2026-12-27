@@ -279,8 +279,9 @@ names in Processes. A moment that is no longer in the detailed history opens in 
 each question and answer copies it. "Retry" asks again when an answer stopped or was cut off, and the old answer stays
 until there is a new one. Earlier chats are kept without readings, so they lose the charts and buttons when the app closes.
 
-The model can only read. If you ask it to watch for something, it can suggest a capture rule, which you turn on yourself.
-Answers can be wrong, so check them against the readings listed below each one. Chats stay on this computer, and "History"
+The model changes nothing by itself. Ask it to record, and once you agree it saves an incident of up to five minutes, which a button
+below the answer opens. Ask it to watch for something, and it can suggest a capture rule. You can change its limit and
+duration, and you turn it on yourself. Answers can be wrong, so check them against the readings listed below each one. Chats stay on this computer, and "History"
 in the panel deletes them.
 
 ### Command line

@@ -73,13 +73,15 @@ impl Default for Monitoring {
     }
 }
 
+/// Whether two rules are about the same thing.
+fn same(one: &Rule, other: &Rule) -> bool {
+    one.metric == other.metric && one.program.eq_ignore_ascii_case(&other.program)
+}
+
 impl Monitoring {
     /// Turns a rule on in place of the one for the same metric and program, and captures with it.
     pub fn add_rule(&mut self, rule: &Rule) {
-        let same = |other: &Rule| {
-            other.metric == rule.metric && other.program.eq_ignore_ascii_case(&rule.program)
-        };
-        self.rules.retain(|other| !same(other));
+        self.rules.retain(|other| !same(other, rule));
         // The first ones stay when there are too many.
         self.rules.insert(
             0,
@@ -90,6 +92,11 @@ impl Monitoring {
         );
         self.rules = Rule::sanitize(&self.rules);
         self.capture = true;
+    }
+
+    /// The rule about the same thing, which [`Self::add_rule`] would replace.
+    pub fn rule_like(&self, rule: &Rule) -> Option<&Rule> {
+        self.rules.iter().find(|other| same(other, rule))
     }
 
     /// Where incidents go, with the folder of the settings.

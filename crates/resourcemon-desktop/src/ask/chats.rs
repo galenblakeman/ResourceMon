@@ -1,6 +1,11 @@
-//! Chats that are kept on this computer: questions, answers, and which readings were used, but not the readings.
+//! Chats that are kept on this computer: questions and answers in one file, and the readings of each chat in another, as
+//! they are long and only needed when it is opened.
 
-use std::{fs, io, path::Path, time::SystemTime};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 use resourcemon_core::milliseconds;
 use serde::{Deserialize, Serialize};
@@ -14,6 +19,8 @@ const MAX_CHATS: usize = 100;
 /// Longer chats are slow and costly. A new one starts fresh.
 pub const MAX_TURNS: usize = 50;
 const MAX_FILE: u64 = 16 << 20;
+/// How many bytes of readings are kept for one chat.
+const MAX_READINGS: usize = 2 << 20;
 /// How much of a chat goes to a model that did not take part in it so far.
 const MAX_RETOLD: usize = 100_000;
 
@@ -119,8 +126,77 @@ pub fn save(path: &Path, chats: &[Chat]) -> Result<(), String> {
         if bytes.len() as u64 > MAX_FILE && chats.pop().is_some() {
             continue;
         }
-        return replace(path, &bytes).map_err(|error| tf!("Chats are not saved: {error}", error));
+        replace(path, &bytes).map_err(|error| tf!("Chats are not saved: {error}", error))?;
+        return forget_readings(path, &chats).map_err(|error| {
+            tf!(
+                "Readings of a deleted chat are still on this computer: {error}",
+                error
+            )
+        });
     }
+}
+
+fn readings_file(path: &Path, id: i64) -> PathBuf {
+    path.with_file_name("chat-readings")
+        .join(format!("{id}.json"))
+}
+
+/// Keeps the readings of the newest answers, as many as there is room for.
+pub fn save_readings(path: &Path, chat: &Chat) -> Result<(), String> {
+    if chat.turns.iter().all(|turn| turn.readings.is_empty()) {
+        return Ok(());
+    }
+    let mut room = MAX_READINGS;
+    let mut kept = Vec::new();
+    for turn in chat.turns.iter().rev() {
+        let text = serde_json::to_string(&turn.readings).map_err(|error| error.to_string())?;
+        // The older ones are left out too, so that no answer in between is without.
+        room = room.saturating_sub(text.len());
+        kept.push(if room > 0 { text } else { "[]".into() });
+    }
+    kept.reverse();
+    let text = format!("[{}]", kept.join(","));
+    replace(&readings_file(path, chat.id), text.as_bytes())
+        .map_err(|error| tf!("Chats are not saved: {error}", error))
+}
+
+/// Gives an earlier chat its readings, and with them its charts and buttons. Without them it still has the names.
+pub fn load_readings(path: &Path, chat: &mut Chat) {
+    let read = || -> Option<Vec<Vec<Reading>>> {
+        let file = readings_file(path, chat.id);
+        let fits = fs::metadata(&file).ok()?.len() <= 2 * MAX_READINGS as u64;
+        serde_json::from_slice(&fits.then(|| fs::read(&file).ok())??).ok()
+    };
+    let Some(readings) = read() else {
+        return;
+    };
+    for (turn, readings) in chat.turns.iter_mut().zip(readings) {
+        let same = turn
+            .read
+            .iter()
+            .eq(readings.iter().map(|reading| &reading.tool));
+        if same && turn.readings.is_empty() {
+            turn.seen = Seen::of(&readings, &turn.answer);
+            turn.readings = readings;
+        }
+    }
+}
+
+/// Deletes the readings of all chats but these.
+fn forget_readings(path: &Path, chats: &[Chat]) -> io::Result<()> {
+    let files = match fs::read_dir(path.with_file_name("chat-readings")) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        files => files?,
+    };
+    for file in files {
+        let file = file?.path();
+        let name = file.file_name().and_then(|name| name.to_str());
+        let id = name.and_then(|name| name.split_once('.')?.0.parse::<i64>().ok());
+        if id.is_some_and(|id| chats.iter().all(|chat| chat.id != id)) {
+            fs::remove_file(file)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -131,6 +207,7 @@ mod tests {
         let turn = |answer: &&str| Turn {
             question: format!("Question {id}"),
             answer: (*answer).into(),
+            read: vec!["list_processes".into()],
             readings: vec![Reading {
                 tool: "list_processes".into(),
                 arguments: String::new(),
@@ -145,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn chats_return_without_their_readings() {
+    fn the_newest_chats_are_kept() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("chats.json");
         assert_eq!(load(&path), Ok(Vec::new()));
@@ -160,6 +237,54 @@ mod tests {
         assert_eq!(loaded.len(), MAX_CHATS);
         assert_eq!((loaded[0].id, loaded[0].turns.len()), (50, 2));
         assert_eq!(loaded.iter().filter(|chat| chat.id == 50).count(), 1);
+    }
+
+    #[test]
+    fn a_chat_gets_its_readings_back_until_it_is_deleted() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("chats.json");
+        let mut chats = vec![chat(1, &["It is private.exe."]), chat(2, &["Yes"])];
+        chats[0].turns[0].readings[0].result =
+            json!({ "processes": [{ "name": "private.exe", "cpu_percent": 5.0 }] }).to_string();
+        save(&path, &chats).unwrap();
+        for chat in &chats {
+            save_readings(&path, chat).unwrap();
+        }
+        let mut opened = load(&path).unwrap().remove(0);
+        assert!(opened.turns[0].readings.is_empty());
+        load_readings(&path, &mut opened);
+        assert_eq!(opened.turns[0].readings, chats[0].turns[0].readings);
+        assert_eq!(opened.turns[0].seen.programs, ["private.exe"]);
+
+        // They belong to another answer.
+        let mut other = load(&path).unwrap().remove(1);
+        other.turns[0].read = vec!["get_usage".into()];
+        load_readings(&path, &mut other);
+        assert!(other.turns[0].readings.is_empty());
+
+        // A file of the user stays.
+        let notes = folder.path().join("chat-readings").join("notes.txt");
+        fs::write(&notes, "").unwrap();
+        save(&path, &chats[1..]).unwrap();
+        assert!(!readings_file(&path, 1).exists());
+        assert!(readings_file(&path, 2).exists() && notes.exists());
+    }
+
+    #[test]
+    fn the_oldest_readings_of_a_long_chat_are_left_out() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("chats.json");
+        let mut long = chat(1, &["A", "B", "C"]);
+        for turn in &mut long.turns {
+            turn.readings[0].result = "x".repeat(MAX_READINGS * 2 / 5);
+        }
+        save_readings(&path, &long).unwrap();
+        for turn in &mut long.turns {
+            turn.readings.clear();
+        }
+        load_readings(&path, &mut long);
+        let kept = long.turns.iter().map(|turn| turn.readings.len());
+        assert_eq!(kept.collect::<Vec<_>>(), [0, 1, 1]);
     }
 
     #[test]

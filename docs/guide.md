@@ -291,12 +291,12 @@ never command lines or user names.
 Below an answer are charts of the readings that it used, and buttons that show their moment in History or a program that it
 names in Processes. A moment that is no longer in the detailed history opens in Longer trends. The drawing at the top of
 each question and answer copies it. "Retry" asks again when an answer stopped or was cut off, and the old answer stays
-until there is a new one. Earlier chats are kept without readings, so they lose the charts and buttons when the app closes.
+until there is a new one. Earlier chats keep their charts and readings; a very long chat keeps only the newest.
 
 The model changes nothing by itself. Ask it to record, and once you agree it saves an incident of up to five minutes, which a button
 below the answer opens. Ask it to watch for something, and it can suggest a capture rule. You can change its limit and
-duration, and you turn it on yourself. Answers can be wrong, so check them against the readings listed below each one. Chats stay on this computer, and "History"
-in the panel deletes them.
+duration, and you turn it on yourself. Answers can be wrong, so check them against the readings listed below each one. Chats stay on this computer with
+their readings, and "History" in the panel deletes both.
 
 ### Command line
 

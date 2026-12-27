@@ -28,8 +28,10 @@ MCP server whose tools have limits, checks and privacy rules.
 ## Consequences
 
 - While a question is answered, a second collector runs in the app, and rests when nobody asks.
-- Chats are kept in `chats.json` beside the settings, the newest 100, without the readings. Reopened chats therefore show which
-  tools were used, but not what they returned, and have no charts or buttons to History and Processes.
+- Chats are kept in `chats.json` beside the settings, the newest 100. Until 27 December 2026 the readings were left out. The
+  owner then decided to keep them as WinMon does, so that reopened chats have their charts and buttons. Each chat has a file in
+  `chat-readings` with up to 2 MB of them, the newest first, which is deleted with the chat. They can hold names of programs and
+  network addresses, and are never sent again with a later question to another provider.
 - Claude Opus 5.6, the first choice, needs an organization that allows 30 days of retention. A declined question is not sent to
   another model automatically; the panel says so.
 - On Linux, keys need a running Secret Service, such as GNOME Keyring or KWallet.

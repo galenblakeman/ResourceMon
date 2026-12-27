@@ -14,6 +14,7 @@ use eframe::egui::Context;
 use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{Collector, Rule, SystemSample};
 use resourcemon_monitor::recent;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
@@ -58,7 +59,7 @@ performance, in the language of the question and in a few sentences. If a questi
 allowed in the menu below the question.";
 
 /// What a tool returned.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reading {
     pub tool: String,
     pub arguments: String,

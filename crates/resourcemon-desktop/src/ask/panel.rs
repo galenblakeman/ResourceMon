@@ -155,6 +155,9 @@ impl AskPanel {
     fn start_over(&mut self, chat: Chat) {
         self.stop();
         self.chat = chat;
+        if let Some(path) = &self.path {
+            chats::load_readings(path, &mut self.chat);
+        }
         self.sent = None;
         self.rule = None;
         self.problem = None;
@@ -203,6 +206,11 @@ impl AskPanel {
         let chat = self.chat.clone();
         chats::keep(self.chats(), &chat);
         self.save();
+        if let Some(path) = &self.path
+            && let Err(problem) = chats::save_readings(path, &chat)
+        {
+            self.problem = Some(problem);
+        }
     }
 
     /// Takes in what came since the last frame.
@@ -629,7 +637,7 @@ impl AskPanel {
             return;
         }
         let (mut open, mut delete, mut clear) = (None, None, false);
-        let note = tr("Kept on this computer, without the readings that were used.");
+        let note = tr("Kept on this computer, with the readings that were used.");
         ui.label(RichText::new(note).small().weak());
         ui.horizontal_wrapped(|ui| {
             if !self.clearing {
@@ -801,7 +809,7 @@ fn show_turn(ui: &mut Ui, turn: &Turn, around: &Around<'_>, again: bool) -> Opti
             ui.add_space(4.0);
             let id = ui.scope_id().with("data");
             expander(ui, id, tr("ResourceMon data used"), |ui| {
-                // Earlier chats keep only the names.
+                // Of the oldest answers in a long chat, only the names are kept.
                 for tool in turn.read.iter().filter(|_| turn.readings.is_empty()) {
                     ui.label(readable(tool));
                 }

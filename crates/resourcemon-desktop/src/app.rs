@@ -785,9 +785,9 @@ impl App {
         raise(ctx, "preferences");
     }
 
-    /// Shows which gauges there are and their styles.
-    pub fn open_gauges(&mut self, ctx: &egui::Context) {
-        self.open_preferences().show_gauges();
+    /// Shows the choices of the theme and the charts.
+    pub fn open_looks(&mut self, ctx: &egui::Context) {
+        self.open_preferences().show_looks();
         raise(ctx, "preferences");
     }
 
@@ -1733,7 +1733,7 @@ mod tests {
     }
 
     #[test]
-    fn a_right_click_on_a_gauge_opens_the_gauges_in_preferences() {
+    fn a_right_click_on_a_gauge_opens_the_theme_and_charts_in_preferences() {
         for compact in [false, true] {
             let mut harness = harness(vec![full(0.0, vec![])]);
             harness.state_mut().store.settings.compact = compact;
@@ -1759,8 +1759,8 @@ mod tests {
             click(&mut harness, PointerButton::Primary);
             assert!(harness.state().preferences.is_none(), "{compact}");
             click(&mut harness, PointerButton::Secondary);
-            // Only the list of gauges has it.
-            harness.get_by_label("Sync gauges");
+            // Only that part of Appearance has it.
+            harness.get_by_role_and_label(Role::ComboBox, "Theme");
         }
     }
 

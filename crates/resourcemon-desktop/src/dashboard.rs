@@ -283,7 +283,7 @@ impl App {
         }
         let area = area.with_max_y(ui.cursor().top());
         if ui.rect_contains_pointer(area) && ui.input(|input| input.pointer.secondary_clicked()) {
-            self.open_gauges(ui.ctx());
+            self.open_looks(ui.ctx());
         }
         let settings = &mut self.store.settings;
         let size = vec2(ui.available_width(), SPLITTER);

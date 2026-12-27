@@ -233,9 +233,9 @@ impl Preferences {
         self.go(Section::AskAi);
     }
 
-    pub fn show_gauges(&mut self) {
+    pub fn show_looks(&mut self) {
         self.go(Section::Appearance);
-        self.look = Look::Gauges;
+        self.look = Look::Charts;
     }
 
     /// Begins a rule about a program or a service.

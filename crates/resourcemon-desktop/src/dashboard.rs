@@ -960,11 +960,12 @@ fn gauge_margin(frames: Frames) -> Vec2 {
 }
 
 /// How many of `count` gauges are beside each other, in at most two rows. `least` is the width that each must have to
-/// keep its style. Without one, as many as there are resources always fit.
+/// keep its style. Without one, as many as there are at first always fit.
 fn gauges_in_row(count: usize, width: f32, least: Option<f32>) -> usize {
+    const ALWAYS: usize = 6;
     let fit = match least {
         Some(least) => (width / least) as usize,
-        None => ((width / 150.0) as usize).max(Resource::ALL.len()),
+        None => ((width / 150.0) as usize).max(ALWAYS),
     };
     // Rows of about the same length.
     let rows = if count > fit { 2 } else { 1 };

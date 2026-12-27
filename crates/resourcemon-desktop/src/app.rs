@@ -1227,7 +1227,7 @@ impl App {
     /// Takes over the settings from Preferences, except those that the main window changes itself.
     fn apply(&mut self, ctx: &egui::Context, saved: Settings) {
         let before = &self.store.settings;
-        let after = Settings {
+        let mut after = Settings {
             window: before.window,
             compact: before.compact,
             compact_width: before.compact_width,
@@ -1258,6 +1258,7 @@ impl App {
             ..saved
         }
         .sanitized();
+        after.add_disks(&before.monitoring);
         let other_picture = after.picture != before.picture;
         if after.language != before.language || after.fahrenheit != before.fahrenheit {
             after.speak();
@@ -1791,7 +1792,7 @@ mod tests {
             for focus in [
                 Resource::Cpu,
                 Resource::Memory,
-                Resource::Disk,
+                Resource::Disk(0),
                 Resource::Network,
                 Resource::Gpu,
             ] {
@@ -2150,6 +2151,48 @@ mod tests {
         let monitoring = &harness.state().store.settings.monitoring;
         assert_eq!(monitoring.probed(), ["127.0.0.1"]);
         assert!(harness.state().keeper.asks());
+    }
+
+    #[test]
+    fn a_third_disk_chosen_in_preferences_gets_a_gauge() {
+        let mut snapshot = full(0.0, vec![]);
+        for id in ["Y:\\", "Z:\\"] {
+            let name = format!("Volume {id}");
+            snapshot.system.disks.push(DiskSample {
+                id: id.into(),
+                name: name.into(),
+                ..snapshot.system.disks[0].clone()
+            });
+        }
+        let mut harness = harness(vec![snapshot]);
+        let shown = |harness: &Harness<App>| {
+            let gauges = harness.state().store.settings.shown_gauges.iter();
+            gauges.filter(|one| one.reading == "third-disk").count()
+        };
+        assert!(harness.query_by_label("Disk (Z:)").is_none());
+        let mut choose = |disk: &str, name: &str| {
+            if harness.state().preferences.is_none() {
+                harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+                harness.run();
+                let app = harness.state_mut();
+                app.preferences.as_mut().unwrap().go(Section::Devices);
+                harness.run();
+            }
+            let list = harness.get_by_role_and_label(Role::ComboBox, disk);
+            list.click();
+            harness.run();
+            harness.get_by_label(name).click();
+            harness.run();
+            harness.get_by_label("Save").click();
+            harness.run();
+            (harness.state().preferences.is_none(), shown(&harness))
+        };
+        assert_eq!(choose("Third disk", "Volume Z:\\"), (true, 1));
+        // One volume cannot be two disks.
+        assert_eq!(choose("Fourth disk", "Volume Z:\\"), (false, 1));
+        assert_eq!(choose("Fourth disk", "Volume Y:\\"), (true, 1));
+        assert_eq!(harness.state().store.settings.shown_gauges.len(), 8);
+        assert!(harness.query_all_by_label("Disk (Z:)").next().is_some());
     }
 
     #[test]
@@ -3142,7 +3185,7 @@ mod tests {
             }
             let mut harness = harness(vec![snapshot]);
             let settings = &mut harness.state_mut().store.settings;
-            settings.show_chart(crate::chart::ChartKind::Focus, Resource::Disk);
+            settings.show_chart(crate::chart::ChartKind::Focus, Resource::Disk(0));
             harness.run_steps(3);
             let shapes = &harness.output().shapes;
             let shown = shapes.iter().any(|shape| {

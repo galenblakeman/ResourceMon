@@ -30,6 +30,8 @@ const MAX_NAME: usize = 1_024;
 pub const MAX_EVENTS: usize = 500;
 /// Windows has two that matter here.
 const MAX_LOGS: usize = 8;
+/// How many disks can be shown.
+const MAX_DISKS: usize = 4;
 
 /// What a recording is about.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -40,6 +42,9 @@ pub struct Header {
     pub reason: String,
     /// The resource and the moment to show first, in the elapsed seconds of its samples.
     pub resource: String,
+    /// The volumes that were shown as the first disk, the second and so on, with nothing for none. Empty in older files.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub disks: Vec<String>,
     pub moment: Option<f64>,
     /// The time between two samples, in milliseconds.
     pub interval_ms: u32,
@@ -199,7 +204,9 @@ impl<R: Read> Lines<R> {
         let mut header = first.header;
         header.moment = header.moment.filter(|moment| moment.is_finite());
         header.interval_ms = header.interval_ms.clamp(100, 60_000);
-        for text in [&mut header.reason, &mut header.resource] {
+        header.disks.truncate(MAX_DISKS);
+        let texts = [&mut header.reason, &mut header.resource];
+        for text in texts.into_iter().chain(&mut header.disks) {
             *text = text.chars().take(MAX_NAME).collect();
         }
         if let Some(events) = &mut header.events {

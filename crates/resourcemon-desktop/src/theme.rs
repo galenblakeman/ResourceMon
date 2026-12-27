@@ -15,7 +15,7 @@ use eframe::egui::{
 
 use resourcemon_collectors::ContrastColors;
 
-use resourcemon_monitor::Resource;
+use resourcemon_monitor::devices::{DISKS, Resource};
 
 use crate::{
     finishes::{
@@ -30,8 +30,7 @@ use crate::{
 pub struct Resources {
     pub cpu: Color32,
     pub memory: Color32,
-    pub disk: Color32,
-    pub second_disk: Color32,
+    pub disks: [Color32; DISKS],
     pub network: Color32,
     pub gpu: Color32,
 }
@@ -41,8 +40,7 @@ impl Resources {
         match resource {
             Resource::Cpu => self.cpu,
             Resource::Memory => self.memory,
-            Resource::Disk => self.disk,
-            Resource::SecondDisk => self.second_disk,
+            Resource::Disk(at) => self.disks[at],
             Resource::Network => self.network,
             Resource::Gpu => self.gpu,
         }
@@ -131,11 +129,12 @@ impl Palette {
         let resources = |surfaces: &[(Color32, f32)]| {
             let [cpu, memory, disk, network, gpu, second_disk, _] =
                 colors.map(|color| readable(color, surfaces, light));
+            // Palettes have two colors for disks, as in WinMon. Nearer to the text they stay as readable.
+            let more = |color: Color32| color.lerp_to_gamma(finish.text, 0.45);
             Resources {
                 cpu,
                 memory,
-                disk,
-                second_disk,
+                disks: [disk, second_disk, more(disk), more(second_disk)],
                 network,
                 gpu,
             }
@@ -1304,17 +1303,7 @@ mod tests {
                 let chosen = named_colors(finish, colors.palette);
                 let palette = Palette::new(finish, chosen, false);
                 let name = format!("{:?} with {}", finish.theme, colors.name);
-                let all = |set: Resources| {
-                    let disks = [set.disk, set.second_disk];
-                    [
-                        set.cpu,
-                        set.memory,
-                        disks[0],
-                        disks[1],
-                        set.network,
-                        set.gpu,
-                    ]
-                };
+                let all = |set: Resources| Resource::ALL.map(|resource| set.of(resource));
                 for color in all(palette.readout) {
                     check(&name, color, palette.background, 4.7, &mut problems);
                     check(&name, color, palette.card, 3.45, &mut problems);

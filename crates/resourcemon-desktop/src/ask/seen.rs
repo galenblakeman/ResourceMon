@@ -355,7 +355,7 @@ fn data(ui: &mut Ui, measure: usize, points: &[Point]) {
 fn bars(ui: &mut Ui, used: Used, programs: &[(String, f64)]) {
     let (name, resource) = match used {
         Used::Cpu => (tr("CPU time"), Resource::Cpu),
-        Used::Io => ("I/O", Resource::Disk),
+        Used::Io => ("I/O", Resource::Disk(0)),
         Used::Network => (tr("Network"), Resource::Network),
         Used::Gpu => (tr("GPU time"), Resource::Gpu),
     };

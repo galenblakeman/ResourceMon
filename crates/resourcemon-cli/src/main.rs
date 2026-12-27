@@ -365,7 +365,7 @@ impl Programs {
 
 #[derive(Args)]
 struct Metric {
-    /// cpu, memory, disk, second-disk, network, gpu, or a name from the CSV files
+    /// cpu, memory, disk, second-disk, third-disk, fourth-disk, network, gpu, or a name from the CSV files
     #[arg(long, default_value = "cpu", value_parser = metric)]
     metric: usize,
 }
@@ -393,9 +393,10 @@ struct At {
 #[derive(Args)]
 struct Capture {
     /// cpu, memory, committed, paging, disk, second-disk, disk-response, second-disk-response, network, gpu,
-    /// any-program, not-responding, disk-space, a temperature such as cpu-temperature, cpu-limited, gpu-hot, or
-    /// program-cpu, program-memory, program-network and the same with service-. Without a file, only noticed:
-    /// program-exit, service-stop, disk-space. For addresses that the app records: probe-slow, probe-timeout
+    /// any-program, not-responding, disk-space, any-disk-space, a temperature such as cpu-temperature, cpu-limited,
+    /// gpu-hot, or program-cpu, program-memory, program-network and the same with service-. Without a file, only
+    /// noticed: program-exit, service-stop, disk-space, any-disk-space. For addresses that the app records: probe-slow,
+    /// probe-timeout. Those of a disk also begin with second-, third- or fourth-
     #[arg(long)]
     metric: String,
     /// In percent, or in ms for response times, Mbit/s for network, reads a second for paging and MiB for the memory of
@@ -823,7 +824,7 @@ fn record(file: Option<&Path>, seconds: u32, measure: usize) -> Result<Value, St
     let value = recent::save(
         &recent.history,
         ALL,
-        measure,
+        (measure, &devices(&last)),
         &last.info,
         INTERVAL,
         &path,

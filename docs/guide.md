@@ -59,6 +59,10 @@ only with Apple silicon.
 Preferences, under "Appearance" and "Gauges", chooses which gauges there are, in which order and in which style. There can
 be up to 12, such as the temperature of the CPU, the memory of the GPU or the power that each draws.
 
+Up to four disks can be shown. Choose them in Preferences, under "Monitored devices". The alert "Any disk, free space"
+watches every drive, also those without a gauge. It leaves out drives that are read-only or report no activity, such as the
+drive of a cloud service.
+
 "Sync gauges" gives every gauge the same style, which follows the theme unless you choose another. Turn it off to give each
 gauge its own style. ResourceMon keeps those styles while it is on.
 

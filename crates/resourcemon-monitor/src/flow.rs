@@ -108,7 +108,7 @@ mod tests {
     const RESOURCES: [Resource; 4] = [
         Resource::Cpu,
         Resource::Memory,
-        Resource::Disk,
+        Resource::Disk(0),
         Resource::Network,
     ];
 

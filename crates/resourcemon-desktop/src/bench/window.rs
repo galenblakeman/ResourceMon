@@ -1054,8 +1054,8 @@ fn colors(ui: &Ui) -> [Color32; 6] {
     [
         chart.cpu,
         chart.memory,
-        chart.disk,
-        chart.second_disk,
+        chart.disks[0],
+        chart.disks[1],
         chart.network,
         chart.gpu,
     ]

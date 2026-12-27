@@ -246,8 +246,8 @@ impl Chart<'_> {
         let y = plot.area.bottom() + 6.0;
         let weak = self.palette.weak;
         let mut free = rect.right() - 10.0;
-        let disks = [Resource::Disk, Resource::SecondDisk];
-        if resources.iter().any(|one| disks.contains(one)) {
+        let is_disk = |one: &Resource| matches!(one, Resource::Disk(_));
+        if resources.iter().any(is_disk) {
             let note = tr("Disk shares are estimated").into();
             free = plot
                 .text(pos2(free, y), Align2::RIGHT_TOP, note, weak)

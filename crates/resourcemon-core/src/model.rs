@@ -388,6 +388,10 @@ impl DiskSample {
         percent(self.total.saturating_sub(self.available), self.total)
     }
 
+    pub fn free_gib(&self) -> Option<f64> {
+        (self.total > 0).then(|| self.available as f64 / f64::from(1 << 30))
+    }
+
     pub fn throughput(&self) -> Option<f64> {
         sum([self.read, self.write])
     }

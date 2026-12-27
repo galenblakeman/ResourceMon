@@ -35,7 +35,7 @@ pub enum Part {
 }
 
 /// What is kept as one-minute averages, with the names that files use.
-pub const MEASURES: [(&str, Resource, Part); 26] = [
+pub const MEASURES: [(&str, Resource, Part); 36] = [
     ("cpu_percent", Resource::Cpu, Part::Level),
     ("memory_used_percent", Resource::Memory, Part::Level),
     (
@@ -48,28 +48,68 @@ pub const MEASURES: [(&str, Resource, Part); 26] = [
         Resource::Memory,
         Part::Paging,
     ),
-    ("disk_active_percent", Resource::Disk, Part::Level),
-    ("disk_read_bytes_per_second", Resource::Disk, Part::Read),
-    ("disk_write_bytes_per_second", Resource::Disk, Part::Write),
-    ("disk_response_milliseconds", Resource::Disk, Part::Response),
+    ("disk_active_percent", Resource::Disk(0), Part::Level),
+    ("disk_read_bytes_per_second", Resource::Disk(0), Part::Read),
+    (
+        "disk_write_bytes_per_second",
+        Resource::Disk(0),
+        Part::Write,
+    ),
+    (
+        "disk_response_milliseconds",
+        Resource::Disk(0),
+        Part::Response,
+    ),
     (
         "secondary_disk_active_percent",
-        Resource::SecondDisk,
+        Resource::Disk(1),
         Part::Level,
     ),
     (
         "secondary_disk_read_bytes_per_second",
-        Resource::SecondDisk,
+        Resource::Disk(1),
         Part::Read,
     ),
     (
         "secondary_disk_write_bytes_per_second",
-        Resource::SecondDisk,
+        Resource::Disk(1),
         Part::Write,
     ),
     (
         "secondary_disk_response_milliseconds",
-        Resource::SecondDisk,
+        Resource::Disk(1),
+        Part::Response,
+    ),
+    ("third_disk_active_percent", Resource::Disk(2), Part::Level),
+    (
+        "third_disk_read_bytes_per_second",
+        Resource::Disk(2),
+        Part::Read,
+    ),
+    (
+        "third_disk_write_bytes_per_second",
+        Resource::Disk(2),
+        Part::Write,
+    ),
+    (
+        "third_disk_response_milliseconds",
+        Resource::Disk(2),
+        Part::Response,
+    ),
+    ("fourth_disk_active_percent", Resource::Disk(3), Part::Level),
+    (
+        "fourth_disk_read_bytes_per_second",
+        Resource::Disk(3),
+        Part::Read,
+    ),
+    (
+        "fourth_disk_write_bytes_per_second",
+        Resource::Disk(3),
+        Part::Write,
+    ),
+    (
+        "fourth_disk_response_milliseconds",
+        Resource::Disk(3),
         Part::Response,
     ),
     (
@@ -87,12 +127,22 @@ pub const MEASURES: [(&str, Resource, Part); 26] = [
     ("gpu_temperature_celsius", Resource::Gpu, Part::Temperature),
     (
         "disk_temperature_celsius",
-        Resource::Disk,
+        Resource::Disk(0),
         Part::Temperature,
     ),
     (
         "secondary_disk_temperature_celsius",
-        Resource::SecondDisk,
+        Resource::Disk(1),
+        Part::Temperature,
+    ),
+    (
+        "third_disk_temperature_celsius",
+        Resource::Disk(2),
+        Part::Temperature,
+    ),
+    (
+        "fourth_disk_temperature_celsius",
+        Resource::Disk(3),
         Part::Temperature,
     ),
     ("cpu_limited_percent", Resource::Cpu, Part::Limited),
@@ -111,8 +161,10 @@ pub fn find(name: &str) -> Result<usize, String> {
     let found = measures.position(|(key, resource, _)| *key == name || resource.key() == name);
     found.ok_or_else(|| {
         let names: Vec<&str> = MEASURES.iter().map(|(key, _, _)| *key).collect();
+        let resources = Resource::ALL.map(Resource::key);
         format!(
-            "There is no such metric. Use cpu, memory, disk, second-disk, network, gpu, {}.",
+            "There is no such metric. Use {}, {}.",
+            resources.join(", "),
             names.join(", ")
         )
     })
@@ -172,7 +224,7 @@ fn read(
             };
             (None, value)
         }
-        Resource::Disk | Resource::SecondDisk => {
+        Resource::Disk(_) => {
             let disk = devices.disk(resource, sample);
             let value = disk.and_then(|disk: &DiskSample| match part {
                 Part::Read => disk.read,
@@ -211,7 +263,7 @@ fn read(
 pub fn name(devices: &Devices, resource: Resource, part: Part) -> String {
     let device = devices.name(resource);
     match part {
-        Part::Level if matches!(resource, Resource::Disk | Resource::SecondDisk) => {
+        Part::Level if matches!(resource, Resource::Disk(_)) => {
             tf!("{disk} activity", disk = device)
         }
         Part::Level => device,

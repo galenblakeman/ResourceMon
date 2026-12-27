@@ -295,6 +295,16 @@ second row where the window is too narrow, and the drawer below opens for both r
 - A temperature has the color of a warning from the limit of its capture rule on, and that of a critical one ten degrees above.
 - Looked at on Windows only, in English, in ten setups of theme, width and style.
 
+## More than two disks
+
+Done on 27 December 2026. WinMon shows two. Preferences, Monitored devices, has a third and a fourth disk, which are off at first.
+They have what the first two have: gauges, charts, trends, CSV, capture rules and the diagnosis, also in the command line and the MCP
+server. See [ADR 0014](../adr/0014-four-disks.md).
+
+- The alert "Any disk, free space" watches all drives, shown or not.
+- Incident files hold which volumes were shown, so that they open with the same disks.
+- The terminal monitor still shows the first disk only.
+
 ## WinMon's keys and habits
 
 On 2026-12-25 the desktop app was given the keys, menus and remembered choices of WinMon, and then what its lists still

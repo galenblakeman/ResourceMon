@@ -200,8 +200,9 @@ struct StartupApps {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct DetailedHistory {
-    /// cpu, memory, disk, second-disk, network, gpu, or a metric name such as disk_response_milliseconds,
-    /// cpu_temperature_celsius, cpu_fan_rpm, gpu_memory_percent, gpu_power_percent, or cpu_limited_percent and gpu_hot_percent for the share of the time that
+    /// cpu, memory, disk, second-disk, third-disk, fourth-disk, network, gpu, or a metric name such as
+    /// disk_response_milliseconds, cpu_temperature_celsius, cpu_fan_rpm, gpu_memory_percent, gpu_power_percent, or
+    /// cpu_limited_percent and gpu_hot_percent for the share of the time that
     /// the CPU was held back and the GPU was at its temperature limit. A wrong name is answered with all of them
     metric: String,
     /// Such as 2026-01-31T08:30:00Z. At most one hour ago
@@ -251,7 +252,7 @@ struct ResourceTrends {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct TrendSummary {
-    /// 1 to 22 different metrics, as in get_detailed_history
+    /// 1 to 36 different metrics, as in get_detailed_history
     metrics: Vec<String>,
     /// 1 to 168, default 24
     hours: Option<i64>,
@@ -351,10 +352,11 @@ struct RecordIncident {
 #[serde(deny_unknown_fields)]
 struct StartWatch {
     /// cpu, memory, committed, paging, disk, second-disk, disk-response, second-disk-response, network, gpu,
-    /// any-program, not-responding, disk-space, cpu-temperature, gpu-temperature, disk-temperature, cpu-limited, gpu-hot,
-    /// or program-cpu, program-memory, program-network and the same with service-. program-exit, service-stop and
-    /// disk-space are only noticed, without a file. probe-slow and probe-timeout ask an address that the user chose in
-    /// the app, once every 5 seconds
+    /// any-program, not-responding, disk-space, any-disk-space, cpu-temperature, gpu-temperature, disk-temperature,
+    /// cpu-limited, gpu-hot, or program-cpu, program-memory, program-network and the same with service-. program-exit,
+    /// service-stop, disk-space and any-disk-space are only noticed, without a file. any-disk-space watches every drive.
+    /// Those of a disk also begin with second-, third- or fourth-, for the disks that the app shows. probe-slow and
+    /// probe-timeout ask an address that the user chose in the app, once every 5 seconds
     metric: String,
     /// In percent; for response times in ms, for network in Mbit/s of the busier direction, for paging in reads a second,
     /// for the CPU of a program or service in percent of one logical processor, for its memory in MiB. Not
@@ -779,12 +781,13 @@ where
         };
         let _permit = permit(&self.recording)?;
         let (last, range) = self.live.collect(seconds, |_, _| ()).await?;
+        let devices = Devices::new(&self.monitoring(), &last.system);
         self.live
             .recent(|recent| {
                 recent::save(
                     &recent.history,
                     range,
-                    measure,
+                    (measure, &devices),
                     &last.info,
                     INTERVAL,
                     &path,

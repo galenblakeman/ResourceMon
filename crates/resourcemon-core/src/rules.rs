@@ -8,7 +8,10 @@ use std::{collections::HashMap, ops::RangeInclusive, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ProbeOutcome, ProcessSample, RUNNING, STOPPED, ServiceGroup, Usage, group, is_target};
+use crate::{
+    DiskSample, ProbeOutcome, ProcessSample, RUNNING, STOPPED, ServiceGroup, Usage, group,
+    is_target,
+};
 
 /// Rules about a named program, service or address that one metric can have.
 pub const MAX_PROGRAMS: usize = 8;
@@ -26,9 +29,13 @@ pub enum Metric {
     /// Percent of the time that the volume was busy.
     Disk,
     SecondDisk,
+    ThirdDisk,
+    FourthDisk,
     /// Milliseconds.
     DiskResponse,
     SecondDiskResponse,
+    ThirdDiskResponse,
+    FourthDiskResponse,
     /// Megabits per second in the busier direction.
     Network,
     Gpu,
@@ -57,18 +64,64 @@ pub enum Metric {
     /// Free gibibytes. Holds below the limit.
     DiskSpace,
     SecondDiskSpace,
+    ThirdDiskSpace,
+    FourthDiskSpace,
+    /// The same for whichever volume falls below the limit, shown or not.
+    AnyDiskSpace,
     /// Degrees Celsius.
     CpuTemperature,
     GpuTemperature,
     DiskTemperature,
     SecondDiskTemperature,
+    ThirdDiskTemperature,
+    FourthDiskTemperature,
     /// Holds while the processor may not run at its full speed.
     CpuLimited,
     /// Holds while the card is as hot as its driver warns of.
     GpuHot,
 }
 
+/// What rules can watch about each of the disks that are shown, in their order.
+const DISKS: [[Metric; 4]; 4] = [
+    [
+        Metric::Disk,
+        Metric::SecondDisk,
+        Metric::ThirdDisk,
+        Metric::FourthDisk,
+    ],
+    [
+        Metric::DiskResponse,
+        Metric::SecondDiskResponse,
+        Metric::ThirdDiskResponse,
+        Metric::FourthDiskResponse,
+    ],
+    [
+        Metric::DiskSpace,
+        Metric::SecondDiskSpace,
+        Metric::ThirdDiskSpace,
+        Metric::FourthDiskSpace,
+    ],
+    [
+        Metric::DiskTemperature,
+        Metric::SecondDiskTemperature,
+        Metric::ThirdDiskTemperature,
+        Metric::FourthDiskTemperature,
+    ],
+];
+
 impl Metric {
+    /// The same metric of the first disk, and which disk this one is about. Others stay as they are.
+    pub fn of_disk(self) -> (Self, usize) {
+        let place =
+            |disks: &[Self; 4]| Some((disks[0], disks.iter().position(|one| *one == self)?));
+        DISKS.iter().find_map(place).unwrap_or((self, 0))
+    }
+
+    /// Whether it is about free space, whose rules hold below their limit.
+    pub fn is_space(self) -> bool {
+        matches!(self.of_disk().0, Self::DiskSpace | Self::AnyDiskSpace)
+    }
+
     /// Whether its rules name something to watch. There can be several of them.
     pub fn is_named(self) -> bool {
         self.is_program() || self.is_service() || self.is_probe()
@@ -100,10 +153,7 @@ impl Metric {
 
     /// Whether it only notifies, because what led to it is not in the readings.
     pub fn only_alerts(self) -> bool {
-        matches!(
-            self,
-            Self::ProgramExit | Self::ServiceStop | Self::DiskSpace | Self::SecondDiskSpace
-        )
+        self.is_end() || self.is_space()
     }
 
     /// Whether it has a limit to set.
@@ -121,32 +171,20 @@ impl Metric {
 
     /// The limits that make sense.
     pub fn limits(self) -> RangeInclusive<f64> {
-        let highest = match self {
-            Self::Cpu
-            | Self::Memory
-            | Self::Committed
-            | Self::Disk
-            | Self::SecondDisk
-            | Self::Gpu => 100.0,
-            Self::DiskResponse | Self::SecondDiskResponse => 60_000.0,
+        let highest = match self.of_disk().0 {
+            Self::Cpu | Self::Memory | Self::Committed | Self::Disk | Self::Gpu => 100.0,
+            Self::DiskResponse => 60_000.0,
             Self::Paging => 1_000_000.0,
             Self::Network | Self::ProgramNetwork | Self::ServiceNetwork => 100_000.0,
             Self::AnyProgram | Self::ProgramCpu | Self::ServiceCpu => 25_600.0,
             // After a second it counts as no answer.
             Self::ProbeSlow => 999.0,
-            Self::ProgramMemory | Self::ServiceMemory | Self::DiskSpace | Self::SecondDiskSpace => {
+            Self::ProgramMemory | Self::ServiceMemory | Self::DiskSpace | Self::AnyDiskSpace => {
                 1_048_576.0
             }
-            Self::CpuTemperature
-            | Self::GpuTemperature
-            | Self::DiskTemperature
-            | Self::SecondDiskTemperature => 150.0,
-            Self::NotResponding
-            | Self::ProgramExit
-            | Self::ServiceStop
-            | Self::ProbeTimeout
-            | Self::CpuLimited
-            | Self::GpuHot => 1.0,
+            Self::CpuTemperature | Self::GpuTemperature | Self::DiskTemperature => 150.0,
+            // Those without a limit to set.
+            _ => 1.0,
         };
         0.1..=highest
     }
@@ -188,18 +226,27 @@ impl Rule {
             (Metric::Paging, 100.0, 30),
             (Metric::Disk, 95.0, 15),
             (Metric::SecondDisk, 95.0, 15),
+            (Metric::ThirdDisk, 95.0, 15),
+            (Metric::FourthDisk, 95.0, 15),
             (Metric::DiskResponse, 25.0, 10),
             (Metric::SecondDiskResponse, 25.0, 10),
+            (Metric::ThirdDiskResponse, 25.0, 10),
+            (Metric::FourthDiskResponse, 25.0, 10),
             (Metric::Network, 50.0, 10),
             (Metric::Gpu, 95.0, 10),
             (Metric::AnyProgram, 90.0, 30),
             (Metric::NotResponding, 1.0, 3),
             (Metric::DiskSpace, 10.0, 30),
             (Metric::SecondDiskSpace, 10.0, 30),
+            (Metric::ThirdDiskSpace, 10.0, 30),
+            (Metric::FourthDiskSpace, 10.0, 30),
+            (Metric::AnyDiskSpace, 10.0, 30),
             (Metric::CpuTemperature, 90.0, 10),
             (Metric::GpuTemperature, 85.0, 10),
             (Metric::DiskTemperature, 70.0, 30),
             (Metric::SecondDiskTemperature, 70.0, 30),
+            (Metric::ThirdDiskTemperature, 70.0, 30),
+            (Metric::FourthDiskTemperature, 70.0, 30),
             (Metric::CpuLimited, 1.0, 10),
             (Metric::GpuHot, 1.0, 10),
         ]
@@ -269,6 +316,8 @@ pub struct Reading<'a> {
     pub interval: Duration,
     /// The machine's value for a metric, in the unit of its limit.
     pub machine: &'a dyn Fn(Metric) -> Option<f64>,
+    /// Every volume, shown or not.
+    pub disks: &'a [DiskSample],
     /// `None` when they could not be read.
     pub processes: Option<&'a [ProcessSample]>,
     pub logical_processors: usize,
@@ -280,7 +329,7 @@ pub struct Reading<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fired {
     pub rule: Rule,
-    /// The program that did it, or the service or address that it is about.
+    /// The program that did it, or the service, address or volume that it is about.
     pub program: Option<Arc<str>>,
     /// The highest value while it held, or the lowest for free space.
     pub peak: f64,
@@ -326,7 +375,7 @@ struct State {
     machine: Run,
     /// How many answers of its address were counted.
     answers: f64,
-    /// For metrics that watch every program. Holds only those that matter now.
+    /// For metrics that watch every program or volume. Holds only those that matter now.
     programs: HashMap<Arc<str>, Run>,
 }
 
@@ -421,14 +470,26 @@ impl Rules {
             let processors = reading.logical_processors as f64;
             match state.rule.metric {
                 Metric::AnyProgram => {
-                    let value = |usage: &Usage, _: bool| {
-                        usage.cpu.map(|value| f64::from(value) * processors)
-                    };
-                    state.watch_all(groups.as_deref(), value, reading, self.cooldown, &mut fired);
+                    let values = groups.as_ref().map(|groups| {
+                        let cpu = |usage: &Usage| Some(f64::from(usage.cpu?) * processors);
+                        groups
+                            .iter()
+                            .map(move |(name, usage, _)| (*name, cpu(usage)))
+                    });
+                    state.watch_all(values, reading, self.cooldown, &mut fired);
                 }
                 Metric::NotResponding => {
-                    let value = |_: &Usage, hung: bool| Some(f64::from(u8::from(hung)));
-                    state.watch_all(groups.as_deref(), value, reading, self.cooldown, &mut fired);
+                    let values = groups.as_ref().map(|groups| {
+                        let groups = groups.iter();
+                        groups.map(|(name, _, hung)| (*name, Some(f64::from(u8::from(*hung)))))
+                    });
+                    state.watch_all(values, reading, self.cooldown, &mut fired);
+                }
+                Metric::AnyDiskSpace => {
+                    let disks = reading.disks.iter().filter(|disk| !disk.read_only);
+                    // A volume without activity is not a drive, such as one that only shows files of a cloud.
+                    let values = disks.map(|disk| (&disk.id, disk.read.and(disk.free_gib())));
+                    state.watch_all(Some(values), reading, self.cooldown, &mut fired);
                 }
                 metric => {
                     let value = if metric.is_program() {
@@ -511,39 +572,37 @@ fn programs(processes: &[ProcessSample]) -> Programs<'_> {
 }
 
 impl State {
-    /// Follows every program that is over the limit, or was until recently.
-    fn watch_all(
+    /// Follows every program or volume that breaks the limit, or did until recently.
+    fn watch_all<'a>(
         &mut self,
-        programs: Option<&[(&Arc<str>, Usage, bool)]>,
-        value: impl Fn(&Usage, bool) -> Option<f64>,
+        values: Option<impl Iterator<Item = (&'a Arc<str>, Option<f64>)>>,
         reading: &Reading<'_>,
         cooldown: f64,
         fired: &mut Vec<Fired>,
     ) {
-        let Some(programs) = programs else {
+        let Some(values) = values else {
             // Not evidence that any of them ended.
             for run in self.programs.values_mut() {
                 Step::new(&self.rule, reading, self.fired, cooldown).advance(run, None);
             }
             return;
         };
-        for (name, usage, hung) in programs {
-            let value = value(usage, *hung);
+        for (name, value) in values {
             let step = Step::new(&self.rule, reading, self.fired, cooldown);
-            if !self.programs.contains_key(*name) {
+            if !self.programs.contains_key(name) {
                 if step.level(value) != Level::Holds {
                     continue;
                 }
-                self.programs.insert((*name).clone(), Run::new(true));
+                self.programs.insert(name.clone(), Run::new(true));
             }
-            let Some(run) = self.programs.get_mut(*name) else {
+            let Some(run) = self.programs.get_mut(name) else {
                 continue;
             };
             if let Some((peak, peak_at)) = step.advance(run, value) {
                 self.fired = Some(reading.elapsed);
                 fired.push(Fired {
                     rule: self.rule.clone(),
-                    program: Some((*name).clone()),
+                    program: Some(name.clone()),
                     peak,
                     peak_at,
                 });
@@ -580,7 +639,7 @@ impl<'a> Step<'a> {
         let limit = self.rule.limit;
         let (holds, clear) = match self.rule.metric {
             metric if !metric.has_limit() => (value >= 1.0, value < 1.0),
-            Metric::DiskSpace | Metric::SecondDiskSpace => (value < limit, value > limit * 1.1),
+            metric if metric.is_space() => (value < limit, value > limit * 1.1),
             Metric::Network | Metric::ProgramNetwork | Metric::ServiceNetwork => {
                 (value > limit, value < limit * 0.9)
             }
@@ -624,9 +683,10 @@ impl<'a> Step<'a> {
             Level::Holds => {
                 run.clear = None;
                 let value = value.unwrap_or_default();
-                let higher = match self.rule.metric {
-                    Metric::DiskSpace | Metric::SecondDiskSpace => value < run.peak.0,
-                    _ => value > run.peak.0,
+                let higher = if self.rule.metric.is_space() {
+                    value < run.peak.0
+                } else {
+                    value > run.peak.0
                 };
                 if run.holding.is_none() || higher {
                     run.peak = (value, now);
@@ -664,6 +724,7 @@ mod tests {
                 elapsed: second as f64,
                 interval: SECOND,
                 machine: &|_| value,
+                disks: &[],
                 processes: None,
                 logical_processors: 4,
                 services: None,
@@ -700,6 +761,7 @@ mod tests {
             elapsed: second.into(),
             interval: SECOND,
             machine: &|_| None,
+            disks: &[],
             processes,
             logical_processors: 4,
             services: None,
@@ -744,6 +806,60 @@ mod tests {
         let space = values(&[(5, 11.0), (4, 9.0), (3, 8.0), (9, 10.5), (9, 9.0)]);
         let mut rules = Rules::new(&[rule(Metric::DiskSpace, 10.0, 3)], Duration::ZERO);
         assert_eq!(fired(&mut rules, space), [7]);
+    }
+
+    #[test]
+    fn metrics_of_disks_know_theirs() {
+        assert_eq!(Metric::ThirdDiskSpace.of_disk(), (Metric::DiskSpace, 2));
+        assert_eq!(Metric::Cpu.of_disk(), (Metric::Cpu, 0));
+        for metric in DISKS.into_iter().flatten() {
+            let mut rules = Rule::defaults().into_iter();
+            assert!(rules.any(|rule| rule.metric == metric), "{metric:?}");
+        }
+    }
+
+    #[test]
+    fn any_volume_can_run_out_of_space_on_its_own() {
+        let disk = |id: &str, free: u64, read| DiskSample {
+            id: id.into(),
+            total: 100 << 30,
+            available: free << 30,
+            read,
+            ..Default::default()
+        };
+        let mut rules = Rules::new(&[rule(Metric::AnyDiskSpace, 10.0, 2)], Duration::ZERO);
+        let mut observe = |second: u32, disks: &[DiskSample]| {
+            let fired = rules.observe(&Reading {
+                elapsed: second.into(),
+                interval: SECOND,
+                machine: &|_| Some(0.0),
+                disks,
+                processes: None,
+                logical_processors: 4,
+                services: None,
+            });
+            let fired = fired.into_iter();
+            let fired = fired.map(|one| (one.program.unwrap().to_string(), one.peak));
+            fired.collect::<Vec<_>>()
+        };
+        let image = DiskSample {
+            read_only: true,
+            ..disk("I:", 0, Some(0.0))
+        };
+        let cloud = disk("J:", 9, None);
+        let mut disks = [
+            disk("C:", 50, Some(0.0)),
+            disk("F:", 9, Some(0.0)),
+            image,
+            cloud,
+        ];
+        assert!(observe(0, &disks).is_empty());
+        assert_eq!(observe(1, &disks), [("F:".to_owned(), 9.0)]);
+        // Another one is noticed while the first is still low, and each only once.
+        disks[0].available = 5 << 30;
+        assert!(observe(2, &disks).is_empty());
+        assert_eq!(observe(3, &disks), [("C:".to_owned(), 5.0)]);
+        assert!((4..20).all(|second| observe(second, &disks).is_empty()));
     }
 
     #[test]
@@ -862,6 +978,7 @@ mod tests {
                 elapsed: second.into(),
                 interval: SECOND,
                 machine: &|_| None,
+                disks: &[],
                 processes: None,
                 logical_processors: 4,
                 services: groups,

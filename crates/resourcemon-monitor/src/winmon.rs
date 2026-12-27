@@ -270,6 +270,7 @@ fn read(from: impl Read) -> io::Result<Recording> {
         saved: selected.and_then(|sample| sample.time),
         reason: format!("From WinMon: {}", words(&incident.metric)),
         resource: resource(&incident.metric).into(),
+        disks: Vec::new(),
         moment,
         interval_ms: (interval.clamp(0.1, 60.0) * 1_000.0).round() as u32,
         info,

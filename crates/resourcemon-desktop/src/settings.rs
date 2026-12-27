@@ -470,9 +470,10 @@ impl Default for Settings {
             palettes: Vec::new(),
             lists: ListChoices::default(),
             chart_views: Vec::new(),
-            shown_gauges: Reading::all()
-                .filter(|reading| reading.part() == Part::Level)
-                .map(ShownGauge::new)
+            shown_gauges: Resource::ALL
+                .into_iter()
+                .filter(|resource| Devices::default().offers(*resource))
+                .map(|resource| ShownGauge::new(Reading::Whole(resource)))
                 .collect(),
         }
     }
@@ -511,6 +512,39 @@ impl Settings {
             list(&Self::default().shown_gauges)
         } else {
             shown
+        }
+    }
+
+    /// Gives a third or a fourth disk that was not chosen `before` a gauge, and keeps it out of what Focus shows.
+    pub fn add_disks(&mut self, before: &Monitoring) {
+        let (old, new) = (before, &self.monitoring);
+        for (at, is_new) in [
+            (2, old.third_disk.is_empty() && !new.third_disk.is_empty()),
+            (3, old.fourth_disk.is_empty() && !new.fourth_disk.is_empty()),
+        ] {
+            if !is_new {
+                continue;
+            }
+            let disk = Resource::Disk(at);
+            let is = |gauge: &ShownGauge, one| gauge.reading == Resource::key(one);
+            let gauges = &mut self.shown_gauges;
+            if !gauges.iter().any(|gauge| is(gauge, disk)) && gauges.len() < MAX_GAUGES {
+                let last = gauges
+                    .iter()
+                    .rposition(|gauge| (0..at).any(|one| is(gauge, Resource::Disk(one))));
+                let place = last.map_or(gauges.len(), |last| last + 1);
+                gauges.insert(place, ShownGauge::new(Reading::Whole(disk)));
+            }
+            let views = self.chart_views.iter_mut();
+            let views = views.filter(|view| view.kind == ChartKind::Focus);
+            let views = views.map(|view| (view.focus, &mut view.hidden));
+            let now = (self.chart == ChartKind::Focus)
+                .then_some((Some(self.chart_focus), &mut self.chart_hidden));
+            for (focus, hidden) in views.chain(now) {
+                if focus != Some(disk) && !hidden.contains(&disk) {
+                    hidden.push(disk);
+                }
+            }
         }
     }
 
@@ -834,6 +868,43 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(many.sanitized().shown_gauges.len(), MAX_GAUGES);
+    }
+
+    #[test]
+    fn a_new_disk_gets_a_gauge_beside_the_others_and_leaves_focus_alone() {
+        let mut settings = Settings::default().sanitized();
+        assert_eq!(settings.shown_gauges.len(), 6);
+        settings.show_chart(ChartKind::Focus, Resource::Memory);
+        settings.show_chart(ChartKind::Focus, Resource::Cpu);
+        // As in a file from before there were more disks.
+        let is_new = |one: &Resource| matches!(one, Resource::Disk(2..));
+        settings.chart_hidden.retain(|one| !is_new(one));
+        for view in &mut settings.chart_views {
+            view.hidden.retain(|one| !is_new(one));
+        }
+        let before = settings.monitoring.clone();
+        settings.monitoring.third_disk = "F:\\".into();
+        settings.monitoring.fourth_disk = "G:\\".into();
+        settings.add_disks(&before);
+        let gauges = |settings: &Settings| {
+            let gauges = settings.shown_gauges.iter();
+            gauges.map(|one| one.reading.clone()).collect::<Vec<_>>()
+        };
+        let all = Resource::ALL.map(|resource| resource.key().to_owned());
+        assert_eq!(gauges(&settings), all);
+        assert_eq!(settings.chart_hidden.len(), Resource::ALL.len() - 1);
+        for view in &settings.chart_views {
+            let hidden = view.hidden.contains(&Resource::Disk(2));
+            assert_eq!(hidden, view.kind == ChartKind::Focus);
+        }
+        // Another volume changes nothing, and a gauge that was removed stays away.
+        settings.shown_gauges.remove(4);
+        let before = settings.monitoring.clone();
+        settings.monitoring.third_disk = "K:\\".into();
+        settings.add_disks(&before);
+        assert_eq!(settings.shown_gauges.len(), 7);
+        let text = toml::to_string(&settings).unwrap();
+        assert_eq!(toml::from_str::<Settings>(&text).unwrap(), settings);
     }
 
     #[test]

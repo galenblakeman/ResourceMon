@@ -4,8 +4,8 @@
 use std::{collections::HashMap, fmt::Write, time::SystemTime};
 
 use resourcemon_core::{
-    Connections, History, Moment, ProcessSample, Service, SortKey, StartMode, SystemSample, Trend,
-    UsageTotals, service_groups,
+    Connections, DiskSample, History, Moment, ProcessSample, Service, SortKey, StartMode,
+    SystemSample, Trend, UsageTotals, service_groups,
 };
 
 use crate::{
@@ -68,7 +68,13 @@ pub fn resources(history: &History, devices: &Devices, from: f64, to: f64) -> St
         disk_temperature_celsius,secondary_disk_temperature_celsius,cpu_package_power_watts,\
         cpu_performance_limit_percent,gpu_power_percent,memory_paging_reads_per_second,\
         gpu_clock_mhz,memory_standby_bytes,memory_modified_bytes,memory_free_bytes,\
-        memory_compression_store_bytes,gpu_memory_shared_bytes";
+        memory_compression_store_bytes,gpu_memory_shared_bytes,\
+        third_disk_name,third_disk_active_percent,third_disk_read_bytes_per_second,\
+        third_disk_write_bytes_per_second,third_disk_response_milliseconds,\
+        third_disk_temperature_celsius,\
+        fourth_disk_name,fourth_disk_active_percent,fourth_disk_read_bytes_per_second,\
+        fourth_disk_write_bytes_per_second,fourth_disk_response_milliseconds,\
+        fourth_disk_temperature_celsius";
     let width = columns.split(',').count();
     let mut table = Table::new(columns);
     let mut last: Option<f64> = None;
@@ -109,16 +115,18 @@ fn resource_row(sample: &SystemSample, devices: &Devices, since: Option<String>)
         number(gpu.and_then(|gpu| gpu.usage)),
         number(gpu.and_then(|gpu| gpu.memory_used)),
     ];
-    for resource in [Resource::Disk, Resource::SecondDisk] {
-        let disk = devices.disk(resource, sample);
-        row.extend([
+    let disk = |at| devices.disk(Resource::Disk(at), sample);
+    let cells = |disk: Option<&DiskSample>| {
+        [
             disk.map_or_else(String::new, |disk| safe(&disk.id)),
             number(disk.and_then(|disk| disk.active)),
             number(disk.and_then(|disk| disk.read)),
             number(disk.and_then(|disk| disk.write)),
             number(disk.and_then(|disk| disk.response_ms)),
-        ]);
-    }
+        ]
+    };
+    let warmth = |disk: Option<&DiskSample>| number(disk.and_then(|disk| disk.temperature));
+    row.extend([0, 1].into_iter().flat_map(|at| cells(disk(at))));
     row.extend([
         network.map_or_else(String::new, |network| safe(&network.id)),
         number(network.and_then(|network| network.receive)),
@@ -126,10 +134,7 @@ fn resource_row(sample: &SystemSample, devices: &Devices, since: Option<String>)
         number(cpu.temperature),
         number(gpu.and_then(|gpu| gpu.temperature)),
     ]);
-    for resource in [Resource::Disk, Resource::SecondDisk] {
-        let disk = devices.disk(resource, sample);
-        row.push(number(disk.and_then(|disk| disk.temperature)));
-    }
+    row.extend([0, 1].map(|at| warmth(disk(at))));
     row.extend([
         number(cpu.power),
         number(cpu.performance_limit),
@@ -142,6 +147,11 @@ fn resource_row(sample: &SystemSample, devices: &Devices, since: Option<String>)
         number(memory.compressed),
         number(gpu.and_then(|gpu| gpu.memory_shared)),
     ]);
+    // Later than the others, so that columns stay where they were.
+    for at in [2, 3] {
+        row.extend(cells(disk(at)));
+        row.push(warmth(disk(at)));
+    }
     row
 }
 

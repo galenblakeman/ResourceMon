@@ -103,7 +103,7 @@ impl Reading {
             ),
             (_, Resource::Cpu) => format::clock(sample.cpu.clock_mhz),
             (_, Resource::Memory) => String::new(),
-            (_, resource @ (Resource::Disk | Resource::SecondDisk)) => {
+            (_, resource @ Resource::Disk(_)) => {
                 let disk = devices.disk(resource, sample);
                 disk.map_or(String::new(), |disk| disk.name.to_string())
             }
@@ -156,7 +156,7 @@ impl Reading {
                     network.and_then(|network| network.transmit),
                 ])
             }
-            Resource::Disk | Resource::SecondDisk => {
+            Resource::Disk(_) => {
                 let disk = devices.disk(resource, sample);
                 Some([
                     disk.and_then(|disk| disk.read),

@@ -19,7 +19,7 @@ use resourcemon_core::{
 use resourcemon_storage::{Header, MAX_EVENTS, Recording};
 
 use crate::{
-    devices::{Devices, Resource},
+    devices::{Devices, Resource, disk_name},
     format,
     settings::Monitoring,
     winmon,
@@ -166,6 +166,7 @@ impl Captures {
             elapsed: sample.elapsed,
             interval: settings.interval(),
             machine: &|metric| value(metric, devices, sample),
+            disks: &sample.disks,
             processes,
             logical_processors: info.logical_processors.max(1),
             services: services.as_deref(),
@@ -190,6 +191,7 @@ impl Captures {
                         // Other programs read it too.
                         reason: lang::in_english(|| describe(&fired, devices, settings)),
                         resource: resource(fired.rule.metric).key().into(),
+                        disks: devices.volumes(),
                         moment: Some(fired.peak_at),
                         interval_ms: settings.interval_ms,
                         info: info.clone(),
@@ -437,7 +439,7 @@ pub fn review(recording: Recording) -> (Header, History, Devices) {
     let mut history = History::new(span);
     history.restore(samples, Duration::from_millis(header.interval_ms.into()));
     let devices = match history.latest() {
-        Some(last) => Devices::new(&Monitoring::default(), last),
+        Some(last) => Devices::new(&Monitoring::with_volumes(&header.disks), last),
         None => Devices::default(),
     };
     (header, history, devices)
@@ -445,6 +447,7 @@ pub fn review(recording: Recording) -> (Header, History, Devices) {
 
 /// The resource to show first for what a rule noticed.
 pub fn resource(metric: Metric) -> Resource {
+    let (metric, disk) = metric.of_disk();
     match metric {
         Metric::Memory
         | Metric::Committed
@@ -452,12 +455,9 @@ pub fn resource(metric: Metric) -> Resource {
         | Metric::ProgramMemory
         | Metric::ServiceMemory => Resource::Memory,
         Metric::Disk | Metric::DiskResponse | Metric::DiskSpace | Metric::DiskTemperature => {
-            Resource::Disk
+            Resource::Disk(disk)
         }
-        Metric::SecondDisk
-        | Metric::SecondDiskResponse
-        | Metric::SecondDiskSpace
-        | Metric::SecondDiskTemperature => Resource::SecondDisk,
+        Metric::AnyDiskSpace => Resource::Disk(0),
         Metric::Network
         | Metric::ProgramNetwork
         | Metric::ServiceNetwork
@@ -471,17 +471,14 @@ pub fn resource(metric: Metric) -> Resource {
 /// The machine's value for a metric, in the unit of its limit.
 pub fn value(metric: Metric, devices: &Devices, sample: &SystemSample) -> Option<f64> {
     let disk = devices.disk(resource(metric), sample);
-    match metric {
+    match metric.of_disk().0 {
         Metric::Cpu => sample.cpu.total.map(f64::from),
         Metric::Memory => sample.memory.used_percent().map(f64::from),
         Metric::Committed => sample.memory.committed_percent().map(f64::from),
         Metric::Paging => sample.memory.paging,
-        Metric::Disk | Metric::SecondDisk => disk?.active.map(f64::from),
-        Metric::DiskResponse | Metric::SecondDiskResponse => disk?.response_ms,
-        Metric::DiskSpace | Metric::SecondDiskSpace => {
-            let disk = disk.filter(|disk| disk.total > 0)?;
-            Some(disk.available as f64 / f64::from(1 << 30))
-        }
+        Metric::Disk => disk?.active.map(f64::from),
+        Metric::DiskResponse => disk?.response_ms,
+        Metric::DiskSpace => disk?.free_gib(),
         Metric::Network => {
             let network = devices.network(sample)?;
             Some(network.receive?.max(network.transmit?) * 8.0 / 1e6)
@@ -489,7 +486,7 @@ pub fn value(metric: Metric, devices: &Devices, sample: &SystemSample) -> Option
         Metric::Gpu => devices.gpu(sample)?.usage.map(f64::from),
         Metric::CpuTemperature => sample.cpu.temperature.map(f64::from),
         Metric::GpuTemperature => devices.gpu(sample)?.temperature.map(f64::from),
-        Metric::DiskTemperature | Metric::SecondDiskTemperature => disk?.temperature.map(f64::from),
+        Metric::DiskTemperature => disk?.temperature.map(f64::from),
         Metric::CpuLimited => sample.cpu.is_limited().map(f64::from),
         Metric::GpuHot => devices.gpu(sample)?.is_hot().map(f64::from),
         _ => None,
@@ -498,6 +495,7 @@ pub fn value(metric: Metric, devices: &Devices, sample: &SystemSample) -> Option
 
 /// Whether this system tells what a rule watches. The table in `docs/architecture/metrics.md` says the same.
 pub fn is_measured(metric: Metric) -> bool {
+    let (metric, _) = metric.of_disk();
     let everywhere = matches!(
         metric,
         Metric::Cpu
@@ -505,16 +503,13 @@ pub fn is_measured(metric: Metric) -> bool {
             | Metric::Network
             | Metric::Gpu
             | Metric::DiskSpace
-            | Metric::SecondDiskSpace
+            | Metric::AnyDiskSpace
             | Metric::AnyProgram
             | Metric::ProgramCpu
             | Metric::ProgramMemory
             | Metric::ProgramExit
     );
-    let on_linux = matches!(
-        metric,
-        Metric::Disk | Metric::SecondDisk | Metric::CpuTemperature
-    );
+    let on_linux = matches!(metric, Metric::Disk | Metric::CpuTemperature);
     everywhere || cfg!(windows) || cfg!(target_os = "linux") && on_linux
 }
 
@@ -528,41 +523,31 @@ pub fn address(rule: &Rule, settings: &Monitoring) -> Option<usize> {
 
 /// What a rule watches, for lists.
 pub fn name(metric: Metric, devices: &Devices) -> String {
-    let disk = |second| {
-        let resource = if second {
-            Resource::SecondDisk
-        } else {
-            Resource::Disk
-        };
-        match devices.name(resource) {
-            name if second && name == tr("Disk") => tr("Second disk").into(),
-            name => name,
+    let (metric, disk) = metric.of_disk();
+    let disk = || match devices.name(Resource::Disk(disk)) {
+        name if name == tr("Disk") => {
+            let names = [
+                tr("Disk"),
+                tr("Second disk"),
+                tr("Third disk"),
+                tr("Fourth disk"),
+            ];
+            names[disk].into()
         }
+        name => name,
     };
     match metric {
         Metric::Cpu => "CPU".into(),
         Metric::Memory => tr("Memory").into(),
         Metric::Committed => tr("Committed memory").into(),
         Metric::Paging => tr("Paging reads").into(),
-        Metric::Disk | Metric::SecondDisk => {
-            tf!("{disk} activity", disk = disk(metric == Metric::SecondDisk))
-        }
-        Metric::DiskResponse | Metric::SecondDiskResponse => {
-            let second = metric == Metric::SecondDiskResponse;
-            tf!("{disk} response time", disk = disk(second))
-        }
-        Metric::DiskSpace | Metric::SecondDiskSpace => {
-            tf!(
-                "{disk} free space",
-                disk = disk(metric == Metric::SecondDiskSpace)
-            )
-        }
+        Metric::Disk => tf!("{disk} activity", disk = disk()),
+        Metric::DiskResponse => tf!("{disk} response time", disk = disk()),
+        Metric::DiskSpace => tf!("{disk} free space", disk = disk()),
+        Metric::AnyDiskSpace => tr("Any disk, free space").into(),
         Metric::CpuTemperature => tr("CPU temperature").into(),
         Metric::GpuTemperature => tr("GPU temperature").into(),
-        Metric::DiskTemperature | Metric::SecondDiskTemperature => {
-            let second = metric == Metric::SecondDiskTemperature;
-            tf!("{disk} temperature", disk = disk(second))
-        }
+        Metric::DiskTemperature => tf!("{disk} temperature", disk = disk()),
         Metric::CpuLimited => tr("CPU held back").into(),
         Metric::GpuHot => tr("GPU at its temperature limit").into(),
         Metric::Network => tr("Network, busier direction").into(),
@@ -575,23 +560,20 @@ pub fn name(metric: Metric, devices: &Devices) -> String {
         Metric::ServiceStop => tr("Service stop").into(),
         Metric::ProbeSlow => tr("Slow answers").into(),
         Metric::ProbeTimeout => tr("No answer").into(),
-        Metric::ProgramExit => tr("Program exit").into(),
+        _ => tr("Program exit").into(),
     }
 }
 
 /// The unit of a limit.
 pub fn unit(metric: Metric) -> &'static str {
-    match metric {
-        Metric::DiskResponse | Metric::SecondDiskResponse | Metric::ProbeSlow => " ms",
+    match metric.of_disk().0 {
+        Metric::DiskResponse | Metric::ProbeSlow => " ms",
         Metric::Paging => "/s",
         Metric::Network | Metric::ProgramNetwork | Metric::ServiceNetwork => " Mbit/s",
         Metric::AnyProgram | Metric::ProgramCpu | Metric::ServiceCpu => tr("% of one processor"),
         Metric::ProgramMemory | Metric::ServiceMemory => " MiB",
-        Metric::DiskSpace | Metric::SecondDiskSpace => " GiB",
-        Metric::CpuTemperature
-        | Metric::GpuTemperature
-        | Metric::DiskTemperature
-        | Metric::SecondDiskTemperature => " °C",
+        Metric::DiskSpace | Metric::AnyDiskSpace => " GiB",
+        Metric::CpuTemperature | Metric::GpuTemperature | Metric::DiskTemperature => " °C",
         Metric::NotResponding
         | Metric::ProgramExit
         | Metric::ServiceStop
@@ -642,8 +624,11 @@ fn describe(fired: &Fired, devices: &Devices, settings: &Monitoring) -> String {
             let name = name(rule.metric, devices);
             tf!("{name} for {seconds} s", name, seconds)
         }
-        Metric::DiskSpace | Metric::SecondDiskSpace => {
-            let name = name(rule.metric, devices);
+        metric if metric.is_space() => {
+            let name = match &fired.program {
+                Some(volume) => tf!("{disk} free space", disk = disk_name(volume)),
+                None => name(metric, devices),
+            };
             tf!(
                 "{name} is below {limit}{unit}: {peak}{unit}",
                 name,

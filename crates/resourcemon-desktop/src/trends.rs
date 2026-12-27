@@ -147,7 +147,9 @@ impl TrendView {
             });
             let (_, resource, part) = MEASURES[self.measure];
             select(ui, tr("Measure"), name(devices, resource, part), |ui| {
-                for (index, (_, resource, part)) in MEASURES.into_iter().enumerate() {
+                let measures = MEASURES.into_iter().enumerate();
+                let there = measures.filter(|(_, (_, resource, _))| devices.offers(*resource));
+                for (index, (_, resource, part)) in there {
                     let name = name(devices, resource, part);
                     ui.selectable_value(&mut self.measure, index, name);
                 }

@@ -254,6 +254,7 @@ impl HistoryWindow {
             saved: when,
             reason,
             resource: self.resource.key().into(),
+            disks: self.devices.volumes(),
             moment,
             interval_ms: self.interval_ms,
             info: (*self.info).clone(),
@@ -650,7 +651,7 @@ impl HistoryWindow {
             ui.label(text);
         }
         ui.add(Label::new(started_and_ended(sample)).truncate());
-        let disk = matches!(self.resource, Resource::Disk | Resource::SecondDisk);
+        let disk = matches!(self.resource, Resource::Disk(_));
         if self.below == Below::Disk && !disk {
             self.below = Below::Periods;
         }

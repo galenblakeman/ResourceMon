@@ -686,7 +686,7 @@ impl ProcessPage {
         let color = theme::palette(ui).chart.of(match charted {
             SortKey::Gpu | SortKey::GpuMemory => Resource::Gpu,
             SortKey::Memory => Resource::Memory,
-            SortKey::Io => Resource::Disk,
+            SortKey::Io => Resource::Disk(0),
             SortKey::Network => Resource::Network,
             _ => Resource::Cpu,
         });

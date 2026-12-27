@@ -375,11 +375,11 @@ pub fn new_file(path: &Path) -> Result<&Path, String> {
     Ok(path)
 }
 
-/// Saves the samples between two moments as an incident about a measure. Never replaces a file.
+/// Saves the samples between two moments as an incident about a measure of these devices. Never replaces a file.
 pub fn save(
     history: &History,
     (from, to): (f64, f64),
-    measure: usize,
+    (measure, devices): (usize, &Devices),
     info: &SystemInfo,
     interval: Duration,
     path: &Path,
@@ -401,6 +401,7 @@ pub fn save(
             last.elapsed - first.elapsed + interval.as_secs_f64()
         ),
         resource: MEASURES[measure].1.key().into(),
+        disks: devices.volumes(),
         moment: None,
         interval_ms: interval.as_millis() as u32,
         info: info.clone(),
@@ -656,8 +657,9 @@ mod tests {
         }
         let path = new_path(folder.path()).unwrap();
         let info = SystemInfo::default();
+        let cpu = (0, &Devices::default());
         let save =
-            |range, path: &Path| save(&history, range, 0, &info, SECOND, path, NOTHING.events);
+            |range, path: &Path| save(&history, range, cpu, &info, SECOND, path, NOTHING.events);
         assert_eq!(save((1.0, 3.0), &path).unwrap()["observations"], 3);
         assert!(save((1.0, 3.0), &path).is_err());
         assert!(save((9.0, 10.0), &folder.path().join("b.rmincident")).is_err());

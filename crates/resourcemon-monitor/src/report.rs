@@ -108,8 +108,10 @@ pub fn snapshot(info: &SystemInfo, sample: &SystemSample, devices: &Devices) -> 
             },
             // What the gauges of the app show.
             "selected": {
-                "disk": selected(Resource::Disk),
-                "second_disk": selected(Resource::SecondDisk),
+                "disk": selected(Resource::Disk(0)),
+                "second_disk": selected(Resource::Disk(1)),
+                "third_disk": selected(Resource::Disk(2)),
+                "fourth_disk": selected(Resource::Disk(3)),
                 "network": devices.network(sample).map(|network| name(&network.id)),
                 "gpu": devices.gpu(sample).map(|gpu| name(&gpu.name)),
             },
@@ -909,9 +911,7 @@ pub fn moment(
         value
     });
     value["programs"] = programs.collect();
-    if let Some(disk) = devices.disk(resource, sample)
-        && matches!(resource, Resource::Disk | Resource::SecondDisk)
-    {
+    if let Some(disk) = devices.disk(resource, sample) {
         value["disk_programs"] = disk_programs(history, at, &disk.id);
     }
     value["metric"] = json!(metric);
@@ -1159,7 +1159,9 @@ pub fn sample(
 ) -> Value {
     let steps = interval.map(|seconds| Steps::new((from, to), seconds));
     let samples: Vec<&SystemSample> = history.between(from, to).collect();
-    let metrics = (0..MEASURES.len()).map(|measure| {
+    let measures = 0..MEASURES.len();
+    let measures = measures.filter(|measure| devices.offers(MEASURES[*measure].1));
+    let metrics = measures.map(|measure| {
         let (metric, resource, part) = MEASURES[measure];
         let values = samples.iter().filter_map(|sample| {
             Some((sample.elapsed, measures::value(devices, sample, measure)?))
@@ -1383,7 +1385,9 @@ pub fn crashes(events: &Events, filter: &str, page: Page) -> Value {
 pub fn rules(settings: &Monitoring) -> Value {
     let devices = Devices::new(settings, &SystemSample::default());
     let rules = settings.rules.iter();
-    let rules = rules.filter(|rule| captures::is_measured(rule.metric));
+    let rules = rules.filter(|rule| {
+        captures::is_measured(rule.metric) && devices.offers(captures::resource(rule.metric))
+    });
     let rules = rules.map(|rule| {
         let limited = rule.metric.has_limit();
         json!({

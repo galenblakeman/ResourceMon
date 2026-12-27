@@ -43,6 +43,9 @@ pub struct Monitoring {
     pub disk: String,
     /// The volume of the second disk gauge, empty for the next one, or [`NO_DISK`].
     pub second_disk: String,
+    /// The volumes of the third and the fourth disk gauge. Empty for none, as nothing else chooses one.
+    pub third_disk: String,
+    pub fourth_disk: String,
     /// Empty follows the busiest interface.
     pub network: String,
     /// Empty follows the busiest GPU.
@@ -66,6 +69,8 @@ impl Default for Monitoring {
             notify: false,
             disk: String::new(),
             second_disk: String::new(),
+            third_disk: String::new(),
+            fourth_disk: String::new(),
             network: String::new(),
             gpu: String::new(),
             rules: Rule::defaults(),
@@ -79,6 +84,34 @@ fn same(one: &Rule, other: &Rule) -> bool {
 }
 
 impl Monitoring {
+    /// What shows the given volumes, an empty one meaning none. Without any, the first ones are shown.
+    pub fn with_volumes(volumes: &[String]) -> Self {
+        let volume = |at: usize| volumes.get(at).cloned().unwrap_or_default();
+        let mut second_disk = volume(1);
+        if !volumes.is_empty() && second_disk.is_empty() {
+            second_disk = NO_DISK.into();
+        }
+        Self {
+            disk: volume(0),
+            second_disk,
+            third_disk: volume(2),
+            fourth_disk: volume(3),
+            ..Default::default()
+        }
+    }
+
+    /// Whether two of the chosen disks are the same.
+    pub fn has_a_disk_twice(&self) -> bool {
+        let all = [
+            &self.disk,
+            &self.second_disk,
+            &self.third_disk,
+            &self.fourth_disk,
+        ];
+        let chosen: Vec<_> = all.into_iter().filter(|id| !id.is_empty()).collect();
+        (1..chosen.len()).any(|at| chosen[at] != NO_DISK && chosen[..at].contains(&chosen[at]))
+    }
+
     /// Turns a rule on in place of the one for the same metric and program, and captures with it.
     pub fn add_rule(&mut self, rule: &Rule) {
         self.rules.retain(|other| !same(other, rule));

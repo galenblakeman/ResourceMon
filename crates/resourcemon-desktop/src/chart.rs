@@ -209,6 +209,7 @@ enum Look {
     Dotted,
     LongDashed,
     DashDotted,
+    DashDotDotted,
     /// Only the area below it is filled.
     Band,
 }
@@ -656,7 +657,7 @@ impl<'a> Chart<'a> {
             .copied()
             .filter(|other| *other != resource)
             .collect();
-        let disk = matches!(resource, Resource::Disk | Resource::SecondDisk);
+        let disk = matches!(resource, Resource::Disk(_));
         let devices = self.devices;
         let details = if disk {
             self.disk_details(plot, resource)
@@ -734,7 +735,7 @@ impl<'a> Chart<'a> {
                 traces.push(second(memory, 100.0, Look::Dotted, color, 0.0));
                 legend = vec![(tr("Dedicated memory"), color, Look::Dotted)];
             }
-            Resource::Disk | Resource::SecondDisk => traces.push(first),
+            Resource::Disk(_) => traces.push(first),
         }
         // A second line that this system has no readings for is left out of the legend too.
         let has_readings = |trace: &Trace<'_>| {
@@ -1062,7 +1063,7 @@ impl<'a> Chart<'a> {
         [
             colors.cpu,
             colors.memory,
-            colors.disk,
+            colors.disks[0],
             colors.network,
             colors.gpu,
         ][slot]
@@ -1660,18 +1661,25 @@ impl Look {
             Self::DashDotted => {
                 Shape::dashed_line_with_offset(&line, stroke, &[10.0, 2.0], &[4.0, 4.0], 0.0)
             }
+            Self::DashDotDotted => {
+                let (dashes, gaps) = ([10.0, 2.0, 2.0], [4.0; 3]);
+                Shape::dashed_line_with_offset(&line, stroke, &dashes, &gaps, 0.0)
+            }
             Self::Band => Vec::new(),
         }
     }
 }
 
-/// Both disks can have the same color, and with patterns all resources do.
+/// Disks can have the same color, and with patterns all resources do.
 fn look_of(resource: Resource, lines: Lines) -> Look {
     match (resource, lines.patterns) {
-        (Resource::Disk, true) => Look::LongDashed,
-        (Resource::SecondDisk, true) => Look::Dotted,
+        (Resource::Disk(0), true) => Look::LongDashed,
+        (Resource::Disk(1), true) => Look::Dotted,
+        (Resource::Disk(2), true) => Look::Dashed,
+        (Resource::Disk(3), _) => Look::DashDotDotted,
         (Resource::Network, true) => Look::DashDotted,
-        (Resource::SecondDisk, _) => Look::Dashed,
+        (Resource::Disk(1), _) => Look::Dashed,
+        (Resource::Disk(2), _) => Look::Dotted,
         _ => Look::Solid,
     }
 }
@@ -1680,7 +1688,7 @@ fn width_of(resource: Resource, lines: Lines) -> f32 {
     match resource {
         _ if lines.form == Form::Columns => 2.5,
         Resource::Cpu if lines.patterns => 2.5,
-        Resource::Gpu | Resource::SecondDisk if lines.patterns => 2.0,
+        Resource::Gpu | Resource::Disk(1..) if lines.patterns => 2.0,
         _ => LINE,
     }
 }
@@ -2018,6 +2026,7 @@ pub fn card(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::resources::DISKS;
 
     #[test]
     fn a_palette_of_one_hue_has_a_pattern_for_each_resource() {
@@ -2031,8 +2040,13 @@ mod tests {
                 assert!(!color, "{one:?} and {other:?}");
             }
         }
-        let dashed = [Resource::Disk, Resource::SecondDisk, Resource::Network];
-        assert!(dashed.iter().all(|one| look_of(*one, lines) != Look::Solid));
+        let disks = (0..DISKS).map(Resource::Disk);
+        let mut looks: Vec<Look> = Vec::new();
+        for one in disks.chain([Resource::Network]) {
+            let look = look_of(one, lines);
+            assert!(look != Look::Solid && !looks.contains(&look), "{one:?}");
+            looks.push(look);
+        }
     }
 
     #[test]

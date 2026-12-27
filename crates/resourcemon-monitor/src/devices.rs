@@ -7,7 +7,7 @@ use resourcemon_core::{
     NetworkSample, ProcessSample, SortKey, SystemInfo, SystemSample,
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
 use crate::{
     format,
@@ -71,23 +71,42 @@ pub fn round_up(value: f64) -> f64 {
         .unwrap_or(value)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// How many disks can be shown.
+pub const DISKS: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Resource {
     Cpu,
     Memory,
-    Disk,
-    SecondDisk,
+    /// The first, second, third or fourth of those that are shown, from zero and below [`DISKS`].
+    Disk(usize),
     Network,
     Gpu,
 }
 
+/// Files have its name.
+impl Serialize for Resource {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.key())
+    }
+}
+
+impl<'de> Deserialize<'de> for Resource {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        let found = Self::ALL.into_iter().find(|one| one.key() == name);
+        found.ok_or_else(|| D::Error::custom(format!("there is no resource {name}")))
+    }
+}
+
 impl Resource {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Cpu,
         Self::Memory,
-        Self::Disk,
-        Self::SecondDisk,
+        Self::Disk(0),
+        Self::Disk(1),
+        Self::Disk(2),
+        Self::Disk(3),
         Self::Network,
         Self::Gpu,
     ];
@@ -97,8 +116,10 @@ impl Resource {
         match self {
             Self::Cpu => "cpu",
             Self::Memory => "memory",
-            Self::Disk => "disk",
-            Self::SecondDisk => "second-disk",
+            Self::Disk(0) => "disk",
+            Self::Disk(1) => "second-disk",
+            Self::Disk(2) => "third-disk",
+            Self::Disk(_) => "fourth-disk",
             Self::Network => "network",
             Self::Gpu => "gpu",
         }
@@ -109,17 +130,21 @@ impl Resource {
         match self {
             Self::Cpu => SortKey::Cpu,
             Self::Memory => SortKey::Memory,
-            Self::Disk | Self::SecondDisk | Self::Network => SortKey::Io,
+            Self::Disk(_) | Self::Network => SortKey::Io,
             Self::Gpu => SortKey::Gpu,
         }
     }
 }
 
+/// What a volume is called.
+pub fn disk_name(id: &str) -> String {
+    tf!("Disk ({name})", name = id.trim_end_matches('\\'))
+}
+
 /// The devices to show, from the settings and what is connected.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Devices {
-    disk: Option<Arc<str>>,
-    second_disk: Option<Arc<str>>,
+    disks: [Option<Arc<str>>; DISKS],
     /// `None` follows the busiest one.
     network: Option<Arc<str>>,
     /// `None` follows the busiest one.
@@ -134,8 +159,12 @@ impl Devices {
     /// For the samples that a pop-out monitor makes.
     pub fn of_process() -> Self {
         Self {
-            disk: Some(tr("I/O read").into()),
-            second_disk: Some(tr("I/O write").into()),
+            disks: [
+                Some(tr("I/O read").into()),
+                Some(tr("I/O write").into()),
+                None,
+                None,
+            ],
             process: true,
             ..Default::default()
         }
@@ -153,16 +182,26 @@ impl Devices {
         };
         let worthy = |disk: &&DiskSample| !disk.read_only && !starts(disk);
         let mut others = sample.disks.iter().filter(worthy);
-        let second_disk = match settings.second_disk.as_str() {
+        // These are only shown when they are chosen, so that a new drive does not move the others.
+        let extra = [&settings.third_disk, &settings.fourth_disk].map(|id| chosen(id));
+        let second = match settings.second_disk.as_str() {
             NO_DISK => None,
             id => chosen(id).or_else(|| {
-                let other = others.find(|other| Some(&other.id) != disk.as_ref())?;
+                let taken =
+                    |id| Some(id) == disk.as_ref() || extra.iter().flatten().any(|one| one == id);
+                let other = others.find(|other| !taken(&other.id))?;
                 Some(other.id.clone())
             }),
         };
+        let [third, fourth] = extra;
+        let mut disks = [disk, second, third, fourth];
+        for at in 1..DISKS {
+            if disks[..at].contains(&disks[at]) {
+                disks[at] = None;
+            }
+        }
         Self {
-            second_disk: second_disk.filter(|id| Some(id) != disk.as_ref()),
-            disk,
+            disks,
             network: chosen(&settings.network),
             gpu: chosen(&settings.gpu),
             disk_activity: sample.disks.iter().any(|disk| disk.active.is_some())
@@ -172,23 +211,34 @@ impl Devices {
     }
 
     pub fn shown(&self) -> impl Iterator<Item = Resource> {
-        let second = self.second_disk.is_some();
-        Resource::ALL
-            .into_iter()
-            .filter(move |resource| second || *resource != Resource::SecondDisk)
+        Resource::ALL.into_iter().filter(|resource| match resource {
+            Resource::Disk(at) => *at == 0 || self.disks[*at].is_some(),
+            _ => true,
+        })
+    }
+
+    /// Whether lists of what there is have it. The third and the fourth disk are only there once they are chosen.
+    pub fn offers(&self, resource: Resource) -> bool {
+        !matches!(resource, Resource::Disk(at) if at > 1 && self.disks[at].is_none())
+    }
+
+    /// The volumes of the disks in their order, with nothing for one that is not shown.
+    pub fn volumes(&self) -> Vec<String> {
+        let disks = self.disks.iter();
+        disks
+            .map(|id| id.as_deref().unwrap_or_default().into())
+            .collect()
     }
 
     pub fn name(&self, resource: Resource) -> String {
-        let disk = |id: &Option<Arc<str>>| match id {
-            Some(id) if self.process => id.to_string(),
-            Some(id) => tf!("Disk ({name})", name = id.trim_end_matches('\\')),
-            None => tr("Disk").into(),
-        };
         match resource {
             Resource::Cpu => "CPU".into(),
             Resource::Memory => tr("Memory").into(),
-            Resource::Disk => disk(&self.disk),
-            Resource::SecondDisk => disk(&self.second_disk),
+            Resource::Disk(at) => match &self.disks[at] {
+                Some(id) if self.process => id.to_string(),
+                Some(id) => disk_name(id),
+                None => tr("Disk").into(),
+            },
             Resource::Network => tr("Network").into(),
             Resource::Gpu => "GPU".into(),
         }
@@ -198,18 +248,16 @@ impl Devices {
         match resource {
             Resource::Cpu | Resource::Gpu if self.process => Unit::Share,
             Resource::Network => Unit::Rate,
-            Resource::Disk | Resource::SecondDisk if !self.disk_activity => Unit::Rate,
+            Resource::Disk(_) if !self.disk_activity => Unit::Rate,
             _ => Unit::Percent,
         }
     }
 
     pub fn disk<'a>(&self, resource: Resource, sample: &'a SystemSample) -> Option<&'a DiskSample> {
-        let id = if resource == Resource::SecondDisk {
-            &self.second_disk
-        } else {
-            &self.disk
+        let Resource::Disk(at) = resource else {
+            return None;
         };
-        let id = id.as_ref()?;
+        let id = self.disks[at].as_ref()?;
         sample.disks.iter().find(|disk| disk.id == *id)
     }
 
@@ -232,7 +280,7 @@ impl Devices {
         match resource {
             Resource::Cpu => sample.cpu.total.map(f64::from),
             Resource::Memory => sample.memory.used_percent().map(f64::from),
-            Resource::Disk | Resource::SecondDisk => {
+            Resource::Disk(_) => {
                 let disk = self.disk(resource, sample)?;
                 if self.disk_activity {
                     disk.active.map(f64::from)
@@ -270,7 +318,7 @@ impl Devices {
                 with_temperature(format::clock(sample.cpu.clock_mhz), sample.cpu.temperature)
             }
             Resource::Memory => format::part(Some(sample.memory.used), Some(sample.memory.total)),
-            Resource::Disk | Resource::SecondDisk => {
+            Resource::Disk(_) => {
                 let disk = self.disk(resource, sample);
                 let rate = format::rate(disk.and_then(DiskSample::throughput));
                 with_temperature(rate, disk.and_then(|disk| disk.temperature))
@@ -299,7 +347,7 @@ impl Devices {
     pub fn peak_text(&self, resource: Resource, sample: &SystemSample) -> String {
         match resource {
             Resource::Memory => format::bytes(Some(sample.memory.used)),
-            Resource::Disk | Resource::SecondDisk => {
+            Resource::Disk(_) => {
                 let disk = self.disk(resource, sample);
                 format::rate(disk.and_then(DiskSample::throughput))
             }
@@ -371,7 +419,7 @@ impl Devices {
                     Row::new(tr("Cached"), format::bytes(memory.cached)),
                 ]
             }
-            Resource::Disk | Resource::SecondDisk => {
+            Resource::Disk(_) => {
                 let disk = self.disk(resource, sample);
                 let read = format::rate(disk.and_then(|disk| disk.read));
                 let write = format::rate(disk.and_then(|disk| disk.write));
@@ -471,7 +519,7 @@ impl Devices {
                     (tr("Paging"), paging.unwrap_or(format::MISSING.into())),
                 ]
             }
-            Resource::Disk | Resource::SecondDisk => {
+            Resource::Disk(_) => {
                 let disk = self.disk(resource, sample);
                 let queue = disk.and_then(|disk| disk.queue);
                 let text = |number: Option<String>| number.unwrap_or(format::MISSING.into());
@@ -518,7 +566,7 @@ impl Devices {
         match resource {
             Resource::Cpu => cpu_details(info, sample),
             Resource::Memory => memory_details(&sample.memory),
-            Resource::Disk | Resource::SecondDisk => {
+            Resource::Disk(_) => {
                 let disk = self.disk(resource, sample);
                 disk.map_or_else(missing, disk_details)
             }
@@ -786,7 +834,7 @@ impl Devices {
         match resource {
             Resource::Cpu => sample.cpu.temperature,
             Resource::Gpu => self.gpu(sample)?.temperature,
-            Resource::Disk | Resource::SecondDisk => self.disk(resource, sample)?.temperature,
+            Resource::Disk(_) => self.disk(resource, sample)?.temperature,
             Resource::Memory | Resource::Network => None,
         }
     }
@@ -866,7 +914,7 @@ mod tests {
         let memory = details(Resource::Memory);
         assert_eq!(memory.len(), 4);
         assert_eq!(memory[3].1, "Not configured");
-        assert_eq!(details(Resource::Disk).len(), 5);
+        assert_eq!(details(Resource::Disk(0)).len(), 5);
         assert_eq!(details(Resource::Network).len(), 6);
         assert_eq!(
             value(&details(Resource::Gpu), "Utilization"),
@@ -876,7 +924,7 @@ mod tests {
         let nothing = SystemSample::default();
         let devices = Devices::default();
         let details = |resource| devices.details(resource, &info, &nothing);
-        for resource in [Resource::Disk, Resource::SecondDisk, Resource::Network] {
+        for resource in [Resource::Disk(0), Resource::Disk(1), Resource::Network] {
             assert_eq!(value(&details(resource), "Device"), "Not connected");
         }
         let gpu = details(Resource::Gpu);
@@ -959,7 +1007,7 @@ mod tests {
         assert_eq!(memory.len(), 10);
         assert!(memory[3].1.contains("1.0") && memory[3].1.contains("2.0"));
 
-        let disk = devices.details(Resource::Disk, &info, &sample);
+        let disk = devices.details(Resource::Disk(0), &info, &sample);
         assert_eq!(value(&disk, "Health"), "Reports a problem");
         assert_eq!(value(&disk, "Life used"), "3%");
         assert_eq!(value(&disk, "Spare blocks"), "97%");
@@ -990,7 +1038,7 @@ mod tests {
         let mut settings = Monitoring::default();
         let names = |settings: &Monitoring| {
             let devices = Devices::new(settings, &sample);
-            [Resource::Disk, Resource::SecondDisk].map(|disk| {
+            [Resource::Disk(0), Resource::Disk(1)].map(|disk| {
                 devices
                     .shown()
                     .any(|r| r == disk)
@@ -1012,8 +1060,50 @@ mod tests {
         assert_eq!(names(&settings)[1], None);
         settings.disk = "E:\\".into();
         let devices = Devices::new(&settings, &sample);
-        assert_eq!(devices.name(Resource::Disk), "Disk (E:)");
-        assert_eq!(devices.value(Resource::Disk, &sample), None);
+        assert_eq!(devices.name(Resource::Disk(0)), "Disk (E:)");
+        assert_eq!(devices.value(Resource::Disk(0), &sample), None);
+    }
+
+    #[test]
+    fn more_disks_are_shown_only_when_they_are_chosen() {
+        let ids = ["C:\\", "D:\\", "F:\\", "G:\\", "J:\\"];
+        let sample = sample(ids.map(|id| disk(id, Some(5.0), Some(1.0))).into());
+        let mut settings = Monitoring::default();
+        let volumes = |settings: &Monitoring| Devices::new(settings, &sample).volumes();
+        assert_eq!(volumes(&settings), ["C:\\", "D:\\", "", ""]);
+        settings.fourth_disk = "G:\\".into();
+        assert_eq!(volumes(&settings), ["C:\\", "D:\\", "", "G:\\"]);
+        settings.third_disk = "D:\\".into();
+        let four = ["C:\\", "F:\\", "D:\\", "G:\\"];
+        assert_eq!(volumes(&settings), four, "the next one is another");
+        settings.fourth_disk = "D:\\".into();
+        assert_eq!(volumes(&settings)[3], "", "one volume is not shown twice");
+
+        settings.fourth_disk = "K:\\".into();
+        let devices = Devices::new(&settings, &sample);
+        assert_eq!(devices.shown().count(), 8);
+        assert_eq!(devices.name(Resource::Disk(3)), "Disk (K:)");
+        assert_eq!(devices.value(Resource::Disk(3), &sample), None);
+        assert!(!Devices::default().offers(Resource::Disk(2)));
+        // An incident shows the disks that were chosen where it was saved.
+        let there = Monitoring::with_volumes(&devices.volumes());
+        assert_eq!(Devices::new(&there, &sample).disks, devices.disks);
+        let one = Monitoring::with_volumes(&["D:\\".into(), String::new()]);
+        assert_eq!(volumes(&one), ["D:\\", "", "", ""]);
+        assert_eq!(
+            volumes(&Monitoring::with_volumes(&[])),
+            ["C:\\", "D:\\", "", ""]
+        );
+    }
+
+    #[test]
+    fn resources_have_their_names_in_files() {
+        for resource in Resource::ALL {
+            let text = serde_json::to_string(&resource).unwrap();
+            assert_eq!(text, format!("\"{}\"", resource.key()));
+            assert_eq!(serde_json::from_str::<Resource>(&text).unwrap(), resource);
+        }
+        assert!(serde_json::from_str::<Resource>("\"fifth-disk\"").is_err());
     }
 
     #[test]
@@ -1027,8 +1117,8 @@ mod tests {
         let mut settings = Monitoring::default();
         let second = |settings: &Monitoring, sample: &SystemSample| {
             let devices = Devices::new(settings, sample);
-            assert_eq!(devices.name(Resource::Disk), "Disk (/)");
-            devices.second_disk
+            assert_eq!(devices.name(Resource::Disk(0)), "Disk (/)");
+            devices.disks[1].clone()
         };
         assert_eq!(second(&settings, &sample), None);
         settings.second_disk = "/Volumes/Install".into();
@@ -1051,13 +1141,13 @@ mod tests {
         let settings = Monitoring::default();
         let known = sample(vec![disk("/", Some(5.0), Some(1.0))]);
         let devices = Devices::new(&settings, &known);
-        assert!(devices.unit(Resource::Disk) == Unit::Percent);
-        assert_eq!(devices.value(Resource::Disk, &known), Some(5.0));
+        assert!(devices.unit(Resource::Disk(0)) == Unit::Percent);
+        assert_eq!(devices.value(Resource::Disk(0), &known), Some(5.0));
 
         let unknown = sample(vec![disk("/", None, Some(1.0))]);
         let devices = Devices::new(&settings, &unknown);
-        assert!(devices.unit(Resource::Disk) == Unit::Rate);
-        assert_eq!(devices.value(Resource::Disk, &unknown), Some(2.0));
+        assert!(devices.unit(Resource::Disk(0)) == Unit::Rate);
+        assert_eq!(devices.value(Resource::Disk(0), &unknown), Some(2.0));
     }
 
     #[test]
@@ -1129,7 +1219,7 @@ mod tests {
                 ["Pressure: 1.5%", "Compressed: 1.0 GiB", "Cached: 6.0 GiB"],
             ),
             (
-                Resource::Disk,
+                Resource::Disk(0),
                 ["I/O: 2.0 MB/s", "Latency: 0.5 ms", "Free: 3.0 GiB"],
             ),
             (

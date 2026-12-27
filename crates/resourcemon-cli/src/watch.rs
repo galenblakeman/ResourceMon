@@ -78,7 +78,7 @@ const CONNECTION_SORTS: [&str; 7] = [
 const RESOURCES: [(Resource, &str, Color); 5] = [
     (Resource::Cpu, "CPU", Color::Indexed(208)),
     (Resource::Memory, "Memory", Color::Indexed(75)),
-    (Resource::Disk, "Disk", Color::Indexed(220)),
+    (Resource::Disk(0), "Disk", Color::Indexed(220)),
     (Resource::Network, "Network", Color::Indexed(170)),
     (Resource::Gpu, "GPU", Color::Indexed(80)),
 ];
@@ -1650,7 +1650,7 @@ impl Monitor {
         let sample = self.shown()?;
         let devices = Devices::new(&self.settings, sample);
         let id = match resource {
-            Resource::Disk => &devices.disk(resource, sample)?.id,
+            Resource::Disk(0) => &devices.disk(resource, sample)?.id,
             Resource::Network => &devices.network(sample)?.id,
             _ => return None,
         };

@@ -265,8 +265,8 @@ impl Preferences {
                 Section::Devices,
                 tr("Enter an address to ask, or turn off “Record network latency”."),
             ))
-        } else if !monitoring.disk.is_empty() && monitoring.disk == monitoring.second_disk {
-            Some((Section::Devices, tr("Choose two different disks.")))
+        } else if monitoring.has_a_disk_twice() {
+            Some((Section::Devices, tr("Choose a different disk for each.")))
         } else if self.ask.typing() {
             Some((
                 Section::AskAi,
@@ -1211,6 +1211,14 @@ impl Preferences {
             &disks,
             &mut draft.monitoring.second_disk,
         );
+        let none = [("", tr("None"))];
+        let monitoring = &mut draft.monitoring;
+        for (label, chosen) in [
+            (tr("Third disk"), &mut monitoring.third_disk),
+            (tr("Fourth disk"), &mut monitoring.fourth_disk),
+        ] {
+            device(ui, label, &none, &disks, chosen);
+        }
         heading(ui, tr("Network"));
         let networks = sample.networks.iter();
         let networks: Vec<_> = networks
@@ -1462,7 +1470,10 @@ impl Preferences {
                 lines.push(ui.min_rect().bottom());
                 ui.end_row();
                 let rules = monitoring.rules.iter_mut().enumerate();
-                for (index, rule) in rules.filter(|(_, rule)| part.lists(rule.metric)) {
+                let listed = |rule: &Rule| {
+                    part.lists(rule.metric) && devices.offers(captures::resource(rule.metric))
+                };
+                for (index, rule) in rules.filter(|(_, rule)| listed(rule)) {
                     if rule_row(ui, rule, &devices) {
                         removed = Some(index);
                     }
@@ -1620,7 +1631,9 @@ fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
     let color = match rule.metric {
         // These are not about any one resource.
         Metric::NotResponding => palette.text,
-        Metric::AnyProgram | Metric::ProgramExit | Metric::ServiceStop => palette.weak,
+        Metric::AnyProgram | Metric::AnyDiskSpace | Metric::ProgramExit | Metric::ServiceStop => {
+            palette.weak
+        }
         metric => palette.chart.of(captures::resource(metric)),
     };
     ui.add(Check::new(&mut rule.on, &name).mark(color).room(ROOM));
@@ -1643,7 +1656,7 @@ fn rule_row(ui: &mut Ui, rule: &mut Rule, devices: &Devices) -> bool {
 
 /// The limit of a rule that has one, to change.
 pub fn rule_limit(ui: &mut Ui, rule: &mut Rule, name: &str) {
-    let below = matches!(rule.metric, Metric::DiskSpace | Metric::SecondDiskSpace);
+    let below = rule.metric.is_space();
     let limit = DragValue::new(&mut rule.limit)
         .range(rule.metric.limits())
         .prefix(if below { tr("below ") } else { tr("above ") })
@@ -1898,6 +1911,9 @@ mod tests {
         for (id, _) in lang::LANGUAGES {
             lang::choose(id);
             let mut settings = Settings::default();
+            // Their rules are only listed once they are chosen.
+            settings.monitoring.third_disk = "F:\\".into();
+            settings.monitoring.fourth_disk = "G:\\".into();
             for (metric, _, limit, seconds) in kinds() {
                 settings.monitoring.rules.push(Rule {
                     program: "a-program-with-a-long-name.exe".into(),

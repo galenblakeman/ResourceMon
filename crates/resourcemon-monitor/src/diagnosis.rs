@@ -32,7 +32,7 @@ const OPENED: usize = 4;
 
 /// What can slow a computer down, with the measure that is saved for longer and what ranks programs.
 /// Traffic is not among them, because how much a connection can carry is not known.
-const CHECKS: [(Metric, &str, SortKey); 9] = [
+const CHECKS: [(Metric, &str, SortKey); 13] = [
     (Metric::Cpu, "cpu_percent", SortKey::Cpu),
     (Metric::Memory, "memory_used_percent", SortKey::Memory),
     (
@@ -59,6 +59,22 @@ const CHECKS: [(Metric, &str, SortKey); 9] = [
     (
         Metric::SecondDiskResponse,
         "secondary_disk_response_milliseconds",
+        SortKey::Io,
+    ),
+    (Metric::ThirdDisk, "third_disk_active_percent", SortKey::Io),
+    (
+        Metric::ThirdDiskResponse,
+        "third_disk_response_milliseconds",
+        SortKey::Io,
+    ),
+    (
+        Metric::FourthDisk,
+        "fourth_disk_active_percent",
+        SortKey::Io,
+    ),
+    (
+        Metric::FourthDiskResponse,
+        "fourth_disk_response_milliseconds",
         SortKey::Io,
     ),
     (Metric::Gpu, "gpu_percent", SortKey::Gpu),
@@ -156,7 +172,9 @@ pub fn recorded(
         let values = values.filter_map(|sample| captures::value(metric, devices, sample));
         let values: Vec<f64> = values.filter(|value| value.is_finite()).collect();
         let Some(most) = values.iter().copied().reduce(f64::max) else {
-            unavailable.push(metric);
+            if devices.offers(captures::resource(metric)) {
+                unavailable.push(metric);
+            }
             continue;
         };
         let average = values.iter().sum::<f64>() / values.len() as f64;
@@ -273,8 +291,9 @@ pub fn past_with_events(
         if nothing {
             return Err(problem);
         }
-        let all = CHECKS.map(|(metric, ..)| metric);
-        let mut value = answer("the logs of the system", Vec::new(), all.into());
+        let all = CHECKS.iter().map(|(metric, ..)| *metric);
+        let all = all.filter(|metric| is_offered(saved, *metric));
+        let mut value = answer("the logs of the system", Vec::new(), all.collect());
         value["note"] = json!(problem);
         value["from_utc"] = utc(at.checked_sub(NEARBY));
         value["to_utc"] = utc(at.checked_add(NEARBY));
@@ -340,9 +359,18 @@ fn resources(saved: &Saved, at: SystemTime, now: SystemTime) -> Result<Value, St
     for (metric, measure, _) in CHECKS {
         let near = reader.trends(measure, minute - 1)?;
         let near = near.into_iter().filter(|trend| trend.minute <= minute + 1);
-        trends.push((metric, near.collect::<Vec<_>>()));
+        let near: Vec<_> = near.collect();
+        if !near.is_empty() || is_offered(saved, metric) {
+            trends.push((metric, near));
+        }
     }
     by_minutes(&trends, minute)
+}
+
+/// Whether a missing reading is worth telling, which it is not for a disk that nobody chose.
+fn is_offered(saved: &Saved, metric: Metric) -> bool {
+    let devices = Devices::new(&saved.settings, &SystemSample::default());
+    devices.offers(captures::resource(metric))
 }
 
 /// How far around a time the logs are searched. A hang is written down only when the app is closed.

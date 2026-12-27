@@ -22,8 +22,8 @@ use crate::{lang::tr, tf};
 const RANGES: [u32; 3] = [2, 10, 30];
 const SHOWN: [Resource; 4] = [
     Resource::Cpu,
-    Resource::Disk,
-    Resource::SecondDisk,
+    Resource::Disk(0),
+    Resource::Disk(1),
     Resource::Gpu,
 ];
 
@@ -290,17 +290,17 @@ impl PopOut {
             ),
             (
                 tr("Process I/O"),
-                palette.readout.disk,
+                palette.readout.disks[0],
                 tf!("{rate} read", rate = format::rate(usage.read)),
                 vec![
                     Some(tf!("{rate} written", rate = format::rate(usage.write))),
                     Some(tf!(
                         "Peak {rate} read",
-                        rate = format::rate(resource(Resource::Disk))
+                        rate = format::rate(resource(Resource::Disk(0)))
                     )),
                     Some(tf!(
                         "Peak {rate} written",
-                        rate = format::rate(resource(Resource::SecondDisk))
+                        rate = format::rate(resource(Resource::Disk(1)))
                     )),
                 ],
             ),

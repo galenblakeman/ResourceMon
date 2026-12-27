@@ -22,6 +22,7 @@ use sysinfo::{
     UpdateKind, Users,
 };
 
+pub mod agents;
 #[cfg(target_os = "linux")]
 mod autostart;
 #[cfg(not(windows))]
@@ -30,7 +31,6 @@ mod linux;
 mod macos;
 #[cfg(target_os = "macos")]
 mod macos_readings;
-#[cfg(not(windows))]
 mod run;
 #[cfg(any(target_os = "linux", test))]
 mod sockets;

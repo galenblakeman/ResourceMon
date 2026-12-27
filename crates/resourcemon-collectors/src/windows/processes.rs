@@ -285,8 +285,8 @@ mod tests {
         };
         assert_eq!(pids(2 * stride), [7, 0]);
         assert_eq!(pids(2 * stride - 8), [7]);
-        assert_eq!(pids(8), []);
-        assert_eq!(pids(0), []);
+        assert!(pids(8).is_empty());
+        assert!(pids(0).is_empty());
     }
 
     #[test]

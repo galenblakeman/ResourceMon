@@ -547,6 +547,28 @@ pub fn background(answer: &Value) -> String {
     text
 }
 
+pub fn mcp(answer: &Value) -> String {
+    let rows = items(&answer["agents"]).map(|agent| {
+        let server = match agent["server"].as_str() {
+            Some("added") => "added",
+            Some("off") => "added, but switched off",
+            Some("another") => "uses another copy",
+            Some(_) if agent["installed"] == false => "not found on this computer",
+            Some(_) => "not added",
+            None => "not known",
+        };
+        vec![name(&agent["name"]), server.to_owned()]
+    });
+    let mut text = table(2, &["Agent", "MCP server"], rows.collect());
+    for problem in items(&answer["agents"]).filter(|agent| agent["problem"].is_string()) {
+        let problem = problem["problem"].as_str().unwrap_or_default();
+        // The reason is at the end, after a path.
+        let _ = writeln!(text, "{}.", cut(problem, usize::MAX));
+    }
+    text += "`resourcemon mcp add` and `resourcemon mcp remove` change that. An agent sees it in its next session.\n";
+    text
+}
+
 pub fn startup(answer: &Value) -> String {
     let rows = items(&answer["apps"]).map(|app| {
         let state = match app["enabled"].as_bool() {

@@ -112,14 +112,15 @@ saved, so it must have run. The exit code is 0, 1 after a failure and 2 for wron
 
 ## AI agents
 
-Let Claude Code, Codex or another MCP client find out why your computer is slow. For Claude Code, with the real path from the
-table under [Install](#install):
+Let Claude Code, Codex or another MCP client find out why your computer is slow. Add ResourceMon to the first two in Preferences,
+under "AI agents", in the installer for Windows, or with:
 
 ```sh
-claude mcp add --scope user --transport stdio resourcemon -- "/path/to/resourcemon-mcp"
+resourcemon mcp add      # to Claude Code and Codex, if they are there; or name one: claude-code, codex
+resourcemon mcp remove
 ```
 
-Other clients take this. They start `resourcemon-mcp` themselves and talk to it over standard input and output:
+Other clients take this, with the real path from the table under [Install](#install). They start `resourcemon-mcp` themselves and talk to it over standard input and output:
 
 ```json
 { "mcpServers": { "resourcemon": { "command": "/path/to/resourcemon-mcp" } } }

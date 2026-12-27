@@ -101,6 +101,7 @@ fn place(topic: &str) -> Option<Place> {
         #[cfg(windows)]
         "Background service" => Place::Preferences(Section::Service),
         "Try it: ask what was busy" | "Ask AI" => Place::Preferences(Section::AskAi),
+        "AI agents" => Place::Preferences(Section::Agents),
         "Themes and colors" => Place::Preferences(Section::Appearance),
         "Updates" => Place::Preferences(Section::Updates),
         "Language" => Place::Preferences(Section::General),

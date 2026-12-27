@@ -3,6 +3,7 @@
 
 mod about;
 mod activity;
+mod agents;
 mod app;
 mod ask;
 mod background;

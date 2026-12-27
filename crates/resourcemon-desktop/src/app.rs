@@ -115,7 +115,7 @@ pub struct App {
     guide: Guide,
     /// Whether the window about memory growth is open.
     growth: bool,
-    tour: Option<Tour>,
+    pub tour: Option<Tour>,
     pub keeper: Keeper,
     updates: Updates,
     /// The file that a package has about the libraries inside. A build from source has none.
@@ -1896,12 +1896,74 @@ mod tests {
                 settings.chart = kind;
                 settings.chart_focus = focus;
                 for size in [[600.0, 480.0], [1_000.0, 860.0], [2_000.0, 300.0]] {
+                    // A low window has no room for the lists too.
+                    harness.state_mut().store.settings.activity_collapsed = size[1] < 860.0;
                     harness.set_size(size.into());
                     harness.run();
                     harness.get_by_label_contains(&format!("Chart of the last 2 min: {name}"));
                 }
             }
         });
+    }
+
+    #[test]
+    fn the_smallest_window_opens_the_chart_or_the_lists() {
+        let mut harness = harness(vec![full(0.0, vec![process(1, "alpha", 5.0)])]);
+        let shown = |harness: &Harness<'_, App>| {
+            let chart = harness.query_by_label_contains("Chart of the last");
+            let list = harness.query_by_role_and_label(Role::ListItem, "alpha · PID 1");
+            [chart.is_some(), list.is_some()]
+        };
+        let size = |harness: &mut Harness<'_, App>, size: [f32; 2]| {
+            harness.set_size(size.into());
+            harness.run();
+        };
+        size(&mut harness, settings::MIN_WINDOW);
+        assert_eq!(shown(&harness), [false, true]);
+        assert!(!harness.state().store.settings.chart_collapsed);
+        size(&mut harness, [1_000.0, 860.0]);
+        assert_eq!(shown(&harness), [true, true]);
+        size(&mut harness, settings::MIN_WINDOW);
+        for (button, expected) in [
+            ("Show chart", [true, false]),
+            ("Show activity", [false, true]),
+        ] {
+            harness.get_by_label(button).click();
+            harness.run();
+            assert_eq!(shown(&harness), expected, "{button}");
+        }
+    }
+
+    #[test]
+    fn the_keyboard_focus_is_drawn_on_choices_and_rows() {
+        let mut harness = harness(vec![full(0.0, vec![process(1, "alpha", 5.0)])]);
+        let settings = settings::Settings {
+            theme: Theme::Light,
+            ..Default::default()
+        };
+        harness.state_mut().store.settings.theme = settings.theme;
+        theme::select(&harness.ctx, &settings, &Surroundings::default());
+        harness.run();
+        let outlines = |harness: &Harness<'_, App>, around: egui::Rect| {
+            let shapes = harness.output().shapes.iter();
+            let rects = shapes.filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.stroke.width >= 1.5 => Some(rect.rect),
+                _ => None,
+            });
+            rects
+                .filter(|rect| around.expand(3.0).contains_rect(*rect))
+                .count()
+        };
+        for (role, name) in [
+            (Role::RadioButton, "Grouped"),
+            (Role::ListItem, "alpha · PID 1"),
+        ] {
+            let area = harness.get_by_role_and_label(role, name).rect();
+            assert_eq!(outlines(&harness, area), 0, "{name}");
+            harness.get_by_role_and_label(role, name).focus();
+            harness.run();
+            assert_eq!(outlines(&harness, area), 1, "{name}");
+        }
     }
 
     #[test]

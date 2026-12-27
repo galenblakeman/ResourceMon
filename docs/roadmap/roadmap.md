@@ -266,8 +266,18 @@ Later that day the parts of a design became independent of each other, so that a
   its panels. Menus and dialogs have a soft shadow in Candy and Porcelain, which was not looked at.
 - `display` is a font for headings, tabs and the values of gauges. Crystal has Oxanium there and Midnight has Exo 2, with the
   font of the system for the rest.
-- `Alert` colors a gauge from 85% and from 95%, in the six themes that WinMon does not have, and in Light and Dark. In LCARS and Photon the bands or lines around the chart
+- `Alert` colors a gauge from 85% and from 95%. Since 27 December 2026 every theme has one, and a test keeps its colors apart from
+  those of the resources in the theme's own palette. In LCARS and Photon the bands or lines around the chart
   and the lists turn red too. Rates have no such level. Looked at with lower limits. High contrast has no alerts.
+
+A review of the interface in every theme led to more changes on 27 December 2026:
+
+- The gauges Orbit and Black hole are open at the bottom, as Rings is, so that a peak of 100% is not where 0% is. The peak of
+  Turbine is at the blade that it lit last.
+- Where the chart and the lists have less than 360 points together, only one of them is open. The button of the other one swaps
+  them, and both return in a higher window. A tour still shows both.
+- The keyboard focus is outlined on chips and on the cells of lists too, and on a selected page in the color of its text. The accent
+  color was the one behind it in five themes.
 
 On 27 December 2026 Singularity followed: warm light on black, Exo 2, round buttons, no grid, and names at the ends of lines
 that glow. It has two new parts, which other themes can use too:

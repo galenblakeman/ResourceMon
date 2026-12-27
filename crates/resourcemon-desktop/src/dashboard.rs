@@ -52,6 +52,9 @@ fn search_id() -> egui::Id {
 /// The least height of the chart and of the activity panel, headers included.
 const LEAST: [f32; 2] = [190.0, 200.0];
 
+/// Below this height only one of them is open at a time, as neither would be of use in its part.
+const BOTH: f32 = 360.0;
+
 impl App {
     /// Keys for the lists, which also bring them back when they are hidden.
     pub fn activity_keys(&mut self, ctx: &egui::Context) {
@@ -142,7 +145,15 @@ impl App {
     fn sections(&mut self, ui: &mut Ui, column: Option<egui::Rangef>) {
         let area = ui.available_rect_before_wrap();
         let accent = self.accent(&theme::palette(ui));
+        // A tour points at both.
+        let touring = self.tour.is_some();
         let settings = &mut self.store.settings;
+        // Only for this frame, so that the chart returns in a higher window.
+        let squeezed = area.height() < BOTH
+            && !touring
+            && !settings.chart_collapsed
+            && !settings.activity_collapsed;
+        settings.chart_collapsed |= squeezed;
         let heights = split(area.height(), settings);
         if !settings.chart_collapsed && !settings.activity_collapsed {
             let handle = Rect::from_min_size(
@@ -157,6 +168,12 @@ impl App {
         let (left, below) = (beside(chart).map(rail::below_band), beside(activity));
         framed(ui, chart, accent, |ui| self.chart(ui, left));
         framed(ui, activity, accent, |ui| self.activity(ui, below));
+        if squeezed {
+            let settings = &mut self.store.settings;
+            // It was opened meanwhile, so the lists make room for it.
+            settings.activity_collapsed |= !settings.chart_collapsed;
+            settings.chart_collapsed = false;
+        }
     }
 
     /// Draws gauges beside each other, and below them as much of their details as `open` says. The last row can have

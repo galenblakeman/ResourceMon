@@ -106,7 +106,7 @@ pub struct Palette {
     /// The empty part of a gauge.
     pub track: Color32,
     pub critical: Color32,
-    /// Of a gauge that is almost full, in themes with an alert.
+    /// Of a gauge that is almost full.
     warning: Color32,
     pub hover: Color32,
     pub selected: Color32,
@@ -201,7 +201,7 @@ impl Palette {
         }
     }
 
-    /// The color of a gauge that is almost full, in the themes that have one for it.
+    /// The color of a gauge that is almost full. High contrast has none.
     pub fn alert(&self, percent: Option<f64>) -> Option<Color32> {
         self.design.alert?;
         match percent? {
@@ -1366,25 +1366,46 @@ mod tests {
     }
 
     #[test]
-    fn a_gauge_has_the_colors_of_an_alert_only_in_themes_with_one() {
-        let look = |theme| {
-            let finish = finish(theme, true);
-            Palette::new(finish, named_colors(finish, ChartPalette::Theme), false)
-        };
-        let (plain, alert) = (
-            look(settings::Theme::Gunmetal),
-            look(settings::Theme::Lcars),
-        );
-        assert_eq!(plain.alert(Some(100.0)), None);
-        for (percent, color) in [
-            (None, None),
-            (Some(84.9), None),
-            (Some(85.0), Some(alert.warning)),
-            (Some(95.0), Some(alert.critical)),
-        ] {
-            assert_eq!(alert.alert(percent), color, "{percent:?}");
+    fn every_theme_colors_a_gauge_that_is_almost_full() {
+        for finish in &FINISHES {
+            let colors = named_colors(finish, ChartPalette::Theme);
+            let palette = Palette::new(finish, colors, false);
+            let name = finish.theme;
+            for (percent, color) in [
+                (None, None),
+                (Some(84.9), None),
+                (Some(85.0), Some(palette.warning)),
+                (Some(95.0), Some(palette.critical)),
+            ] {
+                assert_eq!(palette.alert(percent), color, "{name:?} {percent:?}");
+            }
+            let set = palette.readout;
+            let resources = [
+                set.cpu,
+                set.memory,
+                set.disk,
+                set.second_disk,
+                set.network,
+                set.gpu,
+            ];
+            // Otherwise the gauge of that resource would look the same as before.
+            for (alert, other) in [
+                (palette.warning, palette.critical),
+                (palette.critical, palette.warning),
+            ] {
+                for color in resources.into_iter().chain([other]) {
+                    let apart: u32 = std::iter::zip(alert.to_array(), color.to_array())
+                        .map(|(a, b)| u32::from(a.abs_diff(b)))
+                        .sum();
+                    assert!(apart >= 40, "{name:?}: {alert:?} and {color:?}, {apart}");
+                }
+            }
         }
-        assert_ne!(alert.warning, alert.critical);
+        let contrast = Palette {
+            design: Design::PLAIN,
+            ..Default::default()
+        };
+        assert_eq!(contrast.alert(Some(100.0)), None, "high contrast");
     }
 
     #[test]

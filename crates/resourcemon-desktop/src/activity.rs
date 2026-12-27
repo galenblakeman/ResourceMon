@@ -35,7 +35,8 @@ use crate::{
     widgets::{
         Check, Icons, Ranked, actions_bar, actions_strip, actions_switch, common_actions,
         default_button, dialog_open, drawn_button, filters, heading_notes, lines_below,
-        nothing_matches, pick, pinned_background, pinned_note, row_lines, select, sort_heading,
+        nothing_matches, pick, pinned_background, pinned_note, row_item, row_lines, select,
+        sort_heading,
     },
 };
 use crate::{
@@ -1807,6 +1808,18 @@ impl ListPage {
                         });
                     }
                     let response = line.response();
+                    let name = format!("{} · {}", item.name, item.detail);
+                    row_item(&response, Some(is_selected), &name, || {
+                        let cells = columns.iter().filter_map(|index| {
+                            let state = self.state(item).filter(|_| *index == 0);
+                            let text = match state {
+                                Some((state, _)) => state,
+                                None => &item.cells.get(*index)?.text,
+                            };
+                            Some((tr(self.columns[*index].0), text.to_owned()))
+                        });
+                        cells.collect()
+                    });
                     lines.push(response.rect.bottom());
                     if is_selected {
                         chosen = Some(response.rect.bottom());

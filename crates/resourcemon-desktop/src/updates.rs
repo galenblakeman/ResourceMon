@@ -5,7 +5,12 @@ use std::time::{Duration, Instant, SystemTime};
 use eframe::egui::{self, Button, Ui, ViewportCommand};
 use resourcemon_monitor::update::{self, Version};
 
-use crate::{background::Task, lang::tr, pictures, tf, widgets::drawn_button};
+use crate::{
+    background::Task,
+    lang::tr,
+    pictures, tf,
+    widgets::{announced, drawn_button},
+};
 
 const FIRST: Duration = Duration::from_secs(10);
 const AGAIN: Duration = Duration::from_secs(24 * 3_600);
@@ -114,7 +119,7 @@ impl Updates {
                 });
             });
         } else if !self.note.is_empty() {
-            ui.label(&self.note);
+            announced(&ui.label(&self.note));
         }
     }
 }

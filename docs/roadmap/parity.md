@@ -139,7 +139,7 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Another resource in History | Jumps to its peak | Keeps the moment, so that resources can be compared at it | keep ours |
 | Save an incident | A dialog of its own | The dialog of the system, with less to learn | keep ours |
 | Preferences keys | Ctrl+Tab changes the section, Enter saves (`SettingsWindow.cs:1062`, `:1558`) | The same | match |
-| Preferences again | Opens at the last section; the key brings an open one forward (`MainWindow.xaml.cs:1011`) | The same. Coming forward is not tested, as the tests have one window only | match |
+| Preferences again | Opens at the last section; the key brings an open one forward (`MainWindow.xaml.cs:1011`) | The same. Coming forward was tried in the running app | match |
 | Wrong entries | Saving is refused, with the reason (`SettingsWindow.cs:1613`) | The same for addresses, disks, a model and an unsaved key. Not for a missing key | match |
 | Dialogs | Focus on the safe button, Esc closes (`MessageDialog.cs:36`) | The same. Resetting Usage asks first | match |
 | Second start | Brings the running window forward (`App.xaml.cs:232`) | The same for copies with the same settings file. Windows only | match |
@@ -177,9 +177,10 @@ WinMon was not looked at while it ran. **match** follows WinMon and has a test u
 | Capture folder, shortcut in use | Buttons for the folder; a conflict is told while recording (`AutoCaptureSection.cs:141`, `SettingsWindow.cs:983`) | The same. The other programs use the chosen folder too | match |
 
 Seen in the running ResourceMon with real readings, at 600, 700, 900 and 1,300 to 1,400 points: the lists and their keys,
-search, History, Preferences, the Startup filter, a second start and the window position. Screen readers: on 2026-12-26 the names that Windows gives them were read from the running app. All windows but the main one were
+search, History, Preferences, the Startup filter, a second start and the window position. Screen readers: on 2026-12-26 the names that Windows gives them were read from the running app. All windows but the main one, pop-out monitors among them, were
 empty, which is corrected, see [ADR 0013](../adr/0013-patched-eframe.md). Everything that takes keys in the windows seen has a name.
-Nobody has listened to Narrator yet.
+A row of a list is one item with its readings, as in WinMon, and can be selected by a screen reader. What is selected, a paused chart
+and messages are announced when they change, and nothing is while no one does anything. Nobody has listened to Narrator yet.
 
 ## Command line
 

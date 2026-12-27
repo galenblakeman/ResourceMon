@@ -116,7 +116,9 @@ Decided by the owner on 24 December 2026:
 - **Checked:** each change was made to a process of the tests and read back from Windows, and a suspended one was resumed
   before closing. Memory growth was tested with made-up hours. By 2026-12-26 the app had looked at 406 real processes
   for 17 hours and found none that kept growing.
-- **Not checked:** the dialog that chooses where a memory file goes, and the server with a real MCP client.
+- **The MCP server with a real client:** on 26 December 2026 the client of the official Rust SDK connected and listed all 31 tools. It
+  called those that only read, except the two for incident files that need a file name, and got an answer from each. No model has used the server yet.
+- **Not checked:** the dialog that chooses where a memory file goes.
 - **MCP server compared with WinMon's** on 25 December 2026, tool by tool: see [parity](parity.md#mcp-server). What was worth
   having was added.
 - **Decided by the owner on 25 December 2026:** Ask AI and hardware tests: yes. All 10 languages of WinMon. Installers and

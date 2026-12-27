@@ -24,7 +24,8 @@ use crate::{
     background::Task,
     dialog, pictures, theme,
     widgets::{
-        Check, Draw, QUARTERS, drawn_button, expander, labels_width, page_row, told_to_close,
+        Check, Draw, QUARTERS, announced, drawn_button, expander, labels_width, page_row,
+        told_to_close,
     },
 };
 use crate::{lang::tr, tf};
@@ -310,7 +311,7 @@ impl TestsWindow {
             } else {
                 let outcome = self.outcomes[self.page as usize].as_ref();
                 let ended = outcome.is_some_and(|outcome| outcome.problem.is_none());
-                ui.weak(if ended { tr("Finished") } else { tr("Ready") });
+                announced(&ui.weak(if ended { tr("Finished") } else { tr("Ready") }));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (name, draw, ready): (_, Draw, _) = match &self.run {

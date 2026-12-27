@@ -9,7 +9,7 @@ use resourcemon_monitor::format;
 
 use crate::{
     background::Task,
-    widgets::{row_lines, select},
+    widgets::{row_item, row_lines, select},
 };
 use crate::{lang::tr, tf};
 
@@ -114,6 +114,11 @@ impl ReliabilityView {
                             ui.add(Label::new(&text).truncate()).on_hover_text(text);
                         });
                     }
+                    let time = format::date_and_time(event.time);
+                    let name = format!("{time} · {}", tr(event.kind.name()));
+                    row_item(&row.response(), None, &name, || {
+                        vec![(tr("Details"), details(event))]
+                    });
                     lines.push(row.response().rect.bottom());
                 });
             });

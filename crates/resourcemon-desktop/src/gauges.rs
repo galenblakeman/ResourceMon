@@ -36,7 +36,7 @@ const BLADES: u8 = 9;
 /// The most cells of a core map. With more processors, each cell has the average of a few.
 const CORES: usize = 256;
 /// Narrower tiles have no room beside a drawing.
-const NARROW: f32 = 130.0;
+pub const NARROW: f32 = 130.0;
 
 struct Gauge<'a> {
     name: String,
@@ -52,6 +52,19 @@ struct Gauge<'a> {
     strain: Option<f64>,
     /// How busy each processor is, for a gauge of all of them.
     cores: &'a [f32],
+}
+
+/// Whether a style has its text beside a drawing, so that it becomes a bowl in a tile narrower than [`NARROW`].
+pub fn needs_room(style: Gauges) -> bool {
+    matches!(
+        style,
+        Gauges::Orbit
+            | Gauges::Geiger
+            | Gauges::Cockpit
+            | Gauges::Turbine
+            | Gauges::Honeycomb
+            | Gauges::CoreMap
+    )
 }
 
 /// Draws the gauge of one reading in the width that is available. Its peak and history cover the last `seconds`.
@@ -129,15 +142,7 @@ pub fn show(
         Gauges::Mirror if reading.directions(devices, sample).is_none() => Gauges::HistoryBars,
         other => other,
     };
-    let beside = [
-        Gauges::Orbit,
-        Gauges::Geiger,
-        Gauges::Cockpit,
-        Gauges::Turbine,
-        Gauges::Honeycomb,
-        Gauges::CoreMap,
-    ];
-    if beside.contains(&style) && tile.width() < NARROW {
+    if needs_room(style) && tile.width() < NARROW {
         style = Gauges::Bowl;
     }
     let left = Layout::left_to_right(Align::Center);

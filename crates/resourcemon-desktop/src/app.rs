@@ -1644,6 +1644,41 @@ mod tests {
     }
 
     #[test]
+    fn gauges_that_need_room_continue_in_another_row_instead_of_changing() {
+        let mut harness = harness(vec![full(0.0, vec![]), full(1.0, vec![])]);
+        let temperature = Reading::find("cpu_temperature_celsius").unwrap();
+        let state = harness.state_mut();
+        let settings = &mut state.store.settings;
+        settings.shown_gauges.push(ShownGauge::new(temperature));
+        let devices = &state.devices;
+        let shown = settings.gauges(devices);
+        assert_eq!(shown.len(), 6);
+        let names = [0, 1, 5].map(|index| shown[index].0.name(devices));
+        for (style, width, rows) in [
+            (Gauges::Orbit, 1_000.0, 1),
+            // Six of 148 points, and the margins of the test window.
+            (Gauges::Orbit, 904.0, 1),
+            (Gauges::Orbit, 903.0, 2),
+            (Gauges::Orbit, 600.0, 2),
+            (Gauges::Bowl, 600.0, 1),
+        ] {
+            harness.state_mut().store.settings.gauges = style;
+            harness.set_size(Vec2::new(width, 900.0));
+            harness.run();
+            // Other parts of the window have the same names, below the gauges.
+            let [first, second, last] = names.each_ref().map(|name| {
+                let all = harness.query_all_by_label(name);
+                let places = all.map(|label| label.rect().min);
+                places.min_by(|a, b| a.y.total_cmp(&b.y)).unwrap()
+            });
+            assert_eq!(last.y > first.y + 98.0, rows == 2, "{style:?} {width}");
+            assert!(last.y < 250.0, "{style:?} {width}: {last}");
+            let wide = second.x - first.x - 18.0;
+            assert!(style == Gauges::Bowl || wide >= 129.9, "{width}: {wide}");
+        }
+    }
+
+    #[test]
     fn gauges_are_added_moved_and_removed_in_preferences() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.set_size(Vec2::new(1_200.0, 1_400.0));

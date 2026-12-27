@@ -173,14 +173,9 @@ impl App {
         let sample = self.readings.latest().unwrap_or(&empty);
         let (devices, history) = (&self.devices, &self.readings.history);
         let seconds = f64::from(self.store.settings.peak_minutes) * 60.0;
+        let margin = gauge_margin(frames);
         let (columns, bottom) = ui.columns(columns, |columns| {
             for (column, gauge) in columns.iter_mut().zip(shown) {
-                // A panel needs room between it and what is in it.
-                let margin = match frames {
-                    Frames::Cut | Frames::Wrapped => vec2(12.0, 9.0),
-                    Frames::Edge => vec2(6.0, 7.0),
-                    _ => vec2(9.0, 4.0),
-                };
                 let below = column.painter().add(egui::Shape::Noop);
                 let tile = Frame::new().inner_margin(margin).show(column, |ui| {
                     let info = &self.readings.info;
@@ -252,7 +247,13 @@ impl App {
         let settled = if settings.gauge_details { DETAILS } else { 0.0 };
         let open = (settled + pulled).clamp(0.0, DETAILS);
         let shown = settings.gauges(&self.devices);
-        let columns = gauges_in_row(shown.len(), ui.available_width());
+        let mut styles = shown
+            .iter()
+            .map(|(_, style)| style.or(palette.design.gauges));
+        let least = styles
+            .any(gauges::needs_room)
+            .then(|| gauges::NARROW + 2.0 * gauge_margin(frames).x);
+        let columns = gauges_in_row(shown.len(), ui.available_width(), least);
         let rows = shown.chunks(columns);
         let count = rows.len();
         for (index, row) in rows.enumerate() {
@@ -940,13 +941,25 @@ fn grip(ui: &Ui, handle: Rect, active: bool) {
     ui.painter().rect_filled(bar, 1.5, color);
 }
 
-/// How many of `count` gauges are beside each other. As many as there are resources always fit, so there are at most
-/// two rows. More need a width in which every style has room.
-fn gauges_in_row(count: usize, width: f32) -> usize {
-    const LEAST: f32 = 150.0;
-    let fit = ((width / LEAST) as usize).max(Resource::ALL.len());
+/// The room between the edge of a gauge and what is in it. A panel needs more.
+fn gauge_margin(frames: Frames) -> Vec2 {
+    match frames {
+        Frames::Cut | Frames::Wrapped => vec2(12.0, 9.0),
+        Frames::Edge => vec2(6.0, 7.0),
+        _ => vec2(9.0, 4.0),
+    }
+}
+
+/// How many of `count` gauges are beside each other, in at most two rows. `least` is the width that each must have to
+/// keep its style. Without one, as many as there are resources always fit.
+fn gauges_in_row(count: usize, width: f32, least: Option<f32>) -> usize {
+    let fit = match least {
+        Some(least) => (width / least) as usize,
+        None => ((width / 150.0) as usize).max(Resource::ALL.len()),
+    };
     // Rows of about the same length.
-    count.div_ceil(count.div_ceil(fit).max(1)).max(1)
+    let rows = if count > fit { 2 } else { 1 };
+    count.div_ceil(rows).max(1)
 }
 
 /// Shows the chart or the lists in the frame that the theme has for them.

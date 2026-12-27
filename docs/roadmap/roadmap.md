@@ -278,7 +278,8 @@ second row where the window is too narrow, and the drawer below opens for both r
   that of the GPU in watts or in percent of its limit. Windows only tells the percentage, so the gauge in watts is not offered there.
 - Seven new styles, all drawn with plain shapes: Cockpit, Thermometer, Turbine, Mirror, Honeycomb, Tape and Core map. A new gauge
   begins with the one that suits its reading. Mirror needs two directions and Core map the processors: for other readings they are
-  History bars and Honeycomb. In narrow tiles those with a number beside the drawing become Bowl, as Orbit and Geiger do.
+  History bars and Honeycomb. Those with a number beside the drawing, as Orbit and Geiger have it, continue in a second row where
+  the window is too narrow, for example beside Ask AI. They become Bowl only where two rows are too narrow as well.
 - "Sync gauges" is on by default and gives all gauges the general style, so a new theme changes all of them. The styles of single
   gauges are kept and return when it is off.
 - A temperature has the color of a warning from the limit of its capture rule on, and that of a critical one ten degrees above.

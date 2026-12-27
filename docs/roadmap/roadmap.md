@@ -290,6 +290,8 @@ second row where the window is too narrow, and the drawer below opens for both r
   begins with the one that suits its reading. Mirror needs two directions and Core map the processors: for other readings they are
   History bars and Honeycomb. Those with a number beside the drawing, as Orbit and Geiger have it, continue in a second row where
   the window is too narrow, for example beside Ask AI. They become Bowl only where two rows are too narrow as well.
+- Gauges are dragged to their place in that list, or moved with the arrows, which also work with keys. Rows change places during the
+  drag, and Escape puts the gauge back.
 - "Sync gauges" is on by default and gives all gauges the general style, so a new theme changes all of them. The styles of single
   gauges are kept and return when it is off.
 - A temperature has the color of a warning from the limit of its capture rule on, and that of a critical one ten degrees above.

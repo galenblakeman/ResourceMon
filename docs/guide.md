@@ -59,6 +59,8 @@ only with Apple silicon.
 Preferences, under "Appearance" and "Gauges", chooses which gauges there are, in which order and in which style. There can
 be up to 12, such as the temperature of the CPU, the memory of the GPU or the power that each draws.
 
+Drag a gauge in that list by its dots or its name to move it, or use its arrows. Escape during a drag puts it back.
+
 "Sync gauges" gives every gauge the same style, which follows the theme unless you choose another. Turn it off to give each
 gauge its own style. ResourceMon keeps those styles while it is on.
 

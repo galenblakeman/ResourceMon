@@ -1726,6 +1726,65 @@ mod tests {
     }
 
     #[test]
+    fn gauges_are_dragged_to_another_place_and_escape_puts_them_back() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_200.0, 1_400.0));
+        harness
+            .state_mut()
+            .open_preferences()
+            .go(Section::Appearance);
+        harness.run();
+        let list = harness.get_all_by_label("Gauges");
+        list.last().unwrap().click();
+        harness.run();
+        // The buttons are on the right of the row that the pointer drags.
+        let row = |harness: &Harness<'_, App>, name: &str| {
+            let button = harness.get_by_label(&format!("Remove {name}")).rect();
+            let names = harness.get_all_by_label(name).map(|label| label.rect());
+            let mut names = names.filter(|label| label.y_range().contains(button.center().y));
+            names.next().unwrap().center()
+        };
+        let order = |harness: &Harness<'_, App>| {
+            let names = ["CPU", "Memory", "Disk (C:)", "Network"];
+            let mut rows = names.map(|name| (row(harness, name).y, name));
+            rows.sort_by(|one, other| one.0.total_cmp(&other.0));
+            rows.map(|(_, name)| name)
+        };
+        assert_eq!(order(&harness), ["CPU", "Memory", "Disk (C:)", "Network"]);
+        // Two rows in one go, and then back over one.
+        let (from, to) = (row(&harness, "CPU"), row(&harness, "Disk (C:)"));
+        let between = row(&harness, "Memory");
+        harness.drag_at(from);
+        harness.run();
+        harness.hover_at(to);
+        harness.run();
+        assert_eq!(order(&harness), ["Memory", "Disk (C:)", "CPU", "Network"]);
+        harness.hover_at(between);
+        harness.run();
+        assert_eq!(order(&harness), ["Memory", "CPU", "Disk (C:)", "Network"]);
+        harness.drop_at(between);
+        harness.run();
+        // Escape ends only the drag, and gives back the order before it.
+        harness.drag_at(row(&harness, "Network"));
+        harness.run();
+        harness.hover_at(from);
+        harness.run();
+        assert_eq!(order(&harness), ["Network", "Memory", "CPU", "Disk (C:)"]);
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert_eq!(order(&harness), ["Memory", "CPU", "Disk (C:)", "Network"]);
+        harness.drop_at(from);
+        harness.run();
+        harness.get_by_label("Save").click();
+        harness.run();
+        let settings = &harness.state().store.settings;
+        let shown = settings.shown_gauges.iter().map(|gauge| &*gauge.reading);
+        // The gauge of the second disk, which is not here, kept its place.
+        let expected = ["memory", "cpu", "disk", "second-disk", "network", "gpu"];
+        assert_eq!(shown.collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
     fn ask_ai_is_off_until_it_is_set_up_and_then_sits_beside_the_dashboard() {
         let mut harness = harness(vec![full(1.0, vec![process(1, "alpha", 5.0)])]);
         harness.run_steps(3);

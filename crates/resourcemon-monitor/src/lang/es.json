@@ -1031,6 +1031,7 @@
   "The system's store for passwords is locked.": "El almacén de contraseñas del sistema está bloqueado.",
   "The temperature of the {name} is not available, so the test ended.": "La temperatura del {name} no está disponible, por lo que la prueba ha terminado.",
   "The update could not be downloaded: {error}": "No se pudo descargar la actualización: {error}",
+  "The update could not be installed: {error}": "No se pudo instalar la actualización: {error}",
   "The update could not be started: {error}": "No se pudo iniciar la actualización: {error}",
   "The update is not signed by ResourceMon, and was not installed.": "La actualización no está firmada por ResourceMon y no se instaló.",
   "The whole recording": "Toda la grabación",

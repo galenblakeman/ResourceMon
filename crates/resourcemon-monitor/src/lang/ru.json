@@ -1031,6 +1031,7 @@
   "The system's store for passwords is locked.": "Системное хранилище паролей заблокировано.",
   "The temperature of the {name} is not available, so the test ended.": "Температура недоступна ({name}), поэтому тест завершён.",
   "The update could not be downloaded: {error}": "Не удалось скачать обновление: {error}",
+  "The update could not be installed: {error}": "Не удалось установить обновление: {error}",
   "The update could not be started: {error}": "Не удалось запустить обновление: {error}",
   "The update is not signed by ResourceMon, and was not installed.": "Обновление не подписано ResourceMon и не было установлено.",
   "The whole recording": "Вся запись",

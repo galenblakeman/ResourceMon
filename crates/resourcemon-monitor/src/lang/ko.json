@@ -1031,6 +1031,7 @@
   "The system's store for passwords is locked.": "시스템의 암호 저장소가 잠겨 있습니다.",
   "The temperature of the {name} is not available, so the test ended.": "{name} 온도를 확인할 수 없어 테스트가 종료되었습니다.",
   "The update could not be downloaded: {error}": "업데이트를 다운로드할 수 없습니다: {error}",
+  "The update could not be installed: {error}": "업데이트를 설치할 수 없습니다: {error}",
   "The update could not be started: {error}": "업데이트를 시작할 수 없습니다: {error}",
   "The update is not signed by ResourceMon, and was not installed.": "업데이트에 ResourceMon 서명이 없어 설치하지 않았습니다.",
   "The whole recording": "전체 기록",

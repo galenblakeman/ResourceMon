@@ -1031,6 +1031,7 @@
   "The system's store for passwords is locked.": "系统的密码存储已锁定。",
   "The temperature of the {name} is not available, so the test ended.": "无法获取{name}的温度，测试已结束。",
   "The update could not be downloaded: {error}": "无法下载更新：{error}",
+  "The update could not be installed: {error}": "无法安装更新：{error}",
   "The update could not be started: {error}": "无法启动更新：{error}",
   "The update is not signed by ResourceMon, and was not installed.": "此更新没有 ResourceMon 的签名，因此未安装。",
   "The whole recording": "整个记录",

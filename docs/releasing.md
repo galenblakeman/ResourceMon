@@ -46,12 +46,14 @@ and keeps them for a week. Publishing is a step of its own, by hand.
    `packaging/macos/sign.sh`.
 
 Programs look for updates in the releases of `galenblakeman/ResourceMon`, which must stay public for that.
+Windows copies need the installer and its `.minisig` in the release, and Mac copies the ZIP and its `.minisig`.
+Mac copies up to 8.3.0 cannot install updates, and need one more download by hand.
 
 ## Each time
 
 1. Raise `version` in `Cargo.toml`, run `cargo check`, name the version in `README.md`, commit and push.
 2. Start the workflow "Packages" on `main`, and wait until each system is green.
-3. Download the result and try the installer over the older version:
+3. Download the result and try the installer over the older version, on a Mac the app:
 
    ```sh
    gh run download <run> --name signed-packages --dir release

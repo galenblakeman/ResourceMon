@@ -16,8 +16,11 @@ WinMon has an installer for each of its three programs, and updates itself from 
   released programs. The signature covers the file and its name, which has the version and processor, so an older installer
   cannot pass as a newer one. The format is minisign's: its checking library is small and has no dependencies.
 - **A program built from source has no key**, and so never looks for updates by itself and never installs one.
-- **Only the Windows installer's copy updates itself**, from the app or with `resourcemon update --install`. It installs only after
-  the user asks. Elsewhere the app names the new version and opens the page.
+- **The Windows installer's copy and the Mac app update themselves**, from the app or with `resourcemon update --install`, and only
+  after the user asks. Elsewhere the app names the new version and opens the page. The Mac app was added on 27 December 2026.
+- **On a Mac the app replaces itself**, without Sparkle. It checks our signature, unpacks beside the old app, has `codesign` check
+  Apple's, and lets the two change places in one step. Sparkle would need a bridge to Objective-C, a second key, a feed for each
+  processor and windows of its own. It could ask for an administrator's password; we open the page when the folder is not writable.
 - **The daily question to GitHub** is on at first, as in WinMon, and can be turned off. It has only the version of ResourceMon in it.
 - **The workflow publishes nothing.** Publishing is a command that the owner runs.
 

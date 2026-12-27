@@ -1031,6 +1031,7 @@
   "The system's store for passwords is locked.": "システムのパスワード ストアがロックされています。",
   "The temperature of the {name} is not available, so the test ended.": "{name}の温度を取得できないため、テストを終了しました。",
   "The update could not be downloaded: {error}": "更新をダウンロードできませんでした: {error}",
+  "The update could not be installed: {error}": "更新をインストールできませんでした: {error}",
   "The update could not be started: {error}": "更新を開始できませんでした: {error}",
   "The update is not signed by ResourceMon, and was not installed.": "更新に ResourceMon の署名がないため、インストールしませんでした。",
   "The whole recording": "記録全体",

@@ -55,7 +55,7 @@ struct Cli {
 enum Command {
     /// Whether a new version is out
     Update {
-        /// Install it. Only for a copy that the installer for Windows put there
+        /// Install it. Only for a copy that the installer for Windows put there, or an app on a Mac
         #[arg(long)]
         install: bool,
     },

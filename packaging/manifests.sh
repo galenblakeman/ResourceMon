@@ -93,6 +93,7 @@ cask "resourcemon" do
   desc "Light system monitor with history, a command-line tool and an MCP server"
   homepage "$page"
 
+  auto_updates true
   depends_on :macos
 
   app "ResourceMon.app"

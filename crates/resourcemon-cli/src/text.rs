@@ -948,6 +948,12 @@ pub fn update(answer: &Value) -> String {
     let page = cut(answer["page"].as_str().unwrap_or_default(), usize::MAX);
     match answer["newer_version"].as_str() {
         None => format!("ResourceMon {current} is the newest version.\n"),
+        // There the new app is in place already.
+        Some(newer) if answer["installing"] == true && cfg!(target_os = "macos") => {
+            format!(
+                "ResourceMon {newer} is installed. If the app is open, close it and open it again.\n"
+            )
+        }
         Some(newer) if answer["installing"] == true => {
             format!("The installer of ResourceMon {newer} has started.\n")
         }

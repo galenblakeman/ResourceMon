@@ -23,6 +23,12 @@ tracing.workspace = true
 # The system encrypts, so that nothing has to be compiled for that; on Linux that is OpenSSL.
 ureq = { version = "3.6", default-features = false, features = ["json", "native-tls-no-default"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Lets the new app and the old one change places in one step. The collectors use it too.
+rustix = { version = "1", features = ["fs"] }
+# The folder in which an update is unpacked.
+tempfile = "3"
+
 [dev-dependencies]
 tempfile = "3"
 

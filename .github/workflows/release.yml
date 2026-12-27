@@ -31,7 +31,7 @@ jobs:
         shell: bash
     env:
       PROCESSOR: ${{ matrix.processor }}
-      # The public half of the key that signs installers. Empty until the owner made one; the programs then never update.
+      # The public half of the key that signs updates. Empty until the owner made one; the programs then never update.
       RESOURCEMON_UPDATE_KEY: ${{ vars.RESOURCEMON_UPDATE_KEY }}
     steps:
       - uses: actions/checkout@v7
@@ -292,7 +292,7 @@ jobs:
           pattern: package-*
           path: packages
           merge-multiple: true
-      - name: Sign the installers and check the result
+      - name: Sign the packages that install updates, and check the result
         env:
           SIGNING_KEY: ${{ secrets.RESOURCEMON_SIGNING_KEY }}
           PUBLIC_KEY: ${{ vars.RESOURCEMON_UPDATE_KEY }}
@@ -302,8 +302,10 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "${SIGNING_KEY:?The secret RESOURCEMON_SIGNING_KEY is missing}" > "$key"
           cd packages
-          for file in *-Setup-*.exe; do
-            # The programs compare this name, so that an old installer cannot pass as a new one.
+          packages=(*-Setup-*.exe *-macos-*.zip)
+          [[ ${#packages[@]} == 4 ]] || { echo "Unexpected packages: ${packages[*]}"; exit 1; }
+          for file in "${packages[@]}"; do
+            # The programs compare this name, so that an old package cannot pass as a new one.
             rsign sign -W -s "$key" -x "$file.minisig" -t "$file" "$file"
             rsign verify -P "$PUBLIC_KEY" -x "$file.minisig" "$file"
           done

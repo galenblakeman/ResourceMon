@@ -66,7 +66,7 @@ impl Updates {
             None => {}
         }
         match self.install.take() {
-            // The installer waits for this file, and opens the app again.
+            // The installer for Windows waits for this file. On a Mac the new app is in place, and opens after this one.
             Some(Ok(())) => ctx.send_viewport_cmd(ViewportCommand::Close),
             Some(Err(error)) => self.note = error,
             None => {}

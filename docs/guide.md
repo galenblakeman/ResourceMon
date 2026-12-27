@@ -367,10 +367,10 @@ saved, so the app must have run. `claude mcp remove resourcemon` or `codex mcp r
 ### Updates
 
 A copy from a release asks GitHub once a day whether a new version is out, and shows "Update to" at the top of the window. Nothing is
-installed before you press "Install and restart" under Help, "About ResourceMon". On Windows, the update is installed only if
-ResourceMon signed it. On a Mac and Linux, the app opens the download page. Turn the daily question off under "Updates" in Preferences.
-On the command line: `resourcemon update` and, on Windows, `resourcemon update --install`. Copies built from source never ask
-by themselves.
+installed before you press "Install and restart" under Help, "About ResourceMon". On Windows and a Mac, the update is installed only if
+ResourceMon signed it. On Linux, and on a Mac if the app is in a folder that you may not change, it opens the download page.
+Turn the daily question off under "Updates" in Preferences. On the command line: `resourcemon update` and, on Windows and a Mac,
+`resourcemon update --install`. Copies built from source never ask by themselves.
 
 ### Logs
 

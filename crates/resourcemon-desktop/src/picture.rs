@@ -101,9 +101,7 @@ mod tests {
     fn pictures_are_copied_smaller_and_deleted_by_name_only() {
         let folder = tempfile::tempdir().unwrap();
         let original = folder.path().join("wide.png");
-        DynamicImage::new_rgba8(4_000, 1_000)
-            .save(&original)
-            .unwrap();
+        DynamicImage::new_rgba8(2_400, 600).save(&original).unwrap();
         let store = folder.path().join("store");
         let name = import(&original, &store).unwrap();
         assert!(is_stored(&name), "{name}");

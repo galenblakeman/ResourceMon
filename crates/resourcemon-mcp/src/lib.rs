@@ -1491,7 +1491,9 @@ mod tests {
     impl Client {
         async fn new(folder: &Path) -> Self {
             let (near, far) = tokio::io::duplex(1 << 20);
-            let live = Live::new(|| Fake(0));
+            let mut live = Live::new(|| Fake(0));
+            // Its readings are scripted, so they need no whole second between them.
+            live.interval = Duration::from_millis(250);
             let server = Server::new(live, Some(folder.join("settings.toml")), None);
             tokio::spawn(async move {
                 let transport = tokio::io::split(far);

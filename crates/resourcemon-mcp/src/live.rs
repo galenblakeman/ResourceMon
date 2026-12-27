@@ -61,6 +61,8 @@ fn is_old(snapshot: &Snapshot) -> bool {
 
 pub struct Live<F> {
     create: F,
+    /// Time between two readings. Only tests change it.
+    pub interval: Duration,
     idle: Duration,
     running: Arc<Mutex<Option<Running>>>,
     /// Goes on when collecting starts again.
@@ -75,6 +77,7 @@ where
     pub fn new(create: F) -> Self {
         Self {
             create,
+            interval: INTERVAL,
             idle: IDLE,
             running: Arc::default(),
             recent: Arc::new(Lock::new(Recent::new(INTERVAL))),
@@ -130,7 +133,7 @@ where
             if to - from >= f64::from(seconds) - 0.1 {
                 return Ok((latest, (from, to)));
             }
-            sleep(Duration::from_millis(250)).await;
+            sleep(self.interval / 4).await;
             let snapshot = self.snapshot().await?;
             if snapshot.system.elapsed != latest.system.elapsed {
                 each(elapsed(), &snapshot);
@@ -141,11 +144,11 @@ where
 
     fn start(&self) -> Result<Running, String> {
         let create = self.create.clone();
-        let sampler = Sampler::start(INTERVAL, create, || {});
-        let (running, idle) = (self.running.clone(), self.idle);
+        let sampler = Sampler::start(self.interval, create, || {});
+        let (running, interval, idle) = (self.running.clone(), self.interval, self.idle);
         tokio::spawn(async move {
             loop {
-                sleep(INTERVAL).await;
+                sleep(interval).await;
                 let mut place = running.lock().await;
                 let Some(present) = &mut *place else { return };
                 // Also keeps the queue of the sampler empty.
@@ -181,6 +184,18 @@ mod tests {
 
     use super::*;
 
+    /// The scripted collectors need no whole second between two readings.
+    const FAST: Duration = Duration::from_millis(250);
+
+    /// Waits until one collector ended, at most for `longest`.
+    async fn one_ended(ended: &AtomicU32, longest: Duration) {
+        let started = Instant::now();
+        while ended.load(Ordering::SeqCst) == 0 && started.elapsed() < longest {
+            sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(ended.load(Ordering::SeqCst), 1);
+    }
+
     struct Counted(u32, Arc<AtomicU32>);
 
     impl Collector for Counted {
@@ -211,7 +226,7 @@ mod tests {
             counts.0.fetch_add(1, Ordering::SeqCst);
             Counted(0, counts.1.clone())
         });
-        live.idle = Duration::from_millis(500);
+        (live.interval, live.idle) = (FAST, FAST / 2);
         let (first, second) = tokio::join!(live.snapshot(), live.snapshot());
         assert!(
             first.unwrap().system.elapsed >= 2.0,
@@ -219,8 +234,7 @@ mod tests {
         );
         assert!(second.is_ok());
         assert_eq!(started.load(Ordering::SeqCst), 1);
-        sleep(Duration::from_millis(2_200)).await;
-        assert_eq!(ended.load(Ordering::SeqCst), 1);
+        one_ended(&ended, Duration::from_millis(2_200)).await;
         // It starts again, and its seconds go on in the history.
         let mut seen = Vec::new();
         let each = |elapsed, _: &Snapshot| seen.push(elapsed);
@@ -242,7 +256,8 @@ mod tests {
                 snapshot
             }
         }
-        let live = Live::new(|| Waited(0));
+        let mut live = Live::new(|| Waited(0));
+        live.interval = FAST;
         assert_eq!(live.snapshot().await.unwrap().system.elapsed, 4.0);
     }
 
@@ -251,7 +266,7 @@ mod tests {
         let ended = Arc::new(AtomicU32::new(0));
         let count = ended.clone();
         let mut live = Live::new(move || Counted(0, count.clone()));
-        live.idle = Duration::from_millis(1_500);
+        (live.interval, live.idle) = (FAST, FAST * 3 / 2);
         live.snapshot().await.unwrap();
         let rule = recent::rule("cpu", Some(90.0), 1, "", &[]).unwrap();
         let folder = std::env::temp_dir().join("resourcemon-no-such-folder");
@@ -269,11 +284,10 @@ mod tests {
         )
         .unwrap();
         live.recent(|recent| recent.start_watch(watch)).unwrap();
-        sleep(Duration::from_millis(3_500)).await;
+        sleep(FAST * 7 / 2).await;
         assert_eq!(ended.load(Ordering::SeqCst), 0);
         live.recent(|recent| recent.stop_watch("stopped"));
-        sleep(Duration::from_millis(1_500)).await;
-        assert_eq!(ended.load(Ordering::SeqCst), 1);
+        one_ended(&ended, Duration::from_millis(1_500)).await;
     }
 
     #[tokio::test]

@@ -1498,6 +1498,16 @@ mod tests {
         }
     }
 
+    /// Checks cases that need nothing of each other on threads of their own, because drawing takes long in tests.
+    fn side_by_side<T: Send>(cases: impl IntoIterator<Item = T>, check: impl Fn(T) + Sync) {
+        let check = &check;
+        std::thread::scope(|scope| {
+            for case in cases {
+                scope.spawn(move || check(case));
+            }
+        });
+    }
+
     /// Runs the app on `snapshots`, all of which arrive before it is returned.
     fn harness(snapshots: Vec<Snapshot>) -> Harness<'static, App> {
         harness_in(Store::open(None), snapshots)
@@ -1560,7 +1570,8 @@ mod tests {
 
     #[test]
     fn the_dashboard_works_at_every_size_and_with_every_gauge() {
-        for snapshots in [vec![empty()], vec![full(0.0, vec![]), full(1.0, vec![])]] {
+        let all = [vec![empty()], vec![full(0.0, vec![]), full(1.0, vec![])]];
+        side_by_side(all, |snapshots| {
             let mut harness = harness(snapshots);
             let settings = Settings {
                 theme: Theme::Copper,
@@ -1583,7 +1594,7 @@ mod tests {
                     assert_eq!(gauges.count(), 1, "{name}");
                 }
             }
-        }
+        });
     }
 
     #[test]
@@ -1636,37 +1647,36 @@ mod tests {
 
     #[test]
     fn every_chart_works_at_every_size() {
-        for snapshots in [
-            vec![empty()],
-            (0..5)
-                .map(|at| {
-                    full(
-                        at.into(),
-                        vec![process(1, "alpha", 5.0), process(2, "b", 1.0)],
-                    )
-                })
-                .collect(),
-        ] {
+        let busy = |at: u32| {
+            let processes = vec![process(1, "alpha", 5.0), process(2, "b", 1.0)];
+            full(at.into(), processes)
+        };
+        let cases = ChartKind::ALL
+            .into_iter()
+            .flat_map(|chart| [(chart, 0), (chart, 5)]);
+        side_by_side(cases, |((kind, name, _), readings)| {
+            let snapshots = match readings {
+                0 => vec![empty()],
+                _ => (0..readings).map(busy).collect(),
+            };
             let mut harness = harness(snapshots);
-            for (kind, name, _) in ChartKind::ALL {
-                for focus in [
-                    Resource::Cpu,
-                    Resource::Memory,
-                    Resource::Disk,
-                    Resource::Network,
-                    Resource::Gpu,
-                ] {
-                    let settings = &mut harness.state_mut().store.settings;
-                    settings.chart = kind;
-                    settings.chart_focus = focus;
-                    for size in [[600.0, 480.0], [1_000.0, 860.0], [2_000.0, 300.0]] {
-                        harness.set_size(size.into());
-                        harness.run();
-                        harness.get_by_label_contains(&format!("Chart of the last 2 min: {name}"));
-                    }
+            for focus in [
+                Resource::Cpu,
+                Resource::Memory,
+                Resource::Disk,
+                Resource::Network,
+                Resource::Gpu,
+            ] {
+                let settings = &mut harness.state_mut().store.settings;
+                settings.chart = kind;
+                settings.chart_focus = focus;
+                for size in [[600.0, 480.0], [1_000.0, 860.0], [2_000.0, 300.0]] {
+                    harness.set_size(size.into());
+                    harness.run();
+                    harness.get_by_label_contains(&format!("Chart of the last 2 min: {name}"));
                 }
             }
-        }
+        });
     }
 
     #[test]
@@ -1810,10 +1820,10 @@ mod tests {
 
     #[test]
     fn themes_with_a_design_of_their_own_keep_every_choice() {
-        let mut harness = harness(vec![full(0.0, vec![process(1, "one", 1.0)])]);
         let themes = [Theme::Orbital, Theme::Helix, Theme::Photon, Theme::Lcars];
         let others = [Theme::Phosphor, Theme::Candy, Theme::Porcelain];
-        for theme in themes.into_iter().chain(others) {
+        side_by_side(themes.into_iter().chain(others), |theme| {
+            let mut harness = harness(vec![full(0.0, vec![process(1, "one", 1.0)])]);
             harness.state_mut().store.settings.theme = theme;
             let settings = harness.state().store.settings.clone();
             theme::select(&harness.ctx, &settings, &Surroundings::default());
@@ -1842,7 +1852,7 @@ mod tests {
                     harness.run();
                 }
             }
-        }
+        });
     }
 
     #[test]

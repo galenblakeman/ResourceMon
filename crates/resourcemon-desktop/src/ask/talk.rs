@@ -492,15 +492,20 @@ mod tests {
     #[test]
     fn nothing_is_sent_that_the_user_did_not_allow() {
         let answers = || vec![call(), claude_text("I cannot tell.", "end_turn")];
-        let (events, requests) = ask(Data::Review, answers(), |readings| {
-            assert!(readings[0].result.contains("busy.exe"));
-            false
+        // Each reads for a second, so side by side.
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let (_, requests) = ask(Data::Review, answers(), |_| true);
+                assert!(requests[1].to_string().contains("busy.exe"));
+            });
+            let (events, requests) = ask(Data::Review, answers(), |readings| {
+                assert!(readings[0].result.contains("busy.exe"));
+                false
+            });
+            assert!(!requests[1].to_string().contains("busy.exe"));
+            assert!(requests[1].to_string().contains("did not allow"));
+            assert!(done(&events).readings.is_empty());
         });
-        assert!(!requests[1].to_string().contains("busy.exe"));
-        assert!(requests[1].to_string().contains("did not allow"));
-        assert!(done(&events).readings.is_empty());
-        let (_, requests) = ask(Data::Review, answers(), |_| true);
-        assert!(requests[1].to_string().contains("busy.exe"));
     }
 
     #[test]

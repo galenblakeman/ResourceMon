@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use eframe::egui::{
-    Align, Area, Context, Event, Frame, Id, LayerId, Layout, Order, Pos2, Rect, RichText, Stroke,
-    StrokeKind, Ui, Vec2, pos2, vec2,
+    Align, Area, Context, Event, Frame, Id, Key, LayerId, Layout, Modifiers, Order, Pos2, Rect,
+    RichText, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 use resourcemon_monitor::Resource;
@@ -12,6 +12,7 @@ use resourcemon_monitor::Resource;
 use crate::{
     activity::Tab,
     chart::ChartKind,
+    history,
     lang::{mark, tr},
     pictures,
     settings::Settings,
@@ -34,6 +35,8 @@ pub enum Place {
     Search,
     Rows,
     Menus,
+    /// What the shown tab of the History window is about.
+    InHistory,
 }
 
 /// The tours in the order of the Help menu, as in WinMon.
@@ -67,6 +70,8 @@ pub struct Step {
     pub chart: Option<ChartKind>,
     /// The list to show meanwhile.
     pub tab: Option<Tab>,
+    /// The tab of the History window that it is about.
+    pub history: Option<history::Tab>,
 }
 
 impl Step {
@@ -77,6 +82,14 @@ impl Step {
             text,
             chart: None,
             tab: None,
+            history: None,
+        }
+    }
+
+    fn in_history(tab: history::Tab, title: &'static str, text: &'static str) -> Self {
+        Self {
+            history: Some(tab),
+            ..Self::new(Place::InHistory, title, text)
         }
     }
 
@@ -119,8 +132,8 @@ pub fn steps(topic: Topic) -> Vec<Step> {
             "Find peaks and compare the time before and after them. Longer trends and saved incidents are here too.",
         ),
     );
-    let saved = Step::new(
-        Place::History,
+    let saved = Step::in_history(
+        history::Tab::Incidents,
         mark("Saved incidents"),
         mark(
             "Open a saved incident to review what was recorded. The list can be empty if you have no saved captures.",
@@ -214,15 +227,15 @@ pub fn steps(topic: Topic) -> Vec<Step> {
         ],
         Topic::History => vec![
             history,
-            Step::new(
-                Place::History,
+            Step::in_history(
+                history::Tab::Detailed,
                 mark("Find peak"),
                 mark(
                     "Select Find peak to jump to the highest reading for the selected resource. Compare the readings before, during, and after that moment.",
                 ),
             ),
-            Step::new(
-                Place::History,
+            Step::in_history(
+                history::Tab::Trends,
                 mark("Longer trends"),
                 mark(
                     "Choose 24 hours or 7 days to see the longer trends that ResourceMon has recorded.",
@@ -250,7 +263,7 @@ pub fn steps(topic: Topic) -> Vec<Step> {
             ];
             // Only the service for Windows counts it.
             if cfg!(windows) {
-                steps.push(Step::new(Place::History, mark("Disk use by program"), mark("A saved incident can tell which programs used a disk. This needs the optional background service.")));
+                steps.push(Step::in_history(history::Tab::Incidents, mark("Disk use by program"), mark("A saved incident can tell which programs used a disk. This needs the optional background service.")));
             }
             steps
         }
@@ -292,7 +305,7 @@ pub fn found(ctx: &Context, place: Place) -> bool {
 
 pub struct Tour {
     steps: Vec<Step>,
-    step: usize,
+    pub step: usize,
     /// The chart and the list from before.
     before: (ChartKind, Resource, Tab),
     /// What this tour chose. Whatever the user chose since then stays.
@@ -306,6 +319,14 @@ pub struct Tour {
     playing: bool,
     /// When the time of this step began.
     since: Option<f64>,
+    /// Whether another step was chosen that is not prepared yet.
+    pub moved: bool,
+    /// Whether the user has seen or closed it.
+    pub over: bool,
+    /// What the History window showed before a step was about it, or `Some(None)` if it was closed.
+    pub history: Option<Option<history::Tab>>,
+    /// Whether the card is in the History window.
+    pub in_history: bool,
 }
 
 impl Tour {
@@ -325,13 +346,21 @@ impl Tour {
             fresh: true,
             playing: true,
             since: None,
+            moved: false,
+            over: false,
+            history: None,
+            in_history: false,
         };
         tour.prepare(settings);
         tour
     }
 
+    pub fn step(&self) -> &Step {
+        &self.steps[self.step]
+    }
+
     /// Shows the chart and the list that the step is about.
-    fn prepare(&mut self, settings: &mut Settings) {
+    pub fn prepare(&mut self, settings: &mut Settings) {
         let step = &self.steps[self.step];
         if let Some(kind) = step.chart {
             settings.show_chart(kind, Resource::Cpu);
@@ -356,8 +385,14 @@ impl Tour {
         settings.activity_collapsed |= activity;
     }
 
-    /// Returns whether it goes on.
-    pub fn show(&mut self, ui: &Ui, settings: &mut Settings) -> bool {
+    /// Lets the key end it, in the window that has the card.
+    pub fn escape(&mut self, ctx: &Context) {
+        let free = !eframe::egui::Popup::is_any_open(ctx);
+        self.over |= free && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+    }
+
+    /// Shows the card beside what it is about.
+    pub fn show(&mut self, ui: &Ui) {
         let count = self.steps.len();
         let step = &self.steps[self.step];
         let (place, title) = (step.place, step.title);
@@ -382,7 +417,7 @@ impl Tour {
         // As it was in the last frame.
         let size = ctx.memory(|memory| memory.area_rect(card));
         let size = size.map_or(vec2(WIDTH, 140.0), |rect| rect.size());
-        let (mut go, mut open) = (0, true);
+        let mut go = 0;
         let last = self.step + 1 == count;
         self.playing &= !last;
         if self.playing && self.since.is_some() && used(ctx, card) {
@@ -440,7 +475,7 @@ impl Tour {
                         }
                         if !last && drawn_button(ui, true, tr("Close"), pictures::cancel).clicked()
                         {
-                            open = false;
+                            self.over = true;
                         }
                     });
                 });
@@ -460,15 +495,17 @@ impl Tour {
         }
         if go != 0 {
             let step = self.step.saturating_add_signed(go);
-            open &= step < count;
-            if open {
+            if step < count {
                 self.step = step;
-                self.prepare(settings);
+                self.moved = true;
+            } else {
+                self.over = true;
             }
             self.since = None;
+        }
+        if go != 0 || self.over {
             ctx.request_repaint();
         }
-        open
     }
 }
 

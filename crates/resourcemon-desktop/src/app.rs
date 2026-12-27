@@ -410,9 +410,7 @@ impl App {
     }
 
     fn start_tour(&mut self, topic: Topic) {
-        if let Some(tour) = self.tour.take() {
-            tour.end(&mut self.store.settings);
-        }
+        self.end_tour();
         self.tour = Some(Tour::new(topic, &mut self.store.settings));
     }
 
@@ -668,15 +666,50 @@ impl App {
     }
 
     fn show_tour(&mut self, ui: &Ui) {
-        let ctx = ui.ctx();
-        let Some(tour) = &mut self.tour else { return };
-        let free = !egui::Popup::is_any_open(ctx);
-        let escape = free && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
-        if self.store.settings.compact || escape || !tour.show(ui, &mut self.store.settings) {
-            let tour = self.tour.take();
-            tour.into_iter()
-                .for_each(|tour| tour.end(&mut self.store.settings));
+        // Before the card is drawn, which is in one window at a time.
+        self.lead_tour(ui.ctx());
+        if let Some(tour) = self.tour.as_mut().filter(|tour| !tour.in_history) {
+            tour.escape(ui.ctx());
+            tour.show(ui);
         }
+    }
+
+    /// Shows what the next step is about, or ends the tour.
+    fn lead_tour(&mut self, ctx: &egui::Context) {
+        let Some(mut tour) = self.tour.take() else {
+            return;
+        };
+        let over = tour.over || self.store.settings.compact;
+        if !over && std::mem::take(&mut tour.moved) {
+            tour.prepare(&mut self.store.settings);
+            let tab = tour.step().history;
+            let was_there = std::mem::replace(&mut tour.in_history, tab.is_some());
+            if tab.is_some() && !was_there {
+                let before = self.history.as_ref().map(|history| history.tab);
+                tour.history.get_or_insert(before);
+                self.open_history(ctx);
+            } else if tab.is_none() && was_there {
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
+            }
+            if let (Some(history), Some(tab)) = (&mut self.history, tab) {
+                history.tab = tab;
+            }
+        }
+        self.tour = Some(tour);
+        if over {
+            self.end_tour();
+        }
+    }
+
+    /// Puts back what the tour changed.
+    fn end_tour(&mut self) {
+        let Some(tour) = self.tour.take() else { return };
+        match (tour.history, &mut self.history) {
+            (Some(None), _) => self.history = None,
+            (Some(Some(tab)), Some(history)) => history.tab = tab,
+            _ => {}
+        }
+        tour.end(&mut self.store.settings);
     }
 
     /// Without menus in the window, the row is there only for a new version.
@@ -1163,7 +1196,14 @@ impl App {
             return;
         };
         history.can_ask = self.can_ask();
-        let open = history.show(ctx, &self.around_history());
+        let mut tour = self.tour.take();
+        let inside = tour.as_mut().filter(|tour| tour.in_history);
+        let open = history.show(ctx, &self.around_history(), inside);
+        if let Some(tour) = tour.as_mut().filter(|tour| tour.in_history && !open) {
+            tour.over = true;
+            ctx.request_repaint();
+        }
+        self.tour = tour;
         if let Some(question) = history.asked.take() {
             self.ask.suggest(question);
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
@@ -1379,13 +1419,11 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.end_tour();
         let (history, info) = (&self.readings.history, &self.readings.info);
         self.captures.close(history);
         self.ask.receive();
         self.ask.stop();
-        if let Some(tour) = self.tour.take() {
-            tour.end(&mut self.store.settings);
-        }
         self.keeper
             .close(history, info, &self.store.settings.monitoring);
         self.store.save();
@@ -4339,12 +4377,19 @@ mod tests {
                 assert!(step.chart.is_none_or(|kind| kind == settings.chart));
                 assert!(step.tab.is_none_or(|tab| tab == settings.activity));
                 assert!(tour::found(&harness.ctx, step.place), "{:?}", step.place);
+                let shown = harness.state().history.as_ref().map(|history| history.tab);
+                assert_eq!(shown, step.history, "{name} {index}");
                 let last = index + 1 == count;
-                harness
-                    .get_by_label(if last { "Finish" } else { "Next" })
-                    .click();
+                // The History window has a button with this name too.
+                let progress = format!("{} of {count}", index + 1);
+                let row = harness.get_by_label(&progress).rect().center();
+                let buttons = harness.get_all_by_label(if last { "Finish" } else { "Next" });
+                let away = |node: &egui_kittest::Node<'_>| (node.rect().center().y - row.y).abs();
+                let button = buttons.min_by(|a, b| away(a).total_cmp(&away(b)));
+                button.unwrap().click_accesskit();
                 harness.run();
             }
+            assert!(harness.state().history.is_none(), "{name}");
             assert!(harness.state().tour.is_none(), "{name}");
             let settings = &harness.state().store.settings;
             assert!(settings.chart_collapsed, "{name}");
@@ -4398,6 +4443,35 @@ mod tests {
         assert!(harness.query_by_label("Play tour").is_none(), "the end");
         wait(&mut harness, 60.0);
         harness.get_by_label("5 of 5");
+    }
+
+    #[test]
+    fn a_tour_leaves_an_open_history_window_as_it_was() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let ctx = harness.ctx.clone();
+        let tab = |harness: &Harness<'_, App>| {
+            let history = harness.state().history.as_ref();
+            history.map(|history| history.tab)
+        };
+        harness.state_mut().open_history(&ctx);
+        for escape in [true, false] {
+            harness.state_mut().start_tour(Topic::History);
+            let tour = harness.state_mut().tour.as_mut().unwrap();
+            (tour.moved, tour.step) = (true, 3);
+            harness.run();
+            assert_eq!(tab(&harness), Some(history::Tab::Incidents));
+            harness.get_by_label("4 of 4");
+            if escape {
+                // It ends the tour and not the window.
+                harness.key_press(Key::Escape);
+            } else {
+                harness.get_by_label("Finish").click();
+            }
+            harness.run();
+            assert!(harness.state().tour.is_none());
+            assert_eq!(tab(&harness), Some(history::Tab::Detailed));
+        }
     }
 
     #[test]

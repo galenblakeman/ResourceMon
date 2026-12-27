@@ -29,6 +29,7 @@ use crate::{
     resources::{Devices, Resource},
     settings::Settings,
     theme,
+    tour::{self, Tour},
     trends::TrendView,
     widgets::{
         Draw, announced, chosen, drawn_button, picture_button, row_item, row_lines, select, tab,
@@ -46,7 +47,7 @@ const COMPARED: usize = 10;
 const NEARBY: f64 = 30.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
+pub enum Tab {
     Detailed,
     Trends,
     Reliability,
@@ -83,7 +84,7 @@ pub struct HistoryWindow {
     /// Whether Ask AI can be asked, and a question for it.
     pub can_ask: bool,
     pub asked: Option<String>,
-    tab: Tab,
+    pub tab: Tab,
     history: History,
     info: Arc<SystemInfo>,
     devices: Devices,
@@ -342,12 +343,21 @@ impl HistoryWindow {
     }
 
     /// Shows the window. Returns whether it stays open.
-    pub fn show(&mut self, ctx: &Context, around: &Around<'_>) -> bool {
+    /// `tour` is one whose step is about this window. Returns whether the window stays open.
+    pub fn show(
+        &mut self,
+        ctx: &Context,
+        around: &Around<'_>,
+        mut tour: Option<&mut Tour>,
+    ) -> bool {
         self.receive();
         let title = tr("ResourceMon History");
         let id = ViewportId::from_hash_of("history");
         dialog::show(ctx, id, title, [1_000.0, 760.0], SMALLEST, |ui| {
             let palette = theme::palette(ui);
+            if let Some(tour) = &mut tour {
+                tour.escape(ui.ctx());
+            }
             let escape = ui.input(|input| input.key_pressed(Key::Escape))
                 && !eframe::egui::Popup::is_any_open(ui.ctx());
             let mut open = !escape && !ui.input(told_to_close);
@@ -381,6 +391,9 @@ impl HistoryWindow {
                     Tab::Incidents => self.incidents(ui, around),
                 }
             });
+            if let Some(tour) = &mut tour {
+                tour.show(ui);
+            }
             open
         })
     }
@@ -518,7 +531,12 @@ impl HistoryWindow {
                 if tab_of == Tab::Reliability && !cfg!(windows) {
                     continue;
                 }
-                if tab(ui, name, self.tab == tab_of, 14.0).clicked() {
+                let tab = tab(ui, name, self.tab == tab_of, 14.0);
+                if self.tab == tab_of {
+                    // What the tab shows can be nearer.
+                    tour::place(ui.ctx(), tour::Place::InHistory, tab.rect);
+                }
+                if tab.clicked() {
                     self.tab = tab_of;
                 }
             }
@@ -538,7 +556,9 @@ impl HistoryWindow {
                 }
             });
             let some = !self.history.is_empty();
-            if drawn_button(ui, some, tr("Find peak"), pictures::peak).clicked() {
+            let peak = drawn_button(ui, some, tr("Find peak"), pictures::peak);
+            tour::place(ui.ctx(), tour::Place::InHistory, peak.rect);
+            if peak.clicked() {
                 self.find_peak();
             }
             for (name, draw, step) in [

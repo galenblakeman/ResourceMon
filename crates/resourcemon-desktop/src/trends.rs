@@ -22,7 +22,7 @@ use crate::{
     background::Task,
     export, format, pictures,
     resources::{Devices, Resource},
-    theme,
+    theme, tour,
     widgets::{QUARTERS, Unit, announced, drawn_button, labels_width, pointed, round_up, select},
 };
 use crate::{
@@ -132,7 +132,7 @@ impl TrendView {
             return None;
         };
         self.load(storage);
-        ui.horizontal(|ui| {
+        let choices = ui.horizontal(|ui| {
             let range = |days: i64| {
                 if days == 1 {
                     tr("Last 24 hours")
@@ -155,6 +155,7 @@ impl TrendView {
                 }
             });
         });
+        tour::place(ui.ctx(), tour::Place::InHistory, choices.response.rect);
         if !kept {
             let off =
                 tr("Trends are not recorded now. Turn them on in Preferences, under History.");

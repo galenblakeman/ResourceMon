@@ -23,7 +23,7 @@ use crate::{
     export, format, pictures,
     resources::{Devices, Resource},
     theme,
-    widgets::{QUARTERS, Unit, drawn_button, labels_width, pointed, round_up, select},
+    widgets::{QUARTERS, Unit, announced, drawn_button, labels_width, pointed, round_up, select},
 };
 use crate::{
     lang::{self, tr},
@@ -200,10 +200,10 @@ impl TrendView {
             Some(trend) => describe(trend, part),
             None => tr("Select a minute to see its readings.").into(),
         };
-        ui.label(line);
+        announced(&ui.label(line));
         self.answers(ui);
         if let Some(message) = &self.message {
-            ui.label(RichText::new(message).weak());
+            announced(&ui.label(RichText::new(message).weak()));
         }
         open
     }

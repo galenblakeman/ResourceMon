@@ -30,7 +30,10 @@ use crate::{
     settings::Settings,
     theme,
     trends::TrendView,
-    widgets::{Draw, chosen, drawn_button, picture_button, row_lines, select, tab, told_to_close},
+    widgets::{
+        Draw, announced, chosen, drawn_button, picture_button, row_item, row_lines, select, tab,
+        told_to_close,
+    },
 };
 use crate::{lang::tr, tf};
 
@@ -501,7 +504,7 @@ impl HistoryWindow {
         };
         ui.label(RichText::new(coverage).weak());
         if let Some(problem) = around.storage.and_then(Storage::notice) {
-            ui.label(RichText::new(problem).color(theme::palette(ui).critical));
+            announced(&ui.label(RichText::new(problem).color(theme::palette(ui).critical)));
         }
         ui.horizontal(|ui| {
             for (tab_of, name) in [
@@ -612,7 +615,7 @@ impl HistoryWindow {
         let time = sample.time;
         let when = time.map_or_else(|| tr("The chosen moment").into(), format::date_and_time);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&when).font(theme::semibold(14.0)));
+            announced(&ui.label(RichText::new(&when).font(theme::semibold(14.0))));
             // A file can come from another computer.
             if self.can_ask
                 && self.file.is_none()
@@ -816,7 +819,7 @@ impl HistoryWindow {
                             }
                         };
                     row.col(|ui| {
-                        ui.add(Label::new(name).truncate());
+                        ui.add(Label::new(&name).truncate());
                     });
                     for index in 0..3 {
                         row.col(|ui| {
@@ -825,6 +828,14 @@ impl HistoryWindow {
                     }
                     row.col(|ui| {
                         ui.with_layout(right, |ui| ui.label(change(periods, text)));
+                    });
+                    row_item(&row.response(), None, &name, || {
+                        vec![
+                            (tr("Before"), mean(periods, 0, text)),
+                            (tr("During"), mean(periods, 1, text)),
+                            (tr("After"), mean(periods, 2, text)),
+                            (tr("Change"), change(periods, text)),
+                        ]
                     });
                     lines.push(row.response().rect.bottom());
                 });
@@ -1047,6 +1058,10 @@ fn disk_users(ui: &mut Ui, used: Option<&DiskUse>) {
                         ui.with_layout(right, |ui| ui.label(format::rate(Some(*value))));
                     });
                 }
+                row_item(&row.response(), None, name, || {
+                    let rate = |value: &f64| format::rate(Some(*value));
+                    vec![(tr("Read"), rate(read)), (tr("Write"), rate(write))]
+                });
                 lines.push(row.response().rect.bottom());
             });
         });
@@ -1172,7 +1187,7 @@ mod tests {
         );
         harness.run_steps(3);
         for label in ["copy.exe", "Others", "Whole disk"] {
-            harness.get_by_label(label);
+            harness.get_by_role_and_label(eframe::egui::Role::ListItem, label);
         }
         assert_eq!(
             harness.query_all_by_label(&format::rate(Some(1e6))).count(),

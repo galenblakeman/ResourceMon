@@ -40,7 +40,8 @@ use crate::{
     tray,
     updates::Updates,
     widgets::{
-        self, Check, Draw, drawn_button, page_row, picture_button, tab, tinted, told_to_close,
+        self, Check, Draw, announced, drawn_button, page_row, picture_button, tab, tinted,
+        told_to_close,
     },
 };
 use crate::{
@@ -1206,7 +1207,7 @@ impl Preferences {
         );
         if let Some(notice) = &self.notice {
             ui.add_space(12.0);
-            ui.label(RichText::new(notice).color(theme::palette(ui).critical));
+            announced(&ui.label(RichText::new(notice).color(theme::palette(ui).critical)));
         }
     }
 

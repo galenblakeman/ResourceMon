@@ -28,8 +28,8 @@ use crate::{
     theme,
     tour::{self, Place},
     widgets::{
-        Check, Draw, as_block, block, choose, chosen, collapse, dialog_open, icon_button,
-        magnifier, picture_button, search_button, tab,
+        Check, Draw, announced, as_block, block, choose, chosen, collapse, dialog_open,
+        icon_button, magnifier, picture_button, search_button, tab,
     },
 };
 use crate::{lang::tr, tf};
@@ -491,7 +491,10 @@ impl App {
                     let button = picture_button(ui, pause, picture, [false; 3]);
                     toggled |= button.on_hover_text(hint).clicked();
                 }
-                ui.add(egui::Label::new(RichText::new(status).small()).truncate());
+                if !status.is_empty() {
+                    let status = egui::Label::new(RichText::new(status).small());
+                    announced(&ui.add(status.truncate()));
+                }
             });
         });
         let history = &mut self.readings.history;

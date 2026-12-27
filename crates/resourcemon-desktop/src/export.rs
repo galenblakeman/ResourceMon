@@ -15,7 +15,7 @@ use crate::{
     dialog, format, pictures,
     resources::Devices,
     settings, theme,
-    widgets::drawn_button,
+    widgets::{announced, drawn_button},
 };
 use crate::{
     lang::{self, tr},
@@ -147,7 +147,7 @@ impl Export {
             ui.label(RichText::new(note).small().weak());
         }
         if let Some(message) = &self.message {
-            ui.label(RichText::new(message).color(theme::palette(ui).critical));
+            announced(&ui.label(RichText::new(message).color(theme::palette(ui).critical)));
         }
         let mut open = true;
         ui.horizontal(|ui| {

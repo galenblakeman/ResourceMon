@@ -601,6 +601,33 @@ pub fn collapse(ui: &mut Ui, [show, hide]: [&str; 2], collapsed: &mut bool, upwa
     }
 }
 
+/// Makes screen readers say this text by themselves when it changes. Not for texts that change with every reading.
+pub fn announced(response: &Response) {
+    let live = |node: &mut egui::accesskit::Node| node.set_live(egui::accesskit::Live::Polite);
+    response.ctx.accesskit_node_builder(response.id, live);
+}
+
+/// Tells screen readers that a row of a table is one item, and whether it is selected if it can be. `readings` are its
+/// columns, each with a name and a value.
+pub fn row_item<'a>(
+    row: &Response,
+    selected: Option<bool>,
+    name: &str,
+    readings: impl FnOnce() -> Vec<(&'a str, String)>,
+) {
+    row.widget_info(|| WidgetInfo::labeled(Role::ListItem, true, name));
+    row.ctx.accesskit_node_builder(row.id, |node| {
+        if let Some(selected) = selected {
+            node.set_selected(selected);
+        }
+        let readings = readings().into_iter();
+        let readings: Vec<_> = readings
+            .map(|(name, value)| format!("{name} {value}"))
+            .collect();
+        node.set_description(readings.join(", "));
+    });
+}
+
 /// Draws a line below each row of a table, given the area where it scrolls and the lower edge of each row.
 pub fn row_lines(ui: &Ui, table: Rect, rows: &[f32]) {
     lines_below(ui, table, rows, theme::palette(ui).border);
@@ -795,7 +822,7 @@ pub fn actions_strip(ui: &mut Ui, title: &str, details: &str, hidden: &mut bool)
             actions_switch(ui, hidden);
             let text = RichText::new(format!("{title}  ·  {details}")).small();
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add(Label::new(text).truncate());
+                announced(&ui.add(Label::new(text).truncate()));
             });
         });
     });
@@ -907,9 +934,10 @@ impl Icons {
                 if let Some((status, color)) = status {
                     ui.horizontal(|ui| named_badge(ui, name, status, color));
                 } else {
-                    ui.add(name);
+                    announced(&ui.add(name));
                 }
-                ui.add(Label::new(RichText::new(details).small().weak()).truncate());
+                let details = Label::new(RichText::new(details).small().weak());
+                announced(&ui.add(details.truncate()));
             });
         });
     }
@@ -923,10 +951,11 @@ fn named_badge(ui: &mut Ui, name: Label, status: &str, color: Color32) {
     let spacing = ui.spacing().item_spacing.x;
     ui.scope(|ui| {
         ui.set_max_width((ui.available_width() - size.x - spacing).max(0.0));
-        ui.add(name);
+        announced(&ui.add(name));
     });
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, status));
+    announced(&response);
     let line = Stroke::new(1.0, color);
     let painter = ui.painter();
     painter.rect_stroke(rect, 4, line, egui::StrokeKind::Inside);

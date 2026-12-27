@@ -15,7 +15,7 @@ use crate::{
     format, pictures,
     resources::{Devices, Resource},
     theme,
-    widgets::{Check, Draw, choose, drawn_button, told_to_close},
+    widgets::{Check, Draw, announced, choose, drawn_button, told_to_close},
 };
 use crate::{lang::tr, tf};
 
@@ -169,7 +169,7 @@ impl PopOut {
                         ui.add(Label::new(title).truncate());
                         let ended = if self.running { "" } else { tr(" · Ended") };
                         let details = format!("{}{ended}", self.details);
-                        ui.add(Label::new(RichText::new(details).weak()).truncate());
+                        announced(&ui.add(Label::new(RichText::new(details).weak()).truncate()));
                     });
                 });
             });

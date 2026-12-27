@@ -28,7 +28,7 @@ use crate::{
     theme,
     trends::TREND_DAYS,
     widgets::{
-        Draw, button_width, chosen, drawn_button, expander, icon_button, menu_button,
+        Draw, announced, button_width, chosen, drawn_button, expander, icon_button, menu_button,
         picture_button,
     },
 };
@@ -399,7 +399,7 @@ impl AskPanel {
                         if self.talk.is_some() && self.review.is_none() && self.record.is_none() {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label(match &self.reads {
+                                let status = ui.label(match &self.reads {
                                     Some(tool) if tool == RECORD => {
                                         tr("Recording the incident…").into()
                                     }
@@ -408,6 +408,7 @@ impl AskPanel {
                                     }
                                     None => tr("Waiting for the model…").into(),
                                 });
+                                announced(&status);
                             });
                         }
                     });
@@ -525,7 +526,7 @@ impl AskPanel {
             ui.label(RichText::new(text).weak());
         }
         if let Some(problem) = &self.problem {
-            ui.colored_label(theme::palette(ui).critical, problem);
+            announced(&ui.colored_label(theme::palette(ui).critical, problem));
         }
         if self.asking {
             let name = around.ask.provider.name();

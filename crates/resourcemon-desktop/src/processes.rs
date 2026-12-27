@@ -30,7 +30,7 @@ use crate::{
     widgets::{
         Check, Icons, Ranked, actions_bar, actions_strip, actions_switch, choose, common_actions,
         default_button, dialog_open, drawn_button, filters, heading_notes, nothing_matches, pick,
-        pinned_background, pinned_note, row_lines, sort_heading,
+        pinned_background, pinned_note, row_item, row_lines, sort_heading,
     },
 };
 use crate::{
@@ -808,9 +808,8 @@ impl ProcessPage {
                     let members = row.members.iter().map(|index| &processes[*index]);
                     let process = face(members.clone()).unwrap_or(&processes[row.members[0]]);
                     let selected = self.selected.as_ref();
-                    line.set_selected(
-                        selected.is_some_and(|selected| selected.is(process, query.view)),
-                    );
+                    let selected = selected.is_some_and(|selected| selected.is(process, query.view));
+                    line.set_selected(selected);
                     line.col(|ui| {
                         if ranked.is_pinned(at) {
                             ui.visuals_mut().weak_text_color = Some(theme::palette(ui).header_weak);
@@ -843,6 +842,11 @@ impl ProcessPage {
                         });
                     }
                     let response = line.response();
+                    row_item(&response, Some(selected), &row_name(row, process), || {
+                        let columns = columns.iter();
+                        let value = |key: SortKey| usage_text(key, key.value(&row.usage));
+                        columns.map(|(key, name, _)| (tr(name), value(*key))).collect()
+                    });
                     lines.push(response.rect.bottom());
                     if ranked.is_pinned(at) {
                         pinned_area |= response.rect;
@@ -1212,7 +1216,15 @@ pub fn recorded(ui: &mut Ui, sample: &SystemSample, key: SortKey, when: &str) {
                         ui.with_layout(right, |ui| ui.label(value));
                     });
                 }
-                lines.push(line.response().rect.bottom());
+                let response = line.response();
+                row_item(&response, None, &title(app), || {
+                    let value = |key: SortKey| usage_text(key, app.value(key));
+                    let columns = columns.iter();
+                    columns
+                        .map(|(key, name, _)| (tr(name), value(*key)))
+                        .collect()
+                });
+                lines.push(response.rect.bottom());
             });
         });
     row_lines(ui, table.inner_rect, &lines);
@@ -1588,6 +1600,14 @@ pub fn open_location(path: &str) {
     };
     if let Err(error) = opened {
         tracing::warn!("file manager not opened: {error}");
+    }
+}
+
+/// What screen readers call a row.
+fn row_name(row: &Row, process: &ProcessSample) -> String {
+    match row.members.len() {
+        0 | 1 => format!("{} · PID {}", process.title(), process.key.pid),
+        count => format!("{} · {}", process.title(), tf!("{count} processes", count)),
     }
 }
 

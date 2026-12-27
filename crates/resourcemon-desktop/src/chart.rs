@@ -1533,7 +1533,7 @@ impl Plot<'_> {
                 } else {
                     color
                 };
-                painter.add(shaded(&line, bottom, [color, end]));
+                painter.add(self.palette.in_strips(shaded(&line, bottom, [color, end])));
             }
             if trace.look == Look::Band {
                 continue;

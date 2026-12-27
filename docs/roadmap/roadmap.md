@@ -266,8 +266,18 @@ Later that day the parts of a design became independent of each other, so that a
   its panels. Menus and dialogs have a soft shadow in Candy and Porcelain, which was not looked at.
 - `display` is a font for headings, tabs and the values of gauges. Crystal has Oxanium there and Midnight has Exo 2, with the
   font of the system for the rest.
-- `Alert` colors a gauge from 85% and from 95%, in the six themes that WinMon does not have, and in Light and Dark. In LCARS and Photon the bands or lines around the chart
+- `Alert` colors a gauge from 85% and from 95%. Since 27 December 2026 every theme has one, and a test keeps its colors apart from
+  those of the resources in the theme's own palette. In LCARS and Photon the bands or lines around the chart
   and the lists turn red too. Rates have no such level. Looked at with lower limits. High contrast has no alerts.
+
+A review of the interface in every theme led to more changes on 27 December 2026:
+
+- The gauges Orbit and Black hole are open at the bottom, as Rings is, so that a peak of 100% is not where 0% is. The peak of
+  Turbine is at the blade that it lit last.
+- Where the chart and the lists have less than 360 points together, only one of them is open. The button of the other one swaps
+  them, and both return in a higher window. A tour still shows both.
+- The keyboard focus is outlined on chips and on the cells of lists too, and on a selected page in the color of its text. The accent
+  color was the one behind it in five themes.
 
 On 27 December 2026 Singularity followed: warm light on black, Exo 2, round buttons, no grid, and names at the ends of lines
 that glow. It has two new parts, which other themes can use too:
@@ -276,6 +286,20 @@ that glow. It has two new parts, which other themes can use too:
   accent color of the theme.
 - The pattern `Stars`, a tile that is drawn once. Unlike the other patterns it also lies behind charts.
   The stars keep their places in the window. They are faint, because they are behind the text of the lists too.
+
+Later that day Corona and Solar Storm followed, two themes with an aurora behind the whole window: green rays around a point
+overhead, and pink curtains with green lower edges. Both have Exo 2, round buttons, no grid, and names at the ends of lines that glow.
+Their new parts can be used by other themes too:
+
+- The lights `Rays` and `Curtains`: one picture of 512 by 320 pixels, drawn when the theme is chosen and stretched over the window.
+  A test checks that no part of it is brighter than the highlight color, on which the contrast of text is checked. Names and
+  lines become lighter where they need it, whatever the chart palette. Alerts need less contrast there, or their red would be pale.
+- The gauges Corona, rays that light up around a ring, and Ribbon, a folded ribbon of light that gets longer. They have the accent
+  and the color of the GPU, and only the ring or the dot at the start has that of the resource. An alert colors all of it.
+- `strips` in `Lines`: the area below the first line is in upright strips.
+- Cost, with four release builds running at the same time for 40 seconds: 29 ms of processor time per second and 110 to 111 MB, as
+  with Singularity, against 29 ms and 106 MB with Dark.
+- Looked at on Windows only, and only in English. The example chart in Preferences has neither the sky nor the strips.
 
 ## Gauges to choose
 
@@ -290,6 +314,9 @@ second row where the window is too narrow, and the drawer below opens for both r
   begins with the one that suits its reading. Mirror needs two directions and Core map the processors: for other readings they are
   History bars and Honeycomb. Those with a number beside the drawing, as Orbit and Geiger have it, continue in a second row where
   the window is too narrow, for example beside Ask AI. They become Bowl only where two rows are too narrow as well.
+- Gauges are dragged to their place in that list, or moved with the arrows, which also work with keys. Rows change places during the
+  drag, and Escape puts the gauge back.
+- A right click on a gauge of the dashboard or of the compact view opens that list.
 - "Sync gauges" is on by default and gives all gauges the general style, so a new theme changes all of them. The styles of single
   gauges are kept and return when it is off.
 - A temperature has the color of a warning from the limit of its capture rule on, and that of a critical one ten degrees above.

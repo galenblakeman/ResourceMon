@@ -4,11 +4,15 @@ use std::{collections::HashMap, sync::Arc};
 
 use resourcemon_core::{App, SortKey, SystemSample};
 
-use crate::{Devices, Resource, Unit};
+use crate::{Devices, Resource, Unit, lang::tr};
 
 /// Averages over some samples. Everything is a percentage of a whole resource, so that resources can be compared.
 #[derive(Debug, Default, PartialEq)]
 pub struct Flow {
+    /// The resources asked for, but all disks are one: the I/O of a program does not tell which of them it uses.
+    pub resources: Vec<Resource>,
+    /// What each resource is called here.
+    pub names: Vec<String>,
     /// How much of each resource was in use. `None` if no sample tells it as a percentage.
     pub levels: Vec<Option<f64>>,
     /// The part of each resource that each program had, the busiest program first. The parts of a resource add up to
@@ -22,11 +26,28 @@ impl Flow {
         resources: &[Resource],
         samples: impl Iterator<Item = &'a SystemSample>,
     ) -> Self {
+        let is_disk = |one: &Resource| matches!(one, Resource::Disk(_));
+        let resources = resources.iter().copied();
+        let disks: Vec<Resource> = resources.clone().filter(is_disk).collect();
+        let several = disks.len() > 1;
+        let resources = resources.filter(|one| !disks.iter().skip(1).any(|disk| disk == one));
+        let resources: Vec<Resource> = resources.collect();
+        let names = resources.iter().map(|one| match one {
+            Resource::Disk(_) if several => tr("Disk").into(),
+            _ => devices.name(*one),
+        });
+        let names = names.collect();
         let mut levels = vec![(0.0, 0_u32); resources.len()];
         let mut programs: HashMap<&Arc<str>, Vec<f64>> = HashMap::new();
         for sample in samples {
             for (index, resource) in resources.iter().enumerate() {
-                let level = devices.value(*resource, sample);
+                let level = if several && is_disk(resource) {
+                    // The busiest one, so that an idle disk does not hide it.
+                    let levels = disks.iter().filter_map(|one| devices.value(*one, sample));
+                    levels.reduce(f64::max)
+                } else {
+                    devices.value(*resource, sample)
+                };
                 let network = *resource == Resource::Network;
                 // A network has a rate, which is a part of the speed of its link.
                 let scale = if network {
@@ -85,6 +106,8 @@ impl Flow {
         });
         let mean = |(sum, count): (f64, u32)| (count > 0).then(|| sum / f64::from(count));
         Self {
+            resources,
+            names,
             levels: levels.into_iter().map(mean).collect(),
             programs,
         }
@@ -221,6 +244,51 @@ mod tests {
         let mut alone = with(&[]);
         alone.apps = sample(0.0, &[("a", 1.0, 1, 1.0)]).apps;
         assert_eq!(flow(&[alone]).levels[3], None);
+    }
+
+    #[test]
+    fn several_disks_are_one_as_busy_as_the_busiest() {
+        let disk = |id: &str, active| DiskSample {
+            id: id.into(),
+            active,
+            ..Default::default()
+        };
+        let with = |first, second| {
+            let mut one = sample(0.0, &[("a", 0.0, 0, 3e6), ("b", 0.0, 0, 1e6)]);
+            one.disks = vec![disk("C:\\", first), disk("D:\\", second)];
+            one
+        };
+        let samples = [
+            with(Some(10.0), Some(80.0)),
+            with(Some(40.0), Some(20.0)),
+            with(Some(30.0), None),
+            with(None, None),
+        ];
+        let devices = Devices::new(&Default::default(), &samples[0]);
+        let flow = |resources: &[Resource]| Flow::new(&devices, resources, samples.iter());
+        let both = flow(&[Resource::Cpu, Resource::Disk(0), Resource::Disk(1)]);
+        assert_eq!(both.resources, [Resource::Cpu, Resource::Disk(0)]);
+        assert_eq!(both.names, ["CPU", "Disk"]);
+        assert_eq!(both.levels[1], Some(50.0));
+        assert!((both.programs[0].1[1] - 37.5).abs() < 0.001);
+        // One alone keeps its name and level.
+        let second = flow(&[Resource::Disk(1)]);
+        assert_eq!(second.names, ["Disk (D:)"]);
+        assert_eq!(second.levels, [Some(50.0)]);
+        // More than two are one as well, also without the first.
+        let settings = crate::settings::Monitoring {
+            third_disk: "F:\\".into(),
+            ..Default::default()
+        };
+        let mut busy = with(Some(10.0), Some(20.0));
+        busy.disks.push(disk("F:\\", Some(90.0)));
+        let devices = Devices::new(&settings, &busy);
+        for first in [0, 1] {
+            let disks: Vec<_> = (first..3).map(Resource::Disk).collect();
+            let flow = Flow::new(&devices, &disks, [&busy].into_iter());
+            assert_eq!(flow.resources, [Resource::Disk(first)]);
+            assert_eq!(flow.levels, [Some(90.0)]);
+        }
     }
 
     #[test]

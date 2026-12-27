@@ -115,7 +115,7 @@ pub struct App {
     guide: Guide,
     /// Whether the window about memory growth is open.
     growth: bool,
-    tour: Option<Tour>,
+    pub tour: Option<Tour>,
     pub keeper: Keeper,
     updates: Updates,
     /// The file that a package has about the libraries inside. A build from source has none.
@@ -782,6 +782,12 @@ impl App {
     /// Shows what is captured automatically.
     pub fn open_captures(&mut self, ctx: &egui::Context) {
         self.open_preferences().go(Section::Captures);
+        raise(ctx, "preferences");
+    }
+
+    /// Shows which gauges there are and their styles.
+    pub fn open_gauges(&mut self, ctx: &egui::Context) {
+        self.open_preferences().show_gauges();
         raise(ctx, "preferences");
     }
 
@@ -1727,6 +1733,97 @@ mod tests {
     }
 
     #[test]
+    fn a_right_click_on_a_gauge_opens_the_gauges_in_preferences() {
+        for compact in [false, true] {
+            let mut harness = harness(vec![full(0.0, vec![])]);
+            harness.state_mut().store.settings.compact = compact;
+            harness.set_size(Vec2::new(1_200.0, 1_400.0));
+            harness.run();
+            let gauge = harness
+                .get_all_by_label_contains("CPU")
+                .map(|one| one.rect());
+            let gauge = gauge.min_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+            let click = |harness: &mut Harness<'_, App>, button| {
+                for pressed in [true, false] {
+                    harness.input_mut().events.push(Event::PointerButton {
+                        pos: gauge.center(),
+                        button,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+                harness.run();
+            };
+            harness.hover_at(gauge.center());
+            harness.run();
+            click(&mut harness, PointerButton::Primary);
+            assert!(harness.state().preferences.is_none(), "{compact}");
+            click(&mut harness, PointerButton::Secondary);
+            // Only the list of gauges has it.
+            harness.get_by_label("Sync gauges");
+        }
+    }
+
+    #[test]
+    fn gauges_are_dragged_to_another_place_and_escape_puts_them_back() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_200.0, 1_400.0));
+        harness
+            .state_mut()
+            .open_preferences()
+            .go(Section::Appearance);
+        harness.run();
+        let list = harness.get_all_by_label("Gauges");
+        list.last().unwrap().click();
+        harness.run();
+        // The buttons are on the right of the row that the pointer drags.
+        let row = |harness: &Harness<'_, App>, name: &str| {
+            let button = harness.get_by_label(&format!("Remove {name}")).rect();
+            let names = harness.get_all_by_label(name).map(|label| label.rect());
+            let mut names = names.filter(|label| label.y_range().contains(button.center().y));
+            names.next().unwrap().center()
+        };
+        let order = |harness: &Harness<'_, App>| {
+            let names = ["CPU", "Memory", "Disk (C:)", "Network"];
+            let mut rows = names.map(|name| (row(harness, name).y, name));
+            rows.sort_by(|one, other| one.0.total_cmp(&other.0));
+            rows.map(|(_, name)| name)
+        };
+        assert_eq!(order(&harness), ["CPU", "Memory", "Disk (C:)", "Network"]);
+        // Two rows in one go, and then back over one.
+        let (from, to) = (row(&harness, "CPU"), row(&harness, "Disk (C:)"));
+        let between = row(&harness, "Memory");
+        harness.drag_at(from);
+        harness.run();
+        harness.hover_at(to);
+        harness.run();
+        assert_eq!(order(&harness), ["Memory", "Disk (C:)", "CPU", "Network"]);
+        harness.hover_at(between);
+        harness.run();
+        assert_eq!(order(&harness), ["Memory", "CPU", "Disk (C:)", "Network"]);
+        harness.drop_at(between);
+        harness.run();
+        // Escape ends only the drag, and gives back the order before it.
+        harness.drag_at(row(&harness, "Network"));
+        harness.run();
+        harness.hover_at(from);
+        harness.run();
+        assert_eq!(order(&harness), ["Network", "Memory", "CPU", "Disk (C:)"]);
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert_eq!(order(&harness), ["Memory", "CPU", "Disk (C:)", "Network"]);
+        harness.drop_at(from);
+        harness.run();
+        harness.get_by_label("Save").click();
+        harness.run();
+        let settings = &harness.state().store.settings;
+        let shown = settings.shown_gauges.iter().map(|gauge| &*gauge.reading);
+        // The gauge of the second disk, which is not here, kept its place.
+        let expected = ["memory", "cpu", "disk", "second-disk", "network", "gpu"];
+        assert_eq!(shown.collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
     fn ask_ai_is_off_until_it_is_set_up_and_then_sits_beside_the_dashboard() {
         let mut harness = harness(vec![full(1.0, vec![process(1, "alpha", 5.0)])]);
         harness.run_steps(3);
@@ -1800,12 +1897,74 @@ mod tests {
                 settings.chart = kind;
                 settings.chart_focus = focus;
                 for size in [[600.0, 480.0], [1_000.0, 860.0], [2_000.0, 300.0]] {
+                    // A low window has no room for the lists too.
+                    harness.state_mut().store.settings.activity_collapsed = size[1] < 860.0;
                     harness.set_size(size.into());
                     harness.run();
                     harness.get_by_label_contains(&format!("Chart of the last 2 min: {name}"));
                 }
             }
         });
+    }
+
+    #[test]
+    fn the_smallest_window_opens_the_chart_or_the_lists() {
+        let mut harness = harness(vec![full(0.0, vec![process(1, "alpha", 5.0)])]);
+        let shown = |harness: &Harness<'_, App>| {
+            let chart = harness.query_by_label_contains("Chart of the last");
+            let list = harness.query_by_role_and_label(Role::ListItem, "alpha · PID 1");
+            [chart.is_some(), list.is_some()]
+        };
+        let size = |harness: &mut Harness<'_, App>, size: [f32; 2]| {
+            harness.set_size(size.into());
+            harness.run();
+        };
+        size(&mut harness, settings::MIN_WINDOW);
+        assert_eq!(shown(&harness), [false, true]);
+        assert!(!harness.state().store.settings.chart_collapsed);
+        size(&mut harness, [1_000.0, 860.0]);
+        assert_eq!(shown(&harness), [true, true]);
+        size(&mut harness, settings::MIN_WINDOW);
+        for (button, expected) in [
+            ("Show chart", [true, false]),
+            ("Show activity", [false, true]),
+        ] {
+            harness.get_by_label(button).click();
+            harness.run();
+            assert_eq!(shown(&harness), expected, "{button}");
+        }
+    }
+
+    #[test]
+    fn the_keyboard_focus_is_drawn_on_choices_and_rows() {
+        let mut harness = harness(vec![full(0.0, vec![process(1, "alpha", 5.0)])]);
+        let settings = settings::Settings {
+            theme: Theme::Light,
+            ..Default::default()
+        };
+        harness.state_mut().store.settings.theme = settings.theme;
+        theme::select(&harness.ctx, &settings, &Surroundings::default());
+        harness.run();
+        let outlines = |harness: &Harness<'_, App>, around: egui::Rect| {
+            let shapes = harness.output().shapes.iter();
+            let rects = shapes.filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.stroke.width >= 1.5 => Some(rect.rect),
+                _ => None,
+            });
+            rects
+                .filter(|rect| around.expand(3.0).contains_rect(*rect))
+                .count()
+        };
+        for (role, name) in [
+            (Role::RadioButton, "Grouped"),
+            (Role::ListItem, "alpha · PID 1"),
+        ] {
+            let area = harness.get_by_role_and_label(role, name).rect();
+            assert_eq!(outlines(&harness, area), 0, "{name}");
+            harness.get_by_role_and_label(role, name).focus();
+            harness.run();
+            assert_eq!(outlines(&harness, area), 1, "{name}");
+        }
     }
 
     #[test]
@@ -1953,6 +2112,8 @@ mod tests {
         let others = [
             Theme::Phosphor,
             Theme::Singularity,
+            Theme::Corona,
+            Theme::SolarStorm,
             Theme::Candy,
             Theme::Porcelain,
         ];
@@ -4452,6 +4613,8 @@ mod tests {
             Theme::Lcars,
             Theme::Phosphor,
             Theme::Singularity,
+            Theme::Corona,
+            Theme::SolarStorm,
         ] {
             let settings = &mut harness.state_mut().store.settings;
             (settings.theme, settings.gauges) = (theme, Gauges::Theme);

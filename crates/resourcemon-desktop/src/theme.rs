@@ -77,6 +77,12 @@ pub struct Palette {
     sheen: Option<Color32>,
     glow: Option<Color32>,
     screen: Option<Screen>,
+    /// The aurora behind everything, stretched over the window.
+    sky: Option<TextureHandle>,
+    /// What the sky fills, if not the window: the picture of a theme.
+    frame: Option<Rect>,
+    /// A tile of two pixels for areas in upright strips.
+    strips: Option<TextureHandle>,
     /// One tile of the pattern, and its size.
     pattern: Option<(TextureHandle, Vec2)>,
     picture: Option<Picture>,
@@ -104,7 +110,7 @@ pub struct Palette {
     /// The empty part of a gauge.
     pub track: Color32,
     pub critical: Color32,
-    /// Of a gauge that is almost full, in themes with an alert.
+    /// Of a gauge that is almost full.
     warning: Color32,
     pub hover: Color32,
     pub selected: Color32,
@@ -129,8 +135,9 @@ impl Palette {
         let resources = |surfaces: &[(Color32, f32)]| {
             let [cpu, memory, disk, network, gpu, second_disk, _] =
                 colors.map(|color| readable(color, surfaces, light));
-            // Palettes have two colors for disks, as in WinMon. Nearer to the text they stay as readable.
-            let more = |color: Color32| color.lerp_to_gamma(finish.text, 0.45);
+            // Palettes have two colors for disks, as in WinMon. Nearer to the text they stay as readable,
+            // and with less than 0.55 some look like a warning.
+            let more = |color: Color32| color.lerp_to_gamma(finish.text, 0.6);
             Resources {
                 cpu,
                 memory,
@@ -141,14 +148,21 @@ impl Palette {
         };
         // What is behind the glass takes some of the contrast.
         let quiet = if glass.is_some() { 5.4 } else { 4.75 };
-        let readout = resources(&[(finish.surface, 4.75), (finish.plot, 3.5)]);
+        // The brightest that is behind text.
+        let lit = if finish.layers.light.is_sky() {
+            finish.highlight
+        } else {
+            finish.surface
+        };
+        let readout = resources(&[(finish.surface, 4.75), (lit, 4.55), (finish.plot, 3.5)]);
         let accent = finish.accent.unwrap_or(readout.cpu);
         let title = title(finish, quiet);
         let red = if light { 0xC4_2B_2C } else { 0xF0_6A_6B_u32 }.to_be_bytes();
         let red = Color32::from_rgb(red[1], red[2], red[3]);
         let alert = finish.design.alert;
+        // Of a gauge and its large number, which would lose their red with the contrast of small text on the brightest light.
         let on_both = |color| {
-            let surfaces = [(finish.surface, 4.75), (finish.plot, 4.75)];
+            let surfaces = [(finish.surface, 4.75), (lit, 3.5), (finish.plot, 4.75)];
             readable(color, &surfaces, light)
         };
         Self {
@@ -164,6 +178,9 @@ impl Palette {
             sheen: sheen(finish).map(header),
             glow: (finish.layers.light != Light::None).then_some(finish.highlight),
             screen: None,
+            sky: None,
+            frame: None,
+            strips: None,
             pattern: None,
             picture: None,
             card: finish.plot,
@@ -182,11 +199,11 @@ impl Palette {
                 light,
             ),
             accent,
-            accent_text: readable(accent, &[(finish.surface, 4.75)], light),
-            header_accent: readable(accent, &[(finish.header, quiet)], light),
+            accent_text: readable(accent, &[(finish.surface, 4.75), (lit, 4.55)], light),
+            header_accent: readable(accent, &[(finish.header, quiet), (lit, 4.55)], light),
             readout,
-            chart: resources(&[(finish.plot, 3.5)]),
-            temperature: readable(colors[6], &[(finish.plot, 4.75)], light),
+            chart: resources(&[(finish.plot, 3.5), (lit, 3.5)]),
+            temperature: readable(colors[6], &[(finish.plot, 4.75), (lit, 4.55)], light),
             track: finish.track,
             critical: on_both(alert.map_or(red, |alert| alert.critical)),
             warning: on_both(alert.map_or(red, |alert| alert.warning)),
@@ -200,7 +217,7 @@ impl Palette {
         }
     }
 
-    /// The color of a gauge that is almost full, in the themes that have one for it.
+    /// The color of a gauge that is almost full. High contrast has none.
     pub fn alert(&self, percent: Option<f64>) -> Option<Color32> {
         self.design.alert?;
         match percent? {
@@ -255,8 +272,45 @@ impl Palette {
         (lit(color, response), line, on(color))
     }
 
-    /// Paints the light from above that some themes have on their background.
+    /// The aurora, unless a picture has its place.
+    fn sky(&self) -> Option<&TextureHandle> {
+        self.sky.as_ref().filter(|_| !self.has_picture())
+    }
+
+    /// Paints the part of the aurora that lies behind an area.
+    fn paint_sky(&self, painter: &Painter, area: Rect) {
+        if let Some(sky) = self.sky() {
+            let window = self.frame.unwrap_or(painter.ctx().content_rect());
+            painter.image(sky.id(), area, part_of(window, area), Color32::WHITE);
+        }
+    }
+
+    /// The same look for a picture of the window in `frame`.
+    pub fn framed(&self, frame: Rect) -> Self {
+        Self {
+            frame: Some(frame),
+            ..self.clone()
+        }
+    }
+
+    /// Turns the area below a line into upright strips, in the themes that have them.
+    pub fn in_strips(&self, mut area: Mesh) -> Mesh {
+        const PITCH: f32 = 7.0;
+        if let Some(strips) = &self.strips {
+            area.texture_id = strips.id();
+            for vertex in &mut area.vertices {
+                vertex.uv = pos2(vertex.pos.x / PITCH, 0.5);
+            }
+        }
+        area
+    }
+
+    /// Paints the light from above that some themes have on their background, or their sky.
     pub fn paint_glow(&self, painter: &Painter, area: Rect) {
+        if self.sky.is_some() {
+            self.paint_sky(painter, area);
+            return;
+        }
         if self.screen.is_some() {
             self.paint_screen(painter, area);
             return;
@@ -276,17 +330,16 @@ impl Palette {
         painter.add(mesh);
     }
 
-    /// Paints the part of the old screen or of the stars that lies behind a chart, in the themes that have them.
+    /// Paints the part of the old screen or of the sky that lies behind a chart, in the themes that have them.
     pub fn paint_screen(&self, painter: &Painter, area: Rect) {
+        self.paint_sky(painter, area);
         if self.layers.pattern == Pattern::Stars && !self.has_picture() {
             self.paint_pattern(painter, area);
         }
         let Some(screen) = self.screen.as_ref().filter(|_| !self.has_picture()) else {
             return;
         };
-        let window = painter.ctx().content_rect();
-        let place = |point: Pos2| ((point - window.min) / window.size()).to_pos2();
-        let part = Rect::from_min_max(place(area.min), place(area.max));
+        let part = part_of(painter.ctx().content_rect(), area);
         painter.image(screen.light.id(), area, part, Color32::WHITE);
         // Whole pixels, or some lines would be thicker than others.
         let pixels = painter.ctx().pixels_per_point();
@@ -315,8 +368,7 @@ impl Palette {
         let size = picture.texture.resolution_vec2();
         let scale = (window.width() / size.x).max(window.height() / size.y);
         let whole = Rect::from_center_size(window.center(), size * scale);
-        let place = |point: Pos2| ((point - whole.min) / whole.size()).to_pos2();
-        let part = Rect::from_min_max(place(area.min), place(area.max));
+        let part = part_of(whole, area);
         let opacity = if chart { picture.chart } else { picture.panel };
         let tint = Color32::from_white_alpha((opacity * 255.0).round() as u8);
         painter.image(picture.texture.id(), area, part, tint);
@@ -334,18 +386,23 @@ impl Palette {
 
     /// Fills an area the way WinMon fills its section headers.
     pub fn paint_header(&self, painter: &Painter, area: Rect) {
+        if self.sky().is_some() {
+            self.paint_sky(painter, area);
+            self.paint_pattern(painter, area);
+        }
         painter.add(self.header_shape(area));
     }
 
     /// Fills the title of the window as WinMon does: without a reflection.
     pub fn paint_title(&self, painter: &Painter, area: Rect) {
         painter.rect_filled(area, 0, self.title);
+        self.paint_sky(painter, area);
         self.paint_pattern(painter, area);
     }
 
     pub fn header_shape(&self, area: Rect) -> Shape {
-        if self.screen.is_some() {
-            // The screen goes on behind it.
+        if self.screen.is_some() || self.sky().is_some() {
+            // The screen or the sky goes on behind it.
             return Shape::Noop;
         }
         let Some(sheen) = self.sheen else {
@@ -386,6 +443,12 @@ impl Palette {
         let part = Rect::from_min_size(from, area.size() / *size);
         Some(Shape::image(texture.id(), area, part, Color32::WHITE))
     }
+}
+
+/// Where an area is in another one, as parts of its size.
+fn part_of(whole: Rect, area: Rect) -> Rect {
+    let place = |point: Pos2| ((point - whole.min) / whole.size()).to_pos2();
+    Rect::from_min_max(place(area.min), place(area.max))
 }
 
 /// WinMon's reflection. Page names cross it here, so it is dimmed where they would be hard to read.
@@ -567,6 +630,93 @@ fn stars() -> ColorImage {
         light(at, opacity);
     }
     ColorImage::new(SKY.map(usize::from), pixels)
+}
+
+/// The colors of light with how strong it is, at rising places from 0 to 1.
+type Ramp = [(f32, [u8; 3], f32); 5];
+
+/// Puts light over a color. Beyond the ends of the ramp there is none.
+fn shine(under: [f32; 3], ramp: &Ramp, at: f32, strength: f32) -> [f32; 3] {
+    let Some(pair) = ramp
+        .windows(2)
+        .find(|pair| (pair[0].0..pair[1].0).contains(&at))
+    else {
+        return under;
+    };
+    let (from, to) = (pair[0], pair[1]);
+    let part = (at - from.0) / (to.0 - from.0);
+    let between = |from: f32, to: f32| from + (to - from) * part;
+    let opacity = between(from.2, to.2) * strength;
+    [0, 1, 2].map(|index| {
+        let light = between(f32::from(from.1[index]), f32::from(to.1[index]));
+        under[index] + (light - under[index]) * opacity
+    })
+}
+
+/// An aurora over the color of a window, for the whole window. It is soft, so it can be stretched.
+fn aurora(light: Light, surface: Color32) -> ColorImage {
+    // What the places below are measured in: the usual size of the window.
+    const WINDOW: [f32; 2] = [1_100.0, 640.0];
+    const RAYS: Ramp = [
+        (0.08, [0x5C, 0xF0, 0xA0], 0.0),
+        (0.2, [0x3B, 0xE8, 0x96], 0.33),
+        (0.5, [0x3A, 0x8F, 0xC0], 0.21),
+        (0.95, [0x8A, 0x5B, 0xFF], 0.06),
+        (1.0, [0x8A, 0x5B, 0xFF], 0.0),
+    ];
+    const CURTAIN: Ramp = [
+        (0.0, [0x5C, 0xF5, 0xA8], 0.0),
+        (0.06, [0x5C, 0xF5, 0xA8], 0.29),
+        (0.18, [0xFF, 0x5F, 0xB4], 0.2),
+        (0.55, [0xB0, 0x4B, 0xD8], 0.12),
+        (1.0, [0x5A, 0x3B, 0xFF], 0.0),
+    ];
+    // Uneven from 0 to 1, and the same again after a whole turn.
+    let uneven = |turn: f32| {
+        let slow = (41.0 * turn + 2.0 * (5.0 * turn).sin()).sin();
+        let fast = (67.0 * turn + 3.0 * (3.0 * turn).sin()).sin();
+        0.5 + 0.25 * slow + 0.25 * fast
+    };
+    let dark = [surface.r(), surface.g(), surface.b()].map(f32::from);
+    let color = |x: f32, y: f32| {
+        if light == Light::Rays {
+            let from = vec2(x - 550.0, y - 150.0);
+            let strength = 0.12 + 0.88 * uneven(from.angle()).powi(2);
+            return shine(dark, &RAYS, from.length() / 720.0, strength);
+        }
+        // Two curtains, the far one first: where its lower edge is, its waves, and how high and strong it is.
+        let curtains = [
+            (300.0, [60.0, 24.0], 190.0, 260.0, 0.75),
+            (500.0, [46.0, 30.0], 130.0, 300.0, 1.0),
+        ];
+        curtains.into_iter().fold(
+            dark,
+            |under, (edge, [wide, narrow], length, height, strength)| {
+                let edge =
+                    edge + wide * (x / length + edge).sin() + narrow * (x / 47.0 + edge).sin();
+                let ray = uneven(x / 170.0);
+                let height = height + 50.0 * (x / 83.0).sin() + 46.0 * ray;
+                shine(
+                    under,
+                    &CURTAIN,
+                    (edge - y) / height,
+                    strength * (0.8 + 0.2 * ray),
+                )
+            },
+        )
+    };
+    let size = SKY.map(usize::from);
+    let pixels = (0..size[1]).flat_map(|y| (0..size[0]).map(move |x| [x, y]));
+    let pixels = pixels.map(|[x, y]| {
+        let [wide, high] = SKY.map(f32::from);
+        let at = |step: usize, of: f32, window: f32| (step as f32 + 0.5) / of * window;
+        let color = color(at(x, wide, WINDOW[0]), at(y, high, WINDOW[1]));
+        // Neighbors are rounded differently, or dark light would have steps.
+        let round = [[0.125, 0.625], [0.875, 0.375]][y % 2][x % 2];
+        let [red, green, blue] = color.map(|part| (part + round) as u8);
+        Color32::from_rgb(red, green, blue)
+    });
+    ColorImage::new(size, pixels.collect())
 }
 
 fn translucent(color: Color32, opacity: u8) -> Color32 {
@@ -1008,6 +1158,16 @@ fn dressed(ctx: &egui::Context, finish: &Finish, colors: [Color32; 7], glass: bo
         let texture = ctx.load_texture("pattern", tile, repeated(options));
         (texture, size)
     });
+    if finish.layers.light.is_sky() {
+        let sky = aurora(finish.layers.light, finish.surface);
+        palette.sky = Some(ctx.load_texture("sky", sky, TextureOptions::LINEAR));
+    }
+    if finish.design.lines.strips {
+        let tile = vec![Color32::WHITE, Color32::from_white_alpha(0x70)];
+        let tile = ColorImage::new([2, 1], tile);
+        let options = repeated(TextureOptions::NEAREST);
+        palette.strips = Some(ctx.load_texture("strips", tile, options));
+    }
     if finish.layers.light == Light::Screen {
         let lines = repeated(TextureOptions::NEAREST);
         let light = screen_light(finish.highlight);
@@ -1252,7 +1412,7 @@ mod tests {
                     check("weak", palette.weak, background);
                     if let Some(glow) = palette.glow {
                         check("weak in the light", palette.weak, glow);
-                        if finish.layers.light == Light::Screen {
+                        if finish.layers.light != Light::Above {
                             for resource in Resource::ALL {
                                 check("name in the light", palette.readout.of(resource), glow);
                             }
@@ -1355,25 +1515,61 @@ mod tests {
     }
 
     #[test]
-    fn a_gauge_has_the_colors_of_an_alert_only_in_themes_with_one() {
-        let look = |theme| {
-            let finish = finish(theme, true);
-            Palette::new(finish, named_colors(finish, ChartPalette::Theme), false)
-        };
-        let (plain, alert) = (
-            look(settings::Theme::Gunmetal),
-            look(settings::Theme::Lcars),
-        );
-        assert_eq!(plain.alert(Some(100.0)), None);
-        for (percent, color) in [
-            (None, None),
-            (Some(84.9), None),
-            (Some(85.0), Some(alert.warning)),
-            (Some(95.0), Some(alert.critical)),
-        ] {
-            assert_eq!(alert.alert(percent), color, "{percent:?}");
+    fn every_theme_colors_a_gauge_that_is_almost_full() {
+        for finish in &FINISHES {
+            let colors = named_colors(finish, ChartPalette::Theme);
+            let palette = Palette::new(finish, colors, false);
+            let name = finish.theme;
+            for (percent, color) in [
+                (None, None),
+                (Some(84.9), None),
+                (Some(85.0), Some(palette.warning)),
+                (Some(95.0), Some(palette.critical)),
+            ] {
+                assert_eq!(palette.alert(percent), color, "{name:?} {percent:?}");
+            }
+            let set = palette.readout;
+            let resources = Resource::ALL.map(|resource| set.of(resource));
+            // Otherwise the gauge of that resource would look the same as before.
+            for (alert, other) in [
+                (palette.warning, palette.critical),
+                (palette.critical, palette.warning),
+            ] {
+                for color in resources.into_iter().chain([other]) {
+                    let apart: u32 = std::iter::zip(alert.to_array(), color.to_array())
+                        .map(|(a, b)| u32::from(a.abs_diff(b)))
+                        .sum();
+                    assert!(apart >= 40, "{name:?}: {alert:?} and {color:?}, {apart}");
+                }
+            }
         }
-        assert_ne!(alert.warning, alert.critical);
+        let contrast = Palette {
+            design: Design::PLAIN,
+            ..Default::default()
+        };
+        assert_eq!(contrast.alert(Some(100.0)), None, "high contrast");
+    }
+
+    #[test]
+    fn no_part_of_an_aurora_is_brighter_than_what_text_is_checked_on() {
+        let skies: Vec<_> = FINISHES
+            .iter()
+            .filter(|finish| finish.layers.light.is_sky())
+            .collect();
+        assert_eq!(skies.len(), 2);
+        for finish in skies {
+            let sky = aurora(finish.layers.light, finish.surface);
+            let ratio = |color: &Color32| contrast(*color, Color32::BLACK);
+            let brightest = sky.pixels().iter().map(ratio).fold(0.0, f32::max);
+            let most = ratio(&finish.highlight);
+            // Nor so faint that it is not there.
+            let range = most * 0.8..=most;
+            assert!(
+                range.contains(&brightest),
+                "{:?}: {brightest} of {most}",
+                finish.theme
+            );
+        }
     }
 
     #[test]

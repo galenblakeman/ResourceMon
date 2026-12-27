@@ -62,7 +62,8 @@ impl Chart<'_> {
                 Flow::new(self.devices, &resources, samples)
             }
         };
-        self.caption(plot, rect, &resources, chosen.map(|sample| sample.elapsed));
+        let resources = &flow.resources;
+        self.caption(plot, rect, resources, chosen.map(|sample| sample.elapsed));
 
         let height = plot.area.height();
         let names = flow.programs.iter().map(|(name, _)| name);
@@ -95,13 +96,13 @@ impl Chart<'_> {
         let gap = APART.min(0.3 * height / count);
         let whole = (height - gap * (count - 1.0)) / count;
         let size = |part: f64| whole * (part / 100.0) as f32;
-        let names = resources.iter().map(|one| self.devices.name(*one));
+        let names = flow.names.iter().cloned();
         plot.make_room(names.chain([format::percent(Some(100.0))]));
         // Two lines for each only if they do not touch.
         let detailed = height >= ROWS * ends.len() as f32;
         let details: Vec<String> = ends
             .iter()
-            .map(|end| self.most(&resources, &end.parts))
+            .map(|end| most(&flow.names, &end.parts))
             .collect();
         let texts = ends.iter().map(|end| &end.name);
         let texts = texts.chain(details.iter().filter(|_| detailed));
@@ -168,7 +169,8 @@ impl Chart<'_> {
                 to += high;
             }
         }
-        for ((resource, top), level) in resources.iter().zip(&tops).zip(&flow.levels) {
+        for (index, (resource, top)) in resources.iter().zip(&tops).enumerate() {
+            let level = flow.levels[index];
             let bar = Rect::from_min_size(pos2(area.left(), *top), vec2(BAR, whole));
             plot.painter.rect_filled(bar, 0, self.palette.track);
             let full = bar.with_max_y(top + size(level.unwrap_or(0.0)));
@@ -181,7 +183,7 @@ impl Chart<'_> {
             plot.lane(&Lane {
                 // Without a width, so that no line crosses the bands. Two lines may use the room between bars.
                 area: bar.with_max_x(bar.left()).expand2(vec2(0.0, gap / 2.0)),
-                name: self.devices.name(*resource),
+                name: flow.names[index].clone(),
                 scale: Some(format::percent(level.map(|level| level as f32))),
                 color: self.palette.readout.of(*resource),
             });
@@ -208,37 +210,22 @@ impl Chart<'_> {
             .clone()
             .on_hover_ui_at_pointer(|ui: &mut Ui| match at {
                 At::Resource(index) => {
-                    let resource = resources[index];
                     let level = format::percent(flow.levels[index].map(|level| level as f32));
-                    let title = format!("{}  {level}", self.devices.name(resource));
+                    let title = format!("{}  {level}", flow.names[index]);
                     ui.label(RichText::new(title).strong());
-                    let color = self.palette.chart.of(resource);
+                    let color = self.palette.chart.of(resources[index]);
                     for end in &ends {
                         reading(ui, color, &end.name, &value(end.parts[index]));
                     }
                 }
                 At::End(place) => {
                     ui.label(RichText::new(&ends[place].name).strong());
-                    for (resource, part) in resources.iter().zip(&ends[place].parts) {
-                        let color = self.palette.chart.of(*resource);
-                        reading(ui, color, &self.devices.name(*resource), &value(*part));
+                    for (index, part) in ends[place].parts.iter().enumerate() {
+                        let color = self.palette.chart.of(resources[index]);
+                        reading(ui, color, &flow.names[index], &value(*part));
                     }
                 }
             });
-    }
-
-    /// The two resources of which a program uses most, as text.
-    fn most(&self, resources: &[Resource], parts: &[f64]) -> String {
-        let mut order: Vec<_> = resources.iter().zip(parts).collect();
-        // Less would be written as zero.
-        order.retain(|(_, part)| **part >= 0.5);
-        order.sort_by(|a, b| b.1.total_cmp(a.1));
-        let text = |(resource, part): &(&Resource, &f64)| {
-            let part = percent((**part / 100.0) as f32);
-            format!("{} {part}", self.devices.name(**resource))
-        };
-        let texts: Vec<String> = order.iter().take(2).map(text).collect();
-        texts.join(" · ")
     }
 
     /// Below the chart: what time it shows, and what it cannot know exactly. That matters more if there is no room for both.
@@ -267,6 +254,20 @@ impl Chart<'_> {
             plot.painter.galley(at, time, weak);
         }
     }
+}
+
+/// The two resources of which a program uses most, as text.
+fn most(names: &[String], parts: &[f64]) -> String {
+    let mut order: Vec<_> = names.iter().zip(parts).collect();
+    // Less would be written as zero.
+    order.retain(|(_, part)| **part >= 0.5);
+    order.sort_by(|a, b| b.1.total_cmp(a.1));
+    let text = |(name, part): &(&String, &f64)| {
+        let part = percent((**part / 100.0) as f32);
+        format!("{name} {part}")
+    };
+    let texts: Vec<String> = order.iter().take(2).map(text).collect();
+    texts.join(" · ")
 }
 
 /// A band from below `from` on the left to below `to` on the right.

@@ -218,8 +218,10 @@ pub fn page_row(
         painter.rect_filled(bar, 1.5, palette.accent);
     }
     if button.has_focus() {
-        let line = Stroke::new(1.0, palette.accent);
-        painter.rect_stroke(area, palette.corners(4), line, egui::StrokeKind::Inside);
+        // Inside the row and in the color of its text, which nothing behind a selected page has.
+        let line = Stroke::new(1.5, color);
+        let inside = area.shrink(3.0);
+        painter.rect_stroke(inside, palette.corners(3), line, egui::StrokeKind::Inside);
     }
     draw(painter, area.left_center() + vec2(20.0, 0.0), color);
     (button, color)
@@ -357,6 +359,13 @@ pub fn chip(ui: &mut Ui, name: &str, selected: bool) -> Response {
         .min_size(vec2(0.0, ui.spacing().interact_size.y.min(26.0)));
     let response = ui.add(button);
     response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, name));
+    if response.has_focus() {
+        // Around it, because its own line can have any color.
+        let line = Stroke::new(1.5, palette.text);
+        let around = response.rect.expand(1.0);
+        ui.painter()
+            .rect_stroke(around, palette.corners(5), line, egui::StrokeKind::Outside);
+    }
     response
 }
 
@@ -609,7 +618,7 @@ pub fn announced(response: &Response) {
 }
 
 /// Tells screen readers that a row of a table is one item, and whether it is selected if it can be. `readings` are its
-/// columns, each with a name and a value.
+/// columns, each with a name and a value. Also outlines the cell that has the keyboard focus, which the table does not.
 pub fn row_item<'a>(
     row: &Response,
     selected: Option<bool>,
@@ -627,6 +636,31 @@ pub fn row_item<'a>(
             .collect();
         node.set_description(readings.join(", "));
     });
+    let Some(focused) = row.ctx.memory(|memory| memory.focused()) else {
+        return;
+    };
+    // Asking for its response instead would take the focus from a field that is not drawn yet.
+    let cell = row
+        .ctx
+        .viewport(|viewport| viewport.this_pass.widgets.get(focused).copied());
+    if let Some(cell) = cell
+        && cell.layer_id == row.layer_id
+        && row.rect.contains_rect(cell.rect)
+    {
+        let palette = theme::palette_of(&row.ctx, row.ctx.global_style().visuals.dark_mode);
+        let color = if selected == Some(true) {
+            palette.selected_text
+        } else {
+            palette.text
+        };
+        let painter = row.ctx.layer_painter(row.layer_id);
+        painter.with_clip_rect(cell.interact_rect).rect_stroke(
+            cell.rect,
+            0,
+            Stroke::new(1.5, color),
+            egui::StrokeKind::Inside,
+        );
+    }
 }
 
 /// Draws a line below each row of a table, given the area where it scrolls and the lower edge of each row.

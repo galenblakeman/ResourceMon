@@ -59,6 +59,10 @@ only with Apple silicon.
 Preferences, under "Appearance" and "Gauges", chooses which gauges there are, in which order and in which style. There can
 be up to 12, such as the temperature of the CPU, the memory of the GPU or the power that each draws.
 
+Right-click a gauge at the top to open these choices.
+
+Drag a gauge in that list by its dots or its name to move it, or use its arrows. Escape during a drag puts it back.
+
 Up to four disks can be shown. Choose them in Preferences, under "Monitored devices". The alert "Any disk, free space"
 watches every drive, also those without a gauge. It leaves out drives that are read-only or report no activity, such as the
 drive of a cloud service.
@@ -87,7 +91,7 @@ compares what the sensors say.
 "Program usage" leads from the processor, memory, disks and GPU to the programs that use most of them, up to ten if
 the chart is tall enough: on average over the time shown, or at the moment that you chose. A full bar is all of a
 resource. No system tells how busy a program keeps a disk, so that part is an estimate from what each program reads and
-writes, also over the network.
+writes, also over the network. Nor does it tell which disk, so several disks are one bar, as full as the busiest one.
 
 With the background service, "Program usage" shows the network too. A full bar is then the speed of its link, which an
 internet connection may never reach.

@@ -286,6 +286,7 @@ fn picture(painter: &Painter, area: Rect, finish: &Finish, palette: &Palette) {
         (Resource::Memory, [0.61, 0.66]),
         (Resource::Gpu, [0.18, 0.45]),
     ];
+    let palette = &palette.framed(area);
     let design = &finish.design;
     let part = |area: Rect, from: f32, to: f32| {
         let at = |part: f32| area.top() + area.height() * part;

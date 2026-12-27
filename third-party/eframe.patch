@@ -1,0 +1,57 @@
+--- a/src/native/glow_integration.rs
++++ b/src/native/glow_integration.rs
+@@ -134,6 +134,10 @@
+     window_from_viewport: OrderedViewportIdMap<WindowId>,
+ 
+     focused_viewport: Option<ViewportId>,
++
++    /// ResourceMon: for the accessibility of all windows. Set once the first one is ready.
++    #[cfg(feature = "accesskit")]
++    accesskit_proxy: Option<winit::event_loop::EventLoopProxy<UserEvent>>,
+ }
+ 
+ struct Viewport {
+@@ -394,8 +398,9 @@
+                 ..
+             } = viewport
+             {
+-                egui_winit.init_accesskit(event_loop, window, event_loop_proxy);
++                egui_winit.init_accesskit(event_loop, window, event_loop_proxy.clone());
+             }
++            glutin.accesskit_proxy = Some(event_loop_proxy);
+         }
+ 
+         if self
+@@ -1362,6 +1367,8 @@
+             clipboard_shortcuts: native_options.clipboard_shortcuts,
+             window_from_viewport,
+             focused_viewport: Some(ViewportId::ROOT),
++            #[cfg(feature = "accesskit")]
++            accesskit_proxy: None,
+         };
+ 
+         slf.initialize_window(ViewportId::ROOT, event_loop)?;
+@@ -1405,7 +1412,8 @@
+             let (window, viewport_info) = create_window_for_viewport(
+                 &self.egui_ctx,
+                 &self.gl_config,
+-                &viewport.builder,
++                // ResourceMon: hidden until it is accessible, which AccessKit requires.
++                &viewport.builder.clone().with_visible(false),
+                 event_loop,
+             )?;
+             viewport.info = viewport_info;
+@@ -1423,6 +1431,13 @@
+                 self.max_texture_side,
+             );
+             egui_winit.set_clipboard_shortcuts(self.clipboard_shortcuts);
++            #[cfg(feature = "accesskit")]
++            if let Some(proxy) = &self.accesskit_proxy {
++                egui_winit.init_accesskit(event_loop, window, proxy.clone());
++            }
++            if viewport_id != ViewportId::ROOT && viewport.builder.visible != Some(false) {
++                window.set_visible(true);
++            }
+             egui_winit
+         });
+ 

@@ -1,8 +1,11 @@
 //! Questions to begin with, by topic, after those of WinMon.
 
-use eframe::egui::Ui;
+use eframe::egui::{Button, Ui};
 
-use crate::lang::{mark, tr};
+use crate::{
+    lang::{mark, tr},
+    widgets::chosen,
+};
 
 /// What a menu says and what it asks.
 type Suggestion = (&'static str, &'static str);
@@ -145,17 +148,17 @@ const TOPICS: [(&str, &[Suggestion]); 4] = [
 
 /// The topics, each with a menu of its own. Returns what to ask.
 pub fn menu(ui: &mut Ui) -> Option<&'static str> {
-    let mut chosen = None;
+    let mut asked = None;
     for (topic, suggestions) in TOPICS {
         ui.menu_button(tr(topic), |ui| {
             for (name, question) in suggestions {
-                if ui.button(tr(name)).clicked() {
-                    chosen = Some(tr(question));
+                if chosen(ui, Button::new(tr(name))) {
+                    asked = Some(tr(question));
                 }
             }
         });
     }
-    chosen
+    asked
 }
 
 /// Whether a text is one of these questions.

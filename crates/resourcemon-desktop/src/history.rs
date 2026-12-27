@@ -30,7 +30,7 @@ use crate::{
     settings::Settings,
     theme,
     trends::TrendView,
-    widgets::{Draw, drawn_button, picture_button, row_lines, select, tab, told_to_close},
+    widgets::{Draw, chosen, drawn_button, picture_button, row_lines, select, tab, told_to_close},
 };
 use crate::{lang::tr, tf};
 
@@ -456,7 +456,7 @@ impl HistoryWindow {
                             if seconds == Some(30.0) {
                                 button = button.shortcut_text(ui.ctx().format_shortcut(&SAVE));
                             }
-                            if ui.add(button).clicked() {
+                            if chosen(ui, button) {
                                 range = Some(seconds);
                             }
                         }

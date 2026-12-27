@@ -45,7 +45,7 @@ use crate::{
 use crate::{
     lang::tr,
     tf,
-    widgets::{Check, dialog_open},
+    widgets::{Check, chosen, dialog_open},
 };
 
 pub const GUIDE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F1);
@@ -875,57 +875,61 @@ impl App {
         ui.menu_button(tr("File"), |ui| {
             let shortcut = ui.ctx().format_shortcut(&OPEN);
             let button = Button::new(tr("Open incident…")).shortcut_text(shortcut);
-            if ui.add(button).clicked() {
+            if chosen(ui, button) {
                 self.choose_incident(ui.ctx());
             }
             let shortcut = ui.ctx().format_shortcut(&EXPORT);
             let button = Button::new(tr("Export CSV…")).shortcut_text(shortcut);
-            if ui.add(button).clicked() {
+            if chosen(ui, button) {
                 self.open_export();
             }
             ui.separator();
             let shortcut = ui.ctx().format_shortcut(&PREFERENCES);
             let button = Button::new(tr("Preferences…")).shortcut_text(shortcut);
-            *open_preferences |= ui.add(button).clicked();
+            *open_preferences |= chosen(ui, button);
             ui.separator();
-            if ui.button(tr("Exit")).clicked() {
+            if chosen(ui, Button::new(tr("Exit"))) {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Close);
             }
         });
         ui.menu_button(tr("View"), |ui| {
-            ui.radio_value(compact, false, tr("Full view"));
-            ui.radio_value(compact, true, tr("Compact view"));
+            for (value, name) in [(false, tr("Full view")), (true, tr("Compact view"))] {
+                if chosen(ui, egui::RadioButton::new(*compact == value, name)) {
+                    *compact = value;
+                }
+            }
             ui.separator();
-            ui.add(Check::new(on_top, tr("Keep on top")))
-                .on_hover_text(tr("Keep the window on top of others"));
+            let check = ui.add(Check::new(on_top, tr("Keep on top")));
+            if check
+                .on_hover_text(tr("Keep the window on top of others"))
+                .clicked()
+            {
+                ui.close();
+            }
             ui.separator();
             let shortcut = ui.ctx().format_shortcut(&HISTORY);
             let button = Button::new(tr("History")).shortcut_text(shortcut);
-            if ui.add(button).clicked() {
+            if chosen(ui, button) {
                 self.open_history(ui.ctx());
             }
         });
         ui.menu_button(tr("Tools"), |ui| {
             let shortcut = ui.ctx().format_shortcut(&HARDWARE);
-            if ui
-                .add(Button::new(tr("Hardware Info")).shortcut_text(shortcut))
-                .clicked()
-            {
+            if chosen(ui, Button::new(tr("Hardware Info")).shortcut_text(shortcut)) {
                 self.open_hardware(ui.ctx());
             }
             // Only Windows tells how much memory belongs to a process alone.
-            if cfg!(windows) && ui.button(tr("Memory growth")).clicked() {
+            if cfg!(windows) && chosen(ui, Button::new(tr("Memory growth"))) {
                 self.open_growth(ui.ctx());
             }
-            if ui.button(tr("Performance tests")).clicked() {
+            if chosen(ui, Button::new(tr("Performance tests"))) {
                 self.open_tests(ui.ctx());
             }
         });
         ui.menu_button(tr("Help"), |ui| {
             ui.menu_button(tr("Guided tour"), |ui| {
                 for (topic, name) in Topic::ALL {
-                    if ui.button(tr(name)).clicked() {
-                        ui.close();
+                    if chosen(ui, Button::new(tr(name))) {
                         self.start_tour(topic);
                     }
                     if topic == Topic::Basics {
@@ -936,13 +940,13 @@ impl App {
             ui.separator();
             let shortcut = ui.ctx().format_shortcut(&GUIDE);
             let button = Button::new(tr("Guide")).shortcut_text(shortcut);
-            if ui.add(button).clicked() {
+            if chosen(ui, button) {
                 self.open_guide(ui.ctx());
             }
-            if ui.button(tr("Keyboard shortcuts")).clicked() {
+            if chosen(ui, Button::new(tr("Keyboard shortcuts"))) {
                 self.open_shortcuts(ui.ctx());
             }
-            if ui.button(tr("About ResourceMon")).clicked() {
+            if chosen(ui, Button::new(tr("About ResourceMon"))) {
                 self.open_about(ui.ctx());
             }
         });
@@ -2284,10 +2288,10 @@ mod tests {
         harness.get_by_label("Tree").click();
         harness.run();
         assert!(harness.state().process_page.selected_program().is_none());
-        harness.get_by_label("Close branch").click();
+        harness.get_by_label_contains("Close branch: ").click();
         harness.run();
         assert!(harness.query_by_label("beta").is_none());
-        harness.get_by_label("Open branch").click();
+        harness.get_by_label_contains("Open branch: ").click();
         harness.run();
 
         harness.get_by_label("Pin beta").click();
@@ -2802,7 +2806,7 @@ mod tests {
         );
         second.get_by_label("Pinned only").click();
         second.run();
-        second.get_by_label("Close branch");
+        second.get_by_label_contains("Close branch: ");
     }
 
     #[test]
@@ -3649,6 +3653,23 @@ mod tests {
             harness.key_press(Key::Escape);
             harness.run();
         }
+    }
+
+    #[test]
+    fn a_menu_closes_after_a_choice_without_the_mouse() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        for (menu, item, other) in [
+            ("Help", "Keyboard shortcuts", "About ResourceMon"),
+            ("View", "Keep on top", "Full view"),
+        ] {
+            harness.get_by_label(menu).click_accesskit();
+            harness.run();
+            harness.get_by_label(other);
+            harness.get_by_label(item).click_accesskit();
+            harness.run();
+            assert!(harness.query_by_label(other).is_none(), "{menu}");
+        }
+        assert!(harness.state().store.settings.on_top);
     }
 
     #[test]

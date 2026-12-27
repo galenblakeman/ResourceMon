@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{
-    Align, Align2, FontId, Label, Layout, Rect, RichText, Role, Sense, Stroke, Ui, WidgetInfo,
-    pos2, vec2,
+    Align, Align2, FontId, Label, Layout, Rect, RichText, Role, ScrollArea, Sense, Stroke,
+    TextStyle, Ui, WidgetInfo, pos2, vec2,
 };
 use resourcemon_core::milliseconds;
 use resourcemon_monitor::{
@@ -20,7 +20,7 @@ use crate::{
     resources::{Devices, Resource},
     tf, theme,
     trends::top,
-    widgets::labels_width,
+    widgets::{expander, labels_width},
 };
 
 const MAX_CHARTS: usize = 3;
@@ -219,7 +219,10 @@ pub fn show(ui: &mut Ui, chart: &Chart, devices: &Devices) {
     match chart {
         Chart::Line {
             measure, points, ..
-        } => line(ui, *measure, points, devices),
+        } => {
+            line(ui, *measure, points, devices);
+            data(ui, *measure, points);
+        }
         Chart::Bars(used, programs) => bars(ui, *used, programs),
     }
 }
@@ -322,6 +325,31 @@ fn line(ui: &mut Ui, measure: usize, points: &[Point], devices: &Devices) {
         );
         response.on_hover_text_at_pointer(text);
     }
+}
+
+/// The readings of a chart as text, for those who cannot see or point at it.
+fn data(ui: &mut Ui, measure: usize, points: &[Point]) {
+    let id = ui.scope_id().with("data");
+    expander(ui, id, tr("View data"), |ui| {
+        let (_, _, part) = MEASURES[measure];
+        let height = ui.text_style_height(&TextStyle::Body);
+        ScrollArea::vertical()
+            .max_height(180.0)
+            .auto_shrink([false, true])
+            .show_rows(ui, height, points.len(), |ui, rows| {
+                for point in &points[rows] {
+                    let value = |value| measures::text(part, value);
+                    let mut text = format::date_and_time(time(point.at));
+                    text += " · ";
+                    text += &point.value.map_or(format::MISSING.into(), value);
+                    if let Some(most) = point.most.filter(|most| Some(*most) != point.value) {
+                        text += " · ";
+                        text += &tf!("Peak {percent}", percent = value(most));
+                    }
+                    ui.add(Label::new(text).truncate());
+                }
+            });
+    });
 }
 
 fn bars(ui: &mut Ui, used: Used, programs: &[(String, f64)]) {

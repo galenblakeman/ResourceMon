@@ -47,7 +47,7 @@ command line and the MCP server.
 | Windows 10 and 11 | `Setup-x64.exe` or `Setup-arm64.exe` | `%LOCALAPPDATA%\Programs\ResourceMon` |
 | macOS 11 or later | `macos-arm64.zip` for Apple processors, or `macos-x64.zip` for Intel. Move the app to Applications | `/Applications/ResourceMon.app/Contents/MacOS` |
 | Ubuntu 22.04 or Debian 12, and later | `linux-x64.deb` or `linux-arm64.deb` | `/usr/bin` |
-| Other Linux with glibc 2.35 and OpenSSL 3, or later | `linux-x64.tar.gz` or `linux-arm64.tar.gz` | where you unpack it |
+| Other Linux with glibc 2.35 and OpenSSL 3, or later | `linux-x64.tar.gz` or `linux-arm64.tar.gz`. Under X11 the app also needs `libxkbcommon-x11` | where you unpack it |
 
 The Windows installers are signed, and the Mac apps are signed and notarized. Windows can still warn about a new installer until
 enough people have used it. `SHA256SUMS.txt` has the checksums of all packages.

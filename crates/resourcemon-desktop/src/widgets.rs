@@ -462,6 +462,16 @@ pub fn button_width(ui: &Ui, name: &str) -> f32 {
     text.size().x + 38.0
 }
 
+/// Adds an item to a menu and returns whether it was chosen. The menu itself closes only after a click with the mouse,
+/// not after the Enter key or a screen reader.
+pub fn chosen(ui: &mut Ui, item: impl egui::Widget) -> bool {
+    let chosen = ui.add(item).clicked();
+    if chosen {
+        ui.close();
+    }
+    chosen
+}
+
 /// A button that opens a menu, with a chevron after its text. `name` is what screen readers read.
 pub fn menu_button(ui: &mut Ui, text: &str, name: &str) -> Response {
     let palette = theme::palette(ui);

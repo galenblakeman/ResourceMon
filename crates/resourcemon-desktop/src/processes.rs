@@ -886,7 +886,7 @@ impl ProcessPage {
         let mut change = None;
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.add_space(row.depth.min(12) as f32 * 14.0);
-        if self.query.view == View::Tree && branch(ui, row.open) {
+        if self.query.view == View::Tree && branch(ui, row.open, process.title()) {
             change = Some(Change::Branch(process.key));
         }
         let pinned = self.query.pinned.contains(&process.name);
@@ -1621,7 +1621,8 @@ pub fn small_chart(
 }
 
 /// The arrow that opens or closes a branch, or its room where there is none. Returns whether it was clicked.
-pub fn branch(ui: &mut Ui, open: Option<bool>) -> bool {
+/// Screen readers also read the `name` of the row.
+pub fn branch(ui: &mut Ui, open: Option<bool>, name: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::click());
     let Some(open) = open else { return false };
     let label = if open {
@@ -1629,7 +1630,7 @@ pub fn branch(ui: &mut Ui, open: Option<bool>) -> bool {
     } else {
         tr("Open branch")
     };
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{label}: {name}")));
     let center = rect.center();
     let points = if open {
         [vec2(-4.0, -2.0), vec2(0.0, 2.0), vec2(4.0, -2.0)]

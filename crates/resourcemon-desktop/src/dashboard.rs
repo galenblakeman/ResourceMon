@@ -28,8 +28,8 @@ use crate::{
     theme,
     tour::{self, Place},
     widgets::{
-        Check, Draw, as_block, block, choose, collapse, dialog_open, icon_button, magnifier,
-        picture_button, search_button, tab,
+        Check, Draw, as_block, block, choose, chosen, collapse, dialog_open, icon_button,
+        magnifier, picture_button, search_button, tab,
     },
 };
 use crate::{lang::tr, tf};
@@ -799,10 +799,11 @@ fn captures_menu(ui: &mut Ui, captures: &Captures, on: bool, short: bool) -> Opt
             let button = egui::Button::new(format!("{when}  {} ({state})", note.text));
             if ui.add_enabled(path.is_some(), button).clicked() {
                 open = path.cloned().map(Picked::Incident);
+                ui.close();
             }
         }
         ui.separator();
-        if ui.button(tr("Choose what is captured…")).clicked() {
+        if chosen(ui, egui::Button::new(tr("Choose what is captured…"))) {
             open = Some(Picked::Rules);
         }
     });

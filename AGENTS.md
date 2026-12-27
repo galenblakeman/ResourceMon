@@ -15,6 +15,9 @@ For people and coding agents.
 | `crates/resourcemon-mcp` | The MCP server, program name `resourcemon-mcp`. A library too: the app runs it inside itself for Ask AI. |
 | `crates/resourcemon-service` | The optional background service for Windows, program name `resourcemon-service`. Almost empty: its native half is in `resourcemon-collectors/src/windows/background`, its recording in `resourcemon-monitor`. |
 
+`third-party/eframe` is a copy of eframe with a small patch, so that screen readers can read every window. Do not change it
+otherwise. See [ADR 0013](docs/adr/0013-patched-eframe.md).
+
 Packages are made by `packaging` and `.github/workflows/release.yml`. See [Making a release](docs/releasing.md).
 
 ## Checks

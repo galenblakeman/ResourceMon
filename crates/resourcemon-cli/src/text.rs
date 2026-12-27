@@ -942,7 +942,8 @@ pub fn moment(answer: &Value) -> String {
 
 pub fn update(answer: &Value) -> String {
     let current = name(&answer["version"]);
-    let page = name(&answer["page"]);
+    // Whole, because it is there to be opened.
+    let page = cut(answer["page"].as_str().unwrap_or_default(), usize::MAX);
     match answer["newer_version"].as_str() {
         None => format!("ResourceMon {current} is the newest version.\n"),
         Some(newer) if answer["installing"] == true => {
@@ -1297,6 +1298,13 @@ mod tests {
             "N         V\na?[31m    1\nlängst  100\n"
         );
         assert_eq!(clean(&"x".repeat(50)).chars().count(), WIDTH);
+    }
+
+    #[test]
+    fn the_page_of_an_update_is_whole() {
+        let page = "https://github.com/galenblakeman/ResourceMon/releases/latest";
+        let answer = json!({ "version": "8.0.0", "newer_version": "8.1.0", "page": page });
+        assert!(update(&answer).ends_with(&format!("See {page}\n")));
     }
 
     #[test]

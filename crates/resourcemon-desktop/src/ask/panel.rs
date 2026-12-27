@@ -28,7 +28,8 @@ use crate::{
     theme,
     trends::TREND_DAYS,
     widgets::{
-        Draw, button_width, drawn_button, expander, icon_button, menu_button, picture_button,
+        Draw, button_width, chosen, drawn_button, expander, icon_button, menu_button,
+        picture_button,
     },
 };
 use crate::{
@@ -324,8 +325,16 @@ impl AskPanel {
                     let names = [tr("New chat"), tr("History")];
                     let widths = names.map(|name| button_width(ui, name) + 8.0);
                     let short = ui.available_width() < widths.iter().sum::<f32>() + 28.0;
+                    let ui_ctx = ui.ctx().clone();
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon_button(ui, tr("Close"), pictures::cancel).clicked() {
+                        // The window has buttons with the same names.
+                        let tell = |button: &egui::Response, name: &str| {
+                            let name = format!("{}: {name}", tr("Ask AI"));
+                            ui_ctx.accesskit_node_builder(button.id, |node| node.set_label(name));
+                        };
+                        let close = icon_button(ui, tr("Close"), pictures::cancel);
+                        tell(&close, tr("Close"));
+                        if close.clicked() {
                             self.open = false;
                         }
                         let new = [short, false, false];
@@ -333,7 +342,9 @@ impl AskPanel {
                             self.start_over(Chat::default());
                         }
                         let history = [short, false, self.browsing];
-                        if picture_button(ui, names[1], pictures::history, history).clicked() {
+                        let button = picture_button(ui, names[1], pictures::history, history);
+                        tell(&button, names[1]);
+                        if button.clicked() {
                             self.browsing = !self.browsing;
                             self.clearing = false;
                         }
@@ -698,10 +709,12 @@ fn data_mode(ui: &mut Ui, ask: &mut Ask) -> bool {
             };
             ui.weak(format!("{} · {model}", ask.provider.name()));
             for mode in modes {
-                ui.selectable_value(&mut data, *mode, name(*mode));
+                if chosen(ui, Button::selectable(data == *mode, name(*mode))) {
+                    data = *mode;
+                }
             }
             ui.separator();
-            preferences = ui.button(tr("Change this in Preferences")).clicked();
+            preferences = chosen(ui, Button::new(tr("Change this in Preferences")));
         });
     if data != ask.data() {
         ask.data.insert(ask.provider, data);
@@ -1235,6 +1248,10 @@ mod tests {
         let mut harness = harness(panel, Provider::Claude);
         harness.run_steps(3);
         harness.get_by_label("CPU chart");
+        harness.get_by_label("View data").click();
+        harness.run_steps(30);
+        let first = format::date_and_time(now - std::time::Duration::from_secs(1));
+        harness.get_by_label(&format!("{first} · 20.0%"));
         harness.get_by_label_contains(" in History").click();
         harness.run_steps(3);
         let asked = harness.state_mut().asked.take();

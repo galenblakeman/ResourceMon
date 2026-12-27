@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["third-party"]
 
 [workspace.package]
 version = "8.2.0"
@@ -30,3 +31,7 @@ unwrap_used = "warn"
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
+
+# Makes all windows readable for screen readers, not just the first. See docs/adr/0013-patched-eframe.md.
+[patch.crates-io]
+eframe = { path = "third-party/eframe" }

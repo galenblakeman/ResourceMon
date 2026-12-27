@@ -1752,7 +1752,7 @@ impl ListPage {
                         if tree {
                             ui.add_space(if item.child { 14.0 } else { 0.0 });
                             let parts = !item.children.is_empty();
-                            if branch(ui, parts.then(|| self.open.contains(&item.key))) {
+                            if branch(ui, parts.then(|| self.open.contains(&item.key)), &item.name) {
                                 self.toggle_branch(&item.key);
                             }
                         }
@@ -3105,7 +3105,7 @@ mod tests {
         harness.key_press(Key::ArrowLeft);
         harness.run();
         assert!(harness.query_by_label("The b").is_none());
-        harness.get_by_label("Open branch").click();
+        harness.get_by_label_contains("Open branch: ").click();
         harness.run();
         harness.get_by_label("The b").click();
         harness.run();

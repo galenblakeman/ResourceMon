@@ -16,7 +16,7 @@ saved there, and detailed readings only if you turn that on. It uses the interne
 - A released copy asks GitHub once a day whether a new version is out. You can turn that off.
 - Ask AI, the network test and the network probes are off until you use them, and say what they send.
 
-**Status:** version 8.0.0, the first release. Tests pass on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
+**Status:** version 8.1.0. Tests pass on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
 Windows 11 x64, on a Mac with an Apple processor and on Ubuntu under X11; see
 [platforms](docs/architecture/metrics.md#platforms).
 
@@ -27,10 +27,10 @@ command line and the MCP server.
 
 | System | Package | Where the programs are |
 | --- | --- | --- |
-| Windows 10 and 11 | `ResourceMon-8.0.0-Setup-x64.exe` or `-arm64.exe` | `%LOCALAPPDATA%\Programs\ResourceMon` |
-| macOS 11 or later | `ResourceMon-8.0.0-macos-arm64.zip` for Apple processors, or `-x64.zip` for Intel. Move the app to Applications | `/Applications/ResourceMon.app/Contents/MacOS` |
-| Ubuntu 22.04 or Debian 12, and later | `ResourceMon-8.0.0-linux-x64.deb` or `-arm64.deb` | `/usr/bin` |
-| Other Linux with glibc 2.35 and OpenSSL 3, or later | `ResourceMon-8.0.0-linux-x64.tar.gz` or `-arm64.tar.gz` | where you unpack it |
+| Windows 10 and 11 | `ResourceMon-8.1.0-Setup-x64.exe` or `-arm64.exe` | `%LOCALAPPDATA%\Programs\ResourceMon` |
+| macOS 11 or later | `ResourceMon-8.1.0-macos-arm64.zip` for Apple processors, or `-x64.zip` for Intel. Move the app to Applications | `/Applications/ResourceMon.app/Contents/MacOS` |
+| Ubuntu 22.04 or Debian 12, and later | `ResourceMon-8.1.0-linux-x64.deb` or `-arm64.deb` | `/usr/bin` |
+| Other Linux with glibc 2.35 and OpenSSL 3, or later | `ResourceMon-8.1.0-linux-x64.tar.gz` or `-arm64.tar.gz` | where you unpack it |
 
 The Windows installers are signed, and the Mac apps are signed and notarized. Windows can still warn about a new installer until
 enough people have used it. `SHA256SUMS.txt` has the checksums of all packages.
@@ -38,7 +38,7 @@ enough people have used it. `SHA256SUMS.txt` has the checksums of all packages.
 On Debian and Ubuntu, install the package with:
 
 ```sh
-sudo apt install ./ResourceMon-8.0.0-linux-x64.deb
+sudo apt install ./ResourceMon-8.1.0-linux-x64.deb
 ```
 
 On Windows, the background service is optional: it counts the traffic of each program and records while the app is closed.

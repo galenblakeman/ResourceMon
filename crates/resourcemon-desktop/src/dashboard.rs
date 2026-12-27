@@ -821,8 +821,11 @@ fn chart_options(ui: &mut Ui, settings: &mut Settings, devices: &Devices, resour
         ui.label(tr("This chart does not show separate resources."));
         return;
     }
+    // Flow has no network.
+    let without = (settings.chart == ChartKind::Flow).then_some(Resource::Network);
+    let resources = resources.iter().filter(|one| Some(**one) != without);
     let hidden = &mut settings.chart_hidden;
-    let shown = resources.iter().filter(|name| !hidden.contains(name));
+    let shown = resources.clone().filter(|name| !hidden.contains(name));
     let shown = shown.count();
     for resource in resources {
         let mut show = !hidden.contains(resource);

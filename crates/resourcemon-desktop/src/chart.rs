@@ -30,6 +30,8 @@ use crate::{
     tf,
 };
 
+mod flow;
+
 const LABEL: f32 = 12.0;
 /// The width of the lines.
 const LINE: f32 = 1.5;
@@ -65,12 +67,13 @@ pub enum ChartKind {
     Focus,
     LogicalProcessors,
     TopProcesses,
+    Flow,
     Temperature,
 }
 
 impl ChartKind {
     /// Each with its name and what it is for.
-    pub const ALL: [(Self, &str, &str); 7] = [
+    pub const ALL: [(Self, &str, &str); 8] = [
         (
             Self::Overlay,
             mark("Overlay"),
@@ -104,6 +107,13 @@ impl ChartKind {
             mark("See the five busiest programs stacked over time, ranked by the Processes sort."),
         ),
         (
+            Self::Flow,
+            mark("Flow"),
+            mark(
+                "See which programs use the processor, memory, disks and GPU. A wider band means more use.",
+            ),
+        ),
+        (
             Self::Temperature,
             mark("Temperature"),
             mark("Compare the temperatures that this computer reports."),
@@ -122,7 +132,8 @@ pub struct Review {
     /// The right edge while paused, in elapsed seconds.
     until: Option<f64>,
     selected: Option<f64>,
-    /// The program that each color of the Top processes chart stands for. It keeps it while it stays among them.
+    /// The program that each color of the Top processes chart and each place in Flow stands for. It keeps it while it
+    /// stays among them.
     slots: [Option<Arc<str>>; TOP],
     /// Whether the chart should take the keyboard focus.
     focus: bool,
@@ -291,6 +302,9 @@ impl<'a> Chart<'a> {
             self.top_processes(&mut plot, rect, &mut review.slots)
         } else if self.kind == ChartKind::LogicalProcessors {
             self.logical_processors(&plot)
+        } else if self.kind == ChartKind::Flow {
+            self.flow(&mut plot, rect, &response, review);
+            Drawn::default()
         } else if self.shown.is_empty() {
             plot.message(tr("No resource is chosen in the chart options."));
             Drawn::default()
@@ -303,7 +317,9 @@ impl<'a> Chart<'a> {
         } else {
             self.lanes(&mut plot)
         };
-        self.time_axis(&plot, review.paused());
+        if self.kind != ChartKind::Flow {
+            self.time_axis(&plot, review.paused());
+        }
         plot.flags(&drawn, self.marks);
         if let Some(sample) = review.selected.and_then(|at| self.history.nearest(at)) {
             plot.mark(&drawn, sample, true);
@@ -947,19 +963,8 @@ impl<'a> Chart<'a> {
         let mut ranking: Vec<(&Arc<str>, f64)> = totals.into_iter().collect();
         ranking.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
         ranking.truncate(TOP);
-        for slot in slots.iter_mut() {
-            let stays = |name: &Arc<str>| ranking.iter().any(|(other, _)| *other == name);
-            if !slot.as_ref().is_some_and(stays) {
-                *slot = None;
-            }
-        }
-        for (name, _) in &ranking {
-            if !slots.iter().flatten().any(|slot| slot == *name)
-                && let Some(free) = slots.iter_mut().find(|slot| slot.is_none())
-            {
-                *free = Some((*name).clone());
-            }
-        }
+        let names: Vec<&Arc<str>> = ranking.iter().map(|(name, _)| *name).collect();
+        keep(slots, &names);
 
         // The legend can take two rows.
         let weak = self.palette.weak;
@@ -1227,12 +1232,7 @@ impl<'a> Chart<'a> {
                 ui.label(RichText::new(text).color(self.palette.critical));
             }
             for (color, name, value) in self.values(sample, index, slots) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().interact_size.y = 14.0;
-                    let (key, _) = ui.allocate_exact_size(vec2(10.0, 3.0), Sense::hover());
-                    ui.painter().rect_filled(key, 1, color);
-                    ui.label(format!("{name}  {value}"));
-                });
+                reading(ui, color, &name, &value);
             }
         });
         // A click on a mark means its moment, not the reading that happens to be nearer.
@@ -1690,6 +1690,32 @@ impl Trace<'_> {
         let level = (value / self.top).clamp(0.0, 1.0) as f32;
         self.area.bottom() - self.area.height() * level
     }
+}
+
+/// Gives the best programs a place each. Those that had one before keep it.
+fn keep(slots: &mut [Option<Arc<str>>; TOP], best: &[&Arc<str>]) {
+    for slot in slots.iter_mut() {
+        if !slot.as_ref().is_some_and(|name| best.contains(&name)) {
+            *slot = None;
+        }
+    }
+    for name in best {
+        if !slots.iter().flatten().any(|slot| slot == *name)
+            && let Some(free) = slots.iter_mut().find(|slot| slot.is_none())
+        {
+            *free = Some((*name).clone());
+        }
+    }
+}
+
+/// One line of a hint, with the color of what it is about.
+fn reading(ui: &mut Ui, color: Color32, name: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().interact_size.y = 14.0;
+        let (key, _) = ui.allocate_exact_size(vec2(10.0, 3.0), Sense::hover());
+        ui.painter().rect_filled(key, 1, color);
+        ui.label(format!("{name}  {value}"));
+    });
 }
 
 /// Moves sorted places apart until each has `gap` to the next one, and all of them into a range that is large enough.
@@ -2387,6 +2413,84 @@ mod tests {
             let bare = [ChartKind::LogicalProcessors, ChartKind::Temperature].contains(&kind);
             let most = if bare { GAP } else { 4.0 };
             assert!((0.0..=most).contains(&first), "{name}: {first}");
+        }
+    }
+
+    #[test]
+    fn flow_leads_to_the_busiest_programs_at_every_height() {
+        let process = |index: u16| resourcemon_core::ProcessSample {
+            name: format!("program {index}").into(),
+            usage: resourcemon_core::Usage {
+                cpu: Some(f32::from(index)),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let processes: Vec<_> = (1..=7).map(process).collect();
+        let mut sample = SystemSample {
+            apps: resourcemon_core::Apps::new(&processes),
+            ..Default::default()
+        };
+        sample.cpu.total = Some(40.0);
+        let mut history = History::new(Duration::from_secs(60));
+        history.push(sample, Duration::from_secs(1));
+        for (height, programs) in [(400.0, 5), (150.0, 5), (90.0, 2), (45.0, 0), (20.0, 0)] {
+            let show = |ui: &mut Ui| {
+                let chart = Chart {
+                    history: &history,
+                    devices: &Devices::default(),
+                    palette: &theme::palette(ui),
+                    kind: ChartKind::Flow,
+                    shown: &[Resource::Cpu, Resource::Memory, Resource::Network],
+                    focus: Resource::Cpu,
+                    sort: SortKey::Cpu,
+                    seconds: 60.0,
+                    marks: &[],
+                    titles: &Titles::new(),
+                };
+                chart.show(ui, vec2(600.0, height), &mut Review::default());
+            };
+            let mut harness = egui_kittest::Harness::new_ui(show);
+            harness.run();
+            let all: Vec<_> = texts(&harness).collect();
+            let named: Vec<_> = all
+                .iter()
+                .filter(|(text, _)| text.starts_with("program"))
+                .collect();
+            assert!(named.len() >= programs, "{height}: {all:?}");
+            assert!(!all.iter().any(|(text, _)| text == "Network"), "{all:?}");
+            if height > 300.0 {
+                let names: Vec<&str> = named.iter().map(|(text, _)| &**text).collect();
+                let best = [
+                    "program 7",
+                    "program 6",
+                    "program 5",
+                    "program 4",
+                    "program 3",
+                ];
+                assert_eq!(names, best);
+                // Of the 40%, 25 are theirs. Memory has no reading.
+                for text in ["CPU 7%", "CPU 15%", "40.0%", format::MISSING] {
+                    assert!(all.iter().any(|(one, _)| one == text), "{text}: {all:?}");
+                }
+            }
+            for (index, (text, area)) in all.iter().enumerate() {
+                for (other, place) in &all[index + 1..] {
+                    let apart = !area.shrink(1.5).intersects(place.shrink(1.5));
+                    assert!(apart, "{height}: {text} and {other}");
+                }
+            }
+            if height > 300.0 {
+                use egui_kittest::kittest::Queryable;
+                harness.hover_at(named[0].1.center());
+                harness.run();
+                harness.get_by_label("CPU  7.0%");
+                let level = all.iter().find(|(text, _)| text == "40.0%").unwrap();
+                harness.hover_at(level.1.center());
+                harness.run();
+                harness.get_by_label("CPU  40.0%");
+                harness.get_by_label("Everything else  15.0%");
+            }
         }
     }
 }

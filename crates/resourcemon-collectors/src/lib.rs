@@ -433,6 +433,8 @@ pub use platform::fonts::system_font;
 pub use platform::graphics_load::GraphicsLoad;
 #[cfg(windows)]
 pub use platform::single::Single;
+#[cfg(windows)]
+pub use platform::speech::Voice;
 
 /// Only Windows has one.
 #[cfg(not(windows))]

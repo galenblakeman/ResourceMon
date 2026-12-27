@@ -1,6 +1,6 @@
 # ResourceMon guide
 
-The app shows this text under Help, Guide. "Guided tour" in the same menu points at the parts of the window, with a tour for each: gauges, charts, history, automatic captures and the lists. A tour goes on by itself until you use the window.
+The app shows this text under Help, Guide. "Guided tour" in the same menu points at the parts of the window, with a tour for each: gauges, charts, history, automatic captures and the lists. A tour goes on by itself until you use the window. On Windows, a button on its card reads it aloud.
 
 ## Common tasks
 
@@ -9,7 +9,8 @@ The app shows this text under Help, Guide. "Guided tour" in the same menu points
 Use History to see which programs were busy during a recent spike.
 
 1. Open History, choose CPU or another resource, and choose "Find peak".
-2. Look at the programs below the chart. Choose a different moment in the chart to see what changed.
+2. Look at the programs below the chart, and at the processes that started and ended then. Choose a different moment in the
+   chart to see what changed.
 3. "Compare periods" shows what changed around the moment, and "Windows events" lists what Windows wrote down then.
 
 ### See which app is using resources
@@ -130,8 +131,8 @@ programs".
 View, History shows more than the chart.
 
 - "Find peak" jumps to the highest moment, and "Compare periods" shows what changed around it.
-- Below the chart you see which processes started and ended since the reading before the moment. Saved readings do not keep
-  that, and a process that ran only between two readings is missing.
+- Below the chart you see which processes started and ended since the reading before the moment. A process that ran
+  only between two readings is missing.
 - "Windows events" lists the crashes, errors, updates and shutdowns that Windows wrote down in that time, and marks them in
   the chart. Ctrl+Left and Ctrl+Right go from mark to mark.
 - "Longer trends" has one-minute averages of seven days.
@@ -147,8 +148,8 @@ name the programs that ran, so they are off at first.
 Find busy programs, and keep important ones in sight.
 
 1. Choose a resource under "Sort by" or a column, search by name or PID, or choose "Grouped" or "Tree".
-2. Choose the pin before a name to keep it at the top, above the line "Ranked by". Pinned rows do not count toward the
-   number of rows. "Pinned only" leaves out the others.
+2. Choose the pin before a name to keep it at the top, above the line "Ranked by". A pinned program that is not
+   running stays there too. Pinned rows do not count toward the number of rows. "Pinned only" leaves out the others.
 3. Choose a row for what you can do with it. A double click or Enter opens its Properties.
 
 One search serves all lists, and stays when you change the tab. Sorting, filters, pins and the view are remembered. Point at
@@ -336,6 +337,12 @@ their readings, and "History" in the panel deletes both.
 `resourcemon` alone opens a monitor in the terminal. Press ? there for its keys, such as T for a tree of processes, and
 F1 to F5 for its tabs. Tab changes them too, for terminals that keep F1 for their own help. With the background service, Connections shows what each program received and sent. When you quit, it remembers your pins and what you changed with a key, but not searches. `resourcemon
 watch --reset` forgets them, and `resourcemon watch --record` saves history while the app is closed. `resourcemon help` lists the other commands, and `--json` gives answers for other programs.
+
+In the monitor, Left and Right show the columns that do not fit. In the tree they first close and open a branch. A pinned
+program stays in the list when it is not running.
+
+`resourcemon moment --metric cpu` tells what changed around the peak of the last hour, and which processes started and ended
+then. It needs detailed history that was saved. `resourcemon incident` with a file tells the same about a saved incident.
 
 The installer for Windows offers to let you run `resourcemon` in any folder, and the Debian package always does. On a Mac it is
 inside the app: `/Applications/ResourceMon.app/Contents/MacOS/resourcemon`.

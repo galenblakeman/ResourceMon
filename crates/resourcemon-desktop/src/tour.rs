@@ -310,6 +310,8 @@ const GAP: f32 = 10.0;
 /// Seconds for a step while the tour plays, as in WinMon. Longer texts get the time to read them.
 const READING: f64 = 8.0;
 const LETTERS_PER_SECOND: f64 = 15.0;
+/// Seconds between the end of a text that was read aloud and the next step.
+const AFTER_READING: f64 = 1.0;
 
 fn id(place: Place) -> Id {
     Id::unique(("tour", place))
@@ -350,6 +352,11 @@ pub struct Tour {
     playing: bool,
     /// When the time of this step began.
     since: Option<f64>,
+    /// Reads the card aloud, once the user asked for it.
+    #[cfg(windows)]
+    voice: Option<resourcemon_collectors::Voice>,
+    /// The step that was read, and whether it was the question at the end.
+    read: Option<(usize, bool)>,
     /// Whether another step was chosen that is not prepared yet.
     pub moved: bool,
     /// Whether the user has seen or closed it.
@@ -381,6 +388,9 @@ impl Tour {
             fresh: true,
             playing: true,
             since: None,
+            #[cfg(windows)]
+            voice: None,
+            read: None,
             moved: false,
             over: false,
             history: None,
@@ -489,10 +499,12 @@ impl Tour {
                     ui.horizontal(|ui| {
                         let title = RichText::new(tr(title)).font(theme::semibold(16.0));
                         ui.label(title);
-                        if !plays {
-                            return;
-                        }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            #[cfg(windows)]
+                            self.voice_button(ui);
+                            if !plays {
+                                return;
+                            }
                             let (name, draw): (_, Draw) = if self.playing {
                                 (tr("Pause tour"), pictures::pause)
                             } else {
@@ -507,8 +519,13 @@ impl Tour {
                     });
                     ui.add_space(4.0);
                     let text = ui.label(text);
-                    if self.playing || self.asking {
+                    // Two voices at once would be hard to follow.
+                    if (self.playing || self.asking) && self.read.is_none() {
                         announced(&text);
+                    }
+                    #[cfg(windows)]
+                    if self.voice.as_ref().is_some_and(|voice| voice.has_failed()) {
+                        announced(&ui.weak(tr("Windows has no voice to read this aloud.")));
                     }
                     ui.add_space(8.0);
                     if self.asking {
@@ -558,9 +575,15 @@ impl Tour {
         if go != 0 {
             self.playing = false;
             self.fresh = true;
+        } else if self.reads(ctx, tr(title), text) {
+            self.since = None;
         } else if self.playing {
             let now = ctx.input(|input| input.time);
-            let time = READING.max(text.chars().count() as f64 / LETTERS_PER_SECOND);
+            let time = if self.read.is_some() {
+                AFTER_READING
+            } else {
+                READING.max(text.chars().count() as f64 / LETTERS_PER_SECOND)
+            };
             let left = *self.since.get_or_insert(now) + time - now;
             if left <= 0.0 {
                 go = 1;
@@ -581,6 +604,53 @@ impl Tour {
         if go != 0 || self.over {
             ctx.request_repaint();
         }
+    }
+
+    #[cfg(windows)]
+    fn voice_button(&mut self, ui: &mut Ui) {
+        let (name, draw): (_, Draw) = if self.voice.is_some() {
+            (tr("Stop reading aloud"), pictures::silence)
+        } else {
+            (tr("Read aloud"), pictures::speaker)
+        };
+        if picture_button(ui, name, draw, [true, false, false]).clicked() {
+            self.voice = match self.voice {
+                Some(_) => None,
+                None => Some(resourcemon_collectors::Voice::new()),
+            };
+            (self.read, self.since) = (None, None);
+        }
+    }
+
+    /// Reads the card aloud if the user asked for it. Whether it still does.
+    #[cfg(windows)]
+    fn reads(&mut self, ctx: &Context, title: &str, text: &str) -> bool {
+        let Some(voice) = &self.voice else {
+            return false;
+        };
+        if voice.has_failed() {
+            // The card tells it, and goes on in the time to read it.
+            self.read = None;
+            return false;
+        }
+        let now = Some((self.step, self.asking));
+        if self.read != now {
+            self.read = now;
+            voice.read(
+                &format!("{title}. {text}"),
+                resourcemon_monitor::lang::chosen(),
+            );
+        }
+        let speaking = voice.is_speaking();
+        if speaking {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+        speaking
+    }
+
+    #[cfg(not(windows))]
+    fn reads(&mut self, _: &Context, _: &str, _: &str) -> bool {
+        false
     }
 
     fn trial(&mut self, ui: &mut Ui, trial: Trial, settings: &mut Settings) {

@@ -220,6 +220,30 @@ pub fn play(painter: &Painter, center: Pos2, color: Color32) {
     painter.add(Shape::convex_polygon(corners, color, Stroke::NONE));
 }
 
+#[cfg(windows)]
+const SPEAKER: [(f32, f32); 7] = [
+    (2.0, 6.0),
+    (4.5, 6.0),
+    (8.0, 3.0),
+    (8.0, 13.0),
+    (4.5, 10.0),
+    (2.0, 10.0),
+    (2.0, 6.0),
+];
+
+#[cfg(windows)]
+pub fn speaker(painter: &Painter, center: Pos2, color: Color32) {
+    let near = arc((8.0, 8.0), 3.0, -45.0, 45.0);
+    let far = arc((8.0, 8.0), 6.0, -45.0, 45.0);
+    lines(painter, center, color, &[&SPEAKER, &near, &far]);
+}
+
+#[cfg(windows)]
+pub fn silence(painter: &Painter, center: Pos2, color: Color32) {
+    let cross: [&[_]; 2] = [&[(10.5, 6.0), (14.5, 10.0)], &[(14.5, 6.0), (10.5, 10.0)]];
+    lines(painter, center, color, &[&SPEAKER, cross[0], cross[1]]);
+}
+
 /// A funnel, for what the rules catch.
 pub fn capture(painter: &Painter, center: Pos2, color: Color32) {
     lines(

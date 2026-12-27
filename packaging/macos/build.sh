@@ -1,6 +1,6 @@
 #!/bin/bash
 # Makes ResourceMon.app from the programs of a release build. sign.sh then signs and packs it, and says how to use a certificate.
-#   packaging/macos/build.sh 8.3.0 x64|arm64
+#   packaging/macos/build.sh 8.3.1 x64|arm64
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 version=${1:?version}

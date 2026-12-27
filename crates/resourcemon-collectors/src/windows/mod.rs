@@ -23,6 +23,7 @@ pub mod service_control;
 pub mod services;
 pub mod signature;
 pub mod single;
+pub mod speech;
 pub mod startup;
 pub mod title_bar;
 

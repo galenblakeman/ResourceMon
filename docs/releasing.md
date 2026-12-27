@@ -61,14 +61,14 @@ Mac copies up to 8.3.0 cannot install updates, and need one more download by han
 4. Publish. From this moment, installed copies offer the version:
 
    ```sh
-   gh release create v8.3.0 release/* --target <commit of the run> --title "ResourceMon 8.3.0" --notes-file notes.md
+   gh release create v8.3.1 release/* --target <commit of the run> --title "ResourceMon 8.3.1" --notes-file notes.md
    ```
 
 5. For WinGet and Homebrew, write their files from the same packages, after the release is public:
 
    ```sh
-   packaging/manifests.sh 8.3.0 release target/manifests
-   winget validate --manifest target/manifests/winget/manifests/g/GalenBlakeman/ResourceMon/8.3.0
+   packaging/manifests.sh 8.3.1 release target/manifests
+   winget validate --manifest target/manifests/winget/manifests/g/GalenBlakeman/ResourceMon/8.3.1
    ```
 
    The first folder goes into a pull request to `microsoft/winget-pkgs`, and `Casks/resourcemon.rb` into the owner's Homebrew

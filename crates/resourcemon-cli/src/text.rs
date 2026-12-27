@@ -962,6 +962,24 @@ pub fn moment(answer: &Value) -> String {
         text += "\n";
         text += &table(1, &["On the disk, during", "Read", "Write"], rows);
     }
+    let changed = [("Started", "started"), ("Ended", "ended")].map(|(title, key)| {
+        let named = items(&answer[key]["processes"]);
+        let mut named: Vec<_> = named
+            .map(|of| format!("{} ({})", name(&of["name"]), of["pid"]))
+            .collect();
+        if let Some(others @ 1..) = answer[key]["others"].as_u64() {
+            named.push(format!("and {others} more"));
+        }
+        (title, named.join(", "))
+    });
+    let changed: Vec<_> = changed
+        .into_iter()
+        .filter(|(_, named)| !named.is_empty())
+        .collect();
+    if !changed.is_empty() {
+        text += "\n";
+        text += &pairs(&changed);
+    }
     text
 }
 
@@ -1446,8 +1464,11 @@ mod tests {
             "value": 90.0,
             "change": 80.0,
             "programs": [{ "name": "a", "during": { "average": 1024.0 }, "change": -1024.0 }],
+            "started": { "processes": [{ "name": "new.exe", "pid": 7 }], "others": 2 },
         });
         let text = moment(&answer);
+        assert!(text.contains("Started  new.exe (7), and 2 more"), "{text}");
+        assert!(!text.contains("Ended"), "{text}");
         assert!(text.contains("+80.0%"), "{text}");
         assert_eq!(signed(&json!(-0.04), percent), "+0.0%");
         assert_eq!(signed(&json!(-0.06), percent), "-0.1%");

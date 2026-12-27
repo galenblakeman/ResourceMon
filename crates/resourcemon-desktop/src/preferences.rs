@@ -233,6 +233,11 @@ impl Preferences {
         self.go(Section::AskAi);
     }
 
+    pub fn show_gauges(&mut self) {
+        self.go(Section::Appearance);
+        self.look = Look::Gauges;
+    }
+
     /// Begins a rule about a program or a service.
     pub fn watch(&mut self, metric: Metric, name: String) {
         self.go(Section::Captures);

@@ -256,12 +256,17 @@ impl App {
         let columns = gauges_in_row(shown.len(), ui.available_width(), least);
         let rows = shown.chunks(columns);
         let count = rows.len();
+        let area = ui.available_rect_before_wrap();
         for (index, row) in rows.enumerate() {
             if index > 0 && frames == Frames::None {
                 let across = ui.available_rect_before_wrap().x_range();
                 ui.painter().hline(across, ui.cursor().top(), line);
             }
             self.gauge_row(ui, row, columns, open);
+        }
+        let area = area.with_max_y(ui.cursor().top());
+        if ui.rect_contains_pointer(area) && ui.input(|input| input.pointer.secondary_clicked()) {
+            self.open_gauges(ui.ctx());
         }
         let settings = &mut self.store.settings;
         let size = vec2(ui.available_width(), SPLITTER);

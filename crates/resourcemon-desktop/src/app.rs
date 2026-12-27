@@ -785,6 +785,12 @@ impl App {
         raise(ctx, "preferences");
     }
 
+    /// Shows which gauges there are and their styles.
+    pub fn open_gauges(&mut self, ctx: &egui::Context) {
+        self.open_preferences().show_gauges();
+        raise(ctx, "preferences");
+    }
+
     pub fn can_ask(&self) -> bool {
         self.store.settings.ask.on && !self.store.settings.compact
     }
@@ -1723,6 +1729,38 @@ mod tests {
             ("cpu_temperature_celsius", Gauges::Thermometer)
         );
         assert_eq!(shown[shown.len() - 1], ("gpu", Gauges::Theme));
+    }
+
+    #[test]
+    fn a_right_click_on_a_gauge_opens_the_gauges_in_preferences() {
+        for compact in [false, true] {
+            let mut harness = harness(vec![full(0.0, vec![])]);
+            harness.state_mut().store.settings.compact = compact;
+            harness.set_size(Vec2::new(1_200.0, 1_400.0));
+            harness.run();
+            let gauge = harness
+                .get_all_by_label_contains("CPU")
+                .map(|one| one.rect());
+            let gauge = gauge.min_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+            let click = |harness: &mut Harness<'_, App>, button| {
+                for pressed in [true, false] {
+                    harness.input_mut().events.push(Event::PointerButton {
+                        pos: gauge.center(),
+                        button,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+                harness.run();
+            };
+            harness.hover_at(gauge.center());
+            harness.run();
+            click(&mut harness, PointerButton::Primary);
+            assert!(harness.state().preferences.is_none(), "{compact}");
+            click(&mut harness, PointerButton::Secondary);
+            // Only the list of gauges has it.
+            harness.get_by_label("Sync gauges");
+        }
     }
 
     #[test]

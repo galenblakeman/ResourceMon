@@ -6,7 +6,7 @@
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
@@ -636,7 +636,10 @@ impl SystemCollector {
                     id,
                     total: disk.total_space(),
                     available: free_space(disk),
-                    read_only: disk.is_read_only(),
+                    // The startup disk of a Mac only looks read-only: what is written goes to a volume beside it, which is
+                    // left out above and shares its space.
+                    read_only: disk.is_read_only()
+                        && !(cfg!(target_os = "macos") && disk.mount_point() == Path::new("/")),
                     read,
                     write,
                     active: activity.and_then(|activity| activity.active),

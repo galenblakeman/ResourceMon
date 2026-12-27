@@ -10,7 +10,7 @@ use eframe::egui::{
     text_edit::TextEditState,
     vec2,
 };
-use resourcemon_core::{SortKey, SystemSample};
+use resourcemon_core::SystemSample;
 use resourcemon_monitor::reading::Reading;
 
 use crate::{
@@ -71,6 +71,7 @@ impl App {
                 self.set_compact(ctx, false);
             }
             self.store.settings.activity_collapsed = false;
+            self.chart_first = false;
         }
         if steps != 0 {
             let settings = &mut self.store.settings;
@@ -148,12 +149,16 @@ impl App {
         // A tour points at both.
         let touring = self.tour.is_some();
         let settings = &mut self.store.settings;
-        // Only for this frame, so that the chart returns in a higher window.
         let squeezed = area.height() < BOTH
             && !touring
             && !settings.chart_collapsed
             && !settings.activity_collapsed;
-        settings.chart_collapsed |= squeezed;
+        // Only for this frame, so that both return in a higher window.
+        if squeezed && self.chart_first {
+            settings.activity_collapsed = true;
+        } else if squeezed {
+            settings.chart_collapsed = true;
+        }
         let heights = split(area.height(), settings);
         if !settings.chart_collapsed && !settings.activity_collapsed {
             let handle = Rect::from_min_size(
@@ -170,9 +175,13 @@ impl App {
         framed(ui, activity, accent, |ui| self.activity(ui, below));
         if squeezed {
             let settings = &mut self.store.settings;
-            // It was opened meanwhile, so the lists make room for it.
-            settings.activity_collapsed |= !settings.chart_collapsed;
-            settings.chart_collapsed = false;
+            let hidden = if self.chart_first {
+                &mut settings.activity_collapsed
+            } else {
+                &mut settings.chart_collapsed
+            };
+            // If it was opened meanwhile, the other one makes room for it.
+            self.chart_first ^= !std::mem::replace(hidden, false);
         }
     }
 
@@ -337,9 +346,6 @@ impl App {
         let ask_key = ui.ctx().format_shortcut(&ASK);
         let settings = &mut self.store.settings;
         let resources: Vec<Resource> = self.devices.shown().collect();
-        // Only the background service tells what programs receive and send.
-        let latest = self.readings.history.latest();
-        let traffic = latest.is_some_and(|sample| sample.apps.knows(SortKey::Network));
         header(ui, |ui| {
             ui.label(RichText::new(tr("Chart")).font(theme::semibold(15.0)));
             let before = (settings.chart, settings.chart_focus);
@@ -384,7 +390,12 @@ impl App {
             tour::place(ui.ctx(), Place::ChartType, both);
             egui::Popup::menu(&options)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| chart_options(ui, settings, &self.devices, &resources, traffic));
+                .show(|ui| {
+                    let seconds = f64::from(settings.chart_minutes) * 60.0;
+                    let traffic = settings.chart != ChartKind::Flow
+                        || self.review.has_traffic(&self.readings.history, seconds);
+                    chart_options(ui, settings, &self.devices, &resources, traffic);
+                });
             if before != (kind, focus) {
                 settings.show_chart(kind, focus);
                 settings.chart_collapsed = false;
@@ -426,7 +437,20 @@ impl App {
             None => {}
         }
         let settings = &mut self.store.settings;
+        let seconds = f64::from(settings.chart_minutes) * 60.0;
+        let live = ui.input_mut(|input| {
+            // Only while nothing else could want the key, such as an open menu or a text.
+            input.key_pressed(Key::End) || input.key_pressed(Key::Escape)
+        }) && self.review.paused()
+            && !dialog_open(ui.ctx())
+            && !ui.ctx().text_edit_focused()
+            && !egui::Popup::is_any_open(ui.ctx());
+        let mut toggled = ui.input_mut(|input| input.consume_shortcut(&PAUSE)) || live;
         if settings.chart_collapsed {
+            // The lists follow the chosen moment without the chart too.
+            if toggled {
+                self.review.toggle(&mut self.readings.history, seconds);
+            }
             return;
         }
         let ranges = HISTORY_MINUTES.into_iter();
@@ -440,15 +464,6 @@ impl App {
             FOOTER
         };
         let height = (ui.available_height() - footer).max(0.0);
-        let seconds = f64::from(settings.chart_minutes) * 60.0;
-        let live = ui.input_mut(|input| {
-            // Only while nothing else could want the key, such as an open menu or a text.
-            input.key_pressed(Key::End) || input.key_pressed(Key::Escape)
-        }) && self.review.paused()
-            && !dialog_open(ui.ctx())
-            && !ui.ctx().text_edit_focused()
-            && !egui::Popup::is_any_open(ui.ctx());
-        let mut toggled = ui.input_mut(|input| input.consume_shortcut(&PAUSE)) || live;
         let shown: Vec<Resource> = resources
             .into_iter()
             .filter(|resource| !settings.chart_hidden.contains(resource))
@@ -553,10 +568,8 @@ impl App {
             });
         });
         let history = &mut self.readings.history;
-        if toggled && self.review.paused() {
-            self.review.resume(history);
-        } else if toggled {
-            self.review.pause(history, seconds);
+        if toggled {
+            self.review.toggle(history, seconds);
         } else if let Some(at) = chosen {
             if !self.review.paused() {
                 self.review.pause(history, seconds);
@@ -868,7 +881,7 @@ fn captures_menu(ui: &mut Ui, captures: &Captures, on: bool, short: bool) -> Opt
     open
 }
 
-/// Which resources the chart shows. `traffic` is whether the network of programs is known.
+/// Which resources the chart shows. `traffic` is whether it can show the network.
 fn chart_options(
     ui: &mut Ui,
     settings: &mut Settings,
@@ -885,8 +898,7 @@ fn chart_options(
         ui.label(tr("This chart does not show separate resources."));
         return;
     }
-    let without = settings.chart == ChartKind::Flow && !traffic;
-    let without = without.then_some(Resource::Network);
+    let without = (!traffic).then_some(Resource::Network);
     let resources = resources.iter().filter(|one| Some(**one) != without);
     let hidden = &mut settings.chart_hidden;
     let shown = resources.clone().filter(|name| !hidden.contains(name));

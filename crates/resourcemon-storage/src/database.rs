@@ -7,7 +7,7 @@ use std::{
 };
 
 use resourcemon_core::{Growth, HourlyLows, Probes, ProcessKey, Trend, UsageTotals, Used};
-use rusqlite::{Connection, ErrorCode, OpenFlags, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, params};
 
 /// What each version added. A file gets the steps that it does not have yet.
 const STEPS: [&str; 5] = [
@@ -268,12 +268,36 @@ impl Database {
     /// observed longer is returned.
     pub fn trends(&self, measure: &str, from: i64) -> Result<Vec<Trend>> {
         // SQLite takes the other columns from the row with the maximum.
-        let mut query = self.connection.prepare(
+        self.minutes(
             "SELECT minute, device, average, least, most, peak, max(seconds) FROM trends
             WHERE minute >= ?1 AND measure = ?2 GROUP BY minute ORDER BY minute DESC LIMIT ?3",
-        )?;
+            params![from, measure, MAX_TRENDS],
+        )
+    }
+
+    /// As [`Self::trends`], but with every device of a minute.
+    pub fn trends_of_all(&self, measure: &str, from: i64) -> Result<Vec<Trend>> {
+        self.minutes(
+            "SELECT minute, device, average, least, most, peak, seconds FROM trends
+            WHERE minute >= ?1 AND measure = ?2 ORDER BY minute DESC LIMIT ?3",
+            params![from, measure, 8 * MAX_TRENDS],
+        )
+    }
+
+    /// The device that a measure was read from last before a minute.
+    pub fn device_before(&self, measure: &str, minute: i64) -> Result<Option<String>> {
+        let sql = "SELECT device FROM trends WHERE minute < ?1 AND measure = ?2
+            ORDER BY minute DESC, seconds DESC LIMIT 1";
+        let found = self
+            .connection
+            .query_row(sql, params![minute, measure], |row| row.get(0));
+        found.optional()
+    }
+
+    fn minutes(&self, sql: &str, params: impl rusqlite::Params) -> Result<Vec<Trend>> {
+        let mut query = self.connection.prepare(sql)?;
         let mut device: std::sync::Arc<str> = "".into();
-        let rows = query.query_map(params![from, measure, MAX_TRENDS], |row| {
+        let rows = query.query_map(params, |row| {
             let name = row.get_ref(1)?.as_str()?;
             if *name != *device {
                 device = name.into();

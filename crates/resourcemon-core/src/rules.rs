@@ -486,7 +486,11 @@ impl Rules {
                     state.watch_all(values, reading, self.cooldown, &mut fired);
                 }
                 Metric::AnyDiskSpace => {
-                    let disks = reading.disks.iter().filter(|disk| !disk.read_only);
+                    // One that is no larger than the limit would always be low.
+                    let least = state.rule.limit * f64::from(1 << 30);
+                    let disks = reading.disks.iter().filter(|disk| {
+                        !disk.read_only && !disk.starts_system() && disk.total as f64 > least
+                    });
                     // A volume without activity is not a drive, such as one that only shows files of a cloud.
                     let values = disks.map(|disk| (&disk.id, disk.read.and(disk.free_gib())));
                     state.watch_all(Some(values), reading, self.cooldown, &mut fired);
@@ -847,11 +851,17 @@ mod tests {
             ..disk("I:", 0, Some(0.0))
         };
         let cloud = disk("J:", 9, None);
+        let stick = DiskSample {
+            total: 8 << 30,
+            ..disk("K:", 7, Some(0.0))
+        };
         let mut disks = [
             disk("C:", 50, Some(0.0)),
             disk("F:", 9, Some(0.0)),
             image,
             cloud,
+            stick,
+            disk("/boot/efi", 1, Some(0.0)),
         ];
         assert!(observe(0, &disks).is_empty());
         assert_eq!(observe(1, &disks), [("F:".to_owned(), 9.0)]);

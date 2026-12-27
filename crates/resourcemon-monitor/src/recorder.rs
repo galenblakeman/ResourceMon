@@ -1,6 +1,6 @@
 //! Saves minute averages and what programs used. The app does this while it is open, and the background service always.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use resourcemon_core::{
     History, LowMeter, ProcessSample, SystemInfo, SystemSample, Trends, UsageMeter, milliseconds,
@@ -67,8 +67,22 @@ impl Recorder {
 
     /// Takes one new sample into the averages of its minute.
     pub fn observe(&mut self, sample: &SystemSample, devices: &Devices, interval: Duration) {
+        self.average(sample, interval, measures::readings(devices, sample));
+    }
+
+    /// As [`Self::observe`], and every volume too, for the service, which does not know the choices of the user.
+    pub fn observe_all(&mut self, sample: &SystemSample, devices: &Devices, interval: Duration) {
+        let readings = measures::readings(devices, sample).chain(measures::volumes(sample));
+        self.average(sample, interval, readings);
+    }
+
+    fn average(
+        &mut self,
+        sample: &SystemSample,
+        interval: Duration,
+        readings: impl Iterator<Item = (&'static str, Arc<str>, Option<f64>)>,
+    ) {
         let Some(time) = sample.time else { return };
-        let readings = measures::readings(devices, sample);
         let finished = self.trends.push(time, sample.elapsed, interval, readings);
         self.storage.save_trends(finished);
     }

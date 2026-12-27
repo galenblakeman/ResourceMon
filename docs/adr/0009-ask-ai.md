@@ -30,7 +30,8 @@ MCP server whose tools have limits, checks and privacy rules.
 - While a question is answered, a second collector runs in the app, and rests when nobody asks.
 - Chats are kept in `chats.json` beside the settings, the newest 100. Until 27 December 2026 the readings were left out. The
   owner then decided to keep them as WinMon does, so that reopened chats have their charts and buttons. Each chat has a file in
-  `chat-readings` with up to 2 MB of them, the newest first, which is deleted with the chat. They can hold names of programs and
+  `chat-readings` with up to 2 MB of them, the newest first, which is deleted with the chat. If
+  `chats.json` is damaged, both are kept for repair, as `chats.invalid.json` and `chat-readings.invalid`. They can hold names of programs and
   network addresses, and are never sent again with a later question to another provider.
 - Claude Opus 5.6, the first choice, needs an organization that allows 30 days of retention. A declined question is not sent to
   another model automatically; the panel says so.

@@ -187,6 +187,15 @@ impl Watch {
         sources: Sources,
     ) -> Result<Self, String> {
         new_path(&folder)?;
+        // It would have no readings, which looks as if nothing had happened.
+        let devices = Devices::new(settings, &SystemSample::default());
+        if !devices.offers(captures::resource(rule.metric)) {
+            return Err(
+                "The third and the fourth disk can be watched once they are chosen in Preferences, under Monitored \
+                 devices. any-disk-space watches every drive."
+                    .into(),
+            );
+        }
         let settings = Monitoring {
             capture: true,
             notify: false,
@@ -550,6 +559,20 @@ mod tests {
         }
         recent.observe(&snapshot(5, 5.0));
         assert_eq!(recent.watch_status()["state"], "reached the time");
+    }
+
+    #[test]
+    fn a_disk_that_is_not_chosen_cannot_be_watched() {
+        let mut settings = Monitoring::default();
+        let watch = |settings: &Monitoring, metric| {
+            let rule = rule(metric, Some(10.0), 3, "", &[]).unwrap();
+            Watch::new("nowhere".into(), settings, rule, SECOND, 1, NOTHING).is_ok()
+        };
+        assert!(watch(&settings, "disk-space") && watch(&settings, "any-disk-space"));
+        assert!(!watch(&settings, "third-disk-space"));
+        settings.third_disk = "F:\\".into();
+        assert!(watch(&settings, "third-disk-space"));
+        assert!(!watch(&settings, "fourth-disk"));
     }
 
     #[test]

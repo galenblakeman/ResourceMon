@@ -2,7 +2,7 @@
 //!
 //! `None` always means "not available", never zero. Percentages are 0 to 100 and rates are bytes per second.
 
-use std::{sync::Arc, time::SystemTime};
+use std::{path::Path, sync::Arc, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
@@ -171,7 +171,7 @@ pub struct DiskSample {
     pub name: Arc<str>,
     pub total: u64,
     pub available: u64,
-    /// Nothing can be written to it, as to most disk images. The system volume of macOS is one too.
+    /// Nothing can be written to it, as to most disk images.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
     pub read: Option<f64>,
@@ -386,6 +386,12 @@ impl MemorySample {
 impl DiskSample {
     pub fn used_percent(&self) -> Option<f32> {
         percent(self.total.saturating_sub(self.available), self.total)
+    }
+
+    /// Whether it only starts Linux. Such a volume is small, and full enough to look like a problem.
+    pub fn starts_system(&self) -> bool {
+        let place = Path::new(&*self.id);
+        place.starts_with("/boot") || place.starts_with("/efi")
     }
 
     pub fn free_gib(&self) -> Option<f64> {

@@ -15,7 +15,10 @@ third drive could fill up without an alert.
 - **Only the user chooses the third and the fourth.** Otherwise a USB drive or the drive of a cloud service would take a gauge.
   Until then no list, rule or answer mentions them.
 - **One alert watches the free space of all volumes**, shown or not. It leaves out read-only ones, and those that report no
-  activity, because the drive of a cloud service shows the space of an account.
+  activity, because the drive of a cloud service shows the space of an account. It also leaves out `/boot` and `/efi`, and
+  volumes that are no larger than the limit, which would always be low.
+- **The background service keeps every volume**, under names of its own such as `volume_active_percent`, because it does not know
+  which ones the user chose. A reader takes the volume that the app showed as that disk at that time.
 - **An incident file holds which volumes were shown**, so that a rule about the third disk opens with that disk.
 - **New CSV columns are the last ones.** Palettes keep two colors for disks, so that files still work in WinMon. The other two are
   mixed from them, and have their own patterns of lines.

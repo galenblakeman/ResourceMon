@@ -148,12 +148,7 @@ impl Palette {
         };
         // What is behind the glass takes some of the contrast.
         let quiet = if glass.is_some() { 5.4 } else { 4.75 };
-        // The brightest that is behind text.
-        let lit = if finish.layers.light.is_sky() {
-            finish.highlight
-        } else {
-            finish.surface
-        };
+        let lit = brightest(finish);
         let readout = resources(&[(finish.surface, 4.75), (lit, 4.55), (finish.plot, 3.5)]);
         let accent = finish.accent.unwrap_or(readout.cpu);
         let title = title(finish, quiet);
@@ -202,7 +197,7 @@ impl Palette {
             accent_text: readable(accent, &[(finish.surface, 4.75), (lit, 4.55)], light),
             header_accent: readable(accent, &[(finish.header, quiet), (lit, 4.55)], light),
             readout,
-            chart: resources(&[(finish.plot, 3.5), (lit, 3.5)]),
+            chart: resources(&behind_charts(finish)),
             temperature: readable(colors[6], &[(finish.plot, 4.75), (lit, 4.55)], light),
             track: finish.track,
             critical: on_both(alert.map_or(red, |alert| alert.critical)),
@@ -434,9 +429,11 @@ impl Palette {
 
     fn pattern_shape(&self, area: Rect) -> Option<Shape> {
         let (texture, size) = self.pattern.as_ref()?;
-        // Stars stay where they are in the window, or each header would begin with the same ones.
+        // Stars stay where they are in the window, or each header would begin with the same ones. In a picture of the
+        // window they move with it.
         let from = if self.layers.pattern == Pattern::Stars {
-            (area.min.to_vec2() / *size).to_pos2()
+            let window = self.frame.map_or(Pos2::ZERO, |frame| frame.min);
+            ((area.min - window) / *size).to_pos2()
         } else {
             Pos2::ZERO
         };
@@ -525,9 +522,26 @@ fn colors(finish: &Finish, palette: ChartPalette) -> &'static Colors {
 /// The six colors to show beside a palette's name.
 pub fn swatches(ui: &egui::Ui, settings: &settings::Settings) -> [Color32; 6] {
     let finish = finish(settings.theme, ui.visuals().dark_mode);
-    let colors = chart_colors(finish, settings);
+    swatches_of(finish, chart_colors(finish, settings))
+}
+
+fn swatches_of(finish: &Finish, colors: [Color32; 7]) -> [Color32; 6] {
     let [resources @ .., _] = colors;
-    resources.map(|color| readable(color, &[(finish.plot, 3.5)], finish.light))
+    resources.map(|color| readable(color, &behind_charts(finish), finish.light))
+}
+
+/// The brightest that is behind text.
+fn brightest(finish: &Finish) -> Color32 {
+    if finish.layers.light.is_sky() {
+        finish.highlight
+    } else {
+        finish.surface
+    }
+}
+
+/// What lines and bars must stand out from, and how much.
+fn behind_charts(finish: &Finish) -> [(Color32, f32); 2] {
+    [(finish.plot, 3.5), (brightest(finish), 3.5)]
 }
 
 const GRAIN_HEIGHT: usize = 16;
@@ -1473,6 +1487,13 @@ mod tests {
                 for color in all(palette.chart) {
                     check(&name, color, palette.card, 3.45, &mut problems);
                 }
+                // Preferences shows the colors that the chart has.
+                let chart = &palette.chart;
+                let [disk, second_disk, ..] = chart.disks;
+                let five = [chart.cpu, chart.memory, disk, chart.network, chart.gpu];
+                let swatches = swatches_of(finish, chosen);
+                assert_eq!(swatches[..5], five, "{name}");
+                assert_eq!(swatches[5], second_disk, "{name}");
             }
         }
         assert!(problems.is_empty(), "{}", problems.join("\n"));

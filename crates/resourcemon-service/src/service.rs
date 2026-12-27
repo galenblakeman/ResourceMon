@@ -176,7 +176,8 @@ impl Record {
 
     fn add(&mut self, snapshot: &Snapshot) {
         let devices = Devices::new(&self.settings, &snapshot.system);
-        self.recorder.observe(&snapshot.system, &devices, RECORD);
+        self.recorder
+            .observe_all(&snapshot.system, &devices, RECORD);
         self.detail.add(snapshot, &self.recorder.storage);
         let processes = snapshot.processes.as_deref();
         self.recorder
@@ -235,6 +236,7 @@ fn publish_until(
 mod tests {
     use std::time::SystemTime;
 
+    use resourcemon_core::DiskSample;
     use resourcemon_storage::Reader;
 
     use super::*;
@@ -282,6 +284,41 @@ mod tests {
         let cpu: Vec<_> = saved.samples.iter().map(|one| one.cpu.total).collect();
         let expected: Vec<_> = (0..count).map(|number| Some(number as f32)).collect();
         assert_eq!(cpu, expected);
+    }
+
+    #[test]
+    fn every_volume_is_recorded_for_the_disks_of_the_user() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut record = Record::new(Storage::open(folder.path(), None, || {}));
+        let mut snapshot = Snapshot::default();
+        snapshot.system.time = Some(SystemTime::now());
+        let ids = ["C:\\", "D:\\", "F:\\"].into_iter();
+        snapshot.system.disks = ids
+            .map(|id| DiskSample {
+                id: id.into(),
+                active: Some(5.0),
+                ..Default::default()
+            })
+            .collect();
+        record.add(&snapshot);
+        record.close();
+
+        // The app showed F: as the third disk a minute before.
+        let own = tempfile::tempdir().unwrap();
+        let mut recorder = Recorder::new(Storage::open(own.path(), None, || {}));
+        let settings = Monitoring {
+            third_disk: "F:\\".into(),
+            ..Default::default()
+        };
+        snapshot.system.time = Some(SystemTime::now() - Duration::from_secs(60));
+        let devices = Devices::new(&settings, &snapshot.system);
+        recorder.observe(&snapshot.system, &devices, RECORD);
+        recorder.close();
+        let reader = Reader::open(own.path(), Some(folder.path()));
+        let reader = reader.unwrap().unwrap();
+        let found = reader.trends("third_disk_active_percent", 0).unwrap();
+        let devices: Vec<_> = found.iter().map(|one| &*one.device).collect();
+        assert_eq!(devices, ["F:\\", "F:\\"]);
     }
 
     /// Only requests that are refused, never a word of a change together with a real user.

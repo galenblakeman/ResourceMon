@@ -173,6 +173,30 @@ impl Review {
         history.hold(self.until.map(|until| until - seconds));
     }
 
+    pub fn toggle(&mut self, history: &mut History, seconds: f64) {
+        if self.paused() {
+            self.resume(history);
+        } else {
+            self.pause(history, seconds);
+        }
+    }
+
+    /// Whether Program usage can show the network now. Only the background service tells what programs receive and send.
+    pub fn has_traffic(&self, history: &History, seconds: f64) -> bool {
+        let knows = |sample: &SystemSample| sample.apps.knows(SortKey::Network);
+        if let Some(sample) = self.selected.and_then(|at| history.nearest(at)) {
+            return knows(sample);
+        }
+        let to = self.right_edge(history);
+        history.between(to - seconds, to).any(knows)
+    }
+
+    /// The moment at the right edge of the chart.
+    fn right_edge(&self, history: &History) -> f64 {
+        let latest = || history.latest().map(|sample| sample.elapsed);
+        self.until.or_else(latest).unwrap_or(0.0)
+    }
+
     pub fn resume(&mut self, history: &mut History) {
         self.until = None;
         self.selected = None;
@@ -267,10 +291,7 @@ impl<'a> Chart<'a> {
     /// Draws the chart and lets the user choose a moment on it. Returns that moment.
     pub fn show(&self, ui: &mut Ui, size: Vec2, review: &mut Review) -> Option<f64> {
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        let to = review
-            .until
-            .or(self.history.latest().map(|sample| sample.elapsed))
-            .unwrap_or(0.0);
+        let to = review.right_edge(self.history);
         let above = if self.kind == ChartKind::TopProcesses {
             28.0
         } else {

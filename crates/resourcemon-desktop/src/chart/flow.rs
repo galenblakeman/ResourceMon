@@ -1,7 +1,6 @@
 //! The Program usage chart: bands lead from each resource to the programs that use it. It has no time axis.
 
 use eframe::egui::{Align2, Color32, Rect, Response, RichText, Shape, Stroke, Ui, pos2, vec2};
-use resourcemon_core::{SortKey, SystemSample};
 use resourcemon_monitor::flow::Flow;
 
 use super::{
@@ -42,12 +41,7 @@ impl Chart<'_> {
         review: &mut Review,
     ) {
         let chosen = review.selected.and_then(|at| self.history.nearest(at));
-        // Only the background service tells what programs receive and send.
-        let traffic = |sample: &SystemSample| sample.apps.knows(SortKey::Network);
-        let traffic = match chosen {
-            Some(sample) => traffic(sample),
-            None => self.history.between(plot.from, plot.to).any(traffic),
-        };
+        let traffic = review.has_traffic(self.history, self.seconds);
         let shown = self.shown.iter().copied();
         let shown = shown.filter(|one| *one != Resource::Network || traffic);
         let resources: Vec<Resource> = shown.collect();

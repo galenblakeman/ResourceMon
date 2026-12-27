@@ -45,6 +45,10 @@ fn reads_this_machine() {
     );
 
     assert!(system.disks.iter().all(|disk| disk.available <= disk.total));
+    if cfg!(target_os = "macos") {
+        let startup = system.disks.iter().find(|disk| &*disk.id == "/");
+        assert!(startup.is_some_and(|disk| !disk.read_only));
+    }
     assert!(system.disks.iter().all(|disk| {
         disk.active
             .is_none_or(|active| (0.0..=100.0).contains(&active))

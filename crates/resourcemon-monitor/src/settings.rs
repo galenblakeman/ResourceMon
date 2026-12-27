@@ -100,15 +100,16 @@ impl Monitoring {
         }
     }
 
-    /// Whether two of the chosen disks are the same.
-    pub fn has_a_disk_twice(&self) -> bool {
+    /// Whether two of the disks are the same. `first` is the first volume, which is shown unless another is chosen.
+    pub fn has_a_disk_twice(&self, first: Option<&str>) -> bool {
+        let disk = Some(&*self.disk).filter(|id| !id.is_empty());
         let all = [
-            &self.disk,
+            disk.or(first).unwrap_or_default(),
             &self.second_disk,
             &self.third_disk,
             &self.fourth_disk,
         ];
-        let chosen: Vec<_> = all.into_iter().filter(|id| !id.is_empty()).collect();
+        let chosen: Vec<&str> = all.into_iter().filter(|id| !id.is_empty()).collect();
         (1..chosen.len()).any(|at| chosen[at] != NO_DISK && chosen[..at].contains(&chosen[at]))
     }
 
@@ -234,6 +235,19 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_volume_cannot_be_chosen_again() {
+        let mut settings = Monitoring::default();
+        assert!(!settings.has_a_disk_twice(Some("C:\\")));
+        settings.third_disk = "C:\\".into();
+        assert!(settings.has_a_disk_twice(Some("C:\\")));
+        assert!(!settings.has_a_disk_twice(None), "nobody knows it yet");
+        settings.disk = "D:\\".into();
+        assert!(!settings.has_a_disk_twice(Some("C:\\")));
+        settings.fourth_disk = "D:\\".into();
+        assert!(settings.has_a_disk_twice(Some("C:\\")));
+    }
 
     #[test]
     fn only_three_different_addresses_are_kept() {

@@ -97,6 +97,8 @@ pub struct App {
     pub process_page: ProcessPage,
     pub activity: Activity,
     pub review: Review,
+    /// Whether a window without room for both shows the chart instead of the lists.
+    pub chart_first: bool,
     /// What to search for in every list.
     pub search: String,
     /// Whether the search had the focus in the last frame.
@@ -187,6 +189,7 @@ impl App {
             process_page,
             activity,
             review: Review::default(),
+            chart_first: false,
             search: String::new(),
             searching: false,
             search_open: false,
@@ -1074,6 +1077,7 @@ impl App {
             guide::Place::List(tab) => {
                 self.store.settings.activity = tab;
                 self.store.settings.activity_collapsed = false;
+                self.chart_first = false;
             }
             guide::Place::Export => self.open_export(),
             guide::Place::History => self.open_history(ctx),
@@ -1932,6 +1936,35 @@ mod tests {
             harness.get_by_label(button).click();
             harness.run();
             assert_eq!(shown(&harness), expected, "{button}");
+        }
+        // Whichever is open, both return in a higher window.
+        harness.get_by_label("Show chart").click();
+        harness.run();
+        size(&mut harness, [1_000.0, 860.0]);
+        assert_eq!(shown(&harness), [true, true]);
+        size(&mut harness, settings::MIN_WINDOW);
+        assert_eq!(shown(&harness), [true, false]);
+        harness.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Tab);
+        harness.run();
+        let hidden = |harness: &Harness<'_, App>| {
+            let settings = &harness.state().store.settings;
+            [settings.chart_collapsed, settings.activity_collapsed]
+        };
+        assert!(
+            harness
+                .query_by_label_contains("Chart of the last")
+                .is_none()
+        );
+        assert_eq!(hidden(&harness), [false, false], "nothing of it is saved");
+
+        // The keys of the chart work while there is no room for it.
+        for key in [egui::Key::Escape, egui::Key::End, egui::Key::F8] {
+            harness.key_press(egui::Key::F8);
+            harness.run();
+            assert!(harness.state().review.paused());
+            harness.key_press(key);
+            harness.run();
+            assert!(!harness.state().review.paused(), "{key:?}");
         }
     }
 

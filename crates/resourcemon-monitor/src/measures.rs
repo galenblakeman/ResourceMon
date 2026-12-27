@@ -154,6 +154,16 @@ pub const MEASURES: [(&str, Resource, Part); 36] = [
     ("gpu_power_percent", Resource::Gpu, Part::PowerShare),
 ];
 
+/// What is kept of every volume by who does not know which of them are shown. The names end as those of the disks do,
+/// so that `resourcemon-storage` finds the volume of a disk.
+const VOLUMES: [(&str, Part); 5] = [
+    ("volume_active_percent", Part::Level),
+    ("volume_read_bytes_per_second", Part::Read),
+    ("volume_write_bytes_per_second", Part::Write),
+    ("volume_response_milliseconds", Part::Response),
+    ("volume_temperature_celsius", Part::Temperature),
+];
+
 /// The place of a measure in [`MEASURES`], from its name or that of a resource.
 pub fn find(name: &str) -> Result<usize, String> {
     let name = name.trim();
@@ -185,6 +195,24 @@ pub fn readings<'a>(
         let (device, value) = read(devices, sample, resource, part);
         (key, device.unwrap_or_default(), value)
     })
+}
+
+/// The readings of every volume, shown or not.
+pub fn volumes(
+    sample: &SystemSample,
+) -> impl Iterator<Item = (&'static str, Arc<str>, Option<f64>)> + '_ {
+    let disks = sample.disks.iter();
+    disks.flat_map(|disk| VOLUMES.map(|(key, part)| (key, disk.id.clone(), of_disk(disk, part))))
+}
+
+fn of_disk(disk: &DiskSample, part: Part) -> Option<f64> {
+    match part {
+        Part::Read => disk.read,
+        Part::Write => disk.write,
+        Part::Response => disk.response_ms,
+        Part::Temperature => disk.temperature.map(f64::from),
+        _ => disk.active.map(f64::from),
+    }
 }
 
 fn share(is_so: bool) -> f32 {
@@ -226,13 +254,7 @@ fn read(
         }
         Resource::Disk(_) => {
             let disk = devices.disk(resource, sample);
-            let value = disk.and_then(|disk: &DiskSample| match part {
-                Part::Read => disk.read,
-                Part::Write => disk.write,
-                Part::Response => disk.response_ms,
-                Part::Temperature => disk.temperature.map(f64::from),
-                _ => disk.active.map(f64::from),
-            });
+            let value = disk.and_then(|disk| of_disk(disk, part));
             (disk.map(|disk| disk.id.clone()), value)
         }
         Resource::Network => {

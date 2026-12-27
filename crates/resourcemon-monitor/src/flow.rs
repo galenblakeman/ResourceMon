@@ -39,6 +39,7 @@ impl Flow {
         let names = names.collect();
         let mut levels = vec![(0.0, 0_u32); resources.len()];
         let mut programs: HashMap<&Arc<str>, Vec<f64>> = HashMap::new();
+        let mut traffic = 0.0;
         for sample in samples {
             for (index, resource) in resources.iter().enumerate() {
                 let level = if several && is_disk(resource) {
@@ -80,14 +81,28 @@ impl Flow {
                     // An estimate: no system tells how busy a program keeps a disk, and its I/O is not only that of disks.
                     SortKey::Io => most,
                     SortKey::Memory => most.min(100.0 / sample.memory.total as f64),
-                    // Programs also have what they receive and send within this computer.
-                    _ => most.min(scale.unwrap_or(1.0)),
+                    // Limited below, for all samples together.
+                    SortKey::Network => scale.unwrap_or(1.0),
+                    _ => most.min(1.0),
                 };
+                if network {
+                    traffic += all * part;
+                }
                 for app in apps.top.iter().filter(|app| value(app) > 0.0) {
                     let parts = programs.entry(&app.name);
                     let parts = parts.or_insert_with(|| vec![0.0; resources.len()]);
                     parts[index] += value(app) * part;
                 }
+            }
+        }
+        // Programs also have what they receive and send within this computer. Their traffic is known a second or two after
+        // that of the adapter, so with a limit for each sample they would lose short downloads.
+        // shortcut: a single moment still has that gap, take the samples after it too if that matters.
+        let network = resources.iter().position(|one| *one == Resource::Network);
+        if let Some(index) = network.filter(|_| traffic > 0.0) {
+            let most = (levels[index].0 / traffic).min(1.0);
+            for parts in programs.values_mut() {
+                parts[index] *= most;
             }
         }
         let mut programs: Vec<(Arc<str>, Vec<f64>)> = programs
@@ -237,6 +252,13 @@ mod tests {
         close(&busy, "b", 6.0);
         // What no program has stays out.
         close(&flow(&[with(&[("a", 10e6, 0.0)])]), "a", 8.0);
+        // A short download, which the service tells after the adapter is quiet again.
+        let before = with(&[("b", 1.0, 0.0)]);
+        let mut after = with(&[("a", 30e6, 0.0)]);
+        (after.networks[0].receive, after.networks[0].transmit) = (Some(0.0), Some(0.0));
+        let short = flow(&[before, after]);
+        assert!((short.levels[3].unwrap() - 12.0).abs() < 0.001);
+        close(&short, "a", 12.0);
         // Not zero without a speed or without the service.
         let mut unknown = with(&[("a", 1e6, 0.0)]);
         unknown.networks[0].link_bits_per_second = None;

@@ -63,7 +63,7 @@ Drag a gauge in that list by its dots or its name to move it, or use its arrows.
 
 Up to four disks can be shown. Choose them in Preferences, under "Monitored devices". The alert "Any disk, free space"
 watches every drive, also those without a gauge. It leaves out drives that are read-only or report no activity, such as the
-drive of a cloud service.
+drive of a cloud service, and those that are no larger than the limit.
 
 "Sync gauges" gives every gauge the same style, which follows the theme unless you choose another. Turn it off to give each
 gauge its own style. ResourceMon keeps those styles while it is on.

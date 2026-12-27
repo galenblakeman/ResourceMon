@@ -277,7 +277,7 @@ A review of the interface in every theme led to more changes on 27 December 2026
 - The gauges Orbit and Black hole are open at the bottom, as Rings is, so that a peak of 100% is not where 0% is. The peak of
   Turbine is at the blade that it lit last.
 - Where the chart and the lists have less than 360 points together, only one of them is open. The button of the other one swaps
-  them, and both return in a higher window. A tour still shows both.
+  them, and both return in a higher window. A tour still shows both. F8, Escape and End work without the chart too.
 - The keyboard focus is outlined on chips and on the cells of lists too, and on a selected page in the color of its text. The accent
   color was the one behind it in five themes.
 

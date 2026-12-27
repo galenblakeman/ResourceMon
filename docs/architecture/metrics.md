@@ -65,7 +65,7 @@ processes, except for GPU use, where it takes the busiest one.
 - **Disks:** the dashboard shows two volumes, or up to four that are chosen in Preferences. A third or fourth is never chosen by itself.
   See [ADR 0014](../adr/0014-four-disks.md). A read-only one, such as a mounted disk image, and one
   under `/boot` or `/efi` become the second only when they are chosen. On macOS the hidden volumes under `/System/Volumes` are left out, because they
-  repeat the figures of the startup disk. Volumes without
+  repeat the figures of the startup disk. That one counts as writable, although macOS mounts it read-only. Volumes without
   counters, such as network drives or the root disk of some cloud machines, show a dash.
 - **Networks:** interfaces are not added up, because virtual switches, bridges and VPNs repeat traffic. The dashboard
   shows the busiest, or the one chosen in Preferences.

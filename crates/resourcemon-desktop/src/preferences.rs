@@ -261,12 +261,13 @@ impl Preferences {
     }
 
     /// What saving would drop or could not use, and where that is. The rest is limited by its controls.
-    fn check(&self) -> Option<(Section, &'static str)> {
+    fn check(&self, sample: Option<&SystemSample>) -> Option<(Section, &'static str)> {
         let monitoring = &self.draft.monitoring;
         let mut targets = monitoring.probe_targets.iter().map(|target| target.trim());
         let some = targets.clone().any(|target| !target.is_empty());
         let bad = targets.any(|target| !target.is_empty() && !is_target(target));
         let ask = &self.draft.ask;
+        let first = sample.and_then(|sample| Some(&*sample.disks.first()?.id));
         if monitoring.probe && bad {
             Some((Section::Devices, tr("Not a host name or an IP address.")))
         } else if monitoring.probe && !some {
@@ -274,7 +275,7 @@ impl Preferences {
                 Section::Devices,
                 tr("Enter an address to ask, or turn off “Record network latency”."),
             ))
-        } else if monitoring.has_a_disk_twice() {
+        } else if monitoring.has_a_disk_twice(first) {
             Some((Section::Devices, tr("Choose a different disk for each.")))
         } else if self.ask.typing() {
             Some((
@@ -407,7 +408,7 @@ impl Preferences {
                             .rect_stroke(area, corners, line, StrokeKind::Inside);
                         save |= enabled.inner.clicked();
                         if save && ready {
-                            let refused = self.check();
+                            let refused = self.check(sample);
                             self.refused = refused.map(|(_, why)| why.into());
                             if let Some((section, _)) = refused {
                                 self.go(section);

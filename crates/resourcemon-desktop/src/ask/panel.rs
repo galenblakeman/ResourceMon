@@ -631,6 +631,10 @@ impl AskPanel {
 
     fn browse(&mut self, ui: &mut Ui) {
         self.chats();
+        // Such as readings of a deleted chat that are still there.
+        if let Some(problem) = &self.problem {
+            announced(&ui.colored_label(theme::palette(ui).critical, problem));
+        }
         let chats = self.chats.as_deref().unwrap_or_default();
         if chats.is_empty() {
             ui.label(tr("There are no earlier chats."));
@@ -1013,6 +1017,30 @@ mod tests {
         harness.get_by_label("Cancel").click();
         harness.run_steps(3);
         assert_eq!(harness.state().panel.question, "And now?");
+    }
+
+    #[test]
+    fn history_tells_when_readings_of_a_deleted_chat_stay() {
+        let folder = tempfile::tempdir().unwrap();
+        let chat = Chat {
+            id: 1,
+            turns: vec![turn("Claude · x")],
+        };
+        // A folder cannot be deleted as a file.
+        let stuck = folder.path().join("chat-readings").join("1.json");
+        std::fs::create_dir_all(stuck).unwrap();
+        let panel = AskPanel {
+            path: Some(folder.path().join("chats.json")),
+            chats: Some(vec![chat]),
+            browsing: true,
+            ..Default::default()
+        };
+        let mut harness = harness(panel, Provider::Claude);
+        harness.run_steps(3);
+        harness.get_by_label("Delete").click();
+        harness.run_steps(3);
+        harness.get_by_label("There are no earlier chats.");
+        harness.get_by_label_contains("still on this computer");
     }
 
     #[test]

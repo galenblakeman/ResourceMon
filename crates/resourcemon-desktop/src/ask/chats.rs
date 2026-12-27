@@ -112,11 +112,37 @@ pub fn load(path: &Path) -> Result<Vec<Chat>, String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => {
             // Keep the file for repair; saving would otherwise overwrite it.
-            let kept = fs::rename(path, path.with_extension("invalid.json"));
+            let kept = set_aside(path);
             kept.map_err(|_| tf!("Earlier chats cannot be read: {error}", error))?;
             Ok(Vec::new())
         }
     }
+}
+
+/// Renames a damaged file, and moves the readings of its chats away too, which saving would otherwise delete.
+fn set_aside(path: &Path) -> io::Result<()> {
+    let aside = path.with_extension("invalid.json");
+    fs::rename(path, &aside)?;
+    let moved = move_readings(path);
+    if moved.is_err() {
+        // Then nothing may be saved, now or after the next start.
+        fs::rename(&aside, path)?;
+    }
+    moved
+}
+
+fn move_readings(path: &Path) -> io::Result<()> {
+    let files = match fs::read_dir(path.with_file_name("chat-readings")) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        files => files?,
+    };
+    let aside = path.with_file_name("chat-readings.invalid");
+    fs::create_dir_all(&aside)?;
+    for file in files {
+        let file = file?;
+        fs::rename(file.path(), aside.join(file.file_name()))?;
+    }
+    Ok(())
 }
 
 pub fn save(path: &Path, chats: &[Chat]) -> Result<(), String> {
@@ -182,21 +208,22 @@ pub fn load_readings(path: &Path, chat: &mut Chat) {
     }
 }
 
-/// Deletes the readings of all chats but these.
+/// Deletes the readings of all chats but these. One that cannot be deleted does not keep the others.
 fn forget_readings(path: &Path, chats: &[Chat]) -> io::Result<()> {
     let files = match fs::read_dir(path.with_file_name("chat-readings")) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         files => files?,
     };
+    let mut done = Ok(());
     for file in files {
         let file = file?.path();
         let name = file.file_name().and_then(|name| name.to_str());
         let id = name.and_then(|name| name.split_once('.')?.0.parse::<i64>().ok());
         if id.is_some_and(|id| chats.iter().all(|chat| chat.id != id)) {
-            fs::remove_file(file)?;
+            done = done.and(fs::remove_file(file));
         }
     }
-    Ok(())
+    done
 }
 
 #[cfg(test)]
@@ -294,6 +321,17 @@ mod tests {
         fs::write(&path, "[{").unwrap();
         assert_eq!(load(&path), Ok(Vec::new()));
         assert!(folder.path().join("chats.invalid.json").exists());
+
+        // So are the readings of its chats, which are not in the list any more.
+        let (old, new) = (chat(1, &["Yes"]), chat(2, &["Yes"]));
+        save_readings(&path, &old).unwrap();
+        fs::write(&path, "[{").unwrap();
+        assert_eq!(load(&path), Ok(Vec::new()));
+        save(&path, std::slice::from_ref(&new)).unwrap();
+        save_readings(&path, &new).unwrap();
+        let aside = folder.path().join("chat-readings.invalid");
+        assert!(aside.join("1.json").exists() && !aside.join("2.json").exists());
+        assert!(readings_file(&path, 2).exists());
     }
 
     #[test]

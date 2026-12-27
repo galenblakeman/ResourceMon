@@ -1,6 +1,6 @@
 //! The six resources on the dashboard, and the devices behind them.
 
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 use resourcemon_core::{
     BoardSensor, BoardSensorKind, DiskSample, GpuSample, MemoryPressure, MemorySample,
@@ -176,11 +176,7 @@ impl Devices {
         let first = || sample.disks.first().map(|disk| disk.id.clone());
         let disk = chosen(&settings.disk).or_else(first);
         // Neither a mounted disk image nor what starts Linux is worth a gauge of its own, unless someone chooses it.
-        let starts = |disk: &DiskSample| {
-            let place = Path::new(&*disk.id);
-            place.starts_with("/boot") || place.starts_with("/efi")
-        };
-        let worthy = |disk: &&DiskSample| !disk.read_only && !starts(disk);
+        let worthy = |disk: &&DiskSample| !disk.read_only && !disk.starts_system();
         let mut others = sample.disks.iter().filter(worthy);
         // These are only shown when they are chosen, so that a new drive does not move the others.
         let extra = [&settings.third_disk, &settings.fourth_disk].map(|id| chosen(id));
@@ -1112,7 +1108,7 @@ mod tests {
             read_only: true,
             ..disk(id, None, None)
         };
-        // As on a Mac, where the system volume is read-only too.
+        // The first volume stays the first one, even if it is read-only.
         let mut sample = sample(vec![read_only("/"), read_only("/Volumes/Install")]);
         let mut settings = Monitoring::default();
         let second = |settings: &Monitoring, sample: &SystemSample| {

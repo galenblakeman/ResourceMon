@@ -806,8 +806,6 @@ impl Marks {
     fn corona(&self, center: Pos2) {
         const RAYS: u8 = 36;
         const EDGE: f32 = 14.0;
-        // Open at the bottom.
-        let turn = |level: f32| -0.375 + 0.75 * level;
         let [near, far] = self.aurora;
         let painter = &self.painter;
         for ray in 0..RAYS {

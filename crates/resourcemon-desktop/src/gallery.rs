@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use eframe::egui::{
     self, Align, Align2, Button, CentralPanel, Color32, Context, Frame, Key, Label, Layout, Margin,
-    Modifiers, Painter, Panel, Rect, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui,
-    ViewportId, WidgetInfo, accesskit::Role, pos2, vec2,
+    Modifiers, Painter, Panel, Rect, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind,
+    TextWrapMode, Ui, ViewportId, WidgetInfo, accesskit::Role, pos2, vec2,
 };
 use resourcemon_monitor::Resource;
 
@@ -32,6 +32,9 @@ enum Filter {
     Light,
     Dark,
     Glass,
+    Futuristic,
+    Space,
+    Retro,
 }
 
 impl Filter {
@@ -44,6 +47,18 @@ impl Filter {
             Self::Light => finish.light,
             Self::Dark => !finish.light,
             Self::Glass => finish.glass.is_some(),
+            Self::Futuristic => matches!(
+                theme,
+                Theme::Helix | Theme::Lcars | Theme::Orbital | Theme::Photon | Theme::Singularity
+            ),
+            Self::Space => matches!(
+                theme,
+                Theme::Corona | Theme::Orbital | Theme::Singularity | Theme::SolarStorm
+            ),
+            Self::Retro => matches!(
+                theme,
+                Theme::Copper | Theme::Lcars | Theme::Phosphor | Theme::PhosphorAmber
+            ),
         }
     }
 }
@@ -140,12 +155,17 @@ impl Gallery {
             .show_separator_line(false)
             .frame(frame)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    // A chip that does not fit goes to the next line whole.
+                    ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
                     for (filter, name) in [
                         (Filter::All, tr("All")),
                         (Filter::Light, tr("Light")),
                         (Filter::Dark, tr("Dark")),
                         (Filter::Glass, tr("Glass")),
+                        (Filter::Futuristic, tr("Futuristic")),
+                        (Filter::Space, tr("Space")),
+                        (Filter::Retro, tr("Retro")),
                     ] {
                         if chip(ui, name, self.filter == filter).clicked() {
                             self.filter = filter;
@@ -437,5 +457,13 @@ mod tests {
             Theme::Slate,
         ];
         assert_eq!(glass, expected);
+        // Each theme with a design of its own is in one of these.
+        let own = Theme::ALL
+            .into_iter()
+            .skip_while(|one| *one != Theme::Orbital);
+        for theme in own {
+            let styles = [Filter::Futuristic, Filter::Space, Filter::Retro];
+            assert!(styles.iter().any(|one| one.shows(theme)), "{theme:?}");
+        }
     }
 }

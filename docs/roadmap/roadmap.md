@@ -242,6 +242,8 @@ names at the ends of the lines. The lines of the screen are a whole number of pi
 "Browse…" beside the theme in Preferences opens a window with a picture of every theme (`gallery.rs`). The pictures are drawn from
 the themes themselves, with made-up readings and each theme's own gauge, palette and font. A click shows that window alone in the
 colors of the theme. In high contrast it keeps the colors of the system, which was not looked at.
+Since 27 December 2026 its tabs Futuristic, Space and Retro show themes by their style, beside Light, Dark and Glass. A theme can be
+in several. The lists are in `Filter::shows`, and a test fails if a theme with a design of its own is in none of the three.
 
 On the same day WinMon's named themes got designs too, but for Copper, which only got an accent of its own. Light and
 Dark got round buttons with a tint. See

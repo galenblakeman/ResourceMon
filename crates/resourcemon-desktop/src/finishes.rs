@@ -1,5 +1,5 @@
 //! WinMon's themes but for Frost, and its chart palettes, copied from its `ThemeFinishes.cs`, `ApplicationTheme.cs` and `ChartPalettes.cs`, and
-//! Orbital, Helix, Photon, LCARS, the two of Phosphor and Singularity, which WinMon does not have. The designs, and the accents of Copper and Gunmetal, are not
+//! Orbital, Helix, Photon, LCARS, the two of Phosphor, Singularity, Corona and Solar Storm, which WinMon does not have. The designs, and the accents of Copper and Gunmetal, are not
 //! from WinMon either.
 
 use eframe::egui::Color32;
@@ -131,6 +131,8 @@ pub struct Lines {
     pub glow: bool,
     /// Whether the area below a line fades toward the bottom. In Overlay, that of the first line is always filled then.
     pub fade: bool,
+    /// Whether that area is in upright strips, as the light of an aurora.
+    pub strips: bool,
     /// Whether each resource has a width and dashes of its own, for palettes in which one hue cannot tell them apart.
     pub patterns: bool,
 }
@@ -142,6 +144,7 @@ impl Lines {
         ends: Ends::Plain,
         glow: false,
         fade: false,
+        strips: false,
         patterns: false,
     };
     const NAMED: Self = Self {
@@ -267,6 +270,17 @@ pub enum Light {
     Above,
     /// In the middle, with the lines of an old screen, behind everything.
     Screen,
+    /// The rays of an aurora around a point overhead, behind everything. No part of them is brighter than the highlight color.
+    Rays,
+    /// The same with the curtains of an aurora.
+    Curtains,
+}
+
+impl Light {
+    /// Whether it is a sky, which fills the window.
+    pub fn is_sky(self) -> bool {
+        matches!(self, Self::Rays | Self::Curtains)
+    }
 }
 
 /// A faint pattern on the background and on headers.
@@ -327,7 +341,21 @@ const PHOSPHOR: Design = Design {
     }),
 };
 
-pub static FINISHES: [Finish; 20] = [
+/// Of an aurora at night.
+const AURORA: Design = Design {
+    font: Typeface::Exo,
+    display: Typeface::Exo,
+    corners: Corners::Round,
+    lines: Lines {
+        guides: Guides::None,
+        ends: Ends::Names,
+        strips: true,
+        ..Lines::GLOWING
+    },
+    ..Design::PLAIN
+};
+
+pub static FINISHES: [Finish; 22] = [
     Finish {
         theme: Theme::Light,
         palette: ChartPalette::Classic,
@@ -984,6 +1012,78 @@ pub static FINISHES: [Finish; 20] = [
             }),
         },
     },
+    Finish {
+        theme: Theme::Corona,
+        palette: ChartPalette::Corona,
+        light: false,
+        surface: hex(0x050C14),
+        raised: hex(0x0B1E29),
+        chrome: hex(0x050C14),
+        header: hex(0x050C14),
+        plot: hex(0x050C14),
+        selected: hex(0x14493A),
+        selected_text: hex(0xEAF6FF),
+        segment: hex(0x5CF0A0),
+        segment_text: hex(0x04231A),
+        text: hex(0xEAF6FF),
+        muted: hex(0xA9C2CF),
+        line: hex(0x24434F),
+        track: hex(0x35525E),
+        highlight: hex(0x1A5743),
+        accent: Some(hex(0x5CF0A0)),
+        layers: Layers {
+            light: Light::Rays,
+            pattern: Pattern::Stars,
+            halo: Some(Color32::from_rgba_premultiplied(0x0A, 0x2C, 0x22, 0x38)),
+            ..Layers::PLAIN
+        },
+        glass: None,
+        design: Design {
+            gauges: Gauges::Corona,
+            alert: Some(Alert {
+                warning: hex(0xFFD75A),
+                critical: hex(0xFF7373),
+                frames: false,
+            }),
+            ..AURORA
+        },
+    },
+    Finish {
+        theme: Theme::SolarStorm,
+        palette: ChartPalette::SolarStorm,
+        light: false,
+        surface: hex(0x0C0616),
+        raised: hex(0x1D0E2A),
+        chrome: hex(0x0C0616),
+        header: hex(0x0C0616),
+        plot: hex(0x0C0616),
+        selected: hex(0x5A2350),
+        selected_text: hex(0xFBEFF8),
+        segment: hex(0xFF85CB),
+        segment_text: hex(0x33061F),
+        text: hex(0xFBEFF8),
+        muted: hex(0xD3B8D2),
+        line: hex(0x4A2A58),
+        track: hex(0x55396A),
+        highlight: hex(0x1B5545),
+        accent: Some(hex(0xFF85CB)),
+        layers: Layers {
+            light: Light::Curtains,
+            pattern: Pattern::Stars,
+            halo: Some(Color32::from_rgba_premultiplied(0x30, 0x10, 0x28, 0x38)),
+            ..Layers::PLAIN
+        },
+        glass: None,
+        design: Design {
+            gauges: Gauges::Ribbon,
+            alert: Some(Alert {
+                warning: hex(0xFFD75A),
+                critical: hex(0xFF6464),
+                frames: false,
+            }),
+            ..AURORA
+        },
+    },
 ];
 
 /// Colors in WinMon's order: CPU, memory, disk, network, GPU, second disk, temperature.
@@ -994,7 +1094,7 @@ pub struct Colors {
     pub light: [Color32; 7],
 }
 
-pub static PALETTES: [Colors; 26] = [
+pub static PALETTES: [Colors; 28] = [
     Colors {
         palette: ChartPalette::Classic,
         name: mark("Classic"),
@@ -1566,6 +1666,50 @@ pub static PALETTES: [Colors; 26] = [
             hex(0xD7A5FF),
             hex(0xBE8D74),
             hex(0xFFD9A8),
+        ],
+    },
+    Colors {
+        palette: ChartPalette::Corona,
+        name: mark("Corona"),
+        dark: [
+            hex(0x5CF0A0),
+            hex(0xEAF4FF),
+            hex(0xFFB36B),
+            hex(0x6CC8FF),
+            hex(0xC79BFF),
+            hex(0xA9BBB4),
+            hex(0xFFE08A),
+        ],
+        light: [
+            hex(0x5CF0A0),
+            hex(0xEAF4FF),
+            hex(0xFFB36B),
+            hex(0x6CC8FF),
+            hex(0xC79BFF),
+            hex(0xA9BBB4),
+            hex(0xFFE08A),
+        ],
+    },
+    Colors {
+        palette: ChartPalette::SolarStorm,
+        name: mark("Solar Storm"),
+        dark: [
+            hex(0xFF85CB),
+            hex(0xFFF0FA),
+            hex(0xFFBE70),
+            hex(0x7CCBFF),
+            hex(0x7CF2B0),
+            hex(0xC4AEC4),
+            hex(0xFFE08A),
+        ],
+        light: [
+            hex(0xFF85CB),
+            hex(0xFFF0FA),
+            hex(0xFFBE70),
+            hex(0x7CCBFF),
+            hex(0x7CF2B0),
+            hex(0xC4AEC4),
+            hex(0xFFE08A),
         ],
     },
 ];

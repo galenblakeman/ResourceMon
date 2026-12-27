@@ -63,10 +63,12 @@ pub enum Theme {
     Phosphor,
     PhosphorAmber,
     Singularity,
+    Corona,
+    SolarStorm,
 }
 
 impl Theme {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::System,
         Self::Light,
         Self::Dark,
@@ -88,10 +90,12 @@ impl Theme {
         Self::Phosphor,
         Self::PhosphorAmber,
         Self::Singularity,
+        Self::Corona,
+        Self::SolarStorm,
     ];
 
     /// In the order of a list: the plain ones, then the others by their names in the language of the window.
-    pub fn listed() -> [Self; 21] {
+    pub fn listed() -> [Self; 23] {
         // shortcut: compares letters by their codes, so Łupek comes last in Polish; needs a collator if that bothers.
         let mut themes = Self::ALL;
         themes[3..].sort_by_cached_key(|theme| theme.name().to_lowercase());
@@ -102,6 +106,7 @@ impl Theme {
         match self {
             Self::Lcars => "LCARS".into(),
             Self::PhosphorAmber => tr("Phosphor Amber").into(),
+            Self::SolarStorm => tr("Solar Storm").into(),
             theme => tr(&format!("{theme:?}")).into(),
         }
     }
@@ -142,10 +147,12 @@ pub enum ChartPalette {
     Phosphor,
     PhosphorAmber,
     Singularity,
+    Corona,
+    SolarStorm,
 }
 
 impl ChartPalette {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 29] = [
         Self::Theme,
         Self::Classic,
         Self::Ocean,
@@ -173,6 +180,8 @@ impl ChartPalette {
         Self::Phosphor,
         Self::PhosphorAmber,
         Self::Singularity,
+        Self::Corona,
+        Self::SolarStorm,
     ];
 }
 
@@ -204,6 +213,8 @@ pub enum Gauges {
     Tape,
     CoreMap,
     BlackHole,
+    Corona,
+    Ribbon,
     /// Numbers without a drawing.
     #[serde(alias = "values")]
     None,
@@ -211,7 +222,7 @@ pub enum Gauges {
 
 impl Gauges {
     /// Without [`Self::Theme`], which has no name of its own.
-    pub const ALL: [(Self, &str); 23] = [
+    pub const ALL: [(Self, &str); 25] = [
         (Self::Bowl, mark("Bowl")),
         (Self::Needle, mark("Needle")),
         (Self::SegmentedArc, mark("Segmented arc")),
@@ -234,6 +245,8 @@ impl Gauges {
         (Self::Tape, mark("Tape")),
         (Self::CoreMap, mark("Core map")),
         (Self::BlackHole, mark("Black hole")),
+        (Self::Corona, mark("Corona")),
+        (Self::Ribbon, mark("Ribbon")),
         (Self::None, mark("None")),
     ];
 
@@ -840,7 +853,7 @@ mod tests {
     fn themes_are_listed_by_name_after_the_plain_ones() {
         let names = Theme::listed().map(Theme::name);
         assert_eq!(names[..3], ["System", "Light", "Dark"]);
-        assert_eq!(names[3..6], ["Candy", "Copper", "Crystal"]);
+        assert_eq!(names[3..6], ["Candy", "Copper", "Corona"]);
         assert!(names[3..].is_sorted_by_key(|name| name.to_lowercase()));
         assert!(Theme::ALL.iter().all(|theme| names.contains(&theme.name())));
     }

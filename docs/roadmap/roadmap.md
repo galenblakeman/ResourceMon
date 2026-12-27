@@ -277,6 +277,20 @@ that glow. It has two new parts, which other themes can use too:
 - The pattern `Stars`, a tile that is drawn once. Unlike the other patterns it also lies behind charts.
   The stars keep their places in the window. They are faint, because they are behind the text of the lists too.
 
+Later that day Corona and Solar Storm followed, two themes with an aurora behind the whole window: green rays around a point
+overhead, and pink curtains with green lower edges. Both have Exo 2, round buttons, no grid, and names at the ends of lines that glow.
+Their new parts can be used by other themes too:
+
+- The lights `Rays` and `Curtains`: one picture of 512 by 320 pixels, drawn when the theme is chosen and stretched over the window.
+  A test checks that no part of it is brighter than the highlight color, on which the contrast of text is checked. Names and
+  lines become lighter where they need it, whatever the chart palette. Alerts need less contrast there, or their red would be pale.
+- The gauges Corona, rays that light up around a ring, and Ribbon, a folded ribbon of light that gets longer. They have the accent
+  and the color of the GPU, and only the ring or the dot at the start has that of the resource. An alert colors all of it.
+- `strips` in `Lines`: the area below the first line is in upright strips.
+- Cost, with four release builds running at the same time for 40 seconds: 29 ms of processor time per second and 110 to 111 MB, as
+  with Singularity, against 29 ms and 106 MB with Dark.
+- Looked at on Windows only, and only in English. The example chart in Preferences has neither the sky nor the strips.
+
 ## Gauges to choose
 
 Done on 27 December 2026. WinMon does not have this. Preferences, Appearance, Gauges lists the gauges of the dashboard: up to 12,

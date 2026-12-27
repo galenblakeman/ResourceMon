@@ -4,8 +4,8 @@
 use std::f32::consts::{PI, TAU};
 
 use eframe::egui::{
-    Align, Align2, Color32, FontId, Label, Layout, Painter, Pos2, Rect, RichText, Sense, Shape,
-    Stroke, TextFormat, TextStyle, Ui, UiBuilder, Vec2,
+    Align, Align2, Color32, FontId, Label, Layout, Mesh, Painter, Pos2, Rect, RichText, Sense,
+    Shape, Stroke, TextFormat, TextStyle, Ui, UiBuilder, Vec2,
     emath::{Rot2, TSTransform},
     pos2,
     text::LayoutJob,
@@ -68,6 +68,8 @@ pub fn needs_room(style: Gauges) -> bool {
             | Gauges::Honeycomb
             | Gauges::CoreMap
             | Gauges::BlackHole
+            | Gauges::Corona
+            | Gauges::Ribbon
     )
 }
 
@@ -119,6 +121,7 @@ pub fn show(
         mark: palette.text,
         behind: palette.card,
         accent: palette.accent,
+        aurora: aurora(&palette, alert),
         value: value.map(level),
         peak: peak.map(level),
     };
@@ -276,13 +279,14 @@ pub fn show(
             header_with_peak(ui);
             labels(ui, 0.0, palette.text);
         }
-        Gauges::Orbit | Gauges::BlackHole => {
+        Gauges::Orbit | Gauges::BlackHole | Gauges::Corona | Gauges::Ribbon => {
             header_with_peak(ui);
             let center = tile.min + vec2(32.0, 52.0);
-            if style == Gauges::Orbit {
-                marks.orbit(center);
-            } else {
-                marks.black_hole(center);
+            match style {
+                Gauges::Orbit => marks.orbit(center),
+                Gauges::BlackHole => marks.black_hole(center),
+                Gauges::Corona => marks.corona(center),
+                _ => marks.ribbon(center),
             }
             let beside = row(30.0, 70.0).with_min_x(tile.left() + 74.0);
             let text = number(ui, beside.width(), [28.0, 15.0], palette.text);
@@ -508,10 +512,16 @@ fn along(area: Rect, part: f32) -> Vec<Pos2> {
         area.left_top(),
         area.left_bottom(),
     ];
-    let mut left = 2.0 * (area.width() + area.height()) * part;
-    let mut path = vec![corners[0]];
-    for side in corners.windows(2) {
-        let length = (side[1] - side[0]).length().max(1.0);
+    first_part(&corners, part)
+}
+
+/// The beginning of a path, up to a part of its length.
+fn first_part(whole: &[Pos2], part: f32) -> Vec<Pos2> {
+    let lengths = whole.windows(2).map(|side| side[0].distance(side[1]));
+    let mut left = lengths.sum::<f32>() * part;
+    let mut path = vec![whole[0]];
+    for side in whole.windows(2) {
+        let length = side[0].distance(side[1]).max(f32::EPSILON);
         path.push(side[0].lerp(side[1], (left / length).min(1.0)));
         left -= length;
         if left <= 0.0 {
@@ -519,6 +529,27 @@ fn along(area: Rect, part: f32) -> Vec<Pos2> {
         }
     }
     path
+}
+
+/// The two colors of an aurora in any theme, which are far apart in those that have one: that of the accent and that of
+/// the GPU. An alert takes the place of both.
+fn aurora(palette: &Palette, alert: Option<Color32>) -> [Color32; 2] {
+    match alert {
+        Some(color) => [color, color.lerp_to_gamma(palette.card, 0.35)],
+        None => [palette.accent, palette.readout.gpu],
+    }
+}
+
+/// A ribbon that goes from side to side three times on its way up, in a square of 64 points.
+fn folds(center: Pos2) -> Vec<Pos2> {
+    const STEPS: u8 = 72;
+    let points = (0..=STEPS).map(|step| {
+        let part = f32::from(step) / f32::from(STEPS);
+        // Level on the way across and steep where it turns.
+        let up = part + 0.8 * (3.0 * TAU * part).sin() / (3.0 * TAU);
+        center + vec2(-26.0 * (3.0 * PI * part).cos(), 25.0 - 41.0 * up)
+    });
+    points.collect()
 }
 
 /// The upper half of an ellipse, from left to right.
@@ -581,6 +612,7 @@ pub fn small(
         mark: palette.text,
         behind: palette.card,
         accent: palette.accent,
+        aurora: aurora(palette, None),
         value: Some(value),
         peak: Some(peak),
         seconds: 0.0,
@@ -600,6 +632,14 @@ pub fn small(
         }
         Gauges::BlackHole => {
             marks.black_hole(tile.left_center() + vec2(32.0, 0.0));
+            beside
+        }
+        Gauges::Corona => {
+            marks.corona(tile.left_center() + vec2(32.0, 0.0));
+            beside
+        }
+        Gauges::Ribbon => {
+            marks.ribbon(tile.left_center() + vec2(32.0, 0.0));
             beside
         }
         Gauges::Geiger => {
@@ -654,6 +694,7 @@ struct Marks {
     /// The background of a gauge in a panel.
     behind: Color32,
     accent: Color32,
+    aurora: [Color32; 2],
     value: Option<f32>,
     peak: Option<f32>,
     /// The time a history covers.
@@ -749,6 +790,85 @@ impl Marks {
         if let Some(peak) = self.peak {
             let ends = [RADIUS - 3.0, RADIUS + 5.0].map(|radius| around(center, radius, peak));
             painter.line_segment(ends, self.mark_line());
+        }
+    }
+
+    /// The value as the lit rays around a dark sun, whose edge has the color of the resource.
+    fn corona(&self, center: Pos2) {
+        const RAYS: u8 = 36;
+        const EDGE: f32 = 14.0;
+        // Open at the bottom.
+        let turn = |level: f32| -0.375 + 0.75 * level;
+        let [near, far] = self.aurora;
+        let painter = &self.painter;
+        for ray in 0..RAYS {
+            let index = f32::from(ray);
+            let at = turn((index + 0.5) / f32::from(RAYS));
+            let point = |out: f32| around(center, EDGE + out, at);
+            painter.line_segment([point(0.0), point(3.0)], Stroke::new(1.1, self.track));
+            // The last one grows until the next one begins.
+            let lit = self.value.unwrap_or(0.0) * f32::from(RAYS) - index;
+            let length = 12.5 + 3.0 * (index * 1.3).sin() * (index * 0.47 + 1.0).sin();
+            let length = length * lit.clamp(0.0, 1.0);
+            if length < 1.0 {
+                continue;
+            }
+            for step in 0..3_u8 {
+                let ends = [step, step + 1].map(|step| point(length * f32::from(step) / 3.0));
+                let color = near.lerp_to_gamma(far, f32::from(step) / 2.0);
+                painter.line_segment(ends, Stroke::new(1.8, color));
+            }
+        }
+        let edge = if self.value.is_some() {
+            self.fill
+        } else {
+            self.track
+        };
+        painter.circle_stroke(center, EDGE - 3.0, Stroke::new(2.0, edge));
+        if let Some(peak) = self.peak {
+            let ends = [25.0, 32.0].map(|radius| around(center, radius, turn(peak)));
+            painter.line_segment(ends, self.mark_line());
+        }
+    }
+
+    /// The value as the length of a folded ribbon of light from below, with a curtain above it.
+    fn ribbon(&self, center: Pos2) {
+        const CURTAIN: f32 = 10.0;
+        let path = folds(center);
+        let painter = &self.painter;
+        painter.add(Shape::line(path.clone(), Stroke::new(1.5, self.track)));
+        if let Some(value) = self.value.filter(|value| *value > 0.0) {
+            let [far, near] = self.aurora;
+            let lit = first_part(&path, value);
+            let mut curtain = Mesh::default();
+            let rows = [
+                (0.0, near.gamma_multiply(0.55)),
+                (0.4, far.gamma_multiply(0.45)),
+                (1.0, Color32::TRANSPARENT),
+            ];
+            for (index, point) in (0_u32..).zip(&lit) {
+                for (up, color) in rows {
+                    curtain.colored_vertex(*point - vec2(0.0, CURTAIN * up), color);
+                }
+                if index > 0 {
+                    for corner in [index * 3, index * 3 + 1] {
+                        curtain.add_triangle(corner - 3, corner - 2, corner);
+                        curtain.add_triangle(corner - 2, corner, corner + 1);
+                    }
+                }
+            }
+            painter.add(curtain);
+            for (width, color) in chart::glow(2.5, near) {
+                painter.add(Shape::line(lit.clone(), Stroke::new(width, color)));
+            }
+            painter.add(Shape::line(lit, Stroke::new(2.5, near)));
+        }
+        if self.value.is_some() {
+            painter.circle_filled(path[0], 3.0, self.fill);
+        }
+        if let Some(&[.., before, end]) = self.peak.map(|peak| first_part(&path, peak)).as_deref() {
+            let across = 4.5 * (end - before).normalized().rot90();
+            painter.line_segment([end - across, end + across], self.mark_line());
         }
     }
 
@@ -1276,6 +1396,21 @@ mod tests {
         assert_eq!(along(area, 0.25), [pos2(0.0, 50.0), pos2(75.0, 50.0)]);
         assert_eq!(along(area, 0.5)[2], pos2(100.0, 0.0));
         assert_eq!(along(area, 1.0)[4], area.left_bottom());
+    }
+
+    #[test]
+    fn a_ribbon_is_as_long_as_its_level_and_stays_in_its_square() {
+        let path = folds(Pos2::ZERO);
+        let length = |path: &[Pos2]| -> f32 {
+            let sides = path.windows(2);
+            sides.map(|side| side[0].distance(side[1])).sum()
+        };
+        for level in [0.0, 0.03, 0.5, 0.98, 1.0] {
+            let part = length(&first_part(&path, level)) / length(&path);
+            assert!((part - level).abs() < 0.001, "{part} for {level}");
+        }
+        let square = Rect::from_center_size(Pos2::ZERO, Vec2::splat(64.0));
+        assert!(path.iter().all(|point| square.contains(*point)));
     }
 
     #[test]

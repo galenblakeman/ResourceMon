@@ -1952,6 +1952,8 @@ mod tests {
         let others = [
             Theme::Phosphor,
             Theme::Singularity,
+            Theme::Corona,
+            Theme::SolarStorm,
             Theme::Candy,
             Theme::Porcelain,
         ];
@@ -4409,6 +4411,8 @@ mod tests {
             Theme::Lcars,
             Theme::Phosphor,
             Theme::Singularity,
+            Theme::Corona,
+            Theme::SolarStorm,
         ] {
             let settings = &mut harness.state_mut().store.settings;
             (settings.theme, settings.gauges) = (theme, Gauges::Theme);

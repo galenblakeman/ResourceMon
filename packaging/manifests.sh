@@ -92,7 +92,7 @@ cask "resourcemon" do
   desc "Light system monitor with history, a command-line tool and an MCP server"
   homepage "$page"
 
-  depends_on macos: ">= :big_sur"
+  depends_on :macos
 
   app "ResourceMon.app"
   binary "#{appdir}/ResourceMon.app/Contents/MacOS/resourcemon"

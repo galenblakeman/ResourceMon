@@ -36,6 +36,7 @@ mod reliability;
 mod service;
 mod settings;
 mod shortcuts;
+mod styles;
 mod theme;
 mod title;
 mod tour;

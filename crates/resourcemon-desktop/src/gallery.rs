@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align, Align2, Button, CentralPanel, Color32, Context, Frame, Key, Label, Layout, Margin,
-    Modifiers, Painter, Panel, Rect, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind,
-    TextWrapMode, Ui, ViewportId, WidgetInfo, accesskit::Role, pos2, vec2,
+    self, Align, Align2, Button, CentralPanel, Color32, Context, FontId, Frame, Key, Label, Layout,
+    Margin, Modifiers, Painter, Panel, Rect, Response, RichText, ScrollArea, Sense, Shape, Stroke,
+    StrokeKind, TextWrapMode, Ui, Vec2, ViewportId, WidgetInfo, accesskit::Role, pos2, vec2,
 };
 use resourcemon_monitor::Resource;
 
@@ -63,9 +63,129 @@ impl Filter {
     }
 }
 
-pub enum Outcome {
-    Chosen(Theme),
+pub enum Outcome<T> {
+    Chosen(T),
     Cancelled,
+}
+
+/// Below the pictures: what is chosen, and the buttons. Double clicks, Enter and Escape do the same as these.
+pub fn footer<T>(ui: &mut Ui, chosen: T, [name, about, confirm]: [&str; 3]) -> Option<Outcome<T>> {
+    let mut used = false;
+    let mut cancelled = ui.input(|input| input.key_pressed(Key::Escape)) || ui.input(told_to_close);
+    let palette = theme::palette(ui);
+    let frame = Frame::new()
+        .fill(palette.surface)
+        .inner_margin(Margin::symmetric(20, 12));
+    Panel::bottom("chosen")
+        .resizable(false)
+        .frame(frame)
+        .show(ui, |ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let line = Stroke::new(1.0, palette.accent);
+                let button = Button::new(confirm).stroke(line);
+                let free = ui.memory(|memory| memory.focused().is_none());
+                let enter =
+                    free && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+                used = tinted(ui, |ui| ui.add(button)).clicked() || enter;
+                cancelled |= tinted(ui, |ui| ui.button(tr("Cancel"))).clicked();
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add(Label::new(RichText::new(name).size(16.0)).truncate());
+                    let about = RichText::new(about).weak();
+                    ui.add(Label::new(about.size(12.0)).truncate());
+                });
+            });
+        });
+    if used {
+        Some(Outcome::Chosen(chosen))
+    } else {
+        cancelled.then_some(Outcome::Cancelled)
+    }
+}
+
+/// The cards of one window: as many beside each other as fit, each at least `least` wide. `draw` gets the width.
+pub fn rows<T: Copy>(ui: &mut Ui, all: &[T], least: f32, mut draw: impl FnMut(&mut Ui, T, f32)) {
+    // The focus is drawn around the cards.
+    ui.add_space(4.0);
+    ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+    let room = ui.available_width() - 8.0;
+    let across = ((room + GAP) / (least + GAP)).floor().max(1.0);
+    let width = (room + GAP) / across - GAP;
+    for row in all.chunks(across as usize) {
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            for (index, one) in row.iter().enumerate() {
+                // Else the focus is lost when a card comes into view, as only then what is in it counts.
+                ui.push_id(index, |ui| draw(ui, *one, width));
+            }
+        });
+    }
+}
+
+/// A picture to choose, with its name below.
+pub struct Card<'a> {
+    pub name: &'a str,
+    pub selected: bool,
+    pub in_use: bool,
+}
+
+impl Card<'_> {
+    /// Makes room for it. Returns where the picture goes.
+    pub fn place(&self, ui: &mut Ui, picture: Vec2, placed: &mut bool) -> (Rect, Response) {
+        let size = picture + vec2(0.0, NAME);
+        let (area, response) = ui.allocate_exact_size(size, Sense::click());
+        let label = if self.in_use {
+            format!("{}, {}", self.name, tr("In use"))
+        } else {
+            self.name.to_owned()
+        };
+        response
+            .widget_info(|| WidgetInfo::selected(Role::RadioButton, true, self.selected, &label));
+        if response.gained_focus() {
+            response.scroll_to_me(None);
+        }
+        if self.selected && !*placed {
+            response.scroll_to_me(Some(Align::Center));
+            *placed = true;
+        }
+        (area.with_max_y(area.bottom() - NAME), response)
+    }
+
+    /// Draws the name, and the line around the picture.
+    pub fn finish(&self, ui: &Ui, response: &Response, font: FontId) {
+        let palette = theme::palette(ui);
+        let area = response.rect;
+        let place = area.with_max_y(area.bottom() - NAME);
+        let painter = ui.painter();
+        let line = if self.selected {
+            Stroke::new(3.0, palette.accent)
+        } else if response.hovered() {
+            Stroke::new(1.0, palette.text)
+        } else {
+            Stroke::new(1.0, palette.border)
+        };
+        painter.rect_stroke(place, 0, line, StrokeKind::Outside);
+        if response.has_focus() {
+            let line = Stroke::new(1.0, palette.text);
+            painter.rect_stroke(area.expand(4.0), 0, line, StrokeKind::Inside);
+        }
+        let mut right = area.right();
+        if self.in_use {
+            let at = pos2(right, area.bottom() - NAME / 2.0);
+            let font = FontId::proportional(11.0);
+            let color = palette.accent_text;
+            right = painter
+                .text(at, Align2::RIGHT_CENTER, tr("In use"), font, color)
+                .left()
+                - 6.0;
+        }
+        let name = self.name.to_owned();
+        let mut name = egui::text::LayoutJob::simple_singleline(name, font, palette.text);
+        name.wrap = egui::text::TextWrapping::truncate_at_width(right - area.left());
+        let name = painter.layout_job(name);
+        let top = area.bottom() - NAME / 2.0 - name.size().y / 2.0;
+        painter.galley(pos2(area.left(), top), name, palette.text);
+    }
 }
 
 type Look = (&'static Finish, Arc<Palette>);
@@ -105,7 +225,7 @@ impl Gallery {
     }
 
     /// Shows the window in the colors of the chosen theme. The other windows keep theirs.
-    pub fn show(&mut self, ctx: &Context) -> Option<Outcome> {
+    pub fn show(&mut self, ctx: &Context) -> Option<Outcome<Theme>> {
         let title = tr("Choose a theme");
         dialog::show(ctx, Self::id(), title, SIZE, SMALLEST, |ui| {
             let dark = ui.ctx().system_theme() != Some(egui::Theme::Light);
@@ -117,39 +237,14 @@ impl Gallery {
         })
     }
 
-    fn contents(&mut self, ui: &mut Ui, finish: &Finish) -> Option<Outcome> {
-        let mut outcome = None;
-        if ui.input(|input| input.key_pressed(Key::Escape)) || ui.input(told_to_close) {
-            outcome = Some(Outcome::Cancelled);
-        }
+    fn contents(&mut self, ui: &mut Ui, finish: &Finish) -> Option<Outcome<Theme>> {
+        let (name, about) = (self.chosen.name(), describe(self.chosen, finish));
+        let texts = [&*name, &*about, tr("Use this theme")];
+        let mut outcome = footer(ui, self.chosen, texts);
         let palette = theme::palette(ui);
         let frame = Frame::new()
             .fill(palette.surface)
             .inner_margin(Margin::symmetric(20, 12));
-        Panel::bottom("chosen theme")
-            .resizable(false)
-            .frame(frame)
-            .show(ui, |ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let line = Stroke::new(1.0, palette.accent);
-                    let button = Button::new(tr("Use this theme")).stroke(line);
-                    let free = ui.memory(|memory| memory.focused().is_none());
-                    let enter = free
-                        && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
-                    if tinted(ui, |ui| ui.add(button)).clicked() || enter {
-                        outcome = Some(Outcome::Chosen(self.chosen));
-                    }
-                    if tinted(ui, |ui| ui.button(tr("Cancel"))).clicked() {
-                        outcome = Some(Outcome::Cancelled);
-                    }
-                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.add(Label::new(RichText::new(self.chosen.name()).size(16.0)).truncate());
-                        let about = RichText::new(describe(self.chosen, finish)).weak();
-                        ui.add(Label::new(about.size(12.0)).truncate());
-                    });
-                });
-            });
         Panel::top("filters")
             .resizable(false)
             .show_separator_line(false)
@@ -181,25 +276,14 @@ impl Gallery {
                 .id_salt(self.filter as u8)
                 .auto_shrink(false)
                 .show(ui, |ui| {
-                    // The focus is drawn around the cards.
-                    ui.add_space(4.0);
-                    ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-                    let room = ui.available_width() - 8.0;
-                    let across = ((room + GAP) / (CARD + GAP)).floor().max(1.0);
-                    let width = (room + GAP) / across - GAP;
                     let themes = Theme::listed().into_iter();
                     let themes: Vec<Theme> =
                         themes.filter(|theme| self.filter.shows(*theme)).collect();
-                    for row in themes.chunks(across as usize) {
-                        ui.horizontal(|ui| {
-                            ui.add_space(4.0);
-                            for theme in row {
-                                if self.card(ui, *theme, width) {
-                                    outcome = Some(Outcome::Chosen(*theme));
-                                }
-                            }
-                        });
-                    }
+                    rows(ui, &themes, CARD, |ui, theme, width| {
+                        if self.card(ui, theme, width) {
+                            outcome = Some(Outcome::Chosen(theme));
+                        }
+                    });
                 });
         });
         outcome
@@ -207,30 +291,20 @@ impl Gallery {
 
     /// Returns whether it was clicked twice, which chooses and closes.
     fn card(&mut self, ui: &mut Ui, theme: Theme, width: f32) -> bool {
-        let palette = theme::palette(ui);
-        let size = vec2(width, (width * 0.68).round() + NAME);
-        let (area, response) = ui.allocate_exact_size(size, Sense::click());
-        let (selected, name) = (self.chosen == theme, theme.name());
-        let in_use = (self.in_use == theme).then(|| tr("In use"));
-        let label = match in_use {
-            Some(in_use) => format!("{name}, {in_use}"),
-            None => name.clone(),
+        let name = theme.name();
+        let card = Card {
+            name: &name,
+            selected: self.chosen == theme,
+            in_use: self.in_use == theme,
         };
-        response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, &label));
-        if response.gained_focus() {
-            response.scroll_to_me(None);
-        }
-        if selected && !self.placed {
-            response.scroll_to_me(Some(Align::Center));
-            self.placed = true;
-        }
+        let size = vec2(width, (width * 0.68).round());
+        let (place, response) = card.place(ui, size, &mut self.placed);
         if response.clicked() {
             self.chosen = theme;
         }
-        if !ui.is_rect_visible(area) {
+        if !ui.is_rect_visible(response.rect) {
             return false;
         }
-        let place = area.with_max_y(area.bottom() - NAME);
         if theme == Theme::System {
             // Half of each of the two that it chooses from.
             let middle = place.center().x;
@@ -247,35 +321,8 @@ impl Gallery {
             let clip = place.intersect(ui.clip_rect());
             picture(&ui.painter().with_clip_rect(clip), place, finish, &look);
         }
-        let painter = ui.painter();
-        let line = if selected {
-            Stroke::new(3.0, palette.accent)
-        } else if response.hovered() {
-            Stroke::new(1.0, palette.text)
-        } else {
-            Stroke::new(1.0, palette.border)
-        };
-        painter.rect_stroke(place, 0, line, StrokeKind::Outside);
-        if response.has_focus() {
-            let line = Stroke::new(1.0, palette.text);
-            painter.rect_stroke(area.expand(4.0), 0, line, StrokeKind::Inside);
-        }
-        let mut right = area.right();
-        if let Some(in_use) = in_use {
-            let at = pos2(right, area.bottom() - NAME / 2.0);
-            let font = egui::FontId::proportional(11.0);
-            let color = palette.accent_text;
-            right = painter
-                .text(at, Align2::RIGHT_CENTER, in_use, font, color)
-                .left()
-                - 6.0;
-        }
         let font = lettering(theme::finish(theme, true).design.display, 13.0);
-        let mut name = egui::text::LayoutJob::simple_singleline(name, font, palette.text);
-        name.wrap = egui::text::TextWrapping::truncate_at_width(right - area.left());
-        let name = painter.layout_job(name);
-        let top = area.bottom() - NAME / 2.0 - name.size().y / 2.0;
-        painter.galley(pos2(area.left(), top), name, palette.text);
+        card.finish(ui, &response, font);
         response.double_clicked()
     }
 }

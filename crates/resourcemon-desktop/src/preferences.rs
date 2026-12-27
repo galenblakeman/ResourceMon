@@ -31,7 +31,6 @@ use crate::{
     finishes::{Frames, PALETTES},
     format,
     gallery::{Gallery, Outcome},
-    gauges,
     palettes::{self, Colors, CustomPalette, MAX_PALETTES},
     picture, pictures,
     resources::{Devices, Resource},
@@ -39,6 +38,7 @@ use crate::{
         self, ChartPalette, Gauges, MAX_GAUGES, Monitoring, NO_DISK, Settings, ShownGauge,
         StartView, Theme,
     },
+    styles::{Example, Styles},
     theme::{self, Palette},
     tray,
     updates::Updates,
@@ -180,6 +180,8 @@ pub struct Preferences {
     theme: Theme,
     /// The pictures of the themes, while they are open.
     gallery: Option<Gallery>,
+    /// The styles of the gauges, while they are open.
+    styles: Option<Styles>,
     /// The gauges as they were before the one being dragged moved, for Escape.
     before_drag: Option<Vec<ShownGauge>>,
 }
@@ -225,6 +227,7 @@ impl Preferences {
             refused: None,
             theme: settings.theme,
             gallery: None,
+            styles: None,
             before_drag: None,
         }
     }
@@ -352,8 +355,9 @@ impl Preferences {
         self.service.follow(ctx);
         let closed = dialog::show(ctx, id, title, SIZE.into(), [560.0, 420.0], |ui| {
             let mut closed = None;
-            // A list or the pictures of the themes take the key first.
-            let open = egui::Popup::is_any_open(ui.ctx()) || self.gallery.is_some();
+            // A list or the pictures of the themes or gauges take the key first.
+            let pictures = self.gallery.is_some() || self.styles.is_some();
+            let open = egui::Popup::is_any_open(ui.ctx()) || pictures;
             let escape = !self.recording && ui.input(|input| input.key_pressed(Key::Escape));
             // So does a gauge that is being dragged, which returns to its place.
             let before = escape.then(|| self.before_drag.take()).flatten();
@@ -449,6 +453,22 @@ impl Preferences {
             self.gallery = None;
             if let Outcome::Chosen(theme) = outcome {
                 choose_theme(&mut self.draft, theme, ctx.global_style().visuals.dark_mode);
+            }
+        }
+        if closed.is_none()
+            && let Some(mut styles) = self.styles.take()
+            && let Some(sample) = self.example.latest()
+        {
+            let example = Example {
+                history: &self.example,
+                sample,
+                devices: &example_devices(&self.example),
+                seconds: EXAMPLE_SECONDS,
+            };
+            match styles.show(ctx, &self.draft, &example) {
+                Some(Outcome::Chosen(style)) => styles.apply(style, &mut self.draft),
+                Some(Outcome::Cancelled) => {}
+                None => self.styles = Some(styles),
             }
         }
         closed
@@ -1053,7 +1073,10 @@ impl Preferences {
             .design
             .gauges;
         let default = tf!("{name} (theme default)", name = tr(own.name()));
+        let mut browse = false;
         choice(ui, tr("Gauge style"), "", |ui| {
+            let button = tinted(ui, |ui| ui.button(tr("Browse…")));
+            browse = button.on_hover_text(tr("Choose a gauge style")).clicked();
             select(
                 ui,
                 tr("Gauge style"),
@@ -1083,30 +1106,21 @@ impl Preferences {
                 }
             });
         });
-        self.shown_gauges(ui, sample);
-        ui.add_space(8.0);
-        let devices = example_devices(&self.example);
-        let Some(sample) = self.example.latest() else {
-            return;
-        };
-        let shown = self.draft.gauges(&devices);
-        for row in shown.chunks(3) {
-            ui.columns(3, |columns| {
-                for (column, (reading, style)) in columns.iter_mut().zip(row) {
-                    let gauge = (*reading, style.or(own));
-                    gauges::show(
-                        column,
-                        &self.example,
-                        gauge,
-                        EXAMPLE_SECONDS,
-                        &devices,
-                        sample,
-                    );
-                }
-            });
-            ui.add_space(8.0);
+        if browse {
+            let title = tr("Choose a gauge style").into();
+            self.browse_styles(ui.ctx(), None, title, self.draft.gauges);
         }
-        ui.label(RichText::new(tr("Example readings")).small().weak());
+        self.shown_gauges(ui, sample);
+    }
+
+    /// Opens the pictures of the styles for one gauge or for all of them.
+    fn browse_styles(&mut self, ctx: &Context, of: Option<Reading>, title: String, now: Gauges) {
+        if self.styles.is_some() {
+            ctx.send_viewport_cmd_to(Styles::id(), egui::ViewportCommand::Focus);
+        }
+        if !self.styles.as_ref().is_some_and(|open| open.is_for(of)) {
+            self.styles = Some(Styles::new(of, title, now));
+        }
     }
 
     /// Which gauges there are, in which order, and which of them have a style of their own.
@@ -1124,7 +1138,9 @@ impl Preferences {
             .enumerate()
             .filter_map(|(at, gauge)| Some((at, Reading::find(&gauge.reading).filter(here)?)))
             .collect();
-        let (mut swap, mut remove) = (None, None);
+        let (mut swap, mut remove, mut browse) = (None, None, None);
+        // The buttons of a row, with its style where that is its own.
+        let buttons = if own_styles { 300.0 } else { 120.0 };
         let palette = theme::palette(ui);
         let mut dragging = false;
         for (row, (at, reading)) in rows.iter().enumerate() {
@@ -1139,7 +1155,7 @@ impl Preferences {
                 ui.set_min_height(32.0);
                 let width = ui.available_width();
                 ui.allocate_ui_with_layout(
-                    vec2((width - 300.0).max(80.0), 32.0),
+                    vec2((width - buttons).max(80.0), 32.0),
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         ui.set_min_width(ui.available_width());
@@ -1181,21 +1197,21 @@ impl Preferences {
                     if button(last.is_some(), tf!("Move {name} up", name), pictures::up) {
                         swap = last.map(|last| (*at, last));
                     }
-                    let style = &mut gauges[*at].style;
-                    let general = tr("As chosen above");
-                    let selected = match *style {
-                        Gauges::Theme => general,
-                        style => tr(style.name()),
-                    };
-                    let label = tf!("Style of {name}", name);
-                    ui.add_enabled_ui(own_styles, |ui| {
-                        select(ui, &label, selected.into(), |ui| {
-                            ui.selectable_value(style, Gauges::Theme, general);
-                            for (gauges, name) in Gauges::ALL {
-                                ui.selectable_value(style, gauges, tr(name));
-                            }
-                        });
-                    });
+                    if own_styles {
+                        let style = gauges[*at].style;
+                        let shown = match style {
+                            Gauges::Theme => tr("As chosen above"),
+                            style => tr(style.name()),
+                        };
+                        let label = tf!("Style of {name}", name);
+                        let size = vec2(ui.available_width(), 28.0);
+                        let button = Button::new(shown).truncate();
+                        let button = tinted(ui, |ui| ui.add_sized(size, button));
+                        let spoken = format!("{label}: {shown}");
+                        if button.accessible_name(&spoken).clicked() {
+                            browse = Some((*reading, label, style));
+                        }
+                    }
                 });
             });
             if held {
@@ -1242,9 +1258,7 @@ impl Preferences {
         let others = Reading::all().filter(here);
         let others = others.filter(|reading| rows.iter().all(|(_, shown)| shown != reading));
         let others: Vec<Reading> = others.collect();
-        let about = tr(
-            "A reading that this computer does not tell stays a dash. Core map needs the CPU, and Mirror a network or a disk.",
-        );
+        let about = tr("A reading that this computer does not tell stays a dash.");
         ui.add_enabled_ui(gauges.len() < MAX_GAUGES && !others.is_empty(), |ui| {
             choice(ui, tr("Add a gauge"), about, |ui| {
                 select(ui, tr("Add a gauge"), tr("Choose…").into(), |ui| {
@@ -1256,6 +1270,9 @@ impl Preferences {
                 });
             });
         });
+        if let Some((reading, title, style)) = browse {
+            self.browse_styles(ui.ctx(), Some(reading), title, style);
+        }
     }
 
     fn devices(&mut self, ui: &mut Ui, sample: Option<&SystemSample>) {

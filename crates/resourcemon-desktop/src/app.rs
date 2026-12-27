@@ -1762,6 +1762,65 @@ mod tests {
     }
 
     #[test]
+    fn a_style_is_chosen_from_pictures_for_all_gauges_or_for_one() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_200.0, 1_400.0));
+        harness
+            .state_mut()
+            .open_preferences()
+            .go(Section::Appearance);
+        harness.run();
+        harness.get_all_by_label("Gauges").last().unwrap().click();
+        harness.run();
+        let general = |harness: &Harness<'_, App>| {
+            let list = harness.get_by_role_and_label(Role::ComboBox, "Gauge style");
+            list.accesskit_node().value().unwrap()
+        };
+        let before = general(&harness);
+        let pick = |harness: &mut Harness<'_, App>, open: &str, style: &str, button: &str| {
+            harness.get_by_label(open).click();
+            harness.run();
+            let card = harness.get_by_role_and_label(Role::RadioButton, style);
+            if button == "Cancel" {
+                // On the text in the picture, which must not take the click.
+                card.click();
+            } else {
+                card.focus();
+                harness.run();
+                harness.key_press(Key::Space);
+            }
+            harness.run();
+            assert!(harness.query_all_by_label(style).count() > 1, "{style}");
+            let note = "Only for the CPU. Other gauges have Honeycomb instead.";
+            let noted = harness.query_by_label(note).is_some();
+            assert_eq!(noted, style == "Core map");
+            harness.get_all_by_label(button).last().unwrap().click();
+            harness.run();
+            assert!(harness.query_by_label("Use this style").is_none());
+        };
+        pick(&mut harness, "Browse…", "Bowl", "Cancel");
+        assert_eq!(general(&harness), before);
+        pick(&mut harness, "Browse…", "Geiger", "Use this style");
+        assert_eq!(general(&harness), "Geiger");
+        // The rows only have styles while the gauges are not in step.
+        assert!(harness.query_by_label_contains("Style of CPU").is_none());
+        harness.get_by_label("Sync gauges").click();
+        harness.run();
+        let row = "Style of CPU: As chosen above";
+        pick(&mut harness, row, "Core map", "Use this style");
+        assert!(harness.query_by_label("Style of CPU: Core map").is_some());
+        harness.get_by_label("Save").click();
+        harness.run();
+        let shown = harness
+            .state()
+            .store
+            .settings
+            .gauges(&harness.state().devices);
+        assert_eq!(shown[0].1, Gauges::CoreMap);
+        assert_eq!(shown[1].1, Gauges::Geiger);
+    }
+
+    #[test]
     fn a_right_click_on_a_gauge_opens_the_theme_and_charts_in_preferences() {
         for compact in [false, true] {
             let mut harness = harness(vec![full(0.0, vec![])]);

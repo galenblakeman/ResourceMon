@@ -323,6 +323,9 @@ second row where the window is too narrow, and the drawer below opens for both r
 - A right click on a gauge of the dashboard or of the compact view opens Preferences, Appearance, Theme and charts.
 - "Sync gauges" is on by default and gives all gauges the general style, so a new theme changes all of them. The styles of single
   gauges are kept and return when it is off.
+- "Browse…" beside the style opens a window with every style (`styles.rs`), and above them the gauges of the user in the one that is
+  clicked. The list of gauges only shows a style beside each while they are not in step; that opens the same window for one gauge.
+  This replaced the example gauges below the list, which with many gauges were far from what they showed.
 - A temperature has the color of a warning from the limit of its capture rule on, and that of a critical one ten degrees above.
 - Looked at on Windows only, in English, in ten setups of theme, width and style.
 

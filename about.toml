@@ -6,3 +6,6 @@ ignore-build-dependencies = true
 
 [ksni]
 accepted = ["Unlicense"]
+
+[systemstat]
+accepted = ["Unlicense"]

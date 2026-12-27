@@ -6,8 +6,13 @@ zero.
 | Reading | Meaning | Windows | Linux | macOS |
 | --- | --- | --- | --- | --- |
 | CPU, total and per logical processor | Share of time not idle | yes | yes | yes |
-| CPU clock | Effective speed, which rises above the rated one while boosting | yes | mean of all processors | no |
-| CPU kernel time, committed memory, disk response time | As Windows counts them | yes | no | no |
+| CPU clock | Effective speed, which rises above the rated one while boosting | yes | mean of all processors | Apple silicon, mean of the cores that work |
+| CPU time in programs | Share of the whole machine | no | yes | yes |
+| CPU time in the system | Share of the whole machine | yes | yes | yes |
+| Committed memory | As Windows counts it | yes | no | no |
+| Disk response time | Mean time of a request, on macOS over five seconds | yes | yes | yes |
+| Memory pressure | How short memory is | no | share of the last ten seconds in which something waited | normal, warning or critical |
+| Cached and compressed memory | Files kept at hand, and the memory that compressed pages take | see the next rows | yes | yes |
 | Paging reads | How often in a second the disk was read to bring memory back. Files that programs map into memory count too | yes | no | no |
 | Process CPU | Share of the **whole machine**, as in Task Manager and WinMon | yes | yes | own processes |
 | Standby, modified, free memory and the compression store | As Windows counts them. The store is the memory that holds compressed pages, not their size before | yes | no | no |
@@ -24,21 +29,21 @@ zero.
 | Disk use by program | What reached each volume, from the disk events of the kernel. Without volumes that span several disks | with the service | no | no |
 | Network throughput | Per interface; totals since the interface started | yes | yes | yes |
 | GPU use | Busiest engine | yes | AMD, NVIDIA | yes |
-| GPU memory in use | Whole adapter | yes | AMD, NVIDIA | no |
-| GPU temperature and fan | What the driver reports, as in Task Manager | yes | no | no |
-| GPU power | Percent of the most that the card may draw, from the driver. Not in watts: only NVIDIA's own library tells those, and it takes 19 MB of memory | yes | no | no |
+| GPU memory in use | Whole adapter | yes | AMD, NVIDIA | Apple silicon, its part of the shared memory |
+| GPU temperature and fan | What the driver reports, as in Task Manager | yes | AMD, the fan only | Apple silicon, the temperature only |
+| GPU power | On Windows percent of the most that the card may draw, from the driver. Not in watts: only NVIDIA's own library tells those, and it takes 19 MB of memory | yes | AMD, in watts | Apple silicon, in watts |
 | GPU clock | Of the busiest engine that draws, from the driver | yes | no | no |
 | GPU at its temperature limit | From the temperature that the driver warns of, or else the highest one that it names | yes | no | no |
-| Disk temperature | The sensor of the whole drive, every 30 seconds | yes | no | no |
+| Disk temperature | The sensor of the whole drive, on Windows every 30 seconds | yes | no | Apple silicon, the built-in disk |
 | Disk health | Life used, spare blocks and warnings of NVMe drives | yes | no | no |
-| CPU temperature | The warmest sensor of the processor | with the service and PawnIO, tested on one Ryzen 9 9950X3D | yes, tested on one Ryzen 7 5800U | no. The sensors that `sysinfo` finds on an M2 Pro, "PMU tdie", hardly follow the load: 27 °C where the cores had 37 |
+| CPU temperature | The warmest sensor of the processor | with the service and PawnIO, tested on one Ryzen 9 9950X3D | yes, tested on one Ryzen 7 5800U | Apple silicon, the mean of the sensors in the cores, tried on one M2 Pro |
 | CPU package power | The energy counter of the processor, in watts | with the service and PawnIO. Read on one Ryzen 9 9950X3D, not compared with another program | no | no |
-| Fans, temperatures and voltages of the main board | The monitoring chip, a Nuvoton NCT6683, NCT6686 or NCT6687, as on most MSI boards. A fan shows up once it has turned | with the service and PawnIO. The values of one board (PRO X870E-P WIFI) were checked, and arrive through the service. A fan can differ by 30% for one reading | no | no |
+| Fans, temperatures and voltages of the main board | The monitoring chip, a Nuvoton NCT6683, NCT6686 or NCT6687, as on most MSI boards. A fan shows up once it has turned | with the service and PawnIO. The values of one board (PRO X870E-P WIFI) were checked, and arrive through the service. A fan can differ by 30% for one reading | no | Apple silicon, the fans only |
 | CPU performance limit | How fast Windows lets it run. Less than 100% is held back | yes | no | no |
 | System zones | Thermal zones of the firmware. They are not the processor, and many computers have none | yes, not seen on a real computer | no | no |
 
-The Linux and macOS columns describe what the `sysinfo` 0.40 source supports. Both were
-checked on real systems, except NVIDIA GPUs on Linux.
+Linux and macOS were checked on real systems, except NVIDIA GPUs on Linux. How the readings of macOS are taken is in
+[ADR 0012](../adr/0012-readings-on-macos.md).
 
 In the process list, CPU, GPU and I/O are means of the last five seconds, as in WinMon, because readings of one second
 jump. The small charts show single readings of what the list is sorted by, all on one scale. A group adds up its
@@ -52,7 +57,7 @@ processes, except for GPU use, where it takes the busiest one.
 - **GPU, Windows:** needs a WDDM 2 driver. An integrated GPU shows only its reserved memory, not shared memory.
 - **GPU, Linux:** AMD through sysfs and NVIDIA through its management library. Intel adapters may be listed without
   use. The virtual GPU in WSL is not listed.
-- **GPU, macOS:** use only. Memory is shared with the system.
+- **GPU, macOS:** memory is shared with the system. An Intel Mac tells only the use.
 - **Rated clock, Linux:** only where the driver of the processor tells it, as Intel's does.
 - **Names of processes, Linux:** the kernel cuts them after 15 characters. The rest comes from the program's file, which
   other users' processes and scripts do not show.

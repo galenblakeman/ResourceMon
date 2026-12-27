@@ -28,7 +28,7 @@ const MAX_FILE: u64 = 1 << 20;
 const MAX_FILES: usize = 10_000;
 
 /// What a program of the system prints, and whether it succeeded. `None` if it takes too long or prints too much.
-fn output(program: &str, arguments: &[&str]) -> Option<(String, bool)> {
+pub fn output(program: &str, arguments: &[&str]) -> Option<(String, bool)> {
     let mut child = Command::new(program)
         .args(arguments)
         .env("LC_ALL", "C")

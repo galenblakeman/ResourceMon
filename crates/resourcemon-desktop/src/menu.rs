@@ -125,6 +125,9 @@ impl MacMenu {
                 &Command::OpenIncident.item(tr("Open incident…"), Some(OPEN)),
                 &Command::Export.item(tr("Export CSV…"), Some(EXPORT)),
                 &line(),
+                // Here too, as in MacMon. The menu of the app has the key, because only one item can.
+                &Command::Preferences.item(tr("Preferences…"), None),
+                &line(),
                 &PredefinedMenuItem::close_window(Some(tr("Close window"))),
             ],
         )?;

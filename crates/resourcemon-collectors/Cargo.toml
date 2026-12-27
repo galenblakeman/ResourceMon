@@ -72,9 +72,15 @@ tempfile = "3"
 [target.'cfg(not(windows))'.dependencies]
 sysinfo = { version = "0.40.5", default-features = false, features = ["component", "gpu", "network"] }
 
-# Only reads files, without unsafe code of ours.
+# None needs unsafe code of ours.
 [target.'cfg(target_os = "macos")'.dependencies]
+# Fans, and the power and memory of the GPU, on Apple silicon.
+macmon = { version = "0.13", default-features = false }
 plist = { version = "1", default-features = false }
+# The free space of a volume.
+rustix = { version = "1", features = ["fs"] }
+# Time in programs and in the system.
+systemstat = "0.2.8"
 
 [lints]
 workspace = true

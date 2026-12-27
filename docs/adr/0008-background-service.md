@@ -11,7 +11,8 @@ has three services for them. The owner wants all three things, and ResourceMon m
 ## Decision
 
 - One service, `ResourceMonBackground`, from one small program without a window, `resourcemon-service`. It is off until the
-  user installs it in Preferences, and Windows then asks an administrator.
+  user installs it in Preferences or chooses it in the installer, where it is not chosen at first, and Windows then asks an
+  administrator. A silent installation or update never installs it.
 - It takes **no requests**. It writes what it knows to a named pipe that others can only read, and to its own history
   database. So nobody can make it do anything, and there is no protocol to attack.
 - The app, the command line and the MCP server read the pipe through the same collector as everything else. A missing service

@@ -76,6 +76,8 @@ Runs longer than ten minutes have not been made.
 
 ## Compared with WinMon
 
+### Version 0.1.0
+
 WinMon 7.1.0 was already running, with its window open, for 24 minutes. Its counters were read for 60 seconds during
 the ten-minute run above.
 
@@ -89,6 +91,56 @@ The method and machine are the same, but the work is not. WinMon also keeps long
 sensors and incident capture, and its settings were left as the owner has them. WinMon's own records list 53–415 MB
 private for different builds and workloads. The numbers show that ResourceMon starts from a low base. They do not show
 that it would stay there with the same features.
+
+### Version 8.0.0
+
+26 December 2026: ResourceMon 8.0.0 and WinMon 7.1 (`1b83b658`), both built from source, on the PC described at the top
+with about 575 processes. For memory and processor time, both windows had the same size, new settings and a reading each
+second, and all copies ran at the same time for 60 seconds after a warm-up of 30 to 60 seconds. "Busy" is a run while
+another program was compiling: 32% of the processor in use, against 5% in the quiet one. Memory is from the quiet run.
+Startup was measured in turn, with 12 to 23% in use.
+
+| Desktop | ResourceMon | WinMon |
+| --- | ---: | ---: |
+| Start to a visible window, median of 6 | 0.34 s | 1.11 s |
+| Private memory MB, window open | 105 | 177 |
+| Private memory MB, minimized | 104 | 132 |
+| CPU ms/s, window open, quiet | 25.4 | 29.4 |
+| CPU ms/s, window open, busy | 29.8 | 50.3 |
+| CPU ms/s, minimized, quiet | 22.9 | 23.9 |
+| CPU ms/s, minimized, busy | 24.9 | 31.7 |
+| Program file MB | 27 | 310 as installed, with its services |
+
+| Installed background services, quiet | ResourceMon | WinMon, three services |
+| --- | ---: | ---: |
+| Private memory MB | 31 | 401 |
+| CPU ms/s | 9.5 | 17.4 |
+
+| Command line, median | ResourceMon | WinMon |
+| --- | ---: | ---: |
+| `--version` | 32 ms | 81 ms |
+| Resources and busiest processes | 1.40 s | 1.67 s |
+| Services | 1.49 s | 1.68 s |
+| Crashes of 30 days | 147 ms | 165 ms |
+| Hardware | 0.56 s | 0.60 s |
+
+| MCP server | ResourceMon | WinMon |
+| --- | ---: | ---: |
+| Ready after the start | 28 ms | 259 ms |
+| First live answer | 1.37 s | 1.15 s |
+| `list_processes`, later answers | 0.6 ms | 0.9 ms |
+| `get_system_snapshot`, later answers | 0.5 ms | 0.3 ms |
+| CPU ms/s while asked | 27.1 | 89.3 |
+| Private memory MB while sampling | 14.1 | 45.9 |
+| Private memory MB at rest | 9.6 | 40.3 |
+
+- `hardware` first took 1.62 s here, because it waited for a second reading that only rates need. The table has the time
+  after that was changed (`3b60651`), measured again beside WinMon.
+- At 105 MB the app is above its limit of 100 MB, and its memory was still rising slightly after two minutes.
+- WinMon allows one copy, and the owner's was in use. So its window was opened by its own `WinMon.Performance`, whose
+  start is not quite that of the app. A start straight after booting was not measured.
+- The copy in use had run for two days with the owner's settings: 635 MB and 67.6 ms/s. ResourceMon has not been measured
+  for that long, or with full history here, so the two cannot be compared.
 
 ## Collectors on Linux
 

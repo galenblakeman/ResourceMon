@@ -215,6 +215,9 @@ The menus share the title bar on Windows, and on Linux unless that is turned off
 Since 26 December 2026 the drawer below the gauges has the rows of LnxMon on Linux. Looked at there with an AMD card. The fans
 of a card and of a processor were only tested with made-up files.
 
+On the same day it got the rows of MacMon on a Mac, see [ADR 0012](../adr/0012-readings-on-macos.md). Looked at on a Mac mini with
+an M2 Pro. An Intel Mac, a Mac without a fan and one with several are untested.
+
 ## Themes with a design of their own
 
 Done on 26 December 2026: Orbital, Helix, Photon, LCARS, Phosphor and Phosphor Amber. WinMon does not have them. Besides colors, each has a `Design` in

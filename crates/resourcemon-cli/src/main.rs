@@ -733,9 +733,12 @@ fn startup(filter: &str, windows_tasks: bool) -> Result<Value, String> {
 }
 
 fn found_hardware() -> Result<Value, String> {
-    let live = live()?;
+    // One pass is enough here, because the answer has no rates.
+    let now = SystemCollector::new()
+        .map_err(|error| error.to_string())?
+        .collect();
     let found = resourcemon_collectors::hardware();
-    Ok(hardware::answer(&found, &live.info, &live.system))
+    Ok(hardware::answer(&found, &now.info, &now.system))
 }
 
 fn network_reliability((from, to): (i64, i64)) -> Result<Value, String> {

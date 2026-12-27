@@ -180,6 +180,7 @@ fn memory(sample: &SystemSample) -> Value {
         "compression_store_bytes": memory.compressed,
         "cached_bytes": memory.cached,
         "pressure_percent": number(memory.pressure),
+        "pressure_level": memory.pressure_level,
     })
 }
 

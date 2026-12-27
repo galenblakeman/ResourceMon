@@ -52,8 +52,9 @@ Follow a spike from the chart to the program behind it.
 
 The gauges at the top show what is busy now. The mark on a gauge is the peak of the last two minutes. Pull the grip below
 the gauges down for three more rows of readings each, such as the fan, the power and the latency of a disk. Rest the mouse on
-one to see what it means. On Linux they are those of LnxMon: time in programs and in the system, memory pressure, compressed
-and cached memory, and what the graphics card draws.
+one to see what it means. On Linux and on a Mac they are those of LnxMon and MacMon: time in programs and in the system,
+memory pressure, compressed and cached memory, and what the graphics card draws. A Mac tells the fan and the power of the GPU
+only with Apple silicon.
 
 The chart shows the last minutes. The lists are below it. Their tabs are for processes, services, connections, usage and
 startup apps.
@@ -61,7 +62,7 @@ startup apps.
 On Windows, starting ResourceMon again brings the running window to the front, and it opens where you left it. The menus are
 in the title bar there and on Linux; drag the window by the free room between them. On Linux you can turn that off under
 "Appearance" in Preferences. On a Mac the menus are at the top of the screen. The menu ResourceMon there has "About
-ResourceMon" and Preferences, which macOS calls Settings.
+ResourceMon" and Preferences, which macOS calls Settings. Preferences are in the File menu too.
 
 ### Charts and history
 
@@ -348,4 +349,7 @@ the MCP server are in English.
   the details of the CPU gauge. A fan that has not turned since the service started is left out.
 - On Linux, the fan and power of a graphics card come from its driver in the kernel, such as AMD's. NVIDIA's own driver does
   not tell them there. A CPU fan shows if the board's driver names it so, and the number of processes otherwise.
+- On a Mac, the free space of a disk is what is free now, as in MacMon. Finder shows more, because it counts what macOS can delete when
+  it needs room.
+- A Mac with Apple silicon tells the speed of the processor, and the temperature of the processor, the GPU and its built-in disk, but not of other disks.
 - Temperatures can be shown in Fahrenheit: Preferences, Appearance, Temperature units. Files and the limits of captures stay in Celsius.

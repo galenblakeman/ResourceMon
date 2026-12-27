@@ -271,6 +271,8 @@ impl Platform {
             user: None,
             cached: None,
             pressure: None,
+            // Only macOS tells this.
+            pressure_level: None,
             committed,
             commit_limit,
             paging,

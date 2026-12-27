@@ -42,7 +42,7 @@ sudo apt install ./ResourceMon-8.0.0-linux-x64.deb
 ```
 
 On Windows, the background service is optional: it counts the traffic of each program and records while the app is closed.
-Install it in Preferences, under "Background service".
+Choose it in the installer, or install it in Preferences, under "Background service".
 
 ## Build from source
 

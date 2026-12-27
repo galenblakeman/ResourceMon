@@ -89,7 +89,7 @@ fn reads_this_machine() {
         assert!(standby > 0 && standby + free <= system.memory.total);
         assert!(system.memory.modified.is_some());
     }
-    if cfg!(target_os = "linux") {
+    if cfg!(unix) {
         let (user, kernel) = (system.cpu.user.unwrap(), system.cpu.kernel.unwrap());
         assert!(user >= 0.0 && kernel >= 0.0 && user + kernel <= 100.1);
         let cached = system.memory.cached.expect("cached files");
@@ -98,6 +98,11 @@ fn reads_this_machine() {
             disk.response_ms
                 .is_none_or(|time| time.is_finite() && time >= 0.0)
         }));
+    }
+    if cfg!(target_os = "macos") {
+        assert!(system.memory.pressure_level.is_some());
+        let compressed = system.memory.compressed.expect("compressed memory");
+        assert!(compressed <= system.memory.total);
     }
     assert!(!own.name.is_empty());
 }

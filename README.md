@@ -1,36 +1,53 @@
 # ResourceMon
 
-A small, fast system monitor for Windows, macOS and Linux, written in Rust. It is meant to replace
-[WinMon](https://github.com/galenblakeman/WinMon).
+**See what is slowing your computer down, now or a few minutes ago.** A small, fast system monitor for Windows, macOS and
+Linux, written in Rust.
 
-![Dashboard with six gauges, a chart of the last two minutes and the tabs of the lists](docs/images/dashboard.png)
+**[Download](https://github.com/galenblakeman/ResourceMon/releases/latest)** · [Install](#install) ·
+[Guide](docs/guide.md) · [Command line](#command-line) · [AI agents](#ai-agents)
 
-It shows CPU, memory, GPU, disk and network activity with live charts, and searchable lists of processes, services,
-connections, usage and startup apps. It has WinMon's themes but one, its chart palettes and gauges, six themes with a design of their own (Orbital, Helix, Photon,
-LCARS, Phosphor and Phosphor Amber), a compact view, and small windows that follow one program. A History window has longer trends, saved incidents, alerts and CSV export, and built-in tests measure the
-hardware. The window and its guide are in 10 languages; nine of them were translated by a model and not checked by speakers.
+![ResourceMon in the theme Helix: six gauges above a chart of the last two minutes, with a spike of the processor](docs/images/theme-helix.png)
 
-It runs without administrator rights. Your readings stay on your computer: one-minute averages and what each program used are
-saved there, and detailed readings only if you turn that on. It uses the internet for these things only:
+## Why ResourceMon
 
-- A released copy asks GitHub once a day whether a new version is out. You can turn that off.
-- Ask AI, the network test and the network probes are off until you use them, and say what they send.
+- **Everything in one window.** CPU, memory, GPU, disks and network live, above searchable lists of processes, services,
+  connections, usage and startup apps.
+- **Look back at a spike.** Choose a moment in the chart to see which programs were busy then, or let History find the peak and
+  compare it with the time around it.
+- **Private.** Your readings stay on your computer, unless you choose to share them. See [Privacy](#privacy).
+- **No administrator rights.** The system asks for them only for things like installing the optional background service or
+  restarting a service of Windows.
+- **Quick to open.** The window was there in 0.34 seconds, [measured](docs/benchmarks/results.md) with version 8.0.0 on a fast
+  desktop PC.
+- **Made for scripts and AI agents too.** A [command line](#command-line) with JSON, and an [MCP server](#ai-agents) with 31 tools.
 
-**Status:** version 8.1.0. Tests pass on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
-Windows 11 x64, on a Mac with an Apple processor and on Ubuntu under X11; see
-[platforms](docs/architecture/metrics.md#platforms).
+![The History window at a peak of the processor, with rustc.exe as the program that rose most](docs/images/history.png)
+
+There is more: a compact view, small windows that follow one program, automatic captures and alerts, CSV export, tests that
+measure your hardware, and an optional [Ask AI](docs/guide.md#ask-ai) panel.
+
+## Make it yours
+
+Six themes have a design of their own, with their own font, gauges and way to draw the chart. Another 13 go from plain Light and
+Dark to Candy and Midnight, and every gauge and chart palette works in every theme.
+
+| | |
+| --- | --- |
+| [![Orbital](docs/images/theme-orbital.png)](docs/images/theme-orbital.png) **Orbital** | [![Helix](docs/images/theme-helix.png)](docs/images/theme-helix.png) **Helix** |
+| [![Photon](docs/images/theme-photon.png)](docs/images/theme-photon.png) **Photon** | [![LCARS](docs/images/theme-lcars.png)](docs/images/theme-lcars.png) **LCARS** |
+| [![Phosphor](docs/images/theme-phosphor.png)](docs/images/theme-phosphor.png) **Phosphor** | [![Phosphor Amber](docs/images/theme-phosphoramber.png)](docs/images/theme-phosphoramber.png) **Phosphor Amber** |
 
 ## Install
 
 Download a package from the [latest release](https://github.com/galenblakeman/ResourceMon/releases/latest). Each has the app, the
 command line and the MCP server.
 
-| System | Package | Where the programs are |
+| System | Package that ends in | Where the programs are |
 | --- | --- | --- |
-| Windows 10 and 11 | `ResourceMon-8.1.0-Setup-x64.exe` or `-arm64.exe` | `%LOCALAPPDATA%\Programs\ResourceMon` |
-| macOS 11 or later | `ResourceMon-8.1.0-macos-arm64.zip` for Apple processors, or `-x64.zip` for Intel. Move the app to Applications | `/Applications/ResourceMon.app/Contents/MacOS` |
-| Ubuntu 22.04 or Debian 12, and later | `ResourceMon-8.1.0-linux-x64.deb` or `-arm64.deb` | `/usr/bin` |
-| Other Linux with glibc 2.35 and OpenSSL 3, or later | `ResourceMon-8.1.0-linux-x64.tar.gz` or `-arm64.tar.gz` | where you unpack it |
+| Windows 10 and 11 | `Setup-x64.exe` or `Setup-arm64.exe` | `%LOCALAPPDATA%\Programs\ResourceMon` |
+| macOS 11 or later | `macos-arm64.zip` for Apple processors, or `macos-x64.zip` for Intel. Move the app to Applications | `/Applications/ResourceMon.app/Contents/MacOS` |
+| Ubuntu 22.04 or Debian 12, and later | `linux-x64.deb` or `linux-arm64.deb` | `/usr/bin` |
+| Other Linux with glibc 2.35 and OpenSSL 3, or later | `linux-x64.tar.gz` or `linux-arm64.tar.gz` | where you unpack it |
 
 The Windows installers are signed, and the Mac apps are signed and notarized. Windows can still warn about a new installer until
 enough people have used it. `SHA256SUMS.txt` has the checksums of all packages.
@@ -38,11 +55,84 @@ enough people have used it. `SHA256SUMS.txt` has the checksums of all packages.
 On Debian and Ubuntu, install the package with:
 
 ```sh
-sudo apt install ./ResourceMon-8.1.0-linux-x64.deb
+sudo apt install ./ResourceMon-*-linux-x64.deb
 ```
 
 On Windows, the background service is optional: it counts the traffic of each program and records while the app is closed.
 Choose it in the installer, or install it in Preferences, under "Background service".
+
+## Command line
+
+```sh
+resourcemon                                    # the interactive monitor; press ? there for its keys
+resourcemon diagnose                           # what is at its limit now, and what uses it
+resourcemon processes --sort memory --top 20
+resourcemon trends --metric cpu --duration 7d
+```
+
+<details>
+<summary>More commands</summary>
+
+```sh
+resourcemon status
+resourcemon diagnose --symptom crash   # what the logs of Windows say about failed apps
+resourcemon hardware
+resourcemon reliability --days 30
+resourcemon connections
+resourcemon history --metric disk --duration 1h
+resourcemon incidents
+resourcemon memory-growth      # running processes whose memory kept rising for hours
+resourcemon services --state running
+resourcemon import old.wmincident
+resourcemon usage-history --days 7
+resourcemon capture --metric cpu --limit 90 --hold 10 --duration 1h
+resourcemon export --kind trends --duration 7d --output trends.csv
+```
+
+</details>
+
+`resourcemon help` lists everything. `--json` prints JSON for other programs. Trends and history come from what the app
+saved, so it must have run. The exit code is 0, 1 after a failure and 2 for wrong arguments.
+
+## AI agents
+
+Let Claude Code, Codex or another MCP client find out why your computer is slow. For Claude Code, with the real path from the
+table under [Install](#install):
+
+```sh
+claude mcp add --scope user --transport stdio resourcemon -- "/path/to/resourcemon-mcp"
+```
+
+Other clients take this. They start `resourcemon-mcp` themselves and talk to it over standard input and output:
+
+```json
+{ "mcpServers": { "resourcemon": { "command": "/path/to/resourcemon-mcp" } } }
+```
+
+It has 31 tools for current readings, processes, memory growth, services, connections, startup apps, usage, hardware, history, trends,
+incidents, capture rules, crashes, system events, recorded network probes and a diagnosis. Two of them, `record_incident` and `start_incident_watch`, write incident files when asked,
+and never replace one. The others only read.
+They never return command lines, user names or paths. The client passes the answers, which name running programs, to
+its AI model.
+
+## Privacy
+
+Your readings stay on your computer: one-minute averages and what each program used are
+saved there, and detailed readings only if you turn that on. The background service, if you install it, also keeps the last
+hour in detail. ResourceMon uses the internet for these things only:
+
+- A released copy asks GitHub once a day whether a new version is out. You can turn that off.
+- Ask AI, the network test and the network probes are off until you use them, and say what they send.
+
+## Status
+
+Version 8.1.0. Tests pass on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
+Windows 11 x64, on a Mac with an Apple processor and on Ubuntu under X11; see
+[platforms](docs/architecture/metrics.md#platforms). The pictures above are from Windows 11.
+
+The window and its guide are in 10 languages; nine of them were translated by a model and not checked by speakers.
+
+ResourceMon is meant to replace [WinMon](https://github.com/galenblakeman/WinMon), and opens its incident files.
 
 ## Build from source
 
@@ -60,46 +150,6 @@ A copy built from source never looks for updates by itself.
 Settings are saved in `ResourceMon/settings.toml` in your configuration
 folder: `%APPDATA%`, `~/Library/Application Support` or `~/.config`. Set `RESOURCEMON_SETTINGS` to use another file, and
 `RUST_LOG=debug` to log details to standard error. Saved history and incidents are in the same folder as the settings.
-
-## Command line
-
-```sh
-resourcemon                # the interactive monitor; press ? there for its keys
-resourcemon status
-resourcemon diagnose           # what is at its limit now, and what uses it
-resourcemon diagnose --symptom crash   # what the logs of Windows say about failed apps
-resourcemon hardware
-resourcemon reliability --days 30
-resourcemon processes --sort memory --top 20
-resourcemon connections
-resourcemon trends --metric cpu --duration 7d
-resourcemon history --metric disk --duration 1h
-resourcemon incidents
-resourcemon memory-growth      # running processes whose memory kept rising for hours
-resourcemon services --state running
-resourcemon import old.wmincident
-resourcemon usage-history --days 7
-resourcemon capture --metric cpu --limit 90 --hold 10 --duration 1h
-resourcemon export --kind trends --duration 7d --output trends.csv
-```
-
-`resourcemon help` lists everything. `--json` prints JSON for other programs. Trends and history come from what the app
-saved, so it must have run. The exit code is 0, 1 after a failure and 2 for wrong arguments.
-
-## MCP server
-
-An MCP client starts `resourcemon-mcp` itself and talks to it over standard input and output. Use the real path, from the table
-under [Install](#install):
-
-```json
-{ "mcpServers": { "resourcemon": { "command": "/path/to/resourcemon-mcp" } } }
-```
-
-It has 31 tools for current readings, processes, memory growth, services, connections, startup apps, usage, hardware, history, trends,
-incidents, capture rules, crashes, system events, recorded network probes and a diagnosis. Two of them, `record_incident` and `start_incident_watch`, write incident files when asked,
-and never replace one. The others only read.
-They never return command lines, user names or paths. The client passes the answers, which name running programs, to
-its AI model.
 
 ## Documentation
 

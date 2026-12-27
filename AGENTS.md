@@ -45,6 +45,7 @@ Windows on ARM (`aarch64-pc-windows-msvc`) leaves out some code for processors, 
 | Cost of drawing the largest amounts | ignored test in `app.rs` | `cargo test --release -p resourcemon-desktop -- --ignored --nocapture` |
 | The performance tests, on real hardware for half a minute | ignored test in `resourcemon-desktop/src/bench/mod.rs` | `cargo test --release -p resourcemon-desktop -- --ignored --nocapture all_tests` |
 | Startup, processor time, memory, frames | `scripts/profile.ps1`, Windows | `cargo build --release; pwsh scripts/profile.ps1` |
+| The pictures of the README | `scripts/screenshots.ps1`, Windows | `cargo build --release; pwsh scripts/screenshots.ps1` |
 
 ## Rules
 

@@ -254,6 +254,17 @@ Dark got round buttons with a tint. See
   110 MB of private memory, against 24 ms and 107 MB with Dark.
 - Looked at on Windows only, and only in English. There are no light versions.
 
+Later that day the parts of a design became independent of each other, so that a new theme can combine them without new drawing code:
+
+- `Lines` has separate fields for the form of the lines, what is behind them, their ends, glow, fill and patterns. A comparison of
+  4,123 drawings of the charts and the gallery showed no difference in any theme.
+- `Layers` took the place of a single texture: a reflection, a light, a pattern and a halo. Helix got hexagons and a glow around
+  its panels. Menus and dialogs have a soft shadow in Candy and Porcelain, which was not looked at.
+- `display` is a font for headings, tabs and the values of gauges. Crystal has Oxanium there and Midnight has Exo 2, with the
+  font of the system for the rest.
+- `Alert` colors a gauge from 85% and from 95%, in the six themes that WinMon does not have. In LCARS and Photon the bands or lines around the chart
+  and the lists turn red too. Rates have no such level. Looked at with lower limits. High contrast has no alerts.
+
 ## WinMon's keys and habits
 
 On 2026-12-25 the desktop app was given the keys, menus and remembered choices of WinMon, and then what its lists still

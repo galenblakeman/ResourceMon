@@ -18,7 +18,7 @@ use resourcemon_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    finishes::Lines,
+    finishes::{Ends, Form, Guides, Lines},
     format, gauges, pictures,
     processes::recorded_text,
     resources::{Devices, Resource},
@@ -391,8 +391,7 @@ impl<'a> Chart<'a> {
         let mut label = plot.area.right_top() + vec2(-4.0, 4.0);
         for (index, resource) in self.shown.iter().enumerate() {
             let lines = self.palette.design.lines;
-            let shines = index == 0 && matches!(lines, Lines::Glowing | Lines::Patterns);
-            let wash = if shines { 0.3 } else { wash };
+            let wash = if index == 0 && lines.fade { 0.3 } else { wash };
             let trace = self.trace(plot, plot.area, *resource, wash);
             if self.devices.unit(*resource) == Unit::Rate {
                 let name = self.devices.name(*resource);
@@ -422,7 +421,7 @@ impl<'a> Chart<'a> {
     /// Moves the right edge for names beside the ends of the lines, if the theme has them and they fit.
     fn room_for_names(&self, plot: &mut Plot<'_>) -> bool {
         let high = plot.area.height() >= NAME_APART * self.shown.len() as f32;
-        if !self.palette.design.lines.named() || plot.area.width() < 560.0 || !high {
+        if self.palette.design.lines.ends != Ends::Names || plot.area.width() < 560.0 || !high {
             return false;
         }
         // As much as the longest value needs, so that the edge does not move with each reading.
@@ -438,13 +437,14 @@ impl<'a> Chart<'a> {
 
     /// The room between the end of a line and its name. A pattern needs more to be recognized.
     fn leader(&self) -> f32 {
-        match self.palette.design.lines {
-            Lines::Patterns => 2.0 * LEADER,
-            _ => LEADER,
+        if self.palette.design.lines.patterns {
+            2.0 * LEADER
+        } else {
+            LEADER
         }
     }
 
-    /// Marks where the lines are now, in the themes in which they glow.
+    /// Marks where the lines are now, in the themes that do.
     fn end_lines(&self, plot: &Plot<'_>, traces: &[Trace<'_>]) {
         let last = self.history.between(plot.from, plot.to).next_back();
         for (index, trace) in traces.iter().enumerate() {
@@ -453,12 +453,12 @@ impl<'a> Chart<'a> {
             };
             let at = pos2(plot.area.right(), trace.y(value));
             let line = Stroke::new(1.5, trace.color);
-            match self.palette.design.lines {
-                Lines::Glowing if index == 0 => {
+            match self.palette.design.lines.ends {
+                Ends::Ring if index == 0 => {
                     plot.painter.circle_filled(at, 3.0, self.palette.text);
                     plot.painter.circle_stroke(at, 7.0, line);
                 }
-                Lines::Steps => {
+                Ends::Squares => {
                     let end = Rect::from_center_size(at, Vec2::splat(6.0));
                     let middle = egui::StrokeKind::Middle;
                     plot.painter.rect(end, 0, self.palette.text, line, middle);
@@ -497,7 +497,7 @@ impl<'a> Chart<'a> {
                 pos2(x + 14.0, place),
                 pos2(x + leader - 6.0, place),
             ];
-            if self.palette.design.lines == Lines::Patterns {
+            if self.palette.design.lines.patterns {
                 let stroke = Stroke::new(trace.width, color);
                 plot.painter.extend(trace.look.shapes(line, stroke));
             } else {
@@ -588,7 +588,7 @@ impl<'a> Chart<'a> {
             self.lane(plot, area, *resource, trace.top);
             if self.kind == ChartKind::Heatmap {
                 plot.heat(self.history, &trace);
-            } else if self.palette.design.lines == Lines::Columns {
+            } else if self.palette.design.lines.form == Form::Columns {
                 plot.columns(self.history, &trace);
             } else {
                 plot.line(self.history, &trace);
@@ -1391,7 +1391,7 @@ impl Plot<'_> {
         self.background(area);
         let line = Stroke::new(1.0, self.palette.border);
         self.painter.hline(area.x_range(), area.bottom(), line);
-        if self.palette.design.lines == Lines::Columns {
+        if self.palette.design.lines.guides == Guides::None {
             return;
         }
         for quarter in 0..=4_u8 {
@@ -1413,15 +1413,14 @@ impl Plot<'_> {
 
     /// A surface with lines at every quarter of its height, and what `text` says for that part of the scale.
     fn guides(&self, area: Rect, text: impl Fn(f32) -> String) {
-        if self.palette.design.lines == Lines::Named {
-            self.crosses(area);
-        } else if self.palette.design.lines == Lines::Patterns {
-            self.dots(area);
-        } else {
-            self.surface(area);
-            if self.palette.design.lines != Lines::Columns {
+        match self.palette.design.lines.guides {
+            Guides::None => self.surface(area),
+            Guides::Grid => {
+                self.surface(area);
                 self.grid(area, 1.0);
             }
+            Guides::Crosses => self.crosses(area),
+            Guides::Dots => self.dots(area),
         }
         // A low chart has room for fewer labels.
         let every = match area.height() {
@@ -1503,12 +1502,11 @@ impl Plot<'_> {
         // Two points for every two pixels is as much as a line can show.
         let mut resolution = (self.to - self.from) / f64::from(area.width()) * 2.0;
         let lines = self.palette.design.lines;
-        if lines == Lines::Steps {
+        if lines.form == Form::Steps {
             // Shorter steps would not look like steps.
             resolution *= 4.0;
         }
-        let glows = matches!(lines, Lines::Glowing | Lines::Steps | Lines::Patterns)
-            && trace.look == Look::Solid;
+        let glows = lines.glow && trace.look == Look::Solid;
         let place = |[at, value]: [f64; 2]| pos2(self.x_in(area, at), trace.y(value));
         let thinned = if trace.banded { 0.0 } else { resolution };
         for run in history.runs(self.from, self.to, thinned, &trace.metric) {
@@ -1518,7 +1516,7 @@ impl Plot<'_> {
             };
             let mut line: Vec<Pos2> = run.into_iter().map(place).collect();
             let mut lows: Vec<Pos2> = lows.into_iter().map(place).collect();
-            if lines == Lines::Steps {
+            if lines.form == Form::Steps {
                 (line, lows) = (steps(&line), steps(&lows));
             }
             if trace.look != Look::Band && !lows.is_empty() {
@@ -1528,7 +1526,7 @@ impl Plot<'_> {
             if trace.wash > 0.0 {
                 let color = trace.color.gamma_multiply(trace.wash);
                 let bottom = std::iter::repeat(area.bottom());
-                let end = if matches!(lines, Lines::Glowing | Lines::Patterns) {
+                let end = if lines.fade {
                     Color32::TRANSPARENT
                 } else {
                     color
@@ -1668,19 +1666,20 @@ impl Look {
 
 /// Both disks can have the same color, and with patterns all resources do.
 fn look_of(resource: Resource, lines: Lines) -> Look {
-    match (resource, lines) {
-        (Resource::Disk, Lines::Patterns) => Look::LongDashed,
-        (Resource::SecondDisk, Lines::Patterns) => Look::Dotted,
-        (Resource::Network, Lines::Patterns) => Look::DashDotted,
+    match (resource, lines.patterns) {
+        (Resource::Disk, true) => Look::LongDashed,
+        (Resource::SecondDisk, true) => Look::Dotted,
+        (Resource::Network, true) => Look::DashDotted,
         (Resource::SecondDisk, _) => Look::Dashed,
         _ => Look::Solid,
     }
 }
 
 fn width_of(resource: Resource, lines: Lines) -> f32 {
-    match (lines, resource) {
-        (Lines::Columns, _) | (Lines::Patterns, Resource::Cpu) => 2.5,
-        (Lines::Patterns, Resource::Gpu | Resource::SecondDisk) => 2.0,
+    match resource {
+        _ if lines.form == Form::Columns => 2.5,
+        Resource::Cpu if lines.patterns => 2.5,
+        Resource::Gpu | Resource::SecondDisk if lines.patterns => 2.0,
         _ => LINE,
     }
 }

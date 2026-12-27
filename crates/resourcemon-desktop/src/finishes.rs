@@ -31,7 +31,7 @@ pub struct Finish {
     pub highlight: Color32,
     /// `None` follows the CPU color.
     pub accent: Option<Color32>,
-    pub texture: Texture,
+    pub layers: Layers,
     pub glass: Option<Glass>,
     pub design: Design,
 }
@@ -40,6 +40,8 @@ pub struct Finish {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Design {
     pub font: Typeface,
+    /// Of headings, tabs and the values of gauges.
+    pub display: Typeface,
     pub corners: Corners,
     /// What the gauges of the theme are. Any others can be chosen with it.
     pub gauges: Gauges,
@@ -47,17 +49,36 @@ pub struct Design {
     pub frames: Frames,
     /// Colors that fill buttons, which then have dark text.
     pub blocks: Option<[Color32; 4]>,
+    pub alert: Option<Alert>,
+}
+
+/// The colors of a gauge whose resource is almost fully used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Alert {
+    pub warning: Color32,
+    /// Also that of errors.
+    pub critical: Color32,
+    /// Whether what is around the chart and the lists has the critical color too, as long as a gauge has it.
+    pub frames: bool,
+}
+
+impl Alert {
+    /// Percentages from which on a gauge has the colors.
+    pub const WARNING: f64 = 85.0;
+    pub const CRITICAL: f64 = 95.0;
 }
 
 impl Design {
     /// That of WinMon.
     pub const PLAIN: Self = Self {
         font: Typeface::System,
+        display: Typeface::System,
         corners: Corners::Usual,
         gauges: Gauges::Bowl,
-        lines: Lines::Plain,
+        lines: Lines::PLAIN,
         frames: Frames::None,
         blocks: None,
+        alert: None,
     };
 }
 
@@ -100,27 +121,72 @@ pub enum Corners {
     Square,
 }
 
-/// How charts draw their lines and what is behind them.
+/// How charts draw their lines and what is behind them. Every part goes with every other one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lines {
-    Plain,
-    /// Over crosses instead of a grid, with a name at the end of each line of Overlay.
-    Named,
-    /// With a glow around them.
-    Glowing,
-    /// Glowing too, and only level or upright.
-    Steps,
-    /// Thicker, without a grid, and as columns in Small multiples.
-    Columns,
-    /// Named and glowing, with a width and dashes for each resource, because one hue cannot tell them apart.
-    Patterns,
+pub struct Lines {
+    pub form: Form,
+    pub guides: Guides,
+    pub ends: Ends,
+    /// Whether solid lines have a glow around them.
+    pub glow: bool,
+    /// Whether the area below a line fades toward the bottom. In Overlay, that of the first line is always filled then.
+    pub fade: bool,
+    /// Whether each resource has a width and dashes of its own, for palettes in which one hue cannot tell them apart.
+    pub patterns: bool,
 }
 
 impl Lines {
-    /// Whether the lines of Overlay have their names at their ends.
-    pub fn named(self) -> bool {
-        matches!(self, Self::Named | Self::Patterns)
-    }
+    pub const PLAIN: Self = Self {
+        form: Form::Direct,
+        guides: Guides::Grid,
+        ends: Ends::Plain,
+        glow: false,
+        fade: false,
+        patterns: false,
+    };
+    const NAMED: Self = Self {
+        guides: Guides::Crosses,
+        ends: Ends::Names,
+        ..Self::PLAIN
+    };
+    const GLOWING: Self = Self {
+        ends: Ends::Ring,
+        glow: true,
+        fade: true,
+        ..Self::PLAIN
+    };
+}
+
+/// The way of a line from one reading to the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    Direct,
+    /// Only level or upright.
+    Steps,
+    /// As columns in Small multiples, and as thicker lines elsewhere.
+    Columns,
+}
+
+/// What is behind the lines. Small graphs have a grid instead of crosses and dots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Guides {
+    /// Only a line at the bottom.
+    None,
+    Grid,
+    Crosses,
+    Dots,
+}
+
+/// What is at the ends of the lines of Overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ends {
+    Plain,
+    /// The name and the value of each line, where they fit.
+    Names,
+    /// A dot in a ring, on the first line only.
+    Ring,
+    /// A square on each line.
+    Squares,
 }
 
 /// What is around each gauge, the chart and the lists.
@@ -140,17 +206,77 @@ pub enum Frames {
     Rail,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Texture {
-    Plain,
-    /// Fine horizontal lines, as on brushed metal.
-    Brushed,
-    /// A soft reflection across headers.
-    Sheen,
-    /// Light that comes from above, in the highlight color, on the background of the window.
-    Glow,
-    /// The lines of an old screen, lit in the middle in the highlight color, behind everything.
+/// What is drawn over the plain colors. Every part goes with every other one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Layers {
+    pub reflection: Reflection,
+    pub light: Light,
+    pub pattern: Pattern,
+    /// Around menus and dialogs, and around the panels of [`Frames::Brackets`]: a dark color is a shadow, a bright one
+    /// a glow.
+    pub halo: Option<Color32>,
+}
+
+impl Layers {
+    pub const PLAIN: Self = Self {
+        reflection: Reflection::None,
+        light: Light::None,
+        pattern: Pattern::None,
+        halo: None,
+    };
+    const BRUSHED: Self = Self {
+        reflection: Reflection::Metal,
+        pattern: Pattern::Grain,
+        ..Self::PLAIN
+    };
+    const SHEEN: Self = Self {
+        reflection: Reflection::Glass,
+        ..Self::PLAIN
+    };
+    const GLOW: Self = Self {
+        light: Light::Above,
+        ..Self::PLAIN
+    };
+    const SCREEN: Self = Self {
+        light: Light::Screen,
+        ..Self::PLAIN
+    };
+    /// Of paper on a desk.
+    const SHADOW: Self = Self {
+        halo: Some(Color32::from_black_alpha(0x40)),
+        ..Self::PLAIN
+    };
+}
+
+/// A soft reflection across headers in the highlight color.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Reflection {
+    #[default]
+    None,
+    /// From top to bottom.
+    Metal,
+    /// From side to side.
+    Glass,
+}
+
+/// Light in the highlight color on the background of the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Light {
+    #[default]
+    None,
+    Above,
+    /// In the middle, with the lines of an old screen, behind everything.
     Screen,
+}
+
+/// A faint pattern on the background and on headers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Pattern {
+    #[default]
+    None,
+    /// Fine horizontal lines, as on brushed metal.
+    Grain,
+    Hexagons,
 }
 
 /// What Windows draws behind the window, and how opaque the surfaces over it are.
@@ -181,11 +307,22 @@ pub const DARK: &Finish = &FINISHES[1];
 /// Of an old terminal with one color.
 const PHOSPHOR: Design = Design {
     font: Typeface::ShareTech,
+    display: Typeface::ShareTech,
     corners: Corners::Square,
     gauges: Gauges::Geiger,
-    lines: Lines::Patterns,
+    lines: Lines {
+        guides: Guides::Dots,
+        ends: Ends::Names,
+        patterns: true,
+        ..Lines::GLOWING
+    },
     frames: Frames::Wrapped,
     blocks: None,
+    alert: Some(Alert {
+        warning: hex(0xE4FF6B),
+        critical: hex(0xFFC247),
+        frames: false,
+    }),
 };
 
 pub static FINISHES: [Finish; 19] = [
@@ -208,7 +345,7 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0xCCD9E5),
         highlight: hex(0xFFFFFF),
         accent: Some(hex(0x1469B5)),
-        texture: Texture::Plain,
+        layers: Layers::PLAIN,
         glass: None,
         design: Design {
             corners: Corners::Round,
@@ -235,7 +372,7 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x35404B),
         highlight: hex(0xFFFFFF),
         accent: None,
-        texture: Texture::Plain,
+        layers: Layers::PLAIN,
         glass: None,
         design: Design {
             corners: Corners::Round,
@@ -262,7 +399,7 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0xD9D2D2),
         highlight: hex(0xFF78AA),
         accent: Some(hex(0xBF155D)),
-        texture: Texture::Plain,
+        layers: Layers::SHADOW,
         glass: None,
         design: Design {
             corners: Corners::Round,
@@ -289,7 +426,7 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0xA47D68),
         highlight: hex(0xEFC398),
         accent: Some(hex(0xEFC398)),
-        texture: Texture::Brushed,
+        layers: Layers::BRUSHED,
         glass: None,
         design: Design::PLAIN,
     },
@@ -312,7 +449,7 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x5C7185),
         highlight: hex(0x95C5E7),
         accent: Some(hex(0xA5D0F2)),
-        texture: Texture::Sheen,
+        layers: Layers::SHEEN,
         glass: Some(Glass {
             blur: Blur::Mica,
             surface: 240,
@@ -320,6 +457,7 @@ pub static FINISHES: [Finish; 19] = [
             chrome: 215,
         }),
         design: Design {
+            display: Typeface::Oxanium,
             corners: Corners::Cut,
             ..Design::PLAIN
         },
@@ -343,11 +481,11 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x627968),
         highlight: hex(0x78967A),
         accent: Some(hex(0x87B782)),
-        texture: Texture::Plain,
+        layers: Layers::PLAIN,
         glass: None,
         design: Design {
             corners: Corners::Round,
-            lines: Lines::Named,
+            lines: Lines::NAMED,
             ..Design::PLAIN
         },
     },
@@ -370,10 +508,11 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x667985),
         highlight: hex(0x849BA6),
         accent: Some(hex(0x9CC3DA)),
-        texture: Texture::Brushed,
+        layers: Layers::BRUSHED,
         glass: None,
         design: Design {
             font: Typeface::Saira,
+            display: Typeface::Saira,
             corners: Corners::Cut,
             gauges: Gauges::SegmentedArc,
             ..Design::PLAIN
@@ -398,11 +537,12 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x52677D),
         highlight: hex(0x1B3350),
         accent: Some(hex(0x477DAE)),
-        texture: Texture::Glow,
+        layers: Layers::GLOW,
         glass: None,
         design: Design {
+            display: Typeface::Exo,
             corners: Corners::Round,
-            lines: Lines::Glowing,
+            lines: Lines::GLOWING,
             ..Design::PLAIN
         },
     },
@@ -425,11 +565,11 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0xD5D0C7),
         highlight: hex(0xFFFEFA),
         accent: Some(hex(0x365F85)),
-        texture: Texture::Plain,
+        layers: Layers::SHADOW,
         glass: None,
         design: Design {
             gauges: Gauges::Orbit,
-            lines: Lines::Named,
+            lines: Lines::NAMED,
             ..Design::PLAIN
         },
     },
@@ -452,7 +592,7 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x636F93),
         highlight: hex(0x8C76D7),
         accent: Some(hex(0x8DCAFF)),
-        texture: Texture::Sheen,
+        layers: Layers::SHEEN,
         glass: Some(Glass {
             blur: Blur::Mica,
             surface: 238,
@@ -461,7 +601,7 @@ pub static FINISHES: [Finish; 19] = [
         }),
         design: Design {
             corners: Corners::Cut,
-            lines: Lines::Glowing,
+            lines: Lines::GLOWING,
             ..Design::PLAIN
         },
     },
@@ -484,7 +624,7 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x56718E),
         highlight: hex(0x4E82B1),
         accent: Some(hex(0x5C9BE0)),
-        texture: Texture::Sheen,
+        layers: Layers::SHEEN,
         glass: Some(Glass {
             blur: Blur::Acrylic,
             surface: 228,
@@ -493,7 +633,7 @@ pub static FINISHES: [Finish; 19] = [
         }),
         design: Design {
             gauges: Gauges::Trail,
-            lines: Lines::Glowing,
+            lines: Lines::GLOWING,
             frames: Frames::Edge,
             ..Design::PLAIN
         },
@@ -517,7 +657,7 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x718591),
         highlight: hex(0xB7CBD7),
         accent: Some(hex(0xB6CAD7)),
-        texture: Texture::Plain,
+        layers: Layers::PLAIN,
         glass: Some(Glass {
             blur: Blur::Acrylic,
             surface: 210,
@@ -527,7 +667,7 @@ pub static FINISHES: [Finish; 19] = [
         design: Design {
             corners: Corners::Square,
             gauges: Gauges::SegmentedBar,
-            lines: Lines::Named,
+            lines: Lines::NAMED,
             ..Design::PLAIN
         },
     },
@@ -550,12 +690,12 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x796878),
         highlight: hex(0xBA5A8A),
         accent: Some(hex(0xE36B9D)),
-        texture: Texture::Plain,
+        layers: Layers::PLAIN,
         glass: None,
         design: Design {
             corners: Corners::Round,
             gauges: Gauges::Rings,
-            lines: Lines::Glowing,
+            lines: Lines::GLOWING,
             ..Design::PLAIN
         },
     },
@@ -578,15 +718,21 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x3A4A51),
         highlight: hex(0xFFFFFF),
         accent: Some(hex(0xFFA04A)),
-        texture: Texture::Plain,
+        layers: Layers::PLAIN,
         glass: None,
         design: Design {
             font: Typeface::Saira,
+            display: Typeface::Saira,
             corners: Corners::Cut,
             gauges: Gauges::Orbit,
-            lines: Lines::Named,
+            lines: Lines::NAMED,
             frames: Frames::Cut,
             blocks: None,
+            alert: Some(Alert {
+                warning: hex(0xFFD84D),
+                critical: hex(0xFF4D3D),
+                frames: false,
+            }),
         },
     },
     Finish {
@@ -608,15 +754,25 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x1D3C5A),
         highlight: hex(0x0F3353),
         accent: Some(hex(0x7FE6FF)),
-        texture: Texture::Glow,
+        layers: Layers {
+            pattern: Pattern::Hexagons,
+            halo: Some(Color32::from_rgba_premultiplied(0x0E, 0x2A, 0x33, 0x38)),
+            ..Layers::GLOW
+        },
         glass: None,
         design: Design {
             font: Typeface::Exo,
+            display: Typeface::Exo,
             corners: Corners::Round,
             gauges: Gauges::Rings,
-            lines: Lines::Glowing,
+            lines: Lines::GLOWING,
             frames: Frames::Brackets,
             blocks: None,
+            alert: Some(Alert {
+                warning: hex(0xFFC85A),
+                critical: hex(0xFF6B6B),
+                frames: false,
+            }),
         },
     },
     Finish {
@@ -638,15 +794,26 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x1E3542),
         highlight: hex(0xFFFFFF),
         accent: Some(hex(0x19E3FF)),
-        texture: Texture::Plain,
+        layers: Layers::PLAIN,
         glass: None,
         design: Design {
             font: Typeface::Oxanium,
+            display: Typeface::Oxanium,
             corners: Corners::Square,
             gauges: Gauges::Trail,
-            lines: Lines::Steps,
+            lines: Lines {
+                form: Form::Steps,
+                ends: Ends::Squares,
+                glow: true,
+                ..Lines::PLAIN
+            },
             frames: Frames::Edge,
             blocks: None,
+            alert: Some(Alert {
+                warning: hex(0xFFD84D),
+                critical: hex(0xFF4060),
+                frames: true,
+            }),
         },
     },
     Finish {
@@ -668,15 +835,26 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x2E2935),
         highlight: hex(0xFFFFFF),
         accent: Some(hex(0xFF9A3C)),
-        texture: Texture::Plain,
+        layers: Layers::PLAIN,
         glass: None,
         design: Design {
             font: Typeface::Antonio,
+            display: Typeface::Antonio,
             corners: Corners::Round,
             gauges: Gauges::Blocks,
-            lines: Lines::Columns,
+            lines: Lines {
+                form: Form::Columns,
+                guides: Guides::None,
+                ..Lines::PLAIN
+            },
             frames: Frames::Rail,
             blocks: Some([hex(0xCBA2F0), hex(0x9DB4FF), hex(0xFFCF87), hex(0xEE8278)]),
+            // Red alert.
+            alert: Some(Alert {
+                warning: hex(0xFFE14D),
+                critical: hex(0xFF4A3D),
+                frames: true,
+            }),
         },
     },
     Finish {
@@ -698,7 +876,7 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x125C2B),
         highlight: hex(0x0B2A15),
         accent: Some(hex(0x3DFF74)),
-        texture: Texture::Screen,
+        layers: Layers::SCREEN,
         glass: None,
         design: PHOSPHOR,
     },
@@ -721,9 +899,16 @@ pub static FINISHES: [Finish; 19] = [
         track: hex(0x6B440A),
         highlight: hex(0x2B1C05),
         accent: Some(hex(0xFFB02E)),
-        texture: Texture::Screen,
+        layers: Layers::SCREEN,
         glass: None,
-        design: PHOSPHOR,
+        design: Design {
+            alert: Some(Alert {
+                warning: hex(0xFF9A5C),
+                critical: hex(0xFF6B47),
+                frames: false,
+            }),
+            ..PHOSPHOR
+        },
     },
 ];
 

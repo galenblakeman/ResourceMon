@@ -11,7 +11,7 @@ use resourcemon_monitor::Resource;
 
 use crate::{
     chart, dialog,
-    finishes::{FINISHES, Finish, Frames, Lines},
+    finishes::{FINISHES, Finish, Form, Frames, Lines},
     gauges,
     lang::tr,
     settings::Theme,
@@ -250,7 +250,7 @@ impl Gallery {
                 .left()
                 - 6.0;
         }
-        let font = lettering(theme::finish(theme, true).design.font, 13.0);
+        let font = lettering(theme::finish(theme, true).design.display, 13.0);
         let mut name = egui::text::LayoutJob::simple_singleline(name, font, palette.text);
         name.wrap = egui::text::TextWrapping::truncate_at_width(right - area.left());
         let name = painter.layout_job(name);
@@ -298,7 +298,7 @@ fn picture(painter: &Painter, area: Rect, finish: &Finish, palette: &Palette) {
     };
     painter.rect_filled(area, 0, palette.background);
     palette.paint_glow(painter, area);
-    palette.paint_grain(painter, area);
+    palette.paint_pattern(painter, area);
 
     let title = part(area, 0.0, 0.08);
     palette.paint_title(painter, title);
@@ -401,7 +401,7 @@ fn lines(
         )
     });
     let mut points: Vec<_> = points.collect();
-    if style == Lines::Steps {
+    if style.form == Form::Steps {
         points = chart::steps(&points);
         // Between pixels, level lines would look faint.
         for point in &mut points {
@@ -409,7 +409,7 @@ fn lines(
         }
     }
     let mut lines = Vec::new();
-    if matches!(style, Lines::Glowing | Lines::Steps | Lines::Patterns) {
+    if style.glow {
         lines.push((points.clone(), 4.0, 0.2));
     }
     lines.push((points, 1.2, 1.0));

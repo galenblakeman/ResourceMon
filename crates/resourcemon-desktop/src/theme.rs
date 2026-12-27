@@ -10,7 +10,7 @@ use eframe::egui::{
         PathShape, PathStroke,
         text::{FontTweak, VariationCoords},
     },
-    pos2,
+    pos2, vec2,
 };
 
 use resourcemon_collectors::ContrastColors;
@@ -19,7 +19,8 @@ use resourcemon_monitor::Resource;
 
 use crate::{
     finishes::{
-        Colors, Corners, DARK, Design, FINISHES, Finish, Frames, LIGHT, PALETTES, Texture, Typeface,
+        Alert, Colors, Corners, DARK, Design, FINISHES, Finish, Frames, LIGHT, Layers, Light,
+        PALETTES, Pattern, Reflection, Typeface,
     },
     settings::{self, ChartPalette},
 };
@@ -78,8 +79,8 @@ pub struct Palette {
     sheen: Option<Color32>,
     glow: Option<Color32>,
     screen: Option<Screen>,
-    /// The lines of brushed metal.
-    grain: Option<TextureHandle>,
+    /// One tile of the pattern, and its size.
+    pattern: Option<(TextureHandle, Vec2)>,
     picture: Option<Picture>,
     pub card: Color32,
     /// Behind the contents of the other windows, which are never translucent.
@@ -105,6 +106,8 @@ pub struct Palette {
     /// The empty part of a gauge.
     pub track: Color32,
     pub critical: Color32,
+    /// Of a gauge that is almost full, in themes with an alert.
+    warning: Color32,
     pub hover: Color32,
     pub selected: Color32,
     pub selected_text: Color32,
@@ -112,6 +115,7 @@ pub struct Palette {
     pub segment: Color32,
     pub segment_text: Color32,
     pub design: Design,
+    layers: Layers,
 }
 
 impl Palette {
@@ -143,6 +147,11 @@ impl Palette {
         let title = title(finish, quiet);
         let red = if light { 0xC4_2B_2C } else { 0xF0_6A_6B_u32 }.to_be_bytes();
         let red = Color32::from_rgb(red[1], red[2], red[3]);
+        let alert = finish.design.alert;
+        let on_both = |color| {
+            let surfaces = [(finish.surface, 4.75), (finish.plot, 4.75)];
+            readable(color, &surfaces, light)
+        };
         Self {
             background: see_through(finish.surface, glass.map(|glass| glass.surface)),
             header: header(finish.header),
@@ -154,10 +163,9 @@ impl Palette {
                 light,
             ),
             sheen: sheen(finish).map(header),
-            glow: matches!(finish.texture, Texture::Glow | Texture::Screen)
-                .then_some(finish.highlight),
+            glow: (finish.layers.light != Light::None).then_some(finish.highlight),
             screen: None,
-            grain: None,
+            pattern: None,
             picture: None,
             card: finish.plot,
             surface: finish.surface,
@@ -181,14 +189,37 @@ impl Palette {
             chart: resources(&[(finish.plot, 3.5)]),
             temperature: readable(colors[6], &[(finish.plot, 4.75)], light),
             track: finish.track,
-            critical: readable(red, &[(finish.surface, 4.75), (finish.plot, 4.75)], light),
+            critical: on_both(alert.map_or(red, |alert| alert.critical)),
+            warning: on_both(alert.map_or(red, |alert| alert.warning)),
             hover: finish.raised.lerp_to_gamma(finish.text, 0.08),
             selected: finish.selected,
             selected_text: finish.selected_text,
             segment: finish.segment,
             segment_text: finish.segment_text,
             design: finish.design,
+            layers: finish.layers,
         }
+    }
+
+    /// The color of a gauge that is almost full, in the themes that have one for it.
+    pub fn alert(&self, percent: Option<f64>) -> Option<Color32> {
+        self.design.alert?;
+        match percent? {
+            Alert::CRITICAL.. => Some(self.critical),
+            Alert::WARNING.. => Some(self.warning),
+            _ => None,
+        }
+    }
+
+    /// What is around menus, dialogs and panels.
+    pub fn halo(&self) -> Option<Shadow> {
+        let color = self.layers.halo?;
+        Some(Shadow {
+            offset: [0, 2],
+            blur: 14,
+            spread: 0,
+            color,
+        })
     }
 
     /// Behind a button that is pressed or has the focus. Its text keeps its color, which some selections would hide.
@@ -307,7 +338,7 @@ impl Palette {
     /// Fills the title of the window as WinMon does: without a reflection.
     pub fn paint_title(&self, painter: &Painter, area: Rect) {
         painter.rect_filled(area, 0, self.title);
-        self.paint_grain(painter, area);
+        self.paint_pattern(painter, area);
     }
 
     pub fn header_shape(&self, area: Rect) -> Shape {
@@ -316,10 +347,12 @@ impl Palette {
             return Shape::Noop;
         }
         let Some(sheen) = self.sheen else {
-            return Shape::rect_filled(area, 0, self.header);
+            let mut shapes = vec![Shape::rect_filled(area, 0, self.header)];
+            shapes.extend(self.pattern_shape(area));
+            return Shape::Vec(shapes);
         };
         // Metal reflects from top to bottom, glass from side to side.
-        let brushed = self.grain.is_some();
+        let brushed = self.layers.reflection == Reflection::Metal;
         let mut mesh = Mesh::default();
         for (step, color) in [(0.0, self.header), (0.5, sheen), (1.0, self.header)] {
             for side in [0.0, 1.0] {
@@ -332,28 +365,27 @@ impl Palette {
             mesh.add_triangle(corner + 1, corner + 2, corner + 3);
         }
         let mut shapes = vec![Shape::from(mesh)];
-        shapes.extend(self.grain_shape(area));
+        shapes.extend(self.pattern_shape(area));
         Shape::Vec(shapes)
     }
 
-    pub fn paint_grain(&self, painter: &Painter, area: Rect) {
-        painter.extend(self.grain_shape(area));
+    pub fn paint_pattern(&self, painter: &Painter, area: Rect) {
+        painter.extend(self.pattern_shape(area));
     }
 
-    fn grain_shape(&self, area: Rect) -> Option<Shape> {
-        let grain = self.grain.as_ref()?;
-        let repeats = area.height() / GRAIN_HEIGHT as f32;
-        let part = Rect::from_min_max(Pos2::ZERO, pos2(1.0, repeats));
-        Some(Shape::image(grain.id(), area, part, Color32::WHITE))
+    fn pattern_shape(&self, area: Rect) -> Option<Shape> {
+        let (texture, size) = self.pattern.as_ref()?;
+        let part = Rect::from_min_size(Pos2::ZERO, area.size() / *size);
+        Some(Shape::image(texture.id(), area, part, Color32::WHITE))
     }
 }
 
 /// WinMon's reflection. Page names cross it here, so it is dimmed where they would be hard to read.
 fn sheen(finish: &Finish) -> Option<Color32> {
-    let strength = match finish.texture {
-        Texture::Plain | Texture::Glow | Texture::Screen => return None,
-        Texture::Brushed => 1.0 / 5.0,
-        Texture::Sheen => 1.0 / 3.0,
+    let strength = match finish.layers.reflection {
+        Reflection::None => return None,
+        Reflection::Metal => 1.0 / 5.0,
+        Reflection::Glass => 1.0 / 3.0,
     };
     (0..=20_u8)
         .rev()
@@ -428,6 +460,10 @@ pub fn swatches(ui: &egui::Ui, settings: &settings::Settings) -> [Color32; 6] {
 }
 
 const GRAIN_HEIGHT: usize = 16;
+/// The size of one tile with a whole hexagon and four quarters of others, which is as regular as whole points allow.
+const HEXAGONS: [u8; 2] = [28, 48];
+/// How opaque their lines are.
+const HEXAGON_LINE: u8 = 14;
 /// How far apart the lines of an old screen are.
 const SCAN_LINES: f32 = 3.0;
 
@@ -470,6 +506,30 @@ fn grain(light: bool) -> ColorImage {
         pixels[row] = Color32::from_rgba_premultiplied(level, level, level, opacity);
     }
     ColorImage::new([1, GRAIN_HEIGHT], pixels)
+}
+
+/// Lines halfway between the centers of hexagons, with two pixels for each point.
+fn hexagons(light: bool) -> ColorImage {
+    let [wide, high] = HEXAGONS.map(|side| usize::from(side) * 2);
+    let [across, down] = HEXAGONS.map(f32::from);
+    let centers = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, 0.5)];
+    // The neighbors on the left and right, whose lines touch this tile.
+    let centers = centers.into_iter().chain([(-0.5, 0.5), (1.5, 0.5)]);
+    let centers: Vec<Pos2> = centers.map(|(x, y)| pos2(x * across, y * down)).collect();
+    let pixel = |x: usize, y: usize| {
+        let at = pos2(x as f32 + 0.5, y as f32 + 0.5) / 2.0;
+        let mut near: Vec<f32> = centers.iter().map(|one| one.distance(at)).collect();
+        near.sort_by(f32::total_cmp);
+        let line = (1.0 - (near[1] - near[0])).max(0.0);
+        let opacity = (f32::from(HEXAGON_LINE) * line).round() as u8;
+        if light {
+            Color32::from_black_alpha(opacity)
+        } else {
+            Color32::from_white_alpha(opacity)
+        }
+    };
+    let pixels = (0..high).flat_map(|y| (0..wide).map(move |x| (x, y)));
+    ColorImage::new([wide, high], pixels.map(|(x, y)| pixel(x, y)).collect())
 }
 
 fn translucent(color: Color32, opacity: u8) -> Color32 {
@@ -591,7 +651,7 @@ pub fn contrast_finish(colors: &ContrastColors) -> Finish {
         track: window.lerp_to_gamma(text, 0.25),
         highlight: text,
         accent: Some(color(colors.link)),
-        texture: Texture::Plain,
+        layers: Layers::PLAIN,
         glass: None,
         design: Design::PLAIN,
     }
@@ -661,6 +721,12 @@ pub fn color_titles(window: &winit::window::Window, finish: &Finish) {
 }
 
 const SEMIBOLD: &str = "semibold";
+const NUMBERS: &str = "numbers";
+
+/// For the values of gauges.
+pub fn numbers(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(NUMBERS.into()))
+}
 
 /// For titles.
 pub fn semibold(size: f32) -> FontId {
@@ -760,25 +826,34 @@ fn typeface(typeface: Typeface) -> Option<[FontData; 2]> {
 
 /// Loads the fonts of themes without one of their own. Call it once, before the first text is drawn.
 pub fn install_fonts(ctx: &egui::Context) {
-    set_fonts(ctx, Typeface::System);
+    set_fonts(ctx, [Typeface::System; 2]);
 }
 
-/// Puts the font of a theme before the others, which have the characters that it lacks.
-fn set_fonts(ctx: &egui::Context, chosen: Typeface) {
+/// Puts the fonts of a theme, for text and for display, before the others, which have the characters that they lack.
+fn set_fonts(ctx: &egui::Context, chosen: [Typeface; 2]) {
     ctx.data_mut(|data| data.insert_temp(typeface_id(), chosen));
-    let mut own = typeface(chosen).into_iter().flatten();
+    let [text, display] = chosen.map(typeface);
+    let [regular, semibold] = display.map_or([None, None], |fonts| fonts.map(Some));
+    let own = [text.map(|[regular, _]| regular), semibold, regular];
     let mut fonts = FontDefinitions::default();
     let mut bundled = fonts.families[&FontFamily::Proportional].clone();
     // It has the arrows that the others lack.
     bundled.extend(fonts.families[&FontFamily::Monospace].first().cloned());
-    let families = [FontFamily::Proportional, FontFamily::Name(SEMIBOLD.into())];
-    for (family, path) in families.into_iter().zip(SYSTEM_FONTS) {
+    let families = [
+        FontFamily::Proportional,
+        FontFamily::Name(SEMIBOLD.into()),
+        FontFamily::Name(NUMBERS.into()),
+    ];
+    let [plain, bold] = SYSTEM_FONTS;
+    for ((family, path), own) in families.into_iter().zip([plain, bold, plain]).zip(own) {
         let mut names = bundled.clone();
-        if let Some(font) = system_font(path) {
+        if fonts.font_data.contains_key(path) {
+            names.insert(0, path.into());
+        } else if let Some(font) = system_font(path) {
             names.insert(0, path.into());
             fonts.font_data.insert(path.into(), font.into());
         }
-        if let Some(font) = own.next() {
+        if let Some(font) = own {
             let name = format!("theme {family}");
             names.insert(0, name.clone());
             fonts.font_data.insert(name, font.into());
@@ -873,18 +948,27 @@ impl Surroundings {
 /// The colors of a theme with the textures that it draws.
 fn dressed(ctx: &egui::Context, finish: &Finish, colors: [Color32; 7], glass: bool) -> Palette {
     let mut palette = Palette::new(finish, colors, glass);
-    if finish.texture == Texture::Brushed {
-        let options = TextureOptions {
-            wrap_mode: TextureWrapMode::Repeat,
-            ..TextureOptions::NEAREST
-        };
-        palette.grain = Some(ctx.load_texture("grain", grain(finish.light), options));
-    }
-    if finish.texture == Texture::Screen {
-        let lines = TextureOptions {
-            wrap_mode: TextureWrapMode::Repeat,
-            ..TextureOptions::NEAREST
-        };
+    let repeated = |options| TextureOptions {
+        wrap_mode: TextureWrapMode::Repeat,
+        ..options
+    };
+    let pattern = match finish.layers.pattern {
+        Pattern::None => None,
+        Pattern::Grain => {
+            let size = vec2(1.0, GRAIN_HEIGHT as f32);
+            Some((grain(finish.light), size, TextureOptions::NEAREST))
+        }
+        Pattern::Hexagons => {
+            let size = HEXAGONS.map(f32::from).into();
+            Some((hexagons(finish.light), size, TextureOptions::LINEAR))
+        }
+    };
+    palette.pattern = pattern.map(|(tile, size, options)| {
+        let texture = ctx.load_texture("pattern", tile, repeated(options));
+        (texture, size)
+    });
+    if finish.layers.light == Light::Screen {
+        let lines = repeated(TextureOptions::NEAREST);
         let light = screen_light(finish.highlight);
         palette.screen = Some(Screen {
             light: ctx.load_texture("screen light", light, TextureOptions::LINEAR),
@@ -947,9 +1031,10 @@ pub fn select(ctx: &egui::Context, settings: &settings::Settings, around: &Surro
     let contrast = around.contrast.as_ref().map(contrast_finish);
     ctx.add_plugin(CutCorners);
     ctx.data_mut(|data| data.insert_temp(Id::unique("high contrast"), contrast.is_some()));
-    let font = contrast.as_ref().unwrap_or(finish(theme, true)).design.font;
-    if ctx.data(|data| data.get_temp(typeface_id())) != Some(font) {
-        set_fonts(ctx, font);
+    let design = contrast.as_ref().unwrap_or(finish(theme, true)).design;
+    let fonts = [design.font, design.display];
+    if ctx.data(|data| data.get_temp(typeface_id())) != Some(fonts) {
+        set_fonts(ctx, fonts);
     }
     for (dark, preference) in [(false, Theme::Light), (true, Theme::Dark)] {
         // A theme with a name has one look, whatever the system prefers.
@@ -1013,7 +1098,8 @@ fn apply(style: &mut Style, palette: &Palette, mut visuals: Visuals) {
     visuals.window_stroke = Stroke::new(1.0, palette.border);
     visuals.window_corner_radius = radius;
     visuals.menu_corner_radius = radius;
-    visuals.window_shadow = Shadow::NONE;
+    visuals.window_shadow = palette.halo().unwrap_or(Shadow::NONE);
+    visuals.popup_shadow = palette.halo().unwrap_or(visuals.popup_shadow);
     visuals.extreme_bg_color = palette.card;
     // Every other row of a grid. A solid one would cut the background picture into strips.
     visuals.faint_bg_color = if palette.has_picture() {
@@ -1125,7 +1211,7 @@ mod tests {
                     check("weak", palette.weak, background);
                     if let Some(glow) = palette.glow {
                         check("weak in the light", palette.weak, glow);
-                        if finish.texture == Texture::Screen {
+                        if finish.layers.light == Light::Screen {
                             for resource in Resource::ALL {
                                 check("name in the light", palette.readout.of(resource), glow);
                             }
@@ -1141,6 +1227,17 @@ mod tests {
                         check("quiet header", palette.header_weak, header);
                     }
                     let title = behind.blend(palette.title);
+                    if finish.layers.pattern == Pattern::Hexagons {
+                        let line = if finish.light {
+                            Color32::from_black_alpha(HEXAGON_LINE)
+                        } else {
+                            Color32::from_white_alpha(HEXAGON_LINE)
+                        };
+                        let glow = palette.glow.unwrap_or(background);
+                        check("weak on a line", palette.weak, glow.blend(line));
+                    }
+                    check("critical", palette.critical, palette.card);
+                    check("warning", palette.warning, palette.card);
                     check("title", palette.text, title);
                     check("quiet title", palette.title_weak, title);
                     check("control", palette.text, palette.control);
@@ -1224,6 +1321,37 @@ mod tests {
             (Color32::BLACK, Color32::WHITE)
         );
         assert!(contrast(palette.readout.memory, Color32::BLACK) >= 4.7);
+    }
+
+    #[test]
+    fn a_gauge_has_the_colors_of_an_alert_only_in_themes_with_one() {
+        let look = |theme| {
+            let finish = finish(theme, true);
+            Palette::new(finish, named_colors(finish, ChartPalette::Theme), false)
+        };
+        let (plain, alert) = (look(settings::Theme::Dark), look(settings::Theme::Lcars));
+        assert_eq!(plain.alert(Some(100.0)), None);
+        for (percent, color) in [
+            (None, None),
+            (Some(84.9), None),
+            (Some(85.0), Some(alert.warning)),
+            (Some(95.0), Some(alert.critical)),
+        ] {
+            assert_eq!(alert.alert(percent), color, "{percent:?}");
+        }
+        assert_ne!(alert.warning, alert.critical);
+    }
+
+    #[test]
+    fn the_tiles_of_hexagons_fit_together() {
+        let tile = hexagons(false);
+        let [wide, high] = tile.resolution();
+        let at = |x: usize, y: usize| tile.pixels()[y * wide + x];
+        // Both halves mirror each other, so the edges meet their own like.
+        assert!((0..high).all(|y| at(0, y) == at(wide - 1, y)));
+        assert!((0..wide).all(|x| at(x, 0) == at(x, high - 1)));
+        let strongest = tile.pixels().iter().map(|pixel| pixel.a()).max().unwrap();
+        assert!((HEXAGON_LINE / 2..=HEXAGON_LINE).contains(&strongest));
     }
 
     #[test]

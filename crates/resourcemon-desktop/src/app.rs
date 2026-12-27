@@ -617,7 +617,7 @@ impl App {
                 .show(ui, |ui| {
                     let area = ui.max_rect();
                     palette.paint_glow(ui.painter(), area);
-                    palette.paint_grain(&ui.painter().with_clip_rect(area), area);
+                    palette.paint_pattern(&ui.painter().with_clip_rect(area), area);
                     palette.paint_picture(ui.painter(), area, false);
                     self.problems(ui);
                     if self.store.settings.compact {
@@ -1863,6 +1863,40 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[test]
+    fn the_frames_of_some_themes_have_the_color_of_an_alert_while_a_gauge_is_full() {
+        for theme in [Theme::Lcars, Theme::Photon, Theme::Helix] {
+            for (cpu, full_up) in [(42.0, false), (99.0, true)] {
+                let mut snapshot = full(0.0, vec![]);
+                snapshot.system.cpu.total = Some(cpu);
+                let mut harness = harness(vec![snapshot]);
+                harness.state_mut().store.settings.theme = theme;
+                let settings = harness.state().store.settings.clone();
+                theme::select(&harness.ctx, &settings, &Surroundings::default());
+                harness.run();
+                let look = theme::palette_of(&harness.ctx, true);
+                let area = harness.ctx.content_rect();
+                // The bands of LCARS and the lines of Photon are wider than any gauge.
+                let wide = harness
+                    .output()
+                    .shapes
+                    .iter()
+                    .any(|shape| match &shape.shape {
+                        egui::Shape::Rect(rect) => {
+                            rect.fill == look.critical && rect.rect.width() > area.width() / 3.0
+                        }
+                        egui::Shape::LineSegment { points, stroke } => {
+                            let width = (points[1].x - points[0].x).abs();
+                            stroke.color == look.critical && width > area.width() / 3.0
+                        }
+                        _ => false,
+                    });
+                let expected = full_up && theme != Theme::Helix;
+                assert_eq!(wide, expected, "{theme:?} at {cpu}");
+            }
+        }
     }
 
     #[test]

@@ -41,6 +41,7 @@ use crate::{
     picture, pictures,
     preferences::{Closed, Preferences, Section},
     processes::ProcessPage,
+    quick::Quick,
     resources::Devices,
     settings::{self, Settings, Store, Theme},
     shortcuts,
@@ -141,6 +142,7 @@ pub struct App {
     pub arranging: Option<Arranging>,
     /// Where the gauges were drawn, in their order.
     pub gauge_cells: Vec<egui::Rect>,
+    pub quick: Quick,
     /// What Preferences showed last, until the app ends.
     preferences_section: Section,
     /// Whether to show how traffic is counted.
@@ -243,6 +245,7 @@ impl App {
             service: Default::default(),
             arranging: None,
             gauge_cells: Vec::new(),
+            quick: Quick::default(),
             compact_height: None,
             compact_column: false,
             menu_height: 0.0,
@@ -293,7 +296,7 @@ impl App {
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size(chosen)));
     }
 
-    fn set_on_top(&mut self, ctx: &egui::Context, on_top: bool) {
+    pub fn set_on_top(&mut self, ctx: &egui::Context, on_top: bool) {
         self.store.settings.on_top = on_top;
         ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if on_top {
             egui::WindowLevel::AlwaysOnTop
@@ -656,10 +659,12 @@ impl App {
                     palette.paint_pattern(&ui.painter().with_clip_rect(area), area);
                     palette.paint_picture(ui.painter(), area, false);
                     self.problems(ui);
+                    let area = ui.available_rect_before_wrap();
                     if self.store.settings.compact {
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
                         let column = self.is_column(ui);
                         self.compact_gauges(ui);
+                        self.quick_menu(ui, area);
                         // An open menu cannot leave the window, so the window makes room for it.
                         let mut height = ui.cursor().top();
                         if egui::Popup::is_any_open(ui.ctx()) {
@@ -669,10 +674,13 @@ impl App {
                             } else {
                                 height + MENU_ROOM
                             };
+                            // This one can cover the title too.
+                            height = height.max(self.quick.height + 24.0);
                         }
                         self.fit_compact(ui.ctx(), height, column);
                     } else {
                         self.dashboard(ui);
+                        self.quick_menu(ui, area);
                     }
                 });
         }
@@ -694,6 +702,7 @@ impl App {
         self.process_page.show_popouts(ui.ctx());
         self.process_page.controls.show(ui.ctx());
         self.show_preferences(ui);
+        self.show_quick(ui.ctx());
     }
 
     fn show_tour(&mut self, ui: &Ui) {
@@ -844,7 +853,7 @@ impl App {
         free
     }
 
-    fn raise_preferences(&mut self, ctx: &egui::Context) {
+    pub fn raise_preferences(&mut self, ctx: &egui::Context) {
         if self.preferences.is_some() {
             raise(ctx, "preferences");
         }
@@ -980,13 +989,7 @@ impl App {
         let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
         let button = Button::new("").min_size(vec2(36.0, 28.0));
         let (button, _) = MenuButton::from_button(button).config(config).ui(ui, |ui| {
-            ui.set_max_width(settings::COMPACT_COLUMN - 32.0);
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-            // The topics of the tour can make it higher than the screen, where the taskbar needs room too.
-            let most = compact_room(ui) - 2.0 * title::HEIGHT - 24.0;
-            ui.set_max_height(most);
-            let list = egui::ScrollArea::vertical().max_height(most);
-            list.show(ui, |ui| {
+            narrow_menu(ui, |ui| {
                 if let Some(version) = self.updates.offer() {
                     if chosen(ui, Button::new(tf!("Update to {version}", version))) {
                         self.open_about(ui.ctx());
@@ -1027,6 +1030,16 @@ impl App {
     }
 
     fn view_menu(&mut self, ui: &mut Ui, compact: &mut bool, on_top: &mut bool, narrow: bool) {
+        self.view_choices(ui, compact, on_top);
+        ui.separator();
+        let button = item(ui, tr("History"), &HISTORY, narrow);
+        if chosen(ui, button) {
+            self.open_history(ui.ctx());
+        }
+    }
+
+    /// The part of the View menu that the menu of a right click has too.
+    pub fn view_choices(&mut self, ui: &mut Ui, compact: &mut bool, on_top: &mut bool) {
         for (value, name) in [(false, tr("Full view")), (true, tr("Compact view"))] {
             if chosen(ui, egui::RadioButton::new(*compact == value, name)) {
                 *compact = value;
@@ -1043,11 +1056,6 @@ impl App {
             .clicked()
         {
             ui.close();
-        }
-        ui.separator();
-        let button = item(ui, tr("History"), &HISTORY, narrow);
-        if chosen(ui, button) {
-            self.open_history(ui.ctx());
         }
     }
 
@@ -1377,7 +1385,7 @@ impl App {
     }
 
     /// Takes over the settings from Preferences, except those that the main window changes itself.
-    fn apply(&mut self, ctx: &egui::Context, saved: Settings) {
+    pub fn apply(&mut self, ctx: &egui::Context, saved: Settings) {
         let before = &self.store.settings;
         let mut after = Settings {
             window: before.window,
@@ -1449,6 +1457,17 @@ impl App {
         self.choose_devices();
         self.store.save();
     }
+}
+
+/// Fills a menu of the narrow column of the compact view.
+pub fn narrow_menu(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    ui.set_max_width(settings::COMPACT_COLUMN - 32.0);
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+    // The topics of the tour can make it higher than the screen, where the taskbar needs room too.
+    let most = compact_room(ui) - 2.0 * title::HEIGHT - 24.0;
+    ui.set_max_height(most);
+    let list = egui::ScrollArea::vertical().max_height(most);
+    list.show(ui, contents);
 }
 
 /// An item of a menu with its keys, for which a `narrow` menu has no room.
@@ -2190,6 +2209,178 @@ mod tests {
             .gauges(&harness.state().devices);
         assert_eq!(shown[0].1, Gauges::CoreMap);
         assert_eq!(shown[1].1, Gauges::Geiger);
+    }
+
+    fn right_click(harness: &mut Harness<'_, App>, at: egui::Pos2) {
+        harness.hover_at(at);
+        harness.run_steps(2);
+        for pressed in [true, false] {
+            harness.input_mut().events.push(Event::PointerButton {
+                pos: at,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        harness.run_steps(4);
+    }
+
+    /// Chooses items of a menu, one inside the other.
+    fn choose(harness: &mut Harness<'_, App>, items: &[&str]) {
+        for item in items {
+            harness.get_all_by_label(item).last().unwrap().click();
+            harness.run_steps(4);
+        }
+    }
+
+    #[test]
+    fn a_right_click_on_a_gauge_changes_that_gauge() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        let settings = &mut harness.state_mut().store.settings;
+        settings.gauge_side = GaugeSide::Top;
+        settings.gauges = Gauges::Bowl;
+        // A style of its own that nobody sees while the gauges are in step.
+        assert_eq!(settings.shown_gauges[1].reading, "memory");
+        settings.shown_gauges[1].style = Gauges::Tape;
+        harness.run_steps(3);
+        let memory = harness.state().gauge_cells[1].center();
+        right_click(&mut harness, memory);
+        assert!(harness.query_by_label("Style of CPU").is_none());
+        choose(&mut harness, &["Style of Memory", "Geiger"]);
+        let styles = |harness: &Harness<'_, App>| {
+            let app = harness.state();
+            let shown = app.store.settings.gauges(&app.devices).into_iter();
+            shown.map(|(_, style)| style).collect::<Vec<_>>()
+        };
+        let mut expected = vec![Gauges::Bowl; 5];
+        expected[1] = Gauges::Geiger;
+        assert_eq!(styles(&harness), expected);
+        assert!(!egui::Popup::is_any_open(&harness.ctx));
+
+        // The others do not get back styles that nobody saw.
+        let cpu = harness.state().gauge_cells[0].center();
+        right_click(&mut harness, cpu);
+        choose(&mut harness, &["Style of CPU", "Orbit"]);
+        expected[0] = Gauges::Orbit;
+        assert_eq!(styles(&harness), expected);
+
+        right_click(&mut harness, cpu);
+        choose(&mut harness, &["Width of CPU", "A row of its own"]);
+        let cells = &harness.state().gauge_cells;
+        assert!(cells[1].top() >= cells[0].bottom());
+
+        right_click(&mut harness, cpu);
+        choose(&mut harness, &["Remove CPU"]);
+        assert_eq!(drawn(&harness), ["memory", "disk", "network", "gpu"]);
+
+        let first = harness.state().gauge_cells[0].center();
+        right_click(&mut harness, first);
+        choose(&mut harness, &["Gauge style", "Sync gauges"]);
+        assert_eq!(styles(&harness), [Gauges::Bowl; 4]);
+    }
+
+    #[test]
+    fn the_width_that_a_theme_gives_the_first_gauge_can_be_undone() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.state_mut().store.settings.theme = Theme::Photon;
+        let ctx = harness.ctx.clone();
+        harness.state_mut().restyle(&ctx);
+        harness.run_steps(3);
+        let alone = |harness: &Harness<'_, App>| {
+            let cells = &harness.state().gauge_cells;
+            cells[1].top() >= cells[0].bottom()
+        };
+        assert!(alone(&harness));
+        let first = harness.state().gauge_cells[0].center();
+        right_click(&mut harness, first);
+        choose(&mut harness, &["Width of CPU", "Normal width"]);
+        assert!(!alone(&harness));
+    }
+
+    #[test]
+    fn a_right_click_elsewhere_changes_the_look_and_leaves_rows_their_own_menu() {
+        let rows = vec![process(1, "alpha", 5.0)];
+        let mut harness = harness(vec![full(0.0, rows)]);
+        harness.run_steps(3);
+        let chart = harness.get_by_label("Chart").rect().center();
+        right_click(&mut harness, chart);
+        assert!(harness.query_by_label_contains("Remove ").is_none());
+        choose(&mut harness, &["Theme", "Midnight"]);
+        assert_eq!(harness.state().store.settings.theme, Theme::Midnight);
+        right_click(&mut harness, chart);
+        choose(&mut harness, &["Position of the gauges", "At the bottom"]);
+        let side = harness.state().store.settings.gauge_side;
+        assert_eq!(side, GaugeSide::Bottom);
+        right_click(&mut harness, chart);
+        choose(&mut harness, &["Gauge style", "Needle"]);
+        assert_eq!(harness.state().store.settings.gauges, Gauges::Needle);
+
+        // From the pictures too, without Save.
+        for (button, theme) in [
+            ("Cancel", Theme::Midnight),
+            ("Use this theme", Theme::Copper),
+        ] {
+            right_click(&mut harness, chart);
+            choose(&mut harness, &["Theme", "Browse…"]);
+            let card = harness.get_by_role_and_label(Role::RadioButton, "Copper");
+            card.focus();
+            harness.run_steps(3);
+            harness.key_press(Key::Space);
+            harness.run_steps(3);
+            choose(&mut harness, &[button]);
+            assert!(harness.query_by_label("Use this theme").is_none());
+            assert_eq!(harness.state().store.settings.theme, theme, "{button}");
+        }
+
+        let row = harness.get_all_by_label_contains("alpha").next().unwrap();
+        let row = row.rect().center();
+        right_click(&mut harness, row);
+        assert!(egui::Popup::is_any_open(&harness.ctx));
+        assert!(harness.query_by_label("Position of the gauges").is_none());
+        // And the other way round, from one menu to the other.
+        right_click(&mut harness, chart);
+        choose(&mut harness, &["Arrange gauges"]);
+        assert!(harness.state().arranging.is_some());
+        // It would end what is being arranged.
+        right_click(&mut harness, chart);
+        assert!(!egui::Popup::is_any_open(&harness.ctx));
+    }
+
+    #[test]
+    fn the_menu_of_a_right_click_fits_in_the_compact_view() {
+        for shape in [CompactShape::Strip, CompactShape::Column] {
+            let mut harness = harness(vec![full(0.0, vec![])]);
+            let settings = &mut harness.state_mut().store.settings;
+            settings.compact = true;
+            settings.compact_shape = shape;
+            let width = match shape {
+                CompactShape::Strip => 1_000.0,
+                CompactShape::Column => crate::settings::COMPACT_COLUMN,
+            };
+            harness.set_size(vec2(width, 860.0));
+            harness.run_steps(5);
+            let gauge = harness.state().gauge_cells[0].center();
+            right_click(&mut harness, gauge);
+            // The window is as high as the app asks for.
+            let height = harness.state().compact_height.unwrap();
+            harness.set_size(vec2(width, height));
+            harness.run_steps(5);
+            let window = harness.ctx.content_rect();
+            for item in ["Style of CPU", "Theme", "Compact view", "Preferences…"] {
+                let item = harness.get_by_label(item).rect();
+                let item = item.expand(6.0);
+                assert!(window.contains_rect(item), "{shape:?}: {item} in {window}");
+            }
+            // These do nothing here.
+            assert!(harness.query_by_label("Position of the gauges").is_none());
+            choose(&mut harness, &["Style of CPU"]);
+            // Nor does a long list make it as high as the screen.
+            assert!(harness.state().compact_height.unwrap() < 750.0, "{shape:?}");
+            choose(&mut harness, &["Bowl"]);
+            let app = harness.state();
+            assert_eq!(app.store.settings.gauges(&app.devices)[0].1, Gauges::Bowl);
+            assert!(app.store.settings.compact);
+        }
     }
 
     #[test]

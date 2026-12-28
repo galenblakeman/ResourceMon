@@ -50,6 +50,9 @@ impl Filter {
             Self::Futuristic => matches!(
                 theme,
                 Theme::EventHorizon
+                    | Theme::QuantumColumns
+                    | Theme::VectorCells
+                    | Theme::PulseRibbons
                     | Theme::PolarVector
                     | Theme::Airlock
                     | Theme::Helix
@@ -61,6 +64,9 @@ impl Filter {
             Self::Space => matches!(
                 theme,
                 Theme::EventHorizon
+                    | Theme::QuantumColumns
+                    | Theme::VectorCells
+                    | Theme::PulseRibbons
                     | Theme::Corona
                     | Theme::Orbital
                     | Theme::Singularity
@@ -207,7 +213,7 @@ type Look = (&'static Finish, Arc<Palette>);
 
 pub struct Gallery {
     /// The theme that the app has now.
-    in_use: Theme,
+    pub in_use: Theme,
     chosen: Theme,
     filter: Filter,
     looks: Vec<Look>,

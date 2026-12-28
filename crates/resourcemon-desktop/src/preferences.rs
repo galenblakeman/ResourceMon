@@ -360,7 +360,7 @@ impl Preferences {
         let closed = dialog::show(ctx, id, title, SIZE.into(), [560.0, 420.0], |ui| {
             let mut closed = None;
             // A list or the pictures of the themes or gauges take the key first.
-            let pictures = self.gallery.is_some() || self.styles.is_some();
+            let pictures = self.shows_pictures();
             let open = egui::Popup::is_any_open(ui.ctx()) || pictures;
             let escape = !self.recording && ui.input(|input| input.key_pressed(Key::Escape));
             // So does a gauge that is being dragged, which returns to its place.
@@ -461,15 +461,8 @@ impl Preferences {
         }
         if closed.is_none()
             && let Some(mut styles) = self.styles.take()
-            && let Some(sample) = self.example.latest()
         {
-            let example = Example {
-                history: &self.example,
-                sample,
-                devices: &example_devices(&self.example),
-                seconds: EXAMPLE_SECONDS,
-            };
-            match styles.show(ctx, &self.draft, &example) {
+            match show_styles(ctx, &mut styles, &self.draft, &self.example) {
                 Some(Outcome::Chosen(style)) => styles.apply(style, &mut self.draft),
                 Some(Outcome::Cancelled) => {}
                 None => self.styles = Some(styles),
@@ -1107,6 +1100,38 @@ impl Preferences {
         }
     }
 
+    /// Takes over what was chosen in the menu of the dashboard, except what was changed here too.
+    pub fn follow(&mut self, before: &Settings, now: &Settings) {
+        fn take<T: Clone + PartialEq>(draft: &mut T, before: &T, now: &T) {
+            if draft == before {
+                draft.clone_from(now);
+            }
+        }
+        self.follow_gauges(&GaugeLayout::of(before), &GaugeLayout::of(now));
+        let draft = &mut self.draft;
+        take(&mut draft.theme, &before.theme, &now.theme);
+        take(&mut draft.palette, &before.palette, &now.palette);
+        take(&mut draft.gauges, &before.gauges, &now.gauges);
+        take(
+            &mut draft.sync_gauges,
+            &before.sync_gauges,
+            &now.sync_gauges,
+        );
+        self.theme = now.theme;
+        if let Some(gallery) = &mut self.gallery {
+            gallery.in_use = now.theme;
+        }
+    }
+
+    /// Whether the pictures of the themes or of the styles are open.
+    pub fn shows_pictures(&self) -> bool {
+        self.gallery.is_some() || self.styles.is_some()
+    }
+
+    pub fn close_pictures(&mut self) {
+        (self.gallery, self.styles) = (None, None);
+    }
+
     /// Opens the pictures of the styles for one gauge or for all of them.
     fn browse_styles(&mut self, ctx: &Context, of: Option<Reading>, title: String, now: Gauges) {
         if self.styles.is_some() {
@@ -1267,11 +1292,9 @@ impl Preferences {
             (gauges[at].width, gauges[at].new_row) = (width, new_row);
         }
         if let Some(at) = remove {
-            gauges.remove(at);
-            if let Some(left) = &mut self.draft.gauges_left {
-                *left -= usize::from(at < *left);
-            }
+            self.draft.remove_gauge(at);
         }
+        let gauges = &mut self.draft.shown_gauges;
         let others = Reading::all().filter(here);
         let others = others.filter(|reading| rows.iter().all(|(_, shown)| shown != reading));
         let others: Vec<Reading> = others.collect();
@@ -2150,7 +2173,7 @@ fn swatches(ui: &Ui, at: egui::Pos2, settings: &Settings) {
 const EXAMPLE_SECONDS: f64 = 120.0;
 
 /// Two minutes with one spike, as WinMon's preview has.
-fn example() -> History {
+pub fn example() -> History {
     let mut history = History::new(Duration::from_secs(EXAMPLE_SECONDS as u64));
     let disk = |id: &str, active: f64| DiskSample {
         id: id.into(),
@@ -2213,13 +2236,29 @@ fn example() -> History {
     history
 }
 
+/// Shows the pictures of the styles with the readings of `example`.
+pub fn show_styles(
+    ctx: &Context,
+    styles: &mut Styles,
+    settings: &Settings,
+    example: &History,
+) -> Option<Outcome<Gauges>> {
+    let example = Example {
+        history: example,
+        sample: example.latest()?,
+        devices: &example_devices(example),
+        seconds: EXAMPLE_SECONDS,
+    };
+    styles.show(ctx, settings, &example)
+}
+
 fn example_devices(example: &History) -> Devices {
     let sample = example.latest().cloned().unwrap_or_default();
     Devices::new(&Settings::default().monitoring, &sample)
 }
 
 /// Whoever had the palette or the gauges of the theme gets those of the new theme.
-fn choose_theme(draft: &mut Settings, theme: Theme, dark: bool) {
+pub fn choose_theme(draft: &mut Settings, theme: Theme, dark: bool) {
     if draft.theme == theme {
         return;
     }
@@ -2245,6 +2284,29 @@ fn below_tabs(ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preferences_follow_the_menu_unless_they_were_changed_there() {
+        let before = Settings::default();
+        let now = Settings {
+            theme: Theme::Copper,
+            gauges: Gauges::Needle,
+            sync_gauges: false,
+            gauge_side: GaugeSide::Left,
+            ..before.clone()
+        };
+        let own = Settings {
+            gauges: Gauges::Orbit,
+            ..before.clone()
+        };
+        let mut preferences = Preferences::new(&own, None, tray::Status::Off);
+        preferences.follow(&before, &now);
+        let expected = Settings {
+            gauges: Gauges::Orbit,
+            ..now
+        };
+        assert_eq!(preferences.draft, expected);
+    }
 
     #[test]
     fn the_rules_fit_in_the_window_in_every_language() {

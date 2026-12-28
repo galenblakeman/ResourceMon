@@ -1,0 +1,368 @@
+//! The menu of a right click on the dashboard, with what is otherwise chosen in Preferences and in the View menu. Rows of
+//! lists have menus of their own.
+
+use eframe::egui::{
+    Align, Button, Context, Id, Layout, Popup, PopupCloseBehavior, PopupKind, Pos2, RadioButton,
+    Rect, ScrollArea, SetOpenCommand, Ui, ViewportCommand, containers::menu::menu_style,
+};
+use resourcemon_core::History;
+use resourcemon_monitor::reading::Reading;
+
+use crate::{
+    app::{App, narrow_menu},
+    arranging::{follows_theme, settle},
+    dashboard::arrange,
+    finishes::Design,
+    gallery::{Gallery, Outcome},
+    lang::tr,
+    preferences::{choose_theme, example, show_styles},
+    settings::{GaugeSide, GaugeWidth, Gauges, Settings, Theme},
+    styles::Styles,
+    tf, theme,
+    widgets::{chosen, dialog_open, expander},
+};
+
+/// What the menu opened: the pictures to choose from, and the gauge that it is about.
+#[derive(Default)]
+pub struct Quick {
+    /// Where the click was, and on which gauge.
+    at: Pos2,
+    gauge: Option<Reading>,
+    /// How high the menu is, while it is open.
+    pub height: f32,
+    gallery: Option<Gallery>,
+    /// With made-up readings for the pictures.
+    styles: Option<(Styles, History)>,
+}
+
+/// The menu while it is drawn.
+struct Menu {
+    design: Design,
+    /// Whether it is in the narrow column of the compact view, which has no room beside it.
+    narrow: bool,
+    /// Whether gauges can have different widths.
+    widths: bool,
+    browse: Option<Browse>,
+}
+
+/// Which pictures to open.
+enum Browse {
+    Themes,
+    /// For one gauge or for all of them.
+    Styles(Option<Reading>),
+}
+
+impl App {
+    /// Opens the menu after a right click in `area` that nothing else took.
+    pub fn quick_menu(&mut self, ui: &mut Ui, area: Rect) {
+        let ctx = ui.ctx().clone();
+        let id = Id::unique("quick menu");
+        let is_open = Popup::is_id_open(&ctx, id);
+        let clicked = ctx.input(|input| input.pointer.secondary_clicked());
+        let at = ctx.pointer_interact_pos().filter(|at| {
+            // Not on a menu or a dialog, and not where a row has just opened its own menu.
+            clicked
+                && area.contains(*at)
+                && ctx.layer_id_at(*at) == Some(ui.layer_id())
+                && (is_open || !Popup::is_any_open(&ctx))
+        });
+        // The tour and arranging change settings until they end.
+        let busy = self.tour.is_some() || self.arranging.is_some() || dialog_open(&ctx);
+        if busy || at.is_none() && !is_open {
+            self.quick.height = 0.0;
+            return;
+        }
+        let before = self.store.settings.clone();
+        if let Some(at) = at {
+            self.quick.at = at;
+            let cell = self.gauge_cells.iter().position(|cell| cell.contains(at));
+            let shown = before.gauges(&self.devices);
+            self.quick.gauge = cell.and_then(|cell| Some(shown.get(cell)?.0));
+        }
+        let design = theme::palette(ui).design;
+        let narrow = self.is_column(ui);
+        // Beside the chart, all gauges are as wide.
+        let placed = arrange(&before, &self.devices, &design, area.size());
+        let mut menu = Menu {
+            design,
+            narrow,
+            widths: !narrow && !placed.side.is_beside(),
+            browse: None,
+        };
+        let mut after = before.clone();
+        let (mut compact, mut on_top) = (before.compact, before.on_top);
+        let mut preferences = false;
+        Popup::new(id, ctx.clone(), self.quick.at, ui.layer_id())
+            .kind(PopupKind::Menu)
+            .layout(Layout::top_down_justified(Align::Min))
+            .style(menu_style)
+            .open_memory(at.map(|_| SetOpenCommand::Bool(true)))
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                let mut contents = |ui: &mut Ui| {
+                    if let Some(gauge) = self.quick.gauge {
+                        self.gauge_choices(ui, &mut after, gauge, &mut menu);
+                    }
+                    look_choices(ui, &mut after, &mut menu);
+                    ui.separator();
+                    self.view_choices(ui, &mut compact, &mut on_top);
+                    ui.separator();
+                    preferences = chosen(ui, Button::new(tr("Preferences…")));
+                };
+                if narrow {
+                    narrow_menu(ui, contents);
+                } else {
+                    contents(ui);
+                }
+                self.quick.height = ui.min_rect().height();
+            });
+        if after != before {
+            self.change_look(&ctx, after);
+        }
+        if compact != self.store.settings.compact {
+            self.set_compact(&ctx, compact);
+        }
+        if on_top != self.store.settings.on_top {
+            self.set_on_top(&ctx, on_top);
+        }
+        if preferences {
+            self.raise_preferences(&ctx);
+        }
+        if let Some(browse) = menu.browse {
+            self.browse(&ctx, browse);
+        }
+    }
+
+    /// What there is to choose for one gauge.
+    fn gauge_choices(&self, ui: &mut Ui, settings: &mut Settings, gauge: Reading, menu: &mut Menu) {
+        let (design, narrow) = (&menu.design, menu.narrow);
+        let drawn = settings.drawn(&self.devices);
+        let place = drawn.iter().position(|(reading, _)| *reading == gauge);
+        let mut all = settings.shown_gauges.iter();
+        // Without any that this computer has, others are drawn that are not in the settings.
+        let at = all.position(|one| one.reading == gauge.key());
+        let (Some(place), Some(at)) = (place, at) else {
+            return;
+        };
+        let name = gauge.name(&self.devices);
+        list(ui, narrow, &tf!("Style of {name}", name), |ui| {
+            if chosen(ui, Button::new(tr("Browse…"))) {
+                menu.browse = Some(Browse::Styles(Some(gauge)));
+            }
+            ui.separator();
+            let general = tr(settings.gauges.or(design.gauges).name());
+            let general = tf!("{name} (as the others)", name = general);
+            let now = own_style(settings, at);
+            let mut style = now;
+            choice(ui, &mut style, Gauges::Theme, &general);
+            for (one, name) in Gauges::ALL {
+                choice(ui, &mut style, one, tr(name));
+            }
+            if style != now {
+                set_style(settings, gauge, style);
+            }
+        });
+        if menu.widths {
+            list(ui, narrow, &tf!("Width of {name}", name), |ui| {
+                let by_theme = place == 0
+                    && !settings.compact
+                    && follows_theme(settings, &self.devices, design);
+                let now = if by_theme {
+                    design.arrangement.first
+                } else {
+                    settings.shown_gauges[at].width
+                };
+                let mut width = now;
+                for (one, name) in GaugeWidth::ALL {
+                    choice(ui, &mut width, one, tr(name));
+                }
+                if width != now {
+                    settings.shown_gauges[at].width = width;
+                    if !settings.compact {
+                        settle(settings, &self.devices, design);
+                    }
+                }
+            });
+        }
+        let remove = Button::new(tf!("Remove {name}", name));
+        // Without any, all would return.
+        ui.add_enabled_ui(drawn.len() > 1, |ui| {
+            if chosen(ui, remove) {
+                settings.remove_gauge(at);
+            }
+        });
+        ui.separator();
+    }
+
+    /// Changes how the app looks, here and in Preferences unless it was changed there.
+    fn change_look(&mut self, ctx: &Context, after: Settings) {
+        if let Some(preferences) = &mut self.preferences {
+            preferences.follow(&self.store.settings, &after);
+        }
+        self.apply(ctx, after);
+    }
+
+    fn browse(&mut self, ctx: &Context, browse: Browse) {
+        if let Some(preferences) = &mut self.preferences {
+            // They would be in the same window.
+            preferences.close_pictures();
+        }
+        let settings = &self.store.settings;
+        let window = match browse {
+            Browse::Themes => {
+                self.quick.gallery = Some(Gallery::new(ctx, settings.theme, settings.theme));
+                Gallery::id()
+            }
+            Browse::Styles(of) => {
+                let title = match of {
+                    Some(gauge) => tf!("Style of {name}", name = gauge.name(&self.devices)),
+                    None => tr("Choose a gauge style").into(),
+                };
+                let mut all = settings.shown_gauges.iter();
+                let at = of.and_then(|of| all.position(|one| one.reading == of.key()));
+                let now = at.map_or(settings.gauges, |at| own_style(settings, at));
+                self.quick.styles = Some((Styles::new(of, title, now), example()));
+                Styles::id()
+            }
+        };
+        ctx.send_viewport_cmd_to(window, ViewportCommand::Focus);
+    }
+
+    /// Shows the pictures that the menu opened. What is chosen there applies at once.
+    pub fn show_quick(&mut self, ctx: &Context) {
+        let pictures = self.preferences.as_ref();
+        if pictures.is_some_and(|preferences| preferences.shows_pictures()) {
+            (self.quick.gallery, self.quick.styles) = (None, None);
+            return;
+        }
+        let mut after = self.store.settings.clone();
+        if let Some(gallery) = &mut self.quick.gallery
+            && let Some(outcome) = gallery.show(ctx)
+        {
+            self.quick.gallery = None;
+            if let Outcome::Chosen(theme) = outcome {
+                choose_theme(&mut after, theme, ctx.global_style().visuals.dark_mode);
+            }
+        }
+        if let Some((mut styles, example)) = self.quick.styles.take() {
+            let mut draft = after.clone();
+            if styles.of.is_some() {
+                part(&mut draft);
+            }
+            match show_styles(ctx, &mut styles, &draft, &example) {
+                Some(Outcome::Chosen(style)) => match styles.of {
+                    Some(gauge) => set_style(&mut after, gauge, style),
+                    None => after.gauges = style,
+                },
+                Some(Outcome::Cancelled) => {}
+                None => self.quick.styles = Some((styles, example)),
+            }
+        }
+        if after != self.store.settings {
+            self.change_look(ctx, after);
+        }
+    }
+}
+
+/// What there is to choose for the whole window.
+fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
+    let (design, narrow) = (&menu.design, menu.narrow);
+    let default = |name| tf!("{name} (theme default)", name = tr(name));
+    list(ui, narrow, tr("Theme"), |ui| {
+        if chosen(ui, Button::new(tr("Browse…"))) {
+            menu.browse = Some(Browse::Themes);
+        }
+        ui.separator();
+        let mut theme = settings.theme;
+        for one in Theme::listed() {
+            choice(ui, &mut theme, one, &one.name());
+        }
+        choose_theme(settings, theme, ui.visuals().dark_mode);
+    });
+    list(ui, narrow, tr("Gauge style"), |ui| {
+        if chosen(ui, Button::new(tr("Browse…"))) {
+            menu.browse = Some(Browse::Styles(None));
+        }
+        // The way back after a gauge got a style of its own.
+        let sync = ui.checkbox(&mut settings.sync_gauges, tr("Sync gauges"));
+        let about = tr("All gauges have this style. Their own styles return when this is off.");
+        if sync.on_hover_text(about).clicked() {
+            ui.close();
+        }
+        ui.separator();
+        let style = &mut settings.gauges;
+        choice(ui, style, Gauges::Theme, &default(design.gauges.name()));
+        for (one, name) in Gauges::ALL {
+            choice(ui, style, one, tr(name));
+        }
+    });
+    // The compact view has a shape of its own instead.
+    if !settings.compact {
+        list(ui, narrow, tr("Position of the gauges"), |ui| {
+            let side = &mut settings.gauge_side;
+            let own = default(design.arrangement.side.name());
+            choice(ui, side, GaugeSide::Theme, &own);
+            for (one, name) in GaugeSide::ALL {
+                choice(ui, side, one, tr(name));
+            }
+        });
+    }
+}
+
+/// Choices beside the menu, or below their name where there is no room beside it.
+fn list(ui: &mut Ui, below: bool, name: &str, contents: impl FnOnce(&mut Ui)) {
+    let scrolled = |ui: &mut Ui, most: f32| {
+        ui.set_max_height(most);
+        // Most of a long list should show.
+        ui.spacing_mut().item_spacing.y = 1.0;
+        let area = ScrollArea::vertical().id_salt(name).max_height(most);
+        area.show(ui, contents);
+    };
+    if below {
+        // The window grows with the menu, but not by a whole list.
+        expander(ui, Id::unique(("quick", name)), name, |ui| {
+            scrolled(ui, 240.0)
+        });
+    } else {
+        ui.menu_button(name, |ui| {
+            let most = ui.ctx().content_rect().height() - 32.0;
+            scrolled(ui, most);
+        });
+    }
+}
+
+fn choice<T: PartialEq>(ui: &mut Ui, value: &mut T, one: T, name: &str) {
+    if chosen(ui, RadioButton::new(*value == one, name)) {
+        *value = one;
+    }
+}
+
+/// The style that a gauge has apart from the others.
+fn own_style(settings: &Settings, at: usize) -> Gauges {
+    if settings.sync_gauges {
+        Gauges::Theme
+    } else {
+        settings.shown_gauges[at].style
+    }
+}
+
+/// Lets gauges have styles of their own, and keeps how they look now.
+fn part(settings: &mut Settings) {
+    if std::mem::take(&mut settings.sync_gauges) {
+        for gauge in &mut settings.shown_gauges {
+            gauge.style = Gauges::Theme;
+        }
+    }
+}
+
+/// Gives one gauge a style of its own.
+fn set_style(settings: &mut Settings, of: Reading, style: Gauges) {
+    if settings.sync_gauges && style == Gauges::Theme {
+        return;
+    }
+    part(settings);
+    let mut gauges = settings.shown_gauges.iter_mut();
+    if let Some(gauge) = gauges.find(|gauge| gauge.reading == of.key()) {
+        gauge.style = style;
+    }
+}

@@ -81,7 +81,7 @@ pub fn needs_room(style: Gauges) -> bool {
 pub fn height(style: Gauges) -> f32 {
     if matches!(
         style,
-        Gauges::Rings | Gauges::Vector | Gauges::Vu | Gauges::Reactor
+        Gauges::Rings | Gauges::Vector | Gauges::Vu | Gauges::Reactor | Gauges::QuantumColumn
     ) {
         RINGS
     } else {
@@ -236,6 +236,29 @@ pub fn show(
     };
 
     match style {
+        Gauges::QuantumColumn => {
+            header_with_peak(ui);
+            let instrument = row(22.0, 94.0).with_max_x(tile.left() + 56.0);
+            marks.quantum_column(instrument);
+            let beside = row(28.0, 68.0).with_min_x(tile.left() + 66.0);
+            let text = number(ui, beside.width(), [27.0, 15.0], ink);
+            put(ui, beside, left, text);
+            put(ui, row(98.0, 116.0), left, detail(12.0));
+        }
+        Gauges::VectorCells => {
+            header_with_peak(ui);
+            let text = number(ui, tile.width(), [24.0, 14.0], ink);
+            put(ui, row(20.0, 50.0), left, text);
+            marks.vector_cells(row(54.0, 79.0));
+            put(ui, row(82.0, 98.0), left, detail(12.0));
+        }
+        Gauges::PulseRibbon => {
+            header_with_peak(ui);
+            let text = number(ui, tile.width(), [24.0, 14.0], ink);
+            put(ui, row(20.0, 49.0), left, text);
+            marks.pulse_ribbon(row(51.0, 82.0));
+            put(ui, row(82.0, 98.0), left, detail(12.0));
+        }
         Gauges::Vector | Gauges::Vu | Gauges::Reactor => {
             header_with_peak(ui);
             marks.instrument(style, row(20.0, 73.0));
@@ -681,6 +704,18 @@ pub fn small(
     let first = count();
     let beside = (tile.right_center(), Align2::RIGHT_CENTER, palette.text);
     let (at, align, color) = match design.gauges {
+        Gauges::QuantumColumn => {
+            marks.quantum_column(tile.with_max_x(tile.left() + 42.0));
+            (tile.right_center(), Align2::RIGHT_CENTER, palette.text)
+        }
+        Gauges::VectorCells => {
+            marks.vector_cells(tile.with_max_y(tile.center().y + 10.0));
+            (tile.center_bottom(), Align2::CENTER_BOTTOM, palette.text)
+        }
+        Gauges::PulseRibbon => {
+            marks.pulse_ribbon(tile.with_max_y(tile.center().y + 12.0));
+            (tile.center_bottom(), Align2::CENTER_BOTTOM, palette.text)
+        }
         Gauges::Vector | Gauges::Vu | Gauges::Reactor => {
             marks.instrument(design.gauges, tile.with_max_y(tile.top() + 46.0));
             (tile.center_bottom(), Align2::CENTER_BOTTOM, palette.text)
@@ -768,6 +803,148 @@ struct Marks {
 }
 
 impl Marks {
+    /// A containment column: the value is a narrow core beam, its locator is a diamond and its peak is a crossbar.
+    fn quantum_column(&self, area: Rect) {
+        let area = area.shrink2(vec2(4.0, 2.0));
+        let painter = &self.painter;
+        let cut = 5.0;
+        let outline = vec![
+            area.left_top() + vec2(cut, 0.0),
+            area.right_top() - vec2(cut, 0.0),
+            area.right_top() + vec2(0.0, cut),
+            area.right_bottom() - vec2(0.0, cut),
+            area.right_bottom() - vec2(cut, 0.0),
+            area.left_bottom() + vec2(cut, 0.0),
+            area.left_bottom() - vec2(0.0, cut),
+            area.left_top() + vec2(0.0, cut),
+        ];
+        painter.add(Shape::closed_line(outline, Stroke::new(1.0, self.track)));
+        let center = area.center().x;
+        let at = |level: f32| area.bottom() - area.height() * level;
+        for tick in 0..=10_u8 {
+            let level = f32::from(tick) / 10.0;
+            let y = at(level);
+            let major = tick % 5 == 0;
+            let long = if major { 8.0 } else { 4.0 };
+            let right = tick % 2 == 0;
+            let ends = if right {
+                [pos2(area.right() - long, y), pos2(area.right(), y)]
+            } else {
+                [pos2(area.left(), y), pos2(area.left() + long, y)]
+            };
+            painter.line_segment(ends, Stroke::new(1.0, self.track));
+        }
+        painter.vline(center, area.y_range(), Stroke::new(1.0, self.track));
+        if let Some(value) = self.value {
+            let y = at(value);
+            let beam = Rect::from_min_max(pos2(center - 2.0, y), pos2(center + 2.0, area.bottom()));
+            painter.rect_filled(beam, 2.0, self.fill.gamma_multiply(0.8));
+            painter.vline(center, y..=area.bottom(), Stroke::new(2.0, self.fill));
+            let diamond = [
+                pos2(center, y - 5.0),
+                pos2(center + 5.0, y),
+                pos2(center, y + 5.0),
+                pos2(center - 5.0, y),
+            ];
+            self.solid(diamond.to_vec(), self.fill);
+            painter.add(Shape::closed_line(
+                diamond.to_vec(),
+                Stroke::new(1.0, self.mark),
+            ));
+        }
+        if let Some(peak) = self.peak {
+            let y = at(peak);
+            painter.hline(center - 8.0..=center + 8.0, y, self.mark_line());
+        }
+    }
+
+    /// A shallow computation lattice whose discrete cells light in reading order.
+    fn vector_cells(&self, area: Rect) {
+        const CELLS: u8 = 15;
+        let pitch = area.width() / f32::from(CELLS);
+        let radius = (pitch * 0.42).min(area.height() * 0.42).max(2.5);
+        let lit = (self.value.unwrap_or(0.0) * f32::from(CELLS)).ceil() as u8;
+        let peak = self
+            .peak
+            .map(|value| (value * f32::from(CELLS)).ceil().max(1.0) as u8 - 1);
+        let centers = (0..CELLS)
+            .map(|index| {
+                let x = area.left() + (f32::from(index) + 0.5) * pitch;
+                let turn = match index % 6 {
+                    1 | 2 => -1.0,
+                    4 | 5 => 1.0,
+                    _ => 0.0,
+                };
+                pos2(x, area.center().y + turn * radius * 0.72)
+            })
+            .collect::<Vec<_>>();
+        for pair in centers.windows(2) {
+            self.painter
+                .line_segment([pair[0], pair[1]], Stroke::new(1.0, self.track));
+        }
+        for (index, center) in (0..CELLS).zip(centers) {
+            let shape =
+                [0, 1, 2, 3, 4, 5_u8].map(|corner| around(center, radius, f32::from(corner) / 6.0));
+            if index < lit {
+                self.solid(shape.to_vec(), self.fill.gamma_multiply(0.78));
+            }
+            let stroke = if Some(index) == peak {
+                Stroke::new(2.0, self.mark)
+            } else if index < lit {
+                Stroke::new(1.4, self.fill)
+            } else {
+                Stroke::new(1.0, self.track)
+            };
+            self.painter.add(Shape::closed_line(shape.to_vec(), stroke));
+        }
+    }
+
+    /// A folded signal ribbon whose amplitude and traveling node both carry the current reading.
+    fn pulse_ribbon(&self, area: Rect) {
+        const POINTS: u8 = 32;
+        let level = self.value.unwrap_or(0.0);
+        let amplitude = area.height() * (0.12 + 0.36 * level);
+        let path = (0..=POINTS)
+            .map(|step| {
+                let t = f32::from(step) / f32::from(POINTS);
+                let fold = (TAU * t).sin() * (0.45 + 0.55 * (PI * t).sin());
+                pos2(
+                    area.left() + area.width() * t,
+                    area.center().y - amplitude * fold,
+                )
+            })
+            .collect::<Vec<_>>();
+        self.painter
+            .add(Shape::line(path.clone(), Stroke::new(1.0, self.track)));
+        if self.value.is_some() {
+            for (width, color) in chart::glow(2.2, self.fill) {
+                self.painter
+                    .add(Shape::line(path.clone(), Stroke::new(width, color)));
+            }
+            self.painter
+                .add(Shape::line(path.clone(), Stroke::new(2.0, self.fill)));
+            let at = (level * f32::from(POINTS)).round() as usize;
+            self.painter
+                .circle_filled(path[at.min(POINTS as usize)], 4.0, self.mark);
+        }
+        if let Some(peak) = self.peak {
+            let at = (peak * f32::from(POINTS)).round() as usize;
+            let point = path[at.min(POINTS as usize)];
+            self.painter
+                .circle(point, 4.5, self.behind, self.mark_line());
+        }
+        let warning = area.right() - area.width() * 0.15;
+        for x in (0..4_u8).map(|step| warning + f32::from(step) * area.width() * 0.04) {
+            self.painter.line_segment(
+                [
+                    pos2(x, area.top()),
+                    pos2((x + 5.0).min(area.right()), area.bottom()),
+                ],
+                Stroke::new(1.0, self.track),
+            );
+        }
+    }
+
     fn instrument(&self, style: Gauges, area: Rect) {
         if style == Gauges::Reactor {
             self.reactor(area);

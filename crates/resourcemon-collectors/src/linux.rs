@@ -32,7 +32,7 @@ impl ProcessorTime {
 }
 
 /// Time in programs, in the kernel, and all of it, from `/proc/stat`.
-fn processor_ticks(stat: &str) -> Option<[u64; 3]> {
+pub fn processor_ticks(stat: &str) -> Option<[u64; 3]> {
     let line = stat.lines().find_map(|line| line.strip_prefix("cpu "))?;
     // Two more counters are for guests, whose time the first two have already.
     let ticks = line.split_ascii_whitespace().take(8).map(str::parse);

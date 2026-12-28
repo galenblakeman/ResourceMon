@@ -7,7 +7,7 @@ For people and coding agents.
 | Crate | Purpose |
 | --- | --- |
 | `crates/resourcemon-core` | Metric models, rates, bounded history, process search and sorting, trends, capture rules, sampling thread. No platform or UI code. |
-| `crates/resourcemon-collectors` | Reads the machine. Native Windows code is in `src/windows`; everything else uses `sysinfo`. |
+| `crates/resourcemon-collectors` | Reads the machine. Native Windows code is in `src/windows`, and `src/linux_processes.rs` reads the processes of Linux; most else uses `sysinfo`. |
 | `crates/resourcemon-storage` | Saved history: the SQLite database on a thread of its own, and incident files. No UI code. |
 | `crates/resourcemon-monitor` | What the three programs share: monitoring settings, devices, names and units, capture rules, CSV, and the JSON answers. No window code. |
 | `crates/resourcemon-desktop` | The egui application, program name `resourcemon-desktop`. |

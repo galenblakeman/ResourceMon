@@ -11,7 +11,7 @@ RTX 5080 (driver 610.88) and an integrated AMD GPU, about 550 processes, 5 volum
 | The same, on the first start after a build or driver change | about 128 MB private | **no** |
 | Average CPU under 1% | 0.04–0.06% of the machine, or 1.3–1.8% of one processor | yes, as a share of the machine |
 | Start under 2 s | first frame 0.22 s, first readings 0.51 s | yes |
-| Frame rate follows activity | 2 frames a second for one snapshot a second, none when minimized | yes |
+| Frame rate follows activity | 2 frames a second for one snapshot a second, none when minimized. Since 27 December 2026 one frame for each snapshot | yes |
 
 Start times are the median of five. The program had run before, so its files were cached; a start straight after
 booting was not measured.
@@ -146,6 +146,21 @@ Startup was measured in turn, with 12 to 23% in use.
 
 Ubuntu 24.04 in WSL 2, 24 processes: open 20 ms, one pass 2.1 ms (median of 5). During a disk write test the last
 reading was 261 MB/s, and the kernel's own counter averaged 236 MB/s over the run.
+
+27 December 2026, Ubuntu 26.04 under X11 through xrdp, 16 logical processors, about 430 processes. Without a graphics driver, the
+processor also draws (llvmpipe). Release builds before and after two changes, side by side for 30 seconds with default settings:
+
+| | Before | After |
+| --- | ---: | ---: |
+| One pass, median of 10 | 27.6 ms | 17.8 ms |
+| Sampling thread, CPU ms/s | 27.9 | 18.4 |
+| Whole app, CPU ms/s | 98 | 65 |
+| Frames for 30 readings | 73 | 44 |
+
+- Processes are read from `/proc` directly. `sysinfo` also read `status` of each, the slowest of these files, and `statm` was read
+  twice.
+- A reading asks for one frame. egui draws two when it is asked for one at once.
+- With a graphics card the second change saves less. That was not measured.
 
 ## Command line and MCP server
 

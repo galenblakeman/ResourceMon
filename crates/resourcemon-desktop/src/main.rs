@@ -123,7 +123,8 @@ fn start(
     let sampler = Sampler::start(
         store.settings.monitoring.interval(),
         || SystemCollector::new().expect("this operating system is not supported"),
-        move || ctx.request_repaint(),
+        // At once would mean two frames for each reading, and one shows all of it.
+        move || ctx.request_repaint_after(std::time::Duration::from_millis(1)),
     )?;
     #[cfg_attr(not(windows), expect(unused_mut))]
     let mut tray = tray::Tray::new(&creation.egui_ctx, &store.settings.shortcut);

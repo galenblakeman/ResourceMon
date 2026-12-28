@@ -76,6 +76,10 @@ tempfile = "3"
 [target.'cfg(not(windows))'.dependencies]
 sysinfo = { version = "0.40.5", default-features = false, features = ["component", "gpu", "network"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The size of a page of memory, and how the kernel counts processor time.
+rustix = { version = "1", features = ["param"] }
+
 # None needs unsafe code of ours.
 [target.'cfg(target_os = "macos")'.dependencies]
 # Fans, and the power and memory of the GPU, on Apple silicon.

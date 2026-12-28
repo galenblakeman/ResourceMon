@@ -1755,6 +1755,42 @@ mod tests {
             )
     }
 
+    /// The sampler asks for only one frame for each reading.
+    #[test]
+    fn one_frame_shows_all_of_a_new_reading() {
+        side_by_side(ChartKind::ALL, |(chart, name, _)| {
+            let readings = (0..3).map(|at| {
+                let busy = [3.0, 9.0, 27.0][at];
+                full(
+                    at as f64,
+                    vec![process(5, "one", busy), process(6, "two", 7.0)],
+                )
+            });
+            let mut readings: Vec<_> = readings.collect();
+            let newest = readings.pop().unwrap();
+            let mut harness = harness(readings);
+            harness.state_mut().store.settings.chart = chart;
+            harness.run();
+            let (notify, notified) = mpsc::channel();
+            let sampler = Sampler::start(
+                Duration::from_secs(3_600),
+                move || Script(vec![newest]),
+                move || {
+                    let _ = notify.send(());
+                },
+            );
+            harness.state_mut().sampler = sampler.unwrap();
+            notified.recv_timeout(Duration::from_secs(10)).unwrap();
+            let drawn = |harness: &Harness<'_, App>| format!("{:?}", harness.output().shapes);
+            let before = drawn(&harness);
+            harness.step();
+            let first = drawn(&harness);
+            assert_ne!(before, first, "{name}: the reading was not shown");
+            harness.step();
+            assert!(first == drawn(&harness), "{name}: the next frame differs");
+        });
+    }
+
     #[test]
     fn the_dashboard_works_at_every_size_and_with_every_gauge() {
         let all = [vec![empty()], vec![full(0.0, vec![]), full(1.0, vec![])]];

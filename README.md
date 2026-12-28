@@ -6,7 +6,7 @@ Linux, written in Rust.
 **[Download](https://github.com/galenblakeman/ResourceMon/releases/latest)** · [Install](#install) ·
 [Guide](docs/guide.md) · [Command line](#command-line) · [AI agents](#ai-agents)
 
-![ResourceMon in the theme Helix: six gauges above a chart of the last two minutes, with a spike of the processor](docs/images/theme-helix.png)
+![ResourceMon in the theme Helix: six gauges beside a chart of the last two minutes, with a spike of the processor](docs/images/theme-helix.png)
 
 ## Why ResourceMon
 

@@ -1,5 +1,5 @@
 //! WinMon's themes but for Frost, and its chart palettes, copied from its `ThemeFinishes.cs`, `ApplicationTheme.cs` and `ChartPalettes.cs`, and
-//! Orbital, Helix, Photon, LCARS, the two of Phosphor, Singularity, Corona and Solar Storm, which WinMon does not have. The designs, and the accents of Copper and Gunmetal, are not
+//! Orbital, Airlock, Helix, Photon, LCARS, the two of Phosphor, Singularity, Corona and Solar Storm, which WinMon does not have. The designs, and the accents of Copper and Gunmetal, are not
 //! from WinMon either.
 
 use eframe::egui::Color32;
@@ -381,7 +381,7 @@ const AURORA: Design = Design {
     ..Design::PLAIN
 };
 
-pub static FINISHES: [Finish; 22] = [
+pub static FINISHES: [Finish; 23] = [
     Finish {
         theme: Theme::Light,
         palette: ChartPalette::Classic,
@@ -877,6 +877,46 @@ pub static FINISHES: [Finish; 22] = [
         },
     },
     Finish {
+        theme: Theme::Airlock,
+        palette: ChartPalette::Airlock,
+        light: true,
+        surface: hex(0xDFE6EE),
+        raised: hex(0xFFFFFF),
+        chrome: hex(0xF7F9FC),
+        header: hex(0xF4F7FA),
+        plot: hex(0xFFFFFF),
+        selected: hex(0xD9E1FF),
+        selected_text: hex(0x0E1A6B),
+        segment: hex(0x1D3FE0),
+        segment_text: hex(0xFFFFFF),
+        text: hex(0x0F1B2E),
+        muted: hex(0x4B5A70),
+        line: hex(0xAAB8C8),
+        track: hex(0xCCD7E3),
+        highlight: hex(0xEFF3F8),
+        accent: Some(hex(0x1D3FE0)),
+        layers: Layers::GLOW,
+        glass: None,
+        design: Design {
+            font: Typeface::Oxanium,
+            display: Typeface::Oxanium,
+            corners: Corners::Cut,
+            gauges: Gauges::Turbine,
+            arrangement: Arrangement::at(GaugeSide::Both),
+            lines: Lines {
+                fade: true,
+                ..Lines::NAMED
+            },
+            frames: Frames::Cut,
+            blocks: None,
+            alert: Some(Alert {
+                warning: hex(0x9A5B00),
+                critical: hex(0xD0101C),
+                frames: false,
+            }),
+        },
+    },
+    Finish {
         theme: Theme::Helix,
         palette: ChartPalette::Helix,
         light: false,
@@ -1194,7 +1234,7 @@ const fn same(palette: ChartPalette, name: &'static str, colors: [Color32; 7]) -
     }
 }
 
-pub static PALETTES: [Colors; 28] = [
+pub static PALETTES: [Colors; 29] = [
     Colors {
         palette: ChartPalette::Classic,
         name: mark("Classic"),
@@ -1627,6 +1667,28 @@ pub static PALETTES: [Colors; 28] = [
             hex(0xC9A2F0),
         ],
     ),
+    Colors {
+        palette: ChartPalette::Airlock,
+        name: mark("Airlock"),
+        dark: [
+            hex(0x7C9BFF),
+            hex(0xBE97FF),
+            hex(0xFF9A62),
+            hex(0x4FD6C9),
+            hex(0xFF86BC),
+            hex(0xDDBB4E),
+            hex(0xB7C4D6),
+        ],
+        light: [
+            hex(0x1D3FE0),
+            hex(0x6A2BC2),
+            hex(0xB8420A),
+            hex(0x00706A),
+            hex(0xB51A63),
+            hex(0x5F6B00),
+            hex(0x475569),
+        ],
+    },
     same(
         ChartPalette::Helix,
         mark("Helix"),

@@ -51,6 +51,8 @@ const DETAILS: f32 = 3.0 * DETAIL;
 const COLUMN: f32 = 172.0;
 /// The most height that such a gauge takes. Its drawing stays as high as it is elsewhere.
 const TALLEST: f32 = 140.0;
+/// The same where every gauge can grow with it.
+const TALLEST_GROWN: f32 = 270.0;
 /// The least width beside the names of the lists that the search needs. With less, it has a row of its own.
 const SEARCH_ROOM: f32 = 290.0;
 pub const NEXT_LIST: KeyboardShortcut = KeyboardShortcut::new(Modifiers::CTRL, Key::Tab);
@@ -268,6 +270,8 @@ impl App {
         let sample = self.readings.latest().unwrap_or(&empty);
         let (devices, history) = (&self.devices, &self.readings.history);
         let seconds = f64::from(self.store.settings.peak_minutes) * 60.0;
+        let margin = gauge_margin(frames);
+        let room = panel.map_or(0.0, |panel| panel.height() - 2.0 * margin.y);
         let layout = Layout::top_down_justified(Align::LEFT);
         let column = &mut ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
         column.set_width(place.width());
@@ -276,12 +280,12 @@ impl App {
             column.style_mut().interaction.selectable_labels = false;
         }
         let below = column.painter().add(egui::Shape::Noop);
-        let tile = Frame::new().inner_margin(gauge_margin(frames));
+        let tile = Frame::new().inner_margin(margin);
         let tile = tile.show(column, |ui| {
             let info = &self.readings.info;
             let details = || devices.details(gauge.0.resource(), info, sample);
             let tile = ui.scope(|ui| {
-                gauges::show(ui, history, gauge, seconds, devices, sample);
+                gauges::show(ui, history, gauge, seconds, devices, sample, room);
             });
             // It would hide where a gauge can be dropped.
             if self.arranging.is_some() {
@@ -376,16 +380,21 @@ impl App {
         let frames = palette.design.frames;
         let line = Stroke::new(1.0, palette.border);
         let margin = gauge_margin(frames);
-        let tall = (area.height() / placed.highest() as f32).min(TALLEST);
         let wide = area.width() / placed.rows.first().map_or(1, Vec::len) as f32;
-        let shown = self.store.settings.gauges(&self.devices).into_iter();
-        let mut shown = shown.skip(before);
+        let shown = self.store.settings.gauges(&self.devices);
+        let grow = shown
+            .iter()
+            .all(|(_, style)| gauges::grows(style.or(palette.design.gauges)));
+        let tallest = if grow { TALLEST_GROWN } else { TALLEST };
+        let tall = (area.height() / placed.highest() as f32).min(tallest);
+        let mut shown = shown.into_iter().skip(before);
         let mut top = area.top();
         for row in &placed.rows[rows] {
             for (index, gauge) in shown.by_ref().take(row.len()).enumerate() {
                 let left = area.left() + index as f32 * wide;
                 let cell = Rect::from_min_size(pos2(left, top), vec2(wide, tall));
-                let high = gauges::height(gauge.1.or(palette.design.gauges)) + 2.0 * margin.y;
+                let style = gauge.1.or(palette.design.gauges);
+                let high = gauges::height_in(style, tall - 2.0 * margin.y) + 2.0 * margin.y;
                 let middle = Rect::from_center_size(cell.center(), vec2(wide, high));
                 self.gauge(ui, middle, gauge, Some(cell));
                 self.gauge_cells.push(cell);

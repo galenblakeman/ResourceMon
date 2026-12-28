@@ -49,7 +49,12 @@ impl Filter {
             Self::Glass => finish.glass.is_some(),
             Self::Futuristic => matches!(
                 theme,
-                Theme::Helix | Theme::Lcars | Theme::Orbital | Theme::Photon | Theme::Singularity
+                Theme::Airlock
+                    | Theme::Helix
+                    | Theme::Lcars
+                    | Theme::Orbital
+                    | Theme::Photon
+                    | Theme::Singularity
             ),
             Self::Space => matches!(
                 theme,

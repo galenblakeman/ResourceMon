@@ -59,6 +59,7 @@ pub enum Theme {
     Wildberry,
     // With a design of their own.
     Orbital,
+    Airlock,
     Helix,
     Photon,
     Lcars,
@@ -70,7 +71,7 @@ pub enum Theme {
 }
 
 impl Theme {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::System,
         Self::Light,
         Self::Dark,
@@ -86,6 +87,7 @@ impl Theme {
         Self::Slate,
         Self::Wildberry,
         Self::Orbital,
+        Self::Airlock,
         Self::Helix,
         Self::Photon,
         Self::Lcars,
@@ -97,7 +99,7 @@ impl Theme {
     ];
 
     /// In the order of a list: the plain ones, then the others by their names in the language of the window.
-    pub fn listed() -> [Self; 23] {
+    pub fn listed() -> [Self; 24] {
         // shortcut: compares letters by their codes, so Łupek comes last in Polish; needs a collator if that bothers.
         let mut themes = Self::ALL;
         themes[3..].sort_by_cached_key(|theme| theme.name().to_lowercase());
@@ -143,6 +145,7 @@ pub enum ChartPalette {
     Copper,
     Gunmetal,
     Orbital,
+    Airlock,
     Helix,
     Photon,
     Lcars,
@@ -154,7 +157,7 @@ pub enum ChartPalette {
 }
 
 impl ChartPalette {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Theme,
         Self::Classic,
         Self::Ocean,
@@ -176,6 +179,7 @@ impl ChartPalette {
         Self::Copper,
         Self::Gunmetal,
         Self::Orbital,
+        Self::Airlock,
         Self::Helix,
         Self::Photon,
         Self::Lcars,
@@ -1087,7 +1091,7 @@ mod tests {
     fn themes_are_listed_by_name_after_the_plain_ones() {
         let names = Theme::listed().map(Theme::name);
         assert_eq!(names[..3], ["System", "Light", "Dark"]);
-        assert_eq!(names[3..6], ["Candy", "Copper", "Corona"]);
+        assert_eq!(names[3..6], ["Airlock", "Candy", "Copper"]);
         assert!(names[3..].is_sorted_by_key(|name| name.to_lowercase()));
         assert!(Theme::ALL.iter().all(|theme| names.contains(&theme.name())));
     }

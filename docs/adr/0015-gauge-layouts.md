@@ -35,6 +35,7 @@ There is no free canvas. Gauges keep an order, and rows are filled from it, so n
 
 1. It is 172 points wide, which leaves room for every style in every kind of frame. Every gauge has the same size there.
 2. The gauges share the height, up to 140 points each. The drawings keep their height of 98 or 116 points, in the middle.
+   Turbine can grow. If all gauges have it, they share the height up to 270 points each.
 3. If they are too many for one column at the left or at the right, there are two. All 12 fit in a window of the usual size, but not beside the blocks
    of LCARS, which need 1,084 points.
 4. The chart and the lists keep at least 600 points, the least width of the window today. Where that or the height is not enough,
@@ -54,6 +55,7 @@ works in every theme. High contrast has the plain one.
 | Theme | Arrangement | Why |
 | --- | --- | --- |
 | Orbital | Both sides | Two banks of instruments. The panels with cut corners stack well |
+| Airlock | Both sides | Its large turbines fill the height |
 | Helix | Right | Its rings are the highest style. In a column they cost the chart no height |
 | Photon | Top, with the first gauge in a row of its own | The light runs around the whole width of the window |
 | Phosphor, Phosphor Amber | Bottom | The status line of a terminal |

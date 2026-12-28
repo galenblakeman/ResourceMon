@@ -1942,6 +1942,36 @@ mod tests {
     }
 
     #[test]
+    fn turbines_fill_the_height_beside_the_chart_unless_another_gauge_cannot() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_280.0, 860.0));
+        let settings = &mut harness.state_mut().store.settings;
+        (settings.theme, settings.gauge_side) = (Theme::Airlock, GaugeSide::Theme);
+        let settings = settings.clone();
+        theme::select(&harness.ctx, &settings, &Surroundings::default());
+        harness.run();
+        // How high the gauge of the CPU is, and how far its name is above its number.
+        let sizes = |harness: &Harness<'_, App>| {
+            let cell = harness.state().gauge_cells[0];
+            let [name, number] = ["CPU", "42.0%"].map(|text| {
+                let all = harness.query_all_by_label(text).map(|one| one.rect());
+                let inside = all.filter(|place| cell.contains_rect(*place));
+                // The peak beside the name is the same number.
+                inside.max_by(|a, b| a.top().total_cmp(&b.top())).unwrap()
+            });
+            (cell.height(), number.top() - name.bottom())
+        };
+        let (high, apart) = sizes(&harness);
+        assert!(high > 250.0 && apart > 140.0, "{high} {apart}");
+        let settings = &mut harness.state_mut().store.settings;
+        settings.sync_gauges = false;
+        settings.shown_gauges[1].style = Gauges::Rings;
+        harness.run();
+        let (high, apart) = sizes(&harness);
+        assert!(high <= 140.0 && apart < 40.0, "{high} {apart}");
+    }
+
+    #[test]
     fn at_the_bottom_the_details_of_the_gauges_open_upward() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.state_mut().store.settings.gauge_side = GaugeSide::Bottom;
@@ -2752,6 +2782,7 @@ mod tests {
     fn themes_with_a_design_of_their_own_keep_every_choice() {
         let themes = [Theme::Orbital, Theme::Helix, Theme::Photon, Theme::Lcars];
         let others = [
+            Theme::Airlock,
             Theme::Phosphor,
             Theme::Singularity,
             Theme::Corona,
@@ -5414,6 +5445,7 @@ mod tests {
         for theme in [
             Theme::Dark,
             Theme::Orbital,
+            Theme::Airlock,
             Theme::Helix,
             Theme::Photon,
             Theme::Lcars,

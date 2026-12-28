@@ -38,8 +38,8 @@ under Help show you around, and on Windows they can read themselves aloud.
 
 ## Make it yours
 
-Nine themes have a design of their own, with their own font, gauges and way to draw the chart. Another 13 go from plain Light and
-Dark to Candy and Midnight. Choose up to 12 gauges and drag them into your order. Their 24 styles and the 28 chart palettes work
+Ten themes have a design of their own, with their own font, gauges and way to draw the chart. Another 13 go from plain Light and
+Dark to Candy and Midnight. Choose up to 12 gauges and drag them into your order. Their 24 styles and the 29 chart palettes work
 in every theme.
 
 | | |
@@ -48,9 +48,9 @@ in every theme.
 | [![Photon](docs/images/theme-photon.png)](docs/images/theme-photon.png) **Photon** | [![LCARS](docs/images/theme-lcars.png)](docs/images/theme-lcars.png) **LCARS** |
 | [![Phosphor](docs/images/theme-phosphor.png)](docs/images/theme-phosphor.png) **Phosphor** | [![Phosphor Amber](docs/images/theme-phosphoramber.png)](docs/images/theme-phosphoramber.png) **Phosphor Amber** |
 | [![Singularity](docs/images/theme-singularity.png)](docs/images/theme-singularity.png) **Singularity** | [![Corona](docs/images/theme-corona.png)](docs/images/theme-corona.png) **Corona** |
-| [![Solar Storm](docs/images/theme-solarstorm.png)](docs/images/theme-solarstorm.png) **Solar Storm** | |
+| [![Solar Storm](docs/images/theme-solarstorm.png)](docs/images/theme-solarstorm.png) **Solar Storm** | [![Airlock](docs/images/theme-airlock.png)](docs/images/theme-airlock.png) **Airlock** |
 
-**[See all 22 themes](docs/themes.md)**
+**[See all 23 themes](docs/themes.md)**
 
 ## Install
 

@@ -245,11 +245,6 @@ impl Preferences {
         self.go(Section::AskAi);
     }
 
-    pub fn show_looks(&mut self) {
-        self.go(Section::Appearance);
-        self.look = Look::Charts;
-    }
-
     /// Begins a rule about a program or a service.
     pub fn watch(&mut self, metric: Metric, name: String) {
         self.go(Section::Captures);

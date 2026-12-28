@@ -805,6 +805,15 @@ impl App {
             free[0] = ui.cursor().left();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.title.reserve(ui);
+                // The one menu of the column has it, and that row has no room.
+                if !above && !narrow {
+                    let button = ui.add(Button::new("").min_size(Vec2::splat(28.0)));
+                    let name = tr("Preferences");
+                    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+                    let ink = theme::palette(ui).text;
+                    pictures::general(ui.painter(), button.rect.center(), ink);
+                    open_preferences |= button.on_hover_text(name).clicked();
+                }
                 // The one menu of the column has it too.
                 let offer = self.updates.offer().filter(|_| above || !narrow);
                 if let Some(version) = offer {
@@ -864,12 +873,6 @@ impl App {
     /// Shows what is captured automatically.
     pub fn open_captures(&mut self, ctx: &egui::Context) {
         self.open_preferences().go(Section::Captures);
-        raise(ctx, "preferences");
-    }
-
-    /// Shows the choices of the theme and the charts.
-    pub fn open_looks(&mut self, ctx: &egui::Context) {
-        self.open_preferences().show_looks();
         raise(ctx, "preferences");
     }
 
@@ -2190,38 +2193,6 @@ mod tests {
     }
 
     #[test]
-    fn a_right_click_on_a_gauge_opens_the_theme_and_charts_in_preferences() {
-        for compact in [false, true] {
-            let mut harness = harness(vec![full(0.0, vec![])]);
-            harness.state_mut().store.settings.compact = compact;
-            harness.set_size(Vec2::new(1_200.0, 1_400.0));
-            harness.run();
-            let gauge = harness
-                .get_all_by_label_contains("CPU")
-                .map(|one| one.rect());
-            let gauge = gauge.min_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
-            let click = |harness: &mut Harness<'_, App>, button| {
-                for pressed in [true, false] {
-                    harness.input_mut().events.push(Event::PointerButton {
-                        pos: gauge.center(),
-                        button,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    });
-                }
-                harness.run();
-            };
-            harness.hover_at(gauge.center());
-            harness.run();
-            click(&mut harness, PointerButton::Primary);
-            assert!(harness.state().preferences.is_none(), "{compact}");
-            click(&mut harness, PointerButton::Secondary);
-            // Only that part of Appearance has it.
-            harness.get_by_role_and_label(Role::ComboBox, "Theme");
-        }
-    }
-
-    #[test]
     fn gauges_are_dragged_to_another_place_and_escape_puts_them_back() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.set_size(Vec2::new(1_200.0, 1_400.0));
@@ -2891,6 +2862,23 @@ mod tests {
                 assert_eq!(wide, expected, "{theme:?} at {cpu}");
             }
         }
+    }
+
+    #[test]
+    fn one_click_in_the_title_opens_preferences() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.get_by_label("Preferences").click();
+        harness.run();
+        assert!(harness.state().preferences.is_some());
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        // The column has no room for it.
+        let settings = &mut harness.state_mut().store.settings;
+        settings.compact = true;
+        settings.compact_shape = CompactShape::Column;
+        harness.run();
+        assert!(harness.query_by_label("Preferences").is_none());
+        harness.get_by_label("Menu");
     }
 
     #[test]

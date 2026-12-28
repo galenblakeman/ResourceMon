@@ -98,8 +98,6 @@ gauge its own style. ResourceMon keeps those styles while it is on.
 "Browse…" beside "Gauge style" opens pictures of all styles, with your own gauges above them in the style that you click.
 With "Sync gauges" off, the button beside each gauge does the same for that one.
 
-Right-click a gauge to open "Theme and charts" under "Appearance" in Preferences.
-
 The chart shows the last minutes. The lists are below it. Their tabs are for processes, services, connections, usage and
 startup apps.
 

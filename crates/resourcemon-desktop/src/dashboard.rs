@@ -419,14 +419,6 @@ impl App {
         if before == 0 {
             tour::place(ui.ctx(), Place::Gauges, gauges);
         }
-        self.looks_on_click(ui, gauges);
-    }
-
-    /// A right click on the gauges opens where their look is chosen.
-    fn looks_on_click(&mut self, ui: &Ui, gauges: Rect) {
-        if ui.rect_contains_pointer(gauges) && ui.input(|input| input.pointer.secondary_clicked()) {
-            self.open_looks(ui.ctx());
-        }
     }
 
     /// Where the gauges of the compact view are. There, the window is as high as they are. What limits them is the screen.
@@ -495,7 +487,6 @@ impl App {
         if upward {
             self.details_handle(ui, placed.rows.len(), pulled, open, upward);
         }
-        let area = ui.available_rect_before_wrap();
         self.gauge_cells.clear();
         let mut rest = &shown[..];
         for (index, parts) in placed.rows.iter().enumerate() {
@@ -507,8 +498,6 @@ impl App {
             rest = others;
             self.gauge_row(ui, row, parts, open);
         }
-        let area = area.with_max_y(ui.cursor().top());
-        self.looks_on_click(ui, area);
         if !upward {
             self.details_handle(ui, placed.rows.len(), pulled, open, upward);
         }

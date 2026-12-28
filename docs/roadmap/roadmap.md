@@ -336,7 +336,8 @@ second row where the window is too narrow, and the drawer below opens for both r
   the window is too narrow, for example beside Ask AI. They become Bowl only where two rows are too narrow as well.
 - Gauges are dragged to their place in that list, or moved with the arrows, which also work with keys. Rows change places during the
   drag, and Escape puts the gauge back.
-- A right click on a gauge of the dashboard or of the compact view opens Preferences, Appearance, Theme and charts.
+- A right click on a gauge of the dashboard or of the compact view opens Preferences, Appearance, Theme and charts. Removed on
+  28 December 2026, when the title bar got a button for Preferences.
 - "Sync gauges" is on by default and gives all gauges the general style, so a new theme changes all of them. The styles of single
   gauges are kept and return when it is off.
 - "Browse…" beside the style opens a window with every style (`styles.rs`), and above them the gauges of the user in the one that is

@@ -56,8 +56,11 @@ works in every theme. High contrast has the plain one.
 | --- | --- | --- |
 | Orbital | Both sides | Two banks of instruments. The panels with cut corners stack well |
 | Airlock | Both sides | Its large turbines fill the height |
+| Polar Vector | Both sides | Its segmented arcs frame the chart |
+| Studio 84 | Both sides | Its analog meters frame the chart |
 | Helix | Right | Its rings are the highest style. In a column they cost the chart no height |
 | Photon | Top, with the first gauge in a row of its own | The light runs around the whole width of the window |
+| Event Horizon | Top, with the first gauge twice as wide | Its CPU gauge leads the row |
 | Phosphor, Phosphor Amber | Bottom | The status line of a terminal |
 | LCARS | Top | Its bands turn between the gauges and the chart |
 | All others | Top | As now |

@@ -44,6 +44,8 @@ All four are dark.
 
 ## Futuristic
 
+Also in this group: [Event Horizon](#space) and [Polar Vector](#light).
+
 **Polar Vector** is a light theme with segmented arcs and triangular peak markers on both sides of a fine blue grid.
 
 | | |
@@ -60,7 +62,8 @@ Also in this group: [Orbital and Singularity](#futuristic).
 
 | | |
 | --- | --- |
-| [![Corona](images/theme-corona.png)](images/theme-corona.png) **Corona** | [![Solar Storm](images/theme-solarstorm.png)](images/theme-solarstorm.png) **Solar Storm** |
+| [![Corona](images/theme-corona.png)](images/theme-corona.png) **Corona** | [![Event Horizon](images/theme-eventhorizon.png)](images/theme-eventhorizon.png) **Event Horizon** |
+| [![Solar Storm](images/theme-solarstorm.png)](images/theme-solarstorm.png) **Solar Storm** |  |
 
 [Back to the top](#themes)
 

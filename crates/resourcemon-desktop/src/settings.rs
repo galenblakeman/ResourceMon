@@ -71,10 +71,13 @@ pub enum Theme {
     PolarVector,
     Studio84,
     EventHorizon,
+    QuantumColumns,
+    VectorCells,
+    PulseRibbons,
 }
 
 impl Theme {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 30] = [
         Self::System,
         Self::Light,
         Self::Dark,
@@ -102,10 +105,13 @@ impl Theme {
         Self::PolarVector,
         Self::Studio84,
         Self::EventHorizon,
+        Self::QuantumColumns,
+        Self::VectorCells,
+        Self::PulseRibbons,
     ];
 
     /// In the order of a list: the plain ones, then the others by their names in the language of the window.
-    pub fn listed() -> [Self; 27] {
+    pub fn listed() -> [Self; 30] {
         // shortcut: compares letters by their codes, so Łupek comes last in Polish; needs a collator if that bothers.
         let mut themes = Self::ALL;
         themes[3..].sort_by_cached_key(|theme| theme.name().to_lowercase());
@@ -118,6 +124,9 @@ impl Theme {
             Self::PhosphorAmber => tr("Phosphor Amber").into(),
             Self::PolarVector => tr("Polar Vector").into(),
             Self::EventHorizon => tr("Event Horizon").into(),
+            Self::QuantumColumns => tr("Quantum Columns").into(),
+            Self::VectorCells => tr("Vector Cells").into(),
+            Self::PulseRibbons => tr("Pulse Ribbons").into(),
             Self::Studio84 => tr("Studio 84").into(),
             Self::SolarStorm => tr("Solar Storm").into(),
             theme => tr(&format!("{theme:?}")).into(),
@@ -166,10 +175,13 @@ pub enum ChartPalette {
     PolarVector,
     Studio84,
     EventHorizon,
+    QuantumColumns,
+    VectorCells,
+    PulseRibbons,
 }
 
 impl ChartPalette {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 36] = [
         Self::Theme,
         Self::Classic,
         Self::Ocean,
@@ -203,6 +215,9 @@ impl ChartPalette {
         Self::PolarVector,
         Self::Studio84,
         Self::EventHorizon,
+        Self::QuantumColumns,
+        Self::VectorCells,
+        Self::PulseRibbons,
     ];
 }
 
@@ -239,6 +254,9 @@ pub enum Gauges {
     Vector,
     Vu,
     Reactor,
+    QuantumColumn,
+    VectorCells,
+    PulseRibbon,
     /// Numbers without a drawing.
     #[serde(alias = "values")]
     None,
@@ -246,7 +264,7 @@ pub enum Gauges {
 
 impl Gauges {
     /// Without [`Self::Theme`], which has no name of its own.
-    pub const ALL: [(Self, &str); 28] = [
+    pub const ALL: [(Self, &str); 31] = [
         (Self::Bowl, mark("Bowl")),
         (Self::Needle, mark("Needle")),
         (Self::SegmentedArc, mark("Segmented arc")),
@@ -273,6 +291,9 @@ impl Gauges {
         (Self::Ribbon, mark("Ribbon")),
         (Self::Vector, mark("Polar Vector")),
         (Self::Reactor, mark("Event Horizon")),
+        (Self::QuantumColumn, mark("Quantum column")),
+        (Self::VectorCells, mark("Vector cells")),
+        (Self::PulseRibbon, mark("Pulse ribbon")),
         (Self::Vu, mark("Studio 84")),
         (Self::None, mark("None")),
     ];

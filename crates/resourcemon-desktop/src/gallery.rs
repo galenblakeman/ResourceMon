@@ -50,6 +50,9 @@ impl Filter {
             Self::Futuristic => matches!(
                 theme,
                 Theme::EventHorizon
+                    | Theme::QuantumColumns
+                    | Theme::VectorCells
+                    | Theme::PulseRibbons
                     | Theme::PolarVector
                     | Theme::Airlock
                     | Theme::Helix
@@ -61,6 +64,9 @@ impl Filter {
             Self::Space => matches!(
                 theme,
                 Theme::EventHorizon
+                    | Theme::QuantumColumns
+                    | Theme::VectorCells
+                    | Theme::PulseRibbons
                     | Theme::Corona
                     | Theme::Orbital
                     | Theme::Singularity

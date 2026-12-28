@@ -382,7 +382,7 @@ const AURORA: Design = Design {
     ..Design::PLAIN
 };
 
-pub static FINISHES: [Finish; 26] = [
+pub static FINISHES: [Finish; 29] = [
     Finish {
         theme: Theme::Light,
         palette: ChartPalette::Classic,
@@ -1347,6 +1347,147 @@ pub static FINISHES: [Finish; 26] = [
             ..Design::PLAIN
         },
     },
+    Finish {
+        theme: Theme::QuantumColumns,
+        palette: ChartPalette::QuantumColumns,
+        light: false,
+        surface: hex(0x050817),
+        raised: hex(0x101B30),
+        chrome: hex(0x071120),
+        header: hex(0x0A1729),
+        plot: hex(0x030813),
+        selected: hex(0x123F62),
+        selected_text: hex(0xF5FBFF),
+        segment: hex(0x43F2FF),
+        segment_text: hex(0x021318),
+        text: hex(0xF2F7FF),
+        muted: hex(0xA9BED8),
+        line: hex(0x27516E),
+        track: hex(0x29445E),
+        highlight: hex(0x17385A),
+        accent: Some(hex(0x43F2FF)),
+        layers: Layers {
+            pattern: Pattern::Stars,
+            halo: Some(Color32::from_rgba_premultiplied(0x18, 0x85, 0xA8, 0x35)),
+            ..Layers::PLAIN
+        },
+        glass: None,
+        design: Design {
+            font: Typeface::Exo,
+            display: Typeface::Oxanium,
+            corners: Corners::Cut,
+            gauges: Gauges::QuantumColumn,
+            arrangement: Arrangement::at(GaugeSide::Left),
+            frames: Frames::Cut,
+            lines: Lines {
+                form: Form::Pulse,
+                guides: Guides::Grid,
+                ends: Ends::Names,
+                glow: true,
+                fade: true,
+                ..Lines::PLAIN
+            },
+            alert: Some(Alert {
+                warning: hex(0xFF9B42),
+                critical: hex(0xFF6688),
+                frames: true,
+            }),
+            ..Design::PLAIN
+        },
+    },
+    Finish {
+        theme: Theme::VectorCells,
+        palette: ChartPalette::VectorCells,
+        light: false,
+        surface: hex(0x040B14),
+        raised: hex(0x0C1A29),
+        chrome: hex(0x06101D),
+        header: hex(0x071522),
+        plot: hex(0x020811),
+        selected: hex(0x12384E),
+        selected_text: hex(0xF4FCFF),
+        segment: hex(0x27E8F2),
+        segment_text: hex(0x001416),
+        text: hex(0xEFF8FF),
+        muted: hex(0xA7BDD1),
+        line: hex(0x24546B),
+        track: hex(0x31566C),
+        highlight: hex(0x12364B),
+        accent: Some(hex(0x27E8F2)),
+        layers: Layers {
+            pattern: Pattern::Stars,
+            ..Layers::PLAIN
+        },
+        glass: None,
+        design: Design {
+            font: Typeface::Saira,
+            display: Typeface::Oxanium,
+            corners: Corners::Cut,
+            gauges: Gauges::VectorCells,
+            arrangement: Arrangement {
+                side: GaugeSide::Top,
+                first: GaugeWidth::Row,
+            },
+            frames: Frames::Cut,
+            lines: Lines {
+                form: Form::Steps,
+                guides: Guides::Crosses,
+                ends: Ends::Squares,
+                glow: true,
+                ..Lines::PLAIN
+            },
+            alert: Some(Alert {
+                warning: hex(0xFF9B42),
+                critical: hex(0xFF7A83),
+                frames: false,
+            }),
+            ..Design::PLAIN
+        },
+    },
+    Finish {
+        theme: Theme::PulseRibbons,
+        palette: ChartPalette::PulseRibbons,
+        light: false,
+        surface: hex(0x06101A),
+        raised: hex(0x102234),
+        chrome: hex(0x081522),
+        header: hex(0x0A1A28),
+        plot: hex(0x03101A),
+        selected: hex(0x123B51),
+        selected_text: hex(0xF2FBFF),
+        segment: hex(0x55ECFF),
+        segment_text: hex(0x00151A),
+        text: hex(0xF1F8FF),
+        muted: hex(0xA6C0D4),
+        line: hex(0x2A5970),
+        track: hex(0x315B70),
+        highlight: hex(0x153D53),
+        accent: Some(hex(0x55ECFF)),
+        layers: Layers::PLAIN,
+        glass: None,
+        design: Design {
+            font: Typeface::Exo,
+            display: Typeface::Exo,
+            corners: Corners::Cut,
+            gauges: Gauges::PulseRibbon,
+            arrangement: Arrangement::at(GaugeSide::Both),
+            frames: Frames::Brackets,
+            lines: Lines {
+                form: Form::Direct,
+                guides: Guides::Crosses,
+                ends: Ends::Names,
+                glow: true,
+                fade: true,
+                ..Lines::PLAIN
+            },
+            alert: Some(Alert {
+                warning: hex(0xFF9B42),
+                critical: hex(0xFF718B),
+                frames: true,
+            }),
+            ..Design::PLAIN
+        },
+    },
 ];
 
 /// Colors in WinMon's order: CPU, memory, disk, network, GPU, second disk, temperature.
@@ -1367,7 +1508,46 @@ const fn same(palette: ChartPalette, name: &'static str, colors: [Color32; 7]) -
     }
 }
 
-pub static PALETTES: [Colors; 32] = [
+pub static PALETTES: [Colors; 35] = [
+    same(
+        ChartPalette::QuantumColumns,
+        mark("Quantum Columns"),
+        [
+            hex(0x43F2FF),
+            hex(0x91A7FF),
+            hex(0xFFC857),
+            hex(0x62F3C5),
+            hex(0xCB8CFF),
+            hex(0xDA9DFF),
+            hex(0xFF718B),
+        ],
+    ),
+    same(
+        ChartPalette::VectorCells,
+        mark("Vector Cells"),
+        [
+            hex(0x2CE9F4),
+            hex(0x9C9DFF),
+            hex(0xFFD05A),
+            hex(0x52F0B0),
+            hex(0xE18AFF),
+            hex(0xFFB85C),
+            hex(0xFF7A83),
+        ],
+    ),
+    same(
+        ChartPalette::PulseRibbons,
+        mark("Pulse Ribbons"),
+        [
+            hex(0x55ECFF),
+            hex(0x85C9FF),
+            hex(0xFF8FA8),
+            hex(0x5BF0BD),
+            hex(0xC693FF),
+            hex(0xFFD05B),
+            hex(0xFF718B),
+        ],
+    ),
     Colors {
         palette: ChartPalette::EventHorizon,
         name: mark("Event Horizon"),

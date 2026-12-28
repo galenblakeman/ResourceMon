@@ -3,6 +3,13 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Quantum Columns, Vector Cells and Pulse Ribbons · 27 December 2026
+
+Added three high-tech themes and three gauge families designed independently of the existing arcs and rings. Quantum Columns
+puts containment beams at the left, Vector Cells gives the lead gauge a row of its own above a branching lattice, and Pulse
+Ribbons frames the chart with signal paths on both sides. Each remains available as a gauge style and chart palette in every
+theme.
+
 ## Event Horizon · 27 December 2026
 
 Added a double-width lead gauge, mirrored reactor meters and pulse charts to the desktop theme gallery.

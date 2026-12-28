@@ -1,6 +1,6 @@
 # Themes
 
-All 26 themes of ResourceMon, in the groups of "Choose a theme" in the app. Choose a picture to see it full size.
+All 29 themes of ResourceMon, in the groups of "Choose a theme" in the app. Choose a picture to see it full size.
 
 [Light](#light) · [Dark](#dark) · [Glass](#glass) · [Futuristic](#futuristic) · [Space](#space) · [Retro](#retro)
 
@@ -48,11 +48,16 @@ Also in this group: [Event Horizon](#space) and [Polar Vector](#light).
 
 **Polar Vector** is a light theme with segmented arcs and triangular peak markers on both sides of a fine blue grid.
 
+**Quantum Columns**, **Vector Cells** and **Pulse Ribbons** replace the usual dials with containment beams, a branching
+computation lattice and folded signal paths. Their layouts put the instruments at the left, above the chart and on both sides.
+
 | | |
 | --- | --- |
 | [![Airlock](images/theme-airlock.png)](images/theme-airlock.png) **Airlock** | [![Helix](images/theme-helix.png)](images/theme-helix.png) **Helix** |
 | [![LCARS](images/theme-lcars.png)](images/theme-lcars.png) **LCARS** | [![Orbital](images/theme-orbital.png)](images/theme-orbital.png) **Orbital** |
 | [![Photon](images/theme-photon.png)](images/theme-photon.png) **Photon** | [![Singularity](images/theme-singularity.png)](images/theme-singularity.png) **Singularity** |
+| [![Quantum Columns](images/theme-quantumcolumns.png)](images/theme-quantumcolumns.png) **Quantum Columns** | [![Vector Cells](images/theme-vectorcells.png)](images/theme-vectorcells.png) **Vector Cells** |
+| [![Pulse Ribbons](images/theme-pulseribbons.png)](images/theme-pulseribbons.png) **Pulse Ribbons** |  |
 
 [Back to the top](#themes)
 

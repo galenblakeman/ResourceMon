@@ -38,8 +38,8 @@ under Help show you around, and on Windows they can read themselves aloud.
 
 ## Make it yours
 
-Thirteen themes have a design of their own, with their own font, gauges and way to draw the chart. Another 13 go from plain Light and
-Dark to Candy and Midnight. Choose up to 12 gauges and drag them into your order. Their 24 styles and the 32 chart palettes work
+Sixteen themes have a design of their own, with their own font, gauges and way to draw the chart. Another 13 go from plain Light and
+Dark to Candy and Midnight. Choose up to 12 gauges and drag them into your order. Their 31 styles and the 35 chart palettes work
 in every theme.
 
 | | |
@@ -49,6 +49,8 @@ in every theme.
 | [![Phosphor](docs/images/theme-phosphor.png)](docs/images/theme-phosphor.png) **Phosphor** | [![Phosphor Amber](docs/images/theme-phosphoramber.png)](docs/images/theme-phosphoramber.png) **Phosphor Amber** |
 | [![Singularity](docs/images/theme-singularity.png)](docs/images/theme-singularity.png) **Singularity** | [![Corona](docs/images/theme-corona.png)](docs/images/theme-corona.png) **Corona** |
 | [![Solar Storm](docs/images/theme-solarstorm.png)](docs/images/theme-solarstorm.png) **Solar Storm** | [![Airlock](docs/images/theme-airlock.png)](docs/images/theme-airlock.png) **Airlock** |
+| [![Quantum Columns](docs/images/theme-quantumcolumns.png)](docs/images/theme-quantumcolumns.png) **Quantum Columns** | [![Vector Cells](docs/images/theme-vectorcells.png)](docs/images/theme-vectorcells.png) **Vector Cells** |
+| [![Pulse Ribbons](docs/images/theme-pulseribbons.png)](docs/images/theme-pulseribbons.png) **Pulse Ribbons** |  |
 
 **[Browse the themes](docs/themes.md)**
 

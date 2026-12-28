@@ -246,6 +246,8 @@ struct Trace<'a> {
     color: Color32,
     look: Look,
     width: f32,
+    /// Whether this is the live trace that receives emphasis in a precision telemetry theme.
+    glow: bool,
     /// How strongly to fill the area below the line.
     wash: f32,
     /// Whether a line with more readings than it can show follows the highest ones, with a band down to the lowest.
@@ -360,6 +362,7 @@ impl<'a> Chart<'a> {
         if self.kind != ChartKind::Flow {
             self.time_axis(&plot, review.paused());
         }
+        plot.live_edge(&drawn, !review.paused());
         plot.flags(&drawn, self.marks);
         if let Some(sample) = review.selected.and_then(|at| self.history.nearest(at)) {
             plot.mark(&drawn, sample, true);
@@ -430,6 +433,7 @@ impl<'a> Chart<'a> {
             color: self.palette.chart.of(resource),
             look: look_of(resource, self.palette.design.lines),
             width: width_of(resource, self.palette.design.lines),
+            glow: false,
             wash,
             banded: true,
             metric,
@@ -445,10 +449,18 @@ impl<'a> Chart<'a> {
         let wash = if self.shown.len() <= 2 { 0.10 } else { 0.0 };
         let mut traces = Vec::new();
         let mut label = plot.area.right_top() + vec2(-4.0, 4.0);
+        if self
+            .shown
+            .iter()
+            .any(|resource| matches!(self.devices.unit(*resource), Unit::Percent | Unit::Share))
+        {
+            self.palette.paint_thresholds(&plot.painter, plot.area);
+        }
         for (index, resource) in self.shown.iter().enumerate() {
             let lines = self.palette.design.lines;
             let wash = if index == 0 && lines.fade { 0.3 } else { wash };
-            let trace = self.trace(plot, plot.area, *resource, wash);
+            let mut trace = self.trace(plot, plot.area, *resource, wash);
+            trace.glow = index == 0;
             if self.devices.unit(*resource) == Unit::Rate {
                 let name = self.devices.name(*resource);
                 let text = tf!(
@@ -599,6 +611,7 @@ impl<'a> Chart<'a> {
                     color: self.palette.chart.of(resource),
                     look: look_of(resource, self.palette.design.lines),
                     width: LINE,
+                    glow: false,
                     wash: 0.0,
                     banded: false,
                     metric: Box::new(move |sample| {
@@ -641,6 +654,9 @@ impl<'a> Chart<'a> {
             let top = plot.area.top() + height * row as f32;
             let area = Rect::from_x_y_ranges(plot.area.x_range(), top..=top + height);
             let trace = self.trace(plot, area.shrink2(vec2(0.0, 3.0)), *resource, 0.10);
+            if matches!(self.devices.unit(*resource), Unit::Percent | Unit::Share) {
+                self.palette.paint_thresholds(&plot.painter, trace.area);
+            }
             self.lane(plot, area, *resource, trace.top);
             if self.kind == ChartKind::Heatmap {
                 plot.heat(self.history, &trace);
@@ -725,6 +741,7 @@ impl<'a> Chart<'a> {
         let color = self.palette.chart.of(resource);
         let mut first = self.trace(plot, main, resource, 0.10);
         first.look = Look::Solid;
+        first.glow = true;
         let mut traces = Vec::new();
         let mut legend: Vec<(&str, Color32, Look)> = Vec::new();
         let named = self.palette.readout.of(resource);
@@ -735,6 +752,7 @@ impl<'a> Chart<'a> {
             color,
             look,
             width: LINE,
+            glow: look == Look::Solid && wash > 0.0,
             wash,
             banded: true,
             metric,
@@ -785,6 +803,9 @@ impl<'a> Chart<'a> {
             legend.clear();
         }
         plot.guides(main, value);
+        if matches!(unit, Unit::Percent | Unit::Share) {
+            self.palette.paint_thresholds(&plot.painter, main);
+        }
 
         let mut end = main.right();
         if let Some([least, most]) = warmth {
@@ -806,6 +827,7 @@ impl<'a> Chart<'a> {
                 color,
                 look: Look::Solid,
                 width: 1.0,
+                glow: false,
                 wash: 0.0,
                 banded: false,
                 metric: Box::new(move |sample| {
@@ -845,6 +867,7 @@ impl<'a> Chart<'a> {
                         color,
                         look: [Look::Solid, Look::Dashed][index],
                         width: LINE,
+                        glow: false,
                         wash: 0.0,
                         banded: true,
                         metric,
@@ -956,12 +979,14 @@ impl<'a> Chart<'a> {
             if !dense {
                 plot.grid(graph, 0.4);
             }
+            self.palette.paint_thresholds(&plot.painter, graph);
             let trace = Trace {
                 area: graph,
                 top: 100.0,
                 color,
                 look: Look::Solid,
                 width: LINE,
+                glow: false,
                 wash: 0.10,
                 banded: true,
                 metric: Box::new(move |sample| {
@@ -1385,6 +1410,30 @@ impl Plot<'_> {
         self.text(at, Align2::CENTER_CENTER, text.into(), self.palette.weak);
     }
 
+    /// Marks the moving right edge without animation. The newest data is bright; historical data and paused charts
+    /// stay quiet, so glow communicates state instead of decorating every surface.
+    fn live_edge(&self, drawn: &Drawn<'_>, live: bool) {
+        if !live || !self.palette.precision_telemetry {
+            return;
+        }
+        for area in &drawn.graphs {
+            let x = area.right() - 0.75;
+            for (width, color) in glow(1.25, self.palette.accent) {
+                self.painter
+                    .vline(x, area.y_range(), Stroke::new(width, color));
+            }
+            self.painter
+                .vline(x, area.y_range(), Stroke::new(1.25, self.palette.accent));
+            let tip = pos2(x, area.top() + 6.0);
+            let marker = vec![tip, tip + vec2(-5.0, -5.0), tip + vec2(0.0, -5.0)];
+            self.painter.add(Shape::convex_polygon(
+                marker,
+                self.palette.accent,
+                Stroke::NONE,
+            ));
+        }
+    }
+
     /// Moves the left edge as far as the widest of these labels needs. A longer name is cut.
     fn make_room(&mut self, labels: impl IntoIterator<Item = String>) {
         self.area.min.x += labels_width(&self.painter, labels).min(88.0) - GAP;
@@ -1563,7 +1612,9 @@ impl Plot<'_> {
             // Shorter steps would not look like steps.
             resolution *= 4.0;
         }
-        let glows = lines.glow && trace.look == Look::Solid;
+        let glows = lines.glow
+            && trace.look == Look::Solid
+            && (!self.palette.precision_telemetry || trace.glow);
         let place = |[at, value]: [f64; 2]| pos2(self.x_in(area, at), trace.y(value));
         let thinned = if trace.banded { 0.0 } else { resolution };
         for run in history.runs(self.from, self.to, thinned, &trace.metric) {

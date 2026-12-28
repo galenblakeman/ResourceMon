@@ -17,6 +17,12 @@ that gauge, and with removing it. WinMon does not have this.
   the sides. Its own setting for that is gone. Its column opens lists below their names.
 - Nobody who speaks the other languages has read the new paragraph of the guide.
 
+## Precision telemetry · 28 December 2026
+
+Orbital now treats visual effects as monitoring state: only the primary live trace glows, the chart marks its live edge
+and warning ranges without motion, and the orbital gauges show a thirty-second trail, recent peak and threshold sectors.
+Fine grids and quieter chart textures keep the denser treatment legible. Paused charts have no live-edge treatment.
+
 ## Quantum Columns, Vector Cells and Pulse Ribbons · 27 December 2026
 
 Added three high-tech themes and three gauge families designed independently of the existing arcs and rings. Quantum Columns

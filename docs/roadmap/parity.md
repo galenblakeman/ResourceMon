@@ -7,8 +7,8 @@ Sources: WinMon's `docs/APP.md`, `docs/CLI.md`, `docs/MCP.md` and the names of i
 not come. **–** is not started. **n/a** means that WinMon does not have it there either.
 
 A feature counts as finished only when all of this is true. Many answers were compared with WinMon's on one PC, see the
-[roadmap](roadmap.md), and on 2026-12-26 the main windows of both were, see [Looks](#looks). The other windows were not, and
-the owner has not used both side by side for a time, so none counts yet:
+[roadmap](roadmap.md), and on 2026-12-26 the main windows of both were, see [Looks](#looks). The owner reported the time of
+using both side by side as complete on 2026-12-27. The other windows were not compared, so none counts yet:
 
 - App, command line and MCP server give the same answer.
 - The answer was compared with WinMon's on the same PC.
@@ -55,8 +55,8 @@ the owner has not used both side by side for a time, so none counts yet:
 | Recording while the app is closed | done | done | done | E | Needs the optional service. Trends, usage and the last hour in detail were read from its history alone. It recorded ten hours of a night without a gap. It has saved the least memory of 434 processes in each of 13 hours, also across an update of the service. It takes 14 to tell growth |
 | Guide, setup of MCP clients | adapted | done | n/a | F | The server adds itself to Claude Code and Codex: "AI agents" in Preferences, CLI `mcp add`, and a choice in the installer for Windows. [One guide](../guide.md), and WinMon's six tours, both under Help in the app. They show the chart and the list that a step is about, and then put back what was there. As in WinMon, they go on by themselves until someone uses the window. They open the History window for the steps about it. A card lets you try a gauge style, the time for the peak, and a capture rule for practice, and asks at the end whether the gauges should stay so. On Windows a button on the card reads them aloud with the voices of Windows |
 | 10 languages | done | n/a | n/a | F | Those of WinMon. Translated by a model and not checked by a speaker. Files, the command line and the MCP server stay in English |
-| Installers | adapted | adapted | adapted | F | One package with all programs: Windows installer, Debian package, Mac app. Built by the workflow "Packages" on 2026-12-26 for all six systems. The Windows and Debian packages were installed, run and removed there, and the Windows installers and Mac apps signed. 8.0.0 was the first published version, and 8.3.1 is the newest. The app of 8.0.0 for x64 Linux started from the archive in Ubuntu 24.04 under Wayland; under X11 it ends at once without `libxkbcommon-x11`, which the Debian package asks for. Nobody has installed the packages on a real computer yet. `packaging/manifests.sh` writes the files for WinGet and Homebrew, which are not submitted |
-| Updates | adapted | adapted | n/a | F | Windows and the Mac install; on Linux the app opens the page. CLI `update`. The MCP server is updated with the others. 8.0.0 found 8.1.0 on Windows and Linux, and 8.3.0 on Linux. 8.3.0 found 8.3.1 on Windows. 8.3.0 kept the settings and history of 8.1.0. Installing with the updater itself was not tried. See [ADR 0010](../adr/0010-packages-and-updates.md) |
+| Installers | adapted | adapted | adapted | F | One package with all programs: Windows installer, Debian package, Mac app. Built by the workflow "Packages" on 2026-12-26 for all six systems. The Windows and Debian packages were installed, run and removed there, and the Windows installers and Mac apps signed. 8.0.0 was the first published version, and 8.3.1 is the newest. The app of 8.0.0 for x64 Linux started from the archive in Ubuntu 24.04 under Wayland; under X11 it ends at once without `libxkbcommon-x11`, which the Debian package asks for. The owner installed the one for Windows on a real computer; the Debian package and the Mac app were not tried on one. `packaging/manifests.sh` writes the files for WinGet and Homebrew. Homebrew has 8.3.1 in the owner's tap; 8.1.0 was sent to WinGet and waits for approval |
+| Updates | adapted | adapted | n/a | F | Windows and the Mac install; on Linux the app opens the page. CLI `update`. The MCP server is updated with the others. 8.0.0 found 8.1.0 on Windows and Linux, and 8.3.0 on Linux. 8.3.0 found 8.3.1 on Windows. 8.3.0 kept the settings and history of 8.1.0. The owner reported on 2026-12-27 that the updater installed 8.3.1 over 8.3.0 on Windows. On a Mac that was not tried, as 8.3.1 is the first version that can. See [ADR 0010](../adr/0010-packages-and-updates.md) |
 | Import of WinMon's data | done | done | adapted | F | Incidents only, with their Windows events and disk traces. App: Open incident. CLI `import`. MCP reads them. No history. The one real file at hand has neither, so both were tested with made-up files |
 | Hardware tests | done | n/a | n/a | F | CPU and GPU load, memory, disk and network speed. The GPU part is for Windows only, with a moving picture of its work. The network with M-Lab or Cloudflare. The owner confirmed the test with M-Lab |
 | Ask AI | adapted | n/a | n/a | F | Seven providers, as in WinMon. A recording from the panel waits for the user, lasts up to five minutes and has no condition of its own; a suggested rule does that. Its limit and duration can be changed before it is turned on. Local models get 14 of the tools, with services, connections and incidents among them. Earlier chats keep their readings and charts, up to 2 MB for each chat. The automatic tests use stand-in servers. The owner confirmed it with a real provider; which of the seven was not noted |
@@ -236,7 +236,7 @@ the same readings. "Automatic" is the busiest network adapter of each reading, w
 traffic of virtual machines counts here. In `trends` of a day, 1,439 minutes were in both, and the averages of memory, disk and GPU
 were equal to two decimals; CPU was 9.05% and 8.82%. WinMon keeps no average of temperatures, but the peaks agree.
 
-Not compared: installing an update; colors by eye; macOS and Linux.
+Not compared with WinMon's: installing an update; colors by eye; macOS and Linux.
 
 ## MCP server
 

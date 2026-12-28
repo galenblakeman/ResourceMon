@@ -306,40 +306,6 @@ pub fn grip(painter: &Painter, center: Pos2, color: Color32) {
     }
 }
 
-/// A row, of which a gauge takes a third.
-pub fn normal_width(painter: &Painter, center: Pos2, color: Color32) {
-    row_part(painter, center, color, 1.0 / 3.0);
-}
-
-pub fn double_width(painter: &Painter, center: Pos2, color: Color32) {
-    row_part(painter, center, color, 2.0 / 3.0);
-}
-
-pub fn whole_row(painter: &Painter, center: Pos2, color: Color32) {
-    row_part(painter, center, color, 1.0);
-}
-
-fn row_part(painter: &Painter, center: Pos2, color: Color32, part: f32) {
-    let row = Rect::from_center_size(center, vec2(14.0, 9.0));
-    let line = Stroke::new(1.0, color);
-    painter.rect_stroke(row, 1, line, StrokeKind::Inside);
-    let gauge = row.with_max_x(row.left() + row.width() * part);
-    painter.rect_filled(gauge, 1, color);
-}
-
-/// An arrow down and back to the left, as on the Enter key.
-pub fn new_row(painter: &Painter, center: Pos2, color: Color32) {
-    lines(
-        painter,
-        center,
-        color,
-        &[
-            &[(13.0, 3.5), (13.0, 9.0), (3.5, 9.0)],
-            &[(6.5, 6.0), (3.5, 9.0), (6.5, 12.0)],
-        ],
-    );
-}
-
 /// Three lines, for all menus in one.
 pub fn menu(painter: &Painter, center: Pos2, color: Color32) {
     for y in [4.0, 8.0, 12.0] {

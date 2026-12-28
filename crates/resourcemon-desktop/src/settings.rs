@@ -378,10 +378,11 @@ impl GaugeWidth {
         (Self::Row, mark("A row of its own")),
     ];
 
-    pub fn name(self) -> &'static str {
-        let named = Self::ALL.iter().find(|(width, _)| *width == self);
-        named.map_or("", |(_, name)| name)
-    }
+    /// The sizes where the gauges are above each other beside the chart. A row of its own is nothing else there.
+    pub const TALL: [(Self, &str); 2] = [
+        (Self::Normal, mark("Normal height")),
+        (Self::Double, mark("Twice as high")),
+    ];
 }
 
 /// One gauge of the dashboard.

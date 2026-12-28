@@ -124,8 +124,32 @@ pub fn grows(style: Gauges) -> bool {
     style == Gauges::Turbine
 }
 
-/// The height of a style in a tile that has `room`.
+/// Whether the history of a style takes all the height of its tile.
+fn plots(style: Gauges) -> bool {
+    matches!(
+        style,
+        Gauges::HistoryLine
+            | Gauges::HistoryBars
+            | Gauges::HistoryBackdrop
+            | Gauges::Trail
+            | Gauges::Mirror
+    )
+}
+
+/// The height of a style in a tile that has `room`. With twice the room that it needs, as a gauge that is twice as
+/// high has it, it takes all: for its history, or for one below it.
 pub fn height_in(style: Gauges, room: f32) -> f32 {
+    let alone = height_alone(style, room);
+    let fixed = matches!(style, Gauges::None | Gauges::PulseRibbon);
+    if !fixed && room + 1.0 >= 2.0 * alone {
+        room
+    } else {
+        alone
+    }
+}
+
+/// The height of a style in a tile that has `room`, without a history below it.
+fn height_alone(style: Gauges, room: f32) -> f32 {
     if style == Gauges::PulseRibbon {
         room.clamp(RINGS, 172.0)
     } else if (grows(style) && room >= LARGE)
@@ -198,23 +222,30 @@ pub fn show(
     };
 
     let mut style = style.or(palette.design.gauges);
-    let height = height_in(style, room);
-    let (whole, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let full = if style == Gauges::Trail {
-        whole.shrink2(vec2(10.0, 8.0))
-    } else {
-        whole
-    };
+    let size = vec2(ui.available_width(), height_in(style, room));
+    let (place, response) = ui.allocate_exact_size(size, Sense::hover());
     style = match style {
         Gauges::CoreMap if gauge.cores.is_empty() => Gauges::Honeycomb,
         Gauges::Mirror if reading.directions(devices, sample).is_none() => Gauges::HistoryBars,
         other => other,
     };
+    // Twice as high, a style that has no history of its own to grow keeps its height and has one below it.
+    let height = if plots(style) {
+        size.y
+    } else {
+        height_alone(style, room)
+    };
+    let (whole, below) = place.split_top_bottom_at_y(place.top() + height);
+    let full = if style == Gauges::Trail {
+        whole.shrink2(vec2(10.0, 8.0))
+    } else {
+        whole
+    };
     if needs_room(style) && full.width() < NARROW {
         style = Gauges::Bowl;
     }
-    let has_history = full.width() >= WIDE && !stretches(style);
+    let has_below = below.height() >= 1.0;
+    let has_history = full.width() >= WIDE && !stretches(style) && !has_below;
     let tile = if has_history {
         full.with_max_x(full.left() + DIAL)
     } else {
@@ -319,6 +350,11 @@ pub fn show(
             put(ui, place, right, detail(11.0));
             area.min.y = place.bottom();
         }
+        marks.scale(area);
+        marks.history_line(area, history, &metric, top, 1.0);
+    }
+    if has_below {
+        let area = below.with_min_y(below.top() + DIAL_GAP);
         marks.scale(area);
         marks.history_line(area, history, &metric, top, 1.0);
     }
@@ -492,7 +528,7 @@ pub fn show(
                 let right = Layout::right_to_left(Align::Center);
                 put(ui, row(22.0, 44.0), right, detail(11.0));
             }
-            let area = row(48.0, 98.0);
+            let area = row(48.0, height);
             marks.scale(area);
             if style == Gauges::HistoryBars {
                 let count = intervals(area.width(), seconds, interval);
@@ -646,10 +682,10 @@ pub fn show(
                     format!("{} {write}", tr("Write")),
                 ]
             };
-            marks.mirror(row(38.0, 80.0), &sides);
+            marks.mirror(row(38.0, height - 18.0), &sides);
             let [above, below] = texts.map(|text| RichText::new(text).size(13.0));
             put(ui, row(19.0, 37.0), left, above.color(ink));
-            put(ui, row(81.0, 98.0), left, below);
+            put(ui, row(height - 17.0, height), left, below);
         }
     }
 }
@@ -2185,6 +2221,23 @@ mod tests {
         for (point, _, _) in trail {
             assert!((point.distance(Pos2::ZERO) - 19.0).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn a_style_takes_the_height_of_a_tile_only_with_twice_the_room_that_it_needs() {
+        // The highest that a gauge of the normal size gets beside the chart, and the least of one twice as high.
+        let (single, double) = (180.0, 2.0 * HEIGHT);
+        for (style, _) in Gauges::ALL {
+            // A turbine grows by itself.
+            assert!(
+                grows(style) || height_in(style, single) < single,
+                "{style:?}"
+            );
+            let fixed = matches!(style, Gauges::None | Gauges::PulseRibbon);
+            let room = 2.0 * height(style);
+            assert_eq!(height_in(style, room) == room, !fixed, "{style:?}");
+        }
+        assert_eq!(height_in(Gauges::Bowl, double), double);
     }
 
     #[test]

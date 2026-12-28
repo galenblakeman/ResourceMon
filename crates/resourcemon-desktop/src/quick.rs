@@ -40,8 +40,11 @@ struct Menu {
     design: Design,
     /// Whether it is in the narrow column of the compact view, which has no room beside it.
     narrow: bool,
-    /// Whether gauges can have different widths.
+    /// Whether gauges can have different sizes.
     widths: bool,
+    /// Whether they are beside the chart, and above each other there, so that a size is a height.
+    beside: bool,
+    tall: bool,
     browse: Option<Browse>,
 }
 
@@ -52,8 +55,13 @@ enum Browse {
     Styles(Option<Reading>),
 }
 
+/// Where a gauge was when keys asked for its menu, until the menu opens there.
+pub fn key_id() -> Id {
+    Id::unique("quick menu key")
+}
+
 impl App {
-    /// Opens the menu after a right click in `area` that nothing else took.
+    /// Opens the menu after a right click in `area` that nothing else took, or after the keys of a gauge.
     pub fn quick_menu(&mut self, ui: &mut Ui, area: Rect) {
         let ctx = ui.ctx().clone();
         let id = Id::unique("quick menu");
@@ -66,6 +74,8 @@ impl App {
                 && ctx.layer_id_at(*at) == Some(ui.layer_id())
                 && (is_open || !Popup::is_any_open(&ctx))
         });
+        let key = ctx.data_mut(|data| data.remove_temp::<Pos2>(key_id()));
+        let at = at.or(key);
         // The tour and arranging change settings until they end.
         let busy = self.tour.is_some() || self.arranging.is_some() || dialog_open(&ctx);
         if busy || at.is_none() && !is_open {
@@ -81,12 +91,13 @@ impl App {
         }
         let design = theme::palette(ui).design;
         let narrow = self.is_column(ui);
-        // Beside the chart, all gauges are as wide.
         let placed = arrange(&before, &self.devices, &design, area.size());
         let mut menu = Menu {
             design,
             narrow,
-            widths: !narrow && !placed.side.is_beside(),
+            widths: !narrow && !placed.quantum_bank,
+            beside: placed.side.is_beside(),
+            tall: placed.stacked(),
             browse: None,
         };
         let mut after = before.clone();
@@ -163,8 +174,15 @@ impl App {
             }
         });
         if menu.widths {
-            list(ui, narrow, &tf!("Width of {name}", name), |ui| {
+            let (title, sizes) = if menu.tall {
+                (tf!("Height of {name}", name), &GaugeWidth::TALL[..])
+            } else {
+                (tf!("Width of {name}", name), &GaugeWidth::ALL[..])
+            };
+            list(ui, narrow, &title, |ui| {
+                // Beside the chart, a theme gives no gauge a size.
                 let by_theme = place == 0
+                    && !menu.beside
                     && !settings.compact
                     && follows_theme(settings, &self.devices, design);
                 let now = if by_theme {
@@ -172,9 +190,13 @@ impl App {
                 } else {
                     settings.shown_gauges[at].width
                 };
+                let now = match now {
+                    GaugeWidth::Row if menu.tall => GaugeWidth::Normal,
+                    now => now,
+                };
                 let mut width = now;
-                for (one, name) in GaugeWidth::ALL {
-                    choice(ui, &mut width, one, tr(name));
+                for (one, name) in sizes {
+                    choice(ui, &mut width, *one, tr(name));
                 }
                 if width != now {
                     settings.shown_gauges[at].width = width;
@@ -183,6 +205,17 @@ impl App {
                     }
                 }
             });
+            // The first one always begins a row, and beside the chart there are no rows to begin.
+            if place > 0 && !menu.beside {
+                let label = tf!("Begin a new row with {name}", name);
+                let new_row = &mut settings.shown_gauges[at].new_row;
+                if ui.checkbox(new_row, label).clicked() {
+                    if !settings.compact {
+                        settle(settings, &self.devices, design);
+                    }
+                    ui.close();
+                }
+            }
         }
         let remove = Button::new(tf!("Remove {name}", name));
         // Without any, all would return.

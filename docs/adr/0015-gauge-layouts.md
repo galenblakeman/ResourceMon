@@ -32,7 +32,10 @@ There is no free canvas. Gauges keep an order, and rows are filled from it, so n
 
 ### Rules for a column, at the left, at the right or at both sides
 
-1. It is 172 points wide, which leaves room for every style in every kind of frame. Every gauge has the same size there.
+1. It is 172 points wide, which leaves room for every style in every kind of frame. A gauge that is twice as wide at the top
+   is twice as high there: it has two of the places that share the height, with its history below its drawing, or a higher
+   history if that is its drawing. In two columns it has both instead, as one with a row of its own has. A new row counts
+   for nothing there. Where the window is too low for these sizes, all gauges have the same until it is higher.
 2. The gauges share the height, up to 140 points each. The drawings keep their height of 98 or 116 points, in the middle.
    Turbine can grow. If all gauges have it, they share the height up to 270 points each.
 3. If they are too many for one column at the left or at the right, there are two. All 12 fit in a window of the usual size, but not beside the blocks

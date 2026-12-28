@@ -2130,9 +2130,13 @@ mod tests {
     }
 
     #[test]
-    fn gauges_get_a_width_and_a_row_in_preferences_and_keep_them() {
+    fn gauges_keep_a_width_and_a_row_and_preferences_show_them() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.set_size(Vec2::new(1_200.0, 1_400.0));
+        let gauges = &mut harness.state_mut().store.settings.shown_gauges;
+        gauges[0].width = GaugeWidth::Row;
+        let mut network = gauges.iter_mut().filter(|gauge| gauge.reading == "network");
+        network.next().unwrap().new_row = true;
         harness
             .state_mut()
             .open_preferences()
@@ -2140,18 +2144,10 @@ mod tests {
         harness.run();
         harness.get_all_by_label("Gauges").last().unwrap().click();
         harness.run();
-        harness.get_by_label("At the top. Rows of gauges: CPU, Memory, Disk (C:), Network, GPU");
-        harness.get_by_label("Width of CPU: Normal width").click();
-        harness.run();
-        harness.get_by_label("A row of its own").click();
-        harness.run();
-        harness.get_by_label("Width of CPU: A row of its own");
-        harness.get_by_label("Begin a new row with Network").click();
-        harness.run();
-        // The first gauge begins a row anyway.
-        harness.get_by_label("Begin a new row with CPU").click();
-        harness.run();
         harness.get_by_label("At the top. Rows of gauges: CPU; Memory, Disk (C:); Network, GPU");
+        // They are chosen at the gauges, not here.
+        assert!(harness.query_by_label_contains("Width of ").is_none());
+        assert!(harness.query_by_label_contains("Begin a new row").is_none());
         harness.get_by_label("Save").click();
         harness.run();
         let settings = &harness.state().store.settings;
@@ -2297,6 +2293,12 @@ mod tests {
         let cells = &harness.state().gauge_cells;
         assert!(cells[1].top() >= cells[0].bottom());
 
+        let disk = cells[2].center();
+        right_click(&mut harness, disk);
+        choose(&mut harness, &["Begin a new row with Disk (C:)"]);
+        assert!(harness.state().store.settings.shown_gauges[2].new_row);
+        harness.state_mut().store.settings.shown_gauges[2].new_row = false;
+
         right_click(&mut harness, cpu);
         choose(&mut harness, &["Remove CPU"]);
         assert_eq!(drawn(&harness), ["memory", "disk", "network", "gpu"]);
@@ -2305,6 +2307,28 @@ mod tests {
         right_click(&mut harness, first);
         choose(&mut harness, &["Gauge style", "Sync gauges"]);
         assert_eq!(styles(&harness), [Gauges::Bowl; 4]);
+    }
+
+    #[test]
+    fn keys_open_the_menu_of_a_gauge_and_choose_in_it() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.state_mut().store.settings.gauge_side = GaugeSide::Top;
+        harness.run_steps(3);
+        harness.get_by_label("Menu of Memory").focus();
+        harness.run_steps(2);
+        harness.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+        harness.run_steps(4);
+        harness.get_by_label("Remove Memory");
+        // The first arrow is at the first item.
+        harness.key_press(Key::ArrowDown);
+        harness.run_steps(4);
+        assert!(harness.get_by_label("Style of Memory").is_focused());
+        harness.get_by_label("Begin a new row with Memory").focus();
+        harness.run_steps(2);
+        harness.key_press(Key::Space);
+        harness.run_steps(4);
+        assert!(harness.state().store.settings.shown_gauges[1].new_row);
+        assert!(!egui::Popup::is_any_open(&harness.ctx));
     }
 
     #[test]
@@ -2891,7 +2915,7 @@ mod tests {
         view(&mut harness, "Compact view");
         assert!(harness.query_by_label("alpha").is_none());
         assert!(harness.query_by_label("File").is_some());
-        assert!(harness.query_by_label_contains("CPU").is_some());
+        assert!(harness.query_by_label("Menu of CPU").is_some());
         let height = harness.state().compact_height.unwrap();
         assert!((100.0..220.0).contains(&height), "{height}");
         assert!(harness.state().store.settings.compact);

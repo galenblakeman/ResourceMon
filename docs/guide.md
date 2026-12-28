@@ -75,8 +75,10 @@ be up to 12, such as the temperature of the CPU, the memory of the GPU or the po
 
 Drag a gauge in that list by its dots or its name to move it, or use its arrows. Escape during a drag puts it back.
 
-Two more buttons there set how wide a gauge is, up to a row of its own, and begin a new row with it. The picture above the
-list shows the rows. Where a window has no room for them, the gauges arrange themselves until it is larger.
+A right click on a gauge sets how wide it is, up to a row of its own, and begins a new row with it. Beside the chart, a
+gauge can be twice as high instead, with its history below it. With the keyboard, move to the gauge with Tab and press
+Enter or Shift+F10. The picture above the list in Preferences shows the rows. Where a window has no room for them, the
+gauges arrange themselves until it is larger.
 
 "Position of the gauges" puts them at the top, at the bottom, or beside the chart: at the left, at the right, or at
 both sides, with the first half of them at the left. Some themes have a place of their own for them, which "theme

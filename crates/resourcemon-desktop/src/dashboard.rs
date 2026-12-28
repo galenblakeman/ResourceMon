@@ -329,6 +329,29 @@ impl App {
                 }
             });
         });
+        // A stop for Tab, where keys open the menu of a right click. Without clicks, so that hints and drags stay.
+        if self.arranging.is_none() {
+            let area = tile.response.rect;
+            let id = egui::Id::unique(("gauge menu", gauge.0.key()));
+            let stop = column.interact(area, id, Sense::focusable_noninteractive());
+            let label = tf!("Menu of {name}", name = gauge.0.name(devices));
+            stop.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+            if stop.has_focus() {
+                let line = Stroke::new(1.0, palette.accent);
+                let inside = egui::StrokeKind::Inside;
+                let painter = column.painter();
+                painter.rect_stroke(area.shrink(1.0), palette.corners(4), line, inside);
+                let asked = column.input_mut(|input| {
+                    input.consume_key(Modifiers::NONE, Key::Enter)
+                        || input.consume_key(Modifiers::SHIFT, Key::F10)
+                });
+                if asked {
+                    // The arrows then begin at the first item of the menu.
+                    stop.surrender_focus();
+                    column.data_mut(|data| data.insert_temp(crate::quick::key_id(), area.center()));
+                }
+            }
+        }
         if let Some((corners, fill)) = look {
             let panel = panel.unwrap_or(tile.response.rect).shrink2(vec2(3.0, 2.0));
             let line = Stroke::new(1.0, palette.border);
@@ -451,7 +474,10 @@ impl App {
         };
         let mut shown = shown.into_iter().skip(before);
         let mut top = area.top();
-        for row in &placed.rows[rows] {
+        let place = tall;
+        for (row, places) in placed.rows[rows.clone()].iter().zip(&placed.places[rows]) {
+            // Twice as high, a gauge has two places.
+            let tall = place * *places as f32;
             let mut left = area.left();
             for (index, (part, gauge)) in row.iter().zip(shown.by_ref()).enumerate() {
                 let wide = area.width() * part;
@@ -1311,6 +1337,8 @@ pub struct Arranged {
     pub side: GaugeSide,
     /// The parts of the width that the gauges of each row take.
     pub rows: Vec<Vec<f32>>,
+    /// How many places of the height each row takes: two for a gauge that is twice as high beside the chart.
+    pub places: Vec<usize>,
     /// How many of the rows are at the left of the chart and the lists. The others are at the right.
     pub left: usize,
     /// Whether the rows are those of the user or of the theme, and not automatic.
@@ -1325,10 +1353,23 @@ impl Arranged {
         [0..self.left, self.left..self.rows.len()]
     }
 
-    /// The most rows that are above each other, which all sides are divided by.
+    /// The most places that are above each other, which all sides are divided by.
     pub fn highest(&self) -> usize {
-        let [left, right] = self.sides();
-        left.len().max(right.len())
+        let [left, right] = self
+            .sides()
+            .map(|rows| self.places[rows].iter().sum::<usize>());
+        left.max(right)
+    }
+
+    /// How many gauges of the normal size are beside each other.
+    pub fn columns(&self) -> usize {
+        let beside = |row: &Vec<f32>| (row.len() as f32 / row.iter().sum::<f32>()).round() as usize;
+        self.rows.iter().map(beside).max().unwrap_or(0)
+    }
+
+    /// Whether the gauges are above each other beside the chart, where one can be twice as high instead of as wide.
+    pub fn stacked(&self) -> bool {
+        self.side.is_beside() && !self.quantum_bank && self.columns() == 1
     }
 
     /// The width of the gauges at the left and at the right of the chart and the lists.
@@ -1338,7 +1379,7 @@ impl Arranged {
         } else {
             COLUMN
         };
-        let columns = self.rows.first().map_or(0, Vec::len) as f32;
+        let columns = self.columns() as f32;
         let wide = |rows: Range<usize>| {
             if rows.is_empty() {
                 0.0
@@ -1383,6 +1424,7 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
             return Arranged {
                 side,
                 rows: vec![parts],
+                places: vec![1],
                 left: 1,
                 own: false,
                 quantum_bank: true,
@@ -1395,6 +1437,7 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
             return Arranged {
                 side,
                 rows,
+                places: vec![1; count],
                 left,
                 own,
                 quantum_bank: false,
@@ -1404,37 +1447,46 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
         let at_left = settings.at_left(devices);
         let least = if both { 2 } else { 1 };
         let most = if settings.compact { 0 } else { 2 };
-        for columns in least..=most {
-            let rest = window.with_min_x(columns as f32 * COLUMN);
-            let wide = if design.has_rail() {
-                rail::place(rest, true).is_some()
-            } else {
-                rest.width() >= MIN_WINDOW[0]
-            };
-            let tallest = if both {
-                at_left.max(count - at_left)
-            } else {
-                count.div_ceil(columns)
-            };
-            if wide && tallest as f32 * high <= room.y {
+        // The sizes of the user count where there is room for them.
+        for sized in [true, false] {
+            for columns in least..=most {
+                let rest = window.with_min_x(columns as f32 * COLUMN);
+                let wide = if design.has_rail() {
+                    rail::place(rest, true).is_some()
+                } else {
+                    rest.width() >= MIN_WINDOW[0]
+                };
                 // Two columns are at both sides, or beside each other at one.
-                let columns = if both { 1 } else { columns };
-                let rows = drawn.chunks(columns);
-                let rows = rows.map(|row| vec![1.0 / columns as f32; row.len()]);
-                let rows: Vec<_> = rows.collect();
+                let single = both || columns == 1;
+                let rows = if single {
+                    vec![vec![1.0]; count]
+                } else {
+                    pairs(&drawn, sized)
+                };
+                let places = |(_, gauge): &(Reading, ShownGauge)| {
+                    1 + usize::from(sized && gauge.width == GaugeWidth::Double)
+                };
+                let places = if single {
+                    drawn.iter().map(places).collect()
+                } else {
+                    vec![1; rows.len()]
+                };
                 let left = match side {
                     GaugeSide::Both => at_left,
                     GaugeSide::Right => 0,
                     _ => rows.len(),
                 };
-                let own = false;
-                return Arranged {
+                let placed = Arranged {
                     side,
                     rows,
+                    places,
                     left,
-                    own,
+                    own: false,
                     quantum_bank: false,
                 };
+                if wide && placed.highest() as f32 * high <= room.y {
+                    return placed;
+                }
             }
         }
         side = GaugeSide::Top;
@@ -1468,11 +1520,25 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
     let left = 0;
     Arranged {
         side,
+        places: vec![1; rows.len()],
         rows,
         left,
         own,
         quantum_bank: false,
     }
+}
+
+/// The rows of two columns beside the chart. With `sized`, a gauge that is not of the normal width has both.
+fn pairs(drawn: &[(Reading, ShownGauge)], sized: bool) -> Vec<Vec<f32>> {
+    let mut rows: Vec<Vec<f32>> = Vec::new();
+    for (_, gauge) in drawn {
+        let whole = sized && gauge.width != GaugeWidth::Normal;
+        match rows.last_mut() {
+            Some(row) if !whole && *row == [0.5] => row.push(0.5),
+            _ => rows.push(vec![if whole { 1.0 } else { 0.5 }]),
+        }
+    }
+    rows
 }
 
 /// The rows that the user chose, if any. A row is full when `fit` gauges of the normal width are in it, and those in it
@@ -1793,6 +1859,43 @@ mod tests {
         settings.shown_gauges.truncate(1);
         let placed = at(&settings, &Design::PLAIN, 1_000.0, 824.0);
         assert_eq!(placed.beside(), [COLUMN, 0.0]);
+    }
+
+    #[test]
+    fn a_double_gauge_is_twice_as_high_beside_the_chart_where_there_is_room() {
+        let devices = Devices::default();
+        let mut settings = Settings {
+            gauge_side: GaugeSide::Left,
+            ..Default::default()
+        };
+        settings.shown_gauges[1].width = GaugeWidth::Double;
+        let at = |settings: &Settings, wide, high| {
+            arrange(settings, &devices, &Design::PLAIN, vec2(wide, high))
+        };
+        // Five gauges in six places, each 106 points high.
+        let placed = at(&settings, 1_000.0, 636.0);
+        assert_eq!(placed.places, [1, 2, 1, 1, 1]);
+        assert_eq!((placed.highest(), placed.stacked()), (6, true));
+        assert_eq!(placed.beside(), [COLUMN, 0.0]);
+        // Too low for that, it has both of two columns instead.
+        let placed = at(&settings, 1_000.0, 635.0);
+        assert_eq!(
+            placed.rows,
+            [vec![0.5], vec![1.0], vec![0.5, 0.5], vec![0.5]]
+        );
+        assert_eq!((placed.highest(), placed.stacked()), (4, false));
+        assert_eq!(placed.beside(), [2.0 * COLUMN, 0.0]);
+        // Without room for a second column, all are as high.
+        let placed = at(&settings, 2.0 * COLUMN + MIN_WINDOW[0] - 1.0, 635.0);
+        assert_eq!(
+            (placed.side, &placed.places),
+            (GaugeSide::Left, &vec![1; 5])
+        );
+        // At both sides, the higher side counts.
+        settings.gauge_side = GaugeSide::Both;
+        let placed = at(&settings, 1_000.0, 424.0);
+        assert_eq!((placed.left, placed.highest()), (3, 4));
+        assert_eq!(at(&settings, 1_000.0, 423.0).highest(), 3);
     }
 
     #[test]

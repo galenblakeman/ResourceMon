@@ -16,6 +16,17 @@ longer a prototype. The [parity checklist](parity.md) shows each feature.
 
 Not done: new pictures for [themes](../themes.md) and the README, which still show the old colors.
 
+## Twice as high beside the chart · 28 December 2026
+
+- A gauge that is twice as wide at the top or bottom is twice as high at the left, at the right and at both sides. Its drawing
+  keeps its height and has the history of its reading below it. History line, History bars, History backdrop, Mirror and
+  Light trail grow instead. In two columns at one side, such a gauge and one with a row of its own have both columns.
+- The menu of a right click and Preferences say "Height" and "Twice as high" there. Where the window is too low for it, all
+  gauges are as high until it is higher.
+
+Not done: the compact column, where all gauges stay as high. The edge of a gauge cannot be dragged to change its height.
+At both sides, the half at the left is counted in gauges, not in places. Not looked at in the app: each style twice as high.
+
 ## Wide gauges use their width · 28 December 2026
 
 Every style was looked at twice as wide and in a row of its own. Before, 20 of the 31 only had empty space around them.

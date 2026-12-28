@@ -40,8 +40,8 @@ use crate::{
     picture, pictures,
     resources::{Devices, Resource},
     settings::{
-        self, ChartPalette, GaugeSide, GaugeWidth, Gauges, MAX_GAUGES, Monitoring, NO_DISK,
-        Settings, ShownGauge, StartView, Theme,
+        self, ChartPalette, GaugeSide, Gauges, MAX_GAUGES, Monitoring, NO_DISK, Settings,
+        ShownGauge, StartView, Theme,
     },
     styles::{Example, Styles},
     theme::{self, Palette},
@@ -1189,9 +1189,8 @@ impl Preferences {
             .filter_map(|(at, gauge)| Some((at, Reading::find(&gauge.reading).filter(here)?)))
             .collect();
         let (mut swap, mut remove, mut browse) = (None, None, None);
-        let mut placed = None;
         // The buttons of a row, with its style where that is its own.
-        let buttons = if own_styles { 386.0 } else { 206.0 };
+        let buttons = if own_styles { 288.0 } else { 108.0 };
         let palette = theme::palette(ui);
         let mut dragging = false;
         for (row, (at, reading)) in rows.iter().enumerate() {
@@ -1248,12 +1247,6 @@ impl Preferences {
                     if button(last.is_some(), tf!("Move {name} up", name), pictures::up) {
                         swap = last.map(|last| (*at, last));
                     }
-                    let gauge = &gauges[*at];
-                    let (mut width, mut new_row) = (gauge.width, gauge.new_row);
-                    place_in_row(ui, &name, &mut width, &mut new_row, row == 0);
-                    if (width, new_row) != (gauge.width, gauge.new_row) {
-                        placed = Some((*at, width, new_row));
-                    }
                     if own_styles {
                         let style = gauges[*at].style;
                         let shown = match style {
@@ -1308,9 +1301,6 @@ impl Preferences {
             gauges.swap(one, other);
             // A quick drag passes more than one row.
             ui.ctx().request_repaint();
-        }
-        if let Some((at, width, new_row)) = placed {
-            (gauges[at].width, gauges[at].new_row) = (width, new_row);
         }
         if let Some(at) = remove {
             self.draft.remove_gauge(at);
@@ -1917,29 +1907,6 @@ fn device(
     });
 }
 
-/// The buttons for the width of a gauge and for a new row, from right to left. The `first` one always begins a row.
-fn place_in_row(ui: &mut Ui, name: &str, width: &mut GaugeWidth, new_row: &mut bool, first: bool) {
-    let label = tf!("Begin a new row with {name}", name);
-    ui.add_enabled_ui(!first, |ui| {
-        let on = *new_row && !first;
-        let button = picture_button(ui, &label, pictures::new_row, [true, false, on]);
-        button.widget_info(|| WidgetInfo::selected(Role::CheckBox, !first, on, &label));
-        *new_row ^= button.clicked();
-    });
-    let label = format!("{}: {}", tf!("Width of {name}", name), tr(width.name()));
-    let draw = match width {
-        GaugeWidth::Normal => pictures::normal_width,
-        GaugeWidth::Double => pictures::double_width,
-        GaugeWidth::Row => pictures::whole_row,
-    };
-    let button = picture_button(ui, &label, draw, [true, true, *width != GaugeWidth::Normal]);
-    egui::Popup::menu(&button).show(|ui| {
-        for (one, name) in GaugeWidth::ALL {
-            ui.selectable_value(width, one, tr(name));
-        }
-    });
-}
-
 /// What a theme changes besides colors, which is nothing where the system asks for high contrast.
 fn design_of(ui: &Ui, theme: Theme) -> &'static Design {
     if theme::high_contrast(ui.ctx()) {
@@ -2042,7 +2009,7 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
         }
     };
     response.widget_info(|| WidgetInfo::labeled(Role::Image, true, &spoken));
-    let columns = placed.rows.first().map_or(1, Vec::len) as f32;
+    let columns = placed.columns() as f32;
     // The gauges at the left and at the right have an area each. A strip needs only one.
     let sides = placed.sides();
     let (gauges, rest) = if beside {
@@ -2082,7 +2049,10 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
     }
     for (gauges, rows) in gauges.into_iter().zip(sides) {
         let mut top = gauges.top();
-        for (parts, names) in placed.rows[rows.clone()].iter().zip(&named[rows]) {
+        let places = placed.places[rows.clone()].iter();
+        let rows = placed.rows[rows.clone()].iter().zip(&named[rows]);
+        for ((parts, names), places) in rows.zip(places) {
+            let tall = tall * *places as f32;
             let mut left = gauges.left();
             for (part, name) in parts.iter().zip(names) {
                 let size = vec2(gauges.width() * part, tall);
@@ -2095,7 +2065,7 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
     }
     if beside && others {
         let about = tr(
-            "At the left and at the right, all gauges have the same size, and their details only show when you point at them.",
+            "At the left and at the right, a gauge can be twice as high, and the details of the gauges only show when you point at them.",
         );
         note(ui, about);
     }

@@ -43,6 +43,8 @@ const TURBINE: f32 = 35.0;
 const CORES: usize = 256;
 /// From this height on, a turbine is as large as its tile, with the value below it.
 const LARGE: f32 = 172.0;
+/// The narrow Quantum instruments put the reading above the beam when they have a tall panel.
+const TALL_COLUMN: f32 = 300.0;
 /// Narrower tiles have no room beside a drawing.
 pub const NARROW: f32 = 130.0;
 /// From this width on, a drawing that does not stretch has its history beside it, and a light trail is a straight line.
@@ -104,7 +106,12 @@ fn stretches(style: Gauges) -> bool {
 pub fn height(style: Gauges) -> f32 {
     if matches!(
         style,
-        Gauges::Rings | Gauges::Vector | Gauges::Vu | Gauges::Reactor | Gauges::QuantumColumn
+        Gauges::Rings
+            | Gauges::Vector
+            | Gauges::Vu
+            | Gauges::Reactor
+            | Gauges::QuantumColumn
+            | Gauges::PulseRibbon
     ) {
         RINGS
     } else {
@@ -119,7 +126,11 @@ pub fn grows(style: Gauges) -> bool {
 
 /// The height of a style in a tile that has `room`.
 pub fn height_in(style: Gauges, room: f32) -> f32 {
-    if grows(style) && room >= LARGE {
+    if style == Gauges::PulseRibbon {
+        room.clamp(RINGS, 172.0)
+    } else if (grows(style) && room >= LARGE)
+        || (style == Gauges::QuantumColumn && room >= TALL_COLUMN)
+    {
         room
     } else {
         height(style)
@@ -167,6 +178,9 @@ pub fn show(
     let color = alert.unwrap_or(gauge.color);
     // Of a number beside a drawing that already has the color.
     let ink = alert.unwrap_or(palette.text);
+    let limits = value.zip(gauge.strain).map(|(value, strain)| {
+        [Alert::WARNING, Alert::CRITICAL].map(|limit| ((value - strain + limit) / top) as f32)
+    });
     let marks = Marks {
         painter: ui.painter().clone(),
         fill: color,
@@ -180,6 +194,7 @@ pub fn show(
         aurora: aurora(&palette, alert),
         value: value.map(level),
         peak: peak.map(level),
+        limits,
     };
 
     let mut style = style.or(palette.design.gauges);
@@ -217,6 +232,25 @@ pub fn show(
     let centered = Layout::centered_and_justified(eframe::egui::Direction::LeftToRight);
     let name = RichText::new(&gauge.name).color(gauge.color);
     let detail = |size: f32| RichText::new(&gauge.detail).size(size);
+    let detail_lines = |ui: &mut Ui, area: Rect, layout: Layout| {
+        let pair = gauge
+            .detail
+            .split_once(" · ")
+            .map(|(one, two)| (one.to_owned(), two))
+            .or_else(|| {
+                gauge
+                    .detail
+                    .split_once(" / ")
+                    .map(|(one, two)| (format!("{one} /"), two))
+            });
+        if let Some((one, two)) = pair {
+            let (above, below) = area.split_top_bottom_at_y(area.center().y);
+            put(ui, above, layout, RichText::new(one).size(11.0));
+            put(ui, below, layout, RichText::new(two).size(11.0));
+        } else {
+            put(ui, area, layout, detail(11.0));
+        }
+    };
     let number = |ui: &Ui, width: f32, size: [f32; 2], color: Color32| {
         fitted(ui, &gauge.text, gauge.unit, width, size, color)
     };
@@ -240,7 +274,7 @@ pub fn show(
         }
         title
     };
-    let peak_beside = |ui: &mut Ui, title: Rect| {
+    let peak_beside = |ui: &mut Ui, title: Rect, space: Rect| {
         if let Some((_, sample)) = highest.filter(|_| full.width() >= NARROW) {
             let text = (gauge.peak_text)(sample);
             let font = TextStyle::Small.resolve(ui.style());
@@ -248,12 +282,12 @@ pub fn show(
                 .painter()
                 .layout_no_wrap(text.clone(), font, palette.weak);
             // Names are longer in some languages.
-            if title.right() + wide.size().x + 20.0 > full.right() {
+            if title.right() + wide.size().x + 20.0 > space.right() {
                 return;
             }
             let text = RichText::new(text).small().weak();
             let right = Layout::right_to_left(Align::Center);
-            let place = put(ui, top_row, right, text);
+            let place = put(ui, space, right, text);
             peak_icon(
                 ui.painter(),
                 place.left_center() - vec2(9.0, 0.0),
@@ -264,7 +298,7 @@ pub fn show(
 
     let header_with_peak = |ui: &mut Ui| {
         let title = header(ui, 0.0);
-        peak_beside(ui, title);
+        peak_beside(ui, title, top_row);
     };
 
     // The value and what is below it, beside a drawing that is `indent` wide.
@@ -290,28 +324,109 @@ pub fn show(
     }
 
     match style {
+        Gauges::QuantumColumn if height >= TALL_COLUMN => {
+            header(ui, 0.0);
+            let text = number(ui, tile.width(), [25.0, 14.0], ink);
+            put(ui, row(20.0, 50.0), centered, text);
+            if let Some((_, sample)) = highest {
+                let peak = RichText::new((gauge.peak_text)(sample)).size(10.0).weak();
+                let place = put(ui, row(51.0, 67.0), centered, peak);
+                if place.left() - tile.left() >= 17.0 {
+                    peak_icon(
+                        ui.painter(),
+                        place.left_center() - vec2(9.0, 0.0),
+                        palette.weak,
+                    );
+                }
+            }
+            let ends = [74.0, height - 65.0];
+            let scale = |value| {
+                RichText::new(format::short(gauge.unit.text(value)))
+                    .size(10.0)
+                    .weak()
+            };
+            put(ui, row(ends[0], ends[0] + 12.0), centered, scale(top));
+            let marker = value.map(|value| format::short(gauge.unit.text(value)));
+            marks.quantum_column(row(ends[0] + 14.0, ends[1] - 4.0), marker.as_deref());
+            put(ui, row(ends[1], ends[1] + 14.0), centered, scale(0.0));
+            detail_lines(ui, row(height - 43.0, height - 5.0), centered);
+        }
+        Gauges::QuantumColumn if tile.width() < NARROW => {
+            header(ui, 0.0);
+            let text = number(ui, tile.width(), [24.0, 14.0], ink);
+            put(ui, row(18.0, 46.0), centered, text);
+            let area = row(46.0, 88.0);
+            let size = vec2(area.width().min(51.0), area.height());
+            marks.quantum_column(Rect::from_center_size(area.center(), size), None);
+            detail_lines(ui, row(88.0, 116.0), centered);
+        }
         Gauges::QuantumColumn => {
             header_with_peak(ui);
             let instrument = row(22.0, 94.0).with_max_x(tile.left() + 56.0);
-            marks.quantum_column(instrument);
+            marks.quantum_column(instrument, None);
             let beside = row(28.0, 68.0).with_min_x(tile.left() + 66.0);
             let text = number(ui, beside.width(), [27.0, 15.0], ink);
             put(ui, beside, left, text);
             put(ui, row(98.0, 116.0), left, detail(12.0));
         }
+        Gauges::VectorCells if tile.width() >= 425.0 => {
+            let divider = tile.left() + 168.0;
+            let text_box = |top, bottom| row(top, bottom).with_max_x(divider - 12.0);
+            let title = header(ui, 0.0);
+            peak_beside(ui, title, text_box(0.0, 18.0));
+            let value_box = text_box(20.0, 62.0);
+            let text = number(ui, value_box.width(), [34.0, 18.0], ink);
+            put(ui, value_box, left, text);
+            put(ui, text_box(64.0, 84.0), left, detail(12.0));
+            marks.painter.vline(
+                divider,
+                row(10.0, 88.0).y_range(),
+                Stroke::new(1.0, palette.border),
+            );
+            marks.vector_cells(row(14.0, 84.0).with_min_x(divider + 14.0), true);
+        }
         Gauges::VectorCells => {
             header_with_peak(ui);
             let text = number(ui, tile.width(), [24.0, 14.0], ink);
             put(ui, row(20.0, 50.0), left, text);
-            marks.vector_cells(row(54.0, 79.0));
-            put(ui, row(82.0, 98.0), left, detail(12.0));
+            put(ui, row(50.0, 67.0), left, detail(12.0));
+            marks.vector_cells(row(70.0, 98.0), false);
         }
         Gauges::PulseRibbon => {
             header_with_peak(ui);
-            let text = number(ui, tile.width(), [24.0, 14.0], ink);
-            put(ui, row(20.0, 49.0), left, text);
-            marks.pulse_ribbon(row(51.0, 82.0));
-            put(ui, row(82.0, 98.0), left, detail(12.0));
+            let text = number(ui, tile.width(), [27.0, 14.0], ink);
+            let ribbon_top = if tile.width() < 105.0 {
+                put(ui, row(18.0, 44.0), left, text);
+                detail_lines(ui, row(44.0, 70.0), left);
+                71.0
+            } else {
+                put(ui, row(20.0, 49.0), left, text);
+                put(ui, row(49.0, 66.0), left, detail(12.0));
+                67.0
+            };
+            let scale = height - 17.0;
+            marks.pulse_ribbon(row(ribbon_top, scale - 4.0));
+            marks.calibration(row(scale, scale + 5.0));
+            let label = |value| {
+                RichText::new(format::short(gauge.unit.text(value)))
+                    .size(10.0)
+                    .weak()
+            };
+            let ends = row(scale + 5.0, height);
+            let zero = put(ui, ends, left, label(0.0));
+            let high = label(top);
+            let width = ui
+                .painter()
+                .layout_no_wrap(
+                    format::short(gauge.unit.text(top)),
+                    FontId::proportional(10.0),
+                    palette.weak,
+                )
+                .size()
+                .x;
+            if zero.right() + width + 6.0 <= ends.right() {
+                put(ui, ends, Layout::right_to_left(Align::Center), high);
+            }
         }
         Gauges::Vector | Gauges::Vu | Gauges::Reactor => {
             header_with_peak(ui);
@@ -352,7 +467,7 @@ pub fn show(
         }
         Gauges::LeftBar => {
             let title = header(ui, 28.0);
-            peak_beside(ui, title);
+            peak_beside(ui, title, top_row);
             labels(ui, 28.0, color);
             let rail = Rect::from_min_size(tile.min + vec2(0.0, 6.0), vec2(22.0, 76.0));
             marks.rail(rail, palette.header);
@@ -455,7 +570,7 @@ pub fn show(
         }
         Gauges::Blocks => {
             let title = header(ui, 30.0);
-            peak_beside(ui, title);
+            peak_beside(ui, title, top_row);
             labels(ui, 30.0, color);
             marks.blocks(Rect::from_min_size(tile.min, vec2(22.0, HEIGHT)));
         }
@@ -555,6 +670,16 @@ fn alert_mark(center: Pos2, critical: bool, color: Color32) -> Shape {
     };
     let corners = corners.map(|corner| center + corner).to_vec();
     Shape::convex_polygon(corners, fill, Stroke::new(1.3, color))
+}
+
+fn diamond(center: Pos2, radius: f32, fill: Color32, stroke: Stroke) -> Shape {
+    let corners = [
+        vec2(0.0, -radius),
+        vec2(radius, 0.0),
+        vec2(0.0, radius),
+        vec2(-radius, 0.0),
+    ];
+    Shape::convex_polygon(corners.map(|offset| center + offset).to_vec(), fill, stroke)
 }
 
 /// A small gauge with a mark across its arc, as in WinMon.
@@ -764,6 +889,7 @@ pub fn small(
         aurora: aurora(palette, None),
         value: Some(value),
         peak: Some(peak),
+        limits: Some([0.85, 0.95]),
         seconds: 0.0,
     };
     let count = || {
@@ -776,11 +902,11 @@ pub fn small(
     let beside = (tile.right_center(), Align2::RIGHT_CENTER, palette.text);
     let (at, align, color) = match design.gauges {
         Gauges::QuantumColumn => {
-            marks.quantum_column(tile.with_max_x(tile.left() + 42.0));
+            marks.quantum_column(tile.with_max_x(tile.left() + 42.0), None);
             (tile.right_center(), Align2::RIGHT_CENTER, palette.text)
         }
         Gauges::VectorCells => {
-            marks.vector_cells(tile.with_max_y(tile.center().y + 10.0));
+            marks.vector_cells(tile.with_max_y(tile.center().y + 10.0), false);
             (tile.center_bottom(), Align2::CENTER_BOTTOM, palette.text)
         }
         Gauges::PulseRibbon => {
@@ -869,13 +995,15 @@ struct Marks {
     aurora: [Color32; 2],
     value: Option<f32>,
     peak: Option<f32>,
+    /// Warning and critical points on this drawing's scale, where they apply.
+    limits: Option<[f32; 2]>,
     /// The time a history covers.
     seconds: f64,
 }
 
 impl Marks {
-    /// A containment column: the value is a narrow core beam, its locator is a diamond and its peak is a crossbar.
-    fn quantum_column(&self, area: Rect) {
+    /// A containment column with a glowing beam, a solid locator and a hollow peak marker beside it.
+    fn quantum_column(&self, area: Rect, label: Option<&str>) {
         let area = area.shrink2(vec2(4.0, 2.0));
         let painter = &self.painter;
         let cut = 5.0;
@@ -889,9 +1017,39 @@ impl Marks {
             area.left_bottom() - vec2(0.0, cut),
             area.left_top() + vec2(0.0, cut),
         ];
-        painter.add(Shape::closed_line(outline, Stroke::new(1.0, self.track)));
-        let center = area.center().x;
-        let at = |level: f32| area.bottom() - area.height() * level;
+        painter.add(Shape::convex_polygon(
+            outline,
+            self.behind.lerp_to_gamma(self.track, 0.12),
+            Stroke::new(1.0, self.track),
+        ));
+        let center = if label.is_some() {
+            area.left() + 14.0
+        } else {
+            area.center().x - 4.0
+        };
+        let track = area.shrink2(vec2(0.0, 6.0));
+        let at = |level: f32| track.bottom() - track.height() * level;
+        if let Some([warning, critical]) = self.limits {
+            for (from, to, color) in [
+                (warning, critical, self.warning),
+                (critical, 1.0, self.critical),
+            ] {
+                if from >= 1.0 || to <= 0.0 {
+                    continue;
+                }
+                let band = Rect::from_x_y_ranges(
+                    area.shrink2(vec2(3.0, 0.0)).x_range(),
+                    at(to.min(1.0))..=at(from.max(0.0)),
+                );
+                let painter = painter.with_clip_rect(band);
+                painter.rect_filled(band, 0.0, color.gamma_multiply(0.11));
+                for i in 0..12 {
+                    let x = band.left() - 7.0 + i as f32 * (band.width() + 7.0) / 11.0;
+                    let line = [pos2(x, band.bottom()), pos2(x + 7.0, band.top())];
+                    painter.line_segment(line, Stroke::new(0.8, color.gamma_multiply(0.62)));
+                }
+            }
+        }
         for tick in 0..=10_u8 {
             let level = f32::from(tick) / 10.0;
             let y = at(level);
@@ -903,43 +1061,93 @@ impl Marks {
             } else {
                 [pos2(area.left(), y), pos2(area.left() + long, y)]
             };
-            painter.line_segment(ends, Stroke::new(1.0, self.track));
+            let color = if major {
+                self.track.lerp_to_gamma(self.mark, 0.42)
+            } else {
+                self.track
+            };
+            painter.line_segment(ends, Stroke::new(1.0, color));
         }
-        painter.vline(center, area.y_range(), Stroke::new(1.0, self.track));
+        painter.vline(center, track.y_range(), Stroke::new(1.0, self.track));
         if let Some(value) = self.value {
             let y = at(value);
-            let beam = Rect::from_min_max(pos2(center - 2.0, y), pos2(center + 2.0, area.bottom()));
-            painter.rect_filled(beam, 2.0, self.fill.gamma_multiply(0.8));
-            painter.vline(center, y..=area.bottom(), Stroke::new(2.0, self.fill));
-            let diamond = [
-                pos2(center, y - 5.0),
-                pos2(center + 5.0, y),
-                pos2(center, y + 5.0),
-                pos2(center - 5.0, y),
-            ];
-            self.solid(diamond.to_vec(), self.fill);
-            painter.add(Shape::closed_line(
-                diamond.to_vec(),
+            for (width, color) in chart::glow(2.2, self.fill) {
+                painter.vline(center, y..=track.bottom(), Stroke::new(width, color));
+            }
+            painter.vline(center, y..=track.bottom(), Stroke::new(2.2, self.fill));
+            painter.hline(
+                center - 10.0..=center + 10.0,
+                area.bottom() - 1.0,
+                Stroke::new(1.8, self.fill),
+            );
+            painter.add(diamond(
+                pos2(center, y),
+                4.5,
+                self.fill,
                 Stroke::new(1.0, self.mark),
             ));
+            if let Some(label) = label {
+                let galley =
+                    painter.layout_no_wrap(label.to_owned(), FontId::proportional(9.0), self.mark);
+                let size = galley.size();
+                if area.width() - (center - area.left()) >= size.x + 11.0 {
+                    let left = center + 7.0;
+                    let at = pos2(left, y - size.y * 0.5);
+                    let tag = Rect::from_min_size(at, size).expand2(vec2(2.0, 1.0));
+                    painter.rect(
+                        tag,
+                        2.0,
+                        self.behind,
+                        Stroke::new(0.8, self.fill),
+                        eframe::egui::StrokeKind::Inside,
+                    );
+                    painter.galley(at, galley, self.mark);
+                }
+            }
         }
         if let Some(peak) = self.peak {
             let y = at(peak);
-            painter.hline(center - 8.0..=center + 8.0, y, self.mark_line());
+            let marker = if label.is_some() {
+                center - 8.0
+            } else {
+                (center + 13.0).min(area.right() - 6.0)
+            };
+            let near = center + 5.0 * (marker - center).signum();
+            painter.line_segment(
+                [pos2(near, y), pos2(marker, y)],
+                Stroke::new(0.9, self.mark),
+            );
+            painter.add(diamond(
+                pos2(marker, y),
+                3.1,
+                self.behind,
+                Stroke::new(1.0, self.mark),
+            ));
         }
     }
 
     /// A shallow computation lattice whose discrete cells light in reading order.
-    fn vector_cells(&self, area: Rect) {
-        // As close to each other in a wide gauge.
-        let count = (area.width() / 22.0).round().max(15.0);
-        let pitch = area.width() / count;
-        let radius = (pitch * 0.42).min(area.height() * 0.42).max(2.5);
-        let lit = (self.value.unwrap_or(0.0) * count).ceil() as usize;
-        let peak = self
-            .peak
-            .map(|value| (value * count).ceil().max(1.0) as usize - 1);
-        let centers = (0..count as usize)
+    fn vector_cells(&self, area: Rect, branched: bool) {
+        let pitch = if branched { 25.0 } else { 13.0 };
+        let count = (area.width() / pitch).round().clamp(7.0, 48.0) as usize;
+        let pitch = area.width() / count as f32;
+        let half = vec2(pitch * 0.43, (pitch * 0.32).min(area.height() / 6.0));
+        let cell = |center: Pos2, size: Vec2| {
+            [
+                (-1.0, 0.0),
+                (-0.52, -1.0),
+                (0.52, -1.0),
+                (1.0, 0.0),
+                (0.52, 1.0),
+                (-0.52, 1.0),
+            ]
+            .map(|(x, y)| center + vec2(x * size.x, y * size.y))
+            .to_vec()
+        };
+        let slot = |level: f32| ((level * count as f32) as usize).min(count - 1);
+        let current = self.value.map(slot);
+        let peak = self.peak.map(slot);
+        let centers = (0..count)
             .map(|index| {
                 let x = area.left() + (index as f32 + 0.5) * pitch;
                 let turn = match index % 6 {
@@ -947,73 +1155,158 @@ impl Marks {
                     4 | 5 => 1.0,
                     _ => 0.0,
                 };
-                pos2(x, area.center().y + turn * radius * 0.72)
+                pos2(x, area.center().y + turn * half.y * 0.72)
             })
             .collect::<Vec<_>>();
         for pair in centers.windows(2) {
             self.painter
                 .line_segment([pair[0], pair[1]], Stroke::new(1.0, self.track));
         }
-        for (index, center) in centers.into_iter().enumerate() {
-            let shape =
-                [0, 1, 2, 3, 4, 5_u8].map(|corner| around(center, radius, f32::from(corner) / 6.0));
-            if index < lit {
-                self.solid(shape.to_vec(), self.fill.gamma_multiply(0.78));
+        if branched {
+            for (offset, direction) in [(count / 6, 1.0), (count / 2, -1.0), (count - 4, 1.0)] {
+                let start = centers[offset];
+                let end = centers[(offset + 3).min(count - 1)];
+                let one = pos2(start.x + pitch, area.center().y + direction * half.y * 2.5);
+                let two = one + vec2(pitch, 0.0);
+                self.painter.add(Shape::line(
+                    vec![start, one, two, end],
+                    Stroke::new(1.0, self.track),
+                ));
+                for center in [one, two] {
+                    self.painter.add(Shape::convex_polygon(
+                        cell(center, half * 0.78),
+                        self.behind,
+                        Stroke::new(1.0, self.track),
+                    ));
+                }
             }
-            let stroke = if Some(index) == peak {
-                Stroke::new(2.0, self.mark)
-            } else if index < lit {
-                Stroke::new(1.4, self.fill)
-            } else {
-                Stroke::new(1.0, self.track)
+        }
+        for (index, center) in centers.into_iter().enumerate() {
+            let level = (index as f32 + 0.5) / count as f32;
+            let track = match self.limits {
+                Some([_, critical]) if level >= critical => self.critical,
+                Some([warning, _]) if level >= warning => self.warning,
+                _ => self.track,
             };
-            self.painter.add(Shape::closed_line(shape.to_vec(), stroke));
+            let locator = Some(index) == current;
+            let active = current.is_some_and(|current| index < current)
+                || locator && self.value.is_some_and(|value| value > 0.0);
+            let size = if locator { half * 1.18 } else { half };
+            let fill = if active {
+                self.fill.gamma_multiply(if locator { 0.48 } else { 0.76 })
+            } else {
+                self.behind.lerp_to_gamma(track, 0.13)
+            };
+            let edge = if active || locator { self.fill } else { track };
+            let stroke = Stroke::new(if locator { 2.0 } else { 1.0 }, edge);
+            self.painter
+                .add(Shape::convex_polygon(cell(center, size), fill, stroke));
+            if Some(index) == peak && !locator {
+                let corners = cell(center, size);
+                for (one, two) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+                    let points = [one.lerp(*two, 0.12), one.lerp(*two, 0.74)];
+                    self.painter
+                        .line_segment(points, Stroke::new(1.3, self.mark));
+                }
+            } else if Some(index) == peak {
+                let center = center - vec2(0.0, size.y + 3.0);
+                self.painter.add(diamond(
+                    center,
+                    2.5,
+                    self.behind,
+                    Stroke::new(1.1, self.mark),
+                ));
+            }
         }
     }
 
     /// A folded signal ribbon whose amplitude and traveling node both carry the current reading.
     fn pulse_ribbon(&self, area: Rect) {
-        let level = self.value.unwrap_or(0.0);
-        let amplitude = area.height() * (0.12 + 0.36 * level);
-        // More of them in a wide gauge, where one would look flat.
-        let waves = (area.width() / 250.0).round().max(1.0);
+        const STEPS: u32 = 40;
+        let area = area.shrink2(vec2(5.0, 0.0));
+        let height = area.height().min(38.0);
+        let amplitude = height * (0.28 + 0.20 * self.value.unwrap_or_default());
         let at = |t: f32| {
-            let fold = (TAU * waves * t).sin() * (0.45 + 0.55 * (PI * t).sin());
+            let fold = |t: f32| {
+                let t = t.clamp(0.0, 1.0);
+                t * t * (3.0 - 2.0 * t)
+            };
+            let lift = fold((t - 0.22) / 0.40) - 0.55 * fold((t - 0.60) / 0.28);
             pos2(
                 area.left() + area.width() * t,
-                area.center().y - amplitude * fold,
+                area.bottom() - height * 0.25 - amplitude * lift,
             )
         };
-        let points = 32 * waves as usize;
-        let path = (0..=points)
-            .map(|step| at(step as f32 / points as f32))
-            .collect::<Vec<_>>();
-        self.painter
-            .add(Shape::line(path.clone(), Stroke::new(1.0, self.track)));
-        if self.value.is_some() {
-            for (width, color) in chart::glow(2.2, self.fill) {
-                self.painter
-                    .add(Shape::line(path.clone(), Stroke::new(width, color)));
+        let edges = |t: f32| {
+            let center = at(t);
+            let spread = height * (0.06 + 0.17 * (PI * t).sin().powi(2));
+            [center - vec2(0.0, spread), center + vec2(0.0, spread)]
+        };
+        let color = if self.value.is_some() {
+            self.fill
+        } else {
+            self.track
+        };
+        let mut band = Mesh::default();
+        let mut edges_above = Vec::with_capacity(STEPS as usize + 1);
+        let mut edges_below = Vec::with_capacity(STEPS as usize + 1);
+        for i in 0..=STEPS {
+            let [above, below] = edges(i as f32 / STEPS as f32);
+            edges_above.push(above);
+            edges_below.push(below);
+            band.colored_vertex(above, color.gamma_multiply(0.45));
+            band.colored_vertex(below, color.gamma_multiply(0.11));
+            if i > 0 {
+                let at = 2 * i;
+                band.add_triangle(at - 2, at - 1, at);
+                band.add_triangle(at - 1, at + 1, at);
             }
-            self.painter
-                .add(Shape::line(path, Stroke::new(2.0, self.fill)));
-            self.painter.circle_filled(at(level), 4.0, self.mark);
+        }
+        let painter = &self.painter;
+        painter.add(band);
+        painter.add(Shape::line(edges_above, Stroke::new(1.2, color)));
+        painter.add(Shape::line(
+            edges_below,
+            Stroke::new(1.0, color.gamma_multiply(0.75)),
+        ));
+        if let Some([warning, _]) = self
+            .limits
+            .filter(|[warning, _]| (0.0..1.0).contains(warning))
+        {
+            for step in 0..6 {
+                let t = warning + (1.0 - warning) * step as f32 / 6.0;
+                let [_, below] = edges(t);
+                let [above, _] = edges((t + 4.0 / area.width()).min(1.0));
+                painter.line_segment([below, above], Stroke::new(0.8, self.warning));
+            }
         }
         if let Some(peak) = self.peak {
-            self.painter
-                .circle(at(peak), 4.5, self.behind, self.mark_line());
-        }
-        let warning = area.right() - area.width() * 0.15;
-        let hatched = area.width() * 0.12;
-        let gaps = (hatched / 12.0).round().max(3.0);
-        for x in (0..=gaps as usize).map(|step| warning + step as f32 * hatched / gaps) {
-            self.painter.line_segment(
-                [
-                    pos2(x, area.top()),
-                    pos2((x + 5.0).min(area.right()), area.bottom()),
-                ],
-                Stroke::new(1.0, self.track),
+            painter.circle(
+                edges(peak)[0] - vec2(0.0, 2.0),
+                3.0,
+                self.behind,
+                Stroke::new(1.1, self.mark),
             );
+        }
+        if let Some(value) = self.value {
+            let point = at(value);
+            painter.circle_filled(point, 6.0, color.gamma_multiply(0.22));
+            painter.circle(point, 3.5, self.mark, Stroke::new(1.6, color));
+        }
+    }
+
+    fn calibration(&self, area: Rect) {
+        let area = area.shrink2(vec2(5.0, 0.0));
+        let painter = &self.painter;
+        painter.hline(
+            area.x_range(),
+            area.center().y,
+            Stroke::new(1.0, self.track),
+        );
+        for i in 0..=10 {
+            let x = area.left() + area.width() * i as f32 / 10.0;
+            let mark = if i % 5 == 0 { self.mark } else { self.track };
+            painter.vline(x, area.y_range(), Stroke::new(1.0, mark));
         }
     }
 

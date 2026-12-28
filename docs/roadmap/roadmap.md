@@ -55,6 +55,9 @@ puts containment beams at the left, Vector Cells gives the lead gauge a row of i
 Ribbons frames the chart with signal paths on both sides. Each remains available as a gauge style and chart palette in every
 theme.
 
+On 28 December the three gauges were refined against the mockups. Pulse Ribbons gained filled bands and calibrated scales,
+Vector Cells gained a branched lead instrument, and Quantum Columns gained a tall bank where there is room beside the chart.
+
 ## Event Horizon · 27 December 2026
 
 Added a double-width lead gauge, mirrored reactor meters and pulse charts to the desktop theme gallery.

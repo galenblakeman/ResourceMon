@@ -49,8 +49,12 @@ const DETAIL: f32 = 24.0;
 const DETAILS: f32 = 3.0 * DETAIL;
 /// The width of a gauge beside the chart and the lists. Every style has room in it, in every kind of frame.
 const COLUMN: f32 = 172.0;
+/// A Quantum Columns instrument in its tall, narrow bank.
+const QUANTUM_COLUMN: f32 = 80.0;
 /// The most height that such a gauge takes. Its drawing stays as high as it is elsewhere.
 const TALLEST: f32 = 140.0;
+/// The wider spacing of the two Pulse Ribbons banks.
+const PULSE_CARD: f32 = 180.0;
 /// The same where every gauge can grow with it.
 const TALLEST_GROWN: f32 = 270.0;
 /// The least width beside the names of the lists that the search needs. With less, it has a row of its own.
@@ -264,8 +268,10 @@ impl App {
     ) -> f32 {
         let palette = theme::palette(ui);
         let frames = palette.design.frames;
+        let pulse = frames == Frames::Brackets && palette.design.gauges == Gauges::PulseRibbon;
         let look = match frames {
             Frames::Cut => Some((theme::cut(10), palette.card)),
+            Frames::Brackets if pulse => Some((theme::cut(8), palette.card)),
             Frames::Wrapped if palette.design.gauges == Gauges::Vu => {
                 Some((egui::CornerRadius::same(8), palette.card))
             }
@@ -277,7 +283,15 @@ impl App {
         let (devices, history) = (&self.devices, &self.readings.history);
         let seconds = f64::from(self.store.settings.peak_minutes) * 60.0;
         let interval = self.store.settings.monitoring.interval().as_secs_f64();
-        let margin = gauge_margin(frames);
+        let margin = if pulse && place.width() >= 145.0 {
+            vec2(14.0, gauge_margin(frames).y)
+        } else if gauge.1.or(palette.design.gauges) == Gauges::QuantumColumn
+            && place.width() < 110.0
+        {
+            vec2(7.0, 9.0)
+        } else {
+            gauge_margin(frames)
+        };
         let room = panel.map_or(0.0, |panel| panel.height() - 2.0 * margin.y);
         let layout = Layout::top_down_justified(Align::LEFT);
         let column = &mut ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
@@ -318,9 +332,32 @@ impl App {
         if let Some((corners, fill)) = look {
             let panel = panel.unwrap_or(tile.response.rect).shrink2(vec2(3.0, 2.0));
             let line = Stroke::new(1.0, palette.border);
-            let inside = egui::StrokeKind::Inside;
-            let panel = egui::epaint::RectShape::new(panel, corners, fill, line, inside);
-            column.painter().set(below, panel);
+            let painter = column.painter();
+            if pulse {
+                let cut = 7.0;
+                let left = panel.left_top();
+                let right = panel.right_bottom();
+                let start = [left + vec2(0.0, cut), left + vec2(cut, 0.0)];
+                let end = [right - vec2(0.0, cut), right - vec2(cut, 0.0)];
+                let rim = [
+                    start[0],
+                    start[1],
+                    panel.right_top(),
+                    end[0],
+                    end[1],
+                    panel.left_bottom(),
+                ];
+                painter.set(below, egui::Shape::convex_polygon(rim.to_vec(), fill, line));
+                for edge in [start, end] {
+                    painter.line_segment(edge, Stroke::new(1.6, palette.accent));
+                }
+            } else {
+                let inside = egui::StrokeKind::Inside;
+                painter.set(
+                    below,
+                    egui::epaint::RectShape::new(panel, corners, fill, line, inside),
+                );
+            }
         }
         column.min_rect().bottom()
     }
@@ -395,18 +432,29 @@ impl App {
         let frames = palette.design.frames;
         let line = Stroke::new(1.0, palette.border);
         let margin = gauge_margin(frames);
-        let wide = area.width() / placed.rows.first().map_or(1, Vec::len) as f32;
         let shown = self.store.settings.gauges(&self.devices);
         let grow = shown
             .iter()
             .all(|(_, style)| gauges::grows(style.or(palette.design.gauges)));
-        let tallest = if grow { TALLEST_GROWN } else { TALLEST };
-        let tall = (area.height() / placed.highest() as f32).min(tallest);
+        let tallest =
+            if palette.design.gauges == Gauges::PulseRibbon && !self.store.settings.compact {
+                PULSE_CARD
+            } else if grow {
+                TALLEST_GROWN
+            } else {
+                TALLEST
+            };
+        let tall = if placed.quantum_bank {
+            area.height() - HEADER - FOOTER
+        } else {
+            (area.height() / placed.highest() as f32).min(tallest)
+        };
         let mut shown = shown.into_iter().skip(before);
         let mut top = area.top();
         for row in &placed.rows[rows] {
-            for (index, gauge) in shown.by_ref().take(row.len()).enumerate() {
-                let left = area.left() + index as f32 * wide;
+            let mut left = area.left();
+            for (index, (part, gauge)) in row.iter().zip(shown.by_ref()).enumerate() {
+                let wide = area.width() * part;
                 let cell = Rect::from_min_size(pos2(left, top), vec2(wide, tall));
                 let style = gauge.1.or(palette.design.gauges);
                 let high = gauges::height_in(style, tall - 2.0 * margin.y) + 2.0 * margin.y;
@@ -416,6 +464,7 @@ impl App {
                 if frames == Frames::None && index > 0 {
                     ui.painter().vline(left, cell.y_range(), line);
                 }
+                left += wide;
             }
             top += tall;
             if frames == Frames::None && top < area.bottom() - 1.0 {
@@ -1266,6 +1315,8 @@ pub struct Arranged {
     pub left: usize,
     /// Whether the rows are those of the user or of the theme, and not automatic.
     pub own: bool,
+    /// A single bank of tall, narrow Quantum Columns beside the chart.
+    pub quantum_bank: bool,
 }
 
 impl Arranged {
@@ -1282,12 +1333,17 @@ impl Arranged {
 
     /// The width of the gauges at the left and at the right of the chart and the lists.
     fn beside(&self) -> [f32; 2] {
+        let width = if self.quantum_bank {
+            QUANTUM_COLUMN
+        } else {
+            COLUMN
+        };
         let columns = self.rows.first().map_or(0, Vec::len) as f32;
         let wide = |rows: Range<usize>| {
             if rows.is_empty() {
                 0.0
             } else {
-                columns * COLUMN
+                columns * width
             }
         };
         self.sides().map(wide)
@@ -1311,6 +1367,27 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
     let window = Rect::from_min_size(egui::Pos2::ZERO, room);
     if side.is_beside() {
         let count = drawn.len();
+        if settings.gauge_side == GaugeSide::Theme
+            && !settings.compact
+            && design.gauges == Gauges::QuantumColumn
+            && (3..=6).contains(&count)
+            && styles.iter().all(|style| *style == Gauges::QuantumColumn)
+            && drawn
+                .iter()
+                .all(|(_, gauge)| gauge.width == GaugeWidth::Normal && !gauge.new_row)
+            && room.x >= MIN_WINDOW[0] + count as f32 * QUANTUM_COLUMN
+            && room.y >= 420.0
+        {
+            let mut parts = vec![1.0 / (count as f32 + 0.25); count];
+            parts[0] *= 1.25;
+            return Arranged {
+                side,
+                rows: vec![parts],
+                left: 1,
+                own: false,
+                quantum_bank: true,
+            };
+        }
         if settings.compact && count as f32 * high + title::HEIGHT <= room.y {
             let rows = vec![vec![1.0]; count];
             let left = count;
@@ -1320,6 +1397,7 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
                 rows,
                 left,
                 own,
+                quantum_bank: false,
             };
         }
         let both = side == GaugeSide::Both;
@@ -1355,6 +1433,7 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
                     rows,
                     left,
                     own,
+                    quantum_bank: false,
                 };
             }
         }
@@ -1392,6 +1471,7 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
         rows,
         left,
         own,
+        quantum_bank: false,
     }
 }
 
@@ -1654,6 +1734,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_quantum_bank_leaves_room_for_the_chart_and_follows_the_chosen_placement() {
+        use crate::settings::Theme;
+
+        let devices = Devices::default();
+        let mut settings = Settings {
+            theme: Theme::QuantumColumns,
+            gauge_side: GaugeSide::Theme,
+            ..Settings::default()
+        };
+        let design = &theme::finish(settings.theme, true).design;
+        let count = settings.drawn(&devices).len();
+        let enough = vec2(MIN_WINDOW[0] + QUANTUM_COLUMN * count as f32, 600.0);
+        let placed = arrange(&settings, &devices, design, enough);
+        assert!(placed.quantum_bank);
+        assert_eq!(counts(&placed.rows), [count]);
+        assert_eq!(placed.beside(), [QUANTUM_COLUMN * count as f32, 0.0]);
+
+        let narrow = enough - vec2(1.0, 0.0);
+        assert!(!arrange(&settings, &devices, design, narrow).quantum_bank);
+        settings.gauge_side = GaugeSide::Left;
+        assert!(!arrange(&settings, &devices, design, enough).quantum_bank);
+        settings.gauge_side = GaugeSide::Theme;
+        settings.gauges = Gauges::Needle;
+        assert!(!arrange(&settings, &devices, design, enough).quantum_bank);
     }
 
     #[test]

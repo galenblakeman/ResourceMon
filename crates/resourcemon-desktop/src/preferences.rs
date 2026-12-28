@@ -2046,7 +2046,11 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
     // The gauges at the left and at the right have an area each. A strip needs only one.
     let sides = placed.sides();
     let (gauges, rest) = if beside {
-        let wide = columns * COLUMN;
+        let wide = if placed.quantum_bank {
+            area.width() * 0.46
+        } else {
+            columns * COLUMN
+        };
         let [left, right] = sides
             .clone()
             .map(|rows| if rows.is_empty() { 0.0 } else { wide });

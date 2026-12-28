@@ -3,6 +3,14 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Event Horizon · 27 December 2026
+
+Added a double-width lead gauge, mirrored reactor meters and pulse charts to the desktop theme gallery.
+
+## Polar Vector and Studio 84 · 27 December 2026
+
+Both light themes put gauges on both sides by default. Polar Vector uses segmented arcs and Studio 84 pairs analog meters with a dark green chart.
+
 ## The first prototype
 
 | Milestone | State on 24 December 2026 |

@@ -11,7 +11,7 @@ cargo build --release; pwsh scripts/screenshots.ps1
 param(
     [string]$Exe = "$PSScriptRoot/../target/release/resourcemon-desktop.exe",
     [string]$Out = "$PSScriptRoot/../docs/images",
-    [string[]]$Themes = @('orbital', 'helix', 'photon', 'lcars', 'phosphor', 'phosphoramber', 'singularity', 'corona', 'solarstorm',
+    [string[]]$Themes = @('eventhorizon', 'orbital', 'helix', 'photon', 'lcars', 'phosphor', 'phosphoramber', 'singularity', 'corona', 'solarstorm', 'polarvector', 'studio84',
         'light', 'dark', 'candy', 'copper', 'crystal', 'evergreen', 'gunmetal', 'midnight', 'porcelain', 'prism', 'sapphire', 'slate', 'wildberry'),
     # Long enough to fill a chart of two minutes.
     [int]$Warmup = 135

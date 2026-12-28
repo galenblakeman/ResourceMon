@@ -49,15 +49,29 @@ impl Filter {
             Self::Glass => finish.glass.is_some(),
             Self::Futuristic => matches!(
                 theme,
-                Theme::Helix | Theme::Lcars | Theme::Orbital | Theme::Photon | Theme::Singularity
+                Theme::EventHorizon
+                    | Theme::PolarVector
+                    | Theme::Helix
+                    | Theme::Lcars
+                    | Theme::Orbital
+                    | Theme::Photon
+                    | Theme::Singularity
             ),
             Self::Space => matches!(
                 theme,
-                Theme::Corona | Theme::Orbital | Theme::Singularity | Theme::SolarStorm
+                Theme::EventHorizon
+                    | Theme::Corona
+                    | Theme::Orbital
+                    | Theme::Singularity
+                    | Theme::SolarStorm
             ),
             Self::Retro => matches!(
                 theme,
-                Theme::Copper | Theme::Lcars | Theme::Phosphor | Theme::PhosphorAmber
+                Theme::Studio84
+                    | Theme::Copper
+                    | Theme::Lcars
+                    | Theme::Phosphor
+                    | Theme::PhosphorAmber
             ),
         }
     }
@@ -468,14 +482,15 @@ fn picture(painter: &Painter, area: Rect, finish: &Finish, palette: &Palette) {
     }
 
     let plot = part(rest, 0.47, 0.74);
-    painter.rect_filled(plot, 0, palette.card);
+    let screen = palette.chart_surface();
+    painter.rect_filled(plot, 0, screen.card);
     palette.paint_screen(painter, plot);
     painter.hline(plot.x_range(), plot.bottom(), line);
     for (index, (resource, [level, _])) in (0_u8..).zip(LEVELS) {
         lines(painter, plot.shrink(2.0), design.lines, level, index)
             .into_iter()
             .for_each(|(points, width, faint)| {
-                let color = palette.chart.of(resource).gamma_multiply(faint);
+                let color = screen.chart.of(resource).gamma_multiply(faint);
                 painter.add(Shape::line(points, Stroke::new(width, color)));
             });
     }

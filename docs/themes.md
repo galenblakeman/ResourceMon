@@ -1,6 +1,6 @@
 # Themes
 
-All 22 themes of ResourceMon, in the groups of "Choose a theme" in the app. Choose a picture to see it full size.
+ResourceMon themes, in the groups of "Choose a theme" in the app. Choose a picture to see it full size.
 
 [Light](#light) · [Dark](#dark) · [Glass](#glass) · [Futuristic](#futuristic) · [Space](#space) · [Retro](#retro)
 
@@ -12,13 +12,14 @@ The chart palettes and gauges can be combined with every theme.
 | | |
 | --- | --- |
 | [![Light](images/theme-light.png)](images/theme-light.png) **Light** | [![Candy](images/theme-candy.png)](images/theme-candy.png) **Candy** |
-| [![Porcelain](images/theme-porcelain.png)](images/theme-porcelain.png) **Porcelain** |  |
+| [![Porcelain](images/theme-porcelain.png)](images/theme-porcelain.png) **Porcelain** | [![Polar Vector](images/theme-polarvector.png)](images/theme-polarvector.png) **Polar Vector** |
+| [![Studio 84](images/theme-studio84.png)](images/theme-studio84.png) **Studio 84** |  |
 
 [Back to the top](#themes)
 
 ## Dark
 
-All themes below are dark too.
+The Futuristic and Retro groups also include light themes.
 
 | | |
 | --- | --- |
@@ -41,6 +42,8 @@ All four are dark.
 
 ## Futuristic
 
+**Polar Vector** is a light theme with segmented arcs and triangular peak markers on both sides of a fine blue grid.
+
 | | |
 | --- | --- |
 | [![Helix](images/theme-helix.png)](images/theme-helix.png) **Helix** | [![LCARS](images/theme-lcars.png)](images/theme-lcars.png) **LCARS** |
@@ -60,6 +63,8 @@ Also in this group: [Orbital and Singularity](#futuristic).
 [Back to the top](#themes)
 
 ## Retro
+
+**Studio 84** puts analog meters on both sides of a green oscilloscope chart, with a cream background for the process table.
 
 Also in this group: [LCARS](#futuristic).
 

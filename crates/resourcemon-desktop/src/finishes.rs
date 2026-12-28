@@ -189,6 +189,7 @@ impl Lines {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
     Direct,
+    Pulse,
     /// Only level or upright.
     Steps,
     /// As columns in Small multiples, and as thicker lines elsewhere.
@@ -381,7 +382,7 @@ const AURORA: Design = Design {
     ..Design::PLAIN
 };
 
-pub static FINISHES: [Finish; 22] = [
+pub static FINISHES: [Finish; 25] = [
     Finish {
         theme: Theme::Light,
         palette: ChartPalette::Classic,
@@ -1174,6 +1175,138 @@ pub static FINISHES: [Finish; 22] = [
             ..AURORA
         },
     },
+    Finish {
+        theme: Theme::EventHorizon,
+        palette: ChartPalette::EventHorizon,
+        light: false,
+        surface: hex(0x090B18),
+        raised: hex(0x13182B),
+        chrome: hex(0x0E1021),
+        header: hex(0x1B2039),
+        plot: hex(0x060914),
+        selected: hex(0x36305C),
+        selected_text: hex(0xFFFFFF),
+        segment: hex(0x78FFE0),
+        segment_text: hex(0x04171B),
+        text: hex(0xF2F5FF),
+        muted: hex(0xADBAD7),
+        line: hex(0x354365),
+        track: hex(0x304160),
+        highlight: hex(0xB99AFF),
+        accent: Some(hex(0x78FFE0)),
+        layers: Layers::PLAIN,
+        glass: None,
+        design: Design {
+            display: Typeface::Oxanium,
+            corners: Corners::Cut,
+            gauges: Gauges::Reactor,
+            arrangement: Arrangement {
+                first: GaugeWidth::Double,
+                ..Arrangement::PLAIN
+            },
+            frames: Frames::Cut,
+            lines: Lines {
+                form: Form::Pulse,
+                guides: Guides::Crosses,
+                ends: Ends::Ring,
+                glow: true,
+                fade: true,
+                ..Lines::PLAIN
+            },
+            alert: Some(Alert {
+                warning: hex(0xFFBA55),
+                critical: hex(0xFF536F),
+                frames: true,
+            }),
+            ..Design::PLAIN
+        },
+    },
+    Finish {
+        theme: Theme::PolarVector,
+        palette: ChartPalette::PolarVector,
+        light: true,
+        surface: hex(0xF3F9FF),
+        raised: hex(0xFFFFFF),
+        chrome: hex(0xEBF5FF),
+        header: hex(0xE4F2FF),
+        plot: hex(0xFAFDFF),
+        selected: hex(0xC8E2FF),
+        selected_text: hex(0x061338),
+        segment: hex(0x094BDC),
+        segment_text: hex(0xFFFFFF),
+        text: hex(0x08183E),
+        muted: hex(0x344C70),
+        line: hex(0x83B4EA),
+        track: hex(0xB5D4F4),
+        highlight: hex(0xFFFFFF),
+        accent: Some(hex(0x094BDC)),
+        layers: Layers {
+            reflection: Reflection::Glass,
+            pattern: Pattern::None,
+            ..Layers::SHADOW
+        },
+        glass: None,
+        design: Design {
+            display: Typeface::Exo,
+            corners: Corners::Cut,
+            gauges: Gauges::Vector,
+            arrangement: Arrangement::at(GaugeSide::Both),
+            frames: Frames::Cut,
+            lines: Lines {
+                glow: false,
+                ..Lines::PLAIN
+            },
+            alert: Some(Alert {
+                warning: hex(0xA54800),
+                critical: hex(0xBB1825),
+                frames: false,
+            }),
+            ..Design::PLAIN
+        },
+    },
+    Finish {
+        theme: Theme::Studio84,
+        palette: ChartPalette::Studio84,
+        light: true,
+        surface: hex(0xF1DFC4),
+        raised: hex(0xFFF2DA),
+        chrome: hex(0xDFC49E),
+        header: hex(0xE7CEAC),
+        plot: hex(0xFAECD6),
+        selected: hex(0xE2B477),
+        selected_text: hex(0x241405),
+        segment: hex(0xAC3900),
+        segment_text: hex(0xFFFFFF),
+        text: hex(0x271809),
+        muted: hex(0x58412D),
+        line: hex(0x987854),
+        track: hex(0xC8AC84),
+        highlight: hex(0xFFF4DB),
+        accent: Some(hex(0xAC3900)),
+        layers: Layers {
+            reflection: Reflection::Metal,
+            pattern: Pattern::Grain,
+            ..Layers::SHADOW
+        },
+        glass: None,
+        design: Design {
+            display: Typeface::Antonio,
+            corners: Corners::Usual,
+            gauges: Gauges::Vu,
+            arrangement: Arrangement::at(GaugeSide::Both),
+            frames: Frames::Wrapped,
+            lines: Lines {
+                glow: true,
+                ..Lines::PLAIN
+            },
+            alert: Some(Alert {
+                warning: hex(0xA54800),
+                critical: hex(0xBB1825),
+                frames: false,
+            }),
+            ..Design::PLAIN
+        },
+    },
 ];
 
 /// Colors in WinMon's order: CPU, memory, disk, network, GPU, second disk, temperature.
@@ -1194,7 +1327,73 @@ const fn same(palette: ChartPalette, name: &'static str, colors: [Color32; 7]) -
     }
 }
 
-pub static PALETTES: [Colors; 28] = [
+pub static PALETTES: [Colors; 31] = [
+    Colors {
+        palette: ChartPalette::EventHorizon,
+        name: mark("Event Horizon"),
+        light: [
+            hex(0x007665),
+            hex(0x6930BE),
+            hex(0xAB5000),
+            hex(0x0655CA),
+            hex(0xAD2168),
+            hex(0x537113),
+            hex(0xA32432),
+        ],
+        dark: [
+            hex(0x60FFD4),
+            hex(0xBE9AFF),
+            hex(0xFFE6AC),
+            hex(0x64C6FF),
+            hex(0xFF89CA),
+            hex(0xD2F780),
+            hex(0xFFA285),
+        ],
+    },
+    Colors {
+        palette: ChartPalette::PolarVector,
+        name: mark("Polar Vector"),
+        light: [
+            hex(0x0655E5),
+            hex(0x008698),
+            hex(0x3145D4),
+            hex(0x007AA9),
+            hex(0x8132E6),
+            hex(0x2861BE),
+            hex(0xD95800),
+        ],
+        dark: [
+            hex(0x71ACFF),
+            hex(0x47E3EB),
+            hex(0xA2AFFF),
+            hex(0x62CEFF),
+            hex(0xD397FF),
+            hex(0x98CBFF),
+            hex(0xFFAD54),
+        ],
+    },
+    Colors {
+        palette: ChartPalette::Studio84,
+        name: mark("Studio 84"),
+        light: [
+            hex(0x6A310C),
+            hex(0x275A38),
+            hex(0x794015),
+            hex(0x255453),
+            hex(0x633D1D),
+            hex(0x875423),
+            hex(0xAC3900),
+        ],
+        dark: [
+            hex(0xFFCE59),
+            hex(0xA1F784),
+            hex(0xFF9764),
+            hex(0x73E1FF),
+            hex(0x84FFCF),
+            hex(0xFFC394),
+            hex(0xFFB624),
+        ],
+    },
     Colors {
         palette: ChartPalette::Classic,
         name: mark("Classic"),

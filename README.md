@@ -50,7 +50,7 @@ in every theme.
 | [![Singularity](docs/images/theme-singularity.png)](docs/images/theme-singularity.png) **Singularity** | [![Corona](docs/images/theme-corona.png)](docs/images/theme-corona.png) **Corona** |
 | [![Solar Storm](docs/images/theme-solarstorm.png)](docs/images/theme-solarstorm.png) **Solar Storm** | |
 
-**[See all 22 themes](docs/themes.md)**
+**[Browse the themes](docs/themes.md)**
 
 ## Install
 

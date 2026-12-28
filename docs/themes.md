@@ -48,6 +48,9 @@ Also in this group: [Event Horizon](#space) and [Polar Vector](#light).
 
 **Polar Vector** is a light theme with segmented arcs and triangular peak markers on both sides of a fine blue grid.
 
+**Orbital** is a precision telemetry theme. Its live chart edge, quiet warning bands and fine instrument grid distinguish
+the present from history, while each orbital gauge shows its recent trail, peak and warning sectors.
+
 | | |
 | --- | --- |
 | [![Airlock](images/theme-airlock.png)](images/theme-airlock.png) **Airlock** | [![Helix](images/theme-helix.png)](images/theme-helix.png) **Helix** |

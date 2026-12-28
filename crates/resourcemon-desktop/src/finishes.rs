@@ -867,7 +867,13 @@ pub static FINISHES: [Finish; 26] = [
             corners: Corners::Cut,
             gauges: Gauges::Orbit,
             arrangement: Arrangement::at(GaugeSide::Both),
-            lines: Lines::NAMED,
+            lines: Lines {
+                guides: Guides::Grid,
+                ends: Ends::Names,
+                glow: true,
+                fade: true,
+                ..Lines::PLAIN
+            },
             frames: Frames::Cut,
             blocks: None,
             alert: Some(Alert {

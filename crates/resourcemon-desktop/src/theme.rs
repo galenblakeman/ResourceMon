@@ -90,6 +90,8 @@ pub struct Palette {
     // A recessed screen has its own contrast requirements, separate from the table.
     scope: Option<Arc<Palette>>,
     pub instrument_grid: bool,
+    /// Whether charts and gauges use the restrained live-state language of the precision telemetry themes.
+    pub precision_telemetry: bool,
     /// Behind the contents of the other windows, which are never translucent.
     pub surface: Color32,
     pub control: Color32,
@@ -114,7 +116,7 @@ pub struct Palette {
     pub track: Color32,
     pub critical: Color32,
     /// Of a gauge that is almost full.
-    warning: Color32,
+    pub warning: Color32,
     pub hover: Color32,
     pub selected: Color32,
     pub selected_text: Color32,
@@ -182,7 +184,11 @@ impl Palette {
             pattern: None,
             picture: None,
             card: finish.plot,
-            instrument_grid: finish.theme == settings::Theme::PolarVector,
+            instrument_grid: matches!(
+                finish.theme,
+                settings::Theme::PolarVector | settings::Theme::Orbital
+            ),
+            precision_telemetry: finish.theme == settings::Theme::Orbital,
             scope: (finish.theme == settings::Theme::Studio84).then(|| {
                 let matched = named_colors(finish, ChartPalette::Theme);
                 let traces = if colors == matched {
@@ -196,6 +202,7 @@ impl Palette {
                 screen.border = Color32::from_rgb(39, 90, 49);
                 screen.weak = Color32::from_rgb(189, 234, 185);
                 screen.instrument_grid = true;
+                screen.precision_telemetry = false;
                 Arc::new(screen)
             }),
             surface: finish.surface,
@@ -242,6 +249,27 @@ impl Palette {
             Alert::CRITICAL.. => Some(self.critical),
             Alert::WARNING.. => Some(self.warning),
             _ => None,
+        }
+    }
+
+    /// Paints the warning and critical parts of a percentage scale. These are deliberately quiet until a reading
+    /// reaches them; their job is to explain the scale, not to look like an active alert.
+    pub fn paint_thresholds(&self, painter: &Painter, area: Rect) {
+        if !self.precision_telemetry {
+            return;
+        }
+        for (from, to, color) in [
+            (Alert::WARNING, Alert::CRITICAL, self.warning),
+            (Alert::CRITICAL, 100.0, self.critical),
+        ] {
+            let y = |percent: f64| area.bottom() - area.height() * (percent / 100.0) as f32;
+            let band = Rect::from_x_y_ranges(area.x_range(), y(to)..=y(from));
+            painter.rect_filled(band, 0, color.gamma_multiply(0.075));
+            painter.hline(
+                band.x_range(),
+                band.bottom(),
+                Stroke::new(0.75, color.gamma_multiply(0.35)),
+            );
         }
     }
 
@@ -352,7 +380,8 @@ impl Palette {
     pub fn paint_screen(&self, painter: &Painter, area: Rect) {
         self.paint_sky(painter, area);
         if self.layers.pattern == Pattern::Stars && !self.has_picture() {
-            self.paint_pattern(painter, area);
+            // Dense plots need the atmosphere of the star field, not every star at the strength of the window.
+            painter.extend(self.pattern_shape(area, Color32::from_white_alpha(0x58)));
         }
         let Some(screen) = self.screen.as_ref().filter(|_| !self.has_picture()) else {
             return;
@@ -432,7 +461,7 @@ impl Palette {
         }
         let Some(sheen) = self.sheen else {
             let mut shapes = vec![Shape::rect_filled(area, 0, self.header)];
-            shapes.extend(self.pattern_shape(area));
+            shapes.extend(self.pattern_shape(area, Color32::WHITE));
             return Shape::Vec(shapes);
         };
         // Metal reflects from top to bottom, glass from side to side.
@@ -449,15 +478,15 @@ impl Palette {
             mesh.add_triangle(corner + 1, corner + 2, corner + 3);
         }
         let mut shapes = vec![Shape::from(mesh)];
-        shapes.extend(self.pattern_shape(area));
+        shapes.extend(self.pattern_shape(area, Color32::WHITE));
         Shape::Vec(shapes)
     }
 
     pub fn paint_pattern(&self, painter: &Painter, area: Rect) {
-        painter.extend(self.pattern_shape(area));
+        painter.extend(self.pattern_shape(area, Color32::WHITE));
     }
 
-    fn pattern_shape(&self, area: Rect) -> Option<Shape> {
+    fn pattern_shape(&self, area: Rect, tint: Color32) -> Option<Shape> {
         let (texture, size) = self.pattern.as_ref()?;
         // Stars stay where they are in the window, or each header would begin with the same ones. In a picture of the
         // window they move with it.
@@ -468,7 +497,7 @@ impl Palette {
             Pos2::ZERO
         };
         let part = Rect::from_min_size(from, area.size() / *size);
-        Some(Shape::image(texture.id(), area, part, Color32::WHITE))
+        Some(Shape::image(texture.id(), area, part, tint))
     }
 }
 
@@ -1599,6 +1628,32 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(contrast.alert(Some(100.0)), None, "high contrast");
+    }
+
+    #[test]
+    fn orbital_alone_uses_precision_telemetry() {
+        let palette = |theme| {
+            let finish = finish(theme, false);
+            Palette::new(finish, named_colors(finish, ChartPalette::Theme), false)
+        };
+        let orbital = palette(settings::Theme::Orbital);
+        assert!(orbital.precision_telemetry);
+        assert!(orbital.instrument_grid);
+        assert!(orbital.design.lines.glow);
+        assert!(orbital.design.lines.fade);
+
+        let polar = palette(settings::Theme::PolarVector);
+        assert!(!polar.precision_telemetry);
+        assert!(polar.instrument_grid);
+
+        let porcelain = palette(settings::Theme::Porcelain);
+        assert!(!porcelain.precision_telemetry);
+        assert!(!porcelain.design.lines.glow);
+        assert!(!porcelain.design.lines.fade);
+
+        let dark = palette(settings::Theme::Dark);
+        assert!(!dark.precision_telemetry);
+        assert!(!dark.instrument_grid);
     }
 
     #[test]

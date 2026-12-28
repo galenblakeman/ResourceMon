@@ -152,6 +152,8 @@ pub fn show(
         mark: palette.text,
         behind: palette.card,
         accent: palette.accent,
+        warning: palette.warning,
+        critical: palette.critical,
         aurora: aurora(&palette, alert),
         value: value.map(level),
         peak: peak.map(level),
@@ -317,7 +319,11 @@ pub fn show(
             header_with_peak(ui);
             let center = tile.min + vec2(32.0, 52.0);
             match style {
-                Gauges::Orbit => marks.orbit(center),
+                Gauges::Orbit => {
+                    let (recent, _) = bars(history, seconds.min(30.0), &metric, 10);
+                    let recent = recent.into_iter().map(|value| value.map(level));
+                    marks.orbit(center, recent);
+                }
                 Gauges::BlackHole => marks.black_hole(center),
                 Gauges::Corona => marks.corona(center),
                 _ => marks.ribbon(center),
@@ -659,6 +665,8 @@ pub fn small(
         mark: palette.text,
         behind: palette.card,
         accent: palette.accent,
+        warning: palette.warning,
+        critical: palette.critical,
         aurora: aurora(palette, None),
         value: Some(value),
         peak: Some(peak),
@@ -678,7 +686,7 @@ pub fn small(
             (tile.center_bottom(), Align2::CENTER_BOTTOM, palette.text)
         }
         Gauges::Orbit => {
-            marks.orbit(tile.left_center() + vec2(31.0, 0.0));
+            marks.orbit(tile.left_center() + vec2(31.0, 0.0), std::iter::empty());
             beside
         }
         Gauges::BlackHole => {
@@ -750,6 +758,8 @@ struct Marks {
     /// The background of a gauge in a panel.
     behind: Color32,
     accent: Color32,
+    warning: Color32,
+    critical: Color32,
     aurora: [Color32; 2],
     value: Option<f32>,
     peak: Option<f32>,
@@ -904,19 +914,20 @@ impl Marks {
         }
     }
 
-    /// The value as a body on its way around a circle, and the peak as an empty one.
-    fn orbit(&self, center: Pos2) {
+    /// The value as a body on its way around a circle, the peak as an empty one, and the last thirty seconds as a
+    /// fading inner trail. The outer colored sectors explain where warning and critical load begin.
+    fn orbit(&self, center: Pos2, recent: impl ExactSizeIterator<Item = Option<f32>>) {
         const RADIUS: f32 = 24.0;
         let painter = &self.painter;
-        let arc = |to, width, color| {
+        let arc = |radius, from, to, width, color| {
             round(
                 center,
-                RADIUS,
-                [turn(0.0), turn(to)],
+                radius,
+                [turn(from), turn(to)],
                 Stroke::new(width, color),
             )
         };
-        painter.add(arc(1.0, 1.0, self.track));
+        painter.add(arc(RADIUS, 0.0, 1.0, 1.0, self.track));
         painter.circle_filled(center, 2.0, self.track);
         for tick in 0..=20_u8 {
             let at = turn(f32::from(tick) / 20.0);
@@ -924,12 +935,21 @@ impl Marks {
             let ends = [28.0, end].map(|radius| around(center, radius, at));
             painter.line_segment(ends, Stroke::new(1.0, self.track));
         }
+        for (from, to, color) in [(0.85, 0.95, self.warning), (0.95, 1.0, self.critical)] {
+            painter.add(arc(27.0, from, to, 1.5, color.gamma_multiply(0.55)));
+        }
+        for (point, strength, radius) in orbit_trail(center, RADIUS - 5.0, recent) {
+            painter.circle_filled(point, radius, self.fill.gamma_multiply(strength));
+        }
         if let Some(peak) = self.peak {
             let line = Stroke::new(1.5, self.mark);
             painter.circle(around(center, RADIUS, turn(peak)), 3.0, self.behind, line);
         }
         if let Some(value) = self.value {
-            painter.add(arc(value, 3.0, self.fill));
+            for (width, color) in chart::glow(3.0, self.fill) {
+                painter.add(arc(RADIUS, 0.0, value, width, color));
+            }
+            painter.add(arc(RADIUS, 0.0, value, 3.0, self.fill));
             painter.circle_filled(around(center, RADIUS, turn(value)), 4.5, self.fill);
         }
     }
@@ -1514,6 +1534,21 @@ impl Marks {
     }
 }
 
+/// Points of the short history inside an orbital gauge, oldest and faintest first.
+fn orbit_trail(
+    center: Pos2,
+    radius: f32,
+    recent: impl ExactSizeIterator<Item = Option<f32>>,
+) -> impl Iterator<Item = (Pos2, f32, f32)> {
+    let count = recent.len();
+    recent.enumerate().filter_map(move |(index, level)| {
+        let level = level?;
+        let age = (index + 1) as f32 / count.max(1) as f32;
+        let point = around(center, radius, turn(level));
+        Some((point, 0.10 + 0.38 * age, 0.8 + 0.7 * age))
+    })
+}
+
 /// The highest value in each interval, oldest first, and the latest of the highest bars.
 ///
 /// Bars cover fixed intervals of time, so a sample stays in its bar as time passes. One extra bar holds the oldest
@@ -1571,6 +1606,18 @@ mod tests {
         assert_eq!(peak, Some(3));
         let empty = History::new(Duration::from_secs(40));
         assert_eq!(bars(&empty, 40.0, &metric, 4), (vec![None; 5], None));
+    }
+
+    #[test]
+    fn an_orbital_history_trail_keeps_gaps_and_brightens_toward_now() {
+        let recent = [Some(0.0), None, Some(0.5), Some(1.0)];
+        let trail: Vec<_> = orbit_trail(Pos2::ZERO, 19.0, recent.into_iter()).collect();
+        assert_eq!(trail.len(), 3);
+        assert!(trail.windows(2).all(|pair| pair[0].1 < pair[1].1));
+        assert!(trail.windows(2).all(|pair| pair[0].2 < pair[1].2));
+        for (point, _, _) in trail {
+            assert!((point.distance(Pos2::ZERO) - 19.0).abs() < 0.001);
+        }
     }
 
     #[test]

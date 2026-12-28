@@ -3,6 +3,12 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Precision telemetry · 28 December 2026
+
+Orbital now treats visual effects as monitoring state: only the primary live trace glows, the chart marks its live edge
+and warning ranges without motion, and the orbital gauges show a thirty-second trail, recent peak and threshold sectors.
+Fine grids and quieter chart textures keep the denser treatment legible. Paused charts have no live-edge treatment.
+
 ## Event Horizon · 27 December 2026
 
 Added a double-width lead gauge, mirrored reactor meters and pulse charts to the desktop theme gallery.

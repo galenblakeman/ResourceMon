@@ -3,6 +3,21 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Seven gauges with depth · 28 December 2026
+
+Orbit, Rings, Cockpit, Black hole, Corona, Ribbon and Polar Vector are larger in tiles of the same size and are shaded as
+bodies in light from the upper left. Light and shadow are meshes whose color changes from point to point, without textures
+or shaders, and nothing moves between two readings.
+
+- Orbit has a planet and a moon, Black hole a disc whose light bends over the hole and is brighter on one side, and Corona
+  long streamers among short rays. The curtain of Ribbon is taller, and its far folds are narrower.
+- Rings and Polar Vector have a groove. The value of Polar Vector is inside it, and the peak of both outside, where it no
+  longer covers the value.
+- Cockpit shows where warning and critical load begin.
+- In the four with text beside them, the drawing is half as wide as the tile, up to 80 points, and the details are in two rows.
+
+Not done: new pictures for [themes](../themes.md) and the README.
+
 ## Checking and choosing gauges · 28 December 2026
 
 Gauge peaks now use the same reading as the instrument. A whole network gauge leads with the busier direction, and Mirror

@@ -477,7 +477,7 @@ pub fn show(
                 put(ui, ends, Layout::right_to_left(Align::Center), high);
             }
         }
-        Gauges::Vector | Gauges::Vu | Gauges::Reactor => {
+        Gauges::Vu | Gauges::Reactor => {
             header_with_peak(ui);
             marks.instrument(style, row(20.0, 73.0), gauge.unit, top);
             let text = number(ui, tile.width(), [23.0, 14.0], ink);
@@ -576,21 +576,24 @@ pub fn show(
         }
         Gauges::Orbit | Gauges::BlackHole | Gauges::Corona | Gauges::Ribbon => {
             header_with_peak(ui);
-            let center = tile.min + vec2(32.0, 52.0);
+            // Half of the tile up to 80 points, which leaves room for a rate.
+            let scale = (tile.width() / 160.0).clamp(0.8, 1.0);
+            let center = tile.min + vec2(40.0 * scale, 60.0);
             match style {
                 Gauges::Orbit => {
                     let (recent, _) = bars(history, seconds.min(30.0), &metric, 10);
                     let recent = recent.into_iter().map(|value| value.map(level));
-                    marks.orbit(center, recent);
+                    marks.orbit(center, scale, recent);
                 }
-                Gauges::BlackHole => marks.black_hole(center),
-                Gauges::Corona => marks.corona(center),
-                _ => marks.ribbon(center),
+                Gauges::BlackHole => marks.black_hole(center, scale),
+                Gauges::Corona => marks.corona(center, scale),
+                _ => marks.ribbon(center, scale),
             }
-            let beside = row(30.0, 70.0).with_min_x(tile.left() + 74.0);
-            let text = number(ui, beside.width(), [28.0, 15.0], palette.text);
-            put(ui, beside, left, text);
-            put(ui, row(82.0, 98.0), left, detail(12.0));
+            let beside = |top, bottom| row(top, bottom).with_min_x(center.x + 40.0 * scale + 6.0);
+            let place = beside(28.0, 64.0);
+            let text = number(ui, place.width(), [27.0, 15.0], palette.text);
+            put(ui, place, left, text);
+            detail_lines(ui, beside(64.0, 94.0), left);
         }
         Gauges::Geiger => {
             header_with_peak(ui);
@@ -600,13 +603,17 @@ pub fn show(
             put(ui, beside, Layout::right_to_left(Align::Center), text);
             put(ui, row(80.0, 98.0), left, detail(12.0));
         }
-        Gauges::Rings => {
+        Gauges::Rings | Gauges::Vector => {
             header_with_peak(ui);
             let radius = (tile.width() / 2.0).min(42.0);
             let center = pos2(tile.center().x, tile.top() + 64.0);
-            let (recent, _) = bars(history, seconds, &metric, 44);
-            let recent = recent.into_iter().map(|value| value.map(level));
-            marks.rings(center, radius, recent);
+            if style == Gauges::Vector {
+                marks.vector(center, radius);
+            } else {
+                let (recent, _) = bars(history, seconds, &metric, 44);
+                let recent = recent.into_iter().map(|value| value.map(level));
+                marks.rings(center, radius, recent);
+            }
             // A rate has its unit below it, as both do not fit beside each other.
             let (text, below) = match gauge.unit {
                 Unit::Percent | Unit::Share => (gauge.text.as_str(), ""),
@@ -913,6 +920,101 @@ fn first_part(whole: &[Pos2], part: f32) -> Vec<Pos2> {
     path
 }
 
+/// A color that is lighter by a part of the way to white, or darker by one to black below zero.
+fn shade(color: Color32, by: f32) -> Color32 {
+    let end = if by < 0.0 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
+    color.lerp_to_gamma(end, by.abs().min(1.0))
+}
+
+/// A surface whose color changes from point to point. `vertex` gets the parts of the way across both sides.
+fn sheet(columns: u16, rows: u16, vertex: impl Fn(f32, f32) -> (Pos2, Color32)) -> Mesh {
+    let mut mesh = Mesh::default();
+    for column in 0..=columns {
+        for row in 0..=rows {
+            let (at, color) = vertex(
+                f32::from(column) / f32::from(columns),
+                f32::from(row) / f32::from(rows),
+            );
+            mesh.colored_vertex(at, color);
+        }
+    }
+    let high = u32::from(rows) + 1;
+    for column in 0..u32::from(columns) {
+        for row in 0..u32::from(rows) {
+            let at = column * high + row;
+            mesh.add_triangle(at, at + 1, at + high);
+            mesh.add_triangle(at + 1, at + high, at + high + 1);
+        }
+    }
+    mesh
+}
+
+/// A part of a circle whose width and color change along it. A mesh has hard edges, so its last point fades out.
+fn band(
+    center: Pos2,
+    radius: f32,
+    [from, to]: [f32; 2],
+    width: impl Fn(f32) -> f32,
+    color: impl Fn(f32) -> Color32,
+) -> Mesh {
+    let steps = (72.0 * (to - from)).ceil().clamp(1.0, 72.0) as u16;
+    sheet(steps, 3, |along, across| {
+        let half = width(along).max(1.0) / 2.0;
+        let row = (across * 3.0).round();
+        let out = match row as u8 {
+            0 => -half - 0.5,
+            1 => 0.5 - half,
+            2 => half - 0.5,
+            _ => half + 0.5,
+        };
+        let color = if row == 0.0 || row == 3.0 {
+            Color32::TRANSPARENT
+        } else {
+            color(along)
+        };
+        (
+            around(center, radius + out, from + (to - from) * along),
+            color,
+        )
+    })
+}
+
+/// Light around a body, which fades between two radii.
+fn halo(center: Pos2, [from, to]: [f32; 2], color: Color32) -> Mesh {
+    sheet(36, 1, |turn, out| {
+        let color = if out > 0.0 {
+            Color32::TRANSPARENT
+        } else {
+            color
+        };
+        (around(center, from + (to - from) * out, turn), color)
+    })
+}
+
+/// A ball in light from the upper left. `stripes` is how strong the bands of a planet are.
+fn ball(center: Pos2, radius: f32, color: Color32, stripes: f32) -> Mesh {
+    const ROWS: u16 = 8;
+    const LIGHT: [f32; 3] = [-0.45, -0.55, 0.70];
+    sheet(32, ROWS, |turn, out| {
+        // The last row is the soft edge.
+        let part = (out * f32::from(ROWS) / f32::from(ROWS - 1)).min(1.0);
+        let side = part * Vec2::angled(TAU * turn);
+        let toward = (1.0 - side.length_sq()).max(0.0).sqrt();
+        let lit = side.x * LIGHT[0] + side.y * LIGHT[1] + toward * LIGHT[2];
+        let stripe = stripes * (9.0 * (side.y + 0.3 * side.x)).sin();
+        if out == 1.0 {
+            (center + side * (radius + 0.5), Color32::TRANSPARENT)
+        } else {
+            let color = shade(color, 1.2 * lit.max(0.0) - 0.75 + stripe);
+            (center + side * (radius - 0.5), color)
+        }
+    })
+}
+
 /// The two colors of an aurora in any theme, which are far apart in those that have one: that of the accent and that of
 /// the GPU. An alert takes the place of both.
 fn aurora(palette: &Palette, alert: Option<Color32>) -> [Color32; 2] {
@@ -922,14 +1024,15 @@ fn aurora(palette: &Palette, alert: Option<Color32>) -> [Color32; 2] {
     }
 }
 
-/// A ribbon that goes from side to side three times on its way up, in a square of 64 points.
-fn folds(center: Pos2) -> Vec<Pos2> {
-    const STEPS: u8 = 72;
+/// A ribbon that goes from side to side three times on its way up and away, in a square of 80 points.
+fn folds(center: Pos2, scale: f32) -> Vec<Pos2> {
+    const STEPS: u8 = 144;
     let points = (0..=STEPS).map(|step| {
         let part = f32::from(step) / f32::from(STEPS);
         // Level on the way across and steep where it turns.
         let up = part + 0.8 * (3.0 * TAU * part).sin() / (3.0 * TAU);
-        center + vec2(-26.0 * (3.0 * PI * part).cos(), 25.0 - 41.0 * up)
+        let wide = 34.0 * (1.0 - 0.3 * up);
+        center + scale * vec2(-wide * (3.0 * PI * part).cos(), 30.0 - 50.0 * up)
     });
     points.collect()
 }
@@ -1010,6 +1113,7 @@ pub fn small(
     };
     let first = count();
     let beside = (tile.right_center(), Align2::RIGHT_CENTER, palette.text);
+    let dial = tile.left_center() + vec2(32.0, 0.0);
     let (at, align, color) = match design.gauges {
         Gauges::QuantumColumn => {
             marks.quantum_column(tile.with_max_x(tile.left() + 42.0), None);
@@ -1023,7 +1127,7 @@ pub fn small(
             marks.pulse_ribbon(tile.with_max_y(tile.center().y + 12.0));
             (tile.center_bottom(), Align2::CENTER_BOTTOM, palette.text)
         }
-        Gauges::Vector | Gauges::Vu | Gauges::Reactor => {
+        Gauges::Vu | Gauges::Reactor => {
             marks.instrument(
                 design.gauges,
                 tile.with_max_y(tile.top() + 46.0),
@@ -1033,19 +1137,19 @@ pub fn small(
             (tile.center_bottom(), Align2::CENTER_BOTTOM, palette.text)
         }
         Gauges::Orbit => {
-            marks.orbit(tile.left_center() + vec2(31.0, 0.0), std::iter::empty());
+            marks.orbit(dial, 0.8, std::iter::empty());
             beside
         }
         Gauges::BlackHole => {
-            marks.black_hole(tile.left_center() + vec2(32.0, 0.0));
+            marks.black_hole(dial, 0.8);
             beside
         }
         Gauges::Corona => {
-            marks.corona(tile.left_center() + vec2(32.0, 0.0));
+            marks.corona(dial, 0.8);
             beside
         }
         Gauges::Ribbon => {
-            marks.ribbon(tile.left_center() + vec2(32.0, 0.0));
+            marks.ribbon(dial, 0.8);
             beside
         }
         Gauges::Turbine => {
@@ -1059,6 +1163,10 @@ pub fn small(
         Gauges::Rings => {
             let recent = (0..44_u8).map(|index| Some(0.4 + 0.3 * f32::from(index).sin()));
             marks.rings(tile.center(), 32.0, recent.collect::<Vec<_>>().into_iter());
+            (tile.center(), Align2::CENTER_CENTER, palette.text)
+        }
+        Gauges::Vector => {
+            marks.vector(tile.center(), 32.0);
             (tile.center(), Align2::CENTER_CENTER, palette.text)
         }
         Gauges::Cockpit => {
@@ -1428,31 +1536,8 @@ impl Marks {
     fn instrument(&self, style: Gauges, area: Rect, unit: Unit, ceiling: f64) {
         if style == Gauges::Reactor {
             self.reactor(area);
-            return;
-        }
-        if style == Gauges::Vu {
+        } else {
             self.vu(area, unit, ceiling);
-            return;
-        }
-        let radius = (area.height() * 0.51).min(area.width() * 0.4);
-        let center = area.center() + vec2(0.0, radius * 0.16);
-        let at = |level: f32, r: f32| center + Vec2::angled(PI * (0.75 + 1.5 * level)) * radius * r;
-        for i in 0..36_u8 {
-            let t = (f32::from(i) + 0.5) / 36.0;
-            let color = if self.value.is_some_and(|v| v >= t) {
-                self.fill
-            } else {
-                self.track
-            };
-            let inner = if i % 3 == 0 { 0.67 } else { 0.73 };
-            self.painter
-                .line_segment([at(t, inner), at(t, 0.95)], Stroke::new(2.0, color));
-        }
-        if let Some(p) = self.peak {
-            self.peak_at(at(p, 1.13));
-        }
-        if let Some(value) = self.value {
-            self.painter.circle_filled(at(value, 0.59), 2.2, self.fill);
         }
     }
 
@@ -1589,10 +1674,11 @@ impl Marks {
         }
     }
 
-    /// The value as a body on its way around a circle, the peak as an empty one, and the last thirty seconds as a
-    /// fading inner trail. The outer colored sectors explain where warning and critical load begin.
-    fn orbit(&self, center: Pos2, recent: impl ExactSizeIterator<Item = Option<f32>>) {
-        const RADIUS: f32 = 24.0;
+    /// The value as a moon on its way around a planet, with a tail that gets wider toward it, the peak as an empty
+    /// mark, and the last thirty seconds as a fading inner trail. The outer colored sectors explain where warning and
+    /// critical load begin.
+    fn orbit(&self, center: Pos2, scale: f32, recent: impl ExactSizeIterator<Item = Option<f32>>) {
+        let radius = 30.0 * scale;
         let painter = &self.painter;
         let arc = |radius, from, to, width, color| {
             round(
@@ -1602,12 +1688,15 @@ impl Marks {
                 Stroke::new(width, color),
             )
         };
-        painter.add(arc(RADIUS, 0.0, 1.0, 1.0, self.track));
-        painter.circle_filled(center, 2.0, self.track);
+        let planet = self.fill.lerp_to_gamma(self.track, 0.35);
+        let light = self.fill.gamma_multiply(0.22);
+        painter.add(halo(center, [13.0 * scale, 25.0 * scale], light));
+        painter.add(ball(center, 13.0 * scale, planet, 0.1));
+        painter.add(arc(radius, 0.0, 1.0, 1.2, self.track));
         for tick in 0..=20_u8 {
             let at = turn(f32::from(tick) / 20.0);
-            let end = if tick % 5 == 0 { 31.0 } else { 29.5 };
-            let ends = [28.0, end].map(|radius| around(center, radius, at));
+            let end = if tick % 5 == 0 { 4.0 } else { 2.0 };
+            let ends = [0.0, end].map(|out| around(center, 34.5 * scale + out, at));
             painter.line_segment(ends, Stroke::new(1.0, self.track));
         }
         if let Some([warning, critical]) = self.limits {
@@ -1616,147 +1705,179 @@ impl Marks {
                 (critical, 1.0, self.critical),
             ] {
                 if from < 1.0 && to > 0.0 {
-                    painter.add(arc(
-                        27.0,
-                        from.max(0.0),
-                        to.min(1.0),
-                        1.5,
-                        color.gamma_multiply(0.55),
-                    ));
+                    let [from, to] = [from.max(0.0), to.min(1.0)];
+                    painter.add(arc(33.5 * scale, from, to, 2.0, color.gamma_multiply(0.75)));
                 }
             }
         }
-        for (point, strength, radius) in orbit_trail(center, RADIUS - 5.0, recent) {
-            painter.circle_filled(point, radius, self.fill.gamma_multiply(strength));
-        }
-        if let Some(peak) = self.peak {
-            self.peak_at(around(center, RADIUS + 6.0, turn(peak)));
+        for (point, strength, size) in orbit_trail(center, 23.0 * scale, recent) {
+            painter.circle_filled(point, size, self.fill.gamma_multiply(strength));
         }
         if let Some(value) = self.value {
-            for (width, color) in chart::glow(3.0, self.fill) {
-                painter.add(arc(RADIUS, 0.0, value, width, color));
-            }
-            painter.add(arc(RADIUS, 0.0, value, 3.0, self.fill));
-            painter.circle_filled(around(center, RADIUS, turn(value)), 4.5, self.fill);
+            let fill = self.fill;
+            painter.add(band(
+                center,
+                radius,
+                [turn(0.0), turn(value)],
+                |along| 1.5 + 3.5 * along * along,
+                |along| fill.gamma_multiply(0.3 + 0.7 * along),
+            ));
+            let moon = around(center, radius, turn(value));
+            painter.add(halo(moon, [4.0, 10.0], fill.gamma_multiply(0.4)));
+            painter.add(ball(moon, 5.5, fill, 0.0));
         }
-    }
-
-    /// The value as a ring of light around a black hole, and as the brightness of the disc that circles it.
-    fn black_hole(&self, center: Pos2) {
-        const RADIUS: f32 = 21.0;
-        let painter = &self.painter;
-        // Half of the disc, which leans to one side: the far one, or the near one from half a turn on.
-        let half = |from: f32| {
-            let points = (0..=24_u8).map(|step| {
-                let angle = PI * (from + f32::from(step) / 24.0);
-                let flat = vec2(31.0 * angle.cos(), 8.0 * angle.sin());
-                center + Rot2::from_angle(-0.31) * flat
-            });
-            points.collect::<Vec<_>>()
-        };
-        // Faint without a load, or it would outshine a low value.
-        let light = 0.15 + 0.85 * self.value.unwrap_or(0.0);
-        let disc = if self.value.is_some() {
-            self.accent.gamma_multiply(light)
-        } else {
-            self.track
-        };
-        painter.add(Shape::line(half(1.0), Stroke::new(2.5, disc)));
-        painter.circle_filled(center, RADIUS - 3.0, Color32::BLACK);
-        let ring = |to, width, color| {
-            let line = Stroke::new(width, color);
-            painter.add(round(center, RADIUS, [turn(0.0), turn(to)], line));
-        };
-        ring(1.0, 1.5, self.track);
-        if let Some(value) = self.value.filter(|value| *value > 0.0) {
-            for (width, color) in chart::glow(3.0, self.fill) {
-                ring(value, width, color);
-            }
-            ring(value, 3.0, self.fill);
-        }
-        for (width, color) in chart::glow(2.5, disc) {
-            painter.add(Shape::line(half(0.0), Stroke::new(width, color)));
-        }
-        painter.add(Shape::line(half(0.0), Stroke::new(2.5, disc)));
         if let Some(peak) = self.peak {
-            self.peak_at(around(center, RADIUS + 5.0, turn(peak)));
+            self.peak_at(around(center, 38.0 * scale, turn(peak)));
         }
     }
 
-    /// The value as the lit rays around a dark sun, whose edge has the color of the resource.
-    fn corona(&self, center: Pos2) {
-        const RAYS: u8 = 36;
-        const EDGE: f32 = 14.0;
+    /// The value as a ring of light around a black hole, and as the brightness of the disc that circles it. Gravity
+    /// bends the light of the far half of the disc over the hole. The side that comes closer is brighter.
+    fn black_hole(&self, center: Pos2, scale: f32) {
+        let hole = 17.0 * scale;
+        let painter = &self.painter;
+        let light = 0.7 + 0.3 * self.value.unwrap_or(0.0);
+        let glow = self.accent;
+        let hot = shade(glow, if self.light() { 0.4 } else { 0.8 });
+        let color = |across: f32, out: f32, strength: f32| {
+            let side = 0.7 - 0.3 * across;
+            let color = hot.lerp_to_gamma(glow, (1.4 * out).min(1.0));
+            color.gamma_multiply(strength * light * side * (1.0 - out * out))
+        };
+        let lean = |offset: Vec2| center + Rot2::from_angle(-0.2) * offset;
+        painter.add(halo(
+            center,
+            [hole, 40.0 * scale],
+            glow.gamma_multiply(0.22 * light),
+        ));
+        painter.add(sheet(36, 5, |along, out| {
+            let way = Vec2::angled(PI * (1.0 + along));
+            (
+                lean(way * (hole + 10.0 * scale * out)),
+                color(way.x, out, 0.95),
+            )
+        }));
+        painter.circle_filled(center, hole, Color32::BLACK);
+        painter.circle_stroke(center, hole, Stroke::new(1.0, hot.gamma_multiply(light)));
+
+        let radius = 32.5 * scale;
+        let full = [turn(0.0), turn(1.0)];
+        painter.add(round(center, radius, full, Stroke::new(1.5, self.track)));
+        if let Some(value) = self.value.filter(|value| *value > 0.0) {
+            self.lit(center, radius, value, 4.0);
+        }
+        // The near half, which hides a part of the hole. Its first row is the soft edge.
+        painter.add(sheet(36, 8, |along, out| {
+            let way = Vec2::angled(PI * along);
+            let part = out * 13.0 * scale;
+            let at = vec2(way.x * (hole + part), way.y * (3.0 * scale + 0.65 * part));
+            let lane = 0.88 + 0.12 * (19.0 * out).sin();
+            let strength = if out == 0.0 { 0.0 } else { lane };
+            (lean(at), color(way.x, out, strength))
+        }));
+        if let Some(peak) = self.peak {
+            self.peak_at(around(center, 38.0 * scale, turn(peak)));
+        }
+    }
+
+    /// The value as the lit rays around a dark moon in front of the sun, whose edge has the color of the resource.
+    fn corona(&self, center: Pos2, scale: f32) {
+        const RAYS: u8 = 54;
+        let edge = 15.0 * scale;
         let [near, far] = self.aurora;
         let painter = &self.painter;
-        for ray in 0..RAYS {
-            let index = f32::from(ray);
-            let at = turn((index + 0.5) / f32::from(RAYS));
-            let point = |out: f32| around(center, EDGE + out, at);
-            painter.line_segment([point(0.0), point(3.0)], Stroke::new(1.1, self.track));
-            // The last one grows until the next one begins.
-            let lit = self.value.unwrap_or(0.0) * f32::from(RAYS) - index;
-            let length = 12.5 + 3.0 * (index * 1.3).sin() * (index * 0.47 + 1.0).sin();
-            let length = length * lit.clamp(0.0, 1.0);
-            if length < 1.0 {
-                continue;
-            }
-            for step in 0..3_u8 {
-                let ends = [step, step + 1].map(|step| point(length * f32::from(step) / 3.0));
-                let color = near.lerp_to_gamma(far, f32::from(step) / 2.0);
-                painter.line_segment(ends, Stroke::new(1.8, color));
+        for tick in 0..=40_u8 {
+            let long = if tick % 10 == 0 { 3.5 } else { 1.8 };
+            let at = turn(f32::from(tick) / 40.0);
+            let ends = [0.0, long].map(|out| around(center, 36.0 * scale + out, at));
+            painter.line_segment(ends, Stroke::new(1.0, self.track));
+        }
+        if let Some(value) = self.value.filter(|value| *value > 0.0) {
+            let steps = (48.0 * value).ceil() as u16;
+            painter.add(sheet(steps, 1, |along, out| {
+                let color = if out > 0.0 {
+                    Color32::TRANSPARENT
+                } else {
+                    near.gamma_multiply(0.5)
+                };
+                let at = around(center, edge + 15.0 * scale * out, turn(value * along));
+                (at, color)
+            }));
+            for ray in 0..RAYS {
+                let index = f32::from(ray);
+                // The last one grows until the next one begins.
+                let lit = (value * f32::from(RAYS) - index).clamp(0.0, 1.0);
+                // A few long streamers among the short rays.
+                let (length, wide) = if ray % 7 == 3 {
+                    (20.0, 2.8)
+                } else {
+                    (12.5 + 3.5 * (index * 1.3).sin(), 1.7)
+                };
+                let length = length * lit * scale;
+                if length < 1.0 {
+                    continue;
+                }
+                let at = turn((index + 0.5) / f32::from(RAYS));
+                for (step, narrow) in (0_u8..).zip([1.0, 0.75, 0.45]) {
+                    let ends = [step, step + 1]
+                        .map(|step| around(center, edge + length * f32::from(step) / 3.0, at));
+                    let color = near.lerp_to_gamma(far, f32::from(step) / 2.0);
+                    painter.line_segment(ends, Stroke::new(wide * narrow, color));
+                }
             }
         }
-        let edge = if self.value.is_some() {
-            self.fill
-        } else {
-            self.track
-        };
-        painter.circle_stroke(center, EDGE - 3.0, Stroke::new(2.0, edge));
+        let moon = shade(
+            self.behind.to_opaque(),
+            if self.light() { -0.2 } else { -0.3 },
+        );
+        painter.add(ball(center, edge, moon, 0.0));
+        painter.circle_stroke(center, edge, Stroke::new(2.0, self.fill));
         if let Some(peak) = self.peak {
-            self.peak_at(around(center, 30.0, turn(peak)));
+            self.peak_at(around(center, 37.0 * scale, turn(peak)));
         }
     }
 
-    /// The value as the length of a folded ribbon of light from below, with a curtain above it.
-    fn ribbon(&self, center: Pos2) {
-        const CURTAIN: f32 = 10.0;
-        let path = folds(center);
+    /// The value as the length of a folded ribbon of light from below, with a curtain of rays above it.
+    fn ribbon(&self, center: Pos2, scale: f32) {
+        // How high the light reaches, its color and how strong it is there.
+        let [far, near] = self.aurora;
+        let rows = [(0.0, near, 0.75), (0.2, near, 0.5), (0.55, far, 0.4)];
+        let path = folds(center, scale);
         let painter = &self.painter;
         painter.add(Shape::line(path.clone(), Stroke::new(1.5, self.track)));
         if let Some(value) = self.value.filter(|value| *value > 0.0) {
-            let [far, near] = self.aurora;
             let lit = first_part(&path, value);
-            let mut curtain = Mesh::default();
-            let rows = [
-                (0.0, near.gamma_multiply(0.55)),
-                (0.4, far.gamma_multiply(0.45)),
-                (1.0, Color32::TRANSPARENT),
-            ];
-            for (index, point) in (0_u32..).zip(&lit) {
-                for (up, color) in rows {
-                    curtain.colored_vertex(*point - vec2(0.0, CURTAIN * up), color);
-                }
-                if index > 0 {
-                    for corner in [index * 3, index * 3 + 1] {
-                        curtain.add_triangle(corner - 3, corner - 2, corner);
-                        curtain.add_triangle(corner - 2, corner, corner + 1);
-                    }
-                }
-            }
-            painter.add(curtain);
-            for (width, color) in chart::glow(2.5, near) {
-                painter.add(Shape::line(lit.clone(), Stroke::new(width, color)));
-            }
-            if let Some(now) = lit.last().copied() {
-                painter.circle_filled(now, 3.0, self.fill);
-            }
-            painter.add(Shape::line(lit, Stroke::new(2.5, near)));
+            let last = lit.len() - 1;
+            // From the end, which is farthest away, so that near folds cover far ones.
+            painter.add(sheet(last as u16, 3, |back, up| {
+                let index = ((1.0 - back) * last as f32).round() as usize;
+                let side = lit[(index + 1).min(last)] - lit[index.saturating_sub(1)];
+                // A fold that is seen from its edge is darker.
+                let facing = side.x.abs() / (side.x.abs() + side.y.abs()).max(f32::EPSILON);
+                let ray = index as f32;
+                let strength = (0.4 + 0.6 * facing) * (0.8 + 0.2 * (1.9 * ray).sin());
+                let away = index as f32 / path.len() as f32;
+                let high = (20.0 - 7.0 * away) * (0.85 + 0.15 * (0.9 * ray).sin());
+                let (part, color) = match rows.get((up * 3.0).round() as usize) {
+                    Some((part, color, light)) => (*part, color.gamma_multiply(light * strength)),
+                    None => (1.0, Color32::TRANSPARENT),
+                };
+                (lit[index] - vec2(0.0, high * scale * part), color)
+            }));
+            let below = lit.iter().map(|point| *point + vec2(0.0, 1.5)).collect();
+            painter.add(Shape::line(
+                below,
+                Stroke::new(3.0, Color32::from_black_alpha(70)),
+            ));
+            let now = lit[last];
+            painter.add(Shape::line(lit, Stroke::new(3.0, near)));
+            painter.add(halo(now, [3.0, 8.0], self.fill.gamma_multiply(0.5)));
+            painter.add(ball(now, 4.0, self.fill, 0.0));
         } else if self.value.is_some() {
-            painter.circle_filled(path[0], 2.5, self.fill);
+            painter.add(ball(path[0], 4.0, self.fill, 0.0));
         }
         if let Some(&[.., before, end]) = self.peak.map(|peak| first_part(&path, peak)).as_deref() {
-            let across = 4.5 * (end - before).normalized().rot90();
+            let across = 5.5 * (end - before).normalized().rot90();
             self.peak_at(end + across);
         }
     }
@@ -1788,12 +1909,10 @@ impl Marks {
         }
     }
 
-    /// The value and the peak as arcs in each other, and the recent levels as rays around them.
+    /// The value as a raised band in a groove, and the recent levels as rays around it.
     fn rings(&self, center: Pos2, radius: f32, recent: impl ExactSizeIterator<Item = Option<f32>>) {
-        let arc = |inwards: f32, to: f32, width: f32, color: Color32| {
-            let part = [turn(0.0), turn(to)];
-            round(center, radius - inwards, part, Stroke::new(width, color))
-        };
+        const WIDTH: f32 = 8.0;
+        let middle = radius - 10.5;
         let last = (recent.len() - 1) as f32;
         for (index, level) in recent.enumerate() {
             let Some(level) = level else { continue };
@@ -1802,18 +1921,111 @@ impl Marks {
             let line = Stroke::new(1.5, self.fill.gamma_multiply(0.6));
             self.painter.line_segment(ends, line);
         }
-        self.painter.add(arc(9.0, 1.0, 4.0, self.track));
-        if let Some(value) = self.value.filter(|value| *value > 0.0) {
-            for (width, color) in chart::glow(4.0, self.fill) {
-                self.painter.add(arc(9.0, value, width, color));
+        // The shadow of the upper edge falls into the groove.
+        for (down, width, color) in [
+            (0.0, WIDTH + 1.5, shade(self.track, -0.4)),
+            (0.8, WIDTH, self.track),
+        ] {
+            let center = center + vec2(0.0, down);
+            for end in [0.0, 1.0] {
+                let end = around(center, middle, turn(end));
+                self.painter.circle_filled(end, width / 2.0, color);
             }
-            self.painter.add(arc(9.0, value, 4.0, self.fill));
+            let full = [turn(0.0), turn(1.0)];
+            let line = Stroke::new(width, color);
+            self.painter.add(round(center, middle, full, line));
+        }
+        if let Some(value) = self.value.filter(|value| *value > 0.0) {
+            self.lit(center, middle, value, WIDTH);
+            let shine = [turn(0.0), turn(value)];
+            self.painter.add(band(
+                center,
+                middle + 0.22 * WIDTH,
+                shine,
+                |_| 1.5,
+                |along| Color32::from_white_alpha((20.0 + 90.0 * along) as u8),
+            ));
         }
         if let Some(peak) = self.peak {
-            let faint = self.fill.gamma_multiply(0.5);
-            self.painter.add(arc(13.0, peak, 1.0, faint));
-            self.peak_at(around(center, radius - 16.0, turn(peak)));
+            self.peak_at(around(center, radius + 1.0, turn(peak)));
         }
+    }
+
+    /// The value as raised keys in a groove, the current one longer than the others.
+    fn vector(&self, center: Pos2, radius: f32) {
+        const KEYS: u8 = 40;
+        let painter = &self.painter;
+        let groove = |inwards, width, color| {
+            let part = [turn(-0.02), turn(1.02)];
+            let line = Stroke::new(width, color);
+            painter.add(round(center, radius - inwards, part, line));
+        };
+        let track = self.track;
+        groove(7.5, 13.0, track.gamma_multiply(0.4));
+        groove(
+            1.0,
+            1.2,
+            shade(track, if self.light() { -0.2 } else { 0.2 }),
+        );
+        let lit = self
+            .value
+            .map_or(0, |value| (value * f32::from(KEYS)).round() as u8);
+        for key in 0..KEYS {
+            let at = turn((f32::from(key) + 0.5) / f32::from(KEYS));
+            let inner = if key + 1 == lit { 14.5 } else { 11.5 };
+            // Narrower toward the center, as the space between two is.
+            let corners = [
+                (inner, -0.0044),
+                (2.5, -0.0062),
+                (2.5, 0.0062),
+                (inner, 0.0044),
+            ];
+            let corners = corners.map(|(by, side)| around(center, radius - by, at + side));
+            if key >= lit {
+                self.solid(corners.to_vec(), track);
+                continue;
+            }
+            let shadow = corners.map(|corner| corner + vec2(0.9, 1.4));
+            self.solid(shadow.to_vec(), Color32::from_black_alpha(70));
+            self.solid(corners.to_vec(), self.fill);
+            let edge = Stroke::new(0.8, Color32::from_white_alpha(120));
+            painter.line_segment([corners[0], corners[1]], edge);
+        }
+        if let Some(peak) = self.peak {
+            self.peak_at(around(center, radius + 2.0, turn(peak)));
+        }
+    }
+
+    /// The lit part of a scale around a circle, brighter toward its rounded end, which casts a shadow on what is left.
+    fn lit(&self, center: Pos2, radius: f32, value: f32, width: f32) {
+        let painter = &self.painter;
+        let part = [turn(0.0), turn(value)];
+        // On a light background, a glow looks like a blurred edge. A short one would only show its square ends.
+        if !self.light() {
+            let strength = (value / 0.2).min(1.0);
+            for (width, color) in chart::glow(0.6 * width, self.fill.gamma_multiply(strength)) {
+                painter.add(round(center, radius, part, Stroke::new(width, color)));
+            }
+        }
+        let [from, to] = [self.fill.lerp_to_gamma(self.track, 0.4), self.fill];
+        let [start, end] = part.map(|turn| around(center, radius, turn));
+        painter.circle_filled(start, width / 2.0, from);
+        painter.add(band(
+            center,
+            radius,
+            part,
+            |_| width,
+            |along| from.lerp_to_gamma(to, along),
+        ));
+        let ahead = around(center, radius, turn(value) + 0.008);
+        painter.circle_filled(ahead, width / 2.0 + 1.0, Color32::from_black_alpha(80));
+        painter.circle_filled(end, width / 2.0, to);
+        painter.circle_filled(end, width / 5.0, Color32::WHITE);
+    }
+
+    /// Whether the background is light.
+    fn light(&self) -> bool {
+        self.mark.intensity() < 0.5
     }
 
     /// The value as light that runs around the gauge from the lower left, along the bottom first. Around a wide one,
@@ -1867,37 +2079,82 @@ impl Marks {
         }
     }
 
-    /// The value on a curved scale on the left, and the peak on one on the right, around the number.
+    /// The value on a curved scale in a frame on the left, and the peak on a thinner one on the right, around the number.
     fn cockpit(&self, center: Pos2) {
-        const RADIUS: f32 = 48.0;
         const PARTS: u8 = 14;
         // How far each scale reaches above and below the middle, as a part of a turn.
-        const REACH: f32 = 0.09;
-        for (side, level) in [(-1.0, self.value), (1.0, self.peak)] {
+        const REACH: f32 = 0.08;
+        let well = if self.light() {
+            self.track.lerp_to_gamma(Color32::WHITE, 0.5)
+        } else {
+            shade(self.behind.to_opaque(), -0.5)
+        };
+        let metal = shade(self.track, if self.light() { -0.2 } else { 0.35 });
+        for (side, radius, wide, level) in
+            [(-1.0, 50.0, 11.0, self.value), (1.0, 52.0, 5.0, self.peak)]
+        {
             let turn = |level: f32| side * (0.25 + REACH - 2.0 * REACH * level);
+            let between = |from: f32, to: f32| {
+                let [from, to] = [turn(from), turn(to)];
+                [from.min(to), from.max(to)]
+            };
+            let scale = |out: f32, part, width: f32, color| {
+                let line = Stroke::new(width, color);
+                self.painter.add(round(center, radius + out, part, line));
+            };
+            scale(0.0, between(-0.03, 1.03), wide + 3.0, well);
+            let frame = |down: f32| {
+                let half = wide / 2.0 + 2.0;
+                let edge = |out: f32, back: bool| {
+                    (0..=12_u8).map(move |step| {
+                        let step = f32::from(if back { 12 - step } else { step });
+                        let at = turn(-0.04 + 1.08 * step / 12.0);
+                        around(center, radius + out, at) + vec2(0.0, down)
+                    })
+                };
+                edge(half, false)
+                    .chain(edge(-half, true))
+                    .collect::<Vec<_>>()
+            };
+            let shadow = Stroke::new(1.6, Color32::from_black_alpha(90));
+            self.painter.add(Shape::closed_line(frame(1.2), shadow));
+            self.painter
+                .add(Shape::closed_line(frame(0.0), Stroke::new(1.2, metal)));
+
             let count = f32::from(PARTS);
             let lit = level.map_or(0, |level| (level * count).ceil() as u8);
-            let color = if side < 0.0 {
-                self.fill
-            } else {
-                self.fill.gamma_multiply(0.5)
-            };
             for part in 0..PARTS {
-                let [from, to] = [0.14, 0.86].map(|by| turn((f32::from(part) + by) / count));
-                let color = if part < lit { color } else { self.track };
-                let ends = [from.min(to), from.max(to)];
-                self.painter
-                    .add(round(center, RADIUS, ends, Stroke::new(7.0, color)));
-            }
-            if let Some(level) = level {
-                let at = turn(level);
-                let arrow = [(5.0, 0.0), (10.0, 0.009), (10.0, -0.009)];
-                let arrow = arrow.map(|(out, by)| around(center, RADIUS + out, at + by));
-                if side < 0.0 {
-                    self.solid(arrow.to_vec(), self.fill);
-                } else {
-                    self.peak_at(around(center, RADIUS + 7.0, at));
+                let index = f32::from(part);
+                let ends = between((index + 0.16) / count, (index + 0.84) / count);
+                let middle = (index + 0.5) / count;
+                let zone = self.limits.and_then(|[warning, critical]| {
+                    if middle >= critical {
+                        Some(self.critical)
+                    } else {
+                        (middle >= warning).then_some(self.warning)
+                    }
+                });
+                let color = match (part < lit, side < 0.0) {
+                    (true, true) => zone.unwrap_or(self.fill),
+                    (true, false) => self.fill.gamma_multiply(0.6),
+                    (false, true) => zone.map_or(self.track, |zone| zone.gamma_multiply(0.45)),
+                    (false, false) => self.track,
+                };
+                scale(0.0, ends, wide, color);
+                if part < lit && side < 0.0 {
+                    scale(0.32 * wide, ends, 1.8, Color32::from_white_alpha(100));
+                    scale(-0.38 * wide, ends, 2.2, Color32::from_black_alpha(60));
                 }
+            }
+            let Some(level) = level else { continue };
+            let at = turn(level);
+            let outside = radius + wide / 2.0 + 3.0;
+            if side < 0.0 {
+                let arrow = [(0.0, 0.0), (5.5, 0.009), (5.5, -0.009)];
+                let arrow = arrow.map(|(out, by)| around(center, outside + out, at + by));
+                self.solid(arrow.to_vec(), self.mark);
+            } else {
+                self.peak_at(around(center, outside + 2.5, at));
             }
         }
     }
@@ -2422,7 +2679,7 @@ mod tests {
 
     #[test]
     fn a_ribbon_is_as_long_as_its_level_and_stays_in_its_square() {
-        let path = folds(Pos2::ZERO);
+        let path = folds(Pos2::ZERO, 1.0);
         let length = |path: &[Pos2]| -> f32 {
             let sides = path.windows(2);
             sides.map(|side| side[0].distance(side[1])).sum()
@@ -2431,8 +2688,32 @@ mod tests {
             let part = length(&first_part(&path, level)) / length(&path);
             assert!((part - level).abs() < 0.001, "{part} for {level}");
         }
-        let square = Rect::from_center_size(Pos2::ZERO, Vec2::splat(64.0));
+        let square = Rect::from_center_size(Pos2::ZERO, Vec2::splat(80.0));
         assert!(path.iter().all(|point| square.contains(*point)));
+    }
+
+    #[test]
+    fn shaded_surfaces_are_whole_and_fade_at_their_edges() {
+        let center = pos2(50.0, 50.0);
+        let fill = Color32::from_rgb(90, 160, 220);
+        let mut meshes = vec![
+            ball(center, 13.0, fill, 0.1),
+            halo(center, [4.0, 10.0], fill),
+        ];
+        for value in [0.0, 0.001, 0.5, 1.0] {
+            let part = [turn(0.0), turn(value)];
+            meshes.push(band(center, 30.0, part, |along| 5.0 * along, |_| fill));
+        }
+        for mesh in meshes {
+            assert!(mesh.is_valid() && !mesh.is_empty());
+            assert!(mesh.vertices.iter().all(|vertex| vertex.pos.is_finite()));
+            let far = |vertex: &&eframe::egui::epaint::Vertex| vertex.pos.distance(center);
+            let edge = mesh
+                .vertices
+                .iter()
+                .max_by(|a, b| far(a).total_cmp(&far(b)));
+            assert_eq!(edge.map(|vertex| vertex.color), Some(Color32::TRANSPARENT));
+        }
     }
 
     #[test]

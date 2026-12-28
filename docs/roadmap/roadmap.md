@@ -355,6 +355,6 @@ were then photographed side by side, see [Looks](parity.md#looks). The themes wi
 | --- | --- |
 | GitHub releases | Done, with checksums. Build provenance is missing |
 | WinGet | 8.1.0 was [sent](https://github.com/microsoft/winget-pkgs/pull/518520), passed the checks and waits for a moderator. `packaging/manifests.sh` writes the files |
-| Homebrew | Done: 8.3.1 is in the owner's tap. The same script writes the cask. Installing from it was not tried |
+| Homebrew | Done: 8.3.1 is in the owner's tap. The same script writes the cask. Installing 8.3.0 from it and upgrading to 8.3.1 were tried on a Mac with Apple silicon on 2026-12-27, with the app closed. Homebrew first asks for `brew trust --cask galenblakeman/tap/resourcemon` |
 | Linux | A Debian package first, as LnxMon has; then Flatpak, which must be tested because its sandbox hides processes |
 | crates.io | Probably not. The crates serve this app and have no stable interface. |

@@ -37,8 +37,12 @@ const HISTORY_TOP: f32 = 3.0;
 /// The cells of a honeycomb, in rows of four.
 const CELLS: u8 = 16;
 const BLADES: u8 = 9;
+/// The radius of a turbine with its peak mark.
+const TURBINE: f32 = 35.0;
 /// The most cells of a core map. With more processors, each cell has the average of a few.
 const CORES: usize = 256;
+/// From this height on, a turbine is as large as its tile, with the value below it.
+const LARGE: f32 = 172.0;
 /// Narrower tiles have no room beside a drawing.
 pub const NARROW: f32 = 130.0;
 
@@ -85,8 +89,22 @@ pub fn height(style: Gauges) -> f32 {
     }
 }
 
-/// Draws the gauge of one reading in the width that is available. Its peak and history cover the last `seconds`.
-/// Rates have no natural maximum, so their peak decides the scale.
+/// Whether a style uses more height than it needs.
+pub fn grows(style: Gauges) -> bool {
+    style == Gauges::Turbine
+}
+
+/// The height of a style in a tile that has `room`.
+pub fn height_in(style: Gauges, room: f32) -> f32 {
+    if grows(style) && room >= LARGE {
+        room
+    } else {
+        height(style)
+    }
+}
+
+/// Draws the gauge of one reading in the width that is available, as high as [`height_in`] says for `room`. Its peak
+/// and history cover the last `seconds`. Rates have no natural maximum, so their peak decides the scale.
 pub fn show(
     ui: &mut Ui,
     history: &History,
@@ -94,6 +112,7 @@ pub fn show(
     seconds: f64,
     devices: &Devices,
     sample: &SystemSample,
+    room: f32,
 ) {
     let palette = theme::palette(ui);
     let gauge = Gauge {
@@ -139,7 +158,7 @@ pub fn show(
     };
 
     let mut style = style.or(palette.design.gauges);
-    let height = height(style);
+    let height = height_in(style, room);
     let (whole, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let tile = if style == Gauges::Trail {
@@ -368,9 +387,17 @@ pub fn show(
             marks.thermometer(tile.min + vec2(12.0, 26.0));
             texts_beside(ui, 38.0);
         }
+        Gauges::Turbine if height >= LARGE => {
+            header_with_peak(ui);
+            let area = row(24.0, height - 58.0);
+            marks.turbine(area.center(), area.size().min_elem() / 2.0 / TURBINE);
+            let text = number(ui, tile.width(), [32.0, 16.0], ink);
+            put(ui, row(height - 54.0, height - 18.0), centered, text);
+            put(ui, row(height - 18.0, height), centered, detail(12.0));
+        }
         Gauges::Turbine => {
             header_with_peak(ui);
-            marks.turbine(tile.min + vec2(36.0, 59.0));
+            marks.turbine(tile.min + vec2(36.0, 59.0), 1.0);
             texts_beside(ui, 80.0);
         }
         Gauges::Honeycomb => {
@@ -664,6 +691,10 @@ pub fn small(
         }
         Gauges::Ribbon => {
             marks.ribbon(tile.left_center() + vec2(32.0, 0.0));
+            beside
+        }
+        Gauges::Turbine => {
+            marks.turbine(tile.left_center() + vec2(31.0, 0.0), 0.85);
             beside
         }
         Gauges::Geiger => {
@@ -1188,17 +1219,17 @@ impl Marks {
     }
 
     /// The blades of a fan, of which the value lights some, clockwise from the top.
-    fn turbine(&self, center: Pos2) {
-        const RADIUS: f32 = 31.0;
+    fn turbine(&self, center: Pos2, scale: f32) {
+        let radius = (TURBINE - 4.0) * scale;
         let count = f32::from(BLADES);
         let lit = self.value.map_or(0, |value| (value * count).ceil() as u8);
         for blade in 0..BLADES {
             let at = |radius, by: f32| around(center, radius, (f32::from(blade) + by) / count);
             // Swept back, and convex, as the painter needs it.
-            let edge = [0.2, 0.42, 0.64, 0.86].map(|by| at(RADIUS, by));
-            let mut shape = vec![at(9.0, 0.0)];
+            let edge = [0.2, 0.42, 0.64, 0.86].map(|by| at(radius, by));
+            let mut shape = vec![at(9.0 * scale, 0.0)];
             shape.extend(edge);
-            shape.push(at(9.0, 0.6));
+            shape.push(at(9.0 * scale, 0.6));
             let color = if blade < lit { self.fill } else { self.track };
             self.solid(shape, color);
         }
@@ -1207,12 +1238,13 @@ impl Marks {
         } else {
             self.track
         };
-        self.painter.circle_filled(center, 5.5, hub);
+        self.painter.circle_filled(center, 5.5 * scale, hub);
         if let Some(peak) = self.peak {
             // At the blade that the peak lit last, as a whole turn would end where it began.
             let at = ((peak * count).ceil().max(1.0) - 0.5) / count;
-            let ends = [RADIUS - 1.0, RADIUS + 4.0].map(|radius| around(center, radius, at));
-            self.painter.line_segment(ends, self.mark_line());
+            let ends = [radius - scale, TURBINE * scale].map(|radius| around(center, radius, at));
+            let line = Stroke::new(2.0 * scale, self.mark);
+            self.painter.line_segment(ends, line);
         }
     }
 

@@ -138,6 +138,7 @@ pub const ELSEWHERE: &[&str] = &[
     "Slate",
     "Wildberry",
     "Orbital",
+    "Airlock",
     "Helix",
     "Photon",
     "Phosphor",

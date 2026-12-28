@@ -51,6 +51,7 @@ impl Filter {
                 theme,
                 Theme::EventHorizon
                     | Theme::PolarVector
+                    | Theme::Airlock
                     | Theme::Helix
                     | Theme::Lcars
                     | Theme::Orbital

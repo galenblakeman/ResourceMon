@@ -1,6 +1,6 @@
 # Themes
 
-ResourceMon themes, in the groups of "Choose a theme" in the app. Choose a picture to see it full size.
+All 26 themes of ResourceMon, in the groups of "Choose a theme" in the app. Choose a picture to see it full size.
 
 [Light](#light) · [Dark](#dark) · [Glass](#glass) · [Futuristic](#futuristic) · [Space](#space) · [Retro](#retro)
 
@@ -8,6 +8,8 @@ To use one, open Preferences, "Theme and charts" under "Appearance", and choose 
 The chart palettes and gauges can be combined with every theme.
 
 ## Light
+
+Also in this group: [Airlock](#futuristic).
 
 | | |
 | --- | --- |
@@ -46,9 +48,9 @@ All four are dark.
 
 | | |
 | --- | --- |
-| [![Helix](images/theme-helix.png)](images/theme-helix.png) **Helix** | [![LCARS](images/theme-lcars.png)](images/theme-lcars.png) **LCARS** |
-| [![Orbital](images/theme-orbital.png)](images/theme-orbital.png) **Orbital** | [![Photon](images/theme-photon.png)](images/theme-photon.png) **Photon** |
-| [![Singularity](images/theme-singularity.png)](images/theme-singularity.png) **Singularity** |  |
+| [![Airlock](images/theme-airlock.png)](images/theme-airlock.png) **Airlock** | [![Helix](images/theme-helix.png)](images/theme-helix.png) **Helix** |
+| [![LCARS](images/theme-lcars.png)](images/theme-lcars.png) **LCARS** | [![Orbital](images/theme-orbital.png)](images/theme-orbital.png) **Orbital** |
+| [![Photon](images/theme-photon.png)](images/theme-photon.png) **Photon** | [![Singularity](images/theme-singularity.png)](images/theme-singularity.png) **Singularity** |
 
 [Back to the top](#themes)
 

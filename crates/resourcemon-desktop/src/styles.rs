@@ -41,6 +41,7 @@ impl Example<'_> {
             self.seconds,
             self.devices,
             self.sample,
+            0.0,
         );
     }
 }

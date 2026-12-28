@@ -314,6 +314,13 @@ Their new parts can be used by other themes too:
   with Singularity, against 29 ms and 106 MB with Dark.
 - Looked at on Windows only, and only in English. The example chart in Preferences has neither the sky nor the strips.
 
+Airlock followed on 27 December 2026, the first light theme with a design of its own: white panels with cut corners on a pale hull, a cobalt
+accent and Oxanium. Its gauges are turbines at both sides of the chart.
+
+- Turbine is the first gauge that grows: beside the chart it is as large as its place allows, with the number below it, in every theme.
+  That needs all gauges to be turbines, because gauges in a column have the same height. Otherwise they stay as they were.
+- Looked at on Windows only, and only in English.
+
 ## Gauges to choose
 
 Done on 27 December 2026. WinMon does not have this. Preferences, Appearance, Gauges lists the gauges of the dashboard: up to 12,

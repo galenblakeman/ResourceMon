@@ -1,20 +1,26 @@
 //! The tour that points at the parts of the window, one after another. The window stays usable meanwhile.
 
+use std::time::Duration;
+
 use eframe::egui::{
-    Area, Context, Frame, Id, LayerId, Order, Pos2, Rect, RichText, Stroke, StrokeKind, Ui, Vec2,
-    pos2, vec2,
+    Align, Area, Context, Event, Frame, Id, Key, LayerId, Layout, Modifiers, Order, Pos2, Rect,
+    RichText, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
+use resourcemon_core::{Metric, Rule, SystemSample};
 use resourcemon_monitor::Resource;
 
 use crate::{
     activity::Tab,
+    ask, captures,
     chart::ChartKind,
+    history,
     lang::{mark, tr},
-    pictures,
-    settings::Settings,
+    pictures, preferences,
+    resources::Devices,
+    settings::{Gauges, Settings},
     tf, theme,
-    widgets::drawn_button,
+    widgets::{Draw, announced, drawn_button, picture_button},
 };
 
 /// What a step points at.
@@ -32,6 +38,8 @@ pub enum Place {
     Search,
     Rows,
     Menus,
+    /// What the shown tab of the History window is about.
+    InHistory,
 }
 
 /// The tours in the order of the Help menu, as in WinMon.
@@ -56,6 +64,15 @@ impl Topic {
     ];
 }
 
+/// What can be tried on the card of a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trial {
+    GaugeStyle,
+    Peak,
+    /// A rule that is only for practice.
+    Rule,
+}
+
 pub struct Step {
     pub place: Place,
     title: &'static str,
@@ -65,6 +82,9 @@ pub struct Step {
     pub chart: Option<ChartKind>,
     /// The list to show meanwhile.
     pub tab: Option<Tab>,
+    /// The tab of the History window that it is about.
+    pub history: Option<history::Tab>,
+    trial: Option<Trial>,
 }
 
 impl Step {
@@ -75,6 +95,22 @@ impl Step {
             text,
             chart: None,
             tab: None,
+            history: None,
+            trial: None,
+        }
+    }
+
+    fn trying(self, trial: Trial) -> Self {
+        Self {
+            trial: Some(trial),
+            ..self
+        }
+    }
+
+    fn in_history(tab: history::Tab, title: &'static str, text: &'static str) -> Self {
+        Self {
+            history: Some(tab),
+            ..Self::new(Place::InHistory, title, text)
         }
     }
 
@@ -117,8 +153,8 @@ pub fn steps(topic: Topic) -> Vec<Step> {
             "Find peaks and compare the time before and after them. Longer trends and saved incidents are here too.",
         ),
     );
-    let saved = Step::new(
-        Place::History,
+    let saved = Step::in_history(
+        history::Tab::Incidents,
         mark("Saved incidents"),
         mark(
             "Open a saved incident to review what was recorded. The list can be empty if you have no saved captures.",
@@ -171,16 +207,18 @@ pub fn steps(topic: Topic) -> Vec<Step> {
                 Place::Gauges,
                 mark("Gauge style"),
                 mark(
-                    "Choose another style in Preferences, under Appearance. Some show the last minutes as a small graph.",
+                    "Try another style here, or choose one later in Preferences, under Appearance. Some show the last minutes as a small graph.",
                 ),
-            ),
+            )
+            .trying(Trial::GaugeStyle),
             Step::new(
                 Place::Gauges,
                 mark("Gauge peak marker"),
                 mark(
                     "The mark shows the highest reading in this time. History gauges cover the same time.",
                 ),
-            ),
+            )
+            .trying(Trial::Peak),
         ],
         Topic::Charts => vec![
             Step::chart(
@@ -212,15 +250,15 @@ pub fn steps(topic: Topic) -> Vec<Step> {
         ],
         Topic::History => vec![
             history,
-            Step::new(
-                Place::History,
+            Step::in_history(
+                history::Tab::Detailed,
                 mark("Find peak"),
                 mark(
                     "Select Find peak to jump to the highest reading for the selected resource. Compare the readings before, during, and after that moment.",
                 ),
             ),
-            Step::new(
-                Place::History,
+            Step::in_history(
+                history::Tab::Trends,
                 mark("Longer trends"),
                 mark(
                     "Choose 24 hours or 7 days to see the longer trends that ResourceMon has recorded.",
@@ -243,12 +281,13 @@ pub fn steps(topic: Topic) -> Vec<Step> {
                     mark(
                         "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.",
                     ),
-                ),
+                )
+                .trying(Trial::Rule),
                 saved,
             ];
             // Only the service for Windows counts it.
             if cfg!(windows) {
-                steps.push(Step::new(Place::History, mark("Disk use by program"), mark("A saved incident can tell which programs used a disk. This needs the optional background service.")));
+                steps.push(Step::in_history(history::Tab::Incidents, mark("Disk use by program"), mark("A saved incident can tell which programs used a disk. This needs the optional background service.")));
             }
             steps
         }
@@ -268,6 +307,11 @@ pub fn steps(topic: Topic) -> Vec<Step> {
 /// Wide enough for the buttons in every language.
 const WIDTH: f32 = 400.0;
 const GAP: f32 = 10.0;
+/// Seconds for a step while the tour plays, as in WinMon. Longer texts get the time to read them.
+const READING: f64 = 8.0;
+const LETTERS_PER_SECOND: f64 = 15.0;
+/// Seconds between the end of a text that was read aloud and the next step.
+const AFTER_READING: f64 = 1.0;
 
 fn id(place: Place) -> Id {
     Id::unique(("tour", place))
@@ -287,16 +331,40 @@ pub fn found(ctx: &Context, place: Place) -> bool {
 
 pub struct Tour {
     steps: Vec<Step>,
-    step: usize,
+    pub step: usize,
     /// The chart and the list from before.
     before: (ChartKind, Resource, Tab),
     /// What this tour chose. Whatever the user chose since then stays.
     chart: Option<ChartKind>,
     tab: Option<Tab>,
+    /// The gauge style and the time for its peak from before.
+    gauges: (Gauges, u32),
+    /// What was tried on the card.
+    tried: Option<(Gauges, u32)>,
+    rule: Rule,
+    /// Whether the card asks if what was tried should stay.
+    asking: bool,
     /// Whether the chart and the lists were hidden before.
     hidden: [bool; 2],
     /// Whether the step is new, so that its button gets the focus.
     fresh: bool,
+    /// Whether it goes on by itself, as it does until the user does something.
+    playing: bool,
+    /// When the time of this step began.
+    since: Option<f64>,
+    /// Reads the card aloud, once the user asked for it.
+    #[cfg(windows)]
+    voice: Option<resourcemon_collectors::Voice>,
+    /// The step that was read, and whether it was the question at the end.
+    read: Option<(usize, bool)>,
+    /// Whether another step was chosen that is not prepared yet.
+    pub moved: bool,
+    /// Whether the user has seen or closed it.
+    pub over: bool,
+    /// What the History window showed before a step was about it, or `Some(None)` if it was closed.
+    pub history: Option<Option<history::Tab>>,
+    /// Whether the card is in the History window.
+    pub in_history: bool,
 }
 
 impl Tour {
@@ -312,15 +380,32 @@ impl Tour {
             before: (settings.chart, settings.chart_focus, settings.activity),
             chart: None,
             tab: None,
+            gauges: gauges(settings),
+            tried: None,
+            rule: Rule::new(Metric::Cpu, 90.0, 10),
+            asking: false,
             hidden,
             fresh: true,
+            playing: true,
+            since: None,
+            #[cfg(windows)]
+            voice: None,
+            read: None,
+            moved: false,
+            over: false,
+            history: None,
+            in_history: false,
         };
         tour.prepare(settings);
         tour
     }
 
+    pub fn step(&self) -> &Step {
+        &self.steps[self.step]
+    }
+
     /// Shows the chart and the list that the step is about.
-    fn prepare(&mut self, settings: &mut Settings) {
+    pub fn prepare(&mut self, settings: &mut Settings) {
         let step = &self.steps[self.step];
         if let Some(kind) = step.chart {
             settings.show_chart(kind, Resource::Cpu);
@@ -332,6 +417,17 @@ impl Tour {
         }
     }
 
+    /// Whether to ask first if what was tried should stay. It asks only once.
+    pub fn asks(&mut self, settings: &Settings) -> bool {
+        let now = gauges(settings);
+        let changed = self.tried == Some(now) && now != self.gauges;
+        if self.asking || !changed {
+            return false;
+        }
+        (self.asking, self.over, self.fresh) = (true, false, true);
+        true
+    }
+
     pub fn end(self, settings: &mut Settings) {
         let (kind, focus, tab) = self.before;
         if self.chart == Some(settings.chart) {
@@ -340,20 +436,35 @@ impl Tour {
         if self.tab == Some(settings.activity) {
             settings.activity = tab;
         }
+        if self.tried == Some(gauges(settings)) {
+            (settings.gauges, settings.peak_minutes) = self.gauges;
+        }
         let [chart, activity] = self.hidden;
         settings.chart_collapsed |= chart;
         settings.activity_collapsed |= activity;
     }
 
-    /// Returns whether it goes on.
-    pub fn show(&mut self, ui: &Ui, settings: &mut Settings) -> bool {
+    /// Lets the key end it, in the window that has the card.
+    pub fn escape(&mut self, ctx: &Context) {
+        let free = !eframe::egui::Popup::is_any_open(ctx);
+        self.over |= free && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+    }
+
+    /// Shows the card beside what it is about. Only the main window lets one try its settings.
+    pub fn show(&mut self, ui: &Ui, settings: Option<&mut Settings>) {
         let count = self.steps.len();
         let step = &self.steps[self.step];
-        let (place, title) = (step.place, step.title);
-        let text = match step.tab {
+        let (place, mut title, trial) = (step.place, step.title, step.trial);
+        let mut text = match step.tab {
             Some(tab) if step.text.is_empty() => tab.help(),
             _ => tr(step.text),
         };
+        if self.asking {
+            title = mark("Keep the changes?");
+            text = tr(
+                "You tried other settings for the gauges. Keep them, or restore the ones from before.",
+            );
+        }
         let (ctx, palette) = (ui.ctx(), theme::palette(ui));
         let screen = ctx.content_rect().shrink(4.0);
         let target = ctx.data(|data| data.get_temp::<Rect>(id(place)));
@@ -371,17 +482,70 @@ impl Tour {
         // As it was in the last frame.
         let size = ctx.memory(|memory| memory.area_rect(card));
         let size = size.map_or(vec2(WIDTH, 140.0), |rect| rect.size());
-        let (mut go, mut open) = (0, true);
+        let mut go = 0;
+        let last = self.step + 1 == count;
+        // Nobody can practice while it goes on.
+        let plays = !last && !self.asking && trial != Some(Trial::Rule);
+        self.playing &= plays;
+        if self.playing && self.since.is_some() && used(ctx, card) {
+            self.playing = false;
+        }
         Area::new(card)
             .order(Order::Foreground)
             .fixed_pos(beside(screen, target, size))
             .show(ctx, |ui| {
                 Frame::popup(ui.style()).inner_margin(12).show(ui, |ui| {
                     ui.set_width(WIDTH - 24.0);
-                    ui.label(RichText::new(tr(title)).font(theme::semibold(16.0)));
+                    ui.horizontal(|ui| {
+                        let title = RichText::new(tr(title)).font(theme::semibold(16.0));
+                        ui.label(title);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            #[cfg(windows)]
+                            self.voice_button(ui);
+                            if !plays {
+                                return;
+                            }
+                            let (name, draw): (_, Draw) = if self.playing {
+                                (tr("Pause tour"), pictures::pause)
+                            } else {
+                                (tr("Play tour"), pictures::play)
+                            };
+                            let play = picture_button(ui, name, draw, [true, false, false]);
+                            if play.clicked() {
+                                self.playing = !self.playing;
+                                self.since = None;
+                            }
+                        });
+                    });
                     ui.add_space(4.0);
-                    ui.label(text);
+                    let text = ui.label(text);
+                    // Two voices at once would be hard to follow.
+                    if (self.playing || self.asking) && self.read.is_none() {
+                        announced(&text);
+                    }
+                    #[cfg(windows)]
+                    if self.voice.as_ref().is_some_and(|voice| voice.has_failed()) {
+                        announced(&ui.weak(tr("Windows has no voice to read this aloud.")));
+                    }
                     ui.add_space(8.0);
+                    if self.asking {
+                        ui.horizontal(|ui| {
+                            let keep = ui.button(tr("Keep changes"));
+                            if std::mem::take(&mut self.fresh) {
+                                keep.request_focus();
+                            }
+                            if keep.clicked() {
+                                self.tried = None;
+                                self.over = true;
+                            }
+                            self.over |= ui.button(tr("Restore settings")).clicked();
+                        });
+                        return;
+                    }
+                    if let Some((trial, settings)) = trial.zip(settings) {
+                        self.trial(ui, trial, settings);
+                        ui.add_space(8.0);
+                    }
                     ui.horizontal(|ui| {
                         let step = tf!("{step} of {count}", step = self.step + 1, count);
                         ui.label(RichText::new(step).weak());
@@ -390,7 +554,6 @@ impl Tour {
                         if back.clicked() {
                             go = -1;
                         }
-                        let last = self.step + 1 == count;
                         let next = if last {
                             ui.button(tr("Finish"))
                         } else {
@@ -404,23 +567,138 @@ impl Tour {
                         }
                         if !last && drawn_button(ui, true, tr("Close"), pictures::cancel).clicked()
                         {
-                            open = false;
+                            self.over = true;
                         }
                     });
                 });
             });
         if go != 0 {
-            let step = self.step.saturating_add_signed(go);
-            open &= step < count;
-            if open {
-                self.step = step;
-                self.prepare(settings);
-            }
+            self.playing = false;
             self.fresh = true;
+        } else if self.reads(ctx, tr(title), text) {
+            self.since = None;
+        } else if self.playing {
+            let now = ctx.input(|input| input.time);
+            let time = if self.read.is_some() {
+                AFTER_READING
+            } else {
+                READING.max(text.chars().count() as f64 / LETTERS_PER_SECOND)
+            };
+            let left = *self.since.get_or_insert(now) + time - now;
+            if left <= 0.0 {
+                go = 1;
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f64(left));
+            }
+        }
+        if go != 0 {
+            let step = self.step.saturating_add_signed(go);
+            if step < count {
+                self.step = step;
+                self.moved = true;
+            } else {
+                self.over = true;
+            }
+            self.since = None;
+        }
+        if go != 0 || self.over {
             ctx.request_repaint();
         }
-        open
     }
+
+    #[cfg(windows)]
+    fn voice_button(&mut self, ui: &mut Ui) {
+        let (name, draw): (_, Draw) = if self.voice.is_some() {
+            (tr("Stop reading aloud"), pictures::silence)
+        } else {
+            (tr("Read aloud"), pictures::speaker)
+        };
+        if picture_button(ui, name, draw, [true, false, false]).clicked() {
+            self.voice = match self.voice {
+                Some(_) => None,
+                None => Some(resourcemon_collectors::Voice::new()),
+            };
+            (self.read, self.since) = (None, None);
+        }
+    }
+
+    /// Reads the card aloud if the user asked for it. Whether it still does.
+    #[cfg(windows)]
+    fn reads(&mut self, ctx: &Context, title: &str, text: &str) -> bool {
+        let Some(voice) = &self.voice else {
+            return false;
+        };
+        if voice.has_failed() {
+            // The card tells it, and goes on in the time to read it.
+            self.read = None;
+            return false;
+        }
+        let now = Some((self.step, self.asking));
+        if self.read != now {
+            self.read = now;
+            voice.read(
+                &format!("{title}. {text}"),
+                resourcemon_monitor::lang::chosen(),
+            );
+        }
+        let speaking = voice.is_speaking();
+        if speaking {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+        speaking
+    }
+
+    #[cfg(not(windows))]
+    fn reads(&mut self, _: &Context, _: &str, _: &str) -> bool {
+        false
+    }
+
+    fn trial(&mut self, ui: &mut Ui, trial: Trial, settings: &mut Settings) {
+        let before = gauges(settings);
+        match trial {
+            Trial::GaugeStyle => preferences::select_gauges(ui, settings),
+            Trial::Peak => preferences::select_peak(ui, &mut settings.peak_minutes),
+            Trial::Rule => {
+                let devices = Devices::new(&settings.monitoring, &SystemSample::default());
+                let name = captures::name(self.rule.metric, &devices);
+                ui.horizontal(|ui| {
+                    ui.label(&name);
+                    preferences::rule_limit(ui, &mut self.rule, &name);
+                    preferences::rule_seconds(ui, &mut self.rule, &name);
+                });
+                ui.label(ask::describe(&self.rule, &devices));
+                ui.weak(tr("Only for practice. Your rules stay as they are."));
+            }
+        }
+        let now = gauges(settings);
+        if now != before {
+            self.tried = Some(now);
+            self.playing = false;
+        }
+    }
+}
+
+fn gauges(settings: &Settings) -> (Gauges, u32) {
+    (settings.gauges, settings.peak_minutes)
+}
+
+/// Whether the user did something in the window, other than on the card.
+fn used(ctx: &Context, card: Id) -> bool {
+    let card = ctx.memory(|memory| memory.area_rect(card));
+    let on_card = |at: Option<Pos2>| at.zip(card).is_some_and(|(at, card)| card.contains(at));
+    let focus = ctx.memory(|memory| memory.focused());
+    let focus = focus.and_then(|focus| ctx.read_response(focus));
+    let focus = focus.map(|response| response.rect.center());
+    ctx.input(|input| {
+        input.events.iter().any(|event| match event {
+            Event::PointerButton {
+                pos, pressed: true, ..
+            } => !on_card(Some(*pos)),
+            Event::MouseWheel { .. } => !on_card(input.pointer.latest_pos()),
+            Event::Key { pressed: true, .. } => !on_card(focus),
+            _ => false,
+        })
+    })
 }
 
 /// Where a card goes: below what it is about, or above it, or over it if neither has room.
@@ -464,6 +742,26 @@ mod tests {
                 assert!(width <= WIDTH - 24.0, "{id}: {width}");
             });
         }
+    }
+
+    #[test]
+    fn the_card_asks_once_about_what_was_tried_and_puts_back_only_that() {
+        let mut settings = Settings::default();
+        let before = gauges(&settings);
+        let mut tour = Tour::new(Topic::Gauges, &mut settings);
+        assert!(!tour.asks(&settings), "nothing was tried");
+        settings.peak_minutes = 10;
+        tour.tried = Some(gauges(&settings));
+        assert!(tour.asks(&settings) && !tour.asks(&settings));
+        tour.end(&mut settings);
+        assert_eq!(gauges(&settings), before);
+
+        let mut tour = Tour::new(Topic::Gauges, &mut settings);
+        tour.tried = Some((Gauges::Theme, 5));
+        settings.peak_minutes = 10;
+        assert!(!tour.asks(&settings), "chosen in Preferences since then");
+        tour.end(&mut settings);
+        assert_eq!(settings.peak_minutes, 10);
     }
 
     #[test]

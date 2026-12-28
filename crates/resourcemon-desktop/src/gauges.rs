@@ -27,7 +27,8 @@ use crate::{
 
 /// Every style but the rings has this height, so that a change of style does not move the charts below.
 const HEIGHT: f32 = 98.0;
-const RINGS: f32 = 116.0;
+/// Rings are the highest style.
+pub const RINGS: f32 = 116.0;
 /// The blocks in a column.
 const BLOCKS: u8 = 14;
 const SEGMENTS: u8 = 10;
@@ -71,6 +72,14 @@ pub fn needs_room(style: Gauges) -> bool {
             | Gauges::Corona
             | Gauges::Ribbon
     )
+}
+
+pub fn height(style: Gauges) -> f32 {
+    if style == Gauges::Rings {
+        RINGS
+    } else {
+        HEIGHT
+    }
 }
 
 /// Draws the gauge of one reading in the width that is available. Its peak and history cover the last `seconds`.
@@ -127,11 +136,7 @@ pub fn show(
     };
 
     let mut style = style.or(palette.design.gauges);
-    let height = if style == Gauges::Rings {
-        RINGS
-    } else {
-        HEIGHT
-    };
+    let height = height(style);
     let (whole, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let tile = if style == Gauges::Trail {

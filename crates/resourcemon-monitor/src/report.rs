@@ -321,6 +321,7 @@ fn process(process: &ProcessSample) -> Value {
         "responding": process.hung.map(|hung| !hung),
         "cpu_percent": number(usage.cpu),
         "gpu_percent": number(usage.gpu),
+        "gpu_engine": usage.gpu_engine.as_deref().map(name),
         "memory_bytes": usage.memory,
         "private_memory_bytes": process.private,
         "gpu_memory_bytes": usage.gpu_memory,
@@ -838,17 +839,7 @@ pub fn history(
                 "milliseconds": number(milliseconds),
             });
         }
-        // Left out where nothing happened, because most samples would only say that.
-        if let Some(changes) = &sample.changes {
-            for (key, changed) in [("started", &changes.started), ("ended", &changes.ended)] {
-                if !changed.named.is_empty() {
-                    let named = changed.named.iter();
-                    let named = named.map(|(of, pid)| json!({ "name": name(of), "pid": pid }));
-                    point[key] =
-                        json!({ "processes": named.collect::<Vec<_>>(), "others": changed.others });
-                }
-            }
-        }
+        started_and_ended(&mut point, sample);
         if top > 0 {
             let mut apps: Vec<_> = sample.apps.top.iter().filter(wanted).collect();
             let value = |app: &&App| app.value(key).unwrap_or(-1.0);
@@ -964,6 +955,7 @@ pub fn moment(
     value["programs_ranked_by"] = json!(ranked_by(key));
     value["at_utc"] = utc(sample.time);
     value["value"] = number(measures::value(devices, sample, measure));
+    started_and_ended(&mut value, sample);
     Some(value)
 }
 
@@ -992,6 +984,22 @@ fn summary(trends: &[Trend], minutes: i64) -> Map<String, Value> {
 
 pub(crate) fn minute(minute: i64) -> Value {
     utc(Some(time(minute.saturating_mul(60_000))))
+}
+
+/// Adds which processes started and ended since the sample before. Left out where nothing did, because most samples would
+/// only say that.
+fn started_and_ended(value: &mut Value, sample: &SystemSample) {
+    let Some(changes) = &sample.changes else {
+        return;
+    };
+    for (key, changed) in [("started", &changes.started), ("ended", &changes.ended)] {
+        if !changed.named.is_empty() {
+            let named = changed.named.iter();
+            let named = named.map(|(of, pid)| json!({ "name": name(of), "pid": pid }));
+            value[key] =
+                json!({ "processes": named.collect::<Vec<_>>(), "others": changed.others });
+        }
+    }
 }
 
 /// The one-minute averages of a measure from one minute until before another. `trends` are in order and can go beyond
@@ -1682,6 +1690,8 @@ mod tests {
         let started = json!({ "processes": [{ "name": "new.exe", "pid": 7 }], "others": 2 });
         assert_eq!(network["points"][1]["started"], started);
         assert!(network["points"][1].get("ended").is_none());
+        let now = moment(&kept, &devices, receive, Some(100.0), 3).unwrap();
+        assert_eq!(now["started"], started);
         assert!(
             value.get("address_answers").is_none(),
             "only for the network"

@@ -56,7 +56,8 @@ Each feature ships in the app, the command line and the MCP server before the ne
 | F. Replacing WinMon | Memory growth, process controls. Guide, 10 languages, updates. CLI install and update. MCP guides for Claude Code and Codex | Started: what needs no decision of the owner is done on Windows |
 
 Limits: the app under 100 MB and 1% of the processor when idle, the MCP server under 25 MB. WinMon retires only after a
-run of a full day and a time of using both side by side.
+run of a full day and a time of using both side by side. The owner reported both as complete on 27 December 2026. Whether
+WinMon retires is still to be decided.
 
 Decided by the owner on 24 December 2026:
 
@@ -144,8 +145,8 @@ Decided by the owner on 24 December 2026:
   not tried again there. Snapping on Linux, and Wayland, were not tried.
 - **Installers and updates** are written. The check of signatures has tests with a key made for them. The workflow
   "Packages" passed on 2026-12-26 on all six systems: it installed, ran and removed the Windows and Debian packages, and signed
-  the Windows installers and the Mac apps. Nobody has installed one on a real computer yet, and an update from one release to the next was not
-  tried. 8.0.0 is the first published version. See [Making a release](../releasing.md).
+  the Windows installers and the Mac apps. On 2026-12-27 the owner reported that the
+  updater installed 8.3.1 over 8.3.0 on Windows. The Debian package and an update on a Mac were not tried on a real computer. 8.0.0 is the first published version. See [Making a release](../releasing.md).
 - **The background service, installed on one PC** on 25 December 2026, in a build from before it counted disk use:
   - Two programs sent 160 MiB to each other at 3.9 MB/s. The list showed 3.9 MB/s, and once 4.9. Usage kept 296 of 320 MiB
     after two such runs, as the first and last seconds of a program are not seen.
@@ -192,7 +193,7 @@ Memory passes the 100 MB target by about 0.5 MB after ten minutes with the defau
 [measurements](../benchmarks/results.md).
 
 Beside the phases: measurements on Linux under
-Wayland and with a graphics card that draws, and on a Windows laptop with an integrated GPU. A run of a full day. A look at the blurred themes on a
+Wayland and with a graphics card that draws, and on a Windows laptop with an integrated GPU. A look at the blurred themes on a
 lit display.
 
 Small items: a memory comparison of the `wgpu` renderer, and a table view of chart data for
@@ -323,6 +324,9 @@ second row where the window is too narrow, and the drawer below opens for both r
 - A right click on a gauge of the dashboard or of the compact view opens Preferences, Appearance, Theme and charts.
 - "Sync gauges" is on by default and gives all gauges the general style, so a new theme changes all of them. The styles of single
   gauges are kept and return when it is off.
+- "Browse…" beside the style opens a window with every style (`styles.rs`), and above them the gauges of the user in the one that is
+  clicked. The list of gauges only shows a style beside each while they are not in step; that opens the same window for one gauge.
+  This replaced the example gauges below the list, which with many gauges were far from what they showed.
 - A temperature has the color of a warning from the limit of its capture rule on, and that of a critical one ten degrees above.
 - Looked at on Windows only, in English, in ten setups of theme, width and style.
 
@@ -351,12 +355,12 @@ were then photographed side by side, see [Looks](parity.md#looks). The themes wi
 
 ## Distribution
 
-8.0.0, 8.1.0 and 8.3.0 are on GitHub, signed and with the notices of the dependencies and fonts. The other channels are open.
+8.0.0, 8.1.0, 8.3.0 and 8.3.1 are on GitHub, signed and with the notices of the dependencies and fonts.
 
 | Channel | Needs |
 | --- | --- |
 | GitHub releases | Done, with checksums. Build provenance is missing |
-| WinGet | A signed installer at a stable address. `packaging/manifests.sh` writes the files |
-| Homebrew | A signed and notarized app, in the owner's existing tap. The same script writes the cask |
+| WinGet | 8.1.0 was [sent](https://github.com/microsoft/winget-pkgs/pull/518520), passed the checks and waits for a moderator. `packaging/manifests.sh` writes the files |
+| Homebrew | Done: 8.3.1 is in the owner's tap. The same script writes the cask. Installing 8.3.0 from it and upgrading to 8.3.1 were tried on a Mac with Apple silicon on 2026-12-27, with the app closed. Homebrew first asks for `brew trust --cask galenblakeman/tap/resourcemon` |
 | Linux | A Debian package first, as LnxMon has; then Flatpak, which must be tested because its sandbox hides processes |
 | crates.io | Probably not. The crates serve this app and have no stable interface. |

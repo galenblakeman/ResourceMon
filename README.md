@@ -12,8 +12,8 @@ Linux, written in Rust.
 
 - **Everything in one window.** CPU, memory, GPU, disks and network live, above searchable lists of processes, services,
   connections, usage and startup apps.
-- **Look back at a spike.** Choose a moment in the chart to see which programs were busy then, or let History find the peak and
-  compare it with the time around it.
+- **Look back at a spike.** Choose a moment in the chart to see which programs were busy then, or let History find the peak,
+  compare it with the time around it, and name the processes that started and ended.
 - **Private.** Your readings stay on your computer, unless you choose to share them. See [Privacy](#privacy).
 - **No administrator rights.** The system asks for them only for things like installing the optional background service or
   restarting a service of Windows.
@@ -33,7 +33,8 @@ you choose one. The readings in this picture are real, and the answer is an exam
 [Try it](docs/guide.md#try-it-ask-what-was-busy) in four steps.
 
 There is more: a chart that leads from each resource to the programs that use it, up to four disks, a compact view, small
-windows that follow one program, automatic captures and alerts, CSV export, and tests that measure your hardware.
+windows that follow one program, automatic captures and alerts, CSV export, and tests that measure your hardware. Guided tours
+under Help show you around, and on Windows they can read themselves aloud.
 
 ## Make it yours
 
@@ -94,7 +95,9 @@ resourcemon hardware
 resourcemon reliability --days 30
 resourcemon connections
 resourcemon history --metric disk --duration 1h
+resourcemon moment --metric cpu   # what changed at the last hour's peak, and which processes started and ended
 resourcemon incidents
+resourcemon incident saved.rmincident   # the same for a saved incident
 resourcemon memory-growth      # running processes whose memory kept rising for hours
 resourcemon services --state running
 resourcemon traffic            # what each program receives and sends; needs the background service
@@ -112,14 +115,15 @@ saved, so it must have run. The exit code is 0, 1 after a failure and 2 for wron
 
 ## AI agents
 
-Let Claude Code, Codex or another MCP client find out why your computer is slow. For Claude Code, with the real path from the
-table under [Install](#install):
+Let Claude Code, Codex or another MCP client find out why your computer is slow. Add ResourceMon to the first two in Preferences,
+under "AI agents", in the installer for Windows, or with:
 
 ```sh
-claude mcp add --scope user --transport stdio resourcemon -- "/path/to/resourcemon-mcp"
+resourcemon mcp add      # to Claude Code and Codex, if they are there; or name one: claude-code, codex
+resourcemon mcp remove
 ```
 
-Other clients take this. They start `resourcemon-mcp` themselves and talk to it over standard input and output:
+Other clients take this, with the real path from the table under [Install](#install). They start `resourcemon-mcp` themselves and talk to it over standard input and output:
 
 ```json
 { "mcpServers": { "resourcemon": { "command": "/path/to/resourcemon-mcp" } } }
@@ -145,7 +149,7 @@ The [privacy policy](docs/PRIVACY.md) lists what is saved, for how long, and how
 
 ## Status
 
-Version 8.3.0. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
+Version 8.3.1. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
 Windows 11 x64, on a Mac with an Apple processor and on Ubuntu under X11; see
 [platforms](docs/architecture/metrics.md#platforms). The pictures above are from Windows 11.
 

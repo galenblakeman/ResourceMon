@@ -10,10 +10,6 @@ use std::{
 
 pub struct Printed {
     pub text: String,
-    #[cfg_attr(
-        target_os = "macos",
-        allow(dead_code, reason = "only systemctl needs it")
-    )]
     pub errors: String,
     pub succeeded: bool,
 }
@@ -74,7 +70,7 @@ fn collect(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

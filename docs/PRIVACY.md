@@ -29,7 +29,7 @@ Links in the app open in your browser.
 | One-minute averages of the processor, memory, disks, network and GPU. They name no programs | 7 days | On |
 | What each program used by the hour, with its name | 35 days | On |
 | The lowest memory of each running process by the hour | 7 days | On |
-| Detailed readings, with the names of the busiest programs | Up to 1 hour | Off |
+| Detailed readings, with the names of the busiest programs and of processes that started or ended | Up to 1 hour | Off |
 | Whether the addresses that you entered answered, with the addresses | 7 days | Off |
 | Incident files from automatic captures | The newest 200 | Off |
 | Incident files and exports that you save yourself | Until you delete them | |
@@ -66,9 +66,9 @@ service can read it. It covers the programs of everyone who uses the computer.
 
 Look at a file before you pass it on.
 
-- **Incident files** contain the readings around a moment, the names of the busiest programs, the kind of processor and system, and
-  the names of drives and network adapters. On Windows they also list crashes and system events of that time, without their
-  messages. Probe addresses appear only as numbers.
+- **Incident files** contain the readings around a moment, the names of the busiest programs and of processes that started or
+  ended, the kind of processor and system, and the names of drives and network adapters. On Windows they also list
+  crashes and system events of that time, without their messages. Probe addresses appear only as numbers.
 - **CSV files** contain what the list or chart shows. Those of the connections contain addresses.
 - **Memory files** of a process, which you can save under "Control", can contain anything the program works with, such as passwords and
   documents.
@@ -89,6 +89,11 @@ A chat goes to another online provider only after you agree.
 The MCP server runs only when an AI client on your computer starts it, and it sends nothing over the internet itself. The client
 passes its answers to its AI model, which may be online. They can contain the names of running programs, and the addresses
 of connections if the agent asks for them. They never contain command lines, user names or the paths of programs.
+
+To show whether Claude Code and Codex use the server, ResourceMon reads their settings files on your computer when you open
+Preferences, "AI agents", or run `resourcemon mcp`. The installer and the uninstaller for Windows do that too, the first only if
+you choose it there. Those files can hold details of your account. ResourceMon only looks for its own entry in them, and saves
+and sends nothing from them.
 
 ## Delete what was saved
 

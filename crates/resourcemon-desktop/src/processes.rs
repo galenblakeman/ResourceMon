@@ -499,7 +499,8 @@ impl ProcessPage {
                 .frame(Frame::new())
                 .show(ui, |ui| action = self.action_bar(ui, &selected, processes));
         }
-        let changed = if rows.shown.is_empty() && !processes.is_empty() {
+        let none = rows.shown.is_empty() && rows.ended.is_empty();
+        let changed = if none && !processes.is_empty() {
             nothing_matches(ui);
             None
         } else {
@@ -710,14 +711,17 @@ impl ProcessPage {
         let mut peak = 0.0_f32;
         let query = self.query.clone();
         let is_pinned = |row: &Row| query.pinned.contains(&processes[row.members[0]].name);
-        let count = rows.shown.len() + usize::from(rows.others.is_some());
+        let ended = rows.ended.len();
+        let count = rows.shown.len() + ended + usize::from(rows.others.is_some());
         // A pinned branch of the tree stays whole.
         let mut shown = rows.shown.iter();
         let above = shown.position(|row| row.depth == 0 && !is_pinned(row));
         let above = above.unwrap_or(rows.shown.len());
-        let ranked = Ranked::new(above, count, query.pinned_only);
+        // Those that do not run come last among the pinned ones.
+        let ranked = Ranked::new(above + ended, count, query.pinned_only);
         if let Some(row) = scroll_to {
-            table = table.scroll_to_row(ranked.place(row), None);
+            let before = if row < above { 0 } else { ended };
+            table = table.scroll_to_row(ranked.place(row + before), None);
         }
         let unattributed = self.unattributed(processes);
         let mut pinned_area = Rect::NOTHING;
@@ -759,7 +763,7 @@ impl ProcessPage {
                         (tf!("{percent} unattributed", percent), color, help)
                     });
                     let pinned = rows.shown.iter().filter(|row| is_pinned(row)).count();
-                    heading_notes(ui, rest.into_iter().chain(pinned_note(ui, pinned)));
+                    heading_notes(ui, rest.into_iter().chain(pinned_note(ui, pinned + ended)));
                 });
                 if history {
                     header.col(|ui| {
@@ -784,7 +788,34 @@ impl ProcessPage {
                         lines.push(line.response().rect.bottom());
                         return;
                     };
-                    let Some(row) = rows.shown.get(at) else {
+                    if let Some(name) = at.checked_sub(above).and_then(|at| rows.ended.get(at)) {
+                        line.col(|ui| {
+                            ui.visuals_mut().weak_text_color = Some(theme::palette(ui).header_weak);
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if pin(ui, true, name) {
+                                change = Some(Change::Pin(name.clone()));
+                            }
+                            // The place of an icon.
+                            ui.add_space(26.0);
+                            two_lines(ui, name, tr("Not running"), true);
+                        });
+                        if history {
+                            line.col(|_| ());
+                        }
+                        for _ in &columns {
+                            line.col(|ui| {
+                                ui.with_layout(right, |ui| ui.weak(format::MISSING));
+                            });
+                        }
+                        let response = line.response();
+                        let label = format!("{name} · {}", tr("Not running"));
+                        row_item(&response, None, &label, Vec::new);
+                        lines.push(response.rect.bottom());
+                        pinned_area |= response.rect;
+                        return;
+                    }
+                    let row = if at < above { at } else { at - ended };
+                    let Some(row) = rows.shown.get(row) else {
                         if let Some(others) = &rows.others {
                             line.col(|ui| {
                                 ui.add_space(26.0);
@@ -835,11 +866,16 @@ impl ProcessPage {
                     }
                     for (key, ..) in &columns {
                         let value = usage_text(*key, key.value(&row.usage));
-                        line.col(|ui| {
+                        let (_, cell) = line.col(|ui| {
                             ui.with_layout(right, |ui| {
                                 ui.add(Label::new(value).selectable(false));
                             });
                         });
+                        if *key == SortKey::Gpu
+                            && let Some(engine) = &row.usage.gpu_engine
+                        {
+                            cell.on_hover_text(format!("{} · {engine}", tr("Busiest engine")));
+                        }
                     }
                     let response = line.response();
                     row_item(&response, Some(selected), &row_name(row, process), || {
@@ -909,18 +945,7 @@ impl ProcessPage {
             format!("PID {}", process.key.pid)
         };
         details += state.unwrap_or_default();
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            ui.add_space(2.0);
-            // Selecting text would swallow clicks on the row.
-            let title = theme::snug(ui, title, 14.0);
-            ui.add(Label::new(title).selectable(false).truncate());
-            let mut details = theme::snug(ui, details, 10.0);
-            if on_selection(ui).is_none() {
-                details = details.weak();
-            }
-            ui.add(Label::new(details).selectable(false).truncate());
-        });
+        two_lines(ui, &title, &details, false);
         change
     }
 
@@ -1463,6 +1488,11 @@ fn properties(
         if let Some(value) = key.value(&usage) {
             list.push((tr(name), usage_text(key, Some(value))));
         }
+        if key == SortKey::Gpu
+            && let Some(engine) = &usage.gpu_engine
+        {
+            list.push((tr("Busiest engine"), engine.to_string()));
+        }
     }
     if let (Some(read), Some(write)) = (usage.read, usage.write) {
         let text = tf!(
@@ -1653,6 +1683,25 @@ fn sort_name(key: SortKey) -> &'static str {
     }
 }
 
+/// The title and the details of a row, one below the other.
+fn two_lines(ui: &mut Ui, title: &str, details: &str, faint: bool) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.add_space(2.0);
+        // Selecting text would swallow clicks on the row.
+        let mut title = theme::snug(ui, title, 14.0);
+        if faint {
+            title = title.weak();
+        }
+        ui.add(Label::new(title).selectable(false).truncate());
+        let mut details = theme::snug(ui, details, 10.0);
+        if on_selection(ui).is_none() {
+            details = details.weak();
+        }
+        ui.add(Label::new(details).selectable(false).truncate());
+    });
+}
+
 /// A pin, filled when it is set. Returns whether it was clicked.
 pub fn pin(ui: &mut Ui, pinned: bool, name: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(14.0, 20.0), Sense::click());
@@ -1688,6 +1737,29 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_pinned_program_that_does_not_run_can_be_unpinned() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut page = ProcessPage::default();
+        page.set_pinned(&["a.exe".into(), "gone.exe".into()]);
+        let list = [named(1, "a.exe", None), named(2, "b.exe", None)];
+        let mut harness = Harness::builder()
+            .with_size(vec2(1000.0, 400.0))
+            .build_ui_state(
+                move |ui, page: &mut ProcessPage| page.show(ui, Some(&list)),
+                page,
+            );
+        harness.run();
+        let top = |name: &str| harness.get_by_label(name).rect().top();
+        assert!(top("Pin b.exe") > top("Unpin gone.exe"));
+        assert!(top("Unpin gone.exe") > top("Unpin a.exe"));
+        harness.get_by_label("gone.exe · Not running");
+        harness.get_by_label("Unpin gone.exe").click();
+        harness.run();
+        assert!(harness.query_by_label("Unpin gone.exe").is_none());
+        assert_eq!(harness.state().pinned(), ["a.exe"]);
     }
 
     #[test]
@@ -1804,6 +1876,7 @@ mod tests {
         child.private = Some(1 << 20);
         child.usage.read = Some(1e6);
         child.usage.write = Some(0.0);
+        child.usage.gpu_engine = Some("VideoDecode".into());
         child.program = Some(std::sync::Arc::new(resourcemon_core::Program {
             path: "C:\\b.exe".into(),
             version: Some("5".into()),
@@ -1825,6 +1898,10 @@ mod tests {
             Some("1.0 MiB")
         );
         assert_eq!(of(&both, None, "File").as_deref(), Some("C:\\b.exe"));
+        assert_eq!(
+            of(&both, None, "Busiest engine").as_deref(),
+            Some("VideoDecode")
+        );
         assert_eq!(of(&both, None, "File version").as_deref(), Some("5.1"));
         assert_eq!(of(&both, None, "Signature"), None);
         let user = |session, elevated| {
@@ -1899,6 +1976,7 @@ mod tests {
             process.usage = Usage {
                 cpu: Some(n.into()),
                 gpu: Some(10.0 * f32::from(n)),
+                gpu_engine: None,
                 memory: Some(100 * u64::from(n)),
                 gpu_memory: Some(1_000 * u64::from(n)),
                 read: Some(0.25),

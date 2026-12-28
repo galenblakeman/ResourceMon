@@ -81,6 +81,9 @@ impl Usage {
             };
         }
         join(&mut self.cpu, other.cpu, |a, b| a + b);
+        if other.gpu_engine.is_some() && (self.gpu_engine.is_none() || other.gpu > self.gpu) {
+            self.gpu_engine.clone_from(&other.gpu_engine);
+        }
         join(&mut self.gpu, other.gpu, f32::max);
         join(&mut self.memory, other.memory, u64::saturating_add);
         join(&mut self.gpu_memory, other.gpu_memory, u64::saturating_add);
@@ -179,16 +182,19 @@ mod tests {
 
     #[test]
     fn processes_of_one_program_add_up() {
-        let processes = [
+        let mut processes = [
             process(1, "a", 1.0, Some(5.0)),
             process(2, "b", 2.0, None),
             process(3, "a", 3.0, Some(4.0)),
         ];
+        processes[0].usage.gpu_engine = Some("3D".into());
+        processes[2].usage.gpu_engine = Some("Copy".into());
         let groups = group(&processes);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].1, [0, 2]);
         assert_eq!(groups[0].0.cpu, Some(4.0));
         assert_eq!(groups[0].0.gpu, Some(5.0));
+        assert_eq!(groups[0].0.gpu_engine.as_deref(), Some("3D"));
         assert_eq!(groups[0].0.memory, Some(200));
         assert_eq!(groups[1].0.gpu, None);
     }

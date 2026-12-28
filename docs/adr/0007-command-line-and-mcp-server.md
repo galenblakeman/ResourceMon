@@ -45,6 +45,17 @@ The owner wants parity with WinMon's app, command line and MCP server. The three
   paths and serial numbers are therefore in no answer.
 - `diagnose_system` can leave out the names of apps, modules and devices, for a report that is passed on.
 
+## Addition, 27 December 2026: adding itself to Claude Code and Codex
+
+- There is still one package. WinMon has an installer for the MCP server alone, which also adds the server to these agents. The owner
+  wants only the second: in Preferences, with `resourcemon mcp add`, and as an unticked choice of the installer for Windows.
+- ResourceMon only reads the agents' settings. Their own commands, `claude mcp` and `codex mcp`, change them, because the format is
+  theirs. Without the command nothing is changed. On Windows it is also looked for in their desktop apps, at places that are
+  not documented and can move.
+- The entry is ours only if it starts the server beside the program that asks. Another one is never replaced or removed.
+- The uninstaller for Windows removes our entry, because the agent would otherwise look for a server that is gone. A silent update
+  does not add it again.
+
 ## Consequences
 
 - Detailed history is only there if the app runs and "Keep history across restarts" is on. Without it, both say so.

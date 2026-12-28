@@ -22,6 +22,7 @@ use sysinfo::{
     UpdateKind, Users,
 };
 
+pub mod agents;
 #[cfg(target_os = "linux")]
 mod autostart;
 #[cfg(not(windows))]
@@ -32,7 +33,6 @@ mod linux_processes;
 mod macos;
 #[cfg(target_os = "macos")]
 mod macos_readings;
-#[cfg(not(windows))]
 mod run;
 #[cfg(any(target_os = "linux", test))]
 mod sockets;
@@ -435,6 +435,8 @@ pub use platform::fonts::system_font;
 pub use platform::graphics_load::GraphicsLoad;
 #[cfg(windows)]
 pub use platform::single::Single;
+#[cfg(windows)]
+pub use platform::speech::Voice;
 
 /// Only Windows has one.
 #[cfg(not(windows))]

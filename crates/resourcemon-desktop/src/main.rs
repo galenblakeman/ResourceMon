@@ -3,6 +3,7 @@
 
 mod about;
 mod activity;
+mod agents;
 mod app;
 mod ask;
 mod background;
@@ -36,6 +37,7 @@ mod reliability;
 mod service;
 mod settings;
 mod shortcuts;
+mod styles;
 mod theme;
 mod title;
 mod tour;

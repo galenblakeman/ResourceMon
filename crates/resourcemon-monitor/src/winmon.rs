@@ -13,8 +13,9 @@ use std::{
 
 use flate2::read::GzDecoder;
 use resourcemon_core::{
-    Apps, DiskSample, DiskUser, Event, EventKind, Events, Failure, GpuSample, LogState,
-    MemorySample, NetworkSample, ProcessKey, ProcessSample, SystemInfo, SystemSample, ThermalZone,
+    Apps, Changed, Changes, DiskSample, DiskUser, Event, EventKind, Events, Failure, GpuSample,
+    LogState, MemorySample, NetworkSample, ProcessKey, ProcessSample, SystemInfo, SystemSample,
+    ThermalZone,
 };
 use resourcemon_storage::{Header, Recording};
 use serde::Deserialize;
@@ -97,6 +98,8 @@ struct DiskProcess {
 #[serde(rename_all = "PascalCase")]
 struct Observation {
     sample: Sample,
+    started: Option<Vec<Process>>,
+    stopped: Option<Vec<Process>>,
 }
 
 #[derive(Deserialize)]
@@ -244,6 +247,11 @@ fn read(from: impl Read) -> io::Result<Recording> {
     let mut samples = Vec::new();
     for observation in incident.observations {
         let sample = observation.sample;
+        let changes = observation.started.zip(observation.stopped);
+        let changes = changes.map(|(started, stopped)| Changes {
+            started: changed(started),
+            ended: changed(stopped),
+        });
         let logical = sample.logical_processor_percents.as_ref();
         info.logical_processors = logical.map_or(info.logical_processors, Vec::len);
         let resources = sample.resources.as_ref();
@@ -255,7 +263,10 @@ fn read(from: impl Read) -> io::Result<Recording> {
         // WinMon marks here that it missed something. ResourceMon sees that from the times.
         if !sample.is_gap {
             let elapsed = elapsed(&sample);
-            samples.push(convert(sample, elapsed));
+            samples.push(SystemSample {
+                changes,
+                ..convert(sample, elapsed)
+            });
         }
     }
     if let Some(trace) = incident.disk_trace {
@@ -469,6 +480,11 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
     converted
 }
 
+fn changed(processes: Vec<Process>) -> Changed {
+    let processes = processes.into_iter().map(process);
+    Changed::new(processes.map(|one| (one.name, one.key.pid)).collect())
+}
+
 fn process(process: Process) -> ProcessSample {
     // ResourceMon names programs by their file.
     let path = process.image_path.unwrap_or_default();
@@ -546,7 +562,8 @@ mod tests {
             "CpuPerformanceLimitPercent":87,"ThermalZones":[{"Name":"TZ00","Celsius":27.9,"Unchanging":false}],
             "UsedMemoryBytes":600,"DiskName":"C:","DiskResponseSeconds":0.004,"DiskTemperatureCelsius":57,
             "GpuName":"A GPU","GpuEngine":"3D","GpuThermals":[{"Name":"A GPU","TemperatureCelsius":41.6,"FanRpm":0,"WarningCelsius":83}],
-            "NetworkName":null}},"Network":null}"#;
+            "NetworkName":null}},"Network":null,"Stopped":[],
+        "Started":[{"ProcessId":7,"CreationTicks":9,"Name":"new","ImagePath":"C:\\x\\new.exe"}]}"#;
 
     fn incident(version: u32, clocks: &[i64]) -> Vec<u8> {
         let samples = clocks.iter().enumerate().map(|(place, clock)| {
@@ -593,6 +610,9 @@ mod tests {
         };
         assert_eq!(app("cam.exe").value(SortKey::Cpu), Some(7.5));
         assert_eq!(app("vmmem").value(SortKey::Memory), None);
+        let changes = sample.changes.as_ref().unwrap();
+        assert_eq!(*changes.started.named, [("new.exe".into(), 7)]);
+        assert!(changes.ended.named.is_empty());
     }
 
     #[test]

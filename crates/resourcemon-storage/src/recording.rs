@@ -307,7 +307,13 @@ fn check(sample: &SystemSample) -> io::Result<usize> {
         numbers.push(Some(milliseconds));
     }
     names.extend(sample.apps.top.iter().map(|app| &*app.name));
+    let changes = sample.changes.iter();
+    let changed = changes.flat_map(|all| [&all.started.named, &all.ended.named]);
+    let before = names.len();
+    names.extend(changed.flatten().map(|(name, _)| &**name));
+    let changed = names.len() - before;
     let lists = [
+        changed,
         sample.cpu.logical.len(),
         sample.cpu.zones.len(),
         sample.board.len(),
@@ -355,8 +361,11 @@ impl Names {
         let apps = sample.apps.top.iter_mut().map(|app| &mut app.name);
         let zones = sample.cpu.zones.iter_mut().map(|zone| &mut zone.name);
         let board = sample.board.iter_mut().map(|sensor| &mut sensor.name);
-        let machine = zones.chain(board);
-        for name in disks.chain(networks).chain(gpus).chain(apps).chain(machine) {
+        let changes = sample.changes.iter_mut();
+        let changed = changes.flat_map(|all| [&mut all.started.named, &mut all.ended.named]);
+        let changed = changed.flat_map(|named| named.iter_mut().map(|(name, _)| name));
+        let others = zones.chain(board).chain(changed);
+        for name in disks.chain(networks).chain(gpus).chain(apps).chain(others) {
             match self.0.get(&**name) {
                 Some(known) => *name = known.clone(),
                 None => {
@@ -519,6 +528,35 @@ pub mod tests {
                 .events
                 .is_none()
         );
+    }
+
+    #[test]
+    fn started_and_ended_processes_are_kept_and_checked() {
+        use resourcemon_core::{Changed, Changes};
+        let with = |name: &str| {
+            let mut sample = sample(1.0);
+            sample.changes = Some(Changes {
+                started: Changed::new((0..12).map(|id| (name.into(), id)).collect()),
+                ended: Changed::default(),
+            });
+            sample
+        };
+        let read = Recording::read(&*written(&[with("new.exe")])).unwrap();
+        assert_eq!(read.samples[0].changes, with("new.exe").changes);
+        let changes = read.samples[0].changes.as_ref().unwrap();
+        assert_eq!(
+            (changes.started.named.len(), changes.started.others),
+            (10, 2)
+        );
+        let [first, .., last] = &*changes.started.named else {
+            panic!("ten names");
+        };
+        assert!(std::sync::Arc::ptr_eq(&first.0, &last.0), "shared");
+        let long = "x".repeat(MAX_NAME + 1);
+        assert!(problem(&written(&[with(&long)])).contains("impossible"));
+        // A file from before does not know it, which is not the same as that nothing changed.
+        let read = Recording::read(&*written(&[sample(1.0)])).unwrap();
+        assert_eq!(read.samples[0].changes, None);
     }
 
     #[test]

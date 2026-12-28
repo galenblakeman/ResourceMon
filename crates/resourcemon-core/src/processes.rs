@@ -122,6 +122,8 @@ pub struct Row {
 pub struct Rows {
     pub shown: Vec<Row>,
     pub others: Option<Row>,
+    /// Pinned programs that have no process, by name.
+    pub ended: Vec<Arc<str>>,
 }
 
 /// Chooses and orders the rows to show.
@@ -134,6 +136,7 @@ pub fn arrange(processes: &[ProcessSample], query: &ProcessQuery) -> Rows {
         .iter()
         .map(|process| matches(process, query, &filter));
     let matching: Vec<bool> = matching.collect();
+    let ended = ended(processes, query, &filter);
     let single = |index: usize| Row {
         members: vec![index],
         usage: processes[index].usage.clone(),
@@ -144,6 +147,7 @@ pub fn arrange(processes: &[ProcessSample], query: &ProcessQuery) -> Rows {
             return Rows {
                 shown: tree(processes, query, matching),
                 others: None,
+                ended,
             };
         }
         View::Individual => {
@@ -180,7 +184,22 @@ pub fn arrange(processes: &[ProcessSample], query: &ProcessQuery) -> Rows {
     Rows {
         shown: rows,
         others,
+        ended,
     }
+}
+
+fn ended(processes: &[ProcessSample], query: &ProcessQuery, filter: &str) -> Vec<Arc<str>> {
+    // An empty list says nothing about a program.
+    if query.pinned.is_empty() || processes.is_empty() {
+        return Vec::new();
+    }
+    let running: HashSet<_> = processes.iter().map(|process| &process.name).collect();
+    let pinned = query.pinned.iter();
+    let ended = pinned.filter(|name| !running.contains(name));
+    let ended = ended.filter(|name| name.to_lowercase().contains(filter));
+    let mut ended: Vec<_> = ended.cloned().collect();
+    ended.sort();
+    ended
 }
 
 fn pinned(processes: &[ProcessSample], query: &ProcessQuery, row: &Row) -> bool {
@@ -361,6 +380,23 @@ fn missing_last(a: Option<f64>, b: Option<f64>, descending: bool) -> Ordering {
 mod tests {
     use super::*;
     use crate::ProcessKey;
+
+    #[test]
+    fn pinned_programs_without_a_process_are_told() {
+        let processes = [process(1, "a.exe", None, None)];
+        let mut query = ProcessQuery {
+            pinned: ["a.exe", "c.exe", "b.exe"].map(Arc::from).into(),
+            ..Default::default()
+        };
+        for view in [View::Individual, View::Grouped, View::Tree] {
+            query.view = view;
+            let ended = arrange(&processes, &query).ended;
+            assert_eq!(ended, ["b.exe".into(), "c.exe".into()]);
+        }
+        assert!(arrange(&[], &query).ended.is_empty(), "not known");
+        query.filter = "B.".into();
+        assert_eq!(arrange(&processes, &query).ended, ["b.exe".into()]);
+    }
 
     fn process(pid: u32, name: &str, cpu: Option<f32>, memory: Option<u64>) -> ProcessSample {
         ProcessSample {

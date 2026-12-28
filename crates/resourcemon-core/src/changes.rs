@@ -2,22 +2,44 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use serde::{Deserialize, Serialize};
+
 use crate::{ProcessKey, ProcessSample};
 
 /// Named for each sample, because history keeps thousands of them. The others are only counted.
 const NAMED: usize = 10;
 
 /// Processes by name and ID, in the order of their names.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Changed {
     pub named: Box<[(Arc<str>, u32)]>,
     pub others: usize,
 }
 
+impl Changed {
+    pub fn new(mut processes: Vec<(Arc<str>, u32)>) -> Self {
+        processes.sort();
+        let others = processes.len().saturating_sub(NAMED);
+        processes.truncate(NAMED);
+        Self {
+            named: processes.into(),
+            others,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.named.is_empty()
+    }
+}
+
 /// What a process that ran for less time than between two samples did is not known.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Changes {
+    #[serde(skip_serializing_if = "Changed::is_empty")]
     pub started: Changed,
+    #[serde(skip_serializing_if = "Changed::is_empty")]
     pub ended: Changed,
 }
 
@@ -50,14 +72,7 @@ fn without(
     let new = processes
         .iter()
         .filter(|(key, _)| !others.contains_key(key));
-    let mut new: Vec<_> = new.map(|(key, name)| (name.clone(), key.pid)).collect();
-    new.sort();
-    let others = new.len().saturating_sub(NAMED);
-    new.truncate(NAMED);
-    Changed {
-        named: new.into(),
-        others,
-    }
+    Changed::new(new.map(|(key, name)| (name.clone(), key.pid)).collect())
 }
 
 #[cfg(test)]

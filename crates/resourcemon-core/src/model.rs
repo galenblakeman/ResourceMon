@@ -50,9 +50,9 @@ pub struct SystemSample {
     /// What a chosen address answered since the last sample.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub probe: Option<crate::ProbeReading>,
-    /// Processes that started and ended since the sample before. `None` if that is not known, as in saved recordings,
-    /// which do not keep it.
-    #[serde(skip)]
+    /// Processes that started and ended since the sample before. `None` if that is not known, as in recordings of
+    /// versions up to 8.3.0.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub changes: Option<crate::Changes>,
 }
 
@@ -352,6 +352,8 @@ pub struct Usage {
     pub cpu: Option<f32>,
     /// Its busiest GPU engine.
     pub gpu: Option<f32>,
+    /// What that engine does, as in [`GpuSample::engine`].
+    pub gpu_engine: Option<Arc<str>>,
     /// Resident memory, including shared pages.
     pub memory: Option<u64>,
     pub gpu_memory: Option<u64>,

@@ -410,9 +410,7 @@ impl App {
     }
 
     fn start_tour(&mut self, topic: Topic) {
-        if let Some(tour) = self.tour.take() {
-            tour.end(&mut self.store.settings);
-        }
+        self.end_tour();
         self.tour = Some(Tour::new(topic, &mut self.store.settings));
     }
 
@@ -668,15 +666,51 @@ impl App {
     }
 
     fn show_tour(&mut self, ui: &Ui) {
-        let ctx = ui.ctx();
-        let Some(tour) = &mut self.tour else { return };
-        let free = !egui::Popup::is_any_open(ctx);
-        let escape = free && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
-        if self.store.settings.compact || escape || !tour.show(ui, &mut self.store.settings) {
-            let tour = self.tour.take();
-            tour.into_iter()
-                .for_each(|tour| tour.end(&mut self.store.settings));
+        // Before the card is drawn, which is in one window at a time.
+        self.lead_tour(ui.ctx());
+        if let Some(tour) = self.tour.as_mut().filter(|tour| !tour.in_history) {
+            tour.escape(ui.ctx());
+            tour.show(ui, Some(&mut self.store.settings));
         }
+    }
+
+    /// Shows what the next step is about, or ends the tour.
+    fn lead_tour(&mut self, ctx: &egui::Context) {
+        let Some(mut tour) = self.tour.take() else {
+            return;
+        };
+        let compact = self.store.settings.compact;
+        let over = compact || tour.over && !tour.asks(&self.store.settings);
+        if !over && std::mem::take(&mut tour.moved) {
+            tour.prepare(&mut self.store.settings);
+            let tab = tour.step().history;
+            let was_there = std::mem::replace(&mut tour.in_history, tab.is_some());
+            if tab.is_some() && !was_there {
+                let before = self.history.as_ref().map(|history| history.tab);
+                tour.history.get_or_insert(before);
+                self.open_history(ctx);
+            } else if tab.is_none() && was_there {
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
+            }
+            if let (Some(history), Some(tab)) = (&mut self.history, tab) {
+                history.tab = tab;
+            }
+        }
+        self.tour = Some(tour);
+        if over {
+            self.end_tour();
+        }
+    }
+
+    /// Puts back what the tour changed.
+    fn end_tour(&mut self) {
+        let Some(tour) = self.tour.take() else { return };
+        match (tour.history, &mut self.history) {
+            (Some(None), _) => self.history = None,
+            (Some(Some(tab)), Some(history)) => history.tab = tab,
+            _ => {}
+        }
+        tour.end(&mut self.store.settings);
     }
 
     /// Without menus in the window, the row is there only for a new version.
@@ -1163,7 +1197,14 @@ impl App {
             return;
         };
         history.can_ask = self.can_ask();
-        let open = history.show(ctx, &self.around_history());
+        let mut tour = self.tour.take();
+        let inside = tour.as_mut().filter(|tour| tour.in_history);
+        let open = history.show(ctx, &self.around_history(), inside);
+        if let Some(tour) = tour.as_mut().filter(|tour| tour.in_history && !open) {
+            tour.over = true;
+            ctx.request_repaint();
+        }
+        self.tour = tour;
         if let Some(question) = history.asked.take() {
             self.ask.suggest(question);
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
@@ -1379,13 +1420,11 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.end_tour();
         let (history, info) = (&self.readings.history, &self.readings.info);
         self.captures.close(history);
         self.ask.receive();
         self.ask.stop();
-        if let Some(tour) = self.tour.take() {
-            tour.end(&mut self.store.settings);
-        }
         self.keeper
             .close(history, info, &self.store.settings.monitoring);
         self.store.save();
@@ -1795,6 +1834,65 @@ mod tests {
             ("cpu_temperature_celsius", Gauges::Thermometer)
         );
         assert_eq!(shown[shown.len() - 1], ("gpu", Gauges::Theme));
+    }
+
+    #[test]
+    fn a_style_is_chosen_from_pictures_for_all_gauges_or_for_one() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_200.0, 1_400.0));
+        harness
+            .state_mut()
+            .open_preferences()
+            .go(Section::Appearance);
+        harness.run();
+        harness.get_all_by_label("Gauges").last().unwrap().click();
+        harness.run();
+        let general = |harness: &Harness<'_, App>| {
+            let list = harness.get_by_role_and_label(Role::ComboBox, "Gauge style");
+            list.accesskit_node().value().unwrap()
+        };
+        let before = general(&harness);
+        let pick = |harness: &mut Harness<'_, App>, open: &str, style: &str, button: &str| {
+            harness.get_by_label(open).click();
+            harness.run();
+            let card = harness.get_by_role_and_label(Role::RadioButton, style);
+            if button == "Cancel" {
+                // On the text in the picture, which must not take the click.
+                card.click();
+            } else {
+                card.focus();
+                harness.run();
+                harness.key_press(Key::Space);
+            }
+            harness.run();
+            assert!(harness.query_all_by_label(style).count() > 1, "{style}");
+            let note = "Only for the CPU. Other gauges have Honeycomb instead.";
+            let noted = harness.query_by_label(note).is_some();
+            assert_eq!(noted, style == "Core map");
+            harness.get_all_by_label(button).last().unwrap().click();
+            harness.run();
+            assert!(harness.query_by_label("Use this style").is_none());
+        };
+        pick(&mut harness, "Browse…", "Bowl", "Cancel");
+        assert_eq!(general(&harness), before);
+        pick(&mut harness, "Browse…", "Geiger", "Use this style");
+        assert_eq!(general(&harness), "Geiger");
+        // The rows only have styles while the gauges are not in step.
+        assert!(harness.query_by_label_contains("Style of CPU").is_none());
+        harness.get_by_label("Sync gauges").click();
+        harness.run();
+        let row = "Style of CPU: As chosen above";
+        pick(&mut harness, row, "Core map", "Use this style");
+        assert!(harness.query_by_label("Style of CPU: Core map").is_some());
+        harness.get_by_label("Save").click();
+        harness.run();
+        let shown = harness
+            .state()
+            .store
+            .settings
+            .gauges(&harness.state().devices);
+        assert_eq!(shown[0].1, Gauges::CoreMap);
+        assert_eq!(shown[1].1, Gauges::Geiger);
     }
 
     #[test]
@@ -4316,12 +4414,19 @@ mod tests {
                 assert!(step.chart.is_none_or(|kind| kind == settings.chart));
                 assert!(step.tab.is_none_or(|tab| tab == settings.activity));
                 assert!(tour::found(&harness.ctx, step.place), "{:?}", step.place);
+                let shown = harness.state().history.as_ref().map(|history| history.tab);
+                assert_eq!(shown, step.history, "{name} {index}");
                 let last = index + 1 == count;
-                harness
-                    .get_by_label(if last { "Finish" } else { "Next" })
-                    .click();
+                // The History window has a button with this name too.
+                let progress = format!("{} of {count}", index + 1);
+                let row = harness.get_by_label(&progress).rect().center();
+                let buttons = harness.get_all_by_label(if last { "Finish" } else { "Next" });
+                let away = |node: &egui_kittest::Node<'_>| (node.rect().center().y - row.y).abs();
+                let button = buttons.min_by(|a, b| away(a).total_cmp(&away(b)));
+                button.unwrap().click_accesskit();
                 harness.run();
             }
+            assert!(harness.state().history.is_none(), "{name}");
             assert!(harness.state().tour.is_none(), "{name}");
             let settings = &harness.state().store.settings;
             assert!(settings.chart_collapsed, "{name}");
@@ -4331,6 +4436,126 @@ mod tests {
                 (ChartKind::Temperature, Resource::Gpu, Tab::Usage),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn a_tour_plays_until_someone_does_something() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        // Each frame would add to the time, and lists that arrive meanwhile ask for more frames.
+        let wait = |harness: &mut Harness<'_, App>, seconds: f64| {
+            let then = harness.ctx.input(|input| input.time) + seconds;
+            for _ in 0..4 {
+                harness.input_mut().time = Some(then);
+                harness.step();
+            }
+        };
+        harness.state_mut().start_tour(Topic::Charts);
+        wait(&mut harness, 0.0);
+        harness.get_by_label("1 of 5");
+        wait(&mut harness, 7.0);
+        harness.get_by_label("1 of 5");
+        wait(&mut harness, 5.0);
+        harness.get_by_label("2 of 5");
+        // The focus is on the card, so this is for its buttons.
+        harness.key_press(Key::Home);
+        harness.run();
+        harness.get_by_label("Pause tour").click();
+        harness.run();
+        wait(&mut harness, 60.0);
+        harness.get_by_label("2 of 5");
+        harness.get_by_label("Play tour").click();
+        harness.run();
+        for step in ["3 of 5", "4 of 5"] {
+            wait(&mut harness, 15.0);
+            harness.get_by_label(step);
+        }
+        // Anywhere but on the card.
+        let edge = egui::pos2(3.0, 300.0);
+        harness.drag_at(edge);
+        harness.drop_at(edge);
+        harness.run();
+        harness.get_by_label("Play tour").click();
+        harness.run();
+        wait(&mut harness, 15.0);
+        harness.get_by_label("5 of 5");
+        assert!(harness.query_by_label("Play tour").is_none(), "the end");
+        wait(&mut harness, 60.0);
+        harness.get_by_label("5 of 5");
+    }
+
+    #[test]
+    fn a_tour_lets_one_try_gauges_and_practice_a_rule() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let rules = harness.state().store.settings.monitoring.rules.clone();
+        let before = harness.state().store.settings.peak_minutes;
+        assert_ne!(before, 5);
+        for (button, after) in [("Restore settings", before), ("Keep changes", 5)] {
+            harness.state_mut().start_tour(Topic::Gauges);
+            let tour = harness.state_mut().tour.as_mut().unwrap();
+            (tour.moved, tour.step) = (true, 2);
+            harness.run();
+            let list =
+                harness.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Gauge peak marker");
+            list.click();
+            harness.run();
+            harness.get_by_label("5 minutes").click();
+            harness.run();
+            assert_eq!(harness.state().store.settings.peak_minutes, 5);
+            harness.get_by_label("Finish").click();
+            harness.run();
+            harness.get_by_label("Keep the changes?");
+            harness.get_by_label(button).click();
+            harness.run();
+            assert!(harness.state().tour.is_none());
+            assert_eq!(harness.state().store.settings.peak_minutes, after);
+        }
+
+        harness.state_mut().start_tour(Topic::Captures);
+        harness.run();
+        harness.get_by_label("Next").click();
+        harness.run();
+        assert!(harness.query_by_label("Pause tour").is_none(), "it waits");
+        harness.get_by_label("CPU: 90%, for 10 s. Saves an incident.");
+        let duration = harness.get_by_label("Duration of CPU");
+        duration.focus();
+        harness.key_press(Key::ArrowUp);
+        harness.run();
+        harness.get_by_label("CPU: 90%, for 11 s. Saves an incident.");
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(harness.state().tour.is_none(), "nothing to keep");
+        assert_eq!(harness.state().store.settings.monitoring.rules, rules);
+    }
+
+    #[test]
+    fn a_tour_leaves_an_open_history_window_as_it_was() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let ctx = harness.ctx.clone();
+        let tab = |harness: &Harness<'_, App>| {
+            let history = harness.state().history.as_ref();
+            history.map(|history| history.tab)
+        };
+        harness.state_mut().open_history(&ctx);
+        for escape in [true, false] {
+            harness.state_mut().start_tour(Topic::History);
+            let tour = harness.state_mut().tour.as_mut().unwrap();
+            (tour.moved, tour.step) = (true, 3);
+            harness.run();
+            assert_eq!(tab(&harness), Some(history::Tab::Incidents));
+            harness.get_by_label("4 of 4");
+            if escape {
+                // It ends the tour and not the window.
+                harness.key_press(Key::Escape);
+            } else {
+                harness.get_by_label("Finish").click();
+            }
+            harness.run();
+            assert!(harness.state().tour.is_none());
+            assert_eq!(tab(&harness), Some(history::Tab::Detailed));
         }
     }
 

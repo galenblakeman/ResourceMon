@@ -101,14 +101,15 @@ const HELP: &str = "\
                      before. Later, `Esc` clears it
 `Up`, `Down`, `Page Up`, `Page Down`, `Home`, `End`
                      Choose a row
-`Enter`              Details of the row, with columns that do not fit
+`Enter`              Details of the row, with all columns
+`Left`, `Right`      Show columns that do not fit. Processes, in the tree:
+                     close or open the branch where that is possible
 `Space`              Pause, and go on
 `[` and `]`          One reading back or forward
 `{` and `}`, or `Alt+Left` and `Alt+Right`
                      One minute back or forward
 `G`                  Processes: one row for each program
 `T`                  Processes: each below the one that started it
-`Left`, `Right`      Processes, in the tree: close or open the branch
 `A`                  Processes, Connections, Usage: only programs
                      with a window
 `P`                  Pin the program or service of the row
@@ -290,6 +291,8 @@ struct Monitor {
     list: List,
     selected: Option<String>,
     table: TableState,
+    /// Columns after the name that are left out at the left.
+    skipped: usize,
     /// The search before the one that is typed now.
     editing: Option<String>,
     /// A page over everything, with the first line that it shows.
@@ -465,6 +468,7 @@ impl Monitor {
             list: List::default(),
             selected: None,
             table: TableState::default(),
+            skipped: 0,
             editing: None,
             page: None,
             height: 1,
@@ -829,6 +833,25 @@ impl Monitor {
         let rows: Vec<Entry> = rows.collect();
         let note = format!("{} of {} processes", rows.len(), processes.len());
         let mut list = self.process_list(rows, grouped, note);
+        // Below the pinned ones that run, as in the app.
+        let mut shown = arranged.shown.iter();
+        let first = shown.position(|row| {
+            row.depth == 0 && !query.pinned.contains(&processes[row.members[0]].name)
+        });
+        let first = first.unwrap_or(list.rows.len());
+        let ended = arranged.ended.iter().map(|name| {
+            let mut cells = vec![format!("* {}", text::clean(name))];
+            cells.resize(list.head.len(), format::MISSING.into());
+            // The sorted column is never left out, and the end of a long name is.
+            cells[list.sorted.unwrap_or(0).max(1)] = "not running".into();
+            Entry {
+                id: name.to_string(),
+                program: Some(name.clone()),
+                cells,
+            }
+        });
+        let ended: Vec<_> = ended.collect();
+        list.rows.splice(first..first, ended);
         if query.windowed_only {
             list.note += ", only apps";
         }
@@ -1183,8 +1206,10 @@ impl Monitor {
             KeyCode::Home => self.select(0),
             KeyCode::End => self.select(usize::MAX),
             KeyCode::Enter => self.details(),
-            KeyCode::Left => self.branch(false),
-            KeyCode::Right => self.branch(true),
+            KeyCode::Left if self.skipped > 0 => self.skipped -= 1,
+            KeyCode::Left => _ = self.branch(false),
+            // Drawing takes back what is too much.
+            KeyCode::Right if !self.branch(true) => self.skipped += 1,
             KeyCode::Esc if !self.filter().is_empty() => {
                 self.filter().clear();
                 self.refresh();
@@ -1195,10 +1220,10 @@ impl Monitor {
         true
     }
 
-    /// Opens or closes the branch of the selected process.
-    fn branch(&mut self, open: bool) {
+    /// Opens or closes the branch of the selected process. Returns whether that changed something.
+    fn branch(&mut self, open: bool) -> bool {
         if self.tab != Tab::Processes || self.query.view != View::Tree || self.is_past() {
-            return;
+            return false;
         }
         let latest = self.latest.as_ref();
         let processes = latest.and_then(|latest| latest.processes.as_deref());
@@ -1207,17 +1232,18 @@ impl Monitor {
         let row = self.table.selected().and_then(|at| self.list.rows.get(at));
         let selected = |process: &&ProcessSample| row.is_some_and(|row| row.id == id(process));
         let Some(key) = processes.iter().find(selected).map(|process| process.key) else {
-            return;
+            return false;
         };
         // Those that ended are forgotten here, so that this does not grow.
         let closed = &mut self.query.closed;
         closed.retain(|key| processes.iter().any(|process| process.key == *key));
-        if open {
-            closed.remove(&key);
+        let changed = if open {
+            closed.remove(&key)
         } else {
-            closed.insert(key);
-        }
+            closed.insert(key)
+        };
         self.refresh();
+        changed
     }
 
     fn letter(&mut self, c: char) {
@@ -1358,6 +1384,7 @@ impl Monitor {
     fn open(&mut self, tab: Tab) {
         if self.tab != tab {
             self.tab = tab;
+            self.skipped = 0;
             self.selected = None;
             self.table = TableState::default();
             if self.paused.is_none() || !self.is_past() {
@@ -1406,6 +1433,10 @@ impl Monitor {
             .collect();
         match self.tab {
             Tab::Processes if self.is_past() => {}
+            Tab::Processes
+                if !processes
+                    .iter()
+                    .any(|process| Some(&process.name) == row.program.as_ref()) => {}
             Tab::Processes if self.query.view == View::Grouped => {
                 let same = processes
                     .iter()
@@ -1596,8 +1627,8 @@ impl Monitor {
         let more = match self.draw_list(frame, list) {
             _ if self.list.rows.is_empty() => String::new(),
             0 => String::new(),
-            1 => " 1 more column: `Enter`".into(),
-            hidden => format!(" {hidden} more columns: `Enter`"),
+            1 => " 1 more column: `Left` `Right`".into(),
+            hidden => format!(" {hidden} more columns: `Left` `Right`"),
         };
         let widths = [Constraint::Fill(1), Constraint::Length(more.len() as u16)];
         let [note, more_at] = Layout::horizontal(widths).areas(note);
@@ -1804,7 +1835,8 @@ impl Monitor {
         self.height = usize::from(area.height).saturating_sub(1).max(1);
         let searched = !self.filter().trim().is_empty();
         let list = &self.list;
-        let columns = fit(list, usize::from(area.width) - MARKER.len());
+        let (columns, skipped) = fit(list, usize::from(area.width) - MARKER.len(), self.skipped);
+        self.skipped = skipped;
         let hidden = list.head.len() - columns.len();
         // Without columns, the note says why there is no list.
         if list.rows.is_empty() && !list.head.is_empty() {
@@ -1894,8 +1926,9 @@ impl Monitor {
     }
 }
 
-/// The columns that fit, with their widths. Those further right give way first, but never the sorted one.
-fn fit(list: &List, width: usize) -> Vec<(usize, usize)> {
+/// The columns that fit, with their widths, and how many are left out before them. That is at most `skip`, and no more
+/// than it takes to see the last one. The name and the sorted one always stay.
+fn fit(list: &List, width: usize, skip: usize) -> (Vec<(usize, usize)>, usize) {
     const NAME: usize = 18;
     let widest = |at: usize| {
         let cells = list.rows.iter().map(|row| row.cells[at].chars().count());
@@ -1910,14 +1943,30 @@ fn fit(list: &List, width: usize) -> Vec<(usize, usize)> {
     if let Some(first) = columns.first_mut() {
         first.1 = first.1.min(NAME);
     }
-    while columns.iter().map(|(_, width)| width + 2).sum::<usize>() > width + 2 {
-        let give = columns
-            .iter()
-            .rposition(|(at, _)| *at != 0 && Some(*at) != list.sorted);
-        let Some(give) = give else { break };
-        columns.remove(give);
-    }
-    columns
+    let moves = |(at, _): &(usize, usize)| *at != 0 && Some(*at) != list.sorted;
+    let from = |skip: usize| {
+        let mut left = skip;
+        let mut shown = columns.clone();
+        shown.retain(|column| {
+            let skipped = left > 0 && moves(column);
+            left -= usize::from(skipped);
+            !skipped
+        });
+        let mut whole = true;
+        while shown.iter().map(|(_, width)| width + 2).sum::<usize>() > width + 2 {
+            let Some(give) = shown.iter().rposition(moves) else {
+                break;
+            };
+            shown.remove(give);
+            whole = false;
+        }
+        (shown, whole)
+    };
+    let last = columns.iter().filter(|column| moves(column)).count();
+    let skip = skip.min(last.saturating_sub(1));
+    let enough = (0..skip).find(|skip| from(*skip).1);
+    let skip = enough.unwrap_or(skip);
+    (from(skip).0, skip)
 }
 
 /// As many of the parts as fit, with nothing cut off.
@@ -2425,7 +2474,9 @@ mod tests {
         let processes = vec![process(1, "a", 5.0), process(2, "b", 3.0)];
         monitor.observe(snapshot(1, processes));
         let text = screen(&mut monitor, 80, 24);
-        assert!(text.contains("2 of 2 processes ") && text.contains(" more columns: [Enter]"));
+        assert!(
+            text.contains("2 of 2 processes ") && text.contains(" more columns: [Left] [Right]")
+        );
         assert!(!screen(&mut monitor, 200, 24).contains(" more column"));
         press(&mut monitor, "pna");
         let text = screen(&mut monitor, 80, 24);
@@ -2446,6 +2497,46 @@ mod tests {
             text.contains("Nothing to show.") && text.contains("only pinned"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn columns_that_do_not_fit_can_be_scrolled_to() {
+        let mut monitor = monitor(&Watch::default());
+        monitor.observe(snapshot(1, vec![process(1, "a", 5.0)]));
+        let text = screen(&mut monitor, 80, 24);
+        assert!(text.contains("PID") && !text.contains("GPU mem"), "{text}");
+        press(&mut monitor, &"→".repeat(50));
+        let text = screen(&mut monitor, 80, 24);
+        assert!(text.contains("GPU mem") && !text.contains("PID"), "{text}");
+        assert!(text.contains("9 Name") && text.contains("1 CPU"), "{text}");
+        let end = monitor.skipped;
+        press(&mut monitor, "←");
+        assert!(!screen(&mut monitor, 80, 24).contains("GPU mem"));
+        assert_eq!(monitor.skipped, end - 1, "one step back is one column");
+        assert!(screen(&mut monitor, 200, 24).contains("PID"));
+        assert_eq!(monitor.skipped, 0, "everything fits");
+    }
+
+    #[test]
+    fn a_pinned_program_stays_when_it_has_ended() {
+        let mut monitor = monitor(&Watch::default());
+        let [a, b] = [process(1, "a", 5.0), process(2, "b", 3.0)];
+        monitor.observe(snapshot(1, vec![a.clone(), b]));
+        press(&mut monitor, "↓p");
+        for keys in ["", "g", "gt"] {
+            press(&mut monitor, keys);
+            monitor.observe(snapshot(2, vec![a.clone()]));
+            assert_eq!(monitor.list.rows[0].cells[0], "* b");
+            assert!(monitor.list.note.starts_with("1 of 1 "));
+            let text = screen(&mut monitor, 80, 24);
+            assert!(text.contains("not running"), "{text}");
+        }
+        monitor.select(0);
+        press(&mut monitor, "\n");
+        let text = screen(&mut monitor, 80, 24);
+        assert!(text.contains("not running") && text.contains("[Esc] Close"));
+        press(&mut monitor, "\u{1b}p");
+        assert_eq!(monitor.list.rows.len(), 1, "it can be unpinned");
     }
 
     #[test]

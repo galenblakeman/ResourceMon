@@ -903,7 +903,8 @@ fn named(rule: &Rule, devices: &Devices) -> String {
     }
 }
 
-fn describe(rule: &Rule, devices: &Devices) -> String {
+/// What a rule does, in one sentence.
+pub fn describe(rule: &Rule, devices: &Devices) -> String {
     let name = named(rule, devices);
     let limit = if rule.metric.has_limit() {
         format!(": {}{}", rule.limit, captures::unit(rule.metric))

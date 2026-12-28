@@ -19,7 +19,7 @@ zero.
 | Process memory | Working set or resident memory, including shared pages | yes | yes | own processes |
 | Memory | Total, in use, available | yes | yes | yes |
 | Process I/O | Files, networks and devices on Windows; files elsewhere | yes | own processes | own processes |
-| Process GPU use and memory | Its busiest engine, and dedicated memory | yes | no | no |
+| Process GPU use and memory | Its busiest engine with what that does, and dedicated memory | yes | no | no |
 | Process threads and handles | Number open | yes | no | no |
 | Process with a window | Has a visible window with a title, which is not read | yes | no | no |
 | Program title, publisher, version and icon | From the program's file | yes, unless protected | file path only | file path only |

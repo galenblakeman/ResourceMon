@@ -8,6 +8,7 @@ use resourcemon_storage::Kept;
 
 use crate::{
     lang::tr,
+    resources::{Devices, Resource},
     tf, theme,
     widgets::{Check, as_block, named_list},
 };
@@ -86,6 +87,28 @@ pub fn size(ui: &mut Ui, now: Option<u64>, kept: Kept) {
         ui,
         tr("When you save a shorter time, what is older is deleted."),
     );
+}
+
+/// The choices of a long list, with those of each device together below its name.
+pub fn by_device<T>(
+    ui: &mut Ui,
+    devices: &Devices,
+    choices: impl Iterator<Item = (Resource, T)>,
+    mut show: impl FnMut(&mut Ui, T),
+) {
+    // Closer rows, so that more of them show without scrolling.
+    ui.spacing_mut().item_spacing.y = 1.0;
+    ui.spacing_mut().button_padding.y = 3.0;
+    ui.spacing_mut().interact_size.y = 26.0;
+    let mut choices: Vec<_> = choices.collect();
+    choices.sort_by_key(|(resource, _)| Resource::ALL.iter().position(|one| one == resource));
+    let mut group = None;
+    for (resource, choice) in choices {
+        if group.replace(resource) != Some(resource) {
+            heading(ui, &devices.name(resource));
+        }
+        show(ui, choice);
+    }
 }
 
 /// A drop-down list as wide as the room for it. Screen readers read its name.

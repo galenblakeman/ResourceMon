@@ -1331,26 +1331,17 @@ impl Preferences {
         let gauges = &mut self.draft.shown_gauges;
         let others = Reading::all().filter(here);
         let others = others.filter(|reading| rows.iter().all(|(_, shown)| shown != reading));
-        let mut others: Vec<Reading> = others.collect();
-        others.sort_by_key(|one| resources.iter().position(|shown| *shown == one.resource()));
+        let others: Vec<Reading> = others.collect();
         let about = tr("A reading that this computer does not tell stays a dash.");
         ui.add_enabled_ui(gauges.len() < MAX_GAUGES && !others.is_empty(), |ui| {
             choice(ui, tr("Add a gauge"), about, |ui| {
                 select(ui, tr("Add a gauge"), tr("Choose…").into(), |ui| {
-                    // Closer rows, so that more of this long list shows without scrolling.
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.spacing_mut().button_padding.y = 3.0;
-                    ui.spacing_mut().interact_size.y = 26.0;
-                    let mut group = None;
-                    for reading in others {
-                        let resource = reading.resource();
-                        if group.replace(resource) != Some(resource) {
-                            heading(ui, &devices.name(resource));
-                        }
+                    let others = others.into_iter().map(|one| (one.resource(), one));
+                    fields::by_device(ui, &devices, others, |ui, reading| {
                         if ui.selectable_label(false, reading.name(&devices)).clicked() {
                             gauges.push(ShownGauge::new(reading));
                         }
-                    }
+                    });
                 });
             });
         });

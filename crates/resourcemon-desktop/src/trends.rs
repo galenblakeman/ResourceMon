@@ -20,7 +20,9 @@ use resourcemon_storage::Storage;
 
 use crate::{
     background::Task,
-    export, format, pictures,
+    export,
+    fields::by_device,
+    format, pictures,
     resources::{Devices, Resource},
     theme, tour,
     widgets::{QUARTERS, Unit, announced, drawn_button, labels_width, pointed, round_up, select},
@@ -149,10 +151,12 @@ impl TrendView {
             select(ui, tr("Measure"), name(devices, resource, part), |ui| {
                 let measures = MEASURES.into_iter().enumerate();
                 let there = measures.filter(|(_, (_, resource, _))| devices.offers(*resource));
-                for (index, (_, resource, part)) in there {
-                    let name = name(devices, resource, part);
+                let there = there.map(|(index, (_, resource, part))| {
+                    (resource, (index, name(devices, resource, part)))
+                });
+                by_device(ui, devices, there, |ui, (index, name)| {
                     ui.selectable_value(&mut self.measure, index, name);
-                }
+                });
             });
         });
         tour::place(ui.ctx(), tour::Place::InHistory, choices.response.rect);

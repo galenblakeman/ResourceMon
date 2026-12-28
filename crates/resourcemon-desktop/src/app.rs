@@ -4691,6 +4691,9 @@ mod tests {
             .get_by_role_and_label(Role::ComboBox, "Measure")
             .click();
         second.run();
+        // Each device has its measures together.
+        let top = |name: &str| second.get_by_label(name).rect().top();
+        assert!(top("CPU temperature") < top("Committed memory"));
         // It is further down in the list.
         second.get_by_label("Network receive").click_accesskit();
         wait(&mut second, |app| {

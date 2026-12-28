@@ -67,10 +67,13 @@ pub enum Theme {
     Singularity,
     Corona,
     SolarStorm,
+    PolarVector,
+    Studio84,
+    EventHorizon,
 }
 
 impl Theme {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 26] = [
         Self::System,
         Self::Light,
         Self::Dark,
@@ -94,10 +97,13 @@ impl Theme {
         Self::Singularity,
         Self::Corona,
         Self::SolarStorm,
+        Self::PolarVector,
+        Self::Studio84,
+        Self::EventHorizon,
     ];
 
     /// In the order of a list: the plain ones, then the others by their names in the language of the window.
-    pub fn listed() -> [Self; 23] {
+    pub fn listed() -> [Self; 26] {
         // shortcut: compares letters by their codes, so Łupek comes last in Polish; needs a collator if that bothers.
         let mut themes = Self::ALL;
         themes[3..].sort_by_cached_key(|theme| theme.name().to_lowercase());
@@ -108,6 +114,9 @@ impl Theme {
         match self {
             Self::Lcars => "LCARS".into(),
             Self::PhosphorAmber => tr("Phosphor Amber").into(),
+            Self::PolarVector => tr("Polar Vector").into(),
+            Self::EventHorizon => tr("Event Horizon").into(),
+            Self::Studio84 => tr("Studio 84").into(),
             Self::SolarStorm => tr("Solar Storm").into(),
             theme => tr(&format!("{theme:?}")).into(),
         }
@@ -151,10 +160,13 @@ pub enum ChartPalette {
     Singularity,
     Corona,
     SolarStorm,
+    PolarVector,
+    Studio84,
+    EventHorizon,
 }
 
 impl ChartPalette {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 32] = [
         Self::Theme,
         Self::Classic,
         Self::Ocean,
@@ -184,6 +196,9 @@ impl ChartPalette {
         Self::Singularity,
         Self::Corona,
         Self::SolarStorm,
+        Self::PolarVector,
+        Self::Studio84,
+        Self::EventHorizon,
     ];
 }
 
@@ -217,6 +232,9 @@ pub enum Gauges {
     BlackHole,
     Corona,
     Ribbon,
+    Vector,
+    Vu,
+    Reactor,
     /// Numbers without a drawing.
     #[serde(alias = "values")]
     None,
@@ -224,7 +242,7 @@ pub enum Gauges {
 
 impl Gauges {
     /// Without [`Self::Theme`], which has no name of its own.
-    pub const ALL: [(Self, &str); 25] = [
+    pub const ALL: [(Self, &str); 28] = [
         (Self::Bowl, mark("Bowl")),
         (Self::Needle, mark("Needle")),
         (Self::SegmentedArc, mark("Segmented arc")),
@@ -249,6 +267,9 @@ impl Gauges {
         (Self::BlackHole, mark("Black hole")),
         (Self::Corona, mark("Corona")),
         (Self::Ribbon, mark("Ribbon")),
+        (Self::Vector, mark("Polar Vector")),
+        (Self::Reactor, mark("Event Horizon")),
+        (Self::Vu, mark("Studio 84")),
         (Self::None, mark("None")),
     ];
 

@@ -261,6 +261,9 @@ impl App {
         let frames = palette.design.frames;
         let look = match frames {
             Frames::Cut => Some((theme::cut(10), palette.card)),
+            Frames::Wrapped if palette.design.gauges == Gauges::Vu => {
+                Some((egui::CornerRadius::same(8), palette.card))
+            }
             Frames::Wrapped => Some((egui::CornerRadius::ZERO, Color32::TRANSPARENT)),
             _ => None,
         };
@@ -1693,6 +1696,17 @@ mod tests {
         };
         let whole = arrange(&whole, &devices, &Design::PLAIN, vec2(1_000.0, 824.0));
         assert_eq!(whole.side, GaugeSide::Top);
+    }
+
+    #[test]
+    fn event_horizon_theme_widens_only_the_default_lead_meter() {
+        let devices = Devices::default();
+        let design = &theme::finish(crate::settings::Theme::EventHorizon, true).design;
+        let mut settings = Settings::default();
+        let layout = |s: &Settings| arrange(s, &devices, design, vec2(1200.0, 824.0)).rows;
+        assert_eq!(layout(&settings)[0][..2], [2.0 / 6.0, 1.0 / 6.0]);
+        settings.shown_gauges[1].width = GaugeWidth::Double;
+        assert_eq!(layout(&settings)[0][..2], [1.0 / 6.0, 2.0 / 6.0]);
     }
 
     #[test]

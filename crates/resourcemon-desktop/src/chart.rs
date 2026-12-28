@@ -290,7 +290,24 @@ struct Drawn<'a> {
 impl<'a> Chart<'a> {
     /// Draws the chart and lets the user choose a moment on it. Returns that moment.
     pub fn show(&self, ui: &mut Ui, size: Vec2, review: &mut Review) -> Option<f64> {
+        let chart = Self {
+            palette: self.palette.chart_surface(),
+            ..*self
+        };
+        chart.draw_chart(ui, size, review)
+    }
+
+    fn draw_chart(&self, ui: &mut Ui, size: Vec2, review: &mut Review) -> Option<f64> {
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        if self.palette.instrument_grid {
+            ui.painter().rect_filled(rect, 6, self.palette.card);
+            ui.painter().rect_stroke(
+                rect,
+                6,
+                Stroke::new(1.5, self.palette.border),
+                egui::StrokeKind::Inside,
+            );
+        }
         let to = review.right_edge(self.history);
         let above = if self.kind == ChartKind::TopProcesses {
             28.0
@@ -1375,6 +1392,23 @@ impl Plot<'_> {
 
     fn background(&self, area: Rect) {
         self.painter.rect_filled(area, 0, self.palette.card);
+        if self.palette.instrument_grid {
+            let grid = Stroke::new(0.7, self.palette.border.gamma_multiply(0.42));
+            for i in 1..40_u8 {
+                self.painter.vline(
+                    area.left() + area.width() * f32::from(i) / 40.0,
+                    area.y_range(),
+                    grid,
+                );
+            }
+            for i in 1..12_u8 {
+                self.painter.hline(
+                    area.x_range(),
+                    area.top() + area.height() * f32::from(i) / 12.0,
+                    grid,
+                );
+            }
+        }
         self.palette.paint_screen(&self.painter, area);
         if self.picture {
             self.palette.paint_picture(&self.painter, area, true);
@@ -1565,6 +1599,27 @@ impl Plot<'_> {
             }
             for (width, color) in glow(trace.width, trace.color).into_iter().filter(|_| glows) {
                 painter.add(Shape::line(line.clone(), Stroke::new(width, color)));
+            }
+            // Sample only within this continuous run. Keep markers apart at long time scales.
+            if lines.form == Form::Pulse && trace.look == Look::Solid {
+                let mut next = f32::INFINITY;
+                for &pt in line.iter().rev() {
+                    if pt.x > next {
+                        continue;
+                    }
+                    next = pt.x - 24.0;
+                    let dx = vec2(3.0, 0.0);
+                    let dy = vec2(0.0, 3.0);
+                    painter.line_segment(
+                        [pt, pos2(pt.x, area.bottom())],
+                        Stroke::new(1.0, trace.color.gamma_multiply(0.24)),
+                    );
+                    painter.add(Shape::convex_polygon(
+                        vec![pt - dx, pt - dy, pt + dx, pt + dy],
+                        trace.color,
+                        Stroke::NONE,
+                    ));
+                }
             }
             let stroke = Stroke::new(trace.width, trace.color);
             painter.extend(trace.look.shapes(line, stroke));

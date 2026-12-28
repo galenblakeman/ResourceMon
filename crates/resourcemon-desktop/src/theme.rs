@@ -87,6 +87,9 @@ pub struct Palette {
     pattern: Option<(TextureHandle, Vec2)>,
     picture: Option<Picture>,
     pub card: Color32,
+    // A recessed screen has its own contrast requirements, separate from the table.
+    scope: Option<Arc<Palette>>,
+    pub instrument_grid: bool,
     /// Behind the contents of the other windows, which are never translucent.
     pub surface: Color32,
     pub control: Color32,
@@ -179,6 +182,22 @@ impl Palette {
             pattern: None,
             picture: None,
             card: finish.plot,
+            instrument_grid: finish.theme == settings::Theme::PolarVector,
+            scope: (finish.theme == settings::Theme::Studio84).then(|| {
+                let matched = named_colors(finish, ChartPalette::Theme);
+                let traces = if colors == matched {
+                    named_colors(DARK, ChartPalette::Studio84)
+                } else {
+                    colors
+                };
+                let mut screen = Self::new(DARK, traces, false);
+                screen.design = finish.design;
+                screen.card = Color32::from_rgb(5, 30, 14);
+                screen.border = Color32::from_rgb(39, 90, 49);
+                screen.weak = Color32::from_rgb(189, 234, 185);
+                screen.instrument_grid = true;
+                Arc::new(screen)
+            }),
             surface: finish.surface,
             control: finish.raised,
             border: finish.line,
@@ -210,6 +229,10 @@ impl Palette {
             design: finish.design,
             layers: finish.layers,
         }
+    }
+
+    pub fn chart_surface(&self) -> &Self {
+        self.scope.as_deref().unwrap_or(self)
     }
 
     /// The color of a gauge that is almost full. High contrast has none.
@@ -346,6 +369,13 @@ impl Palette {
     /// Puts a picture behind the window. `opacity` is in percent.
     pub fn with_picture(mut self, texture: TextureHandle, opacity: u8, light: bool) -> Self {
         let chart = f32::from(opacity) / 100.0;
+        if let Some(screen) = &mut self.scope {
+            Arc::make_mut(screen).picture = Some(Picture {
+                texture: texture.clone(),
+                chart,
+                panel: 0.0,
+            });
+        }
         self.picture = Some(Picture {
             texture,
             chart,
@@ -1629,6 +1659,27 @@ mod tests {
         };
         // No more than half of the height.
         assert_eq!(path.points[1..3], [pos2(95.0, 0.0), pos2(100.0, 5.0)]);
+    }
+
+    #[test]
+    fn instrument_themes_default_to_two_banks() {
+        use settings::{GaugeSide, Gauges, Theme};
+        for (theme, gauge) in [
+            (Theme::PolarVector, Gauges::Vector),
+            (Theme::Studio84, Gauges::Vu),
+        ] {
+            let finish = finish(theme, true);
+            assert!(finish.light);
+            assert_eq!(finish.design.arrangement.side, GaugeSide::Both);
+            assert_eq!(finish.design.gauges, gauge);
+            let palette = Palette::new(finish, named_colors(finish, ChartPalette::Theme), false);
+            let screen = palette.chart_surface();
+            assert!(screen.instrument_grid);
+            assert_eq!(palette.card != screen.card, theme == Theme::Studio84);
+            assert!(contrast(screen.card, screen.weak) >= 4.5);
+            assert!(contrast(screen.card, screen.temperature) >= 4.5);
+            assert!(contrast(screen.card, screen.chart.gpu) >= 3.5);
+        }
     }
 
     #[test]

@@ -25,9 +25,9 @@ use crate::{
     widgets::Unit,
 };
 
-/// Every style but the rings has this height, so that a change of style does not move the charts below.
+/// Every style but rings and the stacked instruments has this height, so that a change of style does not move the charts below.
 const HEIGHT: f32 = 98.0;
-/// Rings are the highest style.
+/// Height of rings and stacked instruments.
 pub const RINGS: f32 = 116.0;
 /// The blocks in a column.
 const BLOCKS: u8 = 14;
@@ -75,7 +75,10 @@ pub fn needs_room(style: Gauges) -> bool {
 }
 
 pub fn height(style: Gauges) -> f32 {
-    if style == Gauges::Rings {
+    if matches!(
+        style,
+        Gauges::Rings | Gauges::Vector | Gauges::Vu | Gauges::Reactor
+    ) {
         RINGS
     } else {
         HEIGHT
@@ -212,6 +215,13 @@ pub fn show(
     };
 
     match style {
+        Gauges::Vector | Gauges::Vu | Gauges::Reactor => {
+            header_with_peak(ui);
+            marks.instrument(style, row(20.0, 73.0));
+            let text = number(ui, tile.width(), [23.0, 14.0], ink);
+            put(ui, row(71.0, 98.0), centered, text);
+            put(ui, row(102.0, 116.0), centered, detail(12.0));
+        }
         Gauges::None => {
             header(ui, 0.0);
             labels(ui, 0.0, color);
@@ -331,7 +341,7 @@ pub fn show(
                 centered,
                 RichText::new(below).size(10.0).weak(),
             );
-            put(ui, row(100.0, 116.0), centered, detail(12.0));
+            put(ui, row(102.0, 116.0), centered, detail(12.0));
         }
         Gauges::Trail => {
             marks.trail(whole.shrink(1.5));
@@ -636,6 +646,10 @@ pub fn small(
     let first = count();
     let beside = (tile.right_center(), Align2::RIGHT_CENTER, palette.text);
     let (at, align, color) = match design.gauges {
+        Gauges::Vector | Gauges::Vu | Gauges::Reactor => {
+            marks.instrument(design.gauges, tile.with_max_y(tile.top() + 46.0));
+            (tile.center_bottom(), Align2::CENTER_BOTTOM, palette.text)
+        }
         Gauges::Orbit => {
             marks.orbit(tile.left_center() + vec2(31.0, 0.0));
             beside
@@ -713,6 +727,130 @@ struct Marks {
 }
 
 impl Marks {
+    fn instrument(&self, style: Gauges, area: Rect) {
+        if style == Gauges::Reactor {
+            self.reactor(area);
+            return;
+        }
+        if style == Gauges::Vu {
+            self.vu(area);
+            return;
+        }
+        let radius = (area.height() * 0.51).min(area.width() * 0.4);
+        let center = area.center() + vec2(0.0, radius * 0.16);
+        let at = |level: f32, r: f32| center + Vec2::angled(PI * (0.75 + 1.5 * level)) * radius * r;
+        for i in 0..36_u8 {
+            let t = (f32::from(i) + 0.5) / 36.0;
+            let color = if self.value.is_some_and(|v| v >= t) {
+                self.fill
+            } else {
+                self.track
+            };
+            let inner = if i % 3 == 0 { 0.67 } else { 0.73 };
+            self.painter
+                .line_segment([at(t, inner), at(t, 0.95)], Stroke::new(2.0, color));
+        }
+        if let Some(p) = self.peak {
+            self.solid(
+                vec![at(p, 1.0), at(p - 0.03, 1.14), at(p + 0.03, 1.14)],
+                self.fill,
+            );
+        }
+    }
+
+    // The iris and both wings share one scale, increasing outward from the hub.
+    fn reactor(&self, area: Rect) {
+        let p = &self.painter;
+        let c = area.center();
+        let r = (area.height() * 0.45).min(area.width() * 0.38);
+        let span = area.width() * 0.5 - r - 7.0;
+        let count = (span / 5.0).floor().clamp(1.0, 40.0);
+        for sign in [-1.0, 1.0] {
+            let at = |t: f32| c + vec2(sign * (r + 4.0 + t * span), 0.0);
+            if span >= 5.0 {
+                for i in 0..count as usize {
+                    let t = (i as f32 + 0.5) / count;
+                    let d = vec2(sign * 2.0, 4.0 + 10.0 * (1.0 - t));
+                    let color = if self.value.is_some_and(|v| v >= t) {
+                        self.fill
+                    } else {
+                        self.track
+                    };
+                    p.line_segment([at(t) - d, at(t) + d], Stroke::new(2.6, color));
+                }
+                if let Some(peak) = self.peak {
+                    let d = vec2(sign * 2.5, 17.0);
+                    p.line_segment([at(peak) - d, at(peak) + d], Stroke::new(1.5, self.mark));
+                }
+            }
+        }
+        p.circle_stroke(c, r * 0.69, Stroke::new(1.0, self.track));
+        for i in 0..12 {
+            let start = i as f32 / 12.0 - 0.25;
+            let end = start + 0.068;
+            p.add(round(c, r, [start, end], Stroke::new(3.0, self.track)));
+            if let Some(v) = self.value.filter(|v| *v > start + 0.25) {
+                p.add(round(
+                    c,
+                    r,
+                    [start, end.min(v - 0.25)],
+                    Stroke::new(3.0, self.fill),
+                ));
+            }
+        }
+        if let Some(v) = self.value {
+            let size = r * (0.12 + 0.4 * v);
+            p.circle_filled(c, size + 4.0, self.fill.gamma_multiply(0.18));
+            p.circle_filled(c, size, self.fill);
+            p.circle_filled(c, size * 0.55, self.behind);
+        }
+        if let Some(peak) = self.peak {
+            p.circle_filled(around(c, r, peak - 0.25), 2.1, self.mark);
+        }
+    }
+
+    fn vu(&self, area: Rect) {
+        let w = area.width().min(134.0);
+        let face = Rect::from_center_size(area.center(), vec2(w, area.height()));
+        let ink = Color32::from_rgb(54, 34, 14);
+        let red = Color32::from_rgb(194, 44, 12);
+        let painter = &self.painter;
+        painter.rect_filled(face, 5, ink);
+        painter.rect_filled(face.shrink(1.5), 4, Color32::from_rgb(205, 167, 113));
+        painter.rect_filled(face.shrink(3.0), 3, Color32::from_rgb(255, 237, 190));
+        let pivot = face.center_bottom() - vec2(0.0, 6.0);
+        let at = |level: f32, r: f32| {
+            let a = (level - 0.5) * 2.1;
+            pivot + vec2(a.sin() * w * 0.44, -a.cos() * area.height() * 0.59) * r
+        };
+        for i in 0..=20_u8 {
+            let t = f32::from(i) / 20.0;
+            let color = if i >= 17 { red } else { ink };
+            let major = i % 4 == 0;
+            let stroke = Stroke::new(1.0, color);
+            painter.line_segment([at(t, 1.0), at(t, if major { 1.15 } else { 1.08 })], stroke);
+            if i > 0 {
+                painter.line_segment([at(t - 0.05, 1.0), at(t, 1.0)], stroke);
+            }
+            if major && w >= 110.0 {
+                painter.text(
+                    at(t, 1.0) - vec2(0.0, 10.5),
+                    Align2::CENTER_CENTER,
+                    (i * 5).to_string(),
+                    FontId::proportional(8.0),
+                    color,
+                );
+            }
+        }
+        if let Some(p) = self.peak {
+            painter.line_segment([at(p, 0.85), at(p, 0.98)], Stroke::new(2.5, ink));
+        }
+        if let Some(v) = self.value {
+            painter.line_segment([pivot, at(v, 1.04)], Stroke::new(2.0, red));
+        }
+        painter.circle_filled(pivot, 2.5, ink);
+    }
+
     fn arc(&self, arc: &Arc, segmented: bool) {
         if segmented {
             // Gaps of about two points between the smoothed ends.

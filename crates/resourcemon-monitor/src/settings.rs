@@ -8,7 +8,8 @@ use std::{
     time::Duration,
 };
 
-use resourcemon_core::{MAX_TARGETS, Rule, is_target};
+use resourcemon_core::{MAX_TARGETS, Rule, TREND_DAYS, USAGE_DAYS, is_target};
+use resourcemon_storage::Kept;
 use serde::{Deserialize, Serialize};
 
 pub const INTERVALS_MS: [u32; 4] = [500, 1_000, 2_000, 5_000];
@@ -25,10 +26,12 @@ pub struct Monitoring {
     pub history_minutes: u32,
     /// Whether readings of the last run return at the next start.
     pub keep_history: bool,
-    /// Whether one-minute averages are kept for a week.
+    /// Whether one-minute averages are kept, and for how many days: one of [`TREND_DAYS`].
     pub keep_trends: bool,
-    /// Whether it is kept for 35 days what each program used.
+    pub keep_trend_days: u32,
+    /// Whether it is kept what each program used, and for how many days: one of [`USAGE_DAYS`].
     pub keep_usage: bool,
+    pub keep_usage_days: u32,
     /// Whether the addresses in `probe_targets` are asked in turn if they answer.
     pub probe: bool,
     pub probe_targets: Vec<String>,
@@ -61,7 +64,9 @@ impl Default for Monitoring {
             history_minutes: 30,
             keep_history: false,
             keep_trends: true,
+            keep_trend_days: Kept::default().trends,
             keep_usage: true,
+            keep_usage_days: Kept::default().usage,
             probe: false,
             probe_targets: Vec::new(),
             capture: false,
@@ -159,6 +164,13 @@ impl Monitoring {
         }
     }
 
+    pub fn kept(&self) -> Kept {
+        Kept {
+            trends: self.keep_trend_days,
+            usage: self.keep_usage_days,
+        }
+    }
+
     pub fn interval(&self) -> Duration {
         Duration::from_millis(self.interval_ms.into())
     }
@@ -184,6 +196,12 @@ impl Monitoring {
         }
         if !HISTORY_MINUTES.contains(&self.history_minutes) {
             self.history_minutes = defaults.history_minutes;
+        }
+        if !TREND_DAYS.contains(&self.keep_trend_days) {
+            self.keep_trend_days = defaults.keep_trend_days;
+        }
+        if !USAGE_DAYS.contains(&self.keep_usage_days) {
+            self.keep_usage_days = defaults.keep_usage_days;
         }
         let mut targets: Vec<String> = Vec::new();
         for target in &self.probe_targets {

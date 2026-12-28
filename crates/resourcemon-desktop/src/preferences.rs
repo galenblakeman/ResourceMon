@@ -15,10 +15,10 @@ use eframe::egui::{
 };
 use resourcemon_core::{
     DiskSample, History, MAX_PROGRAMS, MAX_TARGETS, Metric, NetworkSample, Rule, SortKey,
-    SystemSample, is_target,
+    SystemSample, TREND_DAYS, USAGE_DAYS, is_target,
 };
 
-use resourcemon_storage::Kinds;
+use resourcemon_storage::{Kept, Kinds};
 
 use resourcemon_monitor::{reading::Reading, update};
 
@@ -172,6 +172,8 @@ pub struct Preferences {
     pub clear: Option<Kinds>,
     /// What the user is being asked about, with its name.
     asking: Option<(Kinds, &'static str)>,
+    /// How large saved history was when its page opened.
+    size: Option<u64>,
     /// What is wrong with saved history.
     notice: Option<String>,
     /// The rule being added.
@@ -193,6 +195,13 @@ pub struct Preferences {
     /// The gauges as they were before the one being dragged moved, for Escape.
     before_drag: Option<Vec<ShownGauge>>,
 }
+
+/// The name of a list of days, where the chosen one is kept, and the choices.
+type Days = (
+    &'static str,
+    fn(&mut Monitoring) -> &mut u32,
+    &'static [u32],
+);
 
 /// What came of a file dialog.
 enum Done {
@@ -227,6 +236,7 @@ impl Preferences {
             files: Task::default(),
             clear: None,
             asking: None,
+            size: None,
             notice: None,
             program: String::new(),
             metric: Metric::ProgramExit,
@@ -261,6 +271,10 @@ impl Preferences {
     }
 
     pub fn go(&mut self, section: Section) {
+        if section == Section::History {
+            let folder = self.path.as_deref().and_then(Path::parent);
+            self.size = folder.and_then(resourcemon_storage::size);
+        }
         self.section = section;
         self.recording = false;
         self.problem = None;
@@ -1317,12 +1331,22 @@ impl Preferences {
         let gauges = &mut self.draft.shown_gauges;
         let others = Reading::all().filter(here);
         let others = others.filter(|reading| rows.iter().all(|(_, shown)| shown != reading));
-        let others: Vec<Reading> = others.collect();
+        let mut others: Vec<Reading> = others.collect();
+        others.sort_by_key(|one| resources.iter().position(|shown| *shown == one.resource()));
         let about = tr("A reading that this computer does not tell stays a dash.");
         ui.add_enabled_ui(gauges.len() < MAX_GAUGES && !others.is_empty(), |ui| {
             choice(ui, tr("Add a gauge"), about, |ui| {
                 select(ui, tr("Add a gauge"), tr("Choose…").into(), |ui| {
+                    // Closer rows, so that more of this long list shows without scrolling.
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.spacing_mut().button_padding.y = 3.0;
+                    ui.spacing_mut().interact_size.y = 26.0;
+                    let mut group = None;
                     for reading in others {
+                        let resource = reading.resource();
+                        if group.replace(resource) != Some(resource) {
+                            heading(ui, &devices.name(resource));
+                        }
                         if ui.selectable_label(false, reading.name(&devices)).clicked() {
                             gauges.push(ShownGauge::new(reading));
                         }
@@ -1426,6 +1450,7 @@ impl Preferences {
             ui,
             [tr("Keep history across restarts"), note],
             |monitoring| &mut monitoring.keep_history,
+            None,
             (recordings, tr("saved history")),
         );
         heading(ui, tr("Longer trends"));
@@ -1439,8 +1464,13 @@ impl Preferences {
         };
         self.kept(
             ui,
-            [tr("Keep 7 days of resource trends"), note],
+            [tr("Keep resource trends"), note],
             |monitoring| &mut monitoring.keep_trends,
+            Some((
+                tr("Keep resource trends for"),
+                |monitoring| &mut monitoring.keep_trend_days,
+                &TREND_DAYS,
+            )),
             (trends, tr("resource trends")),
         );
         let note = tr(
@@ -1454,10 +1484,29 @@ impl Preferences {
         };
         self.kept(
             ui,
-            [tr("Keep 35 days of usage by program"), note],
+            [tr("Keep usage by program"), note],
             |monitoring| &mut monitoring.keep_usage,
+            Some((
+                tr("Keep usage by program for"),
+                |monitoring| &mut monitoring.keep_usage_days,
+                &USAGE_DAYS,
+            )),
             (usage, tr("usage by program")),
         );
+        let monitoring = &self.draft.monitoring;
+        let usual = Kept {
+            trends: if monitoring.keep_trends {
+                monitoring.keep_trend_days
+            } else {
+                0
+            },
+            usage: if monitoring.keep_usage {
+                monitoring.keep_usage_days
+            } else {
+                0
+            },
+        };
+        fields::size(ui, self.size, usual);
         if let Some(notice) = &self.notice {
             ui.add_space(12.0);
             announced(&ui.label(RichText::new(notice).color(theme::palette(ui).critical)));
@@ -1470,11 +1519,18 @@ impl Preferences {
         ui: &mut Ui,
         [label, about]: [&str; 2],
         on: fn(&mut Monitoring) -> &mut bool,
+        days: Option<Days>,
         (kinds, what): (Kinds, &'static str),
     ) {
         ui.horizontal_wrapped(|ui| {
             ui.add(Check::new(on(&mut self.draft.monitoring), label));
             ui.add_space(6.0);
+            if let Some((name, days, choices)) = days {
+                let on = *on(&mut self.draft.monitoring);
+                ui.add_enabled_ui(on, |ui| {
+                    fields::days(ui, name, days(&mut self.draft.monitoring), choices);
+                });
+            }
             if tinted(ui, |ui| ui.button(tf!("Clear {what}…", what))).clicked() {
                 self.asking = Some((kinds, what));
             }

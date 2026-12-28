@@ -264,6 +264,8 @@ Decided by the owner on 24 December 2026:
   - A third build sorts events by the time when they happened and publishes a second once it is complete, about one second
     later. The same 21 MB/s was then shown as 20.8 to 21.4, and 4.2 MB/s of traffic as 4.0 to 4.4, with the same totals. It took
     11 ms of processor time per second and 27 MB of private memory. None of 40 temperatures was missing.
+- **Choices for the background service and how long history is kept** on 28 December 2026: tested without the installed
+  service. Not tried yet on a real one: stopping, starting, applying changes, and starting only by hand after a restart.
 
 ## The stages of phase A
 

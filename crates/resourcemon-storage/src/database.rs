@@ -515,21 +515,28 @@ impl Database {
         Ok(growing)
     }
 
-    /// Deletes recordings that ended before `recordings`, minutes before `trends` and hours before `usage`. Those from
+    /// Deletes recordings that ended before `recordings`, minutes of trends before the first of `minutes`, those of
+    /// addresses and the least memory before the second one, and hours before `usage`. Those from
     /// a future that a wrong clock made up go too, which is more than a day after `now`.
-    pub fn clean(&self, now: i64, recordings: i64, trends: i64, usage: i64) -> Result<()> {
+    pub fn clean(
+        &self,
+        now: i64,
+        recordings: i64,
+        [trends, others]: [i64; 2],
+        usage: i64,
+    ) -> Result<()> {
         let day = 24 * 60;
         let sql = "DELETE FROM recordings WHERE last < ?1 OR last > ?2";
         self.connection
             .execute(sql, [recordings, now + day * 60_000])?;
-        for table in ["trends", "probes"] {
+        for (table, oldest) in [("trends", trends), ("probes", others)] {
             let sql = format!("DELETE FROM {table} WHERE minute < ?1 OR minute > ?2");
             self.connection
-                .execute(&sql, [trends, now / 60_000 + day])?;
+                .execute(&sql, [oldest, now / 60_000 + day])?;
         }
         let sql = "DELETE FROM lows WHERE hour < ?1 OR hour > ?2";
         self.connection
-            .execute(sql, [trends.div_euclid(60), now / 3_600_000 + 24])?;
+            .execute(sql, [others.div_euclid(60), now / 3_600_000 + 24])?;
         for table in ["hours", "usage"] {
             let sql = format!("DELETE FROM {table} WHERE hour < ?1 OR hour > ?2");
             self.connection
@@ -552,6 +559,22 @@ impl Database {
             self.connection
                 .execute(&format!("DELETE FROM {table}"), [])?;
         }
+        self.compact()
+    }
+
+    /// Gives unused parts of the file back to the disk, if they are a quarter of it or more.
+    pub fn shrink(&self) -> Result<()> {
+        let pages = |name| {
+            self.connection
+                .pragma_query_value(None, name, |row| row.get::<_, i64>(0))
+        };
+        if pages("freelist_count")? * 4 < pages("page_count")? {
+            return Ok(());
+        }
+        self.compact()
+    }
+
+    fn compact(&self) -> Result<()> {
         self.connection.execute_batch("VACUUM")?;
         let checkpoint = |_: &rusqlite::Row<'_>| Ok(());
         self.connection
@@ -664,7 +687,7 @@ mod tests {
         database
             .save_trends(&minutes.map(|minute| trend(minute, "", 1.0, 1.0)))
             .unwrap();
-        database.clean(now, now - 5, 999_999, 0).unwrap();
+        database.clean(now, now - 5, [999_999; 2], 0).unwrap();
         assert_eq!(recordings(&database, 0).len(), 2);
         let left = database.trends("cpu", 0).unwrap();
         assert_eq!(
@@ -739,7 +762,7 @@ mod tests {
         assert_eq!((a.processes, a.last), (2, Some(5)));
         assert_eq!(database.usage(101, 101).unwrap(), UsageTotals::default());
 
-        database.clean(101 * 3_600_000, 0, 0, 101).unwrap();
+        database.clean(101 * 3_600_000, 0, [0; 2], 101).unwrap();
         assert_eq!(database.usage(0, 200).unwrap().busy, 9.0);
         let usage = Kinds {
             usage: true,
@@ -793,7 +816,7 @@ mod tests {
         assert_eq!((minutes[0].replies, minutes[0].timeouts), (1, 2));
         assert_eq!((minutes[0].total, minutes[0].slowest), (9.0, Some(9.0)));
         assert_eq!(minutes[1].slowest, None);
-        database.clean(3 * 60_000, 0, 2, 0).unwrap();
+        database.clean(3 * 60_000, 0, [2; 2], 0).unwrap();
         assert_eq!(database.probes(0, 9).unwrap().len(), 1);
         let trends = Kinds {
             trends: true,
@@ -839,7 +862,7 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(hours(&database), 20);
-        database.clean(19 * 3_600_000, 0, 15 * 60, 0).unwrap();
+        database.clean(19 * 3_600_000, 0, [15 * 60; 2], 0).unwrap();
         assert_eq!(hours(&database), 5);
         let usage = Kinds {
             usage: true,

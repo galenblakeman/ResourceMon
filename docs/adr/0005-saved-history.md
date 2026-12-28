@@ -54,3 +54,10 @@ about 1.5 MB.
 
 Version 6 lets the processor time and the bytes of a program be unknown. They were saved as zero before, which
 [ADR 0004](0004-unavailable-is-not-zero.md) rules out. Older rows keep their zeros, because nobody can tell them apart now.
+
+## Addition, 28 December 2026: shorter times
+
+The user can keep trends for 1, 3 or 7 days and usage for 7, 14 or 35 days. The longest are the default and stay the most, because
+the charts, the command line and the MCP server ask for no more. Probes and memory lows keep their 7 days. A shorter time deletes
+what is older at once, and the file is packed if a quarter of it is then unused. The app and the background service each
+have their own times, because each has its own file.

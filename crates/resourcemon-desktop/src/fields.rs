@@ -3,8 +3,12 @@
 
 use eframe::egui::{Align, ComboBox, Layout, RichText, Ui, vec2};
 
+use resourcemon_monitor::format;
+use resourcemon_storage::Kept;
+
 use crate::{
-    theme,
+    lang::tr,
+    tf, theme,
     widgets::{Check, as_block, named_list},
 };
 
@@ -44,6 +48,44 @@ pub fn choice(ui: &mut Ui, label: &str, about: &str, control: impl FnOnce(&mut U
 pub fn toggle(ui: &mut Ui, label: &str, about: &str, on: &mut bool) {
     ui.add(Check::new(on, label));
     note(ui, about);
+}
+
+/// A drop-down list of days, for how long something is kept.
+pub fn days(ui: &mut Ui, name: &str, value: &mut u32, choices: &[u32]) {
+    let text = |days: u32| match days {
+        1 => tr("1 day"),
+        3 => tr("3 days"),
+        7 => tr("7 days"),
+        14 => tr("14 days"),
+        _ => tr("35 days"),
+    };
+    let list = ComboBox::from_id_salt(name)
+        .selected_text(text(*value))
+        .width(90.0);
+    let list = as_block(ui, |ui| {
+        list.show_ui(ui, |ui| {
+            for days in choices {
+                ui.selectable_value(value, *days, text(*days));
+            }
+        })
+    });
+    named_list(list.response, name);
+}
+
+/// How large saved history is now, and about how large it becomes.
+pub fn size(ui: &mut Ui, now: Option<u64>, kept: Kept) {
+    let usual = format::bytes(Some(kept.usual_size()));
+    let now = format::bytes(now);
+    let text = tf!(
+        "Saved history uses {now} now. About {usual} is usual with these choices.",
+        now,
+        usual
+    );
+    note(ui, &text);
+    note(
+        ui,
+        tr("When you save a shorter time, what is older is deleted."),
+    );
 }
 
 /// A drop-down list as wide as the room for it. Screen readers read its name.

@@ -6,7 +6,9 @@ use eframe::egui::{Context, Id, RichText, Ui};
 use resourcemon_collectors::background::{
     Change, Live, Options, State, ask, beside, options, read, state,
 };
+use resourcemon_core::{TREND_DAYS, USAGE_DAYS};
 use resourcemon_monitor::{format, update::Version};
+use resourcemon_storage::Kept;
 
 use crate::{
     background::Task,
@@ -115,6 +117,8 @@ struct Status {
     /// What it does. `None` without a service.
     options: Option<Options>,
     live: Option<Live>,
+    /// How large its history is.
+    size: Option<u64>,
 }
 
 impl Status {
@@ -123,6 +127,8 @@ impl Status {
             state: state(),
             options: options(),
             live: read(),
+            size: resourcemon_storage::background()
+                .and_then(|folder| resourcemon_storage::size(&folder)),
         }
     }
 }
@@ -330,16 +336,38 @@ impl ServicePage {
                 ),
                 &mut chosen.record,
             ),
-            (
-                tr("Start the service with Windows"),
-                tr(
-                    "When this is off, the service runs only after you start it here, until Windows restarts.",
-                ),
-                &mut chosen.automatic,
-            ),
         ] {
             fields::toggle(ui, label, about, on);
         }
+        if chosen.record {
+            for (name, days, choices) in [
+                (
+                    tr("Keep resource trends for"),
+                    &mut chosen.trend_days,
+                    TREND_DAYS,
+                ),
+                (
+                    tr("Keep usage by program for"),
+                    &mut chosen.usage_days,
+                    USAGE_DAYS,
+                ),
+            ] {
+                fields::choice(ui, name, "", |ui| fields::days(ui, name, days, &choices));
+            }
+            let kept = Kept {
+                trends: chosen.trend_days,
+                usage: chosen.usage_days,
+            };
+            fields::size(ui, status.size, kept);
+        }
+        fields::toggle(
+            ui,
+            tr("Start the service with Windows"),
+            tr(
+                "When this is off, the service runs only after you start it here, until Windows restarts.",
+            ),
+            &mut chosen.automatic,
+        );
         self.draft = Some(chosen).filter(|chosen| *chosen != installed.unwrap_or_default());
         if installed.is_some() && self.draft.is_none() {
             return;
@@ -461,6 +489,7 @@ mod tests {
                 state: Some(State::Running),
                 options: Some(Options::default()),
                 live: Some(live),
+                size: Some(13 << 20),
             }),
             ..Default::default()
         };
@@ -480,6 +509,7 @@ mod tests {
         harness.get_by_label("Something is missing.");
         harness.get_by_label_contains("Traffic of 1 processes counted");
         harness.get_by_label_contains("Disk use by program counted");
+        harness.get_by_label_contains("Saved history uses 13.0 MiB now. About 42.0 MiB");
         assert!(harness.query_by_label("Delete the history").is_none());
         harness.get_by_label("Remove the service…").click();
         harness.run_steps(2);
@@ -496,6 +526,11 @@ mod tests {
             .click();
         harness.run_steps(2);
         assert!(harness.state().pending());
+        assert!(
+            harness
+                .query_by_label_contains("Saved history uses")
+                .is_none()
+        );
         harness.get_by_label("Undo").click();
         harness.run_steps(2);
         assert!(!harness.state().pending());

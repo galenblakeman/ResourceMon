@@ -1206,6 +1206,7 @@ mod tests {
         store.settings.gauges = Gauges::HistoryLine;
         store.settings.monitoring.interval_ms = 2_000;
         store.settings.monitoring.history_minutes = 30;
+        store.settings.monitoring.keep_usage_days = 14;
         store.settings.monitoring.keep_history = true;
         store.settings.monitoring.rules.push(Rule {
             program: "backup.exe".into(),
@@ -1233,7 +1234,7 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
             &path,
-            "theme = 'light'\ninterval_ms = 0\nhistory_minutes = 4000000000\nchart_minutes = 60\nchart_share = nan\nwindow = [nan, 5.0]\nunknown = 1",
+            "theme = 'light'\ninterval_ms = 0\nhistory_minutes = 4000000000\nkeep_trend_days = 0\nkeep_usage_days = 36\nchart_minutes = 60\nchart_share = nan\nwindow = [nan, 5.0]\nunknown = 1",
         )
         .unwrap();
         let store = Store::open(Some(path));

@@ -26,6 +26,44 @@ use crate::{
 pub const KEPT_DAYS: u32 = 7;
 /// How long it is kept what programs used.
 pub const USAGE_DAYS: u32 = 35;
+/// How long the longest histories are kept, in days.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Kept {
+    pub trends: u32,
+    pub usage: u32,
+}
+
+impl Default for Kept {
+    fn default() -> Self {
+        Self {
+            trends: KEPT_DAYS,
+            usage: USAGE_DAYS,
+        }
+    }
+}
+
+impl Kept {
+    /// About how large the files become, in bytes. Zero days stand for nothing of a kind.
+    // shortcut: measured on one PC with four drives and some 500 processes. Work it out from the saved rows if it is far off elsewhere.
+    pub fn usual_size(self) -> u64 {
+        // In tenths of a MiB: the last hour in detail and the log of the database, then each day.
+        let usage = if self.usage == 0 {
+            0
+        } else {
+            24 + self.usage * 26 / 10
+        };
+        let tenths = 70 + self.trends * 33 + usage;
+        u64::from(tenths.div_ceil(10)) << 20
+    }
+}
+
+/// How large the saved history in a folder is, in bytes. `None` if there is none.
+pub fn size(folder: &Path) -> Option<u64> {
+    let length = |name: &str| Some(fs::metadata(folder.join(name)).ok()?.len());
+    let log = length(&format!("{FILE}-wal")).unwrap_or_default();
+    Some(length(FILE)? + log)
+}
+
 /// How long samples are kept, which is the longest history that can be chosen.
 const KEPT_SAMPLES: Duration = Duration::from_secs(3_600);
 /// Work that may wait. There is a little each minute, and an export asks for all measures at once, so more means that the
@@ -59,6 +97,7 @@ enum Work {
     ReadProbes(i64, SyncSender<Vec<Probes>>),
     ReadGrowing(SyncSender<Growing>),
     Clear(Kinds),
+    Keep(Kept),
 }
 
 #[derive(Default)]
@@ -129,14 +168,20 @@ impl Storage {
         self.send(Work::Record(Box::new(header), samples));
     }
 
-    /// Adds finished minutes. Those older than [`KEPT_DAYS`] are deleted.
+    /// Changes how long trends and usage are kept, which is the longest time at first. If that is shorter than before, what
+    /// is older is deleted at once.
+    pub fn keep(&self, kept: Kept) {
+        self.send(Work::Keep(kept));
+    }
+
+    /// Adds finished minutes. Those older than [`Kept::trends`] are deleted.
     pub fn save_trends(&self, trends: Vec<(&'static str, Trend)>) {
         if !trends.is_empty() {
             self.send(Work::Trends(trends));
         }
     }
 
-    /// Adds what programs used within an hour, counted since 1970. Older than [`USAGE_DAYS`] is deleted.
+    /// Adds what programs used within an hour, counted since 1970. Older than [`Kept::usage`] is deleted.
     pub fn save_usage(&self, hour: i64, totals: UsageTotals) {
         if !totals.programs.is_empty() {
             self.send(Work::Usage(hour, totals));
@@ -308,8 +353,17 @@ fn run(
 ) {
     let started = Instant::now();
     let mut opened = start(folder, problems);
+    let mut kept = Kept::default();
     wake();
     while let Ok(work) = work.recv() {
+        if let Work::Keep(now) = work {
+            let before = std::mem::replace(&mut kept, now);
+            // Nothing is too old then.
+            if now.trends >= before.trends && now.usage >= before.usage {
+                wake();
+                continue;
+            }
+        }
         // By now the other ResourceMon may have closed, or the folder may be back.
         if opened.is_none() {
             opened = start(folder, problems);
@@ -325,7 +379,7 @@ fn run(
             wake();
             continue;
         };
-        let result = perform(database, beside, work, started.elapsed() > SETTLING);
+        let result = perform(database, beside, work, started.elapsed() > SETTLING, kept);
         if let Err(error) = &result {
             tracing::warn!("history: {error}");
         }
@@ -389,15 +443,17 @@ fn perform(
     beside: Option<&Path>,
     work: Work,
     settled: bool,
+    kept: Kept,
 ) -> Result<(), String> {
     let text = |error: rusqlite::Error| error.to_string();
     let now = milliseconds(SystemTime::now());
     let future = if settled { now } else { i64::MAX / 2 };
     let clean = |database: &Database| {
         let oldest = now - KEPT_SAMPLES.as_millis() as i64;
-        let minutes = now / 60_000 - i64::from(KEPT_DAYS) * 24 * 60;
-        let hours = now / 3_600_000 - i64::from(USAGE_DAYS) * 24;
-        database.clean(future, oldest, minutes, hours)
+        let minutes = |days| now / 60_000 - i64::from(days) * 24 * 60;
+        let hours = now / 3_600_000 - i64::from(kept.usage) * 24;
+        let others = minutes(KEPT_DAYS);
+        database.clean(future, oldest, [minutes(kept.trends), others], hours)
     };
     // `and` cleans after a failed save too. A full database would otherwise stay full.
     match work {
@@ -463,6 +519,9 @@ fn perform(
             Ok(())
         }
         Work::Clear(kinds) => database.clear(kinds).map_err(text),
+        Work::Keep(_) => clean(database)
+            .and_then(|()| database.shrink())
+            .map_err(text),
     }
 }
 
@@ -620,6 +679,46 @@ mod tests {
     }
 
     #[test]
+    fn a_shorter_time_deletes_what_is_older_at_once_and_gives_the_room_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let storage = Storage::open(folder.path(), None, || {});
+        let minute = milliseconds(SystemTime::now()) / 60_000;
+        let old = minute - 2 * 24 * 60;
+        let mut all: Vec<_> = (0..4_000).map(|back| ("cpu", trend(old - back))).collect();
+        all.push(("cpu", trend(minute)));
+        storage.save_trends(all);
+        let count = || {
+            let trends = storage.trends("cpu", 0).recv_timeout(SOON).unwrap();
+            trends.len()
+        };
+        storage.keep(Kept::default());
+        assert_eq!(count(), 4_001);
+        let before = size(folder.path()).unwrap();
+        let kept = Kept {
+            trends: 1,
+            ..Kept::default()
+        };
+        storage.keep(kept);
+        assert_eq!(count(), 1);
+        assert!(size(folder.path()).unwrap() < before / 2);
+        // It counts for what follows too, and a longer time does not bring anything back.
+        storage.save_trends(vec![("cpu", trend(old))]);
+        assert_eq!(count(), 1);
+        storage.keep(Kept::default());
+        storage.save_trends(vec![("cpu", trend(old))]);
+        assert_eq!(count(), 2);
+        assert_eq!(size(&folder.path().join("nothing")), None);
+        assert!(kept.usual_size() < Kept::default().usual_size());
+    }
+
+    #[test]
+    fn the_longest_times_that_can_be_chosen_are_the_usual_ones() {
+        let last = |days: [u32; 3]| days[2];
+        assert_eq!(last(resourcemon_core::TREND_DAYS), KEPT_DAYS);
+        assert_eq!(last(resourcemon_core::USAGE_DAYS), USAGE_DAYS);
+    }
+
+    #[test]
     fn others_can_read_while_the_app_writes() {
         let folder = tempfile::tempdir().unwrap();
         assert!(Reader::open(folder.path(), None).unwrap().is_none());
@@ -669,9 +768,9 @@ mod tests {
         // This computer believes that it is long before the newest minutes.
         let minute = milliseconds(SystemTime::now()) / 60_000 + 3 * 24 * 60;
         let save = |minute| Work::Trends(vec![("cpu", trend(minute))]);
-        perform(&mut database, None, save(minute), false).unwrap();
+        perform(&mut database, None, save(minute), false, Kept::default()).unwrap();
         assert_eq!(database.trends("cpu", 0).unwrap().len(), 1);
-        perform(&mut database, None, save(minute + 1), true).unwrap();
+        perform(&mut database, None, save(minute + 1), true, Kept::default()).unwrap();
         assert!(database.trends("cpu", 0).unwrap().is_empty());
     }
 
@@ -686,7 +785,7 @@ mod tests {
         other.execute_batch(refuse).unwrap();
         let minute = milliseconds(SystemTime::now()) / 60_000;
         let save = Work::Trends(vec![("cpu", trend(minute))]);
-        let failed = perform(&mut database, None, save, true);
+        let failed = perform(&mut database, None, save, true, Kept::default());
         assert!(failed.unwrap_err().contains("full"));
         assert!(database.trends("cpu", 0).unwrap().is_empty());
     }

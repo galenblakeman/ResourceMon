@@ -13,7 +13,7 @@ use resourcemon_core::{
     Collector, ProcessSample, Sampler, SamplerStatus, Snapshot, SystemInfo, SystemSample,
 };
 use resourcemon_monitor::{Devices, Monitoring, recorder::Recorder};
-use resourcemon_storage::{Header, Storage};
+use resourcemon_storage::{Header, Kept, Storage};
 
 /// How often traffic and temperature are published.
 const PUBLISH: Duration = Duration::from_secs(1);
@@ -207,9 +207,14 @@ fn work(stop: &Stop) -> Result<(), String> {
     let mut publisher = None;
     let mut sources = Sources::open(options);
     let folder = background::history().ok_or("there is no folder for history")?;
-    let mut record = options
-        .record
-        .then(|| Record::new(Storage::open(&folder, None, || {})));
+    let mut record = options.record.then(|| {
+        let storage = Storage::open(&folder, None, || {});
+        storage.keep(Kept {
+            trends: options.trend_days,
+            usage: options.usage_days,
+        });
+        Record::new(storage)
+    });
     let every = if options.record { RECORD } else { FORGET };
     let sampler = Sampler::start(every, || Machine(SystemCollector::new().ok()), || {});
     let sampler = sampler.map_err(|error| error.to_string())?;

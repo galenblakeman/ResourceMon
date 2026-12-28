@@ -26,8 +26,8 @@ Links in the app open in your browser.
 
 | What | Kept for | At first |
 | --- | --- | --- |
-| One-minute averages of the processor, memory, disks, network and GPU. They name no programs | 7 days | On |
-| What each program used by the hour, with its name | 35 days | On |
+| One-minute averages of the processor, memory, disks, network and GPU. They name no programs | 7 days, or 1 or 3 if you choose that | On |
+| What each program used by the hour, with its name | 35 days, or 7 or 14 if you choose that | On |
 | The lowest memory of each running process by the hour | 7 days | On |
 | Detailed readings, with the names of the busiest programs and of processes that started or ended | Up to 1 hour | Off |
 | Whether the addresses that you entered answered, with the addresses | 7 days | Off |
@@ -49,7 +49,7 @@ Keys for Ask AI are in the system's own store for passwords, not in that folder.
 
 The service for Windows is optional. While it is installed, it records the same averages and usage, also while the app is
 closed, and always keeps the last hour in detail. It counts how much each program sends, receives, reads and writes. It does not
-look at addresses, at the contents of traffic or at names of files. You can turn off the recording and each of the counts in
+look at addresses, at the contents of traffic or at names of files. You can turn off the recording and each of the counts, and choose how long the recording is kept, in
 Preferences, "Background service". Turning off the recording asks whether its history should go too.
 
 Its history is in `ResourceMon Background` below Program Files. Only Windows, administrators and the user who installed the

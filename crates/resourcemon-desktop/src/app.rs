@@ -1957,6 +1957,13 @@ mod tests {
             .get_by_role_and_label(Role::ComboBox, "Add a gauge")
             .click();
         harness.run();
+        // Each device has its readings together, below its name.
+        let top = |name: &str| harness.get_by_label(name).rect().top();
+        let (fan, committed) = (top("CPU fan"), top("Committed memory"));
+        assert!(top("CPU temperature") < committed && fan < committed);
+        let mut names = harness.query_all_by_label("Memory");
+        assert!(names.any(|name| (fan..committed).contains(&name.rect().top())));
+        drop(names);
         // The list is longer than its window.
         harness.get_by_label("CPU temperature").scroll_to_me();
         harness.run();
@@ -3326,8 +3333,8 @@ mod tests {
         let names = ["saved history", "resource trends", "usage by program"];
         let kept = [
             "Keep history across restarts",
-            "Keep 7 days of resource trends",
-            "Keep 35 days of usage by program",
+            "Keep resource trends",
+            "Keep usage by program",
         ];
         for (name, kept) in names.into_iter().zip(kept) {
             let clear = format!("Clear {name}…");
@@ -4588,7 +4595,7 @@ mod tests {
         harness.get_by_label_contains("No running process kept growing");
         harness.state_mut().store.settings.monitoring.keep_usage = false;
         harness.run();
-        harness.get_by_label_contains("This needs “Keep 35 days");
+        harness.get_by_label_contains("This needs “Keep usage by program”");
         harness.key_press(Key::Escape);
         harness.run();
         assert!(!harness.state().growth);

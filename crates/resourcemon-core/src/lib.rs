@@ -9,6 +9,7 @@ mod connections;
 mod growth;
 mod hardware;
 mod history;
+mod keeping;
 mod model;
 mod moments;
 mod probe;
@@ -30,6 +31,7 @@ pub use connections::{Connection, Connections, Endpoints, Protocol, by_program, 
 pub use growth::{GROWTH_BYTES, GROWTH_HOURS, Growth, HourlyLows, LowMeter};
 pub use hardware::{Adapter, Board, Drive, Hardware, MemoryModule, Processor};
 pub use history::{History, MAX_HISTORY_SAMPLES};
+pub use keeping::{TREND_DAYS, USAGE_DAYS};
 pub use model::{
     BoardSensor, BoardSensorKind, CpuSample, DiskHealth, DiskSample, DiskUser, GpuSample, Icon,
     MemoryPressure, MemorySample, NetworkSample, ProcessKey, ProcessSample, Program, Signature,

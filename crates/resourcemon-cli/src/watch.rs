@@ -346,6 +346,7 @@ fn record(saved: &Saved) -> Result<Recorder, String> {
         );
     }
     let storage = Storage::open(&saved.folder, saved.beside.clone(), || {});
+    storage.keep(settings.kept());
     // It answers once the database is open, or not at all without one.
     if storage.growing().recv().is_err() {
         let problem = storage.notice();

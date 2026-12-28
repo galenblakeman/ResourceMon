@@ -3,6 +3,8 @@
 //! Windows keeps it as words in the command line of the service, which only administrators can change. So the service
 //! still takes no requests, and there is no file of settings to protect.
 
+use resourcemon_core::{TREND_DAYS, USAGE_DAYS};
+
 /// Everything is on until the user turns it off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
@@ -16,6 +18,9 @@ pub struct Options {
     pub record: bool,
     /// Start with Windows. Windows itself keeps this too, and what it says counts.
     pub automatic: bool,
+    /// For how many days history is kept: one of [`TREND_DAYS`] and one of [`USAGE_DAYS`].
+    pub trend_days: u32,
+    pub usage_days: u32,
 }
 
 impl Default for Options {
@@ -26,6 +31,8 @@ impl Default for Options {
             sensors: true,
             record: true,
             automatic: true,
+            trend_days: TREND_DAYS[TREND_DAYS.len() - 1],
+            usage_days: USAGE_DAYS[USAGE_DAYS.len() - 1],
         }
     }
 }
@@ -42,12 +49,24 @@ impl Options {
         ]
     }
 
+    /// The word before each number of days, and what can be chosen.
+    fn days(&mut self) -> [(&'static str, &mut u32, [u32; 3]); 2] {
+        [
+            ("trend-days=", &mut self.trend_days, TREND_DAYS),
+            ("usage-days=", &mut self.usage_days, USAGE_DAYS),
+        ]
+    }
+
     /// Leaves out words that it does not know, which can be from a newer version.
     pub fn read<'a>(words: impl IntoIterator<Item = &'a str>) -> Self {
         let mut options = Self::default();
         for word in words {
             for (name, on) in options.switches() {
                 *on &= name != word;
+            }
+            for (name, days, choices) in options.days() {
+                let number = word.strip_prefix(name).and_then(|text| text.parse().ok());
+                *days = number.filter(|one| choices.contains(one)).unwrap_or(*days);
             }
         }
         options
@@ -60,12 +79,15 @@ impl Options {
         Self::read(rest.split_whitespace().skip(2))
     }
 
-    pub(super) fn words(mut self) -> Vec<&'static str> {
+    pub(super) fn words(mut self) -> Vec<String> {
         let switches = self.switches().into_iter();
-        switches
-            .filter(|(_, on)| !**on)
-            .map(|(name, _)| name)
-            .collect()
+        let off = switches.filter(|(_, on)| !**on);
+        let mut words: Vec<String> = off.map(|(name, _)| name.into()).collect();
+        let days = self.days().into_iter();
+        // The longest ones go without saying.
+        let shorter = days.filter(|(_, days, choices)| Some(&**days) != choices.last());
+        words.extend(shorter.map(|(name, days, _)| format!("{name}{days}")));
+        words
     }
 
     /// Whether the service has anything to do.
@@ -95,5 +117,14 @@ mod tests {
             assert_eq!(options.any(), off & 15 != 15);
         }
         assert_eq!(Options::of(""), Options::default());
+        let shorter = Options {
+            trend_days: 3,
+            usage_days: 14,
+            ..Options::default()
+        };
+        assert_eq!(shorter.words(), ["trend-days=3", "usage-days=14"]);
+        assert_eq!(Options::read(["trend-days=3", "usage-days=14"]), shorter);
+        let wrong = ["trend-days=0", "trend-days=x", "usage-days=36"];
+        assert_eq!(Options::read(wrong), Options::default());
     }
 }

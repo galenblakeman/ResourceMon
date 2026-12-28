@@ -310,6 +310,10 @@ Everything stays on this computer, in the folder of the settings.
 Each of these can be turned off in Preferences, and cleared there under History. Command lines and user names are never
 saved, except inside a memory file that you ask for.
 
+Under History you can also choose shorter times: 1, 3 or 7 days for the averages, and 7, 14 or 35 days for what each program
+used. When you save a shorter time, what is older is deleted. The background service keeps its own history, with the same
+choices on its page.
+
 ### Performance tests
 
 Tools > Performance tests has four pages. One test runs at a time, and F5 starts or stops it.

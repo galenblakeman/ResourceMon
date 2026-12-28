@@ -84,12 +84,12 @@ const FORGET: &str = "forget";
 
 impl Change {
     /// How the program with administrator rights is told, before and after the user.
-    fn words(self) -> (&'static str, Vec<&'static str>) {
+    fn words(self) -> (&'static str, Vec<String>) {
         let word = match self {
             Self::Install => "install",
             Self::Set { options, forget } => {
                 let mut words = options.words();
-                words.extend(forget.then_some(FORGET));
+                words.extend(forget.then(|| FORGET.into()));
                 return ("set", words);
             }
             Self::Start => "start",
@@ -101,10 +101,9 @@ impl Change {
     }
 
     fn read(word: &str, rest: &[String]) -> Option<Self> {
-        let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
         let set = Self::Set {
-            options: Options::read(rest.iter().copied()),
-            forget: rest.contains(&FORGET),
+            options: Options::read(rest.iter().map(String::as_str)),
+            forget: rest.iter().any(|word| word == FORGET),
         };
         let all = [
             Self::Install,
@@ -116,7 +115,7 @@ impl Change {
         ];
         // Also refuses words that are not known, or that come twice or in another order.
         all.into_iter()
-            .find(|one| one.words() == (word, rest.clone()))
+            .find(|one| one.words() == (word, rest.to_vec()))
     }
 }
 
@@ -184,7 +183,7 @@ pub fn ask(change: Change) -> Result<(), String> {
     let program = beside().ok_or_else(|| format!("{PROGRAM} is not beside this program"))?;
     let (word, rest) = change.words();
     let user = user().map_err(|error| text(&error))?;
-    let arguments = [&[word, &*user], &*rest].concat().join(" ");
+    let arguments = [&[word.into(), user], &*rest].concat().join(" ");
     told(elevated(&program.to_string_lossy(), &arguments))
 }
 
@@ -294,7 +293,8 @@ fn register(
     user: &str,
     options: Options,
 ) -> windows::core::Result<Handle> {
-    let words = [&["run", user], &*options.words()].concat().join(" ");
+    let words = [&["run".into(), user.into()], &*options.words()].concat();
+    let words = words.join(" ");
     let command = wide(&format!("\"{}\" {words}", program.display()));
     let begins = if options.automatic {
         SERVICE_AUTO_START
@@ -560,6 +560,7 @@ mod tests {
         let options = Options {
             disks: false,
             automatic: false,
+            usage_days: 7,
             ..Options::default()
         };
         let set = |forget| Change::Set { options, forget };
@@ -573,7 +574,6 @@ mod tests {
             Change::RemoveWithHistory,
         ] {
             let (word, rest) = change.words();
-            let rest: Vec<String> = rest.into_iter().map(Into::into).collect();
             assert_eq!(Change::read(word, &rest), Some(change));
         }
         let read = |word, rest: &[&str]| {
@@ -582,6 +582,7 @@ mod tests {
         };
         assert_eq!(read("set", &["manual", "no-disks"]), None);
         assert_eq!(read("set", &["no-disks", "other"]), None);
+        assert_eq!(read("set", &["trend-days=2"]), None);
         assert_eq!(read("remove", &[FORGET]), None);
         assert_eq!(read("format", &[]), None);
     }

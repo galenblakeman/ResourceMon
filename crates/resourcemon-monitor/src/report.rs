@@ -1495,7 +1495,9 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
         json!({
             "saves_detailed_history": settings.keep_history,
             "saves_trends": settings.keep_trends,
+            "trend_days": settings.keep_trend_days,
             "saves_usage": settings.keep_usage,
+            "usage_days": settings.keep_usage_days,
             "interval_milliseconds": settings.interval_ms,
             "newest_detail_utc": utc(newest),
             "newest_background_detail_utc": utc(background.newest.map(time)),

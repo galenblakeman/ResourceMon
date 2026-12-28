@@ -53,6 +53,9 @@ impl Keeper {
         let storage =
             folder.map(|folder| Storage::open(folder, beside(), move || ctx.request_repaint()));
         let settings = &store.settings.monitoring;
+        if let Some(storage) = &storage {
+            storage.keep(settings.kept());
+        }
         // What the app does not keep itself, the service may have.
         let now = SystemTime::now();
         let since = now.checked_sub(settings.history());
@@ -166,6 +169,9 @@ impl Keeper {
         if before.keep_usage && !after.keep_usage {
             recorder.stop_usage();
             self.growing.clear();
+        }
+        if before.kept() != after.kept() {
+            recorder.storage.keep(after.kept());
         }
         if before.keep_history && !after.keep_history {
             recorder.stop_samples();

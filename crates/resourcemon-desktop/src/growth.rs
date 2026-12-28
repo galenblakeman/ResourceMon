@@ -20,7 +20,7 @@ pub fn id() -> ViewportId {
 pub fn text(growing: Option<&[(&ProcessSample, Growth)]>) -> String {
     let bytes = |bytes| format::bytes(Some(bytes));
     let Some(growing) = growing else {
-        return tr("This needs “Keep 35 days of usage by program” in Preferences.").into();
+        return tr("This needs “Keep usage by program” in Preferences.").into();
     };
     if growing.is_empty() {
         return tf!(

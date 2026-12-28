@@ -1577,7 +1577,7 @@ mod tests {
         activity::{SERVICES, Tab},
         chart::ChartKind,
         resources::Resource,
-        settings::{ChartPalette, CompactShape, GaugeSide, GaugeWidth, Gauges, ShownGauge},
+        settings::{ChartPalette, GaugeSide, GaugeWidth, Gauges, ShownGauge},
     };
 
     /// Replays snapshots, then repeats the last one.
@@ -2348,14 +2348,15 @@ mod tests {
 
     #[test]
     fn the_menu_of_a_right_click_fits_in_the_compact_view() {
-        for shape in [CompactShape::Strip, CompactShape::Column] {
+        for side in [GaugeSide::Bottom, GaugeSide::Right] {
             let mut harness = harness(vec![full(0.0, vec![])]);
             let settings = &mut harness.state_mut().store.settings;
             settings.compact = true;
-            settings.compact_shape = shape;
-            let width = match shape {
-                CompactShape::Strip => 1_000.0,
-                CompactShape::Column => crate::settings::COMPACT_COLUMN,
+            settings.gauge_side = side;
+            let width = if side.is_beside() {
+                crate::settings::COMPACT_COLUMN
+            } else {
+                1_000.0
             };
             harness.set_size(vec2(width, 860.0));
             harness.run_steps(5);
@@ -2369,13 +2370,11 @@ mod tests {
             for item in ["Style of CPU", "Theme", "Compact view", "Preferences…"] {
                 let item = harness.get_by_label(item).rect();
                 let item = item.expand(6.0);
-                assert!(window.contains_rect(item), "{shape:?}: {item} in {window}");
+                assert!(window.contains_rect(item), "{side:?}: {item} in {window}");
             }
-            // These do nothing here.
-            assert!(harness.query_by_label("Position of the gauges").is_none());
             choose(&mut harness, &["Style of CPU"]);
             // Nor does a long list make it as high as the screen.
-            assert!(harness.state().compact_height.unwrap() < 750.0, "{shape:?}");
+            assert!(harness.state().compact_height.unwrap() < 750.0, "{side:?}");
             choose(&mut harness, &["Bowl"]);
             let app = harness.state();
             assert_eq!(app.store.settings.gauges(&app.devices)[0].1, Gauges::Bowl);
@@ -2878,7 +2877,7 @@ mod tests {
         let mut harness = harness(vec![full(0.0, vec![process(1, "alpha", 1.0)])]);
         let settings = &mut harness.state_mut().store.settings;
         settings.compact = true;
-        settings.compact_shape = CompactShape::Column;
+        settings.gauge_side = GaugeSide::Left;
         // Two gauges, so that the menu is higher than they are.
         settings.shown_gauges.truncate(2);
         harness.set_size(vec2(200.0, 250.0));
@@ -2933,29 +2932,34 @@ mod tests {
     }
 
     #[test]
-    fn the_shape_of_the_compact_view_is_chosen_in_preferences() {
+    fn the_position_of_the_gauges_changes_the_shape_of_the_compact_view() {
         let mut harness = harness(vec![full(0.0, vec![])]);
-        harness.set_size(Vec2::new(1_200.0, 1_400.0));
-        let app = harness.state_mut();
-        app.open_preferences().go(Section::Appearance);
-        harness.run();
-        let list = harness.get_all_by_label("Gauges");
-        list.last().unwrap().click();
-        harness.run();
-        let shape = "Shape of the compact view";
-        let list = harness.get_by_role_and_label(Role::ComboBox, shape);
-        list.scroll_to_me();
-        harness.run();
-        let list = harness.get_by_role_and_label(Role::ComboBox, shape);
-        list.click();
-        harness.run();
-        harness.get_by_label("Column").click();
-        harness.run();
-        harness.get_by_label("Save").click();
-        harness.run();
-        let settings = &harness.state().store.settings;
-        assert_eq!(settings.compact_shape, CompactShape::Column);
-        assert!(!settings.compact);
+        let settings = &mut harness.state_mut().store.settings;
+        settings.compact = true;
+        settings.compact_width = 800.0;
+        harness.set_size(vec2(1_000.0, 860.0));
+        harness.run_steps(5);
+        assert!(!harness.state().compact_column);
+        let gauge = harness.state().gauge_cells[0].center();
+        right_click(&mut harness, gauge);
+        choose(&mut harness, &["Position of the gauges", "At the right"]);
+        assert_eq!(harness.state().store.settings.gauge_side, GaugeSide::Right);
+        assert!(harness.state().compact_column);
+        // A theme does the same for those who chose no position.
+        for (theme, column) in [(Theme::Phosphor, false), (Theme::Helix, true)] {
+            let ctx = harness.ctx.clone();
+            let app = harness.state_mut();
+            let after = Settings {
+                gauge_side: GaugeSide::Theme,
+                theme,
+                ..app.store.settings.clone()
+            };
+            app.apply(&ctx, after);
+            harness.run_steps(5);
+            assert_eq!(harness.state().compact_column, column, "{theme:?}");
+        }
+        // The strip gets its width back later.
+        assert_eq!(harness.state().store.settings.compact_width, 800.0);
     }
 
     #[test]
@@ -3066,7 +3070,7 @@ mod tests {
         // The column has no room for it.
         let settings = &mut harness.state_mut().store.settings;
         settings.compact = true;
-        settings.compact_shape = CompactShape::Column;
+        settings.gauge_side = GaugeSide::Left;
         harness.run();
         assert!(harness.query_by_label("Preferences").is_none());
         harness.get_by_label("Menu");

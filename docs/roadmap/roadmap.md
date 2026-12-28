@@ -13,7 +13,8 @@ that gauge, and with removing it. WinMon does not have this.
 - A style for one gauge turns "Sync gauges" off. The others then follow the general style, so styles they had before are gone:
   gauges that nobody touched would otherwise change as well.
 - Rows of lists keep their own menus. There is no menu during the tour and while gauges are arranged.
-- The compact view leaves out the position, which it does not follow. Its column opens lists below their names.
+- The compact view takes its shape from the position, also from that of a theme: a strip for the top and the bottom, and a column for
+  the sides. Its own setting for that is gone. Its column opens lists below their names.
 - Nobody who speaks the other languages has read the new paragraph of the guide.
 
 ## Quantum Columns, Vector Cells and Pulse Ribbons · 27 December 2026

@@ -81,7 +81,7 @@ list shows the rows. Where a window has no room for them, the gauges arrange the
 "Position of the gauges" puts them at the top, at the bottom, or beside the chart: at the left, at the right, or at
 both sides, with the first half of them at the left. Some themes have a place of their own for them, which "theme
 default" follows. At the bottom, the grip for their details is above them. Beside the chart there is no grip, and with
-too little room they go back to the top until the window is larger. The compact view does not follow this.
+too little room they go back to the top until the window is larger.
 
 To arrange the gauges where they are, choose "Arrange gauges" in the View menu. Drag a gauge to its new place, also
 from one side to the other: that sets how many are at each side. Above or below the chart, drop it at the edge of a row
@@ -282,9 +282,9 @@ Keep the readings within reach.
 2. View, "Keep on top" keeps the window above others. In Preferences, "General" has a shortcut that shows and hides the
    window from anywhere.
 
-"Shape of the compact view" in Preferences, under the shown gauges, makes it a narrow column for the edge of the screen. All
-menus are then behind the button at its top, and you can drag the window by its gauges. Where the screen is too low for
-the gauges, it stays a strip.
+The compact view follows "Position of the gauges". At the top and at the bottom it is a strip. At the left, at the right
+and at both sides it is a narrow column for the edge of the screen. All menus are then behind the button at its top, and
+you can drag the window by its gauges. Where the screen is too low for the gauges, it stays a strip.
 
 Most things have a key: F7 opens History, Ctrl+F the search, Ctrl+Tab the next list, and F8 pauses the chart. Help,
 Keyboard shortcuts lists them all.

@@ -18,7 +18,6 @@ and gauges are.
 | Position of the gauges | Theme default, Top, Bottom, Left, Right, Both sides | `gauge_side` |
 | Width of a gauge | Normal, Twice as wide, A row of its own | `width` of a gauge |
 | Begins a new row | on or off | `new_row` of a gauge |
-| Shape of the compact view | Strip, Column | `compact_shape` |
 
 There is no free canvas. Gauges keep an order, and rows are filled from it, so nothing can overlap or be lost outside the window.
 
@@ -81,7 +80,7 @@ Frames follow the side:
 
 ### Where it is chosen
 
-- **Preferences, Gauges**: Position is the first choice under "Shown gauges", and the shape of the compact view the last. Each gauge in that list gets its width and "Begins a new row". A small
+- **Preferences, Gauges**: Position is the first choice under "Shown gauges". Each gauge in that list gets its width and "Begins a new row". A small
   picture above the list shows the result, drawn by the same rules, because the main window only changes after Save.
 - **On the dashboard**, as the last step: View, "Arrange gauges". Drag a gauge to its place, or its edge to another width. A drop
   between two rows begins a new one, and a drop at the other side changes how many are at each. Escape ends a drag, and the next one
@@ -90,9 +89,13 @@ Frames follow the side:
 
 ### The compact view
 
-Strip has the rows of the user. Column is 200 points wide, so its menus go behind one button. It becomes a strip if the gauges are
-higher than the screen. The compact view never follows the side of a theme, because its window would change its shape with a
-theme.
+Its shape follows the position of the gauges, also that of a theme: a strip for Top and Bottom, and a column for Left, Right and
+Both sides. The strip has the rows of the user, but not the width that a theme gives the first gauge. The column is 200 points
+wide, so its menus go behind one button. It becomes a strip if the gauges are higher than the screen.
+
+Changed on 28 December 2026, before any release had it: the shape was a setting of its own, `compact_shape`, so that the window
+would not change its shape with a theme. One choice for both views is simpler, and whoever wants to keep a shape chooses a
+position. The two views can no longer differ.
 
 The one menu has the items of all four below each other, without their keys, and the topics of the tour open below instead of beside
 it, because a menu cannot leave the window. The window grows while the menu is open. The buttons leave hardly any title to hold, so the

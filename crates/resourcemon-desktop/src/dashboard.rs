@@ -28,8 +28,8 @@ use crate::{
     rail,
     resources::{Devices, Resource, Row},
     settings::{
-        CompactShape, GaugeSide, GaugeWidth, Gauges, HISTORY_MINUTES, MIN_WINDOW, PROCESS_TOP,
-        Settings, ShownGauge,
+        GaugeSide, GaugeWidth, Gauges, HISTORY_MINUTES, MIN_WINDOW, PROCESS_TOP, Settings,
+        ShownGauge,
     },
     theme::{self, Palette},
     title,
@@ -1290,13 +1290,12 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
     let margin = gauge_margin(design.frames);
     let mut high = highest(settings, devices, design);
     let mut drawn = settings.drawn(devices);
-    // A theme would change the shape of the window of the compact view.
-    let own_side = match settings.compact_shape {
-        _ if !settings.compact => settings.gauge_side,
-        CompactShape::Strip => GaugeSide::Top,
-        CompactShape::Column => GaugeSide::Left,
+    // The compact view has nothing that its gauges could be below or beside, so only its shape follows.
+    let mut side = match settings.gauge_side.or(design.arrangement.side) {
+        side if !settings.compact => side,
+        side if side.is_beside() => GaugeSide::Left,
+        _ => GaugeSide::Top,
     };
-    let mut side = own_side.or(design.arrangement.side);
     let window = Rect::from_min_size(egui::Pos2::ZERO, room);
     if side.is_beside() {
         let count = drawn.len();
@@ -1361,8 +1360,8 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
     let own = own_rows(&drawn, fit).or_else(|| {
         // That of the theme is only for those who chose nothing.
         let first = drawn.first_mut()?;
-        first.1.width = match own_side {
-            GaugeSide::Theme => design.arrangement.first,
+        first.1.width = match settings.gauge_side {
+            GaugeSide::Theme if !settings.compact => design.arrangement.first,
             _ => GaugeWidth::Normal,
         };
         own_rows(&drawn, fit)
@@ -1631,10 +1630,15 @@ mod tests {
                             assert_eq!(placed.side, GaugeSide::Top);
                         }
                     }
-                    // The window of the compact view keeps its shape.
+                    // The compact view has only two shapes.
                     settings.compact = true;
-                    let placed = arrange(&settings, &devices, design, vec2(1_000.0, 2_000.0));
-                    assert_eq!(placed.side, GaugeSide::Top);
+                    let placed = arrange(&settings, &devices, design, vec2(1_000.0, 4_000.0));
+                    let shape = if side.is_beside() {
+                        GaugeSide::Left
+                    } else {
+                        GaugeSide::Top
+                    };
+                    assert_eq!(placed.side, shape);
                 }
             }
         }
@@ -1677,7 +1681,7 @@ mod tests {
         let devices = Devices::default();
         let settings = Settings {
             compact: true,
-            compact_shape: CompactShape::Column,
+            gauge_side: GaugeSide::Right,
             ..Default::default()
         };
         let count = settings.drawn(&devices).len();
@@ -1686,14 +1690,30 @@ mod tests {
         assert_eq!(counts(&at(least).rows), vec![1; count]);
         assert!(at(least).side.is_beside());
         assert_eq!(at(least - 1.0).side, GaugeSide::Top);
-        // The shape is only that of the compact view.
-        let whole = Settings {
-            compact: false,
-            gauge_side: GaugeSide::Top,
-            ..settings.clone()
+    }
+
+    #[test]
+    fn the_compact_view_takes_its_shape_from_the_theme_for_those_who_chose_no_position() {
+        use crate::settings::Theme;
+        let devices = Devices::default();
+        let mut settings = Settings {
+            compact: true,
+            ..Default::default()
         };
-        let whole = arrange(&whole, &devices, &Design::PLAIN, vec2(1_000.0, 824.0));
-        assert_eq!(whole.side, GaugeSide::Top);
+        let side = |settings: &Settings, theme| {
+            let design = &theme::finish(theme, true).design;
+            arrange(settings, &devices, design, vec2(1_000.0, 2_000.0)).side
+        };
+        for (theme, shape) in [
+            (Theme::Orbital, GaugeSide::Left),
+            (Theme::Helix, GaugeSide::Left),
+            (Theme::Phosphor, GaugeSide::Top),
+            (Theme::Dark, GaugeSide::Top),
+        ] {
+            assert_eq!(side(&settings, theme), shape, "{theme:?}");
+        }
+        settings.gauge_side = GaugeSide::Bottom;
+        assert_eq!(side(&settings, Theme::Orbital), GaugeSide::Top);
     }
 
     #[test]

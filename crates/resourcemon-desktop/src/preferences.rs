@@ -40,8 +40,8 @@ use crate::{
     picture, pictures,
     resources::{Devices, Resource},
     settings::{
-        self, ChartPalette, CompactShape, GaugeSide, GaugeWidth, Gauges, MAX_GAUGES, Monitoring,
-        NO_DISK, Settings, ShownGauge, StartView, Theme,
+        self, ChartPalette, GaugeSide, GaugeWidth, Gauges, MAX_GAUGES, Monitoring, NO_DISK,
+        Settings, ShownGauge, StartView, Theme,
     },
     styles::{Example, Styles},
     theme::{self, Palette},
@@ -1157,6 +1157,13 @@ impl Preferences {
             });
         }
         picture_of_gauges(ui, &self.draft, &devices);
+        if self.draft.gauge_side.or(side).is_beside() && !fits_as_column(ui, &self.draft, &devices)
+        {
+            note(
+                ui,
+                tr("The gauges are higher than the screen, so the compact view stays a strip."),
+            );
+        }
         let resources: Vec<Resource> = devices.shown().collect();
         let here = |reading: &Reading| resources.contains(&reading.resource());
         let own_styles = !self.draft.sync_gauges;
@@ -1312,15 +1319,6 @@ impl Preferences {
         });
         if let Some((reading, title, style)) = browse {
             self.browse_styles(ui.ctx(), Some(reading), title, style);
-        }
-        choice(ui, tr("Shape of the compact view"), "", |ui| {
-            select_shape(ui, &mut self.draft.compact_shape);
-        });
-        if !fits_as_column(ui, &self.draft, &devices) {
-            note(
-                ui,
-                tr("The gauges are higher than the screen, so the compact view stays a strip."),
-            );
         }
     }
 
@@ -1973,25 +1971,16 @@ fn select_left(ui: &mut Ui, settings: &mut Settings, devices: &Devices) {
     }
 }
 
-fn select_shape(ui: &mut Ui, shape: &mut CompactShape) {
-    let selected = CompactShape::ALL.iter().find(|(choice, _)| choice == shape);
-    let selected = selected.map_or("", |(_, name)| tr(name));
-    select(ui, tr("Shape of the compact view"), selected.into(), |ui| {
-        for (choice, name) in CompactShape::ALL {
-            ui.selectable_value(shape, choice, tr(name));
-        }
-    });
-}
-
-/// Whether the compact view can have the shape that was chosen, also while the whole window shows.
+/// Whether the compact view can be a column, also while the whole window shows.
 fn fits_as_column(ui: &Ui, draft: &Settings, devices: &Devices) -> bool {
     let room = vec2(draft.compact_width, compact_room(ui));
     let compact = Settings {
         compact: true,
         ..draft.clone()
     };
-    let placed = arrange(&compact, devices, design_of(ui, draft.theme), room);
-    draft.compact_shape == CompactShape::Strip || placed.side.is_beside()
+    arrange(&compact, devices, design_of(ui, draft.theme), room)
+        .side
+        .is_beside()
 }
 
 /// A picture of where the gauges are in the main window, with their names.

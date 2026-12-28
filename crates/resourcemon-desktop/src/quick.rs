@@ -296,17 +296,14 @@ fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
             choice(ui, style, one, tr(name));
         }
     });
-    // The compact view has a shape of its own instead.
-    if !settings.compact {
-        list(ui, narrow, tr("Position of the gauges"), |ui| {
-            let side = &mut settings.gauge_side;
-            let own = default(design.arrangement.side.name());
-            choice(ui, side, GaugeSide::Theme, &own);
-            for (one, name) in GaugeSide::ALL {
-                choice(ui, side, one, tr(name));
-            }
-        });
-    }
+    list(ui, narrow, tr("Position of the gauges"), |ui| {
+        let side = &mut settings.gauge_side;
+        let own = default(design.arrangement.side.name());
+        choice(ui, side, GaugeSide::Theme, &own);
+        for (one, name) in GaugeSide::ALL {
+            choice(ui, side, one, tr(name));
+        }
+    });
 }
 
 /// Choices beside the menu, or below their name where there is no room beside it.

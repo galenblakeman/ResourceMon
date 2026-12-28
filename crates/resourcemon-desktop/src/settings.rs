@@ -360,22 +360,6 @@ impl GaugeSide {
     }
 }
 
-/// How the gauges of the compact view are arranged.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CompactShape {
-    /// As at the top of the whole window.
-    #[default]
-    Strip,
-    /// Above each other, as long as the screen is high enough.
-    Column,
-}
-
-impl CompactShape {
-    pub const ALL: [(Self, &str); 2] =
-        [(Self::Strip, mark("Strip")), (Self::Column, mark("Column"))];
-}
-
 /// How much of a row a gauge takes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -511,7 +495,8 @@ pub struct Settings {
     pub gauges: Gauges,
     /// Whether all gauges have the style of `gauges`. Their own styles are kept for later.
     pub sync_gauges: bool,
-    /// Not in the compact view. A file without it is from before there was a choice, and an update moves nothing.
+    /// The compact view is a column for those beside the chart, and a strip for the others. A file
+    /// without it is from before there was a choice, and an update moves nothing.
     #[serde(default)]
     pub gauge_side: GaugeSide,
     /// How many of `shown_gauges` are at the left with gauges at both sides. If it is not set, half of those that are drawn.
@@ -523,7 +508,6 @@ pub struct Settings {
     pub compact: bool,
     /// That of the strip.
     pub compact_width: f32,
-    pub compact_shape: CompactShape,
     pub start_view: StartView,
     pub on_top: bool,
     /// Rows of the process list, or zero for all.
@@ -595,7 +579,6 @@ impl Default for Settings {
             position: None,
             compact: false,
             compact_width: 1_000.0,
-            compact_shape: CompactShape::Strip,
             start_view: StartView::Last,
             on_top: false,
             process_top: 0,

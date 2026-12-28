@@ -1034,7 +1034,10 @@ impl App {
     }
 
     fn view_menu(&mut self, ui: &mut Ui, compact: &mut bool, on_top: &mut bool, narrow: bool) {
-        self.view_choices(ui, compact, on_top);
+        view_choices(ui, compact);
+        ui.separator();
+        self.arrange_choice(ui, compact);
+        on_top_choice(ui, on_top);
         ui.separator();
         let button = item(ui, tr("History"), &HISTORY, narrow);
         if chosen(ui, button) {
@@ -1042,24 +1045,11 @@ impl App {
         }
     }
 
-    /// The part of the View menu that the menu of a right click has too.
-    pub fn view_choices(&mut self, ui: &mut Ui, compact: &mut bool, on_top: &mut bool) {
-        for (value, name) in [(false, tr("Full view")), (true, tr("Compact view"))] {
-            if chosen(ui, egui::RadioButton::new(*compact == value, name)) {
-                *compact = value;
-            }
-        }
-        ui.separator();
+    /// In the View menu and in the menu of a right click, as [`view_choices`] and [`on_top_choice`].
+    pub fn arrange_choice(&mut self, ui: &mut Ui, compact: &mut bool) {
         if chosen(ui, Button::new(tr("Arrange gauges"))) {
             self.start_arranging(ui.ctx());
             *compact = false;
-        }
-        let check = ui.add(Check::new(on_top, tr("Keep on top")));
-        if check
-            .on_hover_text(tr("Keep the window on top of others"))
-            .clicked()
-        {
-            ui.close();
         }
     }
 
@@ -1472,6 +1462,24 @@ pub fn narrow_menu(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     ui.set_max_height(most);
     let list = egui::ScrollArea::vertical().max_height(most);
     list.show(ui, contents);
+}
+
+pub fn view_choices(ui: &mut Ui, compact: &mut bool) {
+    for (value, name) in [(false, tr("Full view")), (true, tr("Compact view"))] {
+        if chosen(ui, egui::RadioButton::new(*compact == value, name)) {
+            *compact = value;
+        }
+    }
+}
+
+pub fn on_top_choice(ui: &mut Ui, on_top: &mut bool) {
+    let check = ui.add(Check::new(on_top, tr("Keep on top")));
+    if check
+        .on_hover_text(tr("Keep the window on top of others"))
+        .clicked()
+    {
+        ui.close();
+    }
 }
 
 /// An item of a menu with its keys, for which a `narrow` menu has no room.
@@ -2276,8 +2284,11 @@ mod tests {
         harness.run_steps(3);
         let memory = harness.state().gauge_cells[1].center();
         right_click(&mut harness, memory);
-        assert!(harness.query_by_label("Style of CPU").is_none());
-        choose(&mut harness, &["Style of Memory", "Geiger"]);
+        // What is for all gauges is elsewhere.
+        for other in ["Theme", "Position", "Full view", "Preferences…"] {
+            assert!(harness.query_by_label(other).is_none(), "{other}");
+        }
+        choose(&mut harness, &["Style", "Geiger"]);
         let styles = |harness: &Harness<'_, App>| {
             let app = harness.state();
             let shown = app.store.settings.gauges(&app.devices).into_iter();
@@ -2291,29 +2302,40 @@ mod tests {
         // The others do not get back styles that nobody saw.
         let cpu = harness.state().gauge_cells[0].center();
         right_click(&mut harness, cpu);
-        choose(&mut harness, &["Style of CPU", "Orbit"]);
+        choose(&mut harness, &["Style", "Orbit"]);
         expected[0] = Gauges::Orbit;
         assert_eq!(styles(&harness), expected);
 
         right_click(&mut harness, cpu);
-        choose(&mut harness, &["Width of CPU", "A row of its own"]);
+        choose(&mut harness, &["Width", "A row of its own"]);
         let cells = &harness.state().gauge_cells;
         assert!(cells[1].top() >= cells[0].bottom());
 
         let disk = cells[2].center();
         right_click(&mut harness, disk);
-        choose(&mut harness, &["Begin a new row with Disk (C:)"]);
+        choose(&mut harness, &["Begin a new row"]);
         assert!(harness.state().store.settings.shown_gauges[2].new_row);
         harness.state_mut().store.settings.shown_gauges[2].new_row = false;
 
         right_click(&mut harness, cpu);
-        choose(&mut harness, &["Remove CPU"]);
+        choose(&mut harness, &["Remove"]);
         assert_eq!(drawn(&harness), ["memory", "disk", "network", "gpu"]);
+
+        // Off again, their own styles return.
+        let mut own = [Gauges::Bowl; 4];
+        own[0] = Gauges::Geiger;
+        for expected in [[Gauges::Bowl; 4], own] {
+            let chart = harness.get_by_label("Chart").rect().center();
+            right_click(&mut harness, chart);
+            choose(&mut harness, &["Style", "Sync gauges"]);
+            assert_eq!(styles(&harness), expected);
+        }
 
         let first = harness.state().gauge_cells[0].center();
         right_click(&mut harness, first);
-        choose(&mut harness, &["Gauge style", "Sync gauges"]);
-        assert_eq!(styles(&harness), [Gauges::Bowl; 4]);
+        choose(&mut harness, &["Style", "Use this style for all gauges"]);
+        assert_eq!(styles(&harness), [Gauges::Geiger; 4]);
+        assert!(harness.state().store.settings.sync_gauges);
     }
 
     #[test]
@@ -2325,12 +2347,12 @@ mod tests {
         harness.run_steps(2);
         harness.key_press_modifiers(Modifiers::SHIFT, Key::F10);
         harness.run_steps(4);
-        harness.get_by_label("Remove Memory");
+        harness.get_by_label("Remove");
         // The first arrow is at the first item.
         harness.key_press(Key::ArrowDown);
         harness.run_steps(4);
-        assert!(harness.get_by_label("Style of Memory").is_focused());
-        harness.get_by_label("Begin a new row with Memory").focus();
+        assert!(harness.get_by_label("Style").is_focused());
+        harness.get_by_label("Begin a new row").focus();
         harness.run_steps(2);
         harness.key_press(Key::Space);
         harness.run_steps(4);
@@ -2352,7 +2374,7 @@ mod tests {
         assert!(alone(&harness));
         let first = harness.state().gauge_cells[0].center();
         right_click(&mut harness, first);
-        choose(&mut harness, &["Width of CPU", "Normal width"]);
+        choose(&mut harness, &["Width", "Normal width"]);
         assert!(!alone(&harness));
     }
 
@@ -2363,15 +2385,15 @@ mod tests {
         harness.run_steps(3);
         let chart = harness.get_by_label("Chart").rect().center();
         right_click(&mut harness, chart);
-        assert!(harness.query_by_label_contains("Remove ").is_none());
+        assert!(harness.query_by_label("Remove").is_none());
         choose(&mut harness, &["Theme", "Midnight"]);
         assert_eq!(harness.state().store.settings.theme, Theme::Midnight);
         right_click(&mut harness, chart);
-        choose(&mut harness, &["Position of the gauges", "At the bottom"]);
+        choose(&mut harness, &["Position", "At the bottom"]);
         let side = harness.state().store.settings.gauge_side;
         assert_eq!(side, GaugeSide::Bottom);
         right_click(&mut harness, chart);
-        choose(&mut harness, &["Gauge style", "Needle"]);
+        choose(&mut harness, &["Style", "Needle"]);
         assert_eq!(harness.state().store.settings.gauges, Gauges::Needle);
 
         // From the pictures too, without Save.
@@ -2395,7 +2417,7 @@ mod tests {
         let row = row.rect().center();
         right_click(&mut harness, row);
         assert!(egui::Popup::is_any_open(&harness.ctx));
-        assert!(harness.query_by_label("Position of the gauges").is_none());
+        assert!(harness.query_by_label("Position").is_none());
         // And the other way round, from one menu to the other.
         right_click(&mut harness, chart);
         choose(&mut harness, &["Arrange gauges"]);
@@ -2426,12 +2448,12 @@ mod tests {
             harness.set_size(vec2(width, height));
             harness.run_steps(5);
             let window = harness.ctx.content_rect();
-            for item in ["Style of CPU", "Theme", "Compact view", "Preferences…"] {
+            for item in ["Style", "Details", "Remove", "Full view"] {
                 let item = harness.get_by_label(item).rect();
                 let item = item.expand(6.0);
                 assert!(window.contains_rect(item), "{side:?}: {item} in {window}");
             }
-            choose(&mut harness, &["Style of CPU"]);
+            choose(&mut harness, &["Style"]);
             // Nor does a long list make it as high as the screen.
             assert!(harness.state().compact_height.unwrap() < 750.0, "{side:?}");
             choose(&mut harness, &["Bowl"]);
@@ -3005,17 +3027,16 @@ mod tests {
         harness.set_size(vec2(1_000.0, 860.0));
         harness.run_steps(5);
         assert!(!harness.state().compact_column);
-        let gauge = harness.state().gauge_cells[0].center();
-        right_click(&mut harness, gauge);
-        choose(&mut harness, &["Position of the gauges", "At the right"]);
-        assert_eq!(harness.state().store.settings.gauge_side, GaugeSide::Right);
-        assert!(harness.state().compact_column);
         // A theme does the same for those who chose no position.
-        for (theme, column) in [(Theme::Phosphor, false), (Theme::Helix, true)] {
+        for (gauge_side, theme, column) in [
+            (GaugeSide::Right, Theme::System, true),
+            (GaugeSide::Theme, Theme::Phosphor, false),
+            (GaugeSide::Theme, Theme::Helix, true),
+        ] {
             let ctx = harness.ctx.clone();
             let app = harness.state_mut();
             let after = Settings {
-                gauge_side: GaugeSide::Theme,
+                gauge_side,
                 theme,
                 ..app.store.settings.clone()
             };

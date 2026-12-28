@@ -1,5 +1,5 @@
-//! The menu of a right click on the dashboard, with what is otherwise chosen in Preferences and in the View menu. Rows of
-//! lists have menus of their own.
+//! The menus of a right click on the dashboard: on a gauge for that gauge alone, elsewhere for the whole window, with what is
+//! otherwise chosen in Preferences and in the View menu. Rows of lists have menus of their own.
 
 use eframe::egui::{
     Align, Button, Context, Id, Layout, Popup, PopupCloseBehavior, PopupKind, Pos2, RadioButton,
@@ -9,7 +9,7 @@ use resourcemon_core::History;
 use resourcemon_monitor::reading::Reading;
 
 use crate::{
-    app::{App, narrow_menu},
+    app::{App, narrow_menu, on_top_choice, view_choices},
     arranging::{follows_theme, settle},
     dashboard::arrange,
     finishes::Design,
@@ -19,7 +19,7 @@ use crate::{
     settings::{GaugeSide, GaugeWidth, Gauges, Settings, Theme},
     styles::Styles,
     tf, theme,
-    widgets::{chosen, dialog_open, expander},
+    widgets::{Check, chosen, dialog_open, expander},
 };
 
 /// What the menu opened: the pictures to choose from, and the gauge that it is about.
@@ -111,12 +111,23 @@ impl App {
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 let mut contents = |ui: &mut Ui| {
-                    if let Some(gauge) = self.quick.gauge {
-                        self.gauge_choices(ui, &mut after, gauge, &mut menu);
+                    if let Some(gauge) = self.quick.gauge
+                        && self.gauge_choices(ui, &mut after, gauge, &mut menu)
+                    {
+                        // Gauges fill this view, so there is hardly another place to click.
+                        if before.compact {
+                            ui.separator();
+                            if chosen(ui, Button::new(tr("Full view"))) {
+                                compact = false;
+                            }
+                        }
+                        return;
                     }
                     look_choices(ui, &mut after, &mut menu);
+                    self.arrange_choice(ui, &mut compact);
                     ui.separator();
-                    self.view_choices(ui, &mut compact, &mut on_top);
+                    view_choices(ui, &mut compact);
+                    on_top_choice(ui, &mut on_top);
                     ui.separator();
                     preferences = chosen(ui, Button::new(tr("Preferences…")));
                 };
@@ -144,8 +155,14 @@ impl App {
         }
     }
 
-    /// What there is to choose for one gauge.
-    fn gauge_choices(&self, ui: &mut Ui, settings: &mut Settings, gauge: Reading, menu: &mut Menu) {
+    /// What there is to choose for one gauge. Returns whether there is anything.
+    fn gauge_choices(
+        &self,
+        ui: &mut Ui,
+        settings: &mut Settings,
+        gauge: Reading,
+        menu: &mut Menu,
+    ) -> bool {
         let (design, narrow) = (&menu.design, menu.narrow);
         let drawn = settings.drawn(&self.devices);
         let place = drawn.iter().position(|(reading, _)| *reading == gauge);
@@ -153,7 +170,7 @@ impl App {
         // Without any that this computer has, others are drawn that are not in the settings.
         let at = all.position(|one| one.reading == gauge.key());
         let (Some(place), Some(at)) = (place, at) else {
-            return;
+            return false;
         };
         let name = gauge.name(&self.devices);
         let details = |ui: &mut Ui, settings: &Settings| {
@@ -216,10 +233,17 @@ impl App {
                 ui.label(format!("{name}: {value}"));
             }
         };
-        list(ui, narrow, &tf!("Style of {name}", name), |ui| {
+        ui.weak(&name);
+        list(ui, narrow, tr("Style"), |ui| {
             if chosen(ui, Button::new(tr("Browse…"))) {
                 menu.browse = Some(Browse::Styles(Some(gauge)));
             }
+            let for_all = Button::new(tr("Use this style for all gauges"));
+            ui.add_enabled_ui(!settings.sync_gauges, |ui| {
+                if chosen(ui, for_all) {
+                    share_style(settings, at);
+                }
+            });
             ui.separator();
             let general = tr(settings.gauges.or(design.gauges).name());
             let general = tf!("{name} (as the others)", name = general);
@@ -237,14 +261,13 @@ impl App {
                 set_style(settings, gauge, style);
             }
         });
-        list(ui, narrow, tr("Details"), |ui| details(ui, settings));
         if menu.widths {
             let (title, sizes) = if menu.tall {
-                (tf!("Height of {name}", name), &GaugeWidth::TALL[..])
+                (tr("Height"), &GaugeWidth::TALL[..])
             } else {
-                (tf!("Width of {name}", name), &GaugeWidth::ALL[..])
+                (tr("Width"), &GaugeWidth::ALL[..])
             };
-            list(ui, narrow, &title, |ui| {
+            list(ui, narrow, title, |ui| {
                 // Beside the chart, a theme gives no gauge a size.
                 let by_theme = place == 0
                     && !menu.beside
@@ -270,26 +293,27 @@ impl App {
                     }
                 }
             });
-            // The first one always begins a row, and beside the chart there are no rows to begin.
-            if place > 0 && !menu.beside {
-                let label = tf!("Begin a new row with {name}", name);
-                let new_row = &mut settings.shown_gauges[at].new_row;
-                if ui.checkbox(new_row, label).clicked() {
-                    if !settings.compact {
-                        settle(settings, &self.devices, design);
-                    }
-                    ui.close();
+        }
+        list(ui, narrow, tr("Details"), |ui| details(ui, settings));
+        // The first one always begins a row, and beside the chart there are no rows to begin.
+        if menu.widths && place > 0 && !menu.beside {
+            let new_row = &mut settings.shown_gauges[at].new_row;
+            if ui.add(Check::new(new_row, tr("Begin a new row"))).clicked() {
+                if !settings.compact {
+                    settle(settings, &self.devices, design);
                 }
+                ui.close();
             }
         }
-        let remove = Button::new(tf!("Remove {name}", name));
+        ui.separator();
+        let remove = Button::new(tr("Remove"));
         // Without any, all would return.
         ui.add_enabled_ui(drawn.len() > 1, |ui| {
             if chosen(ui, remove) {
                 settings.remove_gauge(at);
             }
         });
-        ui.separator();
+        true
     }
 
     /// Changes how the app looks, here and in Preferences unless it was changed there.
@@ -386,12 +410,14 @@ fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
         }
         choose_theme(settings, theme, ui.visuals().dark_mode);
     });
-    list(ui, narrow, tr("Gauge style"), |ui| {
+    ui.separator();
+    ui.weak(tr("All gauges"));
+    list(ui, narrow, tr("Style"), |ui| {
         if chosen(ui, Button::new(tr("Browse…"))) {
             menu.browse = Some(Browse::Styles(None));
         }
         // The way back after a gauge got a style of its own.
-        let sync = ui.checkbox(&mut settings.sync_gauges, tr("Sync gauges"));
+        let sync = ui.add(Check::new(&mut settings.sync_gauges, tr("Sync gauges")));
         let about = tr("All gauges have this style. Their own styles return when this is off.");
         if sync.on_hover_text(about).clicked() {
             ui.close();
@@ -407,7 +433,7 @@ fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
             }
         }
     });
-    list(ui, narrow, tr("Position of the gauges"), |ui| {
+    list(ui, narrow, tr("Position"), |ui| {
         let side = &mut settings.gauge_side;
         let own = default(design.arrangement.side.name());
         choice(ui, side, GaugeSide::Theme, &own);
@@ -452,6 +478,15 @@ fn own_style(settings: &Settings, at: usize) -> Gauges {
     } else {
         settings.shown_gauges[at].style
     }
+}
+
+/// Gives all gauges the style of one.
+fn share_style(settings: &mut Settings, at: usize) {
+    let style = own_style(settings, at);
+    if style != Gauges::Theme {
+        settings.gauges = style;
+    }
+    settings.sync_gauges = true;
 }
 
 /// Lets gauges have styles of their own, and keeps how they look now.

@@ -2098,8 +2098,12 @@ pub fn select_gauges(ui: &mut Ui, settings: &mut Settings) {
     };
     select(ui, tr("Gauge style"), selected, |ui| {
         ui.selectable_value(&mut settings.gauges, Gauges::Theme, default);
-        for (gauges, name) in Gauges::ALL {
-            ui.selectable_value(&mut settings.gauges, gauges, tr(name));
+        for (group, styles) in Gauges::GROUPS {
+            ui.separator();
+            ui.weak(tr(group));
+            for &gauges in styles {
+                ui.selectable_value(&mut settings.gauges, gauges, tr(gauges.name()));
+            }
         }
     });
 }

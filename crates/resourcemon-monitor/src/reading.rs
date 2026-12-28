@@ -115,11 +115,26 @@ impl Reading {
         }
     }
 
-    /// What a gauge's peak mark says.
+    /// A network gauge draws the larger direction. Put that rate first with its arrow.
+    pub fn gauge_text(self, devices: &Devices, sample: &SystemSample) -> (String, String) {
+        if self == Self::Whole(Resource::Network) {
+            let [receive, send] = self.directions(devices, sample).unwrap_or_default();
+            let receive_text = format!("↓{}", format::rate(receive));
+            let send_text = format!("↑{}", format::rate(send));
+            if send.is_some_and(|send| receive.is_none_or(|receive| send > receive)) {
+                return (send_text, receive_text);
+            }
+            return (receive_text, send_text);
+        }
+        (self.text(devices, sample), self.detail(devices, sample))
+    }
+
+    /// The peak has the same measure and unit as the current value.
     pub fn peak_text(self, devices: &Devices, sample: &SystemSample) -> String {
-        match self {
-            Self::Whole(resource) => devices.peak_text(resource, sample),
-            Self::Measure(_) => self.text(devices, sample),
+        if self == Self::Whole(Resource::Network) {
+            self.gauge_text(devices, sample).0
+        } else {
+            self.written(devices, self.value(devices, sample))
         }
     }
 
@@ -248,6 +263,30 @@ mod tests {
         let network = Reading::find("network_receive_bytes_per_second").unwrap();
         assert_eq!(network.value(&devices, &busy), Some(9e9));
         assert_eq!(network.strain(&devices, &busy), None);
+    }
+
+    #[test]
+    fn gauges_use_the_drawn_measure_for_both_current_and_peak_labels() {
+        let mut sample = at(0.0, Some(104.0));
+        sample.networks.push(NetworkSample {
+            id: "1".into(),
+            receive: Some(100_000.0),
+            transmit: Some(2_000_000.0),
+            ..Default::default()
+        });
+        let devices = Devices::default();
+        let network = Reading::Whole(Resource::Network);
+        let (headline, detail) = network.gauge_text(&devices, &sample);
+        assert_eq!(network.value(&devices, &sample), Some(2_000_000.0));
+        assert_eq!(headline, format!("↑{}", format::rate(Some(2_000_000.0))));
+        assert_eq!(detail, format!("↓{}", format::rate(Some(100_000.0))));
+        assert_eq!(network.peak_text(&devices, &sample), headline);
+        assert_eq!(
+            Reading::Whole(Resource::Cpu).peak_text(&devices, &sample),
+            "96.0%"
+        );
+        let temperature = Reading::find("cpu_temperature_celsius").unwrap();
+        assert_eq!(temperature.unit(&devices).axis_top(104.0), 110.0);
     }
 
     #[test]

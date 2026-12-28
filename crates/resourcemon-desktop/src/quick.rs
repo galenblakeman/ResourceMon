@@ -156,6 +156,66 @@ impl App {
             return;
         };
         let name = gauge.name(&self.devices);
+        let details = |ui: &mut Ui, settings: &Settings| {
+            let empty = resourcemon_core::SystemSample::default();
+            let sample = self.readings.latest().unwrap_or(&empty);
+            let (value, detail) = gauge.gauge_text(&self.devices, sample);
+            let value = if gauge.value(&self.devices, sample).is_some() {
+                value.as_str()
+            } else {
+                tr("Unavailable")
+            };
+            ui.label(format!("{name}: {value}"));
+            if !detail.is_empty() {
+                ui.label(detail);
+            }
+            let seconds = f64::from(settings.peak_minutes) * 60.0;
+            let samples = self
+                .readings
+                .history
+                .between(sample.elapsed - seconds, sample.elapsed);
+            let style = own_style(settings, at)
+                .or(settings.gauges)
+                .or(design.gauges)
+                .for_reading(gauge);
+            if style == Gauges::Mirror {
+                let sides = if gauge.resource() == crate::resources::Resource::Network {
+                    [tr("Receive"), tr("Send")]
+                } else {
+                    [tr("Read"), tr("Write")]
+                };
+                let mut peaks: [Option<f64>; 2] = [None; 2];
+                for rates in samples.filter_map(|sample| gauge.directions(&self.devices, sample)) {
+                    for (peak, rate) in peaks.iter_mut().zip(rates) {
+                        if let Some(rate) = rate.filter(|rate| rate.is_finite()) {
+                            *peak = Some(peak.map_or(rate, |peak| peak.max(rate)));
+                        }
+                    }
+                }
+                for (side, value) in sides.into_iter().zip(peaks) {
+                    if let Some(value) = value {
+                        let peak = tf!("Peak: {value}", value = crate::format::rate(Some(value)));
+                        ui.label(format!("{side} · {peak}"));
+                    }
+                }
+            } else if let Some(at) = samples
+                .filter_map(|at| Some((gauge.value(&self.devices, at)?, at)))
+                .filter(|(value, _)| value.is_finite())
+                .max_by(|(a, _), (b, _)| a.total_cmp(b))
+                .map(|(_, at)| at)
+            {
+                ui.label(tf!(
+                    "Peak: {value}",
+                    value = gauge.peak_text(&self.devices, at)
+                ));
+            }
+            for (name, value) in self
+                .devices
+                .details(gauge.resource(), &self.readings.info, sample)
+            {
+                ui.label(format!("{name}: {value}"));
+            }
+        };
         list(ui, narrow, &tf!("Style of {name}", name), |ui| {
             if chosen(ui, Button::new(tr("Browse…"))) {
                 menu.browse = Some(Browse::Styles(Some(gauge)));
@@ -166,13 +226,18 @@ impl App {
             let now = own_style(settings, at);
             let mut style = now;
             choice(ui, &mut style, Gauges::Theme, &general);
-            for (one, name) in Gauges::ALL {
-                choice(ui, &mut style, one, tr(name));
+            for (group, styles) in Gauges::GROUPS {
+                ui.separator();
+                ui.weak(tr(group));
+                for &one in styles {
+                    choice(ui, &mut style, one, tr(one.name()));
+                }
             }
             if style != now {
                 set_style(settings, gauge, style);
             }
         });
+        list(ui, narrow, tr("Details"), |ui| details(ui, settings));
         if menu.widths {
             let (title, sizes) = if menu.tall {
                 (tf!("Height of {name}", name), &GaugeWidth::TALL[..])
@@ -334,8 +399,12 @@ fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
         ui.separator();
         let style = &mut settings.gauges;
         choice(ui, style, Gauges::Theme, &default(design.gauges.name()));
-        for (one, name) in Gauges::ALL {
-            choice(ui, style, one, tr(name));
+        for (group, styles) in Gauges::GROUPS {
+            ui.separator();
+            ui.weak(tr(group));
+            for &one in styles {
+                choice(ui, style, one, tr(one.name()));
+            }
         }
     });
     list(ui, narrow, tr("Position of the gauges"), |ui| {

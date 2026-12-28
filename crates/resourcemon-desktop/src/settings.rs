@@ -295,8 +295,68 @@ impl Gauges {
         (Self::VectorCells, mark("Vector cells")),
         (Self::PulseRibbon, mark("Pulse ribbon")),
         (Self::Vu, mark("Studio 84")),
-        (Self::None, mark("None")),
+        (Self::None, mark("Numbers only")),
     ];
+
+    pub const GROUPS: [(&str, &[Self]); 4] = [
+        (
+            mark("Readouts"),
+            &[
+                Self::Bowl,
+                Self::Needle,
+                Self::SegmentedArc,
+                Self::None,
+                Self::LeftBar,
+                Self::BottomBar,
+                Self::SegmentedBar,
+                Self::Blocks,
+                Self::Tape,
+                Self::QuantumColumn,
+                Self::VectorCells,
+            ],
+        ),
+        (
+            mark("History"),
+            &[
+                Self::HistoryLine,
+                Self::HistoryBars,
+                Self::HistoryBackdrop,
+                Self::Trail,
+                Self::Rings,
+            ],
+        ),
+        (mark("Directions"), &[Self::Mirror]),
+        (
+            mark("Instruments"),
+            &[
+                Self::Orbit,
+                Self::Geiger,
+                Self::Cockpit,
+                Self::Thermometer,
+                Self::Turbine,
+                Self::Honeycomb,
+                Self::CoreMap,
+                Self::BlackHole,
+                Self::Corona,
+                Self::Ribbon,
+                Self::Vector,
+                Self::Vu,
+                Self::Reactor,
+                Self::PulseRibbon,
+            ],
+        ),
+    ];
+
+    /// Styles whose drawings need a particular reading.
+    pub fn for_reading(self, reading: Reading) -> Self {
+        match (self, reading) {
+            (Self::CoreMap, Reading::Whole(Resource::Cpu)) => self,
+            (Self::CoreMap, _) => Self::Honeycomb,
+            (Self::Mirror, Reading::Whole(Resource::Network | Resource::Disk(_))) => self,
+            (Self::Mirror, _) => Self::HistoryBars,
+            _ => self,
+        }
+    }
 
     pub fn name(self) -> &'static str {
         let named = Self::ALL.iter().find(|(gauges, _)| *gauges == self);

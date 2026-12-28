@@ -173,13 +173,15 @@ pub fn show(
     room: f32,
 ) {
     let palette = theme::palette(ui);
+    let sample = history.latest().unwrap_or(sample);
+    let (text, detail) = reading.gauge_text(devices, sample);
     let gauge = Gauge {
         name: reading.name(devices),
         color: palette.readout.of(reading.resource()),
         unit: reading.unit(devices),
         metric: &|sample| reading.value(devices, sample),
-        text: reading.text(devices, sample),
-        detail: reading.detail(devices, sample),
+        text,
+        detail,
         peak_text: &|sample| reading.peak_text(devices, sample),
         strain: reading.strain(devices, sample),
         cores: match reading {
@@ -188,7 +190,7 @@ pub fn show(
         },
     };
     let metric = |sample: &SystemSample| (gauge.metric)(sample).filter(|value| value.is_finite());
-    let value = history.latest().and_then(metric);
+    let value = metric(sample);
     let now = history.latest().map_or(0.0, |sample| sample.elapsed);
     let highest = history
         .between(now - seconds, now)
@@ -196,7 +198,9 @@ pub fn show(
         // The latest of equal ones.
         .max_by(|(a, _), (b, _)| a.total_cmp(b));
     let peak = highest.map(|(value, _)| value);
-    let top = gauge.unit.axis_top(peak.unwrap_or(0.0));
+    let top = gauge
+        .unit
+        .axis_top(peak.into_iter().chain(value).fold(0.0, f64::max));
     let level = |value: f64| (value / top).clamp(0.0, 1.0) as f32;
     let alert = palette.alert(gauge.strain);
     let color = alert.unwrap_or(gauge.color);
@@ -223,10 +227,9 @@ pub fn show(
 
     let mut style = style.or(palette.design.gauges);
     let size = vec2(ui.available_width(), height_in(style, room));
-    let (place, response) = ui.allocate_exact_size(size, Sense::hover());
-    style = match style {
+    let (place, _) = ui.allocate_exact_size(size, Sense::hover());
+    style = match style.for_reading(reading) {
         Gauges::CoreMap if gauge.cores.is_empty() => Gauges::Honeycomb,
-        Gauges::Mirror if reading.directions(devices, sample).is_none() => Gauges::HistoryBars,
         other => other,
     };
     // Twice as high, a style that has no history of its own to grow keeps its height and has one below it.
@@ -251,6 +254,7 @@ pub fn show(
     } else {
         full
     };
+    let tight = tile.width() < NARROW;
     let row = |top: f32, bottom: f32| {
         Rect::from_min_max(
             tile.left_top() + vec2(0.0, top),
@@ -290,7 +294,11 @@ pub fn show(
         let row = |top, bottom| row(top, bottom).with_min_x(tile.left() + indent);
         let text = number(ui, tile.width() - indent, [27.0, 16.0], color);
         put(ui, row(21.0, 55.0), left, text);
-        put(ui, row(56.0, 74.0), left, detail(13.0));
+        if tight {
+            detail_lines(ui, row(56.0, 84.0), left);
+        } else {
+            put(ui, row(56.0, 74.0), left, detail(13.0));
+        }
     };
     let header = |ui: &mut Ui, indent: f32| {
         let row = top_row.with_min_x(tile.left() + indent);
@@ -343,13 +351,6 @@ pub fn show(
     if has_history {
         let mut area = full.with_min_x(tile.right() + DIAL_GAP);
         area.min.y += 24.0;
-        // These have no room for the detail themselves.
-        if matches!(style, Gauges::Needle | Gauges::Tape) {
-            let place = area.with_max_y(area.top() + 16.0);
-            let right = Layout::right_to_left(Align::Center);
-            put(ui, place, right, detail(11.0));
-            area.min.y = place.bottom();
-        }
         marks.scale(area);
         marks.history_line(area, history, &metric, top, 1.0);
     }
@@ -357,6 +358,18 @@ pub fn show(
         let area = below.with_min_y(below.top() + DIAL_GAP);
         marks.scale(area);
         marks.history_line(area, history, &metric, top, 1.0);
+    }
+
+    if value.is_none() && style != Gauges::Mirror {
+        header_with_peak(ui);
+        let text = RichText::new(tr("Unavailable")).size(12.0).weak();
+        put(ui, row(23.0, 48.0), left, text);
+        if peak.is_some() && !has_history && !has_below {
+            let area = row(55.0, height - 4.0);
+            marks.scale(area);
+            marks.history_line(area, history, &metric, top, 0.5);
+        }
+        return;
     }
 
     match style {
@@ -466,7 +479,7 @@ pub fn show(
         }
         Gauges::Vector | Gauges::Vu | Gauges::Reactor => {
             header_with_peak(ui);
-            marks.instrument(style, row(20.0, 73.0));
+            marks.instrument(style, row(20.0, 73.0), gauge.unit, top);
             let text = number(ui, tile.width(), [23.0, 14.0], ink);
             put(ui, row(71.0, 98.0), centered, text);
             put(ui, row(102.0, 116.0), centered, detail(12.0));
@@ -488,7 +501,7 @@ pub fn show(
         Gauges::Needle => {
             header_with_peak(ui);
             // The hub hangs below the center.
-            let arc = Arc::new(row(24.0, 68.0), 6.0, 1.0);
+            let arc = Arc::new(row(20.0, 57.0), 6.0, 1.0);
             marks.arc(&arc, false);
             if let Some(value) = marks.value {
                 let ends = [arc.center, arc.at(value, -arc.thickness / 2.0 - 1.0)];
@@ -496,10 +509,21 @@ pub fn show(
                 marks.painter.circle_filled(arc.center, 4.0, color);
             }
             let text = number(ui, tile.width(), [22.0, 13.0], color);
-            put(ui, row(72.0, 98.0), centered, text);
-            if !has_history {
-                response.on_hover_text(&gauge.detail);
+            put(ui, row(55.0, 75.0), centered, text);
+            detail_lines(ui, row(76.0, 98.0), centered);
+        }
+        Gauges::LeftBar | Gauges::Blocks if tight => {
+            header(ui, 0.0);
+            let instrument = row(23.0, 62.0).with_max_x(tile.left() + 14.0);
+            if style == Gauges::LeftBar {
+                marks.rail(instrument, palette.header);
+            } else {
+                marks.blocks(instrument);
             }
+            let place = row(24.0, 61.0).with_min_x(tile.left() + 18.0);
+            let text = number(ui, place.width(), [25.0, 14.0], ink);
+            put(ui, place, left, text);
+            detail_lines(ui, row(64.0, 96.0), left);
         }
         Gauges::LeftBar => {
             let title = header(ui, 28.0);
@@ -524,11 +548,15 @@ pub fn show(
                 Color32::PLACEHOLDER,
             );
             // The value and its detail share a row where both fit.
-            if place.right() + 8.0 + short.size().x <= tile.right() {
+            let chart_top = if place.right() + 8.0 + short.size().x <= tile.right() {
                 let right = Layout::right_to_left(Align::Center);
                 put(ui, row(22.0, 44.0), right, detail(11.0));
-            }
-            let area = row(48.0, height);
+                48.0
+            } else {
+                detail_lines(ui, row(43.0, 68.0), left);
+                71.0
+            };
+            let area = row(chart_top, height);
             marks.scale(area);
             if style == Gauges::HistoryBars {
                 let count = intervals(area.width(), seconds, interval);
@@ -623,6 +651,13 @@ pub fn show(
             header_with_peak(ui);
             marks.thermometer(tile.min + vec2(12.0, 26.0));
             texts_beside(ui, 38.0);
+            let scale = RichText::new(gauge.unit.scale(top)).size(10.0).weak();
+            put(
+                ui,
+                row(83.0, 98.0).with_min_x(tile.left() + 38.0),
+                left,
+                scale,
+            );
         }
         Gauges::Turbine if height >= LARGE => {
             header_with_peak(ui);
@@ -649,43 +684,84 @@ pub fn show(
         }
         Gauges::Tape => {
             header_with_peak(ui);
-            let text = number(ui, tile.width(), [25.0, 14.0], ink);
-            put(ui, row(20.0, 52.0), centered, text);
+            let size = if tight { [22.0, 13.0] } else { [25.0, 14.0] };
+            let text = number(ui, tile.width(), size, ink);
+            put(ui, row(18.0, 41.0), centered, text);
+            detail_lines(ui, row(43.0, 65.0), centered);
             // A rate counts in the unit of its full scale, as its text would change the unit on the way.
-            let whole = leading(&gauge.unit.text(top));
+            let scale = gauge.unit.text(top);
+            let whole = leading(&scale);
+            let suffix = scale
+                .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-')
+                .trim();
             let label = |part: f64| match gauge.unit {
                 Unit::Rate => whole * part,
                 unit => leading(&unit.text(top * part)),
             };
-            marks.tape(row(54.0, 98.0), palette.weak, &label);
-            if !has_history {
-                response.on_hover_text(&gauge.detail);
-            }
+            marks.tape(row(66.0, 98.0), palette.weak, suffix, &label);
         }
         Gauges::Mirror => {
-            header_with_peak(ui);
+            let title = header(ui, 0.0);
+            let rates = reading.directions(devices, sample).unwrap_or_default();
+            let directions = if reading.resource() == Resource::Network {
+                [tr("Receive"), tr("Send")]
+            } else {
+                [tr("Read"), tr("Write")]
+            };
             let sides = [0, 1].map(|side| {
                 let metric = move |sample: &SystemSample| {
                     let value = reading.directions(devices, sample)?[side];
                     value.filter(|value| value.is_finite())
                 };
                 let count = intervals(tile.width(), seconds, interval);
-                bars(history, seconds, &metric, count).0
+                bars(history, seconds, &metric, count)
             });
-            let texts = if reading.resource() == Resource::Network {
-                [gauge.text.clone(), gauge.detail.clone()]
-            } else {
-                let rates = reading.directions(devices, sample).unwrap_or_default();
-                let [read, write] = rates.map(format::rate);
-                [
-                    format!("{} {read}", tr("Read")),
-                    format!("{} {write}", tr("Write")),
-                ]
-            };
-            marks.mirror(row(38.0, height - 18.0), &sides);
-            let [above, below] = texts.map(|text| RichText::new(text).size(13.0));
-            put(ui, row(19.0, 37.0), left, above.color(ink));
-            put(ui, row(height - 17.0, height), left, below);
+            let scale = marks.mirror(row(38.0, height - 18.0), &sides, rates);
+            let scale = Unit::Rate.scale(scale);
+            let scale_width = ui
+                .painter()
+                .layout_no_wrap(scale.clone(), FontId::proportional(10.0), palette.weak)
+                .size()
+                .x;
+            if title.right() + scale_width + 6.0 <= top_row.right()
+                && (rates.iter().any(Option::is_some)
+                    || sides.iter().any(|(_, peak)| peak.is_some()))
+            {
+                put(
+                    ui,
+                    top_row.with_min_x(title.right() + 6.0),
+                    Layout::right_to_left(Align::Center),
+                    RichText::new(scale).size(10.0).weak(),
+                );
+            }
+            for (side, line) in [row(19.0, 37.0), row(height - 17.0, height)]
+                .into_iter()
+                .enumerate()
+            {
+                let rate = rates[side]
+                    .map_or_else(|| tr("Unavailable").into(), |rate| format::rate(Some(rate)));
+                let text = RichText::new(format!("{} {rate}", directions[side])).size(12.0);
+                let place = put(ui, line, left, text);
+                let (bars, peak) = &sides[side];
+                let peak = peak.and_then(|at| bars[at]);
+                if let Some(peak) = peak {
+                    let value = format::rate(Some(peak));
+                    let text = crate::tf!("Peak: {value}", value);
+                    let width = ui
+                        .painter()
+                        .layout_no_wrap(text.clone(), FontId::proportional(10.0), palette.weak)
+                        .size()
+                        .x;
+                    if place.right() + width + 5.0 <= line.right() {
+                        put(
+                            ui,
+                            line,
+                            Layout::right_to_left(Align::Center),
+                            RichText::new(text).size(10.0).weak(),
+                        );
+                    }
+                }
+            }
         }
     }
 }
@@ -718,16 +794,14 @@ fn diamond(center: Pos2, radius: f32, fill: Color32, stroke: Stroke) -> Shape {
     Shape::convex_polygon(corners.map(|offset| center + offset).to_vec(), fill, stroke)
 }
 
-/// A small gauge with a mark across its arc, as in WinMon.
+/// The same outline as the peak mark in an instrument.
 fn peak_icon(painter: &Painter, center: Pos2, color: Color32) {
-    let arc = Arc {
-        center: center + vec2(0.0, 3.0),
-        radius: Vec2::splat(5.0),
-        thickness: 1.3,
-    };
-    painter.add(arc.line(0.0, 1.0, color));
-    let ends = [arc.at(2.0 / 3.0, -3.0), arc.at(2.0 / 3.0, 1.3)];
-    painter.line_segment(ends, Stroke::new(arc.thickness, color));
+    painter.add(diamond(
+        center,
+        3.2,
+        Color32::TRANSPARENT,
+        Stroke::new(1.35, color),
+    ));
 }
 
 /// Places text without changing the layout around it. Returns where it is.
@@ -950,7 +1024,12 @@ pub fn small(
             (tile.center_bottom(), Align2::CENTER_BOTTOM, palette.text)
         }
         Gauges::Vector | Gauges::Vu | Gauges::Reactor => {
-            marks.instrument(design.gauges, tile.with_max_y(tile.top() + 46.0));
+            marks.instrument(
+                design.gauges,
+                tile.with_max_y(tile.top() + 46.0),
+                Unit::Percent,
+                100.0,
+            );
             (tile.center_bottom(), Align2::CENTER_BOTTOM, palette.text)
         }
         Gauges::Orbit => {
@@ -1346,13 +1425,13 @@ impl Marks {
         }
     }
 
-    fn instrument(&self, style: Gauges, area: Rect) {
+    fn instrument(&self, style: Gauges, area: Rect, unit: Unit, ceiling: f64) {
         if style == Gauges::Reactor {
             self.reactor(area);
             return;
         }
         if style == Gauges::Vu {
-            self.vu(area);
+            self.vu(area, unit, ceiling);
             return;
         }
         let radius = (area.height() * 0.51).min(area.width() * 0.4);
@@ -1370,10 +1449,10 @@ impl Marks {
                 .line_segment([at(t, inner), at(t, 0.95)], Stroke::new(2.0, color));
         }
         if let Some(p) = self.peak {
-            self.solid(
-                vec![at(p, 1.0), at(p - 0.03, 1.14), at(p + 0.03, 1.14)],
-                self.fill,
-            );
+            self.peak_at(at(p, 1.13));
+        }
+        if let Some(value) = self.value {
+            self.painter.circle_filled(at(value, 0.59), 2.2, self.fill);
         }
     }
 
@@ -1398,8 +1477,7 @@ impl Marks {
                     p.line_segment([at(t) - d, at(t) + d], Stroke::new(2.6, color));
                 }
                 if let Some(peak) = self.peak {
-                    let d = vec2(sign * 2.5, 17.0);
-                    p.line_segment([at(peak) - d, at(peak) + d], Stroke::new(1.5, self.mark));
+                    self.peak_at(at(peak) - vec2(0.0, 17.0));
                 }
             }
         }
@@ -1424,11 +1502,11 @@ impl Marks {
             p.circle_filled(c, size * 0.55, self.behind);
         }
         if let Some(peak) = self.peak {
-            p.circle_filled(around(c, r, peak - 0.25), 2.1, self.mark);
+            self.peak_at(around(c, r + 4.0, peak - 0.25));
         }
     }
 
-    fn vu(&self, area: Rect) {
+    fn vu(&self, area: Rect, unit: Unit, ceiling: f64) {
         let w = area.width().min(134.0);
         let face = Rect::from_center_size(area.center(), vec2(w, area.height()));
         let ink = Color32::from_rgb(54, 34, 14);
@@ -1442,9 +1520,15 @@ impl Marks {
             let a = (level - 0.5) * 2.1;
             pivot + vec2(a.sin() * w * 0.44, -a.cos() * area.height() * 0.59) * r
         };
+        let scale = unit.text(ceiling);
+        let full = leading(&scale);
         for i in 0..=20_u8 {
             let t = f32::from(i) / 20.0;
-            let color = if i >= 17 { red } else { ink };
+            let color = if self.limits.is_some_and(|[warning, _]| t >= warning) {
+                red
+            } else {
+                ink
+            };
             let major = i % 4 == 0;
             let stroke = Stroke::new(1.0, color);
             painter.line_segment([at(t, 1.0), at(t, if major { 1.15 } else { 1.08 })], stroke);
@@ -1455,14 +1539,25 @@ impl Marks {
                 painter.text(
                     at(t, 1.0) - vec2(0.0, 10.5),
                     Align2::CENTER_CENTER,
-                    (i * 5).to_string(),
+                    if i == 20 {
+                        format::short(scale.clone())
+                    } else {
+                        format!("{:.1}", full * f64::from(i) / 20.0)
+                            .trim_end_matches(".0")
+                            .to_owned()
+                    },
                     FontId::proportional(8.0),
                     color,
                 );
             }
         }
         if let Some(p) = self.peak {
-            painter.line_segment([at(p, 0.85), at(p, 0.98)], Stroke::new(2.5, ink));
+            painter.add(diamond(
+                at(p, 0.8),
+                3.0,
+                Color32::TRANSPARENT,
+                Stroke::new(1.3, ink),
+            ));
         }
         if let Some(v) = self.value {
             painter.line_segment([pivot, at(v, 1.04)], Stroke::new(2.0, red));
@@ -1486,9 +1581,11 @@ impl Marks {
             }
         }
         if let Some(peak) = self.peak {
-            let half = arc.thickness / 2.0;
-            let ends = [arc.at(peak, -half - 2.0), arc.at(peak, half + 1.0)];
-            self.painter.line_segment(ends, self.mark_line());
+            self.peak_at(arc.at(peak, 5.0 + arc.thickness / 2.0));
+        }
+        if let Some(value) = self.value {
+            self.painter
+                .circle_filled(arc.at(value, 0.0), 2.4, self.fill);
         }
     }
 
@@ -1513,15 +1610,27 @@ impl Marks {
             let ends = [28.0, end].map(|radius| around(center, radius, at));
             painter.line_segment(ends, Stroke::new(1.0, self.track));
         }
-        for (from, to, color) in [(0.85, 0.95, self.warning), (0.95, 1.0, self.critical)] {
-            painter.add(arc(27.0, from, to, 1.5, color.gamma_multiply(0.55)));
+        if let Some([warning, critical]) = self.limits {
+            for (from, to, color) in [
+                (warning, critical, self.warning),
+                (critical, 1.0, self.critical),
+            ] {
+                if from < 1.0 && to > 0.0 {
+                    painter.add(arc(
+                        27.0,
+                        from.max(0.0),
+                        to.min(1.0),
+                        1.5,
+                        color.gamma_multiply(0.55),
+                    ));
+                }
+            }
         }
         for (point, strength, radius) in orbit_trail(center, RADIUS - 5.0, recent) {
             painter.circle_filled(point, radius, self.fill.gamma_multiply(strength));
         }
         if let Some(peak) = self.peak {
-            let line = Stroke::new(1.5, self.mark);
-            painter.circle(around(center, RADIUS, turn(peak)), 3.0, self.behind, line);
+            self.peak_at(around(center, RADIUS + 6.0, turn(peak)));
         }
         if let Some(value) = self.value {
             for (width, color) in chart::glow(3.0, self.fill) {
@@ -1570,9 +1679,7 @@ impl Marks {
         }
         painter.add(Shape::line(half(0.0), Stroke::new(2.5, disc)));
         if let Some(peak) = self.peak {
-            let ends =
-                [RADIUS - 3.0, RADIUS + 5.0].map(|radius| around(center, radius, turn(peak)));
-            painter.line_segment(ends, self.mark_line());
+            self.peak_at(around(center, RADIUS + 5.0, turn(peak)));
         }
     }
 
@@ -1607,8 +1714,7 @@ impl Marks {
         };
         painter.circle_stroke(center, EDGE - 3.0, Stroke::new(2.0, edge));
         if let Some(peak) = self.peak {
-            let ends = [25.0, 32.0].map(|radius| around(center, radius, turn(peak)));
-            painter.line_segment(ends, self.mark_line());
+            self.peak_at(around(center, 30.0, turn(peak)));
         }
     }
 
@@ -1642,14 +1748,16 @@ impl Marks {
             for (width, color) in chart::glow(2.5, near) {
                 painter.add(Shape::line(lit.clone(), Stroke::new(width, color)));
             }
+            if let Some(now) = lit.last().copied() {
+                painter.circle_filled(now, 3.0, self.fill);
+            }
             painter.add(Shape::line(lit, Stroke::new(2.5, near)));
-        }
-        if self.value.is_some() {
-            painter.circle_filled(path[0], 3.0, self.fill);
+        } else if self.value.is_some() {
+            painter.circle_filled(path[0], 2.5, self.fill);
         }
         if let Some(&[.., before, end]) = self.peak.map(|peak| first_part(&path, peak)).as_deref() {
             let across = 4.5 * (end - before).normalized().rot90();
-            painter.line_segment([end - across, end + across], self.mark_line());
+            self.peak_at(end + across);
         }
     }
 
@@ -1670,9 +1778,7 @@ impl Marks {
                 .line_segment(ends, Stroke::new(arc.thickness, color));
         }
         if let Some(peak) = self.peak {
-            let ends = [arc.at(peak, -2.0), arc.at(peak, 5.0)];
-            let line = Stroke::new(3.0, self.mark);
-            self.painter.line_segment(ends, line);
+            self.peak_at(arc.at(peak, 5.0));
         }
         if let Some(value) = self.value {
             let line = Stroke::new(2.0, self.mark);
@@ -1706,8 +1812,7 @@ impl Marks {
         if let Some(peak) = self.peak {
             let faint = self.fill.gamma_multiply(0.5);
             self.painter.add(arc(13.0, peak, 1.0, faint));
-            let ends = [14.0, 6.0].map(|by| around(center, radius - by, turn(peak)));
-            self.painter.line_segment(ends, self.mark_line());
+            self.peak_at(around(center, radius - 16.0, turn(peak)));
         }
     }
 
@@ -1740,8 +1845,7 @@ impl Marks {
             let path = along(peak);
             let [.., before, at] = path[..] else { return };
             let across = 4.0 * (at - before).normalized().rot90();
-            self.painter
-                .line_segment([at - across, at + across], self.mark_line());
+            self.peak_at(at + across);
         }
     }
 
@@ -1755,14 +1859,11 @@ impl Marks {
         for index in 0..BLOCKS {
             let bottom = area.bottom() - f32::from(index) * pitch;
             let block = Rect::from_x_y_ranges(area.x_range(), bottom - pitch + 2.0..=bottom);
-            let color = if index < lit {
-                self.fill
-            } else if Some(index) == peak {
-                self.mark
-            } else {
-                self.track
-            };
+            let color = if index < lit { self.fill } else { self.track };
             self.painter.rect_filled(block, 0, color);
+            if Some(index) == peak {
+                self.peak_at(block.right_center() - vec2(3.0, 0.0));
+            }
         }
     }
 
@@ -1792,7 +1893,11 @@ impl Marks {
                 let at = turn(level);
                 let arrow = [(5.0, 0.0), (10.0, 0.009), (10.0, -0.009)];
                 let arrow = arrow.map(|(out, by)| around(center, RADIUS + out, at + by));
-                self.solid(arrow.to_vec(), self.mark);
+                if side < 0.0 {
+                    self.solid(arrow.to_vec(), self.fill);
+                } else {
+                    self.peak_at(around(center, RADIUS + 7.0, at));
+                }
             }
         }
     }
@@ -1820,7 +1925,7 @@ impl Marks {
             painter.circle_filled(bulb, 9.0, self.fill);
         }
         if let Some(peak) = self.peak {
-            painter.hline(top.x - 7.0..=top.x + 7.0, at(peak), self.mark_line());
+            self.peak_at(pos2(top.x - 8.0, at(peak)));
         }
     }
 
@@ -1848,9 +1953,7 @@ impl Marks {
         if let Some(peak) = self.peak {
             // At the blade that the peak lit last, as a whole turn would end where it began.
             let at = ((peak * count).ceil().max(1.0) - 0.5) / count;
-            let ends = [radius - scale, TURBINE * scale].map(|radius| around(center, radius, at));
-            let line = Stroke::new(2.0 * scale, self.mark);
-            self.painter.line_segment(ends, line);
+            self.peak_at(around(center, TURBINE * scale, at));
         }
     }
 
@@ -1899,16 +2002,23 @@ impl Marks {
     }
 
     /// A scale that moves below a pointer in the middle. `label` is the number at a part of the full scale.
-    fn tape(&self, area: Rect, text: Color32, label: &dyn Fn(f64) -> f64) {
+    fn tape(&self, area: Rect, text: Color32, unit: &str, label: &dyn Fn(f64) -> f64) {
         /// The length of a tenth of the scale, which has five ticks.
         const TENTH: f32 = 36.0;
-        let y = area.top() + 12.0;
+        let y = area.top() + 10.0;
         let line = |width, color| Stroke::new(width, color);
         let Some(value) = self.value else {
             self.painter.hline(area.x_range(), y, line(4.0, self.track));
             return;
         };
         let middle = area.center().x;
+        self.painter.text(
+            area.right_top(),
+            Align2::RIGHT_TOP,
+            unit,
+            FontId::proportional(9.0),
+            text,
+        );
         let at = |level: f32| middle + (level - value) * TENTH * 10.0;
         let inside = area.x_range();
         let start = at(0.0).max(inside.min);
@@ -1929,7 +2039,7 @@ impl Marks {
                 let number = format!("{number:.1}").trim_end_matches(".0").to_owned();
                 let font = FontId::proportional(11.0);
                 let number = self.painter.layout_no_wrap(number, font, text);
-                let place = pos2(x - number.size().x / 2.0, y + 15.0);
+                let place = pos2(x - number.size().x / 2.0, y + 10.0);
                 // A number that would be cut is left out.
                 if inside.contains(place.x) && inside.contains(place.x + number.size().x) {
                     self.painter.galley(place, number, text);
@@ -1937,8 +2047,7 @@ impl Marks {
             }
         }
         if let Some(peak) = self.peak.map(at).filter(|x| inside.contains(*x)) {
-            self.painter
-                .vline(peak, y - 5.0..=y + 3.0, self.mark_line());
+            self.peak_at(pos2(peak, y - 5.0));
         }
         let arrow = [vec2(0.0, -3.0), vec2(-5.0, -11.0), vec2(5.0, -11.0)];
         let arrow = arrow.map(|by| pos2(middle, y) + by);
@@ -1946,28 +2055,52 @@ impl Marks {
     }
 
     /// The history of two directions, one up and one down from a line in the middle, on one scale.
-    fn mirror(&self, area: Rect, sides: &[Vec<Option<f64>>; 2]) {
-        let highest = sides.iter().flatten().flatten().copied();
+    fn mirror(
+        &self,
+        area: Rect,
+        sides: &[(Vec<Option<f64>>, Option<usize>); 2],
+        rates: [Option<f64>; 2],
+    ) -> f64 {
+        let highest = sides
+            .iter()
+            .flat_map(|(bars, _)| bars)
+            .flatten()
+            .copied()
+            .chain(rates.into_iter().flatten());
         let top = Unit::Rate.axis_top(highest.fold(0.0, f64::max));
         let middle = area.center().y;
         let room = area.height() / 2.0 - 1.0;
-        for ((side, up), strength) in sides.iter().zip([-1.0, 1.0]).zip([1.0, 0.55]) {
+        for (((side, peak), up), (strength, current)) in sides
+            .iter()
+            .zip([-1.0, 1.0])
+            .zip([1.0, 0.55].into_iter().zip(rates))
+        {
             let pitch = area.width() / side.len() as f32;
             for (index, value) in side.iter().enumerate() {
-                let Some(value) = value.filter(|value| *value > 0.0) else {
+                let Some(value) = *value else {
                     continue;
                 };
                 let level = (value / top).clamp(0.0, 1.0) as f32;
                 let left = area.left() + index as f32 * pitch;
                 let near = middle + up;
                 let far = near + up * (room * level).max(1.0);
-                let bar = Rect::from_two_pos(pos2(left, near), pos2(left + pitch - 1.5, far));
+                let bar =
+                    Rect::from_two_pos(pos2(left, near), pos2(left + (pitch - 1.5).max(1.0), far));
                 self.painter
                     .rect_filled(bar, 0, self.fill.gamma_multiply(strength));
+                if *peak == Some(index) {
+                    self.peak_at(pos2(bar.center().x, far));
+                }
+            }
+            if let Some(current) = current {
+                let y = middle + up * (room * (current / top).clamp(0.0, 1.0) as f32).max(1.0);
+                self.painter
+                    .circle_filled(pos2(area.right() - 3.0, y), 2.4, self.fill);
             }
         }
         let line = Stroke::new(1.0, self.track);
         self.painter.hline(area.x_range(), middle, line);
+        top
     }
 
     /// A convex shape.
@@ -1982,8 +2115,14 @@ impl Marks {
         (0..count).map(move |index| (index, if index < lit { fill } else { track }))
     }
 
-    fn mark_line(&self) -> Stroke {
-        Stroke::new(2.0, self.mark)
+    /// A hollow marker, offset from the current mark when the two share a level.
+    fn peak_at(&self, at: Pos2) {
+        self.painter.add(diamond(
+            at,
+            3.2,
+            Color32::TRANSPARENT,
+            Stroke::new(1.35, self.mark),
+        ));
     }
 
     fn rail(&self, rail: Rect, empty: Color32) {
@@ -1997,8 +2136,7 @@ impl Marks {
                 .rect_filled(inner.with_min_y(at(value)), 0, self.fill);
         }
         if let Some(peak) = self.peak {
-            self.painter
-                .hline(rail.x_range(), at(peak), self.mark_line());
+            self.peak_at(pos2(rail.right() - 3.0, at(peak)));
         }
     }
 
@@ -2026,7 +2164,7 @@ impl Marks {
         if let Some(peak) = self.peak {
             let x =
                 (area.left() + area.width() * peak).clamp(area.left() + 1.0, area.right() - 1.0);
-            self.painter.vline(x, area.y_range(), self.mark_line());
+            self.peak_at(pos2(x, area.top() - 2.0));
         }
     }
 
@@ -2085,9 +2223,7 @@ impl Marks {
             painter.add(Shape::line(line, Stroke::new(1.5, color)));
         }
         if let Some(peak) = peak {
-            let top = (peak.y - 3.0).max(area.top());
-            self.painter
-                .vline(peak.x, top..=top + 7.0, self.mark_line());
+            self.peak_at(pos2(peak.x, (peak.y - 5.0).max(area.top() + 3.0)));
         }
         if let Some(value) = history.latest().and_then(metric) {
             self.painter
@@ -2121,9 +2257,14 @@ impl Marks {
             self.painter
                 .rect_filled(Rect::from_min_size(corner, vec2(width, height)), 0, color);
             if Some(index) == peak {
-                let cap = Align2::LEFT_BOTTOM.anchor_size(corner, vec2(width, 2.0));
-                self.painter.rect_filled(cap, 0, self.mark);
+                self.peak_at(corner + vec2(width / 2.0, -3.0));
             }
+        }
+        if let Some(current) = history.latest().and_then(metric) {
+            let y = bottom
+                - (bottom - area.top() - HISTORY_TOP) * (current / top).clamp(0.0, 1.0) as f32;
+            self.painter
+                .circle_filled(pos2(area.right() - 2.5, y - 1.0), 2.3, self.fill);
         }
     }
 }
@@ -2167,7 +2308,7 @@ fn bars(
     let width = seconds / intervals as f64;
     let now = history.latest().map_or(0.0, |sample| sample.elapsed);
     let newest = (now / width).floor();
-    for sample in history.between(now - seconds - width, now) {
+    for sample in history.between(now - seconds, now) {
         let age = (newest - (sample.elapsed / width).floor()) as usize;
         let (Some(value), Some(bar)) = (metric(sample), intervals.checked_sub(age)) else {
             continue;
@@ -2209,6 +2350,22 @@ mod tests {
         assert_eq!(peak, Some(3));
         let empty = History::new(Duration::from_secs(40));
         assert_eq!(bars(&empty, 40.0, &metric, 4), (vec![None; 5], None));
+    }
+
+    #[test]
+    fn a_partial_bar_cannot_keep_a_peak_outside_the_selected_span() {
+        let mut history = History::new(Duration::from_secs(120));
+        for (elapsed, value) in [(12.0, 95.0), (18.0, 37.0), (75.0, 20.0)] {
+            let mut sample = SystemSample {
+                elapsed,
+                ..Default::default()
+            };
+            sample.cpu.total = Some(value);
+            history.push(sample, Duration::from_secs(120));
+        }
+        let metric = |sample: &SystemSample| sample.cpu.total.map(f64::from);
+        let (bins, peak) = bars(&history, 60.0, &metric, 6);
+        assert_eq!(peak.and_then(|index| bins[index]), Some(37.0));
     }
 
     #[test]

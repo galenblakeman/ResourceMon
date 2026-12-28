@@ -3,6 +3,13 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Checking and choosing gauges · 28 December 2026
+
+Gauge peaks now use the same reading as the instrument. A whole network gauge leads with the busier direction, and Mirror
+has separate readings and peaks for each direction. Narrow tiles reserve space for their values and details. All gauges
+have a keyboard-accessible Details menu, unavailable readings have a name, and hollow peak markers are easier to tell apart
+from live readings. The style chooser groups gauges by purpose and explains when another drawing will be used.
+
 ## Themes after a review · 28 December 2026
 
 - Warning and critical differ in brightness by at least 1.5 to 1 in every theme, not only in hue. A gauge that is almost

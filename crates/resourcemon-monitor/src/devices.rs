@@ -50,7 +50,8 @@ impl Unit {
     /// The top of the scale for values up to `peak`.
     pub fn axis_top(self, peak: f64) -> f64 {
         match self {
-            Self::Percent | Self::Celsius => 100.0,
+            Self::Percent => 100.0,
+            Self::Celsius => (peak.max(100.0) / 10.0).ceil() * 10.0,
             Self::Share => round_up(peak.max(1.0)).min(100.0),
             // Quiet devices still show a scale instead of magnifying noise.
             Self::Rate => round_up(peak.max(100_000.0)),
@@ -336,22 +337,6 @@ impl Devices {
                 );
                 with_temperature(text, gpu.and_then(|gpu| gpu.temperature))
             }
-        }
-    }
-
-    /// What a gauge's peak mark says: the amount rather than the share, where there is one.
-    pub fn peak_text(&self, resource: Resource, sample: &SystemSample) -> String {
-        match resource {
-            Resource::Memory => format::bytes(Some(sample.memory.used)),
-            Resource::Disk(_) => {
-                let disk = self.disk(resource, sample);
-                format::rate(disk.and_then(DiskSample::throughput))
-            }
-            _ => self
-                .value(resource, sample)
-                .map_or(format::MISSING.into(), |value| {
-                    self.unit(resource).text(value)
-                }),
         }
     }
 

@@ -121,13 +121,7 @@ impl Styles {
             Gauges::Theme => general_name.as_str(),
             style => tr(style.name()),
         };
-        let about = match self.chosen.or(general) {
-            Gauges::CoreMap => tr("Only for the CPU. Other gauges have Honeycomb instead."),
-            Gauges::Mirror => {
-                tr("Only for a network or a disk. Other gauges have History bars instead.")
-            }
-            _ => tr("Example readings"),
-        };
+        let about = about_style(self.chosen.or(general));
         let texts = [name(self.chosen), about, tr("Use this style")];
         let mut outcome = gallery::footer(ui, self.chosen, texts);
 
@@ -159,10 +153,8 @@ impl Styles {
         let frame = frame.inner_margin(Margin::symmetric(20, 4));
         CentralPanel::default().frame(frame).show(ui, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                let named = Gauges::ALL.map(|(style, _)| style);
-                let all: Vec<_> = [Gauges::Theme].into_iter().chain(named).collect();
                 let least = gauges::NARROW + 2.0 * MARGIN;
-                gallery::rows(ui, &all, least, |ui, style, width| {
+                let mut draw = |ui: &mut Ui, style: Gauges, width| {
                     let card = Card {
                         name: name(style),
                         selected: self.chosen == style,
@@ -173,7 +165,12 @@ impl Styles {
                     if response.clicked() {
                         self.chosen = style;
                     }
-                    if response.double_clicked() {
+                    let resolved = style.or(general);
+                    let fallback = self.of.map_or(
+                        matches!(resolved, Gauges::CoreMap | Gauges::Mirror),
+                        |reading| resolved.for_reading(reading) != resolved,
+                    );
+                    if response.double_clicked() && !fallback {
                         outcome = Some(Outcome::Chosen(style));
                     }
                     if !ui.is_rect_visible(response.rect) {
@@ -182,9 +179,8 @@ impl Styles {
                     let line = Stroke::NONE;
                     let inside = StrokeKind::Inside;
                     ui.painter().rect(place, 0, palette.card, line, inside);
-                    let style = style.or(general);
-                    let gauge = (self.reading(style, example), style);
-                    let high = vec2(width - 2.0 * MARGIN, gauges::height(style));
+                    let gauge = (self.reading(resolved, example), resolved);
+                    let high = vec2(width - 2.0 * MARGIN, gauges::height(resolved));
                     let area = egui::Rect::from_center_size(place.center(), high);
                     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
                         ui.shrink_clip_rect(place);
@@ -193,7 +189,16 @@ impl Styles {
                         example.gauge(ui, gauge);
                     });
                     card.finish(ui, &response, FontId::proportional(13.0));
-                });
+                    if fallback {
+                        response.on_hover_text(about_style(resolved));
+                    }
+                };
+                gallery::rows(ui, &[Gauges::Theme], least, &mut draw);
+                for (section, styles) in Gauges::GROUPS {
+                    ui.add_space(7.0);
+                    ui.heading(tr(section));
+                    ui.push_id(section, |ui| gallery::rows(ui, styles, least, &mut draw));
+                }
             });
         });
         outcome
@@ -207,7 +212,23 @@ impl Styles {
             Some(of) if !there(&of) => Reading::Whole(Resource::Disk(0)),
             Some(of) => of,
             None if style == Gauges::Mirror => Reading::Whole(Resource::Network),
+            None if style == Gauges::Thermometer => {
+                Reading::find("cpu_temperature_celsius").unwrap_or(Reading::Whole(Resource::Cpu))
+            }
+            None if style == Gauges::Turbine => {
+                Reading::find("cpu_fan_rpm").unwrap_or(Reading::Whole(Resource::Cpu))
+            }
             None => Reading::Whole(Resource::Cpu),
         }
+    }
+}
+
+fn about_style(style: Gauges) -> &'static str {
+    match style {
+        Gauges::CoreMap => tr("Only for the CPU. Other gauges have Honeycomb instead."),
+        Gauges::Mirror => {
+            tr("Only for a network or a disk. Other gauges have History bars instead.")
+        }
+        _ => tr("Example readings"),
     }
 }

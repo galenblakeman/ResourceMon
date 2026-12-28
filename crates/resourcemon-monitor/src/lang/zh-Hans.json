@@ -96,6 +96,7 @@
   "Ask questions about this computer in a panel beside the dashboard. Answers come from the provider you choose here.": "在仪表板旁的面板中询问有关此计算机的问题。回答来自你在此处选择的提供商。",
   "Asks GitHub. Nothing about this computer is sent.": "向 GitHub 查询。不会发送有关此计算机的任何信息。",
   "Asks one of these addresses every five seconds, and keeps for 7 days whether it answered and how fast. Shown in History under Longer trends, for the network.": "每五秒访问这些地址之一，并将是否应答及响应速度保留 7 天。可在“历史”的“长期趋势”中查看网络部分。",
+  "At both sides": "两侧",
   "At the bottom": "底部",
   "At the left": "左侧",
   "At the left and at the right, all gauges have the same size, and their details only show when you point at them.": "在左侧和右侧时，所有仪表大小相同，其详细信息仅在指向它们时显示。",

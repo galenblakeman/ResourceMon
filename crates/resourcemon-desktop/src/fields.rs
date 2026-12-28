@@ -51,6 +51,8 @@ pub fn select(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&m
     let list = ComboBox::from_id_salt(name)
         .selected_text(selected)
         .width(ui.available_width())
+        // Short lists show without scrolling.
+        .height(400.0)
         .truncate();
     let list = as_block(ui, |ui| list.show_ui(ui, options));
     named_list(list.response, name);

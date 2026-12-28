@@ -358,6 +358,13 @@ The third step, also on that day: the compact view can be a column, 200 points w
 - Looked at on Windows only, in English, in seven themes. To try by hand: dragging the column, and all of it on Linux and on a Mac.
 - Not built yet: dragging on the dashboard.
 
+Then the gauges could also be at both sides, with the chart and the lists between two columns.
+
+- The first half of them is at the left, in their order. An odd number leaves one more there. Below 944 points, or 1,084 with the
+  blocks of LCARS, they are at the top.
+- Orbital brings this place now instead of the left, for those who follow the theme.
+- Looked at on Windows only, in English, in Orbital, LCARS, Dark, Porcelain and Photon.
+
 ## More than two disks
 
 Done on 27 December 2026. WinMon shows two. Preferences, Monitored devices, has a third and a fourth disk, which are off at first.

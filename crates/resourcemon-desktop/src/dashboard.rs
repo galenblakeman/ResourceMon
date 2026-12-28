@@ -1,7 +1,10 @@
 //! WinMon's main window: gauges on top, one chart below them, and the activity panel at the bottom. The gauges can also be
 //! at another side.
 
-use std::path::{Path, PathBuf};
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
 use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, EventFilter, FontId, Frame, Key, KeyboardShortcut,
@@ -119,14 +122,16 @@ impl App {
         let placed = arrange(&self.store.settings, &self.devices, design, whole.size());
         let mut area = whole;
         if placed.side.is_beside() {
-            let gauges = if placed.side == GaugeSide::Left {
-                area.min.x += placed.beside();
-                whole.with_max_x(area.left())
-            } else {
-                area.max.x -= placed.beside();
-                whole.with_min_x(area.right())
-            };
-            self.gauge_column(ui, gauges, &placed);
+            let [left, right] = placed.beside();
+            area.min.x += left;
+            area.max.x -= right;
+            let sides = [
+                whole.with_max_x(area.left()),
+                whole.with_min_x(area.right()),
+            ];
+            for (gauges, rows) in sides.into_iter().zip(placed.sides()) {
+                self.gauge_column(ui, gauges, &placed, rows);
+            }
         }
         let blocks = design.blocks.filter(|_| design.has_rail());
         let blocks = blocks.zip(rail::place(area, placed.side.is_beside()));
@@ -339,18 +344,24 @@ impl App {
         }
     }
 
-    /// Draws the gauges above each other, beside the chart and the lists or alone. They share the height, and their details
-    /// have no place there.
-    fn gauge_column(&mut self, ui: &mut Ui, area: Rect, placed: &Arranged) {
+    /// Draws `rows` of the gauges above each other, beside the chart and the lists or alone. They share the height, and
+    /// their details have no place there.
+    fn gauge_column(&mut self, ui: &mut Ui, area: Rect, placed: &Arranged, rows: Range<usize>) {
+        if rows.is_empty() {
+            return;
+        }
+        let at_left = rows.start < placed.left;
+        let before: usize = placed.rows[..rows.start].iter().map(Vec::len).sum();
         let palette = theme::palette(ui);
         let frames = palette.design.frames;
         let line = Stroke::new(1.0, palette.border);
         let margin = gauge_margin(frames);
-        let tall = (area.height() / placed.rows.len() as f32).min(TALLEST);
+        let tall = (area.height() / placed.highest() as f32).min(TALLEST);
         let wide = area.width() / placed.rows.first().map_or(1, Vec::len) as f32;
-        let mut shown = self.store.settings.gauges(&self.devices).into_iter();
+        let shown = self.store.settings.gauges(&self.devices).into_iter();
+        let mut shown = shown.skip(before);
         let mut top = area.top();
-        for row in &placed.rows {
+        for row in &placed.rows[rows] {
             for (index, gauge) in shown.by_ref().take(row.len()).enumerate() {
                 let left = area.left() + index as f32 * wide;
                 let cell = Rect::from_min_size(pos2(left, top), vec2(wide, tall));
@@ -367,15 +378,14 @@ impl App {
             }
         }
         if frames == Frames::None && !self.store.settings.compact {
-            let inner = if placed.side == GaugeSide::Left {
-                area.right()
-            } else {
-                area.left()
-            };
+            let inner = if at_left { area.right() } else { area.left() };
             ui.painter().vline(inner, area.y_range(), line);
         }
         let gauges = area.with_max_y(top);
-        tour::place(ui.ctx(), Place::Gauges, gauges);
+        // With gauges at both sides, a tour points at the first ones.
+        if before == 0 {
+            tour::place(ui.ctx(), Place::Gauges, gauges);
+        }
         self.looks_on_click(ui, gauges);
     }
 
@@ -413,7 +423,7 @@ impl App {
         if drag.drag_started_by(egui::PointerButton::Primary) {
             title::hand_over(ui.ctx(), ViewportCommand::StartDrag);
         }
-        self.gauge_column(ui, area, &placed);
+        self.gauge_column(ui, area, &placed, 0..placed.rows.len());
     }
 
     /// How far the handle of the details was dragged, while it is, and how much of the details shows.
@@ -1217,12 +1227,33 @@ pub struct Arranged {
     pub side: GaugeSide,
     /// The parts of the width that the gauges of each row take.
     pub rows: Vec<Vec<f32>>,
+    /// How many of the rows are at the left of the chart and the lists. The others are at the right.
+    pub left: usize,
 }
 
 impl Arranged {
-    /// The width of gauges beside the chart and the lists.
-    fn beside(&self) -> f32 {
-        self.rows.first().map_or(0, Vec::len) as f32 * COLUMN
+    /// The rows at the left and at the right of the chart and the lists.
+    pub fn sides(&self) -> [Range<usize>; 2] {
+        [0..self.left, self.left..self.rows.len()]
+    }
+
+    /// The most rows that are above each other, which all sides are divided by.
+    pub fn highest(&self) -> usize {
+        let [left, right] = self.sides();
+        left.len().max(right.len())
+    }
+
+    /// The width of the gauges at the left and at the right of the chart and the lists.
+    fn beside(&self) -> [f32; 2] {
+        let columns = self.rows.first().map_or(0, Vec::len) as f32;
+        let wide = |rows: Range<usize>| {
+            if rows.is_empty() {
+                0.0
+            } else {
+                columns * COLUMN
+            }
+        };
+        self.sides().map(wide)
     }
 }
 
@@ -1246,10 +1277,13 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
         let count = drawn.len();
         if settings.compact && count as f32 * high + title::HEIGHT <= room.y {
             let rows = vec![vec![1.0]; count];
-            return Arranged { side, rows };
+            let left = count;
+            return Arranged { side, rows, left };
         }
+        let both = side == GaugeSide::Both;
+        let least = if both { 2 } else { 1 };
         let most = if settings.compact { 0 } else { 2 };
-        for columns in 1..=most {
+        for columns in least..=most {
             let rest = window.with_min_x(columns as f32 * COLUMN);
             let wide = if design.has_rail() {
                 rail::place(rest, true).is_some()
@@ -1257,10 +1291,17 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
                 rest.width() >= MIN_WINDOW[0]
             };
             if wide && count.div_ceil(columns) as f32 * high <= room.y {
+                // Two columns are at both sides, or beside each other at one.
+                let columns = if both { 1 } else { columns };
                 let rows = drawn.chunks(columns);
                 let rows = rows.map(|row| vec![1.0 / columns as f32; row.len()]);
-                let rows = rows.collect();
-                return Arranged { side, rows };
+                let rows: Vec<_> = rows.collect();
+                let left = match side {
+                    GaugeSide::Both => count.div_ceil(2),
+                    GaugeSide::Right => 0,
+                    _ => rows.len(),
+                };
+                return Arranged { side, rows, left };
             }
         }
         side = GaugeSide::Top;
@@ -1291,7 +1332,8 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
             rows.map(|row| vec![1.0 / columns as f32; row.len()])
                 .collect()
         });
-    Arranged { side, rows }
+    let left = 0;
+    Arranged { side, rows, left }
 }
 
 /// The rows that the user chose, if any. A row is full when `fit` gauges of the normal width are in it, and those in it
@@ -1533,9 +1575,10 @@ mod tests {
                         assert_eq!(gauges, count);
                         if placed.side.is_beside() {
                             assert_eq!(placed.side, side);
-                            let sides = if design.has_rail() { 140.0 } else { 0.0 };
-                            assert!(room.x - placed.beside() - sides >= MIN_WINDOW[0]);
-                            assert!(placed.rows.len() as f32 * 98.0 <= room.y);
+                            let blocks = if design.has_rail() { 140.0 } else { 0.0 };
+                            let beside: f32 = placed.beside().iter().sum();
+                            assert!(room.x - beside - blocks >= MIN_WINDOW[0]);
+                            assert!(placed.highest() as f32 * 98.0 <= room.y);
                         } else if side.is_beside() {
                             assert_eq!(placed.side, GaugeSide::Top);
                         }
@@ -1547,6 +1590,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn gauges_at_both_sides_are_split_in_half_where_there_is_room_for_two_columns() {
+        let devices = Devices::default();
+        let mut settings = Settings {
+            gauge_side: GaugeSide::Both,
+            ..Default::default()
+        };
+        // These do not count beside the chart.
+        settings.shown_gauges[0].width = GaugeWidth::Row;
+        settings.shown_gauges[1].new_row = true;
+        let at = |settings: &Settings, design: &Design, wide, high| {
+            arrange(settings, &devices, design, vec2(wide, high))
+        };
+        // Three of the five at the left, each 106 points high.
+        let placed = at(&settings, &Design::PLAIN, 944.0, 318.0);
+        assert_eq!((placed.side, placed.left), (GaugeSide::Both, 3));
+        assert_eq!(counts(&placed.rows), [1; 5]);
+        assert_eq!(placed.beside(), [COLUMN; 2]);
+        for (wide, high) in [(943.0, 318.0), (944.0, 317.0)] {
+            let placed = at(&settings, &Design::PLAIN, wide, high);
+            assert_eq!(placed.side, GaugeSide::Top, "{wide} {high}");
+        }
+        // The blocks of LCARS are beside the chart too.
+        let lcars = &theme::finish(crate::settings::Theme::Lcars, true).design;
+        assert_eq!(at(&settings, lcars, 1_083.0, 824.0).side, GaugeSide::Top);
+        assert_eq!(at(&settings, lcars, 1_084.0, 824.0).side, GaugeSide::Both);
+        // Nothing is kept free at the right for a single gauge.
+        settings.shown_gauges.truncate(1);
+        let placed = at(&settings, &Design::PLAIN, 1_000.0, 824.0);
+        assert_eq!(placed.beside(), [COLUMN, 0.0]);
     }
 
     #[test]
@@ -1592,7 +1667,7 @@ mod tests {
         settings.compact = false;
         let orbital = &theme::finish(crate::settings::Theme::Orbital, true).design;
         let side = |settings: &Settings| arrange(settings, &devices, orbital, room).side;
-        assert_eq!(side(&settings), GaugeSide::Left);
+        assert_eq!(side(&settings), GaugeSide::Both);
         settings.gauge_side = GaugeSide::Top;
         assert_eq!(side(&settings), GaugeSide::Top);
     }

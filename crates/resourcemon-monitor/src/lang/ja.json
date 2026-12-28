@@ -96,6 +96,7 @@
   "Ask questions about this computer in a panel beside the dashboard. Answers come from the provider you choose here.": "ダッシュボードの横のパネルで、このコンピューターについて質問できます。回答はここで選ぶプロバイダーから届きます。",
   "Asks GitHub. Nothing about this computer is sent.": "GitHub に問い合わせます。このコンピューターに関する情報は送信されません。",
   "Asks one of these addresses every five seconds, and keeps for 7 days whether it answered and how fast. Shown in History under Longer trends, for the network.": "これらのアドレスのいずれかに 5 秒ごとに問い合わせ、応答の有無と速さを 7 日間保持します。結果は履歴の [長期的な傾向] のネットワークに表示されます。",
+  "At both sides": "両側",
   "At the bottom": "下",
   "At the left": "左",
   "At the left and at the right, all gauges have the same size, and their details only show when you point at them.": "左と右では、すべてのゲージが同じ大きさになり、詳細はマウスを合わせたときだけ表示されます。",

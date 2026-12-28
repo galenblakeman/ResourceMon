@@ -1905,9 +1905,20 @@ mod tests {
                         GaugeSide::Bottom => gauge.top() > chart.bottom(),
                         GaugeSide::Left if size[0] > 600.0 => gauge.right() < chart.left(),
                         GaugeSide::Right if size[0] > 600.0 => gauge.left() > chart.right(),
+                        // LCARS has its blocks there too, and no room for both in this window.
+                        GaugeSide::Both if size[0] > 600.0 && theme != Theme::Lcars => {
+                            gauge.left() > chart.right()
+                        }
                         _ => gauge.bottom() < chart.top(),
                     };
                     assert!(is_there, "{theme:?} {side:?} {size:?}: {gauge} {chart}");
+                    if side == GaugeSide::Both && size[0] > 600.0 && theme != Theme::Lcars {
+                        let mut named = harness.query_all_by_label("CPU");
+                        assert!(
+                            named.any(|one| one.rect().right() < chart.left()),
+                            "{theme:?}"
+                        );
+                    }
                     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
                     assert!(window.contains_rect(gauge), "{theme:?} {side:?}: {gauge}");
                 }
@@ -1968,9 +1979,16 @@ mod tests {
         harness.get_by_label("At the right").click();
         harness.run();
         harness.get_by_label("At the right. Rows of gauges: CPU; Memory; Disk (C:); Network; GPU");
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Position of the gauges")
+            .click();
+        harness.run();
+        harness.get_by_label("At both sides").click();
+        harness.run();
+        harness.get_by_label("At the left: CPU, Memory, Disk (C:). At the right: Network, GPU");
         harness.get_by_label("Save").click();
         harness.run();
-        assert_eq!(harness.state().store.settings.gauge_side, GaugeSide::Right);
+        assert_eq!(harness.state().store.settings.gauge_side, GaugeSide::Both);
     }
 
     #[test]

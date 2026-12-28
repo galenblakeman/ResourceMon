@@ -1958,29 +1958,45 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
     let tall = if beside { 22.0 } else { 30.0 };
     // The compact view has nothing but gauges.
     let others = !draft.compact;
-    let count = placed.rows.len() + usize::from(others && !beside);
+    let count = if beside {
+        placed.highest()
+    } else {
+        placed.rows.len() + usize::from(others)
+    };
     let size = vec2(ui.available_width(), tall * count as f32);
     let (area, response) = ui.allocate_exact_size(size, Sense::hover());
     let spoken: Vec<String> = named.iter().map(|row| row.join(", ")).collect();
-    let mut spoken = tf!("Rows of gauges: {rows}", rows = spoken.join("; "));
-    if others {
-        spoken = format!("{}. {spoken}", tr(placed.side.name()));
-    }
+    let spoken = if placed.side == GaugeSide::Both {
+        let [left, right] = placed.sides().map(|rows| spoken[rows].join(", "));
+        let (at_left, at_right) = (tr("At the left"), tr("At the right"));
+        format!("{at_left}: {left}. {at_right}: {right}")
+    } else {
+        let rows = tf!("Rows of gauges: {rows}", rows = spoken.join("; "));
+        if others {
+            format!("{}. {rows}", tr(placed.side.name()))
+        } else {
+            rows
+        }
+    };
     response.widget_info(|| WidgetInfo::labeled(Role::Image, true, &spoken));
     let columns = placed.rows.first().map_or(1, Vec::len) as f32;
-    let (gauges, rest) = match placed.side {
-        GaugeSide::Left => area.split_left_right_at_x(area.left() + columns * COLUMN),
-        GaugeSide::Right => {
-            let (rest, gauges) = area.split_left_right_at_x(area.right() - columns * COLUMN);
-            (gauges, rest)
-        }
-        GaugeSide::Bottom => {
-            let (rest, gauges) = area.split_top_bottom_at_y(area.top() + tall);
-            (gauges, rest)
-        }
-        GaugeSide::Theme | GaugeSide::Top => {
-            area.split_top_bottom_at_y(area.top() + tall * placed.rows.len() as f32)
-        }
+    // The gauges at the left and at the right have an area each. A strip needs only one.
+    let sides = placed.sides();
+    let (gauges, rest) = if beside {
+        let wide = columns * COLUMN;
+        let [left, right] = sides
+            .clone()
+            .map(|rows| if rows.is_empty() { 0.0 } else { wide });
+        let (left, rest) = area.split_left_right_at_x(area.left() + left);
+        let (rest, right) = rest.split_left_right_at_x(area.right() - right);
+        ([left, right], rest)
+    } else if placed.side == GaugeSide::Bottom {
+        let (rest, gauges) = area.split_top_bottom_at_y(area.top() + tall);
+        ([gauges; 2], rest)
+    } else {
+        let end = area.top() + tall * placed.rows.len() as f32;
+        let (gauges, rest) = area.split_top_bottom_at_y(end);
+        ([gauges; 2], rest)
     };
     let tile = |place: Rect, name: &str, fill: Color32, color: Color32| {
         let place = place.shrink(2.0);
@@ -1997,16 +2013,18 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
         let name = tr("Chart and lists");
         tile(rest, name, Color32::TRANSPARENT, palette.weak);
     }
-    let mut top = gauges.top();
-    for (parts, names) in placed.rows.iter().zip(&named) {
-        let mut left = gauges.left();
-        for (part, name) in parts.iter().zip(names) {
-            let size = vec2(gauges.width() * part, tall);
-            let place = Rect::from_min_size(pos2(left, top), size);
-            tile(place, name, palette.control, palette.text);
-            left += size.x;
+    for (gauges, rows) in gauges.into_iter().zip(sides) {
+        let mut top = gauges.top();
+        for (parts, names) in placed.rows[rows.clone()].iter().zip(&named[rows]) {
+            let mut left = gauges.left();
+            for (part, name) in parts.iter().zip(names) {
+                let size = vec2(gauges.width() * part, tall);
+                let place = Rect::from_min_size(pos2(left, top), size);
+                tile(place, name, palette.control, palette.text);
+                left += size.x;
+            }
+            top += tall;
         }
-        top += tall;
     }
     if beside && others {
         let about = tr(

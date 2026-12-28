@@ -1,6 +1,6 @@
 # 0015: Layouts for the gauges, which a theme can suggest
 
-Status: proposed, 27 December 2026. Steps 1 to 3 below are built: widths, new rows, the four sides, what themes add and the
+Status: proposed, 27 December 2026. Steps 1 to 3 below are built: widths, new rows, the sides, what themes add and the
 compact column. Arranging on the dashboard is not. Try the layouts in the [mockup](../design/gauge-layouts.html), which follows the
 rules below: open the file in a browser.
 
@@ -16,7 +16,7 @@ and gauges are.
 
 | Setting | Values | Key |
 | --- | --- | --- |
-| Position of the gauges | Theme default, Top, Bottom, Left, Right | `gauge_side` |
+| Position of the gauges | Theme default, Top, Bottom, Left, Right, Both sides | `gauge_side` |
 | Width of a gauge | Normal, Twice as wide, A row of its own | `width` of a gauge |
 | Begins a new row | on or off | `new_row` of a gauge |
 | Shape of the compact view | Strip, Column | `compact_shape` |
@@ -32,15 +32,18 @@ There is no free canvas. Gauges keep an order, and rows are filled from it, so n
    until it is higher. The settings stay. In the compact view, the height of the screen counts instead of that of the window.
 4. At the bottom, the handle for the details is above the gauges and opens upward.
 
-### Rules for a column, at the left or at the right
+### Rules for a column, at the left, at the right or at both sides
 
 1. It is 172 points wide, which leaves room for every style in every kind of frame. Every gauge has the same size there.
 2. The gauges share the height, up to 140 points each. The drawings keep their height of 98 or 116 points, in the middle.
-3. If they are too many for one column, there are two. All 12 fit in a window of the usual size, but not beside the blocks
+3. If they are too many for one column at the left or at the right, there are two. All 12 fit in a window of the usual size, but not beside the blocks
    of LCARS, which need 1,084 points.
 4. The chart and the lists keep at least 600 points, the least width of the window today. Where that or the height is not enough,
    also because Ask AI is open, the gauges are at the top until there is room.
 5. The details have no place in a column. The hint of each gauge has some of them. For all of them, choose Top or Bottom.
+6. With Both sides, each side has one column. The first half of the gauges is at the left, in their order, and the others are at the
+   right. The left has one more if their number is odd. So the window needs 944 points, or 1,084 with the blocks of LCARS. Both
+   sides divide the height by the larger number, so that all gauges have the same size.
 
 ### What a theme adds
 
@@ -49,7 +52,7 @@ works in every theme. High contrast has the plain one.
 
 | Theme | Arrangement | Why |
 | --- | --- | --- |
-| Orbital | Left | A bank of instruments. The panels with cut corners stack well |
+| Orbital | Both sides | Two banks of instruments. The panels with cut corners stack well |
 | Helix | Right | Its rings are the highest style. In a column they cost the chart no height |
 | Photon | Top, with the first gauge in a row of its own | The light runs around the whole width of the window |
 | Phosphor, Phosphor Amber | Bottom | The status line of a terminal |
@@ -68,7 +71,7 @@ Frames follow the side:
 | None | The lines between gauges are level, and one upright line parts the column from the rest |
 | Cut, Wrapped | The same panels above each other |
 | Brackets, Edge | Only around or above the chart and the lists, as now |
-| Rail (LCARS) | The blocks stay beside the chart and the lists that they are for, so the column is outside them. There they show from a width of 740 points on, as the chart and the lists keep 600. The bands show only with the gauges at the top. At the bottom, two blocks are beside the gauges |
+| Rail (LCARS) | The blocks stay beside the chart and the lists that they are for, so the column is outside them. With both sides, they are between the left column and the chart. There they show from a width of 740 points on, as the chart and the lists keep 600. The bands show only with the gauges at the top. At the bottom, two blocks are beside the gauges |
 
 ### Where it is chosen
 
@@ -99,6 +102,7 @@ use it. The pictures of the themes are drawn from `arrangement` alone, as they h
 | 1, done | Widths and new rows, the list and the picture in Preferences | Both views have it |
 | 2, done | The four sides, `arrangement` in `Design`, the pictures of the themes | New pictures in `docs/themes.md` for the five themes |
 | 3, done | The compact column, with all menus behind one button | Tried on Windows only. The riskiest on Linux and on a Mac |
+| 3b, done | Both sides | Orbital suggests it instead of the left, with a new picture |
 | 4 | Arranging on the dashboard | |
 
 Each step can ship alone, with its texts in the nine languages and in the guide, which says now that the gauges are at the top.

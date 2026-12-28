@@ -96,6 +96,7 @@
   "Ask questions about this computer in a panel beside the dashboard. Answers come from the provider you choose here.": "대시보드 옆의 패널에서 이 컴퓨터에 대해 질문할 수 있습니다. 답변은 여기에서 선택한 제공업체에서 가져옵니다.",
   "Asks GitHub. Nothing about this computer is sent.": "GitHub에 문의합니다. 이 컴퓨터에 관한 정보는 전송되지 않습니다.",
   "Asks one of these addresses every five seconds, and keeps for 7 days whether it answered and how fast. Shown in History under Longer trends, for the network.": "다음 주소 중 하나에 5초마다 요청을 보내고, 응답 여부와 속도를 7일 동안 보관합니다. 기록의 장기 추세에서 네트워크 항목으로 표시됩니다.",
+  "At both sides": "양쪽",
   "At the bottom": "아래쪽",
   "At the left": "왼쪽",
   "At the left and at the right, all gauges have the same size, and their details only show when you point at them.": "왼쪽과 오른쪽에서는 모든 게이지의 크기가 같고, 세부 정보는 게이지를 가리킬 때만 표시됩니다.",

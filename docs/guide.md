@@ -78,10 +78,10 @@ Drag a gauge in that list by its dots or its name to move it, or use its arrows.
 Two more buttons there set how wide a gauge is, up to a row of its own, and begin a new row with it. The picture above the
 list shows the rows. Where a window has no room for them, the gauges arrange themselves until it is larger.
 
-"Position of the gauges" puts them at the top, at the bottom, or beside the chart at the left or at the right. Some
-themes have a place of their own for them, which "theme default" follows. At the bottom, the grip for their details is
-above them. Beside the chart there is no grip, and with too little room they go back to the top until the window is
-larger. The compact view does not follow this.
+"Position of the gauges" puts them at the top, at the bottom, or beside the chart: at the left, at the right, or at
+both sides, with the first half of them at the left. Some themes have a place of their own for them, which "theme
+default" follows. At the bottom, the grip for their details is above them. Beside the chart there is no grip, and with
+too little room they go back to the top until the window is larger. The compact view does not follow this.
 
 Up to four disks can be shown. Choose them in Preferences, under "Monitored devices". The alert "Any disk, free space"
 watches every drive, also those without a gauge. It leaves out drives that are read-only or report no activity, such as the

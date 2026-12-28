@@ -96,6 +96,7 @@
   "Ask questions about this computer in a panel beside the dashboard. Answers come from the provider you choose here.": "Задавайте вопросы об этом компьютере на панели рядом с главным экраном. Ответы даёт выбранный здесь поставщик.",
   "Asks GitHub. Nothing about this computer is sent.": "Запрашивает GitHub. Сведения об этом компьютере не отправляются.",
   "Asks one of these addresses every five seconds, and keeps for 7 days whether it answered and how fast. Shown in History under Longer trends, for the network.": "Каждые пять секунд опрашивает один из этих адресов и 7 дней хранит, ответил ли он и как быстро. Показано для сети в «Истории», раздел «Длительные тренды».",
+  "At both sides": "С обеих сторон",
   "At the bottom": "Внизу",
   "At the left": "Слева",
   "At the left and at the right, all gauges have the same size, and their details only show when you point at them.": "Слева и справа все индикаторы одного размера, а их подробности видны только при наведении указателя.",

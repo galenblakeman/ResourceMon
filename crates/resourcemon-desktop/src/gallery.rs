@@ -415,6 +415,13 @@ fn picture(painter: &Painter, area: Rect, finish: &Finish, palette: &Palette) {
             };
             (stacked(gauges), 0.0, 1.0)
         }
+        GaugeSide::Both => {
+            let wide = third * 0.8;
+            let [first, second, _] = stacked(rest.with_max_x(rest.left() + wide));
+            let [other, ..] = stacked(rest.with_min_x(rest.right() - wide));
+            rest = rest.shrink2(vec2(wide, 0.0));
+            ([first, second, other], 0.0, 1.0)
+        }
         GaugeSide::Bottom => (thirds(part(rest, 0.65, 0.99)), 0.0, 0.62),
         _ if arrangement.first == GaugeWidth::Row => {
             let [left, middle, _] = thirds(part(rest, 0.27, 0.51));

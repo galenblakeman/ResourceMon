@@ -865,7 +865,7 @@ pub static FINISHES: [Finish; 22] = [
             display: Typeface::Saira,
             corners: Corners::Cut,
             gauges: Gauges::Orbit,
-            arrangement: Arrangement::at(GaugeSide::Left),
+            arrangement: Arrangement::at(GaugeSide::Both),
             lines: Lines::NAMED,
             frames: Frames::Cut,
             blocks: None,

@@ -285,14 +285,17 @@ pub enum GaugeSide {
     Bottom,
     Left,
     Right,
+    /// The first ones at the left and the others at the right.
+    Both,
 }
 
 impl GaugeSide {
-    pub const ALL: [(Self, &str); 4] = [
+    pub const ALL: [(Self, &str); 5] = [
         (Self::Top, mark("At the top")),
         (Self::Bottom, mark("At the bottom")),
         (Self::Left, mark("At the left")),
         (Self::Right, mark("At the right")),
+        (Self::Both, mark("At both sides")),
     ];
 
     pub fn name(self) -> &'static str {
@@ -307,7 +310,7 @@ impl GaugeSide {
 
     /// Whether the gauges are beside the chart and the lists.
     pub fn is_beside(self) -> bool {
-        matches!(self, Self::Left | Self::Right)
+        matches!(self, Self::Left | Self::Right | Self::Both)
     }
 }
 
@@ -937,7 +940,7 @@ mod tests {
         let old: Settings = toml::from_str("theme = \"orbital\"\n").unwrap();
         assert_eq!(old.gauge_side, GaugeSide::Top);
         assert_eq!(Settings::default().gauge_side, GaugeSide::Theme);
-        for side in [GaugeSide::Theme, GaugeSide::Right] {
+        for side in [GaugeSide::Theme, GaugeSide::Right, GaugeSide::Both] {
             let settings = Settings {
                 gauge_side: side,
                 ..Default::default()

@@ -96,6 +96,7 @@
   "Ask questions about this computer in a panel beside the dashboard. Answers come from the provider you choose here.": "Faça perguntas sobre este computador em um painel ao lado do dashboard. As respostas vêm do provedor escolhido aqui.",
   "Asks GitHub. Nothing about this computer is sent.": "Consulta o GitHub. Nada sobre este computador é enviado.",
   "Asks one of these addresses every five seconds, and keeps for 7 days whether it answered and how fast. Shown in History under Longer trends, for the network.": "Consulta um destes endereços a cada cinco segundos e guarda por 7 dias se ele respondeu e com que rapidez. Exibido em Histórico, em Tendências mais longas, para a rede.",
+  "At both sides": "Dos dois lados",
   "At the bottom": "Embaixo",
   "At the left": "À esquerda",
   "At the left and at the right, all gauges have the same size, and their details only show when you point at them.": "À esquerda e à direita, todos os medidores têm o mesmo tamanho, e seus detalhes só aparecem quando você aponta para eles.",

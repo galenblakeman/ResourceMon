@@ -331,6 +331,10 @@ and the sensors of many MSI boards, if the PawnIO driver is installed. The servi
 fills the chart when you open the app. After an update of the app, it offers once to update the service. "Remove the service"
 undoes it, and asks whether what it recorded should go too.
 
+You choose what the service does: count network use, count disk use, read the sensors, and record history while the app is
+closed. Changes count once you choose "Apply". "Stop the service" and "Start the service" work at any time. Without "Start the
+service with Windows" it runs only when you start it. Updates keep these choices.
+
 ### Ask AI
 
 Ask AI answers questions about this computer in a panel beside the dashboard. It is off until you turn it on in Preferences

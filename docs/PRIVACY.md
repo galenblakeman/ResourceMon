@@ -49,7 +49,8 @@ Keys for Ask AI are in the system's own store for passwords, not in that folder.
 
 The service for Windows is optional. While it is installed, it records the same averages and usage, also while the app is
 closed, and always keeps the last hour in detail. It counts how much each program sends, receives, reads and writes. It does not
-look at addresses, at the contents of traffic or at names of files.
+look at addresses, at the contents of traffic or at names of files. You can turn off the recording and each of the counts in
+Preferences, "Background service". Turning off the recording asks whether its history should go too.
 
 Its history is in `ResourceMon Background` below Program Files. Only Windows, administrators and the user who installed the
 service can read it. It covers the programs of everyone who uses the computer.

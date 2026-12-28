@@ -7,7 +7,7 @@ use std::{
 
 use resourcemon_collectors::{
     SystemCollector,
-    background::{self, Board, Live, Processor, Publisher, Requests, Stop, Traffic},
+    background::{self, Board, Live, Options, Processor, Publisher, Requests, Stop, Traffic},
 };
 use resourcemon_core::{
     Collector, ProcessSample, Sampler, SamplerStatus, Snapshot, SystemInfo, SystemSample,
@@ -21,6 +21,8 @@ const PUBLISH: Duration = Duration::from_secs(1);
 const ARRIVE: Duration = Duration::from_millis(100);
 /// How often everything is read for the history, as in WinMon. Every second would take twice the processor time.
 const RECORD: Duration = Duration::from_secs(2);
+/// How often everything is read without a history, only to forget the processes that ended.
+const FORGET: Duration = Duration::from_secs(10);
 /// Samples that are saved together, about once a minute. A crash can lose as many.
 const TOGETHER: usize = 30;
 
@@ -39,7 +41,7 @@ pub fn main() -> ExitCode {
 /// Runs as the service, or changes it. An error comes with an exit code.
 fn requested(arguments: &[String]) -> Result<(), (i32, String)> {
     match arguments {
-        [word, user] if word == "run" && background::is_user(user) => {
+        [word, user, ..] if word == "run" && background::is_user(user) => {
             background::run(work).map_err(|error| (1, error))
         }
         // From the installer, which has no administrator rights and does not know the user's identifier.
@@ -98,7 +100,8 @@ struct Sources {
 }
 
 impl Sources {
-    fn open() -> Self {
+    /// Only what the user wants.
+    fn open(options: Options) -> Self {
         let mut notes = Vec::new();
         let mut or_note = |what: &str, error: String| {
             notes.push(format!(
@@ -107,18 +110,20 @@ impl Sources {
             ));
         };
         Self {
-            traffic: Traffic::start("ResourceMon network traffic")
-                .map_err(|error| or_note("Traffic is not counted", error))
-                .ok(),
-            disks: Requests::start("ResourceMon disk use")
+            traffic: wanted(options.network, || {
+                Traffic::start("ResourceMon network traffic")
+            })
+            .map_err(|error| or_note("Traffic is not counted", error))
+            .unwrap_or_default(),
+            disks: wanted(options.disks, || Requests::start("ResourceMon disk use"))
                 .map_err(|error| or_note("Disk use by program is not counted", error))
-                .ok(),
-            processor: Processor::open()
+                .unwrap_or_default(),
+            processor: wanted(options.sensors, Processor::open)
                 .map_err(|error| or_note("The processor's temperature is not read", error))
-                .ok(),
-            board: Board::open()
+                .unwrap_or_default(),
+            board: wanted(options.sensors, Board::open)
                 .map_err(|error| or_note("The sensors of the main board are not read", error))
-                .ok(),
+                .unwrap_or_default(),
             notes,
             last: 0.0,
         }
@@ -158,6 +163,10 @@ impl Sources {
     }
 }
 
+fn wanted<T, E>(on: bool, open: impl FnOnce() -> Result<T, E>) -> Result<Option<T>, E> {
+    on.then(open).transpose()
+}
+
 /// The history that the service writes.
 struct Record {
     recorder: Recorder,
@@ -191,31 +200,42 @@ impl Record {
 }
 
 fn work(stop: &Stop) -> Result<(), String> {
-    let user = std::env::args().nth(2).unwrap_or_default();
+    let arguments: Vec<String> = std::env::args().skip(2).collect();
+    let user = arguments.first().cloned().unwrap_or_default();
+    let options = Options::read(arguments.iter().skip(1).map(String::as_str));
     let began = Instant::now();
     let mut publisher = None;
-    let mut sources = Sources::open();
+    let mut sources = Sources::open(options);
     let folder = background::history().ok_or("there is no folder for history")?;
-    let mut record = Record::new(Storage::open(&folder, None, || {}));
-    let sampler = Sampler::start(RECORD, || Machine(SystemCollector::new().ok()), || {});
+    let mut record = options
+        .record
+        .then(|| Record::new(Storage::open(&folder, None, || {})));
+    let every = if options.record { RECORD } else { FORGET };
+    let sampler = Sampler::start(every, || Machine(SystemCollector::new().ok()), || {});
     let sampler = sampler.map_err(|error| error.to_string())?;
     let ended = publish_until(stop, PUBLISH, || {
         let mut live = sources.read(began);
-        live.notes.extend(record.recorder.storage.problem());
+        let problem = record.as_ref();
+        let problem = problem.and_then(|record| record.recorder.storage.problem());
+        live.notes.extend(problem);
         // Another program can hold the name of the pipe. The history goes on, and the pipe follows when the name is free.
         publisher = publisher.take().or_else(|| Publisher::start(&user).ok());
         if let Some(publisher) = &publisher {
             publisher.set(&live);
         }
         sampler.drain(|snapshot| {
-            record.add(&snapshot);
+            if let Some(record) = &mut record {
+                record.add(&snapshot);
+            }
             if let Some(processes) = &snapshot.processes {
                 sources.keep(processes);
             }
         })
     });
     drop(sampler);
-    record.close();
+    if let Some(record) = record {
+        record.close();
+    }
     ended
 }
 
@@ -346,6 +366,15 @@ mod tests {
         let snapshot = Machine(None).collect();
         assert!(snapshot.processes.is_none());
         assert_eq!(snapshot.system.cpu.total, None);
+    }
+
+    #[test]
+    fn what_is_turned_off_is_not_opened_and_is_no_problem() {
+        let off = Options::read(["no-network", "no-disks", "no-sensors"]);
+        let sources = Sources::open(off);
+        assert!(sources.traffic.is_none() && sources.disks.is_none());
+        assert!(sources.processor.is_none() && sources.board.is_none());
+        assert!(sources.notes.is_empty(), "{:?}", sources.notes);
     }
 
     #[test]

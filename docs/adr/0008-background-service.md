@@ -34,6 +34,12 @@ has three services for them. The owner wants all three things, and ResourceMon m
 - The temperature and the power come from the PawnIO driver if that is installed. ResourceMon does not install it. The three signed modules
   that the driver runs are part of the program; see [their note](../../crates/resourcemon-collectors/src/windows/background/modules/README.md).
 
+- Since 28 December 2026 the user chooses what it does: count network use, count disk use, read sensors, record history, and
+  start with Windows. Windows keeps the choices as words in the command line of the service, which only administrators can
+  change. So there is still no request to the running service and no file of settings to protect. "Apply" installs it again with
+  the new words, with one question of Windows for all of them. An update or repair keeps them. Without a recording, everything is
+  read only every ten seconds, to forget the processes that ended.
+
 ## Consequences
 
 - Another user of the same computer who wants this must install it again, and then the first one cannot read it any more.

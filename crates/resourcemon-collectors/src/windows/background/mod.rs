@@ -7,6 +7,7 @@ mod board;
 mod counts;
 mod driver;
 pub mod install;
+mod options;
 mod pipe;
 mod processor;
 mod requests;
@@ -40,6 +41,7 @@ use windows::{
 };
 
 pub use board::Board;
+pub use options::Options;
 pub use pipe::{Live, Publisher, Reader, Sensors, read};
 pub use processor::Processor;
 pub use requests::Requests;

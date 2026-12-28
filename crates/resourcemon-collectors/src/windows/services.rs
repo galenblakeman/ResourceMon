@@ -143,6 +143,18 @@ pub fn read() -> Option<Vec<Service>> {
     Some(services)
 }
 
+/// The command line of a service, and whether it starts with Windows.
+pub(super) fn command(service: &Handle) -> Option<(String, bool)> {
+    let mut buffer = Buffer::new(CONFIG);
+    let mut needed = 0;
+    let place = buffer.0.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
+    // SAFETY: the buffer has `CONFIG` bytes, aligned for the structure, and lives until the end.
+    unsafe { QueryServiceConfigW(service.0, Some(place), CONFIG as u32, &mut needed) }.ok()?;
+    // SAFETY: the call succeeded, so the structure is there.
+    let (command, start) = unsafe { ((*place).lpBinaryPathName, (*place).dwStartType) };
+    Some((text(command), start == SERVICE_AUTO_START))
+}
+
 /// `None` if Windows does not allow to see it.
 fn configuration(manager: &Handle, name: &str, buffer: &mut Buffer) -> Start {
     let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
@@ -196,7 +208,21 @@ fn state_name(state: SERVICE_STATUS_CURRENT_STATE) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use windows::core::w;
+
     use super::*;
+
+    #[test]
+    fn the_command_line_of_a_service_is_read() {
+        // SAFETY: no pointers are passed.
+        let manager = unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) };
+        let manager = Handle(manager.unwrap());
+        // SAFETY: the name ends with zero and is constant.
+        let service = unsafe { OpenServiceW(manager.0, w!("RpcSs"), SERVICE_QUERY_CONFIG) };
+        let (command, automatic) = command(&Handle(service.unwrap())).unwrap();
+        assert!(command.to_lowercase().contains("svchost.exe"), "{command}");
+        assert!(automatic);
+    }
 
     #[test]
     fn finds_services_that_every_windows_has() {

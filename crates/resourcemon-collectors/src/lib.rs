@@ -200,8 +200,8 @@ pub fn service_helper() -> Option<i32> {
 #[cfg(windows)]
 pub mod background {
     pub use super::platform::background::{
-        Board, Live, NAME, Processor, Publisher, Requests, Stop, Traffic, clock,
-        install::{Change, State, ask, beside, change, history, is_user, state},
+        Board, Live, NAME, Options, Processor, Publisher, Requests, Stop, Traffic, clock,
+        install::{Change, State, ask, beside, change, history, is_user, options, state},
         read, run,
     };
 }
@@ -210,7 +210,7 @@ pub mod background {
 pub fn no_traffic() -> &'static str {
     #[cfg(windows)]
     {
-        use background::{State, read, state};
+        use background::{State, options, read, state};
         match state() {
             Some(State::Missing) => {
                 "The traffic of programs is not counted, because the background service of ResourceMon is not \
@@ -222,6 +222,10 @@ pub fn no_traffic() -> &'static str {
             _ => match read() {
                 Some(live) if live.traffic.is_some() => {
                     "The first counts of traffic are still missing. Ask again in five seconds."
+                }
+                Some(_) if options().is_some_and(|options| !options.network) => {
+                    "The traffic of programs is not counted, because that is turned off for the background service \
+                    of ResourceMon. The user can turn it on in the preferences of the app."
                 }
                 Some(_) => {
                     "The background service of ResourceMon cannot count the traffic of programs."

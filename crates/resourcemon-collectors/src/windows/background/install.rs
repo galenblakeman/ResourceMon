@@ -33,10 +33,11 @@ use windows::{
                 SERVICE_ALL_ACCESS, SERVICE_AUTO_START, SERVICE_CONFIG_DELAYED_AUTO_START_INFO,
                 SERVICE_CONFIG_DESCRIPTION, SERVICE_CONFIG_FAILURE_ACTIONS,
                 SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO,
-                SERVICE_CONTROL_STOP, SERVICE_DELAYED_AUTO_START_INFO, SERVICE_DESCRIPTIONW,
-                SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONS_FLAG, SERVICE_FAILURE_ACTIONSW,
-                SERVICE_QUERY_STATUS, SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING,
-                SERVICE_STATUS, SERVICE_STOPPED, SERVICE_WIN32_OWN_PROCESS, StartServiceW,
+                SERVICE_CONTROL_STOP, SERVICE_DELAYED_AUTO_START_INFO, SERVICE_DEMAND_START,
+                SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONS_FLAG,
+                SERVICE_FAILURE_ACTIONSW, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
+                SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING, SERVICE_STATUS,
+                SERVICE_STOPPED, SERVICE_WIN32_OWN_PROCESS, StartServiceW,
             },
             Threading::{GetCurrentProcess, OpenProcessToken},
         },
@@ -47,9 +48,9 @@ use windows::{
 
 use super::super::{
     service_control::{elevated, status, wait},
-    services::Handle,
+    services::{Handle, command},
 };
-use super::{Access, NAME, wide};
+use super::{Access, NAME, Options, wide};
 
 const PROGRAM: &str = "resourcemon-service.exe";
 /// Windows and administrators change everything, users read and run it.
@@ -66,17 +67,58 @@ pub enum State {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
-    /// Also replaces an older one, and repairs it.
+    /// Also replaces an older one, and repairs it. What the user chose for that stays.
     Install,
+    /// The same with other options. A service that was stopped stays so. `forget` deletes what it recorded.
+    Set {
+        options: Options,
+        forget: bool,
+    },
+    Start,
+    Stop,
     Remove,
     RemoveWithHistory,
 }
 
-const CHANGES: [(&str, Change); 3] = [
-    ("install", Change::Install),
-    ("remove", Change::Remove),
-    ("remove-with-history", Change::RemoveWithHistory),
-];
+const FORGET: &str = "forget";
+
+impl Change {
+    /// How the program with administrator rights is told, before and after the user.
+    fn words(self) -> (&'static str, Vec<&'static str>) {
+        let word = match self {
+            Self::Install => "install",
+            Self::Set { options, forget } => {
+                let mut words = options.words();
+                words.extend(forget.then_some(FORGET));
+                return ("set", words);
+            }
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Remove => "remove",
+            Self::RemoveWithHistory => "remove-with-history",
+        };
+        (word, Vec::new())
+    }
+
+    fn read(word: &str, rest: &[String]) -> Option<Self> {
+        let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+        let set = Self::Set {
+            options: Options::read(rest.iter().copied()),
+            forget: rest.contains(&FORGET),
+        };
+        let all = [
+            Self::Install,
+            set,
+            Self::Start,
+            Self::Stop,
+            Self::Remove,
+            Self::RemoveWithHistory,
+        ];
+        // Also refuses words that are not known, or that come twice or in another order.
+        all.into_iter()
+            .find(|one| one.words() == (word, rest.clone()))
+    }
+}
 
 pub fn program_files() -> Option<PathBuf> {
     // SAFETY: the identifier is constant.
@@ -110,6 +152,20 @@ pub fn state() -> Option<State> {
     }
 }
 
+/// What the user lets the service do. `None` if there is none, or Windows does not tell.
+pub fn options() -> Option<Options> {
+    let service = open(&manager(SC_MANAGER_CONNECT).ok()?, SERVICE_QUERY_CONFIG).ok()?;
+    chosen(&service)
+}
+
+fn chosen(service: &Handle) -> Option<Options> {
+    let (command, automatic) = command(service)?;
+    Some(Options {
+        automatic,
+        ..Options::of(&command)
+    })
+}
+
 /// The process of the service while it runs.
 pub(super) fn process() -> Option<u32> {
     let service = open(&manager(SC_MANAGER_CONNECT).ok()?, SERVICE_QUERY_STATUS).ok()?;
@@ -126,12 +182,10 @@ pub fn beside() -> Option<PathBuf> {
 /// Asks Windows for administrator rights and changes the service. Waits until it is done.
 pub fn ask(change: Change) -> Result<(), String> {
     let program = beside().ok_or_else(|| format!("{PROGRAM} is not beside this program"))?;
-    let (word, _) = CHANGES[change as usize];
+    let (word, rest) = change.words();
     let user = user().map_err(|error| text(&error))?;
-    told(elevated(
-        &program.to_string_lossy(),
-        &format!("{word} {user}"),
-    ))
+    let arguments = [&[word, &*user], &*rest].concat().join(" ");
+    told(elevated(&program.to_string_lossy(), &arguments))
 }
 
 /// What the exit code of the program with administrator rights means.
@@ -147,12 +201,18 @@ fn told(done: windows::core::Result<u32>) -> Result<(), String> {
 /// Does what the arguments say, in a program with administrator rights. The result is an exit code.
 pub fn change(arguments: &[String]) -> Result<(), (i32, String)> {
     let known = match arguments {
-        [word, user] if is_user(user) => CHANGES.iter().find(|(known, _)| known == word),
+        [word, user, rest @ ..] if is_user(user) => {
+            Change::read(word, rest).map(|change| (change, user))
+        }
         _ => None,
     };
     let done = match known {
-        Some((_, Change::Install)) => install(&arguments[1]),
-        Some((_, change)) => remove(*change == Change::RemoveWithHistory),
+        Some((Change::Install, user)) => install(user, None, false),
+        Some((Change::Set { options, forget }, user)) => install(user, Some(options), forget),
+        Some((Change::Start, _)) => registered().and_then(|service| start(&service)),
+        Some((Change::Stop, _)) => registered().and_then(|service| stop(&service)),
+        Some((Change::Remove, _)) => remove(false),
+        Some((Change::RemoveWithHistory, _)) => remove(true),
         None => Err(ERROR_INVALID_PARAMETER.into()),
     };
     done.map_err(|error| {
@@ -168,14 +228,34 @@ pub fn is_user(text: &str) -> bool {
     })
 }
 
-fn install(user: &str) -> windows::core::Result<()> {
+fn registered() -> windows::core::Result<Handle> {
+    open(&manager(SC_MANAGER_CONNECT)?, SERVICE_ALL_ACCESS)
+}
+
+/// Without `options`, those of an older one stay.
+fn install(user: &str, options: Option<Options>, forget: bool) -> windows::core::Result<()> {
     let folder = folder().ok_or(ERROR_INVALID_PARAMETER)?;
     let manager = manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
     // Its program cannot be replaced while it runs.
-    open(&manager, SERVICE_ALL_ACCESS).map_or(Ok(()), |older| stop(&older))?;
+    let older = open(&manager, SERVICE_ALL_ACCESS).ok();
+    let mut stopped = false;
+    if let Some(older) = &older {
+        stopped = status(older)?.dwCurrentState == SERVICE_STOPPED;
+        stop(older)?;
+    }
+    let kept = older.as_ref().and_then(chosen);
+    if forget {
+        gone(fs::remove_dir_all(folder.join("history")))?;
+    }
     place(&folder, PROGRAMS, &format!("{HISTORY}{user})"))?;
-    let service = register(&manager, &folder.join(PROGRAM), user);
-    service.and_then(|service| start(&service))
+    let chosen = options.or(kept).unwrap_or_default();
+    let service = register(&manager, &folder.join(PROGRAM), user, chosen)?;
+    configure(&service, chosen.automatic)?;
+    // A repair starts it in any case.
+    if stopped && options.is_some() {
+        return Ok(());
+    }
+    start(&service)
 }
 
 /// Makes the folders and puts a copy of this program there.
@@ -208,8 +288,19 @@ fn create(path: &Path, access: &str) -> windows::core::Result<File> {
 }
 
 /// Tells Windows about the service, or about its new program if it knows the service already.
-fn register(manager: &Handle, program: &Path, user: &str) -> windows::core::Result<Handle> {
-    let command = wide(&format!("\"{}\" run {user}", program.display()));
+fn register(
+    manager: &Handle,
+    program: &Path,
+    user: &str,
+    options: Options,
+) -> windows::core::Result<Handle> {
+    let words = [&["run", user], &*options.words()].concat().join(" ");
+    let command = wide(&format!("\"{}\" {words}", program.display()));
+    let begins = if options.automatic {
+        SERVICE_AUTO_START
+    } else {
+        SERVICE_DEMAND_START
+    };
     let (name, shown) = (wide(NAME), w!("ResourceMon Background"));
     // SAFETY: the texts end with zero and outlive the call.
     let created = unsafe {
@@ -219,7 +310,7 @@ fn register(manager: &Handle, program: &Path, user: &str) -> windows::core::Resu
             shown,
             SERVICE_ALL_ACCESS,
             SERVICE_WIN32_OWN_PROCESS,
-            SERVICE_AUTO_START,
+            begins,
             SERVICE_ERROR_NORMAL,
             PCWSTR(command.as_ptr()),
             None,
@@ -237,7 +328,7 @@ fn register(manager: &Handle, program: &Path, user: &str) -> windows::core::Resu
                 ChangeServiceConfigW(
                     service.0,
                     ENUM_SERVICE_TYPE(SERVICE_WIN32_OWN_PROCESS.0),
-                    SERVICE_AUTO_START,
+                    begins,
                     SERVICE_ERROR_NORMAL,
                     PCWSTR(command.as_ptr()),
                     None,
@@ -255,13 +346,12 @@ fn register(manager: &Handle, program: &Path, user: &str) -> windows::core::Resu
 }
 
 fn start(service: &Handle) -> windows::core::Result<()> {
-    configure(service)?;
     // SAFETY: the handle allows this.
     unsafe { StartServiceW(service.0, None) }?;
     wait(service, SERVICE_RUNNING)
 }
 
-fn configure(service: &Handle) -> windows::core::Result<()> {
+fn configure(service: &Handle, automatic: bool) -> windows::core::Result<()> {
     let mut about = wide(
         "Counts the network traffic of each program, reads the processor's temperature, and records history while \
         ResourceMon is closed. ResourceMon works without it.",
@@ -271,7 +361,7 @@ fn configure(service: &Handle) -> windows::core::Result<()> {
     };
     // Starting with Windows must not wait for this.
     let delayed = SERVICE_DELAYED_AUTO_START_INFO {
-        fDelayedAutostart: true.into(),
+        fDelayedAutostart: automatic.into(),
     };
     // Everything else that the system account may do is taken away.
     let mut rights: Vec<u16> = "SeChangeNotifyPrivilege\0SeSystemProfilePrivilege\0\0"
@@ -337,12 +427,16 @@ fn delete(service: &Handle) -> windows::core::Result<()> {
     unsafe { DeleteService(service.0) }
 }
 
-/// Deletes the program, and the folder too if the history shall go.
-fn clear(folder: &Path, with_history: bool) -> io::Result<()> {
-    let gone = |result: io::Result<()>| match result {
+/// Nothing is wrong if it was not there.
+fn gone(result: io::Result<()>) -> io::Result<()> {
+    match result {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
-    };
+    }
+}
+
+/// Deletes the program, and the folder too if the history shall go.
+fn clear(folder: &Path, with_history: bool) -> io::Result<()> {
     gone(fs::remove_file(folder.join(PROGRAM)))?;
     if with_history {
         gone(fs::remove_dir_all(folder.join("history")))?;
@@ -459,9 +553,37 @@ mod tests {
             let (code, _) = change(&bad).unwrap_err();
             assert_eq!(code, ERROR_INVALID_PARAMETER.0 as i32);
         }
-        for (place, (_, change)) in CHANGES.iter().enumerate() {
-            assert_eq!(*change as usize, place);
+    }
+
+    #[test]
+    fn each_change_is_read_as_it_was_written() {
+        let options = Options {
+            disks: false,
+            automatic: false,
+            ..Options::default()
+        };
+        let set = |forget| Change::Set { options, forget };
+        for change in [
+            Change::Install,
+            set(false),
+            set(true),
+            Change::Start,
+            Change::Stop,
+            Change::Remove,
+            Change::RemoveWithHistory,
+        ] {
+            let (word, rest) = change.words();
+            let rest: Vec<String> = rest.into_iter().map(Into::into).collect();
+            assert_eq!(Change::read(word, &rest), Some(change));
         }
+        let read = |word, rest: &[&str]| {
+            let rest: Vec<String> = rest.iter().map(|word| (*word).into()).collect();
+            Change::read(word, &rest)
+        };
+        assert_eq!(read("set", &["manual", "no-disks"]), None);
+        assert_eq!(read("set", &["no-disks", "other"]), None);
+        assert_eq!(read("remove", &[FORGET]), None);
+        assert_eq!(read("format", &[]), None);
     }
 
     #[test]

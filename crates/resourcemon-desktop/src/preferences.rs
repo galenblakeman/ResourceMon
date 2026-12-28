@@ -269,6 +269,15 @@ impl Preferences {
 
     /// What saving would drop or could not use, and where that is. The rest is limited by its controls.
     fn check(&self, sample: Option<&SystemSample>) -> Option<(Section, &'static str)> {
+        #[cfg(windows)]
+        if self.service.pending() {
+            return Some((
+                Section::Service,
+                tr(
+                    "The changes to the background service are not applied yet. Choose Apply or Undo.",
+                ),
+            ));
+        }
         let monitoring = &self.draft.monitoring;
         let mut targets = monitoring.probe_targets.iter().map(|target| target.trim());
         let some = targets.clone().any(|target| !target.is_empty());

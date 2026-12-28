@@ -330,6 +330,16 @@ second row where the window is too narrow, and the drawer below opens for both r
 - A temperature has the color of a warning from the limit of its capture rule on, and that of a critical one ten degrees above.
 - Looked at on Windows only, in English, in ten setups of theme, width and style.
 
+Later that day gauges got a width and rows, the first step of [ADR 0015](../adr/0015-gauge-layouts.md). WinMon does not have this
+either.
+
+- Each gauge in that list can be twice as wide or have a row of its own, and can begin a new row. A picture above the list shows the
+  rows, for the main window as large as it was when Preferences opened. It does not know of Ask AI, which makes the rows narrower.
+- Without room for these rows, they are automatic until there is. Without a width or a new row, a test keeps everything where it was.
+- Looked at on Windows only, in English, in Photon, Porcelain, LCARS, Dark and Orbital, in the compact view and in the smallest
+  window. Nobody who speaks the other languages has read the new texts.
+- Not built yet: the gauges at another side, a side that comes with a theme, a compact column, and dragging on the dashboard.
+
 ## More than two disks
 
 Done on 27 December 2026. WinMon shows two. Preferences, Monitored devices, has a third and a fourth disk, which are off at first.

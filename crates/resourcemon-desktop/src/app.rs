@@ -1455,7 +1455,7 @@ mod tests {
         activity::{SERVICES, Tab},
         chart::ChartKind,
         resources::Resource,
-        settings::{ChartPalette, Gauges, ShownGauge},
+        settings::{ChartPalette, GaugeWidth, Gauges, ShownGauge},
     };
 
     /// Replays snapshots, then repeats the last one.
@@ -1798,6 +1798,57 @@ mod tests {
             ("cpu_temperature_celsius", Gauges::Thermometer)
         );
         assert_eq!(shown[shown.len() - 1], ("gpu", Gauges::Theme));
+    }
+
+    #[test]
+    fn gauges_get_a_width_and_a_row_in_preferences_and_keep_them() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_200.0, 1_400.0));
+        harness
+            .state_mut()
+            .open_preferences()
+            .go(Section::Appearance);
+        harness.run();
+        harness.get_all_by_label("Gauges").last().unwrap().click();
+        harness.run();
+        harness.get_by_label("Rows of gauges: CPU, Memory, Disk (C:), Network, GPU");
+        harness.get_by_label("Width of CPU: Normal width").click();
+        harness.run();
+        harness.get_by_label("A row of its own").click();
+        harness.run();
+        harness.get_by_label("Width of CPU: A row of its own");
+        harness.get_by_label("Begin a new row with Network").click();
+        harness.run();
+        // The first gauge begins a row anyway.
+        harness.get_by_label("Begin a new row with CPU").click();
+        harness.run();
+        harness.get_by_label("Rows of gauges: CPU; Memory, Disk (C:); Network, GPU");
+        harness.get_by_label("Save").click();
+        harness.run();
+        let settings = &harness.state().store.settings;
+        assert_eq!(settings.shown_gauges[0].width, GaugeWidth::Row);
+        assert!(!settings.shown_gauges[0].new_row);
+        let place = |harness: &Harness<'_, App>, name: &str| {
+            let all = harness.query_all_by_label(name);
+            let places = all.map(|label| label.rect().min);
+            places.min_by(|a, b| a.y.total_cmp(&b.y)).unwrap()
+        };
+        for compact in [false, true] {
+            harness.state_mut().store.settings.compact = compact;
+            harness.run();
+            let names = ["CPU", "Memory", "Disk (C:)", "Network", "GPU"];
+            let [cpu, memory, disk, network, gpu] = names.map(|name| place(&harness, name));
+            assert!(memory.y > cpu.y + 98.0 && network.y > memory.y + 98.0);
+            assert!(memory.y == disk.y && network.y == gpu.y);
+            // Two in a row have half of it each. The compact window has a width of its own.
+            let half = if compact { 492.0 } else { 592.0 };
+            assert_eq!([disk.x - memory.x, gpu.x - network.x], [half; 2]);
+        }
+        // Too low for three rows and the lists.
+        harness.state_mut().store.settings.compact = false;
+        harness.set_size(Vec2::new(1_200.0, 480.0));
+        harness.run();
+        assert_eq!(place(&harness, "CPU").y, place(&harness, "GPU").y);
     }
 
     #[test]

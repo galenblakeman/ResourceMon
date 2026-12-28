@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, EventFilter, FontId, Frame, Key, KeyboardShortcut,
-    Layout, Modifiers, Rect, RichText, Role, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2,
+    Layout, Modifiers, Rangef, Rect, RichText, Role, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2,
     WidgetInfo, pos2,
     text::{CCursorRange, LayoutJob, TextWrapping},
     text_edit::TextEditState,
@@ -18,12 +18,12 @@ use crate::{
     app::{ASK, App, PAUSE, SEARCH},
     captures::{Captures, Outcome},
     chart::{self, Chart, ChartKind},
-    finishes::Frames,
+    finishes::{Design, Frames},
     format, gauges, pictures,
     processes::AVERAGE_SECONDS,
     rail,
     resources::{Devices, Resource, Row},
-    settings::{Gauges, HISTORY_MINUTES, PROCESS_TOP, Settings},
+    settings::{GaugeWidth, Gauges, HISTORY_MINUTES, PROCESS_TOP, Settings, ShownGauge},
     theme::{self, Palette},
     tour::{self, Place},
     widgets::{
@@ -185,9 +185,9 @@ impl App {
         }
     }
 
-    /// Draws gauges beside each other, and below them as much of their details as `open` says. The last row can have
-    /// fewer of them than `columns`.
-    fn gauge_row(&self, ui: &mut Ui, shown: &[(Reading, Gauges)], columns: usize, open: f32) {
+    /// Draws gauges beside each other, each in its part of the width, and below them as much of their details as `open`
+    /// says.
+    fn gauge_row(&self, ui: &mut Ui, shown: &[(Reading, Gauges)], parts: &[f32], open: f32) {
         let palette = theme::palette(ui);
         let frames = palette.design.frames;
         let panel = match frames {
@@ -200,44 +200,49 @@ impl App {
         let (devices, history) = (&self.devices, &self.readings.history);
         let seconds = f64::from(self.store.settings.peak_minutes) * 60.0;
         let margin = gauge_margin(frames);
-        let (columns, bottom) = ui.columns(columns, |columns| {
-            for (column, gauge) in columns.iter_mut().zip(shown) {
-                let below = column.painter().add(egui::Shape::Noop);
-                let tile = Frame::new().inner_margin(margin).show(column, |ui| {
-                    let info = &self.readings.info;
-                    let details = || devices.details(gauge.0.resource(), info, sample);
-                    let tile = ui.scope(|ui| {
-                        gauges::show(ui, history, *gauge, seconds, devices, sample);
-                    });
-                    tile.response.on_hover_ui(|ui| {
-                        for (name, value) in details() {
-                            ui.label(format!("{name}: {value}"));
-                        }
-                    });
+        let whole = ui.available_rect_before_wrap();
+        let mut left = whole.left();
+        let mut bottom = whole.top();
+        let mut columns = Vec::new();
+        for (gauge, part) in shown.iter().zip(parts) {
+            let place = Rangef::new(left, left + whole.width() * part);
+            left = place.max;
+            columns.push(place);
+            let place = Rect::from_x_y_ranges(place, whole.y_range());
+            let layout = Layout::top_down_justified(Align::LEFT);
+            let column = &mut ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
+            column.set_width(place.width());
+            let below = column.painter().add(egui::Shape::Noop);
+            let tile = Frame::new().inner_margin(margin).show(column, |ui| {
+                let info = &self.readings.info;
+                let details = || devices.details(gauge.0.resource(), info, sample);
+                let tile = ui.scope(|ui| {
+                    gauges::show(ui, history, *gauge, seconds, devices, sample);
                 });
-                if let Some((corners, fill)) = panel {
-                    let panel = tile.response.rect.shrink2(vec2(3.0, 2.0));
-                    let line = Stroke::new(1.0, palette.border);
-                    let inside = egui::StrokeKind::Inside;
-                    let panel = egui::epaint::RectShape::new(panel, corners, fill, line, inside);
-                    column.painter().set(below, panel);
-                }
-            }
-            let height = columns
-                .iter()
-                .map(|column| column.min_rect().bottom())
-                .fold(0.0, f32::max);
-            for column in columns.iter().skip(1).take(shown.len()) {
-                if frames != Frames::None {
-                    break;
-                }
-                let top = column.min_rect().left_top();
+                tile.response.on_hover_ui(|ui| {
+                    for (name, value) in details() {
+                        ui.label(format!("{name}: {value}"));
+                    }
+                });
+            });
+            if let Some((corners, fill)) = panel {
+                let panel = tile.response.rect.shrink2(vec2(3.0, 2.0));
                 let line = Stroke::new(1.0, palette.border);
-                column.painter().vline(top.x, top.y..=height, line);
+                let inside = egui::StrokeKind::Inside;
+                let panel = egui::epaint::RectShape::new(panel, corners, fill, line, inside);
+                column.painter().set(below, panel);
             }
-            let places = columns.iter().map(|column| column.max_rect().x_range());
-            (places.collect::<Vec<_>>(), height)
-        });
+            bottom = bottom.max(column.min_rect().bottom());
+        }
+        if frames == Frames::None {
+            // Also after the last one, if the row has room left.
+            let ends = columns.iter().map(|place| place.max);
+            for x in ends.filter(|x| *x < whole.right() - 1.0) {
+                let line = Stroke::new(1.0, palette.border);
+                ui.painter().vline(x, whole.top()..=bottom, line);
+            }
+        }
+        ui.advance_cursor_after_rect(whole.with_max_y(bottom));
         if open > 0.0 {
             let size = vec2(ui.available_width(), open);
             let (area, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -273,22 +278,22 @@ impl App {
         let settled = if settings.gauge_details { DETAILS } else { 0.0 };
         let open = (settled + pulled).clamp(0.0, DETAILS);
         let shown = settings.gauges(&self.devices);
-        let mut styles = shown
-            .iter()
-            .map(|(_, style)| style.or(palette.design.gauges));
-        let least = styles
-            .any(gauges::needs_room)
-            .then(|| gauges::NARROW + 2.0 * gauge_margin(frames).x);
-        let columns = gauges_in_row(shown.len(), ui.available_width(), least);
-        let rows = shown.chunks(columns);
+        let mut room = ui.available_size();
+        if settings.compact {
+            room.y = compact_room(ui);
+        }
+        let rows = arrange(settings, &self.devices, &palette.design, room);
         let count = rows.len();
         let area = ui.available_rect_before_wrap();
-        for (index, row) in rows.enumerate() {
+        let mut rest = &shown[..];
+        for (index, parts) in rows.iter().enumerate() {
             if index > 0 && frames == Frames::None {
                 let across = ui.available_rect_before_wrap().x_range();
                 ui.painter().hline(across, ui.cursor().top(), line);
             }
-            self.gauge_row(ui, row, columns, open);
+            let (row, others) = rest.split_at(parts.len());
+            rest = others;
+            self.gauge_row(ui, row, parts, open);
         }
         let area = area.with_max_y(ui.cursor().top());
         if ui.rect_contains_pointer(area) && ui.input(|input| input.pointer.secondary_clicked()) {
@@ -993,17 +998,87 @@ fn gauge_margin(frames: Frames) -> Vec2 {
     }
 }
 
-/// How many of `count` gauges are beside each other, in at most two rows. `least` is the width that each must have to
-/// keep its style. Without one, as many as there are at first always fit.
-pub fn gauges_in_row(count: usize, width: f32, least: Option<f32>) -> usize {
+/// How many gauges fit beside each other. `least` is the width that each must have to keep its style. Without one, as
+/// many as there are at first always fit.
+fn fit(width: f32, least: Option<f32>) -> usize {
     const ALWAYS: usize = 6;
-    let fit = match least {
+    match least {
         Some(least) => (width / least) as usize,
         None => ((width / 150.0) as usize).max(ALWAYS),
-    };
+    }
+}
+
+/// How many of `count` gauges are beside each other, in at most two rows.
+pub fn gauges_in_row(count: usize, width: f32, least: Option<f32>) -> usize {
     // Rows of about the same length.
-    let rows = if count > fit { 2 } else { 1 };
+    let rows = if count > fit(width, least) { 2 } else { 1 };
     count.div_ceil(rows).max(1)
+}
+
+/// How high the gauges of the compact view and what would be below them can be: as high as the screen.
+pub fn compact_room(ui: &Ui) -> f32 {
+    let screen = ui.input(|input| input.viewport().monitor_size);
+    screen.map_or(f32::INFINITY, |screen| screen.y)
+}
+
+/// The rows of the gauges, each with the parts of the width that its gauges take. `room` is that of the gauges and of
+/// all that is below them. Without a width or a new row of the user, or without room for them, the rows are automatic.
+pub fn arrange(
+    settings: &Settings,
+    devices: &Devices,
+    design: &Design,
+    room: Vec2,
+) -> Vec<Vec<f32>> {
+    let styles = settings.gauges(devices).into_iter();
+    let styles: Vec<Gauges> = styles.map(|(_, style)| style.or(design.gauges)).collect();
+    let margin = gauge_margin(design.frames);
+    let least = styles.iter().any(|style| gauges::needs_room(*style));
+    let least = least.then_some(gauges::NARROW + 2.0 * margin.x);
+    let drawn = settings.drawn(devices);
+    let high = styles.iter().map(|style| gauges::height(*style));
+    let mut high = high.fold(0.0, f32::max) + 2.0 * margin.y;
+    if settings.gauge_details {
+        high += DETAILS;
+    }
+    let own = own_rows(&drawn, fit(room.x, least));
+    own.filter(|rows| rows.len() as f32 * high + SPLITTER + LEAST[1] <= room.y)
+        .unwrap_or_else(|| {
+            let columns = gauges_in_row(drawn.len(), room.x, least);
+            let rows = drawn.chunks(columns);
+            rows.map(|row| vec![1.0 / columns as f32; row.len()])
+                .collect()
+        })
+}
+
+/// The rows that the user chose, if any. A row is full when `fit` gauges of the normal width are in it, and those in it
+/// share its whole width.
+fn own_rows(drawn: &[(Reading, ShownGauge)], fit: usize) -> Option<Vec<Vec<f32>>> {
+    let mut gauges = drawn.iter().map(|(_, gauge)| gauge).enumerate();
+    // The first one always begins a row.
+    if !gauges.any(|(at, gauge)| gauge.width != GaugeWidth::Normal || at > 0 && gauge.new_row) {
+        return None;
+    }
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut alone = true;
+    for (_, gauge) in drawn {
+        let units = if gauge.width == GaugeWidth::Double {
+            2
+        } else {
+            1
+        };
+        let begins = alone || gauge.new_row || gauge.width == GaugeWidth::Row;
+        match rows.last_mut() {
+            Some(row) if !begins && row.iter().sum::<usize>() + units <= fit => row.push(units),
+            _ => rows.push(vec![units]),
+        }
+        alone = gauge.width == GaugeWidth::Row;
+    }
+    let shared = |row: Vec<usize>| {
+        let all: usize = row.iter().sum();
+        let part = |units| units as f32 / all as f32;
+        row.into_iter().map(part).collect()
+    };
+    Some(rows.into_iter().map(shared).collect())
 }
 
 /// Shows the chart or the lists in the frame that the theme has for them.
@@ -1149,5 +1224,78 @@ mod tests {
         assert_eq!(split(500.0, &settings), [HEADER, 500.0 - HEADER]);
         settings.activity_collapsed = true;
         assert_eq!(split(500.0, &settings)[0], HEADER);
+    }
+
+    /// The numbers of gauges in each row.
+    fn counts(rows: &[Vec<f32>]) -> Vec<usize> {
+        rows.iter().map(Vec::len).collect()
+    }
+
+    #[test]
+    fn gauges_without_a_width_or_a_row_stay_where_they_were() {
+        let devices = Devices::default();
+        let all = Settings {
+            shown_gauges: Reading::all().map(ShownGauge::new).collect(),
+            ..Default::default()
+        };
+        let most = all.drawn(&devices).len().min(12);
+        for count in 1..=most {
+            let shown = all.drawn(&devices).into_iter().take(count);
+            let mut settings = Settings {
+                shown_gauges: shown.map(|(_, gauge)| gauge).collect(),
+                ..Default::default()
+            };
+            for (style, least) in [(Gauges::Bowl, None), (Gauges::Orbit, Some(148.0))] {
+                settings.gauges = style;
+                for size in [[600.0, 444.0], [1_000.0, 824.0], [2_000.0, 264.0]] {
+                    let columns = gauges_in_row(count, size[0], least);
+                    let rows = arrange(&settings, &devices, &Design::PLAIN, size.into());
+                    let parts = rows.iter().flatten();
+                    assert_eq!(rows.len(), count.div_ceil(columns));
+                    assert_eq!(parts.clone().count(), count);
+                    assert!(parts.into_iter().all(|part| *part == 1.0 / columns as f32));
+                    // The first gauge begins a row anyway.
+                    settings.shown_gauges[0].new_row = true;
+                    let same = arrange(&settings, &devices, &Design::PLAIN, size.into());
+                    assert_eq!(same, rows);
+                    settings.shown_gauges[0].new_row = false;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wide_gauges_and_new_rows_share_the_whole_width_where_there_is_room() {
+        let devices = Devices::default();
+        let usual = vec2(1_000.0, 824.0);
+        let mut settings = Settings {
+            gauges: Gauges::Bowl,
+            ..Default::default()
+        };
+        let rows = |settings: &Settings, room| arrange(settings, &devices, &Design::PLAIN, room);
+        let count = settings.drawn(&devices).len();
+        assert_eq!(count, 5);
+        settings.shown_gauges[0].width = GaugeWidth::Row;
+        assert_eq!(counts(&rows(&settings, usual)), [1, 4]);
+        settings.shown_gauges[0].width = GaugeWidth::Double;
+        assert_eq!(rows(&settings, usual)[0][..2], [2.0 / 6.0, 1.0 / 6.0]);
+        // With a second double one they need seven places, and six fit.
+        settings.shown_gauges[1].width = GaugeWidth::Double;
+        assert_eq!(counts(&rows(&settings, usual)), [4, 1]);
+        settings.shown_gauges[1] = ShownGauge::new(Reading::Whole(Resource::Memory));
+        settings.shown_gauges[2].new_row = true;
+        assert_eq!(counts(&rows(&settings, usual)), [2, 3]);
+        for row in rows(&settings, usual) {
+            assert!((row.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+        }
+        // What is below the gauges keeps its room, also with their details.
+        for gauge in &mut settings.shown_gauges {
+            gauge.width = GaugeWidth::Row;
+        }
+        assert_eq!(counts(&rows(&settings, usual)), [1; 5]);
+        assert_eq!(counts(&rows(&settings, vec2(600.0, 444.0))), [5]);
+        settings.gauge_details = true;
+        assert_eq!(counts(&rows(&settings, usual)), [5]);
+        assert_eq!(counts(&rows(&settings, vec2(600.0, f32::INFINITY))), [1; 5]);
     }
 }

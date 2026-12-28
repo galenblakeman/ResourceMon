@@ -272,6 +272,30 @@ impl Gauges {
     }
 }
 
+/// How much of a row a gauge takes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GaugeWidth {
+    #[default]
+    Normal,
+    Double,
+    /// A row without others.
+    Row,
+}
+
+impl GaugeWidth {
+    pub const ALL: [(Self, &str); 3] = [
+        (Self::Normal, mark("Normal width")),
+        (Self::Double, mark("Twice as wide")),
+        (Self::Row, mark("A row of its own")),
+    ];
+
+    pub fn name(self) -> &'static str {
+        let named = Self::ALL.iter().find(|(width, _)| *width == self);
+        named.map_or("", |(_, name)| name)
+    }
+}
+
 /// One gauge of the dashboard.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShownGauge {
@@ -279,6 +303,11 @@ pub struct ShownGauge {
     pub reading: String,
     /// [`Gauges::Theme`] is what all gauges have.
     pub style: Gauges,
+    #[serde(default)]
+    pub width: GaugeWidth,
+    /// Whether it begins a new row.
+    #[serde(default)]
+    pub new_row: bool,
 }
 
 impl ShownGauge {
@@ -286,6 +315,8 @@ impl ShownGauge {
         Self {
             reading: reading.key().into(),
             style: Gauges::suited(reading.part()),
+            width: GaugeWidth::Normal,
+            new_row: false,
         }
     }
 }
@@ -503,19 +534,26 @@ impl Settings {
         }
     }
 
-    /// The gauges to draw with their styles. Those of a second disk need one. If none is left, all resources show.
+    /// The gauges to draw with their styles.
     pub fn gauges(&self, devices: &Devices) -> Vec<(Reading, Gauges)> {
+        let styled = |(reading, gauge): (Reading, ShownGauge)| {
+            let own = if self.sync_gauges {
+                Gauges::Theme
+            } else {
+                gauge.style
+            };
+            (reading, own.or(self.gauges))
+        };
+        self.drawn(devices).into_iter().map(styled).collect()
+    }
+
+    /// The gauges to draw. Those of a second disk need one. If none is left, all resources show.
+    pub fn drawn(&self, devices: &Devices) -> Vec<(Reading, ShownGauge)> {
         let resources: Vec<Resource> = devices.shown().collect();
-        let list = |gauges: &[ShownGauge]| -> Vec<(Reading, Gauges)> {
-            let known = gauges.iter().filter_map(|gauge| {
-                let own = if self.sync_gauges {
-                    Gauges::Theme
-                } else {
-                    gauge.style
-                };
-                let style = own.or(self.gauges);
-                Some((Reading::find(&gauge.reading)?, style))
-            });
+        let list = |gauges: &[ShownGauge]| -> Vec<(Reading, ShownGauge)> {
+            let known = gauges
+                .iter()
+                .filter_map(|gauge| Some((Reading::find(&gauge.reading)?, gauge.clone())));
             known
                 .filter(|(reading, _)| resources.contains(&reading.resource()))
                 .collect()
@@ -837,6 +875,8 @@ mod tests {
         let gauge = |reading: &str, style| ShownGauge {
             reading: reading.into(),
             style,
+            width: GaugeWidth::Double,
+            new_row: true,
         };
         let settings = Settings {
             gauges: Gauges::Needle,

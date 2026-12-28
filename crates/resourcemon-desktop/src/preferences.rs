@@ -7,9 +7,11 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Button, CentralPanel, Context, CursorIcon, DragValue, Frame, Grid, Id, Key,
-    Layout, Margin, Panel, Rangef, Rect, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind,
-    TextEdit, TextureHandle, Ui, Vec2, ViewportId, vec2,
+    self, Align, Button, CentralPanel, Context, CursorIcon, DragValue, FontId, Frame, Grid, Id,
+    Key, Layout, Margin, Panel, Pos2, Rangef, Rect, RichText, Role, ScrollArea, Sense, Shape,
+    Stroke, StrokeKind, TextEdit, TextureHandle, Ui, Vec2, ViewportId, WidgetInfo, pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2,
 };
 use resourcemon_core::{
     DiskSample, History, MAX_PROGRAMS, MAX_TARGETS, Metric, NetworkSample, Rule, SortKey,
@@ -26,22 +28,22 @@ use crate::{
     background::Task,
     captures,
     chart::{Chart, ChartKind, Review, Titles},
-    dashboard::{NEXT_LIST, PREVIOUS_LIST},
+    dashboard::{NEXT_LIST, PREVIOUS_LIST, arrange, compact_room},
     dialog,
     fields::{self, choice, heading, note, select, toggle},
     finishes::{Frames, PALETTES},
     format,
     gallery::{Gallery, Outcome},
     palettes::{self, Colors, CustomPalette, MAX_PALETTES},
-    picture, pictures,
+    picture, pictures, rail,
     resources::{Devices, Resource},
     settings::{
-        self, ChartPalette, Gauges, MAX_GAUGES, Monitoring, NO_DISK, Settings, ShownGauge,
-        StartView, Theme,
+        self, ChartPalette, GaugeWidth, Gauges, MAX_GAUGES, Monitoring, NO_DISK, Settings,
+        ShownGauge, StartView, Theme,
     },
     styles::{Example, Styles},
     theme::{self, Palette},
-    tray,
+    title, tray,
     updates::Updates,
     widgets::{
         self, Check, Draw, announced, drawn_button, page_row, picture_button, tab, tinted,
@@ -1111,6 +1113,7 @@ impl Preferences {
         heading(ui, tr("Shown gauges"));
         let empty = SystemSample::default();
         let devices = Devices::new(&self.draft.monitoring, sample.unwrap_or(&empty));
+        rows_of_gauges(ui, &self.draft, &devices);
         let resources: Vec<Resource> = devices.shown().collect();
         let here = |reading: &Reading| resources.contains(&reading.resource());
         let own_styles = !self.draft.sync_gauges;
@@ -1122,8 +1125,9 @@ impl Preferences {
             .filter_map(|(at, gauge)| Some((at, Reading::find(&gauge.reading).filter(here)?)))
             .collect();
         let (mut swap, mut remove, mut browse) = (None, None, None);
+        let mut placed = None;
         // The buttons of a row, with its style where that is its own.
-        let buttons = if own_styles { 300.0 } else { 120.0 };
+        let buttons = if own_styles { 386.0 } else { 206.0 };
         let palette = theme::palette(ui);
         let mut dragging = false;
         for (row, (at, reading)) in rows.iter().enumerate() {
@@ -1180,6 +1184,12 @@ impl Preferences {
                     if button(last.is_some(), tf!("Move {name} up", name), pictures::up) {
                         swap = last.map(|last| (*at, last));
                     }
+                    let gauge = &gauges[*at];
+                    let (mut width, mut new_row) = (gauge.width, gauge.new_row);
+                    place_in_row(ui, &name, &mut width, &mut new_row, row == 0);
+                    if (width, new_row) != (gauge.width, gauge.new_row) {
+                        placed = Some((*at, width, new_row));
+                    }
                     if own_styles {
                         let style = gauges[*at].style;
                         let shown = match style {
@@ -1234,6 +1244,9 @@ impl Preferences {
             gauges.swap(one, other);
             // A quick drag passes more than one row.
             ui.ctx().request_repaint();
+        }
+        if let Some((at, width, new_row)) = placed {
+            (gauges[at].width, gauges[at].new_row) = (width, new_row);
         }
         if let Some(at) = remove {
             gauges.remove(at);
@@ -1837,6 +1850,92 @@ fn device(
             }
         });
     });
+}
+
+/// The buttons for the width of a gauge and for a new row, from right to left. The `first` one always begins a row.
+fn place_in_row(ui: &mut Ui, name: &str, width: &mut GaugeWidth, new_row: &mut bool, first: bool) {
+    let label = tf!("Begin a new row with {name}", name);
+    ui.add_enabled_ui(!first, |ui| {
+        let on = *new_row && !first;
+        let button = picture_button(ui, &label, pictures::new_row, [true, false, on]);
+        button.widget_info(|| WidgetInfo::selected(Role::CheckBox, !first, on, &label));
+        *new_row ^= button.clicked();
+    });
+    let label = format!("{}: {}", tf!("Width of {name}", name), tr(width.name()));
+    let draw = match width {
+        GaugeWidth::Normal => pictures::normal_width,
+        GaugeWidth::Double => pictures::double_width,
+        GaugeWidth::Row => pictures::whole_row,
+    };
+    let button = picture_button(ui, &label, draw, [true, true, *width != GaugeWidth::Normal]);
+    egui::Popup::menu(&button).show(|ui| {
+        for (one, name) in GaugeWidth::ALL {
+            ui.selectable_value(width, one, tr(name));
+        }
+    });
+}
+
+/// A picture of the rows that the gauges have in the main window, with their names.
+fn rows_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
+    const ROW: f32 = 30.0;
+    let design = &theme::finish(draft.theme, ui.visuals().dark_mode).design;
+    let room = if draft.compact {
+        vec2(draft.compact_width, compact_room(ui))
+    } else {
+        let window = Rect::from_min_size(Pos2::ZERO, Vec2::from(draft.window));
+        let rail = design.frames == Frames::Rail && design.blocks.is_some();
+        let beside = rail.then(|| rail::place(window)).flatten();
+        let area = beside.map_or(window, |(_, rest)| rest);
+        area.size() - vec2(0.0, title::HEIGHT)
+    };
+    let rows = arrange(draft, devices, design, room);
+    let high = arrange(draft, devices, design, vec2(room.x, f32::INFINITY));
+    let drawn = draft.drawn(devices);
+    let mut names = drawn.iter().map(|(reading, _)| reading.name(devices));
+    let named: Vec<Vec<String>> = rows
+        .iter()
+        .map(|row| names.by_ref().take(row.len()).collect())
+        .collect();
+
+    let palette = theme::palette(ui);
+    let size = vec2(ui.available_width(), ROW * rows.len() as f32);
+    let (area, response) = ui.allocate_exact_size(size, Sense::hover());
+    let spoken: Vec<String> = named.iter().map(|row| row.join(", ")).collect();
+    let spoken = tf!("Rows of gauges: {rows}", rows = spoken.join("; "));
+    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, &spoken));
+    let mut top = area.top();
+    for (parts, names) in rows.iter().zip(&named) {
+        let mut left = area.left();
+        for (part, name) in parts.iter().zip(names) {
+            let size = vec2(area.width() * part, ROW);
+            let tile = Rect::from_min_size(pos2(left, top), size).shrink(2.0);
+            left += size.x;
+            let line = Stroke::new(1.0, palette.border);
+            let painter = ui.painter();
+            painter.rect(
+                tile,
+                palette.corners(4),
+                palette.control,
+                line,
+                StrokeKind::Inside,
+            );
+            let mut text = LayoutJob::simple_singleline(
+                name.clone(),
+                FontId::proportional(12.0),
+                palette.text,
+            );
+            text.wrap = TextWrapping::truncate_at_width(tile.width() - 10.0);
+            let text = painter.layout_job(text);
+            painter.galley(tile.center() - text.size() / 2.0, text, palette.text);
+        }
+        top += ROW;
+    }
+    if rows != high {
+        let about = tr(
+            "There is no room for these rows now. Until there is, the gauges arrange themselves.",
+        );
+        note(ui, about);
+    }
 }
 
 /// The style of the gauges, to choose.

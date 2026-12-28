@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gauge layouts, a mockup</title>
+<!-- Goes with docs/adr/0015-gauge-layouts.md. place() has the rules of the design; the rest only draws. -->
+<style>
+  @font-face { font-family: Saira; src: url(../../crates/resourcemon-desktop/assets/fonts/SairaSemiCondensed-Regular.ttf); }
+  @font-face { font-family: Exo; src: url(../../crates/resourcemon-desktop/assets/fonts/Exo2.ttf); }
+  @font-face { font-family: Oxanium; src: url(../../crates/resourcemon-desktop/assets/fonts/Oxanium.ttf); }
+  @font-face { font-family: Antonio; src: url(../../crates/resourcemon-desktop/assets/fonts/Antonio.ttf); }
+  @font-face { font-family: ShareTech; src: url(../../crates/resourcemon-desktop/assets/fonts/ShareTechMono-Regular.ttf); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e4e8ec; color: #1d2730; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  main { display: grid; grid-template-columns: 400px minmax(0, 1fr); min-height: 100vh; }
+  aside { background: #fff; border-right: 1px solid #c6cfd8; padding: 20px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 14px; margin: 20px 0 6px; }
+  p { margin: 0 0 8px; color: #4b5a68; }
+  .set { display: flex; flex-wrap: wrap; gap: 4px; }
+  button, select { font: inherit; color: inherit; background: #f1f4f7; border: 1px solid #c6cfd8; border-radius: 4px; padding: 3px 9px; min-height: 28px; cursor: pointer; }
+  button:hover { background: #e2e8ee; }
+  button[aria-pressed=true] { background: #1469b5; border-color: #1469b5; color: #fff; }
+  button:disabled { opacity: .4; cursor: default; }
+  :focus-visible { outline: 2px solid #1469b5; outline-offset: 2px; }
+  li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; align-items: center; padding: 5px 0; border-bottom: 1px solid #e4e8ec; }
+  ol { list-style: none; margin: 0; padding: 0; }
+  li button { padding: 2px 7px; }
+  li.starts { border-top: 2px solid #1469b5; }
+  section { padding: 20px; min-width: 0; }
+  #note { min-height: 22px; margin: 0 0 10px; color: #1d2730; }
+  svg { display: block; max-width: 100%; height: auto; box-shadow: 0 6px 24px #0003; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } section { order: -1; } }
+</style>
+<main>
+  <aside>
+    <h1>Gauge layouts</h1>
+    <p>A mockup with made-up readings. The controls stand for those in Preferences.</p>
+    <h2>Examples</h2><div class="set" id="examples"></div>
+    <h2>Theme</h2><div class="set" id="theme"></div>
+    <h2>Position of the gauges</h2><div class="set" id="side"></div>
+    <h2>Shown gauges</h2>
+    <ol id="list"></ol>
+    <h2>Window</h2><div class="set" id="window"></div>
+  </aside>
+  <section><p id="note" role="status"></p><div id="picture"></div></section>
+</main>
+<script>
+// Colors, fonts, frames and gauges from finishes.rs. `side` and `lead` are what this design adds to a theme.
+const THEMES = {
+  dark: { name: 'Dark', bg: '#15191E', raised: '#20262D', chrome: '#30343B', head: '#252A31', text: '#EDF2F6', weak: '#B3BDC8', line: '#35404B', track: '#35404B', accent: '#73FF35', font: 'Segoe UI', gauge: 'bowl', frame: 'none', colors: ['#73FF35', '#4285FF', '#FF773D', '#9B4DCA', '#00F0C8', '#FFD044', '#A18CFF'] },
+  porcelain: { name: 'Porcelain', bg: '#F5F2EB', raised: '#FFFEFA', chrome: '#E8E2D8', head: '#EEE9E0', text: '#242B31', weak: '#59636A', line: '#CCC5B9', track: '#D5D0C7', accent: '#365F85', font: 'Segoe UI', gauge: 'orbit', frame: 'none', colors: ['#006C96', '#6745A5', '#9E4810', '#A02E62', '#08765C', '#776600', '#8C3A9B'] },
+  orbital: { name: 'Orbital', bg: '#0B1013', raised: '#243138', chrome: '#182126', head: '#141C21', text: '#E3E9EA', weak: '#9FB0B7', line: '#2D3A40', track: '#3A4A51', accent: '#FFA04A', font: 'Saira', gauge: 'orbit', frame: 'cut', side: 'left', colors: ['#FFA04A', '#8CCBE0', '#E58FB0', '#5FC7AE', '#F0EBDD', '#CDB67E', '#C9A2F0'] },
+  helix: { name: 'Helix', bg: '#071728', raised: '#12304A', chrome: '#12293C', head: '#0D2338', text: '#DDEEF8', weak: '#A9C6DC', line: '#1F4361', track: '#1D3C5A', accent: '#7FE6FF', font: 'Exo', gauge: 'rings', frame: 'brackets', side: 'right', colors: ['#7FE6FF', '#6FA8FF', '#FFC85A', '#58E0BC', '#EDF8FF', '#BBA8FF', '#FF9E8A'] },
+  photon: { name: 'Photon', bg: '#000000', raised: '#071820', chrome: '#071820', head: '#04090D', text: '#DCEDF4', weak: '#8FAAB8', line: '#1E3542', track: '#1E3542', accent: '#19E3FF', font: 'Oxanium', gauge: 'trail', frame: 'edge', lead: 'full', colors: ['#19E3FF', '#4C93FF', '#FF8A2B', '#F4FCFF', '#CB86FF', '#FFD84D', '#FF7FA8'] },
+  lcars: { name: 'LCARS', bg: '#000000', raised: '#241E2C', chrome: '#1C1822', head: '#000000', text: '#F3E9DC', weak: '#B9ADC4', line: '#3A3442', track: '#2E2935', accent: '#FF9A3C', font: 'Antonio', gauge: 'blocks', frame: 'rail', blocks: ['#CBA2F0', '#9DB4FF', '#FFCF87', '#EE8278'], colors: ['#FF9A3C', '#9DB4FF', '#FFCF87', '#CBA2F0', '#7FD6C9', '#EE8278', '#FFF4E2'] },
+  phosphor: { name: 'Phosphor', bg: '#031008', raised: '#06200F', chrome: '#031008', head: '#031008', text: '#B6FFC4', weak: '#27B553', line: '#125C2B', track: '#125C2B', accent: '#3DFF74', font: 'ShareTech', gauge: 'geiger', frame: 'wrapped', side: 'bottom', colors: ['#B6FFC4', '#3DFF74', '#7DDC93', '#27B553', '#38B05E', '#5FC27A', '#D8FFB0'] },
+  storm: { name: 'Solar Storm', bg: '#0C0616', raised: '#1D0E2A', chrome: '#0C0616', head: '#0C0616', text: '#FBEFF8', weak: '#D3B8D2', line: '#4A2A58', track: '#55396A', accent: '#FF85CB', font: 'Exo', gauge: 'bowl', frame: 'none', colors: ['#FF85CB', '#FFF0FA', '#FFBE70', '#7CCBFF', '#7CF2B0', '#C4AEC4', '#FFE08A'] },
+};
+const READINGS = {
+  cpu: ['CPU', .175, 1, '17.5%', '5.48 GHz · 67 °C', 0], memory: ['Memory', .795, .8, '79.5%', '99.9 / 125.6 GiB', 1],
+  c: ['Disk (C:)', .05, .3, '1.3%', '155 KB/s · 51 °C', 2], d: ['Disk (D:)', .03, .15, '1.0%', '4.1 KB/s · 51 °C', 5],
+  network: ['Network', .1, .55, '↓11.1 KB/s', '↑4.7 KB/s', 3], gpu: ['GPU', .21, .6, '21.0%', '712 MHz · 41 °C', 4],
+  heat: ['CPU temp', .67, .8, '67 °C', 'Peak 80 °C', 6], video: ['GPU memory', .42, .5, '42.0%', '6.7 / 16.0 GiB', 4],
+};
+const SIZES = [['normal', '1'], ['wide', '2'], ['full', 'Row']];
+const SIDES = ['theme', 'top', 'bottom', 'left', 'right'];
+const WINDOWS = { usual: ['1000 × 860', 1000, 860], small: ['600 × 480', 600, 480], large: ['1500 × 900', 1500, 900], strip: ['Compact strip', 1000, 0], column: ['Compact column', 200, 0] };
+const plain = keys => keys.split(' ').map(key => ({ key, size: 'normal', breaks: false, line: false }));
+const six = () => plain('cpu memory c d network gpu');
+const change = (gauges, changes) => gauges.map((gauge, at) => ({ ...gauge, ...changes[at] }));
+const EXAMPLES = {
+  'As today': () => ({ theme: 'dark', side: 'top', window: 'usual', gauges: six() }),
+  'Hero row': () => ({ theme: 'dark', side: 'top', window: 'usual', gauges: change(plain('cpu gpu memory c network'), { 0: { size: 'full', line: true } }) }),
+  '2 + 4': () => ({ theme: 'porcelain', side: 'top', window: 'usual', gauges: change(plain('cpu gpu memory c d network'), { 0: { line: true }, 1: { line: true }, 2: { breaks: true } }) }),
+  'Orbital': () => ({ theme: 'orbital', side: 'theme', window: 'usual', gauges: six() }),
+  'Helix': () => ({ theme: 'helix', side: 'theme', window: 'usual', gauges: six() }),
+  'Photon': () => ({ theme: 'photon', side: 'theme', window: 'usual', gauges: six() }),
+  'Phosphor': () => ({ theme: 'phosphor', side: 'theme', window: 'usual', gauges: six() }),
+  'LCARS, left': () => ({ theme: 'lcars', side: 'left', window: 'usual', gauges: six() }),
+};
+
+// ---- The rules ----
+const COLUMN = 172, LISTS = 200, LEAST_WIDTH = 600, HANDLE = 10;
+const MOST = 140; // The most height that a gauge of a column takes.
+
+/** As gauges_in_row in dashboard.rs. */
+function fits(width, least) { return least ? Math.floor(width / least) : Math.max(6, Math.floor(width / 150)); }
+
+/** Cells of a strip as [x, y, width], in the order of the gauges, and the number of rows. */
+function strip(gauges, width, least, own) {
+  const fit = fits(width, least);
+  if (!own) {
+    const columns = Math.max(1, Math.ceil(gauges.length / (gauges.length > fit ? 2 : 1)));
+    return { rows: Math.ceil(gauges.length / columns), cells: gauges.map((_, at) => [at % columns * width / columns, Math.floor(at / columns), width / columns]) };
+  }
+  const rows = [[]];
+  let used = 0;
+  for (const gauge of gauges) {
+    const units = gauge.size === 'full' ? fit : gauge.size === 'wide' ? 2 : 1;
+    if (rows.at(-1).length && (gauge.breaks || used + units > fit)) { rows.push([]); used = 0; }
+    rows.at(-1).push(units);
+    used += units;
+  }
+  const cells = rows.flatMap((row, y) => {
+    const sum = row.reduce((a, b) => a + b);
+    let x = 0;
+    return row.map(units => { const cell = [x, y, width * units / sum]; x += cell[2]; return cell; });
+  });
+  return { rows: rows.length, cells };
+}
+
+/** Where the gauges are in an area, and what they leave of it. `blocks` is the width of those of LCARS, if they show. */
+function place(gauges, theme, chosen, width, height, high, least, blocks = 0) {
+  let own = gauges.some(gauge => gauge.size !== 'normal' || gauge.breaks);
+  let side = chosen === 'theme' ? theme.side || 'top' : chosen;
+  let note = '';
+  if (chosen === 'theme' && theme.lead && !own) {
+    gauges = change(gauges, { 0: { size: theme.lead } });
+    own = true;
+  }
+  if (side === 'left' || side === 'right') {
+    for (const columns of [1, 2]) {
+      const rows = Math.ceil(gauges.length / columns);
+      if (width - blocks - columns * COLUMN < LEAST_WIDTH || rows * high > height) continue;
+      const tall = Math.min(MOST, height / rows), wide = columns * COLUMN;
+      const left = side === 'left' ? 0 : width - wide;
+      return { side, note: columns === 2 ? 'Two columns, as one is not high enough.' : '',
+        cells: gauges.map((_, at) => [left + at % columns * COLUMN, Math.floor(at / columns) * tall, COLUMN, tall]),
+        area: [left, 0, wide, height], rest: [side === 'left' ? wide : 0, 0, width - wide, height] };
+    }
+    note = 'No room for a column, so the gauges are at the top.';
+    side = 'top';
+  }
+  width -= blocks;
+  let found = strip(gauges, width, least, own);
+  if (own && found.rows * high + HANDLE > height - LISTS) {
+    note += ' No room for the rows of your own, so they are automatic.';
+    found = strip(gauges, width, least, false);
+  }
+  const tall = found.rows * high + HANDLE, top = side === 'bottom' ? height - tall : 0;
+  return { side, note, cells: found.cells.map(([x, y, wide]) => [x, top + (side === 'bottom' ? HANDLE : 0) + y * high, wide, high]),
+    area: [0, top, width, tall], rest: [0, side === 'bottom' ? 0 : tall, width, height - tall] };
+}
+
+// ---- Drawing ----
+const box = (x, y, w, h, fill, more = '') => `<rect x="${x}" y="${y}" width="${Math.max(0, w)}" height="${Math.max(0, h)}" fill="${fill}" ${more}/>`;
+const text = (x, y, size, color, words, more = '') => `<text x="${x}" y="${y}" font-size="${size}" fill="${color}" ${more}>${words}</text>`;
+const path = (d, color, width, more = '') => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" ${more}/>`;
+const END = 'text-anchor="end"', MIDDLE = 'text-anchor="middle"';
+/** An arc over `sweep` degrees whose gap is at the bottom. */
+function arc(cx, cy, r, part, sweep, color, width, more = '') {
+  const at = p => { const a = (90 + (360 - sweep) / 2 + sweep * p) * Math.PI / 180; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; };
+  const [a, b] = [at(0), at(Math.max(.001, part))];
+  return path(`M${a} A${r} ${r} 0 ${sweep * part > 180 ? 1 : 0} 1 ${b}`, color, width, more);
+}
+function wave(seed, count, level, peak) {
+  return Array.from({ length: count }, (_, i) => {
+    const noise = Math.sin(i * 127.1 + seed * 311.7) * 43758.5453;
+    const calm = level + (level > .6 ? .008 : .07) * (noise - Math.floor(noise) - .4);
+    const burst = Math.exp(-(((i / count - .3 - seed * .07) / .03) ** 2)) * (peak - level);
+    return Math.min(1, Math.max(.01, calm + burst));
+  });
+}
+const line = (x, y, w, h, values) => 'M' + values.map((v, i) => `${(x + w * i / (values.length - 1)).toFixed(1)} ${(y + h * (1 - v)).toFixed(1)}`).join('L');
+
+function gauge(theme, one, [x, y, w, h]) {
+  const [name, value, peak, now, detail, index] = READINGS[one.key];
+  const color = theme.colors[index], style = one.line ? 'line' : theme.gauge;
+  const drawn = style === 'rings' ? 116 : 98;
+  let out = '';
+  if (theme.frame === 'cut') out += `<path d="M${x + 3} ${y + 2}H${x + w - 13}l10 10V${y + h - 2}H${x + 13}l-10 -10Z" fill="${theme.head}" stroke="${theme.line}"/>`;
+  if (theme.frame === 'wrapped') out += box(x + 3.5, y + 2.5, w - 7, h - 5, 'none', `stroke="${theme.line}"`);
+  const mx = { cut: 12, wrapped: 12, edge: 10 }[theme.frame] || 9;
+  const l = x + mx, r = x + w - mx, t = y + (h - drawn) / 2, c = (l + r) / 2;
+  if (style === 'trail') {
+    const area = [x + 6, t - 1, w - 12, drawn + 2], round = 2 * (area[2] + area[3]);
+    const frame = `M${area[0]} ${area[1] + area[3]}h${area[2]}v${-area[3]}h${-area[2]}Z`;
+    out += path(frame, theme.track, 1) + path(frame, color, 6, `opacity=".25" stroke-dasharray="${round * value} ${round}"`) + path(frame, color, 2, `stroke-dasharray="${round * value} ${round}"`);
+  }
+  const indent = style === 'blocks' ? 30 : style === 'trail' ? 6 : 0;
+  out += text(l + indent, t + 14, 14, color, name);
+  if (w >= 150) out += text(r - (style === 'trail' ? 6 : 0), t + 14, 11, theme.weak, '⌃ ' + Math.round(peak * 100) + '%', END);
+  // Numbers shrink to the room beside a drawing, as fitted() in gauges.rs does it.
+  const room = r - l - ({ orbit: 74, geiger: 66 }[style] || indent);
+  const big = (at, down, size, more = '') => text(at, t + down, Math.min(size, room / now.length * 1.75), theme.text, now, more);
+  if (style === 'line') {
+    const values = wave(index, Math.max(30, Math.round(w / 9)), value, peak), top = t + 48, high = 46;
+    const curve = line(l, top, r - l, high, values);
+    out += big(l, 40, 24) + (w > 300 ? text(r, t + 40, 12, theme.weak, detail, END) : '');
+    out += `<path d="${curve}L${r} ${top + high}L${l} ${top + high}Z" fill="${color}" opacity=".18"/>` + path(curve, color, 1.8) + path(`M${l} ${top + high}H${r}`, theme.track, 1);
+  } else if (style === 'orbit') {
+    out += arc(l + 32, t + 54, 25, 1, 270, theme.track, 1) + arc(l + 32, t + 54, 25, value, 270, color, 3.5, 'stroke-linecap="round"') + big(l + 74, 60, 27) + text(l, t + 95, 12, theme.text, detail);
+  } else if (style === 'rings') {
+    out += arc(c, t + 66, 40, 1, 270, theme.track, 5) + arc(c, t + 66, 40, value, 270, color, 5, 'stroke-linecap="round"') + arc(c, t + 66, 31, 1, 270, color, 6, 'stroke-dasharray="1.5 3" opacity=".5"') + text(c, t + 72, now.length > 6 ? 11 : 17, theme.text, now, MIDDLE) + text(c, t + 113, 11, theme.weak, detail, MIDDLE);
+  } else if (style === 'geiger') {
+    out += arc(l + 31, t + 66, 28, 1, 170, theme.track, 8, 'stroke-dasharray="1.5 3"') + arc(l + 31, t + 66, 28, value, 170, color, 8, 'stroke-dasharray="1.5 3"');
+    const a = Math.PI * (1 - value);
+    out += path(`M${l + 31} ${t + 66}l${26 * Math.cos(a)} ${-26 * Math.sin(a)}`, theme.text, 2) + `<circle cx="${l + 31}" cy="${t + 66}" r="3.5" fill="${theme.text}"/>` + big(r, 63, 27, END) + text(l, t + 94, 12, theme.text, detail);
+  } else if (style === 'blocks') {
+    for (let i = 0; i < 14; i++) out += box(l, t + 98 - (i + 1) * 7.1, 22, 5.1, i < Math.ceil(value * 14) ? color : i === Math.ceil(peak * 14) - 1 ? theme.text : theme.track);
+    out += text(l + 30, t + 48, Math.min(28, room / now.length * 2.4), color, now) + text(l + 30, t + 70, 13, theme.text, detail);
+  } else if (style === 'trail') {
+    out += big(l + 6, 47, 27) + text(l + 6, t + 72, 13, theme.text, detail);
+  } else {
+    out += arc(c, t + 68, 42, 1, 200, theme.track, 8) + arc(c, t + 68, 42, value, 200, color, 8) + text(c, t + 66, now.length > 6 ? 13 : 20, color, now, MIDDLE) + text(c, t + 95, 12, theme.text, detail, MIDDLE);
+  }
+  return out;
+}
+
+function panel(theme, [x, y, w, h]) {
+  if (theme.frame === 'cut') return `<path d="M${x + 8} ${y}H${x + w - 20}l12 12V${y + h - 5}H${x + 20}l-12 -12Z" fill="${theme.head}" stroke="${theme.line}"/>`;
+  if (theme.frame === 'brackets') {
+    const [l, r, b] = [x + 8, x + w - 8, y + h - 6];
+    return path(`M${l} ${y + 12}V${y}h12M${r - 12} ${y}h12v12M${r} ${b - 12}v12h-12M${l + 12} ${b}h-12v-12`, theme.accent, 1.5);
+  }
+  return path(`M${x} ${y + .5}H${x + w}`, theme.frame === 'edge' ? theme.accent : theme.line, theme.frame === 'edge' ? 2 : 1);
+}
+
+function chart(theme, area, shown) {
+  const [x, y, w, h] = area;
+  let out = panel(theme, area) + text(x + 18, y + 26, 15, theme.text, 'Chart') + box(x + 66, y + 8, 120, 26, theme.raised, 'rx="3"') + text(x + 76, y + 26, 13, theme.text, 'Overlay');
+  out += text(x + w - 20, y + 26, 13, theme.weak, w > 420 ? 'History · Auto captures · Ask AI' : 'History', END);
+  const [l, t, wide, high] = [x + 48, y + 50, w - 68, h - 78];
+  if (high < 20) return out;
+  for (const part of [0, .5, 1]) out += path(`M${l} ${t + high * part}h${wide}`, theme.line, 1) + text(l - 6, t + high * part + 4, 11, theme.weak, 100 - part * 100 + '%', END);
+  for (const { key } of shown.slice().reverse()) {
+    const [, value, peak, , , index] = READINGS[key];
+    out += path(line(l, t, wide, high, wave(index, 90, value, peak)), theme.colors[index], 1.6);
+  }
+  return out + text(l, y + h - 10, 11, theme.weak, '2 min ago');
+}
+
+function lists(theme, area) {
+  const [x, y, w, h] = area, columns = w > 560 ? ['CPU', 'Memory', 'GPU', 'Disk'] : ['CPU', 'Memory'];
+  let out = panel(theme, area) + text(x + 18, y + 25, 14, theme.text, 'Processes', 'font-weight="600"') + path(`M${x + 18} ${y + 35}h66`, theme.accent, 2) + text(x + 106, y + 25, 14, theme.weak, w > 560 ? 'Services &#160; Connections &#160; Usage &#160; Startup apps' : 'Services');
+  const rows = [['Browser', '4.1%', '2.3 GiB', '3.0%', '0.1 MB/s'], ['Editor', '2.8%', '1.1 GiB', '0.4%', '0'], ['Sync', '1.2%', '310 MiB', '0', '1.4 MB/s'], ['Terminal', '0.6%', '96 MiB', '0.2%', '0'], ['Music', '0.3%', '240 MiB', '0.1%', '0'], ['Mail', '0.2%', '410 MiB', '0', '0'], ['Search', '0.1%', '180 MiB', '0', '0']];
+  [['Name', ...columns], ...rows].forEach((row, at) => {
+    const base = y + 58 + at * 30;
+    if (base > y + h - 10) return;
+    out += text(x + 18, base, 13, at ? theme.text : theme.weak, row[0]) + path(`M${x + 14} ${base + 9}h${w - 28}`, theme.line, .6);
+    columns.forEach((_, i) => { out += text(x + w - 24 - (columns.length - 1 - i) * 92, base, 13, at ? theme.text : theme.weak, row[i + 1], END); });
+  });
+  return out;
+}
+
+function draw(state) {
+  const theme = THEMES[state.theme], [, width, full] = WINDOWS[state.window], compact = full === 0;
+  const high = (theme.gauge === 'rings' ? 116 : 98) + ({ cut: 18, wrapped: 18, edge: 14 }[theme.frame] || 8);
+  const roomy = ['orbit', 'geiger'].includes(theme.gauge) ? 154 : 0, count = state.gauges.length;
+  let found;
+  if (state.window === 'column') {
+    found = { note: 'The menus are behind one button, as there is no room for them.', cells: state.gauges.map((_, at) => [0, at * high, width, high]), area: [0, 0, width, count * high] };
+  } else if (compact) {
+    found = place(state.gauges, theme, state.side === 'theme' ? 'theme' : 'top', width, 1e5, high, roomy);
+    if (found.side !== 'top') found = place(state.gauges, theme, 'top', width, 1e5, high, roomy);
+  }
+  const height = compact ? found.area[3] + 36 : full;
+  const rail = theme.frame === 'rail' && width >= 860 && !compact ? 124 : 0;
+  found ||= place(state.gauges, theme, state.side, width, height - 36, high, roomy, rail);
+  // A column is outside the blocks, which stay beside the chart and the lists that they are for.
+  const beside = ['left', 'right'].includes(found.side), shift = beside ? 0 : rail;
+  const move = ([x, y, ...size]) => [x + shift, y + 36, ...size];
+  let out = box(0, 0, width, height, theme.bg) + box(0, 0, width, 36, theme.chrome);
+  out += text(14, 23, 14, theme.text, width < 300 ? '☰' : 'ResourceMon', 'font-weight="600"') + (width < 300 ? '' : text(118, 23, 14, theme.text, 'File &#160; View &#160; Tools &#160; Help')) + text(width - 16, 23, 13, theme.weak, '– &#160; □ &#160; ✕', END);
+  let rest = found.rest && move(found.rest);
+  if (rail) {
+    out += `<g transform="translate(${beside ? rest[0] : 0})">`;
+    if (beside) rest = [rest[0] + rail, rest[1], rest[2] - rail, rest[3]];
+    const bands = found.side === 'top';
+    const from = bands ? rest[1] + 32 : 40;
+    if (bands) {
+      const [a, b, c] = theme.blocks, bottom = rest[1];
+      out += box(8, 36, 112, 50, b) + box(8, 90, 112, bottom - 118, c) + `<path d="M8 ${bottom - 24}H120V${bottom - 2}q0 6 8 6H${width - 8}v12H36Q8 ${bottom + 16} 8 ${bottom - 8}Z" fill="${a}"/><path d="M${width - 8} ${bottom + 20}H36Q8 ${bottom + 20} 8 ${bottom + 44}v10H120v-14q0 -8 8 -8H${width - 8}Z" fill="${theme.accent}"/>`;
+      rest = [rest[0], bottom + 32, rest[2], rest[3] - 32];
+    }
+    const top = bands ? from + 26 : from, pitch = (height - top - 6) / 6;
+    ['2m', '10m', '30m', 'Pause', 'Processes', 'Services'].forEach((name, at) => {
+      out += box(8, top + at * pitch, 112, pitch - 4, at === 0 ? '#FFF4E2' : at === 4 ? theme.accent : theme.blocks[at % 4], at === 0 && !bands ? 'rx="14"' : '') + text(112, top + (at + 1) * pitch - 12, 14, '#000', name, END);
+    });
+    out += '</g>';
+  }
+  found.cells.forEach((cell, at) => {
+    const [x, y, w, h] = move(cell);
+    if (theme.frame === 'none') out += (cell[0] > found.area[0] ? path(`M${x + .5} ${y}v${h}`, theme.line, 1) : '') + (cell[1] > found.area[1] + HANDLE ? path(`M${x} ${y + .5}h${w}`, theme.line, 1) : '');
+    out += gauge(theme, state.gauges[at], [x, y, w, h]);
+  });
+  if (!compact) {
+    const [ax, ay, aw, ah] = move(found.area), [x, y, w, h] = rest;
+    if (found.side === 'top' || found.side === 'bottom') out += box(ax + aw / 2 - 16, found.side === 'top' ? ay + ah - 7 : ay + 4, 32, 3, theme.weak, 'rx="1.5"');
+    else if (theme.frame === 'none') out += path(`M${found.side === 'left' ? ax + aw : ax} ${ay}v${ah}`, theme.line, 1);
+    // One of the two alone in a low window, as BOTH in dashboard.rs says.
+    const share = h < 360 ? 0 : Math.max(190, Math.min(h - 200, h / 2.25));
+    if (share) out += chart(theme, [x, y, w, share], state.gauges);
+    out += lists(theme, [x, y + share + (share ? 8 : 0), w, h - share - (share ? 8 : 0)]);
+  }
+  return { note: found.note.trim(), picture: `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="ResourceMon in the theme ${theme.name}" font-family="${theme.font}, Segoe UI, sans-serif">${out}</svg>` };
+}
+
+// ---- The controls ----
+const $ = id => document.getElementById(id);
+const start = new URLSearchParams(location.hash.slice(1));
+let state = (EXAMPLES[start.get('example')] || EXAMPLES['Orbital'])();
+for (const key of ['theme', 'side', 'window']) if (start.get(key)) state[key] = start.get(key);
+
+function buttons(id, all, isOn, choose) {
+  $(id).replaceChildren(...all.map(([key, name]) => {
+    const button = document.createElement('button');
+    button.textContent = name;
+    if (isOn) button.setAttribute('aria-pressed', isOn(key));
+    button.onclick = () => { choose(key); show(); $(id).querySelectorAll('button')[all.findIndex(([one]) => one === key)].focus(); };
+    return button;
+  }));
+}
+
+function show() {
+  const theme = THEMES[state.theme], name = side => side[0].toUpperCase() + side.slice(1);
+  buttons('examples', Object.keys(EXAMPLES).map(key => [key, key]), null, key => { state = EXAMPLES[key](); });
+  buttons('theme', Object.entries(THEMES).map(([key, one]) => [key, one.name]), key => key === state.theme, key => { state.theme = key; });
+  buttons('side', SIDES.map(side => [side, side === 'theme' ? `${name(theme.side || 'top')} (theme default)` : name(side)]), key => key === state.side, key => { state.side = key; });
+  buttons('window', Object.entries(WINDOWS).map(([key, [label]]) => [key, label]), key => key === state.window, key => { state.window = key; });
+  $('list').replaceChildren(...state.gauges.map((one, at) => {
+    const row = document.createElement('li'), label = READINGS[one.key][0];
+    if (one.breaks && at) row.className = 'starts';
+    const part = (all) => {
+      const group = document.createElement('div');
+      group.className = 'set';
+      group.append(...all.map(([words, title, on, act, off]) => {
+        const button = document.createElement('button');
+        button.textContent = words;
+        button.title = title;
+        button.setAttribute('aria-label', `${label}: ${title}`);
+        if (on !== null) button.setAttribute('aria-pressed', on);
+        button.disabled = !!off;
+        button.onclick = () => { act(); show(); };
+        return button;
+      }));
+      return group;
+    };
+    const swap = to => () => { [state.gauges[at], state.gauges[to]] = [state.gauges[to], state.gauges[at]]; };
+    row.append(label,
+      part([...SIZES.map(([size, words]) => [words, { normal: 'Normal width', wide: 'Double width', full: 'A row of its own' }[size], one.size === size, () => { one.size = size; }]),
+        ['↵', 'Begins a new row', one.breaks, () => { one.breaks = !one.breaks; }, at === 0]]),
+      part([['∿', 'History line', one.line, () => { one.line = !one.line; }], ['↑', 'Move up', null, swap(at - 1), at === 0], ['↓', 'Move down', null, swap(at + 1), at === state.gauges.length - 1]]));
+    return row;
+  }));
+  const more = document.createElement('li'), left = Object.keys(READINGS).filter(key => !state.gauges.some(one => one.key === key));
+  const add = document.createElement('button');
+  add.textContent = left.length ? `Add ${READINGS[left[0]][0]}` : 'Remove the last';
+  add.onclick = () => { left.length ? state.gauges.push(...plain(left[0])) : state.gauges.pop(); show(); };
+  more.append(add);
+  $('list').append(more);
+  const { note, picture } = draw(state);
+  $('note').textContent = note || 'Everything fits as chosen.';
+  $('picture').innerHTML = picture;
+}
+
+// The rules at the usual size, the least one and with the most gauges.
+{
+  const at = (gauges, theme, side, w, h) => place(gauges, THEMES[theme], side, w, h, 106, 0);
+  const twelve = [...six(), ...six()];
+  console.assert(at(six(), 'dark', 'theme', 1000, 824).cells.every(cell => cell[1] === 0), 'six gauges stay in one row');
+  console.assert(at(six(), 'orbital', 'theme', 1000, 824).side === 'left', 'the theme chooses the side');
+  console.assert(at(six(), 'orbital', 'top', 1000, 824).side === 'top', 'the user wins over the theme');
+  console.assert(at(six(), 'orbital', 'theme', 600, 444).side === 'top', 'a small window has no column');
+  console.assert(at(twelve, 'dark', 'left', 1000, 824).area[2] === 344, 'twelve gauges need two columns');
+  console.assert(at(six(), 'photon', 'theme', 1000, 824).cells[0][2] === 1000, 'the first gauge of Photon has a row');
+  console.assert(at(change(six(), { 1: { breaks: true }, 2: { breaks: true } }), 'dark', 'top', 600, 444).cells[5][1] === 0, 'too many rows become automatic');
+  document.fonts.ready.then(show);
+}
+show();
+</script>
+</html>

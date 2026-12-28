@@ -1,0 +1,113 @@
+# 0015: Layouts for the gauges, which a theme can suggest
+
+Status: proposed, 27 December 2026. Step 1 below is built: widths, new rows and the picture in Preferences. The rest is not. Try all
+of it in the [mockup](../design/gauge-layouts.html), which follows the rules below: open the file in a browser.
+
+## Context
+
+The user chooses which gauges there are, in which order and in which style. Where they go is fixed: a strip at the top, all as
+wide as each other, in at most two rows. So every setup has the same outline, and so has every theme, however different its colors
+and gauges are.
+
+## Decision
+
+### What the user chooses
+
+| Setting | Values | Key |
+| --- | --- | --- |
+| Position of the gauges | Theme default, Top, Bottom, Left, Right | `gauge_side` |
+| Width of a gauge | Normal, Twice as wide, A row of its own | `width` of a gauge |
+| Begins a new row | on or off | `new_row` of a gauge |
+| Shape of the compact view | Strip, Column | `compact_shape` |
+
+There is no free canvas. Gauges keep an order, and rows are filled from it, so nothing can overlap or be lost outside the window.
+
+### Rules for a strip, at the top or at the bottom
+
+1. Without a width or a row of the user, everything is as it is now, to the pixel. `gauges_in_row` stays for that.
+2. Otherwise a gauge counts as one unit, or as two if it is double. A row is full at the number of gauges that fit beside each
+   other today, and the gauges in it share its whole width by their units.
+3. If the rows, with their details if those are open, leave less than 200 points for the rest of the window, they are automatic
+   until it is higher. The settings stay. In the compact view, the height of the screen counts instead of that of the window.
+4. At the bottom, the handle for the details is above the gauges and opens upward.
+
+### Rules for a column, at the left or at the right
+
+1. It is 172 points wide, which leaves room for every style in every kind of frame. Every gauge has the same size there.
+2. The gauges share the height, up to 140 points each. The drawings keep their height of 98 or 116 points, in the middle.
+3. If they are too many for one column, there are two. All 12 fit in a window of the usual size, but not beside the blocks
+   of LCARS, which need 1,068 points.
+4. The chart and the lists keep at least 600 points, the least width of the window today. Where that or the height is not enough,
+   also because Ask AI is open, the gauges are at the top until there is room.
+5. The details have no place in a column. The hint of each gauge has some of them. For all of them, choose Top or Bottom.
+
+### What a theme adds
+
+`Design` gets an `arrangement`: a side, and the width of the first gauge. As with `gauges`, it is only a default, and every layout
+works in every theme. High contrast has the plain one.
+
+| Theme | Arrangement | Why |
+| --- | --- | --- |
+| Orbital | Left | A bank of instruments. The panels with cut corners stack well |
+| Helix | Right | Its rings are the highest style. In a column they cost the chart no height |
+| Photon | Top, with the first gauge in a row of its own | The light runs around the whole width of the window |
+| Phosphor, Phosphor Amber | Bottom | The status line of a terminal |
+| LCARS | Top | Its bands turn between the gauges and the chart |
+| All others | Top | As now |
+
+- The width that a theme gives the first gauge counts only while Position is "Theme default" and no gauge has a width or a row of
+  the user.
+- The setting names what it stands for, such as "Left (theme default)", as the gauge style does.
+- **An update moves nothing.** Settings without `gauge_side` are read as Top. New settings begin with "Theme default".
+
+Frames follow the side:
+
+| Frames | In a column |
+| --- | --- |
+| None | The lines between gauges are level, and one upright line parts the column from the rest |
+| Cut, Wrapped | The same panels above each other |
+| Brackets, Edge | Only around or above the chart and the lists, as now |
+| Rail (LCARS) | The blocks stay beside the chart and the lists that they are for, so the column is outside them. The bands show only with the gauges at the top |
+
+### Where it is chosen
+
+- **Preferences, Gauges**: Position is above "Shown gauges". Each gauge in that list gets its width and "Begins a new row". A small
+  picture above the list shows the result, drawn by the same rules, because the main window only changes after Save.
+- **On the dashboard**, as the last step: View, "Arrange gauges". Drag a gauge to its place, or its edge to another width. A drop
+  between two rows begins a new one. Escape restores what was there. Preferences does the same with keys.
+- **The pictures of the themes** in "Browse…" show the arrangement, and so does the line below them.
+
+### The compact view
+
+Strip has the rows of the user. Column is 200 points wide, so its menus go behind one button. It becomes a strip if the gauges are
+higher than the screen. The compact view never follows the side of a theme, because its window would change its shape with a
+theme.
+
+## How it is built
+
+One function without drawing, `arrange` in `dashboard.rs`, takes the settings, the design of the theme and the room, and returns the
+rows with the part of the width that each gauge takes. The dashboard, the compact view and the picture in Preferences use it. Step 2
+adds the sides to it, and the pictures of the themes.
+
+| Step | Contents | Also |
+| --- | --- | --- |
+| 1, done | Widths and new rows, the list and the picture in Preferences | Both views have it |
+| 2 | The four sides, `arrangement` in `Design`, the pictures of the themes | New pictures in `docs/themes.md` for the five themes |
+| 3 | The compact column | `MIN_WINDOW` and the menus. The riskiest on Linux and on a Mac |
+| 4 | Arranging on the dashboard | |
+
+Each step can ship alone, with its texts in the nine languages and in the guide, which says now that the gauges are at the top.
+
+Tests to write with the steps:
+
+- No width or row chosen: the same rectangles as before, for 1 to 12 gauges.
+- For 1 to 12 gauges, every side and windows from 600 × 480 on: nothing overlaps or leaves the window, and the rest keeps its room.
+- Settings from before are read as Top, and a file with the new keys comes back the same.
+- Every theme in every side, drawn without a window, as the gallery is now.
+
+## Consequences
+
+- Gauges cannot be higher than now. That needs new drawings for about 25 styles.
+- Wide gauges are worth it for History line, History bars, Light trail and the bars. Dials only get more room around them.
+- A change of the theme can move the gauges for those who leave Position at "Theme default".
+- An older version ignores the new keys, and forgets them when it saves.

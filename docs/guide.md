@@ -75,6 +75,9 @@ be up to 12, such as the temperature of the CPU, the memory of the GPU or the po
 
 Drag a gauge in that list by its dots or its name to move it, or use its arrows. Escape during a drag puts it back.
 
+Two more buttons there set how wide a gauge is, up to a row of its own, and begin a new row with it. The picture above the
+list shows the rows. Where a window has no room for them, the gauges arrange themselves until it is larger.
+
 Up to four disks can be shown. Choose them in Preferences, under "Monitored devices". The alert "Any disk, free space"
 watches every drive, also those without a gauge. It leaves out drives that are read-only or report no activity, such as the
 drive of a cloud service, and those that are no larger than the limit.

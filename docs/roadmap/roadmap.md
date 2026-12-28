@@ -338,7 +338,17 @@ either.
 - Without room for these rows, they are automatic until there is. Without a width or a new row, a test keeps everything where it was.
 - Looked at on Windows only, in English, in Photon, Porcelain, LCARS, Dark and Orbital, in the compact view and in the smallest
   window. Nobody who speaks the other languages has read the new texts.
-- Not built yet: the gauges at another side, a side that comes with a theme, a compact column, and dragging on the dashboard.
+
+The second step followed on the same day: the gauges can be at the top, at the bottom, at the left or at the right.
+
+- Five themes bring a place: Orbital the left, Helix the right, both of Phosphor the bottom, and Photon a row for the first gauge. Only
+  new settings follow them. An update moves nothing: files from before are read as "At the top".
+- Beside the chart, gauges have no details to pull down, only the hint. The chart and the lists keep 600 points there. With less, the
+  gauges are at the top until there is room.
+- The pictures of the themes in Preferences and in [themes](../themes.md) show the places.
+- Every theme is drawn at every side in a test, in the usual window and in the smallest. Looked at on Windows only, in English, in nine
+  setups. The compact view keeps its shape.
+- Not built yet: a compact column, and dragging on the dashboard.
 
 ## More than two disks
 

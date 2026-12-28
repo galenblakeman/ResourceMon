@@ -632,7 +632,7 @@ impl App {
                     self.problems(ui);
                     if self.store.settings.compact {
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
-                        self.gauge_strip(ui);
+                        self.compact_gauges(ui);
                         // An open menu cannot leave the window, so the window makes room for it.
                         let menu = if egui::Popup::is_any_open(ui.ctx()) {
                             MENU_ROOM
@@ -1455,7 +1455,7 @@ mod tests {
         activity::{SERVICES, Tab},
         chart::ChartKind,
         resources::Resource,
-        settings::{ChartPalette, GaugeWidth, Gauges, ShownGauge},
+        settings::{ChartPalette, GaugeSide, GaugeWidth, Gauges, ShownGauge},
     };
 
     /// Replays snapshots, then repeats the last one.
@@ -1801,6 +1801,94 @@ mod tests {
     }
 
     #[test]
+    fn every_theme_draws_the_gauges_at_every_side() {
+        let sides = GaugeSide::ALL.map(|(side, _)| side);
+        side_by_side(sides, |side| {
+            let mut harness = harness(vec![full(0.0, vec![]), full(1.0, vec![])]);
+            for finish in &crate::finishes::FINISHES {
+                let settings = &mut harness.state_mut().store.settings;
+                (settings.theme, settings.gauge_side) = (finish.theme, side);
+                let settings = settings.clone();
+                theme::select(&harness.ctx, &settings, &Surroundings::default());
+                for size in [[1_000.0, 860.0], [600.0, 480.0]] {
+                    harness.set_size(size.into());
+                    harness.run();
+                    let gauge = harness.get_by_label("Network").rect();
+                    let chart = harness.get_by_label("Chart type").rect();
+                    let theme = finish.theme;
+                    let is_there = match side {
+                        GaugeSide::Bottom => gauge.top() > chart.bottom(),
+                        GaugeSide::Left if size[0] > 600.0 => gauge.right() < chart.left(),
+                        GaugeSide::Right if size[0] > 600.0 => gauge.left() > chart.right(),
+                        _ => gauge.bottom() < chart.top(),
+                    };
+                    assert!(is_there, "{theme:?} {side:?} {size:?}: {gauge} {chart}");
+                    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+                    assert!(window.contains_rect(gauge), "{theme:?} {side:?}: {gauge}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn at_the_bottom_the_details_of_the_gauges_open_upward() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.state_mut().store.settings.gauge_side = GaugeSide::Bottom;
+        harness.run();
+        let gauge = |harness: &Harness<'_, App>| {
+            let all = harness.query_all_by_label("Network");
+            all.map(|one| one.rect().top()).fold(0.0, f32::max)
+        };
+        let closed = gauge(&harness);
+        let handle = harness.get_by_label("Show details of the gauges");
+        assert!(handle.rect().bottom() < closed);
+        handle.focus();
+        harness.run();
+        harness.key_press(Key::ArrowUp);
+        harness.run();
+        assert_eq!(gauge(&harness), closed - 72.0);
+        harness.key_press(Key::ArrowDown);
+        harness.run();
+        assert_eq!(gauge(&harness), closed);
+        // Pulled more than half of the way, it opens.
+        let from = harness.get_by_label("Show details of the gauges").rect();
+        let from = from.center();
+        harness.drag_at(from);
+        harness.run();
+        harness.hover_at(from - vec2(0.0, 30.0));
+        harness.run();
+        harness.hover_at(from - vec2(0.0, 60.0));
+        harness.run();
+        harness.drop_at(from - vec2(0.0, 60.0));
+        harness.run();
+        assert!(harness.state().store.settings.gauge_details);
+        assert_eq!(gauge(&harness), closed - 72.0);
+    }
+
+    #[test]
+    fn the_position_of_the_gauges_is_chosen_in_preferences() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_200.0, 1_400.0));
+        harness
+            .state_mut()
+            .open_preferences()
+            .go(Section::Appearance);
+        harness.run();
+        harness.get_all_by_label("Gauges").last().unwrap().click();
+        harness.run();
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Position of the gauges")
+            .click();
+        harness.run();
+        harness.get_by_label("At the right").click();
+        harness.run();
+        harness.get_by_label("At the right. Rows of gauges: CPU; Memory; Disk (C:); Network; GPU");
+        harness.get_by_label("Save").click();
+        harness.run();
+        assert_eq!(harness.state().store.settings.gauge_side, GaugeSide::Right);
+    }
+
+    #[test]
     fn gauges_get_a_width_and_a_row_in_preferences_and_keep_them() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.set_size(Vec2::new(1_200.0, 1_400.0));
@@ -1811,7 +1899,7 @@ mod tests {
         harness.run();
         harness.get_all_by_label("Gauges").last().unwrap().click();
         harness.run();
-        harness.get_by_label("Rows of gauges: CPU, Memory, Disk (C:), Network, GPU");
+        harness.get_by_label("At the top. Rows of gauges: CPU, Memory, Disk (C:), Network, GPU");
         harness.get_by_label("Width of CPU: Normal width").click();
         harness.run();
         harness.get_by_label("A row of its own").click();
@@ -1822,7 +1910,7 @@ mod tests {
         // The first gauge begins a row anyway.
         harness.get_by_label("Begin a new row with CPU").click();
         harness.run();
-        harness.get_by_label("Rows of gauges: CPU; Memory, Disk (C:); Network, GPU");
+        harness.get_by_label("At the top. Rows of gauges: CPU; Memory, Disk (C:); Network, GPU");
         harness.get_by_label("Save").click();
         harness.run();
         let settings = &harness.state().store.settings;

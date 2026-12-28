@@ -89,6 +89,7 @@ try {
         Set-Content $env:RESOURCEMON_SETTINGS @"
 theme = "$theme"
 language = "en"
+gauge_side = "theme"
 window = [1100.0, 640.0]
 position = [80, 80]
 activity_collapsed = true

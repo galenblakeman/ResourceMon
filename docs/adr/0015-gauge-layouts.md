@@ -1,7 +1,8 @@
 # 0015: Layouts for the gauges, which a theme can suggest
 
-Status: proposed, 27 December 2026. Step 1 below is built: widths, new rows and the picture in Preferences. The rest is not. Try all
-of it in the [mockup](../design/gauge-layouts.html), which follows the rules below: open the file in a browser.
+Status: proposed, 27 December 2026. Steps 1 and 2 below are built: widths, new rows, the four sides and what themes add. The
+compact column and arranging on the dashboard are not. Try all of it in the [mockup](../design/gauge-layouts.html), which follows the
+rules below: open the file in a browser.
 
 ## Context
 
@@ -36,7 +37,7 @@ There is no free canvas. Gauges keep an order, and rows are filled from it, so n
 1. It is 172 points wide, which leaves room for every style in every kind of frame. Every gauge has the same size there.
 2. The gauges share the height, up to 140 points each. The drawings keep their height of 98 or 116 points, in the middle.
 3. If they are too many for one column, there are two. All 12 fit in a window of the usual size, but not beside the blocks
-   of LCARS, which need 1,068 points.
+   of LCARS, which need 1,084 points.
 4. The chart and the lists keep at least 600 points, the least width of the window today. Where that or the height is not enough,
    also because Ask AI is open, the gauges are at the top until there is room.
 5. The details have no place in a column. The hint of each gauge has some of them. For all of them, choose Top or Bottom.
@@ -67,11 +68,11 @@ Frames follow the side:
 | None | The lines between gauges are level, and one upright line parts the column from the rest |
 | Cut, Wrapped | The same panels above each other |
 | Brackets, Edge | Only around or above the chart and the lists, as now |
-| Rail (LCARS) | The blocks stay beside the chart and the lists that they are for, so the column is outside them. The bands show only with the gauges at the top |
+| Rail (LCARS) | The blocks stay beside the chart and the lists that they are for, so the column is outside them. There they show from a width of 740 points on, as the chart and the lists keep 600. The bands show only with the gauges at the top. At the bottom, two blocks are beside the gauges |
 
 ### Where it is chosen
 
-- **Preferences, Gauges**: Position is above "Shown gauges". Each gauge in that list gets its width and "Begins a new row". A small
+- **Preferences, Gauges**: Position is the first choice under "Shown gauges". Each gauge in that list gets its width and "Begins a new row". A small
   picture above the list shows the result, drawn by the same rules, because the main window only changes after Save.
 - **On the dashboard**, as the last step: View, "Arrange gauges". Drag a gauge to its place, or its edge to another width. A drop
   between two rows begins a new one. Escape restores what was there. Preferences does the same with keys.
@@ -86,13 +87,13 @@ theme.
 ## How it is built
 
 One function without drawing, `arrange` in `dashboard.rs`, takes the settings, the design of the theme and the room, and returns the
-rows with the part of the width that each gauge takes. The dashboard, the compact view and the picture in Preferences use it. Step 2
-adds the sides to it, and the pictures of the themes.
+side and the rows, with the part of the width that each gauge takes. The dashboard, the compact view and the picture in Preferences
+use it. The pictures of the themes are drawn from `arrangement` alone, as they have three gauges and always room.
 
 | Step | Contents | Also |
 | --- | --- | --- |
 | 1, done | Widths and new rows, the list and the picture in Preferences | Both views have it |
-| 2 | The four sides, `arrangement` in `Design`, the pictures of the themes | New pictures in `docs/themes.md` for the five themes |
+| 2, done | The four sides, `arrangement` in `Design`, the pictures of the themes | New pictures in `docs/themes.md` for the five themes |
 | 3 | The compact column | `MIN_WINDOW` and the menus. The riskiest on Linux and on a Mac |
 | 4 | Arranging on the dashboard | |
 

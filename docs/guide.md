@@ -61,11 +61,11 @@ Let Ask AI read the last minutes, and check its answer against the readings.
 
 ### The window at a glance
 
-The gauges at the top show what is busy now. The mark on a gauge is the peak of the last two minutes. Pull the grip below
-the gauges down for three more rows of readings each, such as the fan, the power and the latency of a disk. Rest the mouse on
-one to see what it means. On Linux and on a Mac they are those of LnxMon and MacMon: time in programs and in the system,
-memory pressure, compressed and cached memory, and what the graphics card draws. A Mac tells the fan and the power of the GPU
-only with Apple silicon.
+The gauges show what is busy now. The mark on a gauge is the peak of the last two minutes. Pull the grip below the
+gauges down for three more rows of readings each, such as the fan, the power and the latency of a disk. Rest the mouse
+on one to see what it means. On Linux and on a Mac they are those of LnxMon and MacMon: time in programs and in the
+system, memory pressure, compressed and cached memory, and what the graphics card draws. A Mac tells the fan and the
+power of the GPU only with Apple silicon.
 
 A gauge changes color when its reading is almost full, from 85% and again from 95%. In a low window, only the chart or
 the lists are open; the arrow at the right of the other one opens that instead.
@@ -78,6 +78,11 @@ Drag a gauge in that list by its dots or its name to move it, or use its arrows.
 Two more buttons there set how wide a gauge is, up to a row of its own, and begin a new row with it. The picture above the
 list shows the rows. Where a window has no room for them, the gauges arrange themselves until it is larger.
 
+"Position of the gauges" puts them at the top, at the bottom, or beside the chart at the left or at the right. Some
+themes have a place of their own for them, which "theme default" follows. At the bottom, the grip for their details is
+above them. Beside the chart there is no grip, and with too little room they go back to the top until the window is
+larger. The compact view does not follow this.
+
 Up to four disks can be shown. Choose them in Preferences, under "Monitored devices". The alert "Any disk, free space"
 watches every drive, also those without a gauge. It leaves out drives that are read-only or report no activity, such as the
 drive of a cloud service, and those that are no larger than the limit.
@@ -88,7 +93,7 @@ gauge its own style. ResourceMon keeps those styles while it is on.
 "Browse…" beside "Gauge style" opens pictures of all styles, with your own gauges above them in the style that you click.
 With "Sync gauges" off, the button beside each gauge does the same for that one.
 
-Right-click a gauge at the top to open "Theme and charts" under "Appearance" in Preferences.
+Right-click a gauge to open "Theme and charts" under "Appearance" in Preferences.
 
 The chart shows the last minutes. The lists are below it. Their tabs are for processes, services, connections, usage and
 startup apps.

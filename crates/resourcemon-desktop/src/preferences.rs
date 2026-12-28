@@ -7,8 +7,8 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Button, CentralPanel, Context, CursorIcon, DragValue, FontId, Frame, Grid, Id,
-    Key, Layout, Margin, Panel, Pos2, Rangef, Rect, RichText, Role, ScrollArea, Sense, Shape,
+    self, Align, Button, CentralPanel, Color32, Context, CursorIcon, DragValue, FontId, Frame,
+    Grid, Id, Key, Layout, Margin, Panel, Rangef, Rect, RichText, Role, ScrollArea, Sense, Shape,
     Stroke, StrokeKind, TextEdit, TextureHandle, Ui, Vec2, ViewportId, WidgetInfo, pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
@@ -31,15 +31,16 @@ use crate::{
     dashboard::{NEXT_LIST, PREVIOUS_LIST, arrange, compact_room},
     dialog,
     fields::{self, choice, heading, note, select, toggle},
+    finishes::Design,
     finishes::{Frames, PALETTES},
     format,
     gallery::{Gallery, Outcome},
     palettes::{self, Colors, CustomPalette, MAX_PALETTES},
-    picture, pictures, rail,
+    picture, pictures,
     resources::{Devices, Resource},
     settings::{
-        self, ChartPalette, GaugeWidth, Gauges, MAX_GAUGES, Monitoring, NO_DISK, Settings,
-        ShownGauge, StartView, Theme,
+        self, ChartPalette, GaugeSide, GaugeWidth, Gauges, MAX_GAUGES, Monitoring, NO_DISK,
+        Settings, ShownGauge, StartView, Theme,
     },
     styles::{Example, Styles},
     theme::{self, Palette},
@@ -1113,7 +1114,10 @@ impl Preferences {
         heading(ui, tr("Shown gauges"));
         let empty = SystemSample::default();
         let devices = Devices::new(&self.draft.monitoring, sample.unwrap_or(&empty));
-        rows_of_gauges(ui, &self.draft, &devices);
+        choice(ui, tr("Position of the gauges"), "", |ui| {
+            select_side(ui, &mut self.draft);
+        });
+        picture_of_gauges(ui, &self.draft, &devices);
         let resources: Vec<Resource> = devices.shown().collect();
         let here = |reading: &Reading| resources.contains(&reading.resource());
         let own_styles = !self.draft.sync_gauges;
@@ -1875,66 +1879,125 @@ fn place_in_row(ui: &mut Ui, name: &str, width: &mut GaugeWidth, new_row: &mut b
     });
 }
 
-/// A picture of the rows that the gauges have in the main window, with their names.
-fn rows_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
-    const ROW: f32 = 30.0;
-    let design = &theme::finish(draft.theme, ui.visuals().dark_mode).design;
+/// What a theme changes besides colors, which is nothing where the system asks for high contrast.
+fn design_of(ui: &Ui, theme: Theme) -> &'static Design {
+    if theme::high_contrast(ui.ctx()) {
+        &Design::PLAIN
+    } else {
+        &theme::finish(theme, ui.visuals().dark_mode).design
+    }
+}
+
+/// Where the gauges are, to choose.
+fn select_side(ui: &mut Ui, settings: &mut Settings) {
+    let own = design_of(ui, settings.theme).arrangement.side;
+    let default = tf!("{name} (theme default)", name = tr(own.name()));
+    let selected = match settings.gauge_side {
+        GaugeSide::Theme => default.clone(),
+        chosen => tr(chosen.name()).into(),
+    };
+    select(ui, tr("Position of the gauges"), selected, |ui| {
+        ui.selectable_value(&mut settings.gauge_side, GaugeSide::Theme, default);
+        for (side, name) in GaugeSide::ALL {
+            ui.selectable_value(&mut settings.gauge_side, side, tr(name));
+        }
+    });
+}
+
+/// A picture of where the gauges are in the main window, with their names.
+fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
+    const COLUMN: f32 = 110.0;
+    let design = design_of(ui, draft.theme);
     let room = if draft.compact {
         vec2(draft.compact_width, compact_room(ui))
     } else {
-        let window = Rect::from_min_size(Pos2::ZERO, Vec2::from(draft.window));
-        let rail = design.frames == Frames::Rail && design.blocks.is_some();
-        let beside = rail.then(|| rail::place(window)).flatten();
-        let area = beside.map_or(window, |(_, rest)| rest);
-        area.size() - vec2(0.0, title::HEIGHT)
+        Vec2::from(draft.window) - vec2(0.0, title::HEIGHT)
     };
-    let rows = arrange(draft, devices, design, room);
+    let placed = arrange(draft, devices, design, room);
     let high = arrange(draft, devices, design, vec2(room.x, f32::INFINITY));
     let drawn = draft.drawn(devices);
     let mut names = drawn.iter().map(|(reading, _)| reading.name(devices));
+    let rows = placed.rows.iter();
     let named: Vec<Vec<String>> = rows
-        .iter()
         .map(|row| names.by_ref().take(row.len()).collect())
         .collect();
 
     let palette = theme::palette(ui);
-    let size = vec2(ui.available_width(), ROW * rows.len() as f32);
+    let beside = placed.side.is_beside();
+    // Those beside the chart are many, and the list below should stay in view.
+    let tall = if beside { 22.0 } else { 30.0 };
+    // The compact view has nothing but gauges.
+    let others = !draft.compact;
+    let count = placed.rows.len() + usize::from(others && !beside);
+    let size = vec2(ui.available_width(), tall * count as f32);
     let (area, response) = ui.allocate_exact_size(size, Sense::hover());
     let spoken: Vec<String> = named.iter().map(|row| row.join(", ")).collect();
-    let spoken = tf!("Rows of gauges: {rows}", rows = spoken.join("; "));
-    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, &spoken));
-    let mut top = area.top();
-    for (parts, names) in rows.iter().zip(&named) {
-        let mut left = area.left();
-        for (part, name) in parts.iter().zip(names) {
-            let size = vec2(area.width() * part, ROW);
-            let tile = Rect::from_min_size(pos2(left, top), size).shrink(2.0);
-            left += size.x;
-            let line = Stroke::new(1.0, palette.border);
-            let painter = ui.painter();
-            painter.rect(
-                tile,
-                palette.corners(4),
-                palette.control,
-                line,
-                StrokeKind::Inside,
-            );
-            let mut text = LayoutJob::simple_singleline(
-                name.clone(),
-                FontId::proportional(12.0),
-                palette.text,
-            );
-            text.wrap = TextWrapping::truncate_at_width(tile.width() - 10.0);
-            let text = painter.layout_job(text);
-            painter.galley(tile.center() - text.size() / 2.0, text, palette.text);
-        }
-        top += ROW;
+    let mut spoken = tf!("Rows of gauges: {rows}", rows = spoken.join("; "));
+    if others {
+        spoken = format!("{}. {spoken}", tr(placed.side.name()));
     }
-    if rows != high {
+    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, &spoken));
+    let columns = placed.rows.first().map_or(1, Vec::len) as f32;
+    let (gauges, rest) = match placed.side {
+        GaugeSide::Left => area.split_left_right_at_x(area.left() + columns * COLUMN),
+        GaugeSide::Right => {
+            let (rest, gauges) = area.split_left_right_at_x(area.right() - columns * COLUMN);
+            (gauges, rest)
+        }
+        GaugeSide::Bottom => {
+            let (rest, gauges) = area.split_top_bottom_at_y(area.top() + tall);
+            (gauges, rest)
+        }
+        GaugeSide::Theme | GaugeSide::Top => {
+            area.split_top_bottom_at_y(area.top() + tall * placed.rows.len() as f32)
+        }
+    };
+    let tile = |place: Rect, name: &str, fill: Color32, color: Color32| {
+        let place = place.shrink(2.0);
+        let line = Stroke::new(1.0, palette.border);
+        let painter = ui.painter();
+        painter.rect(place, palette.corners(4), fill, line, StrokeKind::Inside);
+        let font = FontId::proportional(12.0);
+        let mut text = LayoutJob::simple_singleline(name.to_owned(), font, color);
+        text.wrap = TextWrapping::truncate_at_width(place.width() - 10.0);
+        let text = painter.layout_job(text);
+        painter.galley(place.center() - text.size() / 2.0, text, color);
+    };
+    if others {
+        let name = tr("Chart and lists");
+        tile(rest, name, Color32::TRANSPARENT, palette.weak);
+    }
+    let mut top = gauges.top();
+    for (parts, names) in placed.rows.iter().zip(&named) {
+        let mut left = gauges.left();
+        for (part, name) in parts.iter().zip(names) {
+            let size = vec2(gauges.width() * part, tall);
+            let place = Rect::from_min_size(pos2(left, top), size);
+            tile(place, name, palette.control, palette.text);
+            left += size.x;
+        }
+        top += tall;
+    }
+    if beside {
         let about = tr(
-            "There is no room for these rows now. Until there is, the gauges arrange themselves.",
+            "At the left and at the right, all gauges have the same size, and their details only show when you point at them.",
         );
         note(ui, about);
+    }
+    let wanted = draft.gauge_side.or(design.arrangement.side);
+    if others && wanted != placed.side {
+        note(
+            ui,
+            tr("There is no room beside the chart now. Until there is, the gauges are at the top."),
+        );
+    }
+    if placed.side == high.side && placed.rows != high.rows && !beside {
+        note(
+            ui,
+            tr(
+                "There is no room for these rows now. Until there is, the gauges arrange themselves.",
+            ),
+        );
     }
 }
 

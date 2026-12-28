@@ -4,24 +4,32 @@
 use eframe::egui::{Color32, CornerRadius, Painter, Rangef, Rect, Shape, Stroke, pos2, vec2};
 use std::f32::consts::FRAC_PI_2;
 
+use crate::settings::MIN_WINDOW;
+
 /// How wide the blocks are, with what is on both sides of them.
 const WIDTH: f32 = 112.0;
 const BEFORE: f32 = 8.0;
 const AFTER: f32 = 12.0;
+/// What they and the margin on the right take of the width.
+const SIDES: f32 = 2.0 * BEFORE + WIDTH + AFTER;
 /// The least width of a window with them.
 const LEAST: f32 = 860.0;
+/// The same with the gauges beside them, which leaves the chart and the lists as wide as the smallest window.
+const LEAST_BESIDE: f32 = MIN_WINDOW[0] + SIDES;
 /// The two bands with the gap between them and the one below.
 pub const BANDS: f32 = 2.0 * BAND + 2.0 * GAP;
 const BAND: f32 = 12.0;
-const GAP: f32 = 4.0;
+pub const GAP: f32 = 4.0;
 /// The least height of a block.
 const BLOCK: f32 = 24.0;
 /// How far the second band reaches down on the left.
 const DOWN: f32 = 18.0;
 
-/// Where the blocks are, and what they leave of an area. `None` if that would be too narrow.
-pub fn place(area: Rect) -> Option<(Rangef, Rect)> {
-    (area.width() >= LEAST).then(|| {
+/// Where the blocks are, and what they leave of an area, `beside` the gauges or with them above or below. `None` if that
+/// would be too narrow.
+pub fn place(area: Rect, beside: bool) -> Option<(Rangef, Rect)> {
+    let least = if beside { LEAST_BESIDE } else { LEAST };
+    (area.width() >= least).then(|| {
         let left = area.left() + BEFORE;
         let rest = area.with_min_x(left + WIDTH + AFTER);
         let rest = rest.with_max_x(area.right() - BEFORE);
@@ -44,6 +52,21 @@ pub fn below_band(area: Rect) -> Rect {
     area.with_min_y(area.top() + DOWN + GAP)
 }
 
+/// Draws two blocks beside gauges.
+pub fn beside(painter: &Painter, area: Rect, colors: [Color32; 2]) {
+    let middle = area.top() + area.height() * 0.45;
+    for (from, to, color) in [
+        (area.top(), middle, colors[0]),
+        (middle, area.bottom(), colors[1]),
+    ] {
+        painter.rect_filled(
+            Rect::from_x_y_ranges(area.x_range(), from..=to - GAP),
+            0,
+            color,
+        );
+    }
+}
+
 /// Draws the blocks beside the gauges and the two bands below them, which turn into the column of blocks.
 pub fn bands(
     painter: &Painter,
@@ -54,13 +77,9 @@ pub fn bands(
     background: Color32,
 ) {
     let across = Rangef::new(column.max, gauges.right());
-    // Beside the gauges.
     let turn = gauges.bottom() - 30.0;
-    let middle = gauges.top() + (turn - gauges.top()) * 0.45;
-    for (from, to, color) in [(gauges.top(), middle, two), (middle, turn, three)] {
-        let block = Rect::from_x_y_ranges(column, from..=to - GAP);
-        painter.rect_filled(block, 0, color);
-    }
+    let blocks = Rect::from_x_y_ranges(column, gauges.top()..=turn);
+    beside(painter, blocks, [two, three]);
     let first = Rangef::new(gauges.bottom(), gauges.bottom() + BAND);
     let second = Rangef::new(first.max + GAP, first.max + GAP + BAND);
     let round = |sw, nw| CornerRadius {
@@ -153,8 +172,15 @@ mod tests {
         );
         assert_eq!(stack(area, 6), None);
         assert_eq!(
-            place(Rect::from_min_size(area.min, vec2(LEAST - 1.0, 500.0))),
+            place(
+                Rect::from_min_size(area.min, vec2(LEAST - 1.0, 500.0)),
+                false
+            ),
             None
         );
+        // Beside the gauges, what is left is as wide as the smallest window.
+        let narrow = Rect::from_min_size(area.min, vec2(LEAST_BESIDE, 500.0));
+        let (_, rest) = place(narrow, true).unwrap();
+        assert_eq!(rest.width(), MIN_WINDOW[0]);
     }
 }

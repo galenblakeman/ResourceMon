@@ -5,7 +5,7 @@
 use eframe::egui::Color32;
 
 use crate::lang::mark;
-use crate::settings::{ChartPalette, Gauges, Theme};
+use crate::settings::{ChartPalette, GaugeSide, GaugeWidth, Gauges, Theme};
 
 pub struct Finish {
     pub theme: Theme,
@@ -45,11 +45,30 @@ pub struct Design {
     pub corners: Corners,
     /// What the gauges of the theme are. Any others can be chosen with it.
     pub gauges: Gauges,
+    pub arrangement: Arrangement,
     pub lines: Lines,
     pub frames: Frames,
     /// Colors that fill buttons, which then have dark text.
     pub blocks: Option<[Color32; 4]>,
     pub alert: Option<Alert>,
+}
+
+/// Where the gauges of a theme are, as long as the user has not chosen a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Arrangement {
+    /// Never [`GaugeSide::Theme`].
+    pub side: GaugeSide,
+    /// The width of the first gauge, as long as no gauge has one or a new row from the user.
+    pub first: GaugeWidth,
+}
+
+impl Arrangement {
+    pub const PLAIN: Self = Self::at(GaugeSide::Top);
+
+    const fn at(side: GaugeSide) -> Self {
+        let first = GaugeWidth::Normal;
+        Self { side, first }
+    }
 }
 
 /// The colors of a gauge whose resource is almost fully used.
@@ -75,11 +94,17 @@ impl Design {
         display: Typeface::System,
         corners: Corners::Usual,
         gauges: Gauges::Bowl,
+        arrangement: Arrangement::PLAIN,
         lines: Lines::PLAIN,
         frames: Frames::None,
         blocks: None,
         alert: None,
     };
+
+    /// Whether blocks of color on the left hold the choices of the chart and of the lists.
+    pub fn has_rail(&self) -> bool {
+        self.frames == Frames::Rail && self.blocks.is_some()
+    }
 }
 
 impl Default for Design {
@@ -326,6 +351,7 @@ const PHOSPHOR: Design = Design {
     display: Typeface::ShareTech,
     corners: Corners::Square,
     gauges: Gauges::Geiger,
+    arrangement: Arrangement::at(GaugeSide::Bottom),
     lines: Lines {
         guides: Guides::Dots,
         ends: Ends::Names,
@@ -839,6 +865,7 @@ pub static FINISHES: [Finish; 22] = [
             display: Typeface::Saira,
             corners: Corners::Cut,
             gauges: Gauges::Orbit,
+            arrangement: Arrangement::at(GaugeSide::Left),
             lines: Lines::NAMED,
             frames: Frames::Cut,
             blocks: None,
@@ -879,6 +906,7 @@ pub static FINISHES: [Finish; 22] = [
             display: Typeface::Exo,
             corners: Corners::Round,
             gauges: Gauges::Rings,
+            arrangement: Arrangement::at(GaugeSide::Right),
             lines: Lines::GLOWING,
             frames: Frames::Brackets,
             blocks: None,
@@ -915,6 +943,10 @@ pub static FINISHES: [Finish; 22] = [
             display: Typeface::Oxanium,
             corners: Corners::Square,
             gauges: Gauges::Trail,
+            arrangement: Arrangement {
+                first: GaugeWidth::Row,
+                ..Arrangement::PLAIN
+            },
             lines: Lines {
                 form: Form::Steps,
                 ends: Ends::Squares,
@@ -956,6 +988,7 @@ pub static FINISHES: [Finish; 22] = [
             display: Typeface::Antonio,
             corners: Corners::Round,
             gauges: Gauges::Blocks,
+            arrangement: Arrangement::PLAIN,
             lines: Lines {
                 form: Form::Columns,
                 guides: Guides::None,
@@ -1054,6 +1087,7 @@ pub static FINISHES: [Finish; 22] = [
             display: Typeface::Exo,
             corners: Corners::Round,
             gauges: Gauges::BlackHole,
+            arrangement: Arrangement::PLAIN,
             lines: Lines {
                 guides: Guides::None,
                 ends: Ends::Names,

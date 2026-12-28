@@ -14,7 +14,7 @@ use crate::{
     finishes::{FINISHES, Finish, Form, Frames, Lines},
     gauges,
     lang::tr,
-    settings::Theme,
+    settings::{GaugeSide, GaugeWidth, Theme},
     theme::{self, Palette, lettering},
     widgets::{chip, tinted, told_to_close},
 };
@@ -341,6 +341,8 @@ fn describe(theme: Theme, finish: &Finish) -> String {
     parts.extend(finish.glass.as_ref().map(|_| tr("Glass").into()));
     let gauges = tr(finish.design.gauges.name());
     parts.push(format!("{}: {gauges}", tr("Gauges")));
+    let side = finish.design.arrangement.side;
+    parts.extend((side != GaugeSide::Top).then(|| tr(side.name()).into()));
     let palette = theme::palette_name_of(finish);
     parts.push(format!("{}: {palette}", tr("Chart palette")));
     parts.join(" · ")
@@ -387,15 +389,55 @@ fn picture(painter: &Painter, area: Rect, finish: &Finish, palette: &Palette) {
         rest.min.x = rail.right() + 2.0;
     }
 
-    let strip = part(rest, 0.02, 0.36);
-    let width = strip.width() / 3.0;
-    for (index, (resource, levels)) in (0_u8..).zip(LEVELS) {
-        let corner = strip.min + vec2(width * f32::from(index), 0.0);
-        let cell = Rect::from_min_size(corner, vec2(width, strip.height())).shrink(3.0);
+    // Three gauges, and the part of the height from which on the chart and the lists have which part of it.
+    let third = rest.width() / 3.0;
+    let thirds = |strip: Rect| {
+        [0.0, 1.0, 2.0].map(|index| {
+            let left = strip.left() + third * index;
+            strip.with_min_x(left).with_max_x(left + third)
+        })
+    };
+    let stacked = |rest: Rect| [0.02, 0.34, 0.66].map(|from| part(rest, from, from + 0.32));
+    let arrangement = design.arrangement;
+    let (cells, from, high) = match arrangement.side {
+        GaugeSide::Left | GaugeSide::Right => {
+            let (left, right) = if arrangement.side == GaugeSide::Left {
+                rest.split_left_right_at_x(rest.left() + third)
+            } else {
+                rest.split_left_right_at_x(rest.right() - third)
+            };
+            let gauges = if arrangement.side == GaugeSide::Left {
+                rest = right;
+                left
+            } else {
+                rest = left;
+                right
+            };
+            (stacked(gauges), 0.0, 1.0)
+        }
+        GaugeSide::Bottom => (thirds(part(rest, 0.65, 0.99)), 0.0, 0.62),
+        _ if arrangement.first == GaugeWidth::Row => {
+            let [left, middle, _] = thirds(part(rest, 0.27, 0.51));
+            let half = left.right() + third / 2.0;
+            let cells = [
+                part(rest, 0.02, 0.26),
+                left.with_max_x(half),
+                middle.with_min_x(half).with_max_x(rest.right()),
+            ];
+            (cells, 0.53, 0.47)
+        }
+        _ => (thirds(part(rest, 0.02, 0.36)), 0.38, 0.62),
+    };
+    for ((resource, levels), cell) in LEVELS.into_iter().zip(cells) {
         let color = palette.readout.of(resource);
-        gauges::small(painter, cell, design, palette, color, levels);
+        gauges::small(painter, cell.shrink(3.0), design, palette, color, levels);
     }
 
+    // Parts of a picture with its gauges at the top.
+    let part = |area: Rect, top: f32, bottom: f32| {
+        let at = |place: f32| from + (place - 0.38) / 0.62 * high;
+        part(area, at(top), at(bottom))
+    };
     let header = part(rest, 0.38, 0.47);
     painter.add(palette.header_shape(header));
     let line = Stroke::new(1.0, palette.border);

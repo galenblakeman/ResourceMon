@@ -1,4 +1,5 @@
-//! WinMon's main window: gauges on top, one chart below them, and the activity panel at the bottom.
+//! WinMon's main window: gauges on top, one chart below them, and the activity panel at the bottom. The gauges can also be
+//! at another side.
 
 use std::path::{Path, PathBuf};
 
@@ -23,7 +24,10 @@ use crate::{
     processes::AVERAGE_SECONDS,
     rail,
     resources::{Devices, Resource, Row},
-    settings::{GaugeWidth, Gauges, HISTORY_MINUTES, PROCESS_TOP, Settings, ShownGauge},
+    settings::{
+        GaugeSide, GaugeWidth, Gauges, HISTORY_MINUTES, MIN_WINDOW, PROCESS_TOP, Settings,
+        ShownGauge,
+    },
     theme::{self, Palette},
     tour::{self, Place},
     widgets::{
@@ -39,11 +43,19 @@ const SPLITTER: f32 = 10.0;
 /// One of the three rows of details below a gauge.
 const DETAIL: f32 = 24.0;
 const DETAILS: f32 = 3.0 * DETAIL;
+/// The width of a gauge beside the chart and the lists. Every style has room in it, in every kind of frame.
+const COLUMN: f32 = 172.0;
+/// The most height that such a gauge takes. Its drawing stays as high as it is elsewhere.
+const TALLEST: f32 = 140.0;
 /// The least width beside the names of the lists that the search needs. With less, it has a row of its own.
 const SEARCH_ROOM: f32 = 290.0;
 pub const NEXT_LIST: KeyboardShortcut = KeyboardShortcut::new(Modifiers::CTRL, Key::Tab);
 pub const PREVIOUS_LIST: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::CTRL.plus(Modifiers::SHIFT), Key::Tab);
+
+fn details_id() -> egui::Id {
+    egui::Id::unique("gauge details")
+}
 
 fn search_id() -> egui::Id {
     egui::Id::unique("search the list")
@@ -101,28 +113,62 @@ impl App {
     pub fn dashboard(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let palette = theme::palette(ui);
+        let design = &palette.design;
         let whole = ui.available_rect_before_wrap();
-        let blocks = palette.design.blocks;
-        let blocks = blocks.filter(|_| palette.design.frames == Frames::Rail);
-        let Some((colors, (column, mut rest))) = blocks.zip(rail::place(whole)) else {
-            self.gauge_strip(ui);
-            let area = ui.available_rect_before_wrap();
-            let gauges = Rect::from_min_max(whole.min, pos2(area.right(), area.top()));
-            tour::place(ui.ctx(), Place::Gauges, gauges);
-            self.sections(ui, None);
-            return;
-        };
-        let strip = ui.scope_builder(UiBuilder::new().max_rect(rest), |ui| self.gauge_strip(ui));
-        let gauges = rest.with_max_y(strip.response.rect.bottom());
-        tour::place(ui.ctx(), Place::Gauges, gauges);
-        let (accent, behind) = (self.accent(&palette), palette.background);
-        let alert = accent != palette.accent;
-        let colors = if alert { [accent; 4] } else { colors };
-        rail::bands(ui.painter(), column, gauges, colors, accent, behind);
-        rest.min.y = gauges.bottom() + rail::BANDS;
-        ui.scope_builder(UiBuilder::new().max_rect(rest), |ui| {
-            self.sections(ui, Some(column));
+        let placed = arrange(&self.store.settings, &self.devices, design, whole.size());
+        let mut area = whole;
+        if placed.side.is_beside() {
+            let gauges = if placed.side == GaugeSide::Left {
+                area.min.x += placed.beside();
+                whole.with_max_x(area.left())
+            } else {
+                area.max.x -= placed.beside();
+                whole.with_min_x(area.right())
+            };
+            self.gauge_column(ui, gauges, &placed);
+        }
+        let blocks = design.blocks.filter(|_| design.has_rail());
+        let blocks = blocks.zip(rail::place(area, placed.side.is_beside()));
+        let column = blocks.map(|(_, (column, _))| column);
+        let mut rest = blocks.map_or(area, |(_, (_, rest))| rest);
+        let accent = self.accent(&palette);
+        let blocks = blocks.map(|(colors, (column, _))| {
+            let alert = accent != palette.accent;
+            (if alert { [accent; 4] } else { colors }, column)
         });
+        let strip = |app: &mut Self, ui: &mut Ui, area| {
+            let strip = UiBuilder::new().max_rect(area);
+            let strip = ui.scope_builder(strip, |ui| app.gauge_strip(ui, &placed));
+            let gauges = area.with_max_y(strip.response.rect.bottom());
+            tour::place(ui.ctx(), Place::Gauges, gauges);
+            gauges
+        };
+        let mut bands = false;
+        if placed.side == GaugeSide::Top {
+            let gauges = strip(self, ui, rest);
+            rest.min.y = gauges.bottom();
+            if let Some((colors, column)) = blocks {
+                let behind = palette.background;
+                rail::bands(ui.painter(), column, gauges, colors, accent, behind);
+                rest.min.y += rail::BANDS;
+                bands = true;
+            }
+        }
+        let below = rest;
+        if placed.side == GaugeSide::Bottom {
+            rest.max.y -= self.strip_height(ui, &placed);
+        }
+        ui.scope_builder(UiBuilder::new().max_rect(rest), |ui| {
+            self.sections(ui, column, bands);
+        });
+        if placed.side == GaugeSide::Bottom {
+            let gauges = strip(self, ui, below.with_min_y(rest.bottom()));
+            if let Some(([_, two, three, _], column)) = blocks {
+                let area =
+                    Rect::from_x_y_ranges(column, gauges.top() + rail::GAP..=gauges.bottom());
+                rail::beside(ui.painter(), area, [two, three]);
+            }
+        }
     }
 
     /// The color of what is around the chart and the lists, which can be that of an alert.
@@ -142,8 +188,9 @@ impl App {
         }
     }
 
-    /// The chart and the lists. `column` is where their choices have a place on the left, if they have one.
-    fn sections(&mut self, ui: &mut Ui, column: Option<egui::Rangef>) {
+    /// The chart and the lists. `column` is where their choices have a place on the left, if they have one, and `bands` is
+    /// whether it begins below those of the gauges.
+    fn sections(&mut self, ui: &mut Ui, column: Option<egui::Rangef>, bands: bool) {
         let area = ui.available_rect_before_wrap();
         let accent = self.accent(&theme::palette(ui));
         // A tour points at both.
@@ -170,7 +217,10 @@ impl App {
         let chart = Rect::from_min_size(area.min, vec2(area.width(), heights[0]));
         let activity = Rect::from_min_max(pos2(area.left(), area.bottom() - heights[1]), area.max);
         let beside = |area: Rect| Some(Rect::from_x_y_ranges(column?, area.y_range()));
-        let (left, below) = (beside(chart).map(rail::below_band), beside(activity));
+        let (mut left, below) = (beside(chart), beside(activity));
+        if bands {
+            left = left.map(rail::below_band);
+        }
         framed(ui, chart, accent, |ui| self.chart(ui, left));
         framed(ui, activity, accent, |ui| self.activity(ui, below));
         if squeezed {
@@ -185,12 +235,18 @@ impl App {
         }
     }
 
-    /// Draws gauges beside each other, each in its part of the width, and below them as much of their details as `open`
-    /// says.
-    fn gauge_row(&self, ui: &mut Ui, shown: &[(Reading, Gauges)], parts: &[f32], open: f32) {
+    /// Draws a gauge at the top of `place` in the panel of the theme, which is `panel` or as large as the gauge. Returns
+    /// where the gauge ends.
+    fn gauge(
+        &self,
+        ui: &mut Ui,
+        place: Rect,
+        gauge: (Reading, Gauges),
+        panel: Option<Rect>,
+    ) -> f32 {
         let palette = theme::palette(ui);
         let frames = palette.design.frames;
-        let panel = match frames {
+        let look = match frames {
             Frames::Cut => Some((theme::cut(10), palette.card)),
             Frames::Wrapped => Some((egui::CornerRadius::ZERO, Color32::TRANSPARENT)),
             _ => None,
@@ -199,7 +255,42 @@ impl App {
         let sample = self.readings.latest().unwrap_or(&empty);
         let (devices, history) = (&self.devices, &self.readings.history);
         let seconds = f64::from(self.store.settings.peak_minutes) * 60.0;
-        let margin = gauge_margin(frames);
+        let layout = Layout::top_down_justified(Align::LEFT);
+        let column = &mut ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
+        column.set_width(place.width());
+        let below = column.painter().add(egui::Shape::Noop);
+        let tile = Frame::new().inner_margin(gauge_margin(frames));
+        let tile = tile.show(column, |ui| {
+            let info = &self.readings.info;
+            let details = || devices.details(gauge.0.resource(), info, sample);
+            let tile = ui.scope(|ui| {
+                gauges::show(ui, history, gauge, seconds, devices, sample);
+            });
+            tile.response.on_hover_ui(|ui| {
+                for (name, value) in details() {
+                    ui.label(format!("{name}: {value}"));
+                }
+            });
+        });
+        if let Some((corners, fill)) = look {
+            let panel = panel.unwrap_or(tile.response.rect).shrink2(vec2(3.0, 2.0));
+            let line = Stroke::new(1.0, palette.border);
+            let inside = egui::StrokeKind::Inside;
+            let panel = egui::epaint::RectShape::new(panel, corners, fill, line, inside);
+            column.painter().set(below, panel);
+        }
+        column.min_rect().bottom()
+    }
+
+    /// Draws gauges beside each other, each in its part of the width, and below them as much of their details as `open`
+    /// says.
+    fn gauge_row(&self, ui: &mut Ui, shown: &[(Reading, Gauges)], parts: &[f32], open: f32) {
+        let palette = theme::palette(ui);
+        let frames = palette.design.frames;
+        let empty = SystemSample::default();
+        let sample = self.readings.latest().unwrap_or(&empty);
+        let (devices, history) = (&self.devices, &self.readings.history);
+        let seconds = f64::from(self.store.settings.peak_minutes) * 60.0;
         let whole = ui.available_rect_before_wrap();
         let mut left = whole.left();
         let mut bottom = whole.top();
@@ -209,30 +300,7 @@ impl App {
             left = place.max;
             columns.push(place);
             let place = Rect::from_x_y_ranges(place, whole.y_range());
-            let layout = Layout::top_down_justified(Align::LEFT);
-            let column = &mut ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
-            column.set_width(place.width());
-            let below = column.painter().add(egui::Shape::Noop);
-            let tile = Frame::new().inner_margin(margin).show(column, |ui| {
-                let info = &self.readings.info;
-                let details = || devices.details(gauge.0.resource(), info, sample);
-                let tile = ui.scope(|ui| {
-                    gauges::show(ui, history, *gauge, seconds, devices, sample);
-                });
-                tile.response.on_hover_ui(|ui| {
-                    for (name, value) in details() {
-                        ui.label(format!("{name}: {value}"));
-                    }
-                });
-            });
-            if let Some((corners, fill)) = panel {
-                let panel = tile.response.rect.shrink2(vec2(3.0, 2.0));
-                let line = Stroke::new(1.0, palette.border);
-                let inside = egui::StrokeKind::Inside;
-                let panel = egui::epaint::RectShape::new(panel, corners, fill, line, inside);
-                column.painter().set(below, panel);
-            }
-            bottom = bottom.max(column.min_rect().bottom());
+            bottom = bottom.max(self.gauge(ui, place, *gauge, None));
         }
         if frames == Frames::None {
             // Also after the last one, if the row has room left.
@@ -267,26 +335,99 @@ impl App {
         }
     }
 
-    pub fn gauge_strip(&mut self, ui: &mut Ui) {
+    /// Draws the gauges beside the chart and the lists. They share the height, and their details have no place there.
+    fn gauge_column(&mut self, ui: &mut Ui, area: Rect, placed: &Arranged) {
         let palette = theme::palette(ui);
         let frames = palette.design.frames;
         let line = Stroke::new(1.0, palette.border);
-        let settings = &self.store.settings;
-        let id = ui.scope_id().with("gauge details");
-        // How far the handle was dragged, while it is.
-        let pulled: f32 = ui.data(|data| data.get_temp(id)).unwrap_or(0.0);
-        let settled = if settings.gauge_details { DETAILS } else { 0.0 };
-        let open = (settled + pulled).clamp(0.0, DETAILS);
-        let shown = settings.gauges(&self.devices);
-        let mut room = ui.available_size();
-        if settings.compact {
-            room.y = compact_room(ui);
+        let margin = gauge_margin(frames);
+        let tall = (area.height() / placed.rows.len() as f32).min(TALLEST);
+        let mut shown = self.store.settings.gauges(&self.devices).into_iter();
+        let mut top = area.top();
+        for row in &placed.rows {
+            for (index, gauge) in shown.by_ref().take(row.len()).enumerate() {
+                let left = area.left() + index as f32 * COLUMN;
+                let cell = Rect::from_min_size(pos2(left, top), vec2(COLUMN, tall));
+                let high = gauges::height(gauge.1.or(palette.design.gauges)) + 2.0 * margin.y;
+                let middle = Rect::from_center_size(cell.center(), vec2(COLUMN, high));
+                self.gauge(ui, middle, gauge, Some(cell));
+                if frames == Frames::None && index > 0 {
+                    ui.painter().vline(left, cell.y_range(), line);
+                }
+            }
+            top += tall;
+            if frames == Frames::None && top < area.bottom() - 1.0 {
+                ui.painter().hline(area.x_range(), top, line);
+            }
         }
-        let rows = arrange(settings, &self.devices, &palette.design, room);
-        let count = rows.len();
+        if frames == Frames::None {
+            let inner = if placed.side == GaugeSide::Left {
+                area.right()
+            } else {
+                area.left()
+            };
+            ui.painter().vline(inner, area.y_range(), line);
+        }
+        let gauges = area.with_max_y(top);
+        tour::place(ui.ctx(), Place::Gauges, gauges);
+        self.looks_on_click(ui, gauges);
+    }
+
+    /// A right click on the gauges opens where their look is chosen.
+    fn looks_on_click(&mut self, ui: &Ui, gauges: Rect) {
+        if ui.rect_contains_pointer(gauges) && ui.input(|input| input.pointer.secondary_clicked()) {
+            self.open_looks(ui.ctx());
+        }
+    }
+
+    /// The gauges of the compact view, which are always a strip.
+    pub fn compact_gauges(&mut self, ui: &mut Ui) {
+        // There, the window is as high as the gauges. What limits them is the screen.
+        let room = vec2(ui.available_width(), compact_room(ui));
+        let design = theme::palette(ui).design;
+        let placed = arrange(&self.store.settings, &self.devices, &design, room);
+        self.gauge_strip(ui, &placed);
+    }
+
+    /// How far the handle of the details was dragged, while it is, and how much of the details shows.
+    fn details_open(&self, ui: &Ui) -> (f32, f32) {
+        let pulled: f32 = ui.data(|data| data.get_temp(details_id())).unwrap_or(0.0);
+        let settled = if self.store.settings.gauge_details {
+            DETAILS
+        } else {
+            0.0
+        };
+        (pulled, (settled + pulled).clamp(0.0, DETAILS))
+    }
+
+    /// How high the gauges are with what shows of their details and the handle.
+    fn strip_height(&self, ui: &Ui, placed: &Arranged) -> f32 {
+        let design = theme::palette(ui).design;
+        let (_, open) = self.details_open(ui);
+        let around = 2.0 * gauge_margin(design.frames).y + open;
+        let mut shown = self.store.settings.gauges(&self.devices).into_iter();
+        let rows = placed.rows.iter().map(|row| {
+            let row = shown.by_ref().take(row.len());
+            let row = row.map(|(_, style)| gauges::height(style.or(design.gauges)));
+            row.fold(0.0, f32::max) + around
+        });
+        rows.sum::<f32>() + SPLITTER
+    }
+
+    /// The rows of gauges and the handle of their details, which is between them and the chart or the lists.
+    fn gauge_strip(&mut self, ui: &mut Ui, placed: &Arranged) {
+        let palette = theme::palette(ui);
+        let frames = palette.design.frames;
+        let line = Stroke::new(1.0, palette.border);
+        let shown = self.store.settings.gauges(&self.devices);
+        let (pulled, open) = self.details_open(ui);
+        let upward = placed.side == GaugeSide::Bottom;
+        if upward {
+            self.details_handle(ui, placed.rows.len(), pulled, open, upward);
+        }
         let area = ui.available_rect_before_wrap();
         let mut rest = &shown[..];
-        for (index, parts) in rows.iter().enumerate() {
+        for (index, parts) in placed.rows.iter().enumerate() {
             if index > 0 && frames == Frames::None {
                 let across = ui.available_rect_before_wrap().x_range();
                 ui.painter().hline(across, ui.cursor().top(), line);
@@ -296,18 +437,26 @@ impl App {
             self.gauge_row(ui, row, parts, open);
         }
         let area = area.with_max_y(ui.cursor().top());
-        if ui.rect_contains_pointer(area) && ui.input(|input| input.pointer.secondary_clicked()) {
-            self.open_looks(ui.ctx());
+        self.looks_on_click(ui, area);
+        if !upward {
+            self.details_handle(ui, placed.rows.len(), pulled, open, upward);
         }
+    }
+
+    /// The handle that opens the details of the gauges when it is pulled away from the edge of the window.
+    fn details_handle(&mut self, ui: &mut Ui, rows: usize, pulled: f32, open: f32, upward: bool) {
+        let palette = theme::palette(ui);
+        let id = details_id();
         let settings = &mut self.store.settings;
         let size = vec2(ui.available_width(), SPLITTER);
         // An id of its own keeps the focus when the rows above appear.
         let (_, handle) = ui.allocate_space(size);
         let response = ui.interact(handle, id.with("handle"), Sense::click_and_drag());
         let response = response.on_hover_and_drag_cursor(CursorIcon::ResizeVertical);
+        let away = if upward { -1.0 } else { 1.0 };
         if response.dragged() {
             // Every row of gauges opens as far, and together they follow the pointer.
-            let pulled = pulled + response.drag_delta().y / count as f32;
+            let pulled = pulled + away * response.drag_delta().y / rows as f32;
             ui.data_mut(|data| data.insert_temp(id, pulled));
         } else if pulled != 0.0 {
             settings.gauge_details = open >= DETAILS / 2.0;
@@ -322,9 +471,9 @@ impl App {
             ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
             ui.input(|input| {
                 if input.key_pressed(Key::ArrowDown) || input.key_pressed(Key::End) {
-                    settings.gauge_details = true;
+                    settings.gauge_details = !upward;
                 } else if input.key_pressed(Key::ArrowUp) || input.key_pressed(Key::Home) {
-                    settings.gauge_details = false;
+                    settings.gauge_details = upward;
                 }
             });
         }
@@ -335,8 +484,14 @@ impl App {
         };
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
         grip(ui, handle, response.hovered() || response.has_focus());
-        if frames == Frames::None {
-            ui.painter().hline(handle.x_range(), handle.bottom(), line);
+        if palette.design.frames == Frames::None {
+            let line = Stroke::new(1.0, palette.border);
+            let edge = if upward {
+                handle.top()
+            } else {
+                handle.bottom()
+            };
+            ui.painter().hline(handle.x_range(), edge, line);
         }
         if response.on_hover_text(label).clicked() {
             settings.gauge_details = !settings.gauge_details;
@@ -1021,33 +1176,84 @@ pub fn compact_room(ui: &Ui) -> f32 {
     screen.map_or(f32::INFINITY, |screen| screen.y)
 }
 
-/// The rows of the gauges, each with the parts of the width that its gauges take. `room` is that of the gauges and of
-/// all that is below them. Without a width or a new row of the user, or without room for them, the rows are automatic.
-pub fn arrange(
-    settings: &Settings,
-    devices: &Devices,
-    design: &Design,
-    room: Vec2,
-) -> Vec<Vec<f32>> {
+/// Where the gauges are.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Arranged {
+    /// Never [`GaugeSide::Theme`].
+    pub side: GaugeSide,
+    /// The parts of the width that the gauges of each row take.
+    pub rows: Vec<Vec<f32>>,
+}
+
+impl Arranged {
+    /// The width of gauges beside the chart and the lists.
+    fn beside(&self) -> f32 {
+        self.rows.first().map_or(0, Vec::len) as f32 * COLUMN
+    }
+}
+
+/// Where the gauges are in `room`, which is that of the chart and the lists too. The place and the rows of the user count
+/// where there is room for them. Until then the gauges are at the top, and their rows are automatic.
+pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Vec2) -> Arranged {
     let styles = settings.gauges(devices).into_iter();
     let styles: Vec<Gauges> = styles.map(|(_, style)| style.or(design.gauges)).collect();
     let margin = gauge_margin(design.frames);
-    let least = styles.iter().any(|style| gauges::needs_room(*style));
-    let least = least.then_some(gauges::NARROW + 2.0 * margin.x);
-    let drawn = settings.drawn(devices);
     let high = styles.iter().map(|style| gauges::height(*style));
     let mut high = high.fold(0.0, f32::max) + 2.0 * margin.y;
+    let mut drawn = settings.drawn(devices);
+    let own_side = if settings.compact {
+        // A theme or a side would change the shape of its window.
+        GaugeSide::Top
+    } else {
+        settings.gauge_side
+    };
+    let mut side = own_side.or(design.arrangement.side);
+    let window = Rect::from_min_size(egui::Pos2::ZERO, room);
+    if side.is_beside() {
+        let count = drawn.len();
+        for columns in 1..=2 {
+            let rest = window.with_min_x(columns as f32 * COLUMN);
+            let wide = if design.has_rail() {
+                rail::place(rest, true).is_some()
+            } else {
+                rest.width() >= MIN_WINDOW[0]
+            };
+            if wide && count.div_ceil(columns) as f32 * high <= room.y {
+                let rows = drawn.chunks(columns);
+                let rows = rows.map(|row| vec![1.0 / columns as f32; row.len()]);
+                let rows = rows.collect();
+                return Arranged { side, rows };
+            }
+        }
+        side = GaugeSide::Top;
+    }
+    let blocks = design.has_rail() && !settings.compact;
+    let blocks = blocks.then(|| rail::place(window, false)).flatten();
+    let width = blocks.map_or(room.x, |(_, rest)| rest.width());
     if settings.gauge_details {
         high += DETAILS;
     }
-    let own = own_rows(&drawn, fit(room.x, least));
-    own.filter(|rows| rows.len() as f32 * high + SPLITTER + LEAST[1] <= room.y)
+    let least = styles.iter().any(|style| gauges::needs_room(*style));
+    let least = least.then_some(gauges::NARROW + 2.0 * margin.x);
+    let fit = fit(width, least);
+    let own = own_rows(&drawn, fit).or_else(|| {
+        // That of the theme is only for those who chose nothing.
+        let first = drawn.first_mut()?;
+        first.1.width = match own_side {
+            GaugeSide::Theme => design.arrangement.first,
+            _ => GaugeWidth::Normal,
+        };
+        own_rows(&drawn, fit)
+    });
+    let rows = own
+        .filter(|rows| rows.len() as f32 * high + SPLITTER + LEAST[1] <= room.y)
         .unwrap_or_else(|| {
-            let columns = gauges_in_row(drawn.len(), room.x, least);
+            let columns = gauges_in_row(drawn.len(), width, least);
             let rows = drawn.chunks(columns);
             rows.map(|row| vec![1.0 / columns as f32; row.len()])
                 .collect()
-        })
+        });
+    Arranged { side, rows }
 }
 
 /// The rows that the user chose, if any. A row is full when `fit` gauges of the normal width are in it, and those in it
@@ -1249,19 +1455,84 @@ mod tests {
                 settings.gauges = style;
                 for size in [[600.0, 444.0], [1_000.0, 824.0], [2_000.0, 264.0]] {
                     let columns = gauges_in_row(count, size[0], least);
-                    let rows = arrange(&settings, &devices, &Design::PLAIN, size.into());
+                    let rows = arrange(&settings, &devices, &Design::PLAIN, size.into()).rows;
                     let parts = rows.iter().flatten();
                     assert_eq!(rows.len(), count.div_ceil(columns));
                     assert_eq!(parts.clone().count(), count);
                     assert!(parts.into_iter().all(|part| *part == 1.0 / columns as f32));
                     // The first gauge begins a row anyway.
                     settings.shown_gauges[0].new_row = true;
-                    let same = arrange(&settings, &devices, &Design::PLAIN, size.into());
+                    let same = arrange(&settings, &devices, &Design::PLAIN, size.into()).rows;
                     assert_eq!(same, rows);
                     settings.shown_gauges[0].new_row = false;
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_side_leaves_the_chart_and_the_lists_their_room() {
+        let devices = Devices::default();
+        let all: Vec<ShownGauge> = Reading::all().map(ShownGauge::new).collect();
+        let most = Settings {
+            shown_gauges: all,
+            ..Default::default()
+        };
+        let most: Vec<ShownGauge> = most.drawn(&devices).into_iter().map(|one| one.1).collect();
+        for finish in &crate::finishes::FINISHES {
+            let design = &finish.design;
+            for count in 1..=most.len().min(12) {
+                for side in GaugeSide::ALL.map(|(side, _)| side) {
+                    let mut settings = Settings {
+                        shown_gauges: most[..count].to_vec(),
+                        gauge_side: side,
+                        ..Default::default()
+                    };
+                    for size in [[600.0, 444.0], [1_000.0, 824.0], [1_400.0, 600.0]] {
+                        let room = Vec2::from(size);
+                        let placed = arrange(&settings, &devices, design, room);
+                        let gauges: usize = placed.rows.iter().map(Vec::len).sum();
+                        assert_eq!(gauges, count);
+                        if placed.side.is_beside() {
+                            assert_eq!(placed.side, side);
+                            let sides = if design.has_rail() { 140.0 } else { 0.0 };
+                            assert!(room.x - placed.beside() - sides >= MIN_WINDOW[0]);
+                            assert!(placed.rows.len() as f32 * 98.0 <= room.y);
+                        } else if side.is_beside() {
+                            assert_eq!(placed.side, GaugeSide::Top);
+                        }
+                    }
+                    // The window of the compact view keeps its shape.
+                    settings.compact = true;
+                    let placed = arrange(&settings, &devices, design, vec2(1_000.0, 2_000.0));
+                    assert_eq!(placed.side, GaugeSide::Top);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_theme_places_the_gauges_only_for_those_who_chose_nothing() {
+        let devices = Devices::default();
+        let photon = &theme::finish(crate::settings::Theme::Photon, true).design;
+        let room = vec2(1_000.0, 824.0);
+        let mut settings = Settings::default();
+        let rows = |settings: &Settings| counts(&arrange(settings, &devices, photon, room).rows);
+        assert_eq!(rows(&settings), [1, 4]);
+        settings.shown_gauges[2].new_row = true;
+        assert_eq!(rows(&settings), [2, 3]);
+        settings.shown_gauges[2].new_row = false;
+        settings.gauge_side = GaugeSide::Bottom;
+        assert_eq!(rows(&settings), [5]);
+        settings.gauge_side = GaugeSide::Theme;
+        settings.compact = true;
+        assert_eq!(rows(&settings), [5]);
+        settings.compact = false;
+        let orbital = &theme::finish(crate::settings::Theme::Orbital, true).design;
+        let side = |settings: &Settings| arrange(settings, &devices, orbital, room).side;
+        assert_eq!(side(&settings), GaugeSide::Left);
+        settings.gauge_side = GaugeSide::Top;
+        assert_eq!(side(&settings), GaugeSide::Top);
     }
 
     #[test]
@@ -1272,7 +1543,8 @@ mod tests {
             gauges: Gauges::Bowl,
             ..Default::default()
         };
-        let rows = |settings: &Settings, room| arrange(settings, &devices, &Design::PLAIN, room);
+        let rows =
+            |settings: &Settings, room| arrange(settings, &devices, &Design::PLAIN, room).rows;
         let count = settings.drawn(&devices).len();
         assert_eq!(count, 5);
         settings.shown_gauges[0].width = GaugeWidth::Row;

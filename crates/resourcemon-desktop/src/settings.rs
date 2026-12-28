@@ -272,6 +272,43 @@ impl Gauges {
     }
 }
 
+/// Where the gauges are in the window. Files from before there was a choice have them at the top.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GaugeSide {
+    /// Where the theme has them.
+    Theme,
+    #[default]
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl GaugeSide {
+    pub const ALL: [(Self, &str); 4] = [
+        (Self::Top, mark("At the top")),
+        (Self::Bottom, mark("At the bottom")),
+        (Self::Left, mark("At the left")),
+        (Self::Right, mark("At the right")),
+    ];
+
+    pub fn name(self) -> &'static str {
+        let named = Self::ALL.iter().find(|(side, _)| *side == self);
+        named.map_or("", |(_, name)| name)
+    }
+
+    /// This one, or that of the theme.
+    pub fn or(self, theme: Self) -> Self {
+        if self == Self::Theme { theme } else { self }
+    }
+
+    /// Whether the gauges are beside the chart and the lists.
+    pub fn is_beside(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+}
+
 /// How much of a row a gauge takes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -407,6 +444,9 @@ pub struct Settings {
     pub gauges: Gauges,
     /// Whether all gauges have the style of `gauges`. Their own styles are kept for later.
     pub sync_gauges: bool,
+    /// Not in the compact view. A file without it is from before there was a choice, and an update moves nothing.
+    #[serde(default)]
+    pub gauge_side: GaugeSide,
     pub window: [f32; 2],
     /// The corner of the window in pixels of the desktop. Only on Windows.
     pub position: Option<[i32; 2]>,
@@ -478,6 +518,7 @@ impl Default for Settings {
             palette: ChartPalette::Theme,
             gauges: Gauges::Theme,
             sync_gauges: true,
+            gauge_side: GaugeSide::Theme,
             window: [1_000.0, 860.0],
             position: None,
             compact: false,
@@ -871,6 +912,22 @@ mod tests {
     }
 
     #[test]
+    fn an_update_leaves_the_gauges_at_the_top_and_new_settings_follow_the_theme() {
+        let old: Settings = toml::from_str("theme = \"orbital\"\n").unwrap();
+        assert_eq!(old.gauge_side, GaugeSide::Top);
+        assert_eq!(Settings::default().gauge_side, GaugeSide::Theme);
+        for side in [GaugeSide::Theme, GaugeSide::Right] {
+            let settings = Settings {
+                gauge_side: side,
+                ..Default::default()
+            };
+            let text = toml::to_string(&settings).unwrap();
+            let read: Settings = toml::from_str(&text).unwrap();
+            assert_eq!(read.gauge_side, side);
+        }
+    }
+
+    #[test]
     fn gauges_keep_their_order_and_what_does_not_fit_is_left_out() {
         let gauge = |reading: &str, style| ShownGauge {
             reading: reading.into(),
@@ -1021,6 +1078,8 @@ mod tests {
             store.settings,
             Settings {
                 theme: Theme::Light,
+                // Where they were before there was a choice.
+                gauge_side: GaugeSide::Top,
                 window: [1_000.0, 480.0],
                 ..Settings::default().sanitized()
             }

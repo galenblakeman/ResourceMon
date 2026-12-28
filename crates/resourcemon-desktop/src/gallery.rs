@@ -193,7 +193,7 @@ impl Card<'_> {
         let mut right = area.right();
         if self.in_use {
             let at = pos2(right, area.bottom() - NAME / 2.0);
-            let font = FontId::proportional(11.0);
+            let font = FontId::proportional(12.0);
             let color = palette.accent_text;
             right = painter
                 .text(at, Align2::RIGHT_CENTER, tr("In use"), font, color)
@@ -219,10 +219,23 @@ pub struct Gallery {
     looks: Vec<Look>,
     /// Whether the chosen theme was brought into view.
     placed: bool,
+    /// Whether the user has a chart palette, gauges or their position apart from the theme, so that a theme would not
+    /// look like its picture.
+    apart: bool,
+    /// Whether to give those up for what the chosen theme has.
+    pub reset: bool,
+    /// On the button that chooses. Where that only changes a draft, it must not say that the theme is used.
+    confirm: &'static str,
 }
 
 impl Gallery {
-    pub fn new(ctx: &Context, in_use: Theme, chosen: Theme) -> Self {
+    pub fn new(
+        ctx: &Context,
+        in_use: Theme,
+        chosen: Theme,
+        apart: bool,
+        confirm: &'static str,
+    ) -> Self {
         let looks = FINISHES.iter();
         Self {
             in_use,
@@ -232,6 +245,9 @@ impl Gallery {
                 .map(|finish| (finish, theme::own_look(ctx, finish)))
                 .collect(),
             placed: false,
+            apart,
+            reset: false,
+            confirm,
         }
     }
 
@@ -260,7 +276,7 @@ impl Gallery {
 
     fn contents(&mut self, ui: &mut Ui, finish: &Finish) -> Option<Outcome<Theme>> {
         let (name, about) = (self.chosen.name(), describe(self.chosen, finish));
-        let texts = [&*name, &*about, tr("Use this theme")];
+        let texts = [&*name, &*about, self.confirm];
         let mut outcome = footer(ui, self.chosen, texts);
         let palette = theme::palette(ui);
         let frame = Frame::new()
@@ -283,11 +299,19 @@ impl Gallery {
                         (Filter::Space, tr("Space")),
                         (Filter::Retro, tr("Retro")),
                     ] {
+                        // Without the blur these are dark themes like the others.
+                        if filter == Filter::Glass && !theme::glass_supported() {
+                            continue;
+                        }
                         if chip(ui, name, self.filter == filter).clicked() {
                             self.filter = filter;
                         }
                     }
                 });
+                if self.apart {
+                    let with = tr("With its chart palette and gauges");
+                    ui.checkbox(&mut self.reset, with);
+                }
             });
         let frame = Frame::new()
             .fill(palette.surface)
@@ -359,7 +383,8 @@ fn describe(theme: Theme, finish: &Finish) -> String {
         tr("Dark")
     };
     let mut parts = vec![light.to_owned()];
-    parts.extend(finish.glass.as_ref().map(|_| tr("Glass").into()));
+    let glass = finish.glass.as_ref().filter(|_| theme::glass_supported());
+    parts.extend(glass.map(|_| tr("Glass").into()));
     let gauges = tr(finish.design.gauges.name());
     parts.push(format!("{}: {gauges}", tr("Gauges")));
     let side = finish.design.arrangement.side;

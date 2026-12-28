@@ -15,7 +15,7 @@ use crate::{
     finishes::Design,
     gallery::{Gallery, Outcome},
     lang::tr,
-    preferences::{choose_theme, example, show_styles},
+    preferences::{choose_theme, example, look_as_theme, looks_as_theme, show_styles},
     settings::{GaugeSide, GaugeWidth, Gauges, Settings, Theme},
     styles::Styles,
     tf, theme,
@@ -210,7 +210,9 @@ impl App {
         let settings = &self.store.settings;
         let window = match browse {
             Browse::Themes => {
-                self.quick.gallery = Some(Gallery::new(ctx, settings.theme, settings.theme));
+                let (theme, apart) = (settings.theme, !looks_as_theme(settings));
+                let confirm = tr("Use this theme");
+                self.quick.gallery = Some(Gallery::new(ctx, theme, theme, apart, confirm));
                 Gallery::id()
             }
             Browse::Styles(of) => {
@@ -239,9 +241,13 @@ impl App {
         if let Some(gallery) = &mut self.quick.gallery
             && let Some(outcome) = gallery.show(ctx)
         {
+            let reset = gallery.reset;
             self.quick.gallery = None;
             if let Outcome::Chosen(theme) = outcome {
                 choose_theme(&mut after, theme, ctx.global_style().visuals.dark_mode);
+                if reset {
+                    look_as_theme(&mut after);
+                }
             }
         }
         if let Some((mut styles, example)) = self.quick.styles.take() {
@@ -275,7 +281,10 @@ fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
         ui.separator();
         let mut theme = settings.theme;
         for one in Theme::listed() {
-            choice(ui, &mut theme, one, &one.name());
+            ui.horizontal(|ui| {
+                theme::swatch(ui, one);
+                choice(ui, &mut theme, one, &one.name());
+            });
         }
         choose_theme(settings, theme, ui.visuals().dark_mode);
     });

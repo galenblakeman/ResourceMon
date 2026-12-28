@@ -192,8 +192,11 @@ impl App {
         let latest = self.readings.latest().filter(|_| frames);
         let critical = latest.is_some_and(|sample| {
             let mut shown = self.store.settings.gauges(&self.devices).into_iter();
+            // Memory stays almost full on many computers, and a frame that is always red says nothing. Its gauge
+            // still has the color.
             shown.any(|(one, _)| {
-                palette.alert(one.strain(&self.devices, sample)) == Some(palette.critical)
+                one.resource() != Resource::Memory
+                    && palette.alert(one.strain(&self.devices, sample)) == Some(palette.critical)
             })
         });
         if critical {

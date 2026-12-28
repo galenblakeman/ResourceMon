@@ -454,9 +454,13 @@ impl Preferences {
             && let Some(gallery) = &mut self.gallery
             && let Some(outcome) = gallery.show(ctx)
         {
+            let reset = gallery.reset;
             self.gallery = None;
             if let Outcome::Chosen(theme) = outcome {
                 choose_theme(&mut self.draft, theme, ctx.global_style().visuals.dark_mode);
+                if reset {
+                    look_as_theme(&mut self.draft);
+                }
             }
         }
         if closed.is_none()
@@ -803,13 +807,23 @@ impl Preferences {
                     let front = egui::ViewportCommand::Focus;
                     ui.ctx().send_viewport_cmd_to(Gallery::id(), front);
                 } else {
-                    self.gallery = Some(Gallery::new(ui.ctx(), self.theme, draft.theme));
+                    let apart = !looks_as_theme(draft);
+                    let gallery =
+                        Gallery::new(ui.ctx(), self.theme, draft.theme, apart, tr("Choose"));
+                    self.gallery = Some(gallery);
                 }
             }
             let mut chosen = draft.theme;
             select(ui, tr("Theme"), chosen.name(), |ui| {
                 for theme in Theme::listed() {
-                    ui.selectable_value(&mut chosen, theme, theme.name());
+                    ui.horizontal(|ui| {
+                        theme::swatch(ui, theme);
+                        let name = Button::selectable(chosen == theme, theme.name());
+                        if ui.add_sized(vec2(170.0, 24.0), name.truncate()).clicked() {
+                            chosen = theme;
+                            ui.close();
+                        }
+                    });
                 }
             });
             choose_theme(draft, chosen, ui.visuals().dark_mode);
@@ -2261,6 +2275,22 @@ pub fn choose_theme(draft: &mut Settings, theme: Theme, dark: bool) {
     draft.theme = theme;
 }
 
+/// Whether the chart palette, the gauges and their position are those of the theme.
+pub fn looks_as_theme(settings: &Settings) -> bool {
+    settings.custom().is_none()
+        && settings.palette == ChartPalette::Theme
+        && settings.gauges == Gauges::Theme
+        && settings.gauge_side == GaugeSide::Theme
+}
+
+/// Gives up what the user chose apart from the theme, so that it looks like its picture.
+pub fn look_as_theme(settings: &mut Settings) {
+    settings.custom_palette.clear();
+    settings.palette = ChartPalette::Theme;
+    settings.gauges = Gauges::Theme;
+    settings.gauge_side = GaugeSide::Theme;
+}
+
 /// Separates tabs from their page, in the themes whose tabs do not have a line of their own.
 fn below_tabs(ui: &mut Ui) {
     if theme::palette(ui).design.frames == Frames::Wrapped {
@@ -2295,6 +2325,17 @@ mod tests {
             ..now
         };
         assert_eq!(preferences.draft, expected);
+    }
+
+    #[test]
+    fn a_theme_can_take_back_what_was_chosen_apart_from_it() {
+        let mut settings = Settings::default();
+        assert!(looks_as_theme(&settings));
+        settings.palette = ChartPalette::Neon;
+        settings.gauge_side = GaugeSide::Left;
+        assert!(!looks_as_theme(&settings));
+        look_as_theme(&mut settings);
+        assert_eq!(settings, Settings::default());
     }
 
     #[test]

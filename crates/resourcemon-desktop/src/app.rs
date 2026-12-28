@@ -3155,12 +3155,12 @@ mod tests {
             let list = harness.get_by_role_and_label(Role::ComboBox, "Theme");
             list.accesskit_node().value()
         };
-        for (button, shown) in [("Cancel", "System"), ("Use this theme", "Midnight")] {
+        for (button, shown) in [("Cancel", "System"), ("Choose", "Midnight")] {
             harness.get_by_label("Browse…").click();
             harness.run();
             assert!(harness.query_by_label("System, In use").is_some());
             harness
-                .get_by_role_and_label(Role::RadioButton, "Glass")
+                .get_by_role_and_label(Role::RadioButton, "Retro")
                 .click();
             harness.run();
             assert!(harness.query_by_label("Midnight").is_none());
@@ -3181,7 +3181,7 @@ mod tests {
             assert_eq!(look(&harness), before);
             harness.get_all_by_label(button).last().unwrap().click();
             harness.run();
-            assert!(harness.query_by_label("Use this theme").is_none());
+            assert!(harness.query_by_label("Choose a theme").is_none());
             assert_eq!(theme(&harness).as_deref(), Some(shown), "{button}");
         }
         harness.get_by_label("Save").click();

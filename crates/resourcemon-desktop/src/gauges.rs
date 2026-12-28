@@ -16,7 +16,7 @@ use resourcemon_monitor::reading::Reading;
 
 use crate::{
     chart,
-    finishes::Design,
+    finishes::{Alert, Design},
     format,
     lang::tr,
     resources::{Devices, Resource},
@@ -229,7 +229,16 @@ pub fn show(
     };
     let header = |ui: &mut Ui, indent: f32| {
         let row = top_row.with_min_x(tile.left() + indent);
-        put(ui, row, left, name.clone())
+        let mut title = put(ui, row, left, name.clone());
+        // A shape says what the color says, for those who cannot tell the colors apart and for high contrast.
+        if let Some(critical) = Alert::critical(gauge.strain) {
+            let x = (title.right() + 10.0).min(full.right() - 6.0);
+            let mark = alert_mark(pos2(x, title.center().y), critical, ink);
+            ui.painter().add(mark);
+            // The peak keeps away from it.
+            title.max.x = x + 6.0;
+        }
+        title
     };
     let peak_beside = |ui: &mut Ui, title: Rect| {
         if let Some((_, sample)) = highest.filter(|_| full.width() >= NARROW) {
@@ -534,6 +543,18 @@ pub fn show(
 fn leading(text: &str) -> f64 {
     let end = text.find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-');
     text[..end.unwrap_or(text.len())].parse().unwrap_or(0.0)
+}
+
+/// A triangle after the name of a gauge that is almost full: an outline for a warning, filled for a critical one.
+fn alert_mark(center: Pos2, critical: bool, color: Color32) -> Shape {
+    let corners = [vec2(0.0, -5.0), vec2(5.5, 4.5), vec2(-5.5, 4.5)];
+    let fill = if critical {
+        color
+    } else {
+        Color32::TRANSPARENT
+    };
+    let corners = corners.map(|corner| center + corner).to_vec();
+    Shape::convex_polygon(corners, fill, Stroke::new(1.3, color))
 }
 
 /// A small gauge with a mark across its arc, as in WinMon.

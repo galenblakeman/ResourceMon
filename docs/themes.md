@@ -33,7 +33,8 @@ The Futuristic and Retro groups also include light themes.
 
 ## Glass
 
-All four are dark.
+All four are dark. The glass needs Windows 11 from version 22H2 on. Elsewhere they are dark themes without it, and
+"Choose a theme" has no group for them.
 
 | | |
 | --- | --- |
@@ -66,7 +67,7 @@ computation lattice and folded signal paths. Their layouts put the instruments a
 
 ## Space
 
-Also in this group: [Orbital and Singularity](#futuristic).
+Also in this group: [Orbital, Singularity, Quantum Columns, Vector Cells and Pulse Ribbons](#futuristic).
 
 | | |
 | --- | --- |

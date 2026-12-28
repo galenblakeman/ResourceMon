@@ -3,6 +3,19 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Themes after a review · 28 December 2026
+
+- Warning and critical differ in brightness by at least 1.5 to 1 in every theme, not only in hue. A gauge that is almost
+  full has a triangle after its name, an outline for a warning and filled for a critical one. High contrast has it too.
+- The lines around controls have a contrast of 3 to 1 (`edge`), empty gauges one of 1.5 to 1, and a selected row stands out
+  in Airlock, Polar Vector, Orbital and Studio 84. Polar Vector gives each line a width and dashes of its own.
+- The frame of a theme no longer turns red for memory, which stays almost full on many computers.
+- "Choose a theme" offers "With its chart palette and gauges" to whoever chose those apart from the theme. From Preferences
+  its button says "Choose", because the theme is only used after "Save". The Glass group is hidden where there is no glass.
+- The lists of themes show each theme's background and accent beside its name.
+
+Not done: new pictures for [themes](../themes.md) and the README, which still show the old colors.
+
 ## Wide gauges use their width · 28 December 2026
 
 Every style was looked at twice as wide and in a row of its own. Before, 20 of the 31 only had empty space around them.

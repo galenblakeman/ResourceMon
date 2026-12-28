@@ -85,6 +85,15 @@ impl Alert {
     /// Percentages from which on a gauge has the colors.
     pub const WARNING: f64 = 85.0;
     pub const CRITICAL: f64 = 95.0;
+
+    /// Whether a reading is critical, or `None` below a warning. High contrast has these too, without their colors.
+    pub fn critical(percent: Option<f64>) -> Option<bool> {
+        match percent? {
+            Self::CRITICAL.. => Some(true),
+            Self::WARNING.. => Some(false),
+            _ => None,
+        }
+    }
 }
 
 impl Design {
@@ -363,7 +372,7 @@ const PHOSPHOR: Design = Design {
     blocks: None,
     alert: Some(Alert {
         warning: hex(0xE4FF6B),
-        critical: hex(0xFFC247),
+        critical: hex(0xFFA836),
         frames: false,
     }),
 };
@@ -408,7 +417,7 @@ pub static FINISHES: [Finish; 29] = [
             corners: Corners::Round,
             blocks: Some([hex(0xCFE1F2), hex(0xCFE1F2), hex(0xCFE1F2), hex(0x1469B5)]),
             alert: Some(Alert {
-                warning: hex(0x833D07),
+                warning: hex(0x6E3206),
                 critical: hex(0xC8102E),
                 frames: false,
             }),
@@ -476,7 +485,7 @@ pub static FINISHES: [Finish; 29] = [
                 ..Lines::PLAIN
             },
             alert: Some(Alert {
-                warning: hex(0x915808),
+                warning: hex(0x853000),
                 critical: hex(0xD6004F),
                 frames: false,
             }),
@@ -511,7 +520,7 @@ pub static FINISHES: [Finish; 29] = [
                 ..Lines::PLAIN
             },
             alert: Some(Alert {
-                warning: hex(0xFFA914),
+                warning: hex(0xFFE566),
                 critical: hex(0xFF9D86),
                 frames: false,
             }),
@@ -849,7 +858,7 @@ pub static FINISHES: [Finish; 29] = [
         chrome: hex(0x182126),
         header: hex(0x141C21),
         plot: hex(0x0E1417),
-        selected: hex(0x33251A),
+        selected: hex(0x5A3A1C),
         selected_text: hex(0xFFC48D),
         segment: hex(0xFFA04A),
         segment_text: hex(0x14100A),
@@ -892,8 +901,8 @@ pub static FINISHES: [Finish; 29] = [
         chrome: hex(0xF7F9FC),
         header: hex(0xF4F7FA),
         plot: hex(0xFFFFFF),
-        selected: hex(0xD9E1FF),
-        selected_text: hex(0x0E1A6B),
+        selected: hex(0x1D3FE0),
+        selected_text: hex(0xFFFFFF),
         segment: hex(0x1D3FE0),
         segment_text: hex(0xFFFFFF),
         text: hex(0x0F1B2E),
@@ -917,7 +926,7 @@ pub static FINISHES: [Finish; 29] = [
             frames: Frames::Cut,
             blocks: None,
             alert: Some(Alert {
-                warning: hex(0x9A5B00),
+                warning: hex(0x6B3F00),
                 critical: hex(0xD0101C),
                 frames: false,
             }),
@@ -959,7 +968,7 @@ pub static FINISHES: [Finish; 29] = [
             blocks: None,
             alert: Some(Alert {
                 warning: hex(0xFF9B29),
-                critical: hex(0xFF6B6B),
+                critical: hex(0xFF4D5E),
                 frames: false,
             }),
         },
@@ -1098,7 +1107,7 @@ pub static FINISHES: [Finish; 29] = [
         design: Design {
             alert: Some(Alert {
                 warning: hex(0xFF9A5C),
-                critical: hex(0xFF6B47),
+                critical: hex(0xFF4F33),
                 frames: false,
             }),
             ..PHOSPHOR
@@ -1276,8 +1285,8 @@ pub static FINISHES: [Finish; 29] = [
         chrome: hex(0xEBF5FF),
         header: hex(0xE4F2FF),
         plot: hex(0xFAFDFF),
-        selected: hex(0xC8E2FF),
-        selected_text: hex(0x061338),
+        selected: hex(0x094BDC),
+        selected_text: hex(0xFFFFFF),
         segment: hex(0x094BDC),
         segment_text: hex(0xFFFFFF),
         text: hex(0x08183E),
@@ -1299,12 +1308,13 @@ pub static FINISHES: [Finish; 29] = [
             arrangement: Arrangement::at(GaugeSide::Both),
             frames: Frames::Cut,
             lines: Lines {
-                glow: false,
+                // Its palette is one hue.
+                patterns: true,
                 ..Lines::PLAIN
             },
             alert: Some(Alert {
-                warning: hex(0xA54800),
-                critical: hex(0xBB1825),
+                warning: hex(0x6B3F00),
+                critical: hex(0xD0101C),
                 frames: false,
             }),
             ..Design::PLAIN
@@ -1319,7 +1329,7 @@ pub static FINISHES: [Finish; 29] = [
         chrome: hex(0xDFC49E),
         header: hex(0xE7CEAC),
         plot: hex(0xFAECD6),
-        selected: hex(0xE2B477),
+        selected: hex(0xD9A866),
         selected_text: hex(0x241405),
         segment: hex(0xAC3900),
         segment_text: hex(0xFFFFFF),
@@ -1346,7 +1356,7 @@ pub static FINISHES: [Finish; 29] = [
                 ..Lines::PLAIN
             },
             alert: Some(Alert {
-                warning: hex(0xA54800),
+                warning: hex(0x4A4200),
                 critical: hex(0xBB1825),
                 frames: false,
             }),
@@ -1395,7 +1405,7 @@ pub static FINISHES: [Finish; 29] = [
             },
             alert: Some(Alert {
                 warning: hex(0xFF9B42),
-                critical: hex(0xFF6688),
+                critical: hex(0xFF4D74),
                 frames: true,
             }),
             ..Design::PLAIN
@@ -1444,7 +1454,7 @@ pub static FINISHES: [Finish; 29] = [
             },
             alert: Some(Alert {
                 warning: hex(0xFF9B42),
-                critical: hex(0xFF7A83),
+                critical: hex(0xFF4D5E),
                 frames: false,
             }),
             ..Design::PLAIN
@@ -1488,7 +1498,7 @@ pub static FINISHES: [Finish; 29] = [
             },
             alert: Some(Alert {
                 warning: hex(0xFF9B42),
-                critical: hex(0xFF718B),
+                critical: hex(0xFF4D74),
                 frames: true,
             }),
             ..Design::PLAIN

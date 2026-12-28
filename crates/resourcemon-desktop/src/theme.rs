@@ -96,6 +96,8 @@ pub struct Palette {
     pub surface: Color32,
     pub control: Color32,
     pub border: Color32,
+    /// Around controls, which must stand out more than a line between rows.
+    pub edge: Color32,
     pub text: Color32,
     pub weak: Color32,
     /// Quiet text on a header, whose reflection can be too bright for `weak`.
@@ -208,6 +210,11 @@ impl Palette {
             surface: finish.surface,
             control: finish.raised,
             border: finish.line,
+            edge: readable(
+                finish.line,
+                &[(finish.surface, 3.0), (finish.raised, 3.0)],
+                light,
+            ),
             text: finish.text,
             weak: finish.muted,
             header_weak: readable(
@@ -225,7 +232,12 @@ impl Palette {
             readout,
             chart: resources(&behind_charts(finish)),
             temperature: readable(colors[6], &[(finish.plot, 4.75), (lit, 4.55)], light),
-            track: finish.track,
+            // An empty gauge must still show how much room is left.
+            track: readable(
+                finish.track,
+                &[(finish.surface, 1.5), (finish.plot, 1.5)],
+                light,
+            ),
             critical: on_both(alert.map_or(red, |alert| alert.critical)),
             warning: on_both(alert.map_or(red, |alert| alert.warning)),
             hover: finish.raised.lerp_to_gamma(finish.text, 0.08),
@@ -245,11 +257,13 @@ impl Palette {
     /// The color of a gauge that is almost full. High contrast has none.
     pub fn alert(&self, percent: Option<f64>) -> Option<Color32> {
         self.design.alert?;
-        match percent? {
-            Alert::CRITICAL.. => Some(self.critical),
-            Alert::WARNING.. => Some(self.warning),
-            _ => None,
-        }
+        Alert::critical(percent).map(|critical| {
+            if critical {
+                self.critical
+            } else {
+                self.warning
+            }
+        })
     }
 
     /// Paints the warning and critical parts of a percentage scale. These are deliberately quiet until a reading
@@ -917,6 +931,16 @@ pub fn contrast_finish(colors: &ContrastColors) -> Finish {
     }
 }
 
+/// A theme in small beside its name: its background, and its accent on it.
+pub fn swatch(ui: &mut egui::Ui, theme: settings::Theme) {
+    let finish = finish(theme, ui.visuals().dark_mode);
+    let (area, _) = ui.allocate_exact_size(Vec2::splat(14.0), egui::Sense::hover());
+    let line = Stroke::new(1.0, palette(ui).weak);
+    let painter = ui.painter();
+    painter.rect(area, 3, finish.surface, line, egui::StrokeKind::Inside);
+    painter.circle_filled(area.center(), 3.0, finish.accent.unwrap_or(finish.text));
+}
+
 /// The colors in use.
 pub fn palette(ui: &egui::Ui) -> Arc<Palette> {
     palette_of(ui.ctx(), ui.visuals().dark_mode)
@@ -1391,7 +1415,7 @@ fn apply(style: &mut Style, palette: &Palette, mut visuals: Visuals) {
     let edge = if palette.design.frames == Frames::Wrapped {
         palette.weak
     } else {
-        palette.border
+        palette.edge
     };
     let widgets = &mut visuals.widgets;
     for (widget, fill) in [
@@ -1529,6 +1553,37 @@ mod tests {
     }
 
     #[test]
+    fn controls_selections_and_empty_gauges_stand_out() {
+        let mut problems = Vec::new();
+        for finish in &FINISHES {
+            let colors = named_colors(finish, ChartPalette::Theme);
+            let palette = Palette::new(finish, colors, false);
+            let name = |part: &str| format!("{:?} {part}", finish.theme);
+            for behind in [palette.surface, palette.card] {
+                check(
+                    &name("selected row"),
+                    palette.selected,
+                    behind,
+                    1.5,
+                    &mut problems,
+                );
+                check(&name("track"), palette.track, behind, 1.45, &mut problems);
+            }
+            for behind in [palette.surface, palette.control] {
+                check(&name("edge"), palette.edge, behind, 2.95, &mut problems);
+            }
+        }
+        assert!(
+            problems.is_empty(),
+            "{}",
+            problems.join(
+                "
+"
+            )
+        );
+    }
+
+    #[test]
     fn every_chart_palette_is_readable_in_every_theme() {
         let mut problems = Vec::new();
         for finish in &FINISHES {
@@ -1608,6 +1663,9 @@ mod tests {
             ] {
                 assert_eq!(palette.alert(percent), color, "{name:?} {percent:?}");
             }
+            // Not by their hue alone, which some eyes cannot tell apart.
+            let apart = contrast(palette.warning, palette.critical);
+            assert!(apart >= 1.5, "{name:?}: {apart}");
             let set = palette.readout;
             let resources = Resource::ALL.map(|resource| set.of(resource));
             // Otherwise the gauge of that resource would look the same as before.

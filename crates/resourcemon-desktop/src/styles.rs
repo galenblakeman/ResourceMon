@@ -38,7 +38,8 @@ impl Example<'_> {
             ui,
             self.history,
             gauge,
-            self.seconds,
+            // The example has a sample every second.
+            (self.seconds, 1.0),
             self.devices,
             self.sample,
             0.0,

@@ -58,7 +58,7 @@ works in every theme. High contrast has the plain one.
 | Polar Vector | Both sides | Its segmented arcs frame the chart |
 | Studio 84 | Both sides | Its analog meters frame the chart |
 | Helix | Right | Its rings are the highest style. In a column they cost the chart no height |
-| Photon | Top, with the first gauge in a row of its own | The light runs around the whole width of the window |
+| Photon | Top, with the first gauge in a row of its own | The light runs along the whole width of the window |
 | Event Horizon | Top, with the first gauge twice as wide | Its CPU gauge leads the row |
 | Phosphor, Phosphor Amber | Bottom | The status line of a terminal |
 | LCARS | Top | Its bands turn between the gauges and the chart |
@@ -127,6 +127,9 @@ Tests to write with the steps:
 ## Consequences
 
 - Gauges cannot be higher than now. That needs new drawings for about 25 styles.
-- Wide gauges are worth it for History line, History bars, Light trail and the bars. Dials only get more room around them.
+- Wide gauges are worth it for History line, History bars, Light trail and the bars. Dials only got more room around them at
+  first. Changed on 28 December 2026: from 305 points on, a dial keeps 215 of them and has its history beside it, and what
+  repeats, such as bars and cells, repeats more often instead of getting larger. The light of Light trail then only runs along
+  the bottom, because around a wide gauge half of the scale looked like all of it.
 - A change of the theme can move the gauges for those who leave Position at "Theme default".
 - An older version ignores the new keys, and forgets them when it saves.

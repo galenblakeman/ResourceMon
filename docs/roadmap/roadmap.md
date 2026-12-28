@@ -3,6 +3,18 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Wide gauges use their width · 28 December 2026
+
+Every style was looked at twice as wide and in a row of its own. Before, 20 of the 31 only had empty space around them.
+
+- From 305 points on, a dial keeps its size and has the history of its reading beside it. Needle and Tape show their detail
+  there too. This is by the width alone, so few gauges of the normal width have it as well.
+- Vector cells, Segmented bar, Event Horizon, Mirror and History bars repeat their parts more often instead of stretching
+  them. A bar never covers less than two samples.
+- Light trail runs only along the bottom of a wide gauge. Around it, 42% filled nine tenths of the lower edge.
+- The dot and the peak of Pulse ribbon are exactly at their levels. They were at the nearest of 32 steps.
+- Left bar, Bottom bar and Segmented bar write the peak beside their name, as the others do.
+
 ## A menu for the right mouse button · 28 December 2026
 
 A right click on the dashboard or the compact view opens a menu (`quick.rs`) with the theme, the style and the position of the

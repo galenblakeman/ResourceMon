@@ -273,6 +273,7 @@ impl App {
         let sample = self.readings.latest().unwrap_or(&empty);
         let (devices, history) = (&self.devices, &self.readings.history);
         let seconds = f64::from(self.store.settings.peak_minutes) * 60.0;
+        let interval = self.store.settings.monitoring.interval().as_secs_f64();
         let margin = gauge_margin(frames);
         let room = panel.map_or(0.0, |panel| panel.height() - 2.0 * margin.y);
         let layout = Layout::top_down_justified(Align::LEFT);
@@ -288,7 +289,15 @@ impl App {
             let info = &self.readings.info;
             let details = || devices.details(gauge.0.resource(), info, sample);
             let tile = ui.scope(|ui| {
-                gauges::show(ui, history, gauge, seconds, devices, sample, room);
+                gauges::show(
+                    ui,
+                    history,
+                    gauge,
+                    (seconds, interval),
+                    devices,
+                    sample,
+                    room,
+                );
             });
             // It would hide where a gauge can be dropped.
             if self.arranging.is_some() {

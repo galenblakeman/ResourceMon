@@ -31,7 +31,7 @@ const HEIGHT: f32 = 98.0;
 pub const RINGS: f32 = 116.0;
 /// The blocks in a column.
 const BLOCKS: u8 = 14;
-const SEGMENTS: u8 = 10;
+const SEGMENTS: u16 = 10;
 /// Room above full scale for the peak mark of a history.
 const HISTORY_TOP: f32 = 3.0;
 /// The cells of a honeycomb, in rows of four.
@@ -45,6 +45,11 @@ const CORES: usize = 256;
 const LARGE: f32 = 172.0;
 /// Narrower tiles have no room beside a drawing.
 pub const NARROW: f32 = 130.0;
+/// From this width on, a drawing that does not stretch has its history beside it, and a light trail is a straight line.
+const WIDE: f32 = 305.0;
+/// The part of a wide tile that such a drawing and its texts keep, and the space after it.
+const DIAL: f32 = 215.0;
+const DIAL_GAP: f32 = 12.0;
 
 struct Gauge<'a> {
     name: String,
@@ -78,6 +83,24 @@ pub fn needs_room(style: Gauges) -> bool {
     )
 }
 
+/// Whether a style uses the whole width of a wide tile by itself. The others get their history beside them.
+fn stretches(style: Gauges) -> bool {
+    matches!(
+        style,
+        Gauges::BottomBar
+            | Gauges::SegmentedBar
+            | Gauges::HistoryLine
+            | Gauges::HistoryBars
+            | Gauges::HistoryBackdrop
+            | Gauges::Trail
+            | Gauges::Mirror
+            | Gauges::Reactor
+            | Gauges::VectorCells
+            | Gauges::PulseRibbon
+            | Gauges::None
+    )
+}
+
 pub fn height(style: Gauges) -> f32 {
     if matches!(
         style,
@@ -104,12 +127,12 @@ pub fn height_in(style: Gauges, room: f32) -> f32 {
 }
 
 /// Draws the gauge of one reading in the width that is available, as high as [`height_in`] says for `room`. Its peak
-/// and history cover the last `seconds`. Rates have no natural maximum, so their peak decides the scale.
+/// and history cover the last `seconds`, with a sample every `interval` seconds. Rates have no natural maximum, so their peak decides the scale.
 pub fn show(
     ui: &mut Ui,
     history: &History,
     (reading, style): (Reading, Gauges),
-    seconds: f64,
+    (seconds, interval): (f64, f64),
     devices: &Devices,
     sample: &SystemSample,
     room: f32,
@@ -163,10 +186,24 @@ pub fn show(
     let height = height_in(style, room);
     let (whole, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let tile = if style == Gauges::Trail {
+    let full = if style == Gauges::Trail {
         whole.shrink2(vec2(10.0, 8.0))
     } else {
         whole
+    };
+    style = match style {
+        Gauges::CoreMap if gauge.cores.is_empty() => Gauges::Honeycomb,
+        Gauges::Mirror if reading.directions(devices, sample).is_none() => Gauges::HistoryBars,
+        other => other,
+    };
+    if needs_room(style) && full.width() < NARROW {
+        style = Gauges::Bowl;
+    }
+    let has_history = full.width() >= WIDE && !stretches(style);
+    let tile = if has_history {
+        full.with_max_x(full.left() + DIAL)
+    } else {
+        full
     };
     let row = |top: f32, bottom: f32| {
         Rect::from_min_max(
@@ -174,14 +211,8 @@ pub fn show(
             tile.right_top() + vec2(0.0, bottom),
         )
     };
-    style = match style {
-        Gauges::CoreMap if gauge.cores.is_empty() => Gauges::Honeycomb,
-        Gauges::Mirror if reading.directions(devices, sample).is_none() => Gauges::HistoryBars,
-        other => other,
-    };
-    if needs_room(style) && tile.width() < NARROW {
-        style = Gauges::Bowl;
-    }
+    // The name and the peak have the whole width, also above a history.
+    let top_row = row(0.0, 18.0).with_max_x(full.right());
     let left = Layout::left_to_right(Align::Center);
     let centered = Layout::centered_and_justified(eframe::egui::Direction::LeftToRight);
     let name = RichText::new(&gauge.name).color(gauge.color);
@@ -197,23 +228,23 @@ pub fn show(
         put(ui, row(56.0, 74.0), left, detail(13.0));
     };
     let header = |ui: &mut Ui, indent: f32| {
-        let row = row(0.0, 18.0).with_min_x(tile.left() + indent);
+        let row = top_row.with_min_x(tile.left() + indent);
         put(ui, row, left, name.clone())
     };
     let peak_beside = |ui: &mut Ui, title: Rect| {
-        if let Some((_, sample)) = highest.filter(|_| tile.width() >= NARROW) {
+        if let Some((_, sample)) = highest.filter(|_| full.width() >= NARROW) {
             let text = (gauge.peak_text)(sample);
             let font = TextStyle::Small.resolve(ui.style());
             let wide = ui
                 .painter()
                 .layout_no_wrap(text.clone(), font, palette.weak);
             // Names are longer in some languages.
-            if title.right() + wide.size().x + 20.0 > tile.right() {
+            if title.right() + wide.size().x + 20.0 > full.right() {
                 return;
             }
             let text = RichText::new(text).small().weak();
             let right = Layout::right_to_left(Align::Center);
-            let place = put(ui, row(0.0, 18.0), right, text);
+            let place = put(ui, top_row, right, text);
             peak_icon(
                 ui.painter(),
                 place.left_center() - vec2(9.0, 0.0),
@@ -234,6 +265,20 @@ pub fn show(
         put(ui, row(32.0, 66.0), left, text);
         put(ui, row(66.0, 82.0), left, detail(11.0));
     };
+
+    if has_history {
+        let mut area = full.with_min_x(tile.right() + DIAL_GAP);
+        area.min.y += 24.0;
+        // These have no room for the detail themselves.
+        if matches!(style, Gauges::Needle | Gauges::Tape) {
+            let place = area.with_max_y(area.top() + 16.0);
+            let right = Layout::right_to_left(Align::Center);
+            put(ui, place, right, detail(11.0));
+            area.min.y = place.bottom();
+        }
+        marks.scale(area);
+        marks.history_line(area, history, &metric, top, 1.0);
+    }
 
     match style {
         Gauges::QuantumColumn => {
@@ -292,17 +337,19 @@ pub fn show(
             }
             let text = number(ui, tile.width(), [22.0, 13.0], color);
             put(ui, row(72.0, 98.0), centered, text);
-            // There is no room for the detail.
-            response.on_hover_text(&gauge.detail);
+            if !has_history {
+                response.on_hover_text(&gauge.detail);
+            }
         }
         Gauges::LeftBar => {
-            header(ui, 28.0);
+            let title = header(ui, 28.0);
+            peak_beside(ui, title);
             labels(ui, 28.0, color);
             let rail = Rect::from_min_size(tile.min + vec2(0.0, 6.0), vec2(22.0, 76.0));
             marks.rail(rail, palette.header);
         }
         Gauges::BottomBar | Gauges::SegmentedBar => {
-            header(ui, 0.0);
+            header_with_peak(ui);
             labels(ui, 0.0, color);
             marks.bar(row(85.0, 93.0), style == Gauges::SegmentedBar);
         }
@@ -324,7 +371,8 @@ pub fn show(
             let area = row(48.0, 98.0);
             marks.scale(area);
             if style == Gauges::HistoryBars {
-                marks.history_bars(area, history, &metric, top);
+                let count = intervals(area.width(), seconds, interval);
+                marks.history_bars(area, history, &metric, top, count);
             } else {
                 let middle = area.center().y + HISTORY_TOP / 2.0;
                 marks.dashes([pos2(area.left(), middle), pos2(area.right(), middle)]);
@@ -450,8 +498,9 @@ pub fn show(
                 unit => leading(&unit.text(top * part)),
             };
             marks.tape(row(54.0, 98.0), palette.weak, &label);
-            // There is no room for the detail.
-            response.on_hover_text(&gauge.detail);
+            if !has_history {
+                response.on_hover_text(&gauge.detail);
+            }
         }
         Gauges::Mirror => {
             header_with_peak(ui);
@@ -460,7 +509,8 @@ pub fn show(
                     let value = reading.directions(devices, sample)?[side];
                     value.filter(|value| value.is_finite())
                 };
-                bars(history, seconds, &metric, 24).0
+                let count = intervals(tile.width(), seconds, interval);
+                bars(history, seconds, &metric, count).0
             });
             let texts = if reading.resource() == Resource::Network {
                 [gauge.text.clone(), gauge.detail.clone()]
@@ -860,16 +910,17 @@ impl Marks {
 
     /// A shallow computation lattice whose discrete cells light in reading order.
     fn vector_cells(&self, area: Rect) {
-        const CELLS: u8 = 15;
-        let pitch = area.width() / f32::from(CELLS);
+        // As close to each other in a wide gauge.
+        let count = (area.width() / 22.0).round().max(15.0);
+        let pitch = area.width() / count;
         let radius = (pitch * 0.42).min(area.height() * 0.42).max(2.5);
-        let lit = (self.value.unwrap_or(0.0) * f32::from(CELLS)).ceil() as u8;
+        let lit = (self.value.unwrap_or(0.0) * count).ceil() as usize;
         let peak = self
             .peak
-            .map(|value| (value * f32::from(CELLS)).ceil().max(1.0) as u8 - 1);
-        let centers = (0..CELLS)
+            .map(|value| (value * count).ceil().max(1.0) as usize - 1);
+        let centers = (0..count as usize)
             .map(|index| {
-                let x = area.left() + (f32::from(index) + 0.5) * pitch;
+                let x = area.left() + (index as f32 + 0.5) * pitch;
                 let turn = match index % 6 {
                     1 | 2 => -1.0,
                     4 | 5 => 1.0,
@@ -882,7 +933,7 @@ impl Marks {
             self.painter
                 .line_segment([pair[0], pair[1]], Stroke::new(1.0, self.track));
         }
-        for (index, center) in (0..CELLS).zip(centers) {
+        for (index, center) in centers.into_iter().enumerate() {
             let shape =
                 [0, 1, 2, 3, 4, 5_u8].map(|corner| around(center, radius, f32::from(corner) / 6.0));
             if index < lit {
@@ -901,18 +952,20 @@ impl Marks {
 
     /// A folded signal ribbon whose amplitude and traveling node both carry the current reading.
     fn pulse_ribbon(&self, area: Rect) {
-        const POINTS: u8 = 32;
         let level = self.value.unwrap_or(0.0);
         let amplitude = area.height() * (0.12 + 0.36 * level);
-        let path = (0..=POINTS)
-            .map(|step| {
-                let t = f32::from(step) / f32::from(POINTS);
-                let fold = (TAU * t).sin() * (0.45 + 0.55 * (PI * t).sin());
-                pos2(
-                    area.left() + area.width() * t,
-                    area.center().y - amplitude * fold,
-                )
-            })
+        // More of them in a wide gauge, where one would look flat.
+        let waves = (area.width() / 250.0).round().max(1.0);
+        let at = |t: f32| {
+            let fold = (TAU * waves * t).sin() * (0.45 + 0.55 * (PI * t).sin());
+            pos2(
+                area.left() + area.width() * t,
+                area.center().y - amplitude * fold,
+            )
+        };
+        let points = 32 * waves as usize;
+        let path = (0..=points)
+            .map(|step| at(step as f32 / points as f32))
             .collect::<Vec<_>>();
         self.painter
             .add(Shape::line(path.clone(), Stroke::new(1.0, self.track)));
@@ -922,19 +975,17 @@ impl Marks {
                     .add(Shape::line(path.clone(), Stroke::new(width, color)));
             }
             self.painter
-                .add(Shape::line(path.clone(), Stroke::new(2.0, self.fill)));
-            let at = (level * f32::from(POINTS)).round() as usize;
-            self.painter
-                .circle_filled(path[at.min(POINTS as usize)], 4.0, self.mark);
+                .add(Shape::line(path, Stroke::new(2.0, self.fill)));
+            self.painter.circle_filled(at(level), 4.0, self.mark);
         }
         if let Some(peak) = self.peak {
-            let at = (peak * f32::from(POINTS)).round() as usize;
-            let point = path[at.min(POINTS as usize)];
             self.painter
-                .circle(point, 4.5, self.behind, self.mark_line());
+                .circle(at(peak), 4.5, self.behind, self.mark_line());
         }
         let warning = area.right() - area.width() * 0.15;
-        for x in (0..4_u8).map(|step| warning + f32::from(step) * area.width() * 0.04) {
+        let hatched = area.width() * 0.12;
+        let gaps = (hatched / 12.0).round().max(3.0);
+        for x in (0..=gaps as usize).map(|step| warning + step as f32 * hatched / gaps) {
             self.painter.line_segment(
                 [
                     pos2(x, area.top()),
@@ -982,7 +1033,7 @@ impl Marks {
         let c = area.center();
         let r = (area.height() * 0.45).min(area.width() * 0.38);
         let span = area.width() * 0.5 - r - 7.0;
-        let count = (span / 5.0).floor().clamp(1.0, 40.0);
+        let count = (span / 5.0).floor().max(1.0);
         for sign in [-1.0, 1.0] {
             let at = |t: f32| c + vec2(sign * (r + 4.0 + t * span), 0.0);
             if span >= 5.0 {
@@ -1073,7 +1124,7 @@ impl Marks {
         if segmented {
             // Gaps of about two points between the smoothed ends.
             let gap = 1.4 / (PI * arc.radius.x);
-            for (index, color) in self.segments() {
+            for (index, color) in self.segments(SEGMENTS) {
                 let from = f32::from(index) / f32::from(SEGMENTS);
                 let to = f32::from(index + 1) / f32::from(SEGMENTS);
                 self.painter.add(arc.line(from + gap, to - gap, color));
@@ -1310,13 +1361,21 @@ impl Marks {
         }
     }
 
-    /// The value as light that runs around the gauge from the lower left, along the bottom first.
+    /// The value as light that runs around the gauge from the lower left, along the bottom first. Around a wide one,
+    /// half of the scale would look like all of it, so there it only runs along the bottom.
     fn trail(&self, area: Rect) {
         let line = Stroke::new(1.0, self.track);
         let inside = eframe::egui::StrokeKind::Middle;
         self.painter.rect(area, 0, self.behind, line, inside);
+        let along = |level: f32| {
+            if area.width() < WIDE {
+                along(area, level)
+            } else {
+                first_part(&[area.left_bottom(), area.right_bottom()], level)
+            }
+        };
         if let Some(value) = self.value.filter(|value| *value > 0.0) {
-            let path = along(area, value);
+            let path = along(value);
             for (width, color) in chart::glow(2.0, self.fill) {
                 self.painter
                     .add(Shape::line(path.clone(), Stroke::new(width, color)));
@@ -1328,7 +1387,7 @@ impl Marks {
             self.painter.rect_filled(head, 0, self.mark);
         }
         if let Some(peak) = self.peak {
-            let path = along(area, peak);
+            let path = along(peak);
             let [.., before, at] = path[..] else { return };
             let across = 4.0 * (at - before).normalized().rot90();
             self.painter
@@ -1567,10 +1626,10 @@ impl Marks {
             .add(Shape::convex_polygon(points, color, Stroke::NONE));
     }
 
-    fn segments(&self) -> impl Iterator<Item = (u8, Color32)> {
-        let lit = (self.value.unwrap_or(0.0) * f32::from(SEGMENTS)).round() as u8;
+    fn segments(&self, count: u16) -> impl Iterator<Item = (u16, Color32)> {
+        let lit = (self.value.unwrap_or(0.0) * f32::from(count)).round() as u16;
         let (fill, track) = (self.fill, self.track);
-        (0..SEGMENTS).map(move |index| (index, if index < lit { fill } else { track }))
+        (0..count).map(move |index| (index, if index < lit { fill } else { track }))
     }
 
     fn mark_line(&self) -> Stroke {
@@ -1596,9 +1655,11 @@ impl Marks {
     fn bar(&self, area: Rect, segmented: bool) {
         if segmented {
             const GAP: f32 = 2.0;
-            let count = f32::from(SEGMENTS);
-            let width = (area.width() - GAP * (count - 1.0)) / count;
-            for (index, color) in self.segments() {
+            // Every tenth keeps an edge when there are more.
+            let tenths = (area.width() / 315.0).round().max(1.0) as u16;
+            let count = SEGMENTS * tenths;
+            let width = (area.width() + GAP) / f32::from(count) - GAP;
+            for (index, color) in self.segments(count) {
                 let x = area.left() + f32::from(index) * (width + GAP);
                 let segment = Rect::from_min_size(pos2(x, area.top() + 1.0), vec2(width, 6.0));
                 self.painter.rect_filled(segment, 0, color);
@@ -1684,8 +1745,14 @@ impl Marks {
         }
     }
 
-    fn history_bars(&self, area: Rect, history: &History, metric: Metric<'_>, top: f64) {
-        let intervals = if area.width() < 92.0 { 12 } else { 24 };
+    fn history_bars(
+        &self,
+        area: Rect,
+        history: &History,
+        metric: Metric<'_>,
+        top: f64,
+        intervals: usize,
+    ) {
         let (bars, peak) = bars(history, self.seconds, metric, intervals);
         let bottom = area.bottom() - 1.0;
         let pitch = area.width() / bars.len() as f32;
@@ -1724,6 +1791,15 @@ fn orbit_trail(
         let point = around(center, radius, turn(level));
         Some((point, 0.10 + 0.38 * age, 0.8 + 0.7 * age))
     })
+}
+
+/// How many bars a history has: more in a wide gauge, but each covers two samples or more, so that none stays empty.
+fn intervals(width: f32, seconds: f64, interval: f64) -> usize {
+    if width < 92.0 {
+        return 12;
+    }
+    let known = seconds / (2.0 * interval);
+    f64::from(width / 13.0).min(known).max(24.0) as usize
 }
 
 /// The highest value in each interval, oldest first, and the latest of the highest bars.
@@ -1794,6 +1870,20 @@ mod tests {
         assert!(trail.windows(2).all(|pair| pair[0].2 < pair[1].2));
         for (point, _, _) in trail {
             assert!((point.distance(Pos2::ZERO) - 19.0).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn wide_histories_have_more_bars_but_none_shorter_than_two_samples() {
+        for (width, seconds, interval, count) in [
+            (80.0, 120.0, 1.0, 12),
+            (182.0, 120.0, 1.0, 24),
+            (315.0, 120.0, 1.0, 24),
+            (982.0, 120.0, 1.0, 60),
+            (982.0, 600.0, 1.0, 75),
+            (982.0, 60.0, 5.0, 24),
+        ] {
+            assert_eq!(intervals(width, seconds, interval), count, "{width}");
         }
     }
 

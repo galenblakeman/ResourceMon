@@ -1848,6 +1848,30 @@ mod tests {
     }
 
     #[test]
+    fn every_gauge_uses_the_whole_width_of_a_row_of_its_own() {
+        let mut harness = harness(vec![full(0.0, vec![]), full(1.0, vec![])]);
+        harness.state_mut().store.settings.shown_gauges[0].width = GaugeWidth::Row;
+        let styles = Gauges::ALL.into_iter();
+        for (gauges, name) in styles.filter(|(gauges, _)| *gauges != Gauges::None) {
+            harness.state_mut().store.settings.gauges = gauges;
+            harness.run();
+            let labels = harness.query_all_by_label("CPU");
+            let top = labels.map(|label| label.rect().top());
+            let top = top.fold(f32::INFINITY, f32::min);
+            // Below the row with the name and the peak, and above the end of the lowest style.
+            let drawing = egui::Rangef::new(top + 16.0, top + 98.0);
+            let right = harness.output().shapes.iter().map(|shape| {
+                let area = shape.shape.visual_bounding_rect();
+                let text = matches!(shape.shape, egui::Shape::Text(_));
+                let inside = drawing.contains(area.center().y) && area.height() < 110.0;
+                if inside && !text { area.right() } else { 0.0 }
+            });
+            let right = right.fold(0.0, f32::max);
+            assert!(right > 1_050.0, "{name}: {right}");
+        }
+    }
+
+    #[test]
     fn chosen_gauges_continue_in_another_row_and_have_their_own_details() {
         let mut harness = harness(vec![full(0.0, vec![]), full(1.0, vec![])]);
         let state = harness.state_mut();

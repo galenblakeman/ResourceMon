@@ -275,6 +275,10 @@ impl App {
 
     /// Makes the compact window exactly as high as its contents.
     fn fit_compact(&mut self, ctx: &egui::Context, height: f32, column: bool) {
+        // The menu of a right click may have left the compact view in this very frame.
+        if !self.store.settings.compact {
+            return;
+        }
         let height = height.ceil();
         if self.compact_height == Some(height) && self.compact_column == column {
             return;
@@ -2379,6 +2383,12 @@ mod tests {
             let app = harness.state();
             assert_eq!(app.store.settings.gauges(&app.devices)[0].1, Gauges::Bowl);
             assert!(app.store.settings.compact);
+            // The whole view does not keep the size of this one.
+            let gauge = app.gauge_cells[0].center();
+            right_click(&mut harness, gauge);
+            choose(&mut harness, &["Full view"]);
+            assert!(!harness.state().store.settings.compact);
+            assert_eq!(harness.state().compact_height, None, "{side:?}");
         }
     }
 

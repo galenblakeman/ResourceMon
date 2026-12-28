@@ -1911,8 +1911,9 @@ impl Marks {
 
     /// The value as a raised band in a groove, and the recent levels as rays around it.
     fn rings(&self, center: Pos2, radius: f32, recent: impl ExactSizeIterator<Item = Option<f32>>) {
-        const WIDTH: f32 = 8.0;
-        let middle = radius - 10.5;
+        // Thinner in the small picture of a theme, where the number needs the room.
+        let wide = 0.19 * radius;
+        let middle = 0.75 * radius;
         let last = (recent.len() - 1) as f32;
         for (index, level) in recent.enumerate() {
             let Some(level) = level else { continue };
@@ -1923,8 +1924,8 @@ impl Marks {
         }
         // The shadow of the upper edge falls into the groove.
         for (down, width, color) in [
-            (0.0, WIDTH + 1.5, shade(self.track, -0.4)),
-            (0.8, WIDTH, self.track),
+            (0.0, wide + 1.5, shade(self.track, -0.4)),
+            (0.8, wide, self.track),
         ] {
             let center = center + vec2(0.0, down);
             for end in [0.0, 1.0] {
@@ -1936,11 +1937,11 @@ impl Marks {
             self.painter.add(round(center, middle, full, line));
         }
         if let Some(value) = self.value.filter(|value| *value > 0.0) {
-            self.lit(center, middle, value, WIDTH);
+            self.lit(center, middle, value, wide);
             let shine = [turn(0.0), turn(value)];
             self.painter.add(band(
                 center,
-                middle + 0.22 * WIDTH,
+                middle + 0.22 * wide,
                 shine,
                 |_| 1.5,
                 |along| Color32::from_white_alpha((20.0 + 90.0 * along) as u8),
@@ -1954,6 +1955,8 @@ impl Marks {
     /// The value as raised keys in a groove, the current one longer than the others.
     fn vector(&self, center: Pos2, radius: f32) {
         const KEYS: u8 = 40;
+        // Shorter keys in the small picture of a theme, where the number needs the room.
+        let long = radius / 42.0;
         let painter = &self.painter;
         let groove = |inwards, width, color| {
             let part = [turn(-0.02), turn(1.02)];
@@ -1961,7 +1964,7 @@ impl Marks {
             painter.add(round(center, radius - inwards, part, line));
         };
         let track = self.track;
-        groove(7.5, 13.0, track.gamma_multiply(0.4));
+        groove(7.5 * long, 13.0 * long, track.gamma_multiply(0.4));
         groove(
             1.0,
             1.2,
@@ -1972,7 +1975,7 @@ impl Marks {
             .map_or(0, |value| (value * f32::from(KEYS)).round() as u8);
         for key in 0..KEYS {
             let at = turn((f32::from(key) + 0.5) / f32::from(KEYS));
-            let inner = if key + 1 == lit { 14.5 } else { 11.5 };
+            let inner = if key + 1 == lit { 14.5 } else { 11.5 } * long;
             // Narrower toward the center, as the space between two is.
             let corners = [
                 (inner, -0.0044),

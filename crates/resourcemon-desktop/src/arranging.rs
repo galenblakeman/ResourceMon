@@ -216,12 +216,17 @@ fn has_own_rows(settings: &Settings, devices: &Devices) -> bool {
 
 /// A theme gives the first gauge a row of its own as long as the user chose nothing. Whoever arranged it otherwise has
 /// chosen, also if nothing else tells so.
-fn settle(settings: &mut Settings, devices: &Devices, design: &Design) {
-    let theme = design.arrangement;
-    let follows = settings.gauge_side == GaugeSide::Theme && theme.first != GaugeWidth::Normal;
-    if follows && !has_own_rows(settings, devices) {
-        settings.gauge_side = theme.side;
+pub fn settle(settings: &mut Settings, devices: &Devices, design: &Design) {
+    if follows_theme(settings, devices, design) {
+        settings.gauge_side = design.arrangement.side;
     }
+}
+
+/// Whether the first gauge is as wide as the theme says.
+pub fn follows_theme(settings: &Settings, devices: &Devices, design: &Design) -> bool {
+    settings.gauge_side == GaugeSide::Theme
+        && design.arrangement.first != GaugeWidth::Normal
+        && !has_own_rows(settings, devices)
 }
 
 /// The dashboard that is arranged.

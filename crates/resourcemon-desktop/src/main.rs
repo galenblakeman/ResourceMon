@@ -32,6 +32,7 @@ mod pictures;
 mod popout;
 mod preferences;
 mod processes;
+mod quick;
 mod rail;
 mod reliability;
 #[cfg(windows)]

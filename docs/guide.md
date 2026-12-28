@@ -98,6 +98,11 @@ gauge its own style. ResourceMon keeps those styles while it is on.
 "Browse…" beside "Gauge style" opens pictures of all styles, with your own gauges above them in the style that you click.
 With "Sync gauges" off, the button beside each gauge does the same for that one.
 
+Right-click the dashboard to change the theme, the style of the gauges and their position, to arrange them, or to switch
+to the compact view. On a gauge, the menu also changes the style and the width of that gauge, or removes it. All of this
+applies at once. If "Sync gauges" is on, a style for one gauge turns it off, and the others keep their look. Rows of the
+lists have menus of their own.
+
 The chart shows the last minutes. The lists are below it. Their tabs are for processes, services, connections, usage and
 startup apps.
 

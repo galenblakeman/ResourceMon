@@ -48,7 +48,7 @@ impl Example<'_> {
 
 pub struct Styles {
     /// The gauge to choose for, or `None` for all of them.
-    of: Option<Reading>,
+    pub of: Option<Reading>,
     title: String,
     chosen: Gauges,
     /// Whether the chosen style was brought into view.

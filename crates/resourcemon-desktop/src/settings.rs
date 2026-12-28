@@ -686,6 +686,14 @@ impl Settings {
         self.gauges_left = Some(last.map_or(0, |last| last + 1));
     }
 
+    /// Removes one of `shown_gauges`.
+    pub fn remove_gauge(&mut self, at: usize) {
+        self.shown_gauges.remove(at);
+        if let Some(left) = &mut self.gauges_left {
+            *left -= usize::from(at < *left);
+        }
+    }
+
     /// Replaces the gauges that are drawn. Those of devices that are not there now keep their places.
     pub fn put_gauges(&mut self, devices: &Devices, drawn: Vec<ShownGauge>) {
         let places = self.places(devices);

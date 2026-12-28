@@ -213,7 +213,7 @@ type Look = (&'static Finish, Arc<Palette>);
 
 pub struct Gallery {
     /// The theme that the app has now.
-    in_use: Theme,
+    pub in_use: Theme,
     chosen: Theme,
     filter: Filter,
     looks: Vec<Look>,

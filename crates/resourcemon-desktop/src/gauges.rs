@@ -69,6 +69,12 @@ struct Gauge<'a> {
     cores: &'a [f32],
 }
 
+impl Gauge<'_> {
+    fn value(&self, sample: &SystemSample) -> Option<f64> {
+        (self.metric)(sample).filter(|value| value.is_finite())
+    }
+}
+
 /// Whether a style has its text beside a drawing, so that it becomes a bowl in a tile narrower than [`NARROW`].
 pub fn needs_room(style: Gauges) -> bool {
     matches!(
@@ -189,12 +195,11 @@ pub fn show(
             _ => &[],
         },
     };
-    let metric = |sample: &SystemSample| (gauge.metric)(sample).filter(|value| value.is_finite());
-    let value = metric(sample);
+    let value = gauge.value(sample);
     let now = history.latest().map_or(0.0, |sample| sample.elapsed);
     let highest = history
         .between(now - seconds, now)
-        .filter_map(|sample| Some((metric(sample)?, sample)))
+        .filter_map(|sample| Some((gauge.value(sample)?, sample)))
         // The latest of equal ones.
         .max_by(|(a, _), (b, _)| a.total_cmp(b));
     let peak = highest.map(|(value, _)| value);
@@ -254,27 +259,113 @@ pub fn show(
     } else {
         full
     };
-    let tight = tile.width() < NARROW;
-    let row = |top: f32, bottom: f32| {
-        Rect::from_min_max(
-            tile.left_top() + vec2(0.0, top),
-            tile.right_top() + vec2(0.0, bottom),
-        )
+    let face = Face {
+        gauge,
+        marks,
+        palette: &palette,
+        history,
+        reading,
+        devices,
+        sample,
+        highest,
+        top,
+        color,
+        ink,
+        full,
+        tile,
+        height,
+        seconds,
+        interval,
     };
-    // The name and the peak have the whole width, also above a history.
-    let top_row = row(0.0, 18.0).with_max_x(full.right());
-    let left = Layout::left_to_right(Align::Center);
-    let centered = Layout::centered_and_justified(eframe::egui::Direction::LeftToRight);
-    let name = RichText::new(&gauge.name).color(gauge.color);
-    let detail = |size: f32| RichText::new(&gauge.detail).size(size);
-    let detail_lines = |ui: &mut Ui, area: Rect, layout: Layout| {
-        let pair = gauge
-            .detail
+
+    if has_history {
+        let mut area = full.with_min_x(tile.right() + DIAL_GAP);
+        area.min.y += 24.0;
+        face.history_line(area, 1.0);
+    }
+    if has_below {
+        face.history_line(below.with_min_y(below.top() + DIAL_GAP), 1.0);
+    }
+
+    if value.is_none() && style != Gauges::Mirror {
+        face.header_with_peak(ui);
+        let text = RichText::new(tr("Unavailable")).size(12.0).weak();
+        put(ui, face.row(23.0, 48.0), left(), text);
+        if peak.is_some() && !has_history && !has_below {
+            face.history_line(face.row(55.0, height - 4.0), 0.5);
+        }
+        return;
+    }
+    if style == Gauges::Trail {
+        face.marks.trail(whole.shrink(1.5));
+    }
+    face.draw(ui, style);
+}
+
+fn left() -> Layout {
+    Layout::left_to_right(Align::Center)
+}
+
+fn centered() -> Layout {
+    Layout::centered_and_justified(eframe::egui::Direction::LeftToRight)
+}
+
+/// One gauge in its tile, with what every style draws from.
+struct Face<'a> {
+    gauge: Gauge<'a>,
+    marks: Marks,
+    palette: &'a Palette,
+    history: &'a History,
+    reading: Reading,
+    devices: &'a Devices,
+    sample: &'a SystemSample,
+    /// The peak, and the sample with it.
+    highest: Option<(f64, &'a SystemSample)>,
+    /// Full scale.
+    top: f64,
+    color: Color32,
+    /// Of a number beside a drawing that already has the color.
+    ink: Color32,
+    /// The tile with the history beside it.
+    full: Rect,
+    tile: Rect,
+    height: f32,
+    seconds: f64,
+    interval: f64,
+}
+
+impl Face<'_> {
+    fn tight(&self) -> bool {
+        self.tile.width() < NARROW
+    }
+
+    fn level(&self, value: f64) -> f32 {
+        (value / self.top).clamp(0.0, 1.0) as f32
+    }
+
+    fn row(&self, top: f32, bottom: f32) -> Rect {
+        Rect::from_min_max(
+            self.tile.left_top() + vec2(0.0, top),
+            self.tile.right_top() + vec2(0.0, bottom),
+        )
+    }
+
+    /// The name and the peak have the whole width, also above a history.
+    fn top_row(&self) -> Rect {
+        self.row(0.0, 18.0).with_max_x(self.full.right())
+    }
+
+    fn detail(&self, size: f32) -> RichText {
+        RichText::new(&self.gauge.detail).size(size)
+    }
+
+    fn detail_lines(&self, ui: &mut Ui, area: Rect, layout: Layout) {
+        let detail = &self.gauge.detail;
+        let pair = detail
             .split_once(" · ")
             .map(|(one, two)| (one.to_owned(), two))
             .or_else(|| {
-                gauge
-                    .detail
+                detail
                     .split_once(" / ")
                     .map(|(one, two)| (format!("{one} /"), two))
             });
@@ -283,43 +374,49 @@ pub fn show(
             put(ui, above, layout, RichText::new(one).size(11.0));
             put(ui, below, layout, RichText::new(two).size(11.0));
         } else {
-            put(ui, area, layout, detail(11.0));
+            put(ui, area, layout, self.detail(11.0));
         }
-    };
-    let number = |ui: &Ui, width: f32, size: [f32; 2], color: Color32| {
-        fitted(ui, &gauge.text, gauge.unit, width, size, color)
-    };
-    // The name, value and detail in rows, as the styles without an arc or a history have them.
-    let labels = |ui: &mut Ui, indent: f32, color: Color32| {
-        let row = |top, bottom| row(top, bottom).with_min_x(tile.left() + indent);
-        let text = number(ui, tile.width() - indent, [27.0, 16.0], color);
-        put(ui, row(21.0, 55.0), left, text);
-        if tight {
-            detail_lines(ui, row(56.0, 84.0), left);
+    }
+
+    fn number(&self, ui: &Ui, width: f32, size: [f32; 2], color: Color32) -> LayoutJob {
+        fitted(ui, &self.gauge.text, self.gauge.unit, width, size, color)
+    }
+
+    /// The name, value and detail in rows, as the styles without an arc or a history have them.
+    fn labels(&self, ui: &mut Ui, indent: f32, color: Color32) {
+        let row = |top, bottom| self.row(top, bottom).with_min_x(self.tile.left() + indent);
+        let text = self.number(ui, self.tile.width() - indent, [27.0, 16.0], color);
+        put(ui, row(21.0, 55.0), left(), text);
+        if self.tight() {
+            self.detail_lines(ui, row(56.0, 84.0), left());
         } else {
-            put(ui, row(56.0, 74.0), left, detail(13.0));
+            put(ui, row(56.0, 74.0), left(), self.detail(13.0));
         }
-    };
-    let header = |ui: &mut Ui, indent: f32| {
-        let row = top_row.with_min_x(tile.left() + indent);
-        let mut title = put(ui, row, left, name.clone());
+    }
+
+    fn header(&self, ui: &mut Ui, indent: f32) -> Rect {
+        let row = self.top_row().with_min_x(self.tile.left() + indent);
+        let name = RichText::new(&self.gauge.name).color(self.gauge.color);
+        let mut title = put(ui, row, left(), name);
         // A shape says what the color says, for those who cannot tell the colors apart and for high contrast.
-        if let Some(critical) = Alert::critical(gauge.strain) {
-            let x = (title.right() + 10.0).min(full.right() - 6.0);
-            let mark = alert_mark(pos2(x, title.center().y), critical, ink);
+        if let Some(critical) = Alert::critical(self.gauge.strain) {
+            let x = (title.right() + 10.0).min(self.full.right() - 6.0);
+            let mark = alert_mark(pos2(x, title.center().y), critical, self.ink);
             ui.painter().add(mark);
             // The peak keeps away from it.
             title.max.x = x + 6.0;
         }
         title
-    };
-    let peak_beside = |ui: &mut Ui, title: Rect, space: Rect| {
-        if let Some((_, sample)) = highest.filter(|_| full.width() >= NARROW) {
-            let text = (gauge.peak_text)(sample);
+    }
+
+    fn peak_beside(&self, ui: &mut Ui, title: Rect, space: Rect) {
+        let wide_enough = self.full.width() >= NARROW;
+        if let Some((_, sample)) = self.highest.filter(|_| wide_enough) {
+            let text = (self.gauge.peak_text)(sample);
             let font = TextStyle::Small.resolve(ui.style());
             let wide = ui
                 .painter()
-                .layout_no_wrap(text.clone(), font, palette.weak);
+                .layout_no_wrap(text.clone(), font, self.palette.weak);
             // Names are longer in some languages.
             if title.right() + wide.size().x + 20.0 > space.right() {
                 return;
@@ -327,446 +424,538 @@ pub fn show(
             let text = RichText::new(text).small().weak();
             let right = Layout::right_to_left(Align::Center);
             let place = put(ui, space, right, text);
-            peak_icon(
-                ui.painter(),
-                place.left_center() - vec2(9.0, 0.0),
-                palette.weak,
-            );
+            self.peak_icon(ui, place);
         }
-    };
-
-    let header_with_peak = |ui: &mut Ui| {
-        let title = header(ui, 0.0);
-        peak_beside(ui, title, top_row);
-    };
-
-    // The value and what is below it, beside a drawing that is `indent` wide.
-    let texts_beside = |ui: &mut Ui, indent: f32| {
-        let row = |top, bottom| row(top, bottom).with_min_x(tile.left() + indent);
-        let text = number(ui, tile.width() - indent, [25.0, 14.0], ink);
-        put(ui, row(32.0, 66.0), left, text);
-        put(ui, row(66.0, 82.0), left, detail(11.0));
-    };
-
-    if has_history {
-        let mut area = full.with_min_x(tile.right() + DIAL_GAP);
-        area.min.y += 24.0;
-        marks.scale(area);
-        marks.history_line(area, history, &metric, top, 1.0);
-    }
-    if has_below {
-        let area = below.with_min_y(below.top() + DIAL_GAP);
-        marks.scale(area);
-        marks.history_line(area, history, &metric, top, 1.0);
     }
 
-    if value.is_none() && style != Gauges::Mirror {
-        header_with_peak(ui);
-        let text = RichText::new(tr("Unavailable")).size(12.0).weak();
-        put(ui, row(23.0, 48.0), left, text);
-        if peak.is_some() && !has_history && !has_below {
-            let area = row(55.0, height - 4.0);
-            marks.scale(area);
-            marks.history_line(area, history, &metric, top, 0.5);
-        }
-        return;
+    /// The mark in front of the text of a peak.
+    fn peak_icon(&self, ui: &Ui, text: Rect) {
+        let center = text.left_center() - vec2(9.0, 0.0);
+        peak_icon(ui.painter(), center, self.palette.weak);
     }
 
-    match style {
-        Gauges::QuantumColumn if height >= TALL_COLUMN => {
-            header(ui, 0.0);
-            let text = number(ui, tile.width(), [25.0, 14.0], ink);
-            put(ui, row(20.0, 50.0), centered, text);
-            if let Some((_, sample)) = highest {
-                let peak = RichText::new((gauge.peak_text)(sample)).size(10.0).weak();
-                let place = put(ui, row(51.0, 67.0), centered, peak);
-                if place.left() - tile.left() >= 17.0 {
-                    peak_icon(
-                        ui.painter(),
-                        place.left_center() - vec2(9.0, 0.0),
-                        palette.weak,
-                    );
-                }
+    fn header_with_peak(&self, ui: &mut Ui) {
+        let title = self.header(ui, 0.0);
+        self.peak_beside(ui, title, self.top_row());
+    }
+
+    /// The value and what is below it, beside a drawing that is `indent` wide.
+    fn texts_beside(&self, ui: &mut Ui, indent: f32) {
+        let row = |top, bottom| self.row(top, bottom).with_min_x(self.tile.left() + indent);
+        let text = self.number(ui, self.tile.width() - indent, [25.0, 14.0], self.ink);
+        put(ui, row(32.0, 66.0), left(), text);
+        put(ui, row(66.0, 82.0), left(), self.detail(11.0));
+    }
+
+    fn history_line(&self, area: Rect, opacity: f32) {
+        let metric = |sample: &SystemSample| self.gauge.value(sample);
+        self.marks.scale(area);
+        self.marks
+            .history_line(area, self.history, &metric, self.top, opacity);
+    }
+
+    fn draw(&self, ui: &mut Ui, style: Gauges) {
+        match style {
+            Gauges::QuantumColumn => self.quantum_column(ui),
+            Gauges::VectorCells => self.vector_cells(ui),
+            Gauges::PulseRibbon => self.pulse_ribbon(ui),
+            Gauges::Vu | Gauges::Reactor => {
+                self.header_with_peak(ui);
+                self.marks
+                    .instrument(style, self.row(20.0, 73.0), self.gauge.unit, self.top);
+                let text = self.number(ui, self.tile.width(), [23.0, 14.0], self.ink);
+                put(ui, self.row(71.0, 98.0), centered(), text);
+                put(ui, self.row(102.0, 116.0), centered(), self.detail(12.0));
             }
-            let ends = [74.0, height - 65.0];
-            let scale = |value| {
-                RichText::new(format::short(gauge.unit.text(value)))
+            Gauges::None => {
+                self.header(ui, 0.0);
+                self.labels(ui, 0.0, self.color);
+            }
+            Gauges::Theme | Gauges::Bowl | Gauges::SegmentedArc => {
+                self.header_with_peak(ui);
+                let arc = Arc::new(self.row(24.0, 82.0), 8.0, 1.2);
+                self.marks.arc(&arc, style == Gauges::SegmentedArc);
+                let width = 2.0 * arc.radius.x - 2.0 * arc.thickness;
+                let place = Rect::from_center_size(arc.center - vec2(0.0, 14.0), vec2(width, 28.0));
+                let text = self.number(ui, width, [22.0, 13.0], self.color);
+                put(ui, place, centered(), text);
+                put(ui, self.row(82.0, 98.0), centered(), self.detail(12.0));
+            }
+            Gauges::Needle => self.needle(ui),
+            Gauges::LeftBar | Gauges::Blocks => self.column(ui, style),
+            Gauges::BottomBar | Gauges::SegmentedBar => {
+                self.header_with_peak(ui);
+                self.labels(ui, 0.0, self.color);
+                self.marks
+                    .bar(self.row(85.0, 93.0), style == Gauges::SegmentedBar);
+            }
+            Gauges::HistoryLine | Gauges::HistoryBars => self.plot(ui, style),
+            Gauges::HistoryBackdrop => {
+                let metric = |sample: &SystemSample| self.gauge.value(sample);
+                // Up to the dividers beside the tile. The text is drawn over it.
+                let area = self.tile.expand2(vec2(11.0, 0.0)).intersect(ui.clip_rect());
+                self.marks
+                    .history_line(area, self.history, &metric, self.top, 0.5);
+                self.header_with_peak(ui);
+                self.labels(ui, 0.0, self.palette.text);
+            }
+            Gauges::Orbit | Gauges::BlackHole | Gauges::Corona | Gauges::Ribbon => {
+                self.round_beside_text(ui, style);
+            }
+            Gauges::Geiger => {
+                self.header_with_peak(ui);
+                self.marks.geiger(self.tile.min + vec2(31.0, 64.0));
+                let beside = self.row(34.0, 72.0).with_min_x(self.tile.left() + 66.0);
+                let text = self.number(ui, beside.width(), [28.0, 15.0], self.palette.text);
+                put(ui, beside, Layout::right_to_left(Align::Center), text);
+                put(ui, self.row(80.0, 98.0), left(), self.detail(12.0));
+            }
+            Gauges::Rings | Gauges::Vector => self.round_with_text(ui, style),
+            Gauges::Trail => {
+                self.header_with_peak(ui);
+                self.labels(ui, 0.0, self.palette.text);
+            }
+            Gauges::Cockpit => {
+                self.header_with_peak(ui);
+                let center = pos2(self.tile.center().x, self.tile.top() + 52.0);
+                self.marks.cockpit(center);
+                let place = Rect::from_center_size(center, vec2(78.0, 30.0));
+                let text = self.number(ui, place.width(), [22.0, 13.0], self.ink);
+                put(ui, place, centered(), text);
+                put(ui, self.row(82.0, 98.0), centered(), self.detail(12.0));
+            }
+            Gauges::Thermometer => {
+                self.header_with_peak(ui);
+                self.marks.thermometer(self.tile.min + vec2(12.0, 26.0));
+                self.texts_beside(ui, 38.0);
+                let scale = RichText::new(self.gauge.unit.scale(self.top))
                     .size(10.0)
-                    .weak()
-            };
-            put(ui, row(ends[0], ends[0] + 12.0), centered, scale(top));
-            let marker = value.map(|value| format::short(gauge.unit.text(value)));
-            marks.quantum_column(row(ends[0] + 14.0, ends[1] - 4.0), marker.as_deref());
-            put(ui, row(ends[1], ends[1] + 14.0), centered, scale(0.0));
-            detail_lines(ui, row(height - 43.0, height - 5.0), centered);
-        }
-        Gauges::QuantumColumn if tile.width() < NARROW => {
-            header(ui, 0.0);
-            let text = number(ui, tile.width(), [24.0, 14.0], ink);
-            put(ui, row(18.0, 46.0), centered, text);
-            let area = row(46.0, 88.0);
-            let size = vec2(area.width().min(51.0), area.height());
-            marks.quantum_column(Rect::from_center_size(area.center(), size), None);
-            detail_lines(ui, row(88.0, 116.0), centered);
-        }
-        Gauges::QuantumColumn => {
-            header_with_peak(ui);
-            let instrument = row(22.0, 94.0).with_max_x(tile.left() + 56.0);
-            marks.quantum_column(instrument, None);
-            let beside = row(28.0, 68.0).with_min_x(tile.left() + 66.0);
-            let text = number(ui, beside.width(), [27.0, 15.0], ink);
-            put(ui, beside, left, text);
-            put(ui, row(98.0, 116.0), left, detail(12.0));
-        }
-        Gauges::VectorCells if tile.width() >= 425.0 => {
-            let divider = tile.left() + 168.0;
-            let text_box = |top, bottom| row(top, bottom).with_max_x(divider - 12.0);
-            let title = header(ui, 0.0);
-            peak_beside(ui, title, text_box(0.0, 18.0));
-            let value_box = text_box(20.0, 62.0);
-            let text = number(ui, value_box.width(), [34.0, 18.0], ink);
-            put(ui, value_box, left, text);
-            put(ui, text_box(64.0, 84.0), left, detail(12.0));
-            marks.painter.vline(
-                divider,
-                row(10.0, 88.0).y_range(),
-                Stroke::new(1.0, palette.border),
-            );
-            marks.vector_cells(row(14.0, 84.0).with_min_x(divider + 14.0), true);
-        }
-        Gauges::VectorCells => {
-            header_with_peak(ui);
-            let text = number(ui, tile.width(), [24.0, 14.0], ink);
-            put(ui, row(20.0, 50.0), left, text);
-            put(ui, row(50.0, 67.0), left, detail(12.0));
-            marks.vector_cells(row(70.0, 98.0), false);
-        }
-        Gauges::PulseRibbon => {
-            header_with_peak(ui);
-            let text = number(ui, tile.width(), [27.0, 14.0], ink);
-            let ribbon_top = if tile.width() < 105.0 {
-                put(ui, row(18.0, 44.0), left, text);
-                detail_lines(ui, row(44.0, 70.0), left);
-                71.0
-            } else {
-                put(ui, row(20.0, 49.0), left, text);
-                put(ui, row(49.0, 66.0), left, detail(12.0));
-                67.0
-            };
-            let scale = height - 17.0;
-            marks.pulse_ribbon(row(ribbon_top, scale - 4.0));
-            marks.calibration(row(scale, scale + 5.0));
-            let label = |value| {
-                RichText::new(format::short(gauge.unit.text(value)))
-                    .size(10.0)
-                    .weak()
-            };
-            let ends = row(scale + 5.0, height);
-            let zero = put(ui, ends, left, label(0.0));
-            let high = label(top);
-            let width = ui
-                .painter()
-                .layout_no_wrap(
-                    format::short(gauge.unit.text(top)),
-                    FontId::proportional(10.0),
-                    palette.weak,
-                )
-                .size()
-                .x;
-            if zero.right() + width + 6.0 <= ends.right() {
-                put(ui, ends, Layout::right_to_left(Align::Center), high);
-            }
-        }
-        Gauges::Vu | Gauges::Reactor => {
-            header_with_peak(ui);
-            marks.instrument(style, row(20.0, 73.0), gauge.unit, top);
-            let text = number(ui, tile.width(), [23.0, 14.0], ink);
-            put(ui, row(71.0, 98.0), centered, text);
-            put(ui, row(102.0, 116.0), centered, detail(12.0));
-        }
-        Gauges::None => {
-            header(ui, 0.0);
-            labels(ui, 0.0, color);
-        }
-        Gauges::Theme | Gauges::Bowl | Gauges::SegmentedArc => {
-            header_with_peak(ui);
-            let arc = Arc::new(row(24.0, 82.0), 8.0, 1.2);
-            marks.arc(&arc, style == Gauges::SegmentedArc);
-            let width = 2.0 * arc.radius.x - 2.0 * arc.thickness;
-            let place = Rect::from_center_size(arc.center - vec2(0.0, 14.0), vec2(width, 28.0));
-            let text = number(ui, width, [22.0, 13.0], color);
-            put(ui, place, centered, text);
-            put(ui, row(82.0, 98.0), centered, detail(12.0));
-        }
-        Gauges::Needle => {
-            header_with_peak(ui);
-            // The hub hangs below the center.
-            let arc = Arc::new(row(20.0, 57.0), 6.0, 1.0);
-            marks.arc(&arc, false);
-            if let Some(value) = marks.value {
-                let ends = [arc.center, arc.at(value, -arc.thickness / 2.0 - 1.0)];
-                marks.painter.line_segment(ends, Stroke::new(3.0, color));
-                marks.painter.circle_filled(arc.center, 4.0, color);
-            }
-            let text = number(ui, tile.width(), [22.0, 13.0], color);
-            put(ui, row(55.0, 75.0), centered, text);
-            detail_lines(ui, row(76.0, 98.0), centered);
-        }
-        Gauges::LeftBar | Gauges::Blocks if tight => {
-            header(ui, 0.0);
-            let instrument = row(23.0, 62.0).with_max_x(tile.left() + 14.0);
-            if style == Gauges::LeftBar {
-                marks.rail(instrument, palette.header);
-            } else {
-                marks.blocks(instrument);
-            }
-            let place = row(24.0, 61.0).with_min_x(tile.left() + 18.0);
-            let text = number(ui, place.width(), [25.0, 14.0], ink);
-            put(ui, place, left, text);
-            detail_lines(ui, row(64.0, 96.0), left);
-        }
-        Gauges::LeftBar => {
-            let title = header(ui, 28.0);
-            peak_beside(ui, title, top_row);
-            labels(ui, 28.0, color);
-            let rail = Rect::from_min_size(tile.min + vec2(0.0, 6.0), vec2(22.0, 76.0));
-            marks.rail(rail, palette.header);
-        }
-        Gauges::BottomBar | Gauges::SegmentedBar => {
-            header_with_peak(ui);
-            labels(ui, 0.0, color);
-            marks.bar(row(85.0, 93.0), style == Gauges::SegmentedBar);
-        }
-        Gauges::HistoryLine | Gauges::HistoryBars => {
-            header_with_peak(ui);
-            let text = number(ui, tile.width(), [22.0, 13.0], color);
-            let place = put(ui, row(19.0, 44.0), left, text);
-            let font = FontId::proportional(11.0);
-            let short = ui.painter().layout_no_wrap(
-                gauge.detail.clone(),
-                font.clone(),
-                Color32::PLACEHOLDER,
-            );
-            // The value and its detail share a row where both fit.
-            let chart_top = if place.right() + 8.0 + short.size().x <= tile.right() {
-                let right = Layout::right_to_left(Align::Center);
-                put(ui, row(22.0, 44.0), right, detail(11.0));
-                48.0
-            } else {
-                detail_lines(ui, row(43.0, 68.0), left);
-                71.0
-            };
-            let area = row(chart_top, height);
-            marks.scale(area);
-            if style == Gauges::HistoryBars {
-                let count = intervals(area.width(), seconds, interval);
-                marks.history_bars(area, history, &metric, top, count);
-            } else {
-                let middle = area.center().y + HISTORY_TOP / 2.0;
-                marks.dashes([pos2(area.left(), middle), pos2(area.right(), middle)]);
-                marks.history_line(area, history, &metric, top, 1.0);
-            }
-        }
-        Gauges::HistoryBackdrop => {
-            // Up to the dividers beside the tile. The text is drawn over it.
-            let area = tile.expand2(vec2(11.0, 0.0)).intersect(ui.clip_rect());
-            marks.history_line(area, history, &metric, top, 0.5);
-            header_with_peak(ui);
-            labels(ui, 0.0, palette.text);
-        }
-        Gauges::Orbit | Gauges::BlackHole | Gauges::Corona | Gauges::Ribbon => {
-            header_with_peak(ui);
-            // Half of the tile up to 80 points, which leaves room for a rate.
-            let scale = (tile.width() / 160.0).clamp(0.8, 1.0);
-            let center = tile.min + vec2(40.0 * scale, 60.0);
-            match style {
-                Gauges::Orbit => {
-                    let (recent, _) = bars(history, seconds.min(30.0), &metric, 10);
-                    let recent = recent.into_iter().map(|value| value.map(level));
-                    marks.orbit(center, scale, recent);
-                }
-                Gauges::BlackHole => marks.black_hole(center, scale),
-                Gauges::Corona => marks.corona(center, scale),
-                _ => marks.ribbon(center, scale),
-            }
-            let beside = |top, bottom| row(top, bottom).with_min_x(center.x + 40.0 * scale + 6.0);
-            let place = beside(28.0, 64.0);
-            let text = number(ui, place.width(), [27.0, 15.0], palette.text);
-            put(ui, place, left, text);
-            detail_lines(ui, beside(64.0, 94.0), left);
-        }
-        Gauges::Geiger => {
-            header_with_peak(ui);
-            marks.geiger(tile.min + vec2(31.0, 64.0));
-            let beside = row(34.0, 72.0).with_min_x(tile.left() + 66.0);
-            let text = number(ui, beside.width(), [28.0, 15.0], palette.text);
-            put(ui, beside, Layout::right_to_left(Align::Center), text);
-            put(ui, row(80.0, 98.0), left, detail(12.0));
-        }
-        Gauges::Rings | Gauges::Vector => {
-            header_with_peak(ui);
-            let radius = (tile.width() / 2.0).min(42.0);
-            let center = pos2(tile.center().x, tile.top() + 64.0);
-            if style == Gauges::Vector {
-                marks.vector(center, radius);
-            } else {
-                let (recent, _) = bars(history, seconds, &metric, 44);
-                let recent = recent.into_iter().map(|value| value.map(level));
-                marks.rings(center, radius, recent);
-            }
-            // A rate has its unit below it, as both do not fit beside each other.
-            let (text, below) = match gauge.unit {
-                Unit::Percent | Unit::Share => (gauge.text.as_str(), ""),
-                _ => gauge.text.split_once(' ').unwrap_or((&gauge.text, "")),
-            };
-            let width = 2.0 * (radius - 15.0);
-            let text = fitted(ui, text, Unit::Percent, width, [20.0, 12.0], palette.text);
-            let up = if below.is_empty() { 0.0 } else { 5.0 };
-            let place = |down: f32, height: f32| {
-                Rect::from_center_size(center + vec2(0.0, down), vec2(width, height))
-            };
-            put(ui, place(-up, 26.0), centered, text);
-            put(
-                ui,
-                place(13.0, 14.0),
-                centered,
-                RichText::new(below).size(10.0).weak(),
-            );
-            put(ui, row(102.0, 116.0), centered, detail(12.0));
-        }
-        Gauges::Trail => {
-            marks.trail(whole.shrink(1.5));
-            header_with_peak(ui);
-            labels(ui, 0.0, palette.text);
-        }
-        Gauges::Blocks => {
-            let title = header(ui, 30.0);
-            peak_beside(ui, title, top_row);
-            labels(ui, 30.0, color);
-            marks.blocks(Rect::from_min_size(tile.min, vec2(22.0, HEIGHT)));
-        }
-        Gauges::Cockpit => {
-            header_with_peak(ui);
-            let center = pos2(tile.center().x, tile.top() + 52.0);
-            marks.cockpit(center);
-            let place = Rect::from_center_size(center, vec2(78.0, 30.0));
-            let text = number(ui, place.width(), [22.0, 13.0], ink);
-            put(ui, place, centered, text);
-            put(ui, row(82.0, 98.0), centered, detail(12.0));
-        }
-        Gauges::Thermometer => {
-            header_with_peak(ui);
-            marks.thermometer(tile.min + vec2(12.0, 26.0));
-            texts_beside(ui, 38.0);
-            let scale = RichText::new(gauge.unit.scale(top)).size(10.0).weak();
-            put(
-                ui,
-                row(83.0, 98.0).with_min_x(tile.left() + 38.0),
-                left,
-                scale,
-            );
-        }
-        Gauges::Turbine if height >= LARGE => {
-            header_with_peak(ui);
-            let area = row(24.0, height - 58.0);
-            marks.turbine(area.center(), area.size().min_elem() / 2.0 / TURBINE);
-            let text = number(ui, tile.width(), [32.0, 16.0], ink);
-            put(ui, row(height - 54.0, height - 18.0), centered, text);
-            put(ui, row(height - 18.0, height), centered, detail(12.0));
-        }
-        Gauges::Turbine => {
-            header_with_peak(ui);
-            marks.turbine(tile.min + vec2(36.0, 59.0), 1.0);
-            texts_beside(ui, 80.0);
-        }
-        Gauges::Honeycomb => {
-            header_with_peak(ui);
-            marks.honeycomb(tile.min + vec2(0.0, 24.0));
-            texts_beside(ui, 82.0);
-        }
-        Gauges::CoreMap => {
-            header_with_peak(ui);
-            marks.cores(tile.min + vec2(0.0, 25.0), gauge.cores);
-            texts_beside(ui, 80.0);
-        }
-        Gauges::Tape => {
-            header_with_peak(ui);
-            let size = if tight { [22.0, 13.0] } else { [25.0, 14.0] };
-            let text = number(ui, tile.width(), size, ink);
-            put(ui, row(18.0, 41.0), centered, text);
-            detail_lines(ui, row(43.0, 65.0), centered);
-            // A rate counts in the unit of its full scale, as its text would change the unit on the way.
-            let scale = gauge.unit.text(top);
-            let whole = leading(&scale);
-            let suffix = scale
-                .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-')
-                .trim();
-            let label = |part: f64| match gauge.unit {
-                Unit::Rate => whole * part,
-                unit => leading(&unit.text(top * part)),
-            };
-            marks.tape(row(66.0, 98.0), palette.weak, suffix, &label);
-        }
-        Gauges::Mirror => {
-            let title = header(ui, 0.0);
-            let rates = reading.directions(devices, sample).unwrap_or_default();
-            let directions = if reading.resource() == Resource::Network {
-                [tr("Receive"), tr("Send")]
-            } else {
-                [tr("Read"), tr("Write")]
-            };
-            let sides = [0, 1].map(|side| {
-                let metric = move |sample: &SystemSample| {
-                    let value = reading.directions(devices, sample)?[side];
-                    value.filter(|value| value.is_finite())
-                };
-                let count = intervals(tile.width(), seconds, interval);
-                bars(history, seconds, &metric, count)
-            });
-            let scale = marks.mirror(row(38.0, height - 18.0), &sides, rates);
-            let scale = Unit::Rate.scale(scale);
-            let scale_width = ui
-                .painter()
-                .layout_no_wrap(scale.clone(), FontId::proportional(10.0), palette.weak)
-                .size()
-                .x;
-            if title.right() + scale_width + 6.0 <= top_row.right()
-                && (rates.iter().any(Option::is_some)
-                    || sides.iter().any(|(_, peak)| peak.is_some()))
-            {
+                    .weak();
                 put(
                     ui,
-                    top_row.with_min_x(title.right() + 6.0),
-                    Layout::right_to_left(Align::Center),
-                    RichText::new(scale).size(10.0).weak(),
+                    self.row(83.0, 98.0).with_min_x(self.tile.left() + 38.0),
+                    left(),
+                    scale,
                 );
             }
-            for (side, line) in [row(19.0, 37.0), row(height - 17.0, height)]
+            Gauges::Turbine => self.turbine(ui),
+            Gauges::Honeycomb => {
+                self.header_with_peak(ui);
+                self.marks.honeycomb(self.tile.min + vec2(0.0, 24.0));
+                self.texts_beside(ui, 82.0);
+            }
+            Gauges::CoreMap => {
+                self.header_with_peak(ui);
+                self.marks
+                    .cores(self.tile.min + vec2(0.0, 25.0), self.gauge.cores);
+                self.texts_beside(ui, 80.0);
+            }
+            Gauges::Tape => self.tape(ui),
+            Gauges::Mirror => self.mirror(ui),
+        }
+    }
+
+    fn quantum_column(&self, ui: &mut Ui) {
+        if self.height >= TALL_COLUMN {
+            self.header(ui, 0.0);
+            let text = self.number(ui, self.tile.width(), [25.0, 14.0], self.ink);
+            put(ui, self.row(20.0, 50.0), centered(), text);
+            if let Some((_, sample)) = self.highest {
+                let peak = RichText::new((self.gauge.peak_text)(sample))
+                    .size(10.0)
+                    .weak();
+                let place = put(ui, self.row(51.0, 67.0), centered(), peak);
+                if place.left() - self.tile.left() >= 17.0 {
+                    self.peak_icon(ui, place);
+                }
+            }
+            let ends = [74.0, self.height - 65.0];
+            let scale = |value| {
+                RichText::new(format::short(self.gauge.unit.text(value)))
+                    .size(10.0)
+                    .weak()
+            };
+            put(
+                ui,
+                self.row(ends[0], ends[0] + 12.0),
+                centered(),
+                scale(self.top),
+            );
+            let marker = self
+                .gauge
+                .value(self.sample)
+                .map(|value| format::short(self.gauge.unit.text(value)));
+            self.marks
+                .quantum_column(self.row(ends[0] + 14.0, ends[1] - 4.0), marker.as_deref());
+            put(
+                ui,
+                self.row(ends[1], ends[1] + 14.0),
+                centered(),
+                scale(0.0),
+            );
+            self.detail_lines(
+                ui,
+                self.row(self.height - 43.0, self.height - 5.0),
+                centered(),
+            );
+        } else if self.tight() {
+            self.header(ui, 0.0);
+            let text = self.number(ui, self.tile.width(), [24.0, 14.0], self.ink);
+            put(ui, self.row(18.0, 46.0), centered(), text);
+            let area = self.row(46.0, 88.0);
+            let size = vec2(area.width().min(51.0), area.height());
+            self.marks
+                .quantum_column(Rect::from_center_size(area.center(), size), None);
+            self.detail_lines(ui, self.row(88.0, 116.0), centered());
+        } else {
+            self.header_with_peak(ui);
+            let instrument = self.row(22.0, 94.0).with_max_x(self.tile.left() + 56.0);
+            self.marks.quantum_column(instrument, None);
+            let beside = self.row(28.0, 68.0).with_min_x(self.tile.left() + 66.0);
+            let text = self.number(ui, beside.width(), [27.0, 15.0], self.ink);
+            put(ui, beside, left(), text);
+            put(ui, self.row(98.0, 116.0), left(), self.detail(12.0));
+        }
+    }
+
+    fn vector_cells(&self, ui: &mut Ui) {
+        if self.tile.width() >= 425.0 {
+            let divider = self.tile.left() + 168.0;
+            let text_box = |top, bottom| self.row(top, bottom).with_max_x(divider - 12.0);
+            let title = self.header(ui, 0.0);
+            self.peak_beside(ui, title, text_box(0.0, 18.0));
+            let value_box = text_box(20.0, 62.0);
+            let text = self.number(ui, value_box.width(), [34.0, 18.0], self.ink);
+            put(ui, value_box, left(), text);
+            put(ui, text_box(64.0, 84.0), left(), self.detail(12.0));
+            self.marks.painter.vline(
+                divider,
+                self.row(10.0, 88.0).y_range(),
+                Stroke::new(1.0, self.palette.border),
+            );
+            self.marks
+                .vector_cells(self.row(14.0, 84.0).with_min_x(divider + 14.0), true);
+        } else {
+            self.header_with_peak(ui);
+            let text = self.number(ui, self.tile.width(), [24.0, 14.0], self.ink);
+            put(ui, self.row(20.0, 50.0), left(), text);
+            put(ui, self.row(50.0, 67.0), left(), self.detail(12.0));
+            self.marks.vector_cells(self.row(70.0, 98.0), false);
+        }
+    }
+
+    fn pulse_ribbon(&self, ui: &mut Ui) {
+        self.header_with_peak(ui);
+        let text = self.number(ui, self.tile.width(), [27.0, 14.0], self.ink);
+        let ribbon_top = if self.tile.width() < 105.0 {
+            put(ui, self.row(18.0, 44.0), left(), text);
+            self.detail_lines(ui, self.row(44.0, 70.0), left());
+            71.0
+        } else {
+            put(ui, self.row(20.0, 49.0), left(), text);
+            put(ui, self.row(49.0, 66.0), left(), self.detail(12.0));
+            67.0
+        };
+        let scale = self.height - 17.0;
+        self.marks.pulse_ribbon(self.row(ribbon_top, scale - 4.0));
+        self.marks.calibration(self.row(scale, scale + 5.0));
+        let label = |value| {
+            RichText::new(format::short(self.gauge.unit.text(value)))
+                .size(10.0)
+                .weak()
+        };
+        let ends = self.row(scale + 5.0, self.height);
+        let zero = put(ui, ends, left(), label(0.0));
+        let high = label(self.top);
+        let width = ui
+            .painter()
+            .layout_no_wrap(
+                format::short(self.gauge.unit.text(self.top)),
+                FontId::proportional(10.0),
+                self.palette.weak,
+            )
+            .size()
+            .x;
+        if zero.right() + width + 6.0 <= ends.right() {
+            put(ui, ends, Layout::right_to_left(Align::Center), high);
+        }
+    }
+
+    fn needle(&self, ui: &mut Ui) {
+        self.header_with_peak(ui);
+        // The hub hangs below the center.
+        let arc = Arc::new(self.row(20.0, 57.0), 6.0, 1.0);
+        self.marks.arc(&arc, false);
+        if let Some(value) = self.marks.value {
+            let ends = [arc.center, arc.at(value, -arc.thickness / 2.0 - 1.0)];
+            self.marks
+                .painter
+                .line_segment(ends, Stroke::new(3.0, self.color));
+            self.marks
+                .painter
+                .circle_filled(arc.center, 4.0, self.color);
+        }
+        let text = self.number(ui, self.tile.width(), [22.0, 13.0], self.color);
+        put(ui, self.row(55.0, 75.0), centered(), text);
+        self.detail_lines(ui, self.row(76.0, 98.0), centered());
+    }
+
+    /// A column at the left edge, with the texts beside it.
+    fn column(&self, ui: &mut Ui, style: Gauges) {
+        if self.tight() {
+            self.header(ui, 0.0);
+            let instrument = self.row(23.0, 62.0).with_max_x(self.tile.left() + 14.0);
+            if style == Gauges::LeftBar {
+                self.marks.rail(instrument, self.palette.header);
+            } else {
+                self.marks.blocks(instrument);
+            }
+            let place = self.row(24.0, 61.0).with_min_x(self.tile.left() + 18.0);
+            let text = self.number(ui, place.width(), [25.0, 14.0], self.ink);
+            put(ui, place, left(), text);
+            self.detail_lines(ui, self.row(64.0, 96.0), left());
+        } else if style == Gauges::LeftBar {
+            let title = self.header(ui, 28.0);
+            self.peak_beside(ui, title, self.top_row());
+            self.labels(ui, 28.0, self.color);
+            let rail = Rect::from_min_size(self.tile.min + vec2(0.0, 6.0), vec2(22.0, 76.0));
+            self.marks.rail(rail, self.palette.header);
+        } else {
+            let title = self.header(ui, 30.0);
+            self.peak_beside(ui, title, self.top_row());
+            self.labels(ui, 30.0, self.color);
+            self.marks
+                .blocks(Rect::from_min_size(self.tile.min, vec2(22.0, HEIGHT)));
+        }
+    }
+
+    /// The history as the drawing itself.
+    fn plot(&self, ui: &mut Ui, style: Gauges) {
+        let metric = |sample: &SystemSample| self.gauge.value(sample);
+        self.header_with_peak(ui);
+        let text = self.number(ui, self.tile.width(), [22.0, 13.0], self.color);
+        let place = put(ui, self.row(19.0, 44.0), left(), text);
+        let font = FontId::proportional(11.0);
+        let short = ui.painter().layout_no_wrap(
+            self.gauge.detail.clone(),
+            font.clone(),
+            Color32::PLACEHOLDER,
+        );
+        // The value and its detail share a row where both fit.
+        let chart_top = if place.right() + 8.0 + short.size().x <= self.tile.right() {
+            let right = Layout::right_to_left(Align::Center);
+            put(ui, self.row(22.0, 44.0), right, self.detail(11.0));
+            48.0
+        } else {
+            self.detail_lines(ui, self.row(43.0, 68.0), left());
+            71.0
+        };
+        let area = self.row(chart_top, self.height);
+        self.marks.scale(area);
+        if style == Gauges::HistoryBars {
+            let count = intervals(area.width(), self.seconds, self.interval);
+            self.marks
+                .history_bars(area, self.history, &metric, self.top, count);
+        } else {
+            let middle = area.center().y + HISTORY_TOP / 2.0;
+            self.marks
+                .dashes([pos2(area.left(), middle), pos2(area.right(), middle)]);
+            self.marks
+                .history_line(area, self.history, &metric, self.top, 1.0);
+        }
+    }
+
+    fn round_beside_text(&self, ui: &mut Ui, style: Gauges) {
+        let metric = |sample: &SystemSample| self.gauge.value(sample);
+        self.header_with_peak(ui);
+        // Half of the tile up to 80 points, which leaves room for a rate.
+        let scale = (self.tile.width() / 160.0).clamp(0.8, 1.0);
+        let center = self.tile.min + vec2(40.0 * scale, 60.0);
+        match style {
+            Gauges::Orbit => {
+                let (recent, _) = bars(self.history, self.seconds.min(30.0), &metric, 10);
+                let recent = recent
+                    .into_iter()
+                    .map(|value| value.map(|value| self.level(value)));
+                self.marks.orbit(center, scale, recent);
+            }
+            Gauges::BlackHole => self.marks.black_hole(center, scale),
+            Gauges::Corona => self.marks.corona(center, scale),
+            _ => self.marks.ribbon(center, scale),
+        }
+        let beside = |top, bottom| {
+            self.row(top, bottom)
+                .with_min_x(center.x + 40.0 * scale + 6.0)
+        };
+        let place = beside(28.0, 64.0);
+        let text = self.number(ui, place.width(), [27.0, 15.0], self.palette.text);
+        put(ui, place, left(), text);
+        self.detail_lines(ui, beside(64.0, 94.0), left());
+    }
+
+    fn round_with_text(&self, ui: &mut Ui, style: Gauges) {
+        let metric = |sample: &SystemSample| self.gauge.value(sample);
+        self.header_with_peak(ui);
+        let radius = (self.tile.width() / 2.0).min(42.0);
+        let center = pos2(self.tile.center().x, self.tile.top() + 64.0);
+        if style == Gauges::Vector {
+            self.marks.vector(center, radius);
+        } else {
+            let (recent, _) = bars(self.history, self.seconds, &metric, 44);
+            let recent = recent
                 .into_iter()
-                .enumerate()
-            {
-                let rate = rates[side]
-                    .map_or_else(|| tr("Unavailable").into(), |rate| format::rate(Some(rate)));
-                let text = RichText::new(format!("{} {rate}", directions[side])).size(12.0);
-                let place = put(ui, line, left, text);
-                let (bars, peak) = &sides[side];
-                let peak = peak.and_then(|at| bars[at]);
-                if let Some(peak) = peak {
-                    let value = format::rate(Some(peak));
-                    let text = crate::tf!("Peak: {value}", value);
-                    let width = ui
-                        .painter()
-                        .layout_no_wrap(text.clone(), FontId::proportional(10.0), palette.weak)
-                        .size()
-                        .x;
-                    if place.right() + width + 5.0 <= line.right() {
-                        put(
-                            ui,
-                            line,
-                            Layout::right_to_left(Align::Center),
-                            RichText::new(text).size(10.0).weak(),
-                        );
-                    }
+                .map(|value| value.map(|value| self.level(value)));
+            self.marks.rings(center, radius, recent);
+        }
+        // A rate has its unit below it, as both do not fit beside each other.
+        let (text, below) = match self.gauge.unit {
+            Unit::Percent | Unit::Share => (self.gauge.text.as_str(), ""),
+            _ => self
+                .gauge
+                .text
+                .split_once(' ')
+                .unwrap_or((&self.gauge.text, "")),
+        };
+        let width = 2.0 * (radius - 15.0);
+        let text = fitted(
+            ui,
+            text,
+            Unit::Percent,
+            width,
+            [20.0, 12.0],
+            self.palette.text,
+        );
+        let up = if below.is_empty() { 0.0 } else { 5.0 };
+        let place = |down: f32, height: f32| {
+            Rect::from_center_size(center + vec2(0.0, down), vec2(width, height))
+        };
+        put(ui, place(-up, 26.0), centered(), text);
+        put(
+            ui,
+            place(13.0, 14.0),
+            centered(),
+            RichText::new(below).size(10.0).weak(),
+        );
+        put(ui, self.row(102.0, 116.0), centered(), self.detail(12.0));
+    }
+
+    fn turbine(&self, ui: &mut Ui) {
+        if self.height >= LARGE {
+            self.header_with_peak(ui);
+            let area = self.row(24.0, self.height - 58.0);
+            self.marks
+                .turbine(area.center(), area.size().min_elem() / 2.0 / TURBINE);
+            let text = self.number(ui, self.tile.width(), [32.0, 16.0], self.ink);
+            put(
+                ui,
+                self.row(self.height - 54.0, self.height - 18.0),
+                centered(),
+                text,
+            );
+            put(
+                ui,
+                self.row(self.height - 18.0, self.height),
+                centered(),
+                self.detail(12.0),
+            );
+        } else {
+            self.header_with_peak(ui);
+            self.marks.turbine(self.tile.min + vec2(36.0, 59.0), 1.0);
+            self.texts_beside(ui, 80.0);
+        }
+    }
+
+    fn tape(&self, ui: &mut Ui) {
+        self.header_with_peak(ui);
+        let size = if self.tight() {
+            [22.0, 13.0]
+        } else {
+            [25.0, 14.0]
+        };
+        let text = self.number(ui, self.tile.width(), size, self.ink);
+        put(ui, self.row(18.0, 41.0), centered(), text);
+        self.detail_lines(ui, self.row(43.0, 65.0), centered());
+        // A rate counts in the unit of its full scale, as its text would change the unit on the way.
+        let scale = self.gauge.unit.text(self.top);
+        let whole = leading(&scale);
+        let suffix = scale
+            .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-')
+            .trim();
+        let label = |part: f64| match self.gauge.unit {
+            Unit::Rate => whole * part,
+            unit => leading(&unit.text(self.top * part)),
+        };
+        self.marks
+            .tape(self.row(66.0, 98.0), self.palette.weak, suffix, &label);
+    }
+
+    /// Both directions of a disk or the network, one above and one below the middle.
+    fn mirror(&self, ui: &mut Ui) {
+        let title = self.header(ui, 0.0);
+        let rates = self
+            .reading
+            .directions(self.devices, self.sample)
+            .unwrap_or_default();
+        let directions = if self.reading.resource() == Resource::Network {
+            [tr("Receive"), tr("Send")]
+        } else {
+            [tr("Read"), tr("Write")]
+        };
+        let sides = [0, 1].map(|side| {
+            let metric = move |sample: &SystemSample| {
+                let value = self.reading.directions(self.devices, sample)?[side];
+                value.filter(|value| value.is_finite())
+            };
+            let count = intervals(self.tile.width(), self.seconds, self.interval);
+            bars(self.history, self.seconds, &metric, count)
+        });
+        let scale = self
+            .marks
+            .mirror(self.row(38.0, self.height - 18.0), &sides, rates);
+        let scale = Unit::Rate.scale(scale);
+        let scale_width = ui
+            .painter()
+            .layout_no_wrap(scale.clone(), FontId::proportional(10.0), self.palette.weak)
+            .size()
+            .x;
+        if title.right() + scale_width + 6.0 <= self.top_row().right()
+            && (rates.iter().any(Option::is_some) || sides.iter().any(|(_, peak)| peak.is_some()))
+        {
+            put(
+                ui,
+                self.top_row().with_min_x(title.right() + 6.0),
+                Layout::right_to_left(Align::Center),
+                RichText::new(scale).size(10.0).weak(),
+            );
+        }
+        for (side, line) in [
+            self.row(19.0, 37.0),
+            self.row(self.height - 17.0, self.height),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rate = rates[side]
+                .map_or_else(|| tr("Unavailable").into(), |rate| format::rate(Some(rate)));
+            let text = RichText::new(format!("{} {rate}", directions[side])).size(12.0);
+            let place = put(ui, line, left(), text);
+            let (bars, peak) = &sides[side];
+            let peak = peak.and_then(|at| bars[at]);
+            if let Some(peak) = peak {
+                let value = format::rate(Some(peak));
+                let text = crate::tf!("Peak: {value}", value);
+                let width = ui
+                    .painter()
+                    .layout_no_wrap(text.clone(), FontId::proportional(10.0), self.palette.weak)
+                    .size()
+                    .x;
+                if place.right() + width + 5.0 <= line.right() {
+                    put(
+                        ui,
+                        line,
+                        Layout::right_to_left(Align::Center),
+                        RichText::new(text).size(10.0).weak(),
+                    );
                 }
             }
         }
@@ -2727,6 +2916,110 @@ mod tests {
             assert!(arc.radius.min_elem() >= 1.0);
             assert!(arc.radius.x <= (width / 2.0 - 5.0).max(1.0));
             assert!(arc.at(0.5, 5.0).y >= 0.0);
+        }
+    }
+
+    /// What a gauge is drawn from.
+    struct Shown {
+        history: History,
+        gauge: (Reading, Gauges),
+        width: f32,
+        room: f32,
+    }
+
+    /// Half a minute of readings, with what the processor does at last.
+    fn half_a_minute(last: Option<f32>) -> History {
+        let mut history = History::new(Duration::from_secs(60));
+        for second in 0..30_u8 {
+            let mut sample = SystemSample {
+                elapsed: second.into(),
+                ..Default::default()
+            };
+            let usual = Some(f32::from(second) * 2.0);
+            sample.cpu.total = if second == 29 { last } else { usual };
+            sample.cpu.logical = vec![40.0, 44.0];
+            (sample.memory.total, sample.memory.used) = (16 << 30, 4 << 30);
+            sample.networks = vec![resourcemon_core::NetworkSample {
+                id: "Ethernet".into(),
+                receive: last.map(|last| f64::from(last) * 1e6),
+                transmit: last.map(|_| f64::from(second) * 1e4),
+                ..Default::default()
+            }];
+            history.push(sample, Duration::from_secs(1));
+        }
+        history
+    }
+
+    fn drawing(shown: Shown) -> egui_kittest::Harness<'static, Shown> {
+        let mut themed = false;
+        egui_kittest::Harness::builder()
+            .with_size(vec2(900.0, 500.0))
+            .build_ui_state(
+                move |ui, shown: &mut Shown| {
+                    if !std::mem::replace(&mut themed, true) {
+                        theme::install_fonts(ui.ctx());
+                        return;
+                    }
+                    let sample = shown.history.latest().unwrap().clone();
+                    let devices = Devices::new(&Default::default(), &sample);
+                    ui.set_max_width(shown.width);
+                    let (history, room) = (&shown.history, shown.room);
+                    show(
+                        ui,
+                        history,
+                        shown.gauge,
+                        (30.0, 1.0),
+                        &devices,
+                        &sample,
+                        room,
+                    );
+                },
+                shown,
+            )
+    }
+
+    fn texts(shape: &Shape, found: &mut String) {
+        match shape {
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, found)),
+            Shape::Text(text) => {
+                *found += text.galley.text();
+                *found += "\n";
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn every_gauge_tells_its_reading_in_every_tile() {
+        let mut harness = drawing(Shown {
+            history: half_a_minute(None),
+            gauge: (Reading::Whole(Resource::Cpu), Gauges::Bowl),
+            width: 100.0,
+            room: 0.0,
+        });
+        for (last, expected) in [
+            (Some(42.0), "42"),
+            (Some(99.0), "99"),
+            (None, "Unavailable"),
+        ] {
+            harness.state_mut().history = half_a_minute(last);
+            for (style, name) in Gauges::ALL {
+                for resource in [Resource::Cpu, Resource::Network] {
+                    for (width, room) in [(90.0, 0.0), (160.0, 180.0), (320.0, 0.0), (450.0, 320.0)]
+                    {
+                        let shown = harness.state_mut();
+                        shown.gauge = (Reading::Whole(resource), style);
+                        (shown.width, shown.room) = (width, room);
+                        harness.run_steps(1);
+                        let mut found = String::new();
+                        for shape in &harness.output().shapes {
+                            texts(&shape.shape, &mut found);
+                        }
+                        let place = format!("{name}, {resource:?}, {width} by {room}");
+                        assert!(found.contains(expected), "{place}: {found}");
+                    }
+                }
+            }
         }
     }
 }

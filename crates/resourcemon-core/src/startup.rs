@@ -77,3 +77,37 @@ pub struct Startup {
     /// Places that could not be read completely.
     pub incomplete: Vec<StartupSource>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::StartupSource::*;
+
+    #[test]
+    fn each_source_has_a_name_of_its_own() {
+        let sources = [
+            UserRun,
+            MachineRun,
+            UserRunOnce,
+            MachineRunOnce,
+            UserFolder,
+            MachineFolder,
+            Packaged,
+            Task,
+            WindowsTask,
+            UserAutostart,
+            SystemAutostart,
+            UserAgent,
+            MachineAgent,
+            Daemon,
+            MacOsAgent,
+            MacOsDaemon,
+        ];
+        let names: std::collections::HashSet<_> = sources.map(|source| source.name()).into();
+        assert_eq!(names.len(), sources.len());
+        for source in sources {
+            let name = source.name();
+            let of_system = name.ends_with("of Windows") || name.ends_with("of macOS");
+            assert_eq!(source.is_of_system(), of_system, "{name}");
+        }
+    }
+}

@@ -524,4 +524,43 @@ mod tests {
             assert!(topics.any(|topic| topic.title == title), "{title}");
         }
     }
+
+    #[test]
+    fn a_topic_leads_to_what_its_button_names() {
+        let services = if cfg!(windows) {
+            "Show Services"
+        } else {
+            "Show Jobs"
+        };
+        for (topic, name) in [
+            ("Charts and history", "Open History"),
+            ("Changing a process", "Show Processes"),
+            ("Services and jobs", services),
+            ("Usage", "Show Usage"),
+            ("Connections", "Show Connections"),
+            ("Startup apps", "Show Startup apps"),
+            ("Captures and export", "Export CSV…"),
+            ("Compact view and shortcuts", "Keyboard shortcuts"),
+            ("Slow memory growth", "Memory growth"),
+            ("Performance tests", "Performance tests"),
+        ] {
+            assert_eq!(place(topic).unwrap().button().0, name, "{topic}");
+        }
+        for (topic, section) in [
+            ("Automatic captures", Section::Captures),
+            ("What is recorded", Section::History),
+            #[cfg(windows)]
+            ("Background service", Section::Service),
+            ("Ask AI", Section::AskAi),
+            ("AI agents", Section::Agents),
+            ("Themes and colors", Section::Appearance),
+            ("Updates", Section::Updates),
+            ("Language", Section::General),
+        ] {
+            let place = place(topic).unwrap();
+            assert_eq!(place, Place::Preferences(section), "{topic}");
+            assert_eq!(place.button().0, "Show Preferences");
+        }
+        assert_eq!(place("Another topic"), None);
+    }
 }

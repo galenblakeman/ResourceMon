@@ -469,4 +469,29 @@ mod tests {
         assert_eq!(of("network"), [Chart::Bars(Used::Network, bars)]);
         assert!(of("last-active").is_empty() && of("gpu-time").is_empty());
     }
+
+    #[test]
+    fn bars_tell_the_amount_in_the_unit_of_what_was_compared() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        for (used, name, amount) in [
+            (Used::Cpu, "CPU time", "2.0 s"),
+            (Used::Gpu, "GPU time", "2.0 s"),
+            (Used::Io, "I/O", "2 B"),
+            (Used::Network, "Network", "2 B"),
+        ] {
+            let chart = Chart::Bars(used, vec![("a.exe".into(), 2.0), ("b.exe".into(), 1.0)]);
+            let mut themed = false;
+            let mut harness = Harness::new_ui(move |ui| {
+                if std::mem::replace(&mut themed, true) {
+                    show(ui, &chart, &Devices::default());
+                } else {
+                    theme::install_fonts(ui.ctx());
+                }
+            });
+            harness.run_steps(3);
+            for label in [name, "a.exe", "b.exe", amount] {
+                harness.get_by_label(label);
+            }
+        }
+    }
 }

@@ -146,12 +146,9 @@ fn start(
     Ok(Box::new(app::App::new(ctx, store, sampler, tray, glass)))
 }
 
-fn main() -> eframe::Result {
-    if let Some(code) = resourcemon_collectors::service_helper() {
-        std::process::exit(code);
-    }
-    let path = settings::default_path();
-    let folder = path.as_deref().and_then(logs::folder);
+/// Reports warnings, errors and panics. They are written beside the settings for as long as the result is kept.
+fn report(settings: Option<&std::path::Path>) -> Option<logs::Logs> {
+    let folder = settings.and_then(logs::folder);
     let logs = folder.and_then(logs::Logs::start);
     let wanted = EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into());
     let terminal = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
@@ -167,7 +164,26 @@ fn main() -> eframe::Result {
         }
         usual(panic);
     }));
+    logs
+}
 
+#[cfg(target_os = "macos")]
+fn prepare_menu() {
+    // The app menu says "About", "Hide" and "Quit" with this name, not with the one of the package.
+    objc2_foundation::NSProcessInfo::processInfo()
+        .setProcessName(&objc2_foundation::NSString::from_str("ResourceMon"));
+    // The system would otherwise put items for tabs into the menu View.
+    if let Some(main) = objc2_foundation::MainThreadMarker::new() {
+        objc2_app_kit::NSWindow::setAllowsAutomaticWindowTabbing(false, main);
+    }
+}
+
+fn main() -> eframe::Result {
+    if let Some(code) = resourcemon_collectors::service_helper() {
+        std::process::exit(code);
+    }
+    let path = settings::default_path();
+    let _logs = report(path.as_deref());
     let mut store = settings::Store::open(path);
     #[cfg(windows)]
     let single = match resourcemon_collectors::Single::claim(&copy_name(store.path())) {
@@ -182,15 +198,8 @@ fn main() -> eframe::Result {
     settings.compact = settings.starts_compact();
     settings.speak();
     let glass = theme::glass_supported();
-    // The app menu says "About", "Hide" and "Quit" with this name, not with the one of the package.
     #[cfg(target_os = "macos")]
-    objc2_foundation::NSProcessInfo::processInfo()
-        .setProcessName(&objc2_foundation::NSString::from_str("ResourceMon"));
-    // The system would otherwise put items for tabs into the menu View.
-    #[cfg(target_os = "macos")]
-    if let Some(main) = objc2_foundation::MainThreadMarker::new() {
-        objc2_app_kit::NSWindow::setAllowsAutomaticWindowTabbing(false, main);
-    }
+    prepare_menu();
     let options = eframe::NativeOptions {
         viewport: viewport(settings, glass),
         renderer: eframe::Renderer::Glow,

@@ -1395,4 +1395,46 @@ mod tests {
         let panel = &mut harness.state_mut().panel;
         assert!(panel.chats().is_empty() && panel.chat.turns.is_empty());
     }
+
+    #[test]
+    fn a_question_that_cannot_be_asked_comes_back() {
+        // Without a model, nothing is sent.
+        let mut harness = harness(AskPanel::default(), Provider::Ollama);
+        assert_eq!(harness.state().ask.connection().model, "");
+        let fails = |harness: &mut Harness<'static, State>| {
+            for _ in 0..500 {
+                harness.run_steps(1);
+                if harness.state().panel.problem.is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let problem = harness.state().panel.problem.as_deref();
+            assert_eq!(problem, Some("Choose a model in Preferences first."));
+        };
+        harness.run_steps(3);
+        harness.state_mut().panel.question = "  Is it busy?  ".into();
+        harness.run_steps(3);
+        harness
+            .get_by_role_and_label(egui::Role::Button, "Ask AI")
+            .click();
+        fails(&mut harness);
+        let panel = &mut harness.state_mut().panel;
+        assert_eq!(panel.question, "Is it busy?");
+        assert!(panel.chat.turns.is_empty() && panel.talk.is_none());
+
+        // An answer that could not be replaced stays, and so does what is in the field.
+        panel.chat.turns = vec![Turn {
+            note: "Stopped.".into(),
+            ..turn("Ollama · x")
+        }];
+        (panel.problem, panel.question) = (None, "Next".into());
+        harness.run_steps(3);
+        harness.get_by_label("Retry").click();
+        fails(&mut harness);
+        let panel = &harness.state().panel;
+        assert_eq!(panel.question, "Next");
+        assert_eq!(panel.chat.turns.len(), 1);
+        assert_eq!(panel.chat.turns[0].by, "Ollama · x");
+    }
 }

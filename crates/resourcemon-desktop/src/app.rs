@@ -5774,4 +5774,91 @@ mod tests {
         harness.step();
         println!("history, another moment: {:.2?}", started.elapsed());
     }
+
+    #[test]
+    fn a_chart_of_one_resource_is_chosen_from_the_list() {
+        let mut harness = harness(vec![full(1.0, Vec::new())]);
+        harness.run_steps(3);
+        assert_ne!(harness.state().store.settings.chart, ChartKind::Focus);
+        harness.get_by_label("Chart type").click();
+        harness.run_steps(3);
+        harness.get_by_label("Focus: Memory").click();
+        harness.run_steps(3);
+        let settings = &harness.state().store.settings;
+        assert_eq!(settings.chart, ChartKind::Focus);
+        assert_eq!(settings.chart_focus, Resource::Memory);
+    }
+
+    #[test]
+    fn the_buttons_above_the_chart_open_what_they_name() {
+        let press = |harness: &mut Harness<'static, App>, name: &str| {
+            let chart = harness.get_by_label("Chart type").rect();
+            let beside = |y: f32| (y - chart.center().y).abs() < 10.0;
+            harness
+                .query_all_by_label(name)
+                .find(|button| beside(button.rect().center().y))
+                .expect(name)
+                .click();
+            harness.run_steps(3);
+        };
+        let new = || {
+            let mut harness = harness(vec![full(1.0, Vec::new())]);
+            harness.run_steps(3);
+            harness
+        };
+        let mut history = new();
+        press(&mut history, "History");
+        assert!(history.state().history.is_some());
+
+        let mut ask = new();
+        ask.state_mut().store.settings.ask.on = true;
+        ask.run_steps(3);
+        press(&mut ask, "Ask AI");
+        assert!(ask.state().ask.open);
+
+        let mut rules = new();
+        press(&mut rules, "Auto captures");
+        rules.get_by_label("Choose what is captured…").click();
+        rules.run_steps(3);
+        assert!(rules.state().preferences.is_some());
+
+        let mut incident = new();
+        let mut rule = resourcemon_core::Rule::new(resourcemon_core::Metric::Cpu, 10.0, 1);
+        (rule.on, rule.alert_only) = (true, true);
+        let settings = resourcemon_monitor::Monitoring {
+            capture: true,
+            rules: vec![rule],
+            ..Default::default()
+        };
+        let captures = &mut incident.state_mut().captures;
+        *captures = Captures::new(None, &settings);
+        let mut sample = SystemSample {
+            elapsed: 100.0,
+            ..Default::default()
+        };
+        sample.cpu.total = Some(50.0);
+        let (info, devices) = (SystemInfo::default(), Devices::default());
+        captures.observe(&sample, None, &info, &devices, &settings);
+        captures.notes[0].outcome =
+            resourcemon_monitor::captures::Outcome::Saved("none.rmon".into());
+        incident.run_steps(3);
+        press(&mut incident, "Auto captures");
+        incident.get_by_label_contains("(saved)").click();
+        incident.run_steps(3);
+        assert!(incident.state().history.is_some());
+    }
+
+    #[test]
+    fn program_usage_offers_the_network_only_where_it_is_known() {
+        for (kind, offered) in [(ChartKind::Overlay, true), (ChartKind::Flow, false)] {
+            let mut harness = harness(vec![full(1.0, Vec::new())]);
+            harness.state_mut().store.settings.chart = kind;
+            harness.run_steps(3);
+            harness.get_by_label("Chart options").click();
+            harness.run_steps(3);
+            harness.get_by_role_and_label(Role::CheckBox, "Memory");
+            let network = harness.query_by_role_and_label(Role::CheckBox, "Network");
+            assert_eq!(network.is_some(), offered, "{kind:?}");
+        }
+    }
 }

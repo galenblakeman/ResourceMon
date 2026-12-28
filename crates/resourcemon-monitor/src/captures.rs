@@ -982,4 +982,79 @@ mod tests {
         // None of them is a real recording.
         assert!(list(folder.path()).unwrap().is_empty());
     }
+
+    #[test]
+    fn each_kind_of_rule_tells_what_happened() {
+        let mut settings = settings(Vec::new());
+        settings.probe_targets = vec!["1.1.1.1".into(), "example.com".into()];
+        let app = Some("app.exe");
+        for (metric, limit, program, peak, expected) in [
+            (
+                Metric::NotResponding,
+                1.0,
+                app,
+                1.0,
+                "app.exe did not respond for 5 s",
+            ),
+            (
+                Metric::ProgramExit,
+                1.0,
+                app,
+                1.0,
+                "app.exe has not run for 5 s",
+            ),
+            (
+                Metric::ProbeSlow,
+                200.0,
+                Some("example.com"),
+                250.4,
+                "Address 2 took longer than 200 ms 5 times in a row, at most 250 ms",
+            ),
+            (
+                Metric::DiskSpace,
+                10.0,
+                None,
+                3.52,
+                "Disk free space is below 10 GiB: 3.5 GiB",
+            ),
+            (
+                Metric::AnyDiskSpace,
+                10.0,
+                Some("D:\\"),
+                3.52,
+                "Disk (D:) free space is below 10 GiB: 3.5 GiB",
+            ),
+            (
+                Metric::ProgramMemory,
+                100.0,
+                app,
+                120.0,
+                "app.exe memory above 100 MiB for 5 s, peak 120.0 MiB",
+            ),
+            (
+                Metric::ServiceNetwork,
+                10.0,
+                app,
+                12.0,
+                "app.exe network above 10 Mbit/s for 5 s, peak 12.0 Mbit/s",
+            ),
+            (
+                Metric::ProgramCpu,
+                50.0,
+                app,
+                60.0,
+                "app.exe CPU above 50% of one processor for 5 s, peak 60.0%",
+            ),
+        ] {
+            let mut rule = Rule::new(metric, limit, 5);
+            rule.program = program.unwrap_or_default().into();
+            let fired = Fired {
+                rule,
+                program: program.map(Arc::from),
+                peak,
+                peak_at: 0.0,
+            };
+            assert_eq!(describe(&fired, &Devices::default(), &settings), expected);
+        }
+    }
 }

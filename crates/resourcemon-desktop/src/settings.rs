@@ -34,6 +34,8 @@ const MAX_PINNED: usize = 500;
 /// More would leave too little room for the chart and the lists.
 pub const MAX_GAUGES: usize = 12;
 pub const MIN_WINDOW: [f32; 2] = [600.0, 480.0];
+/// The width of the compact view as a column. It has no other.
+pub const COMPACT_COLUMN: f32 = 200.0;
 pub const MAX_WINDOW: f32 = 16_384.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -309,6 +311,22 @@ impl GaugeSide {
     }
 }
 
+/// How the gauges of the compact view are arranged.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CompactShape {
+    /// As at the top of the whole window.
+    #[default]
+    Strip,
+    /// Above each other, as long as the screen is high enough.
+    Column,
+}
+
+impl CompactShape {
+    pub const ALL: [(Self, &str); 2] =
+        [(Self::Strip, mark("Strip")), (Self::Column, mark("Column"))];
+}
+
 /// How much of a row a gauge takes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -452,7 +470,9 @@ pub struct Settings {
     pub position: Option<[i32; 2]>,
     /// Only the gauges, in a window as high as they are.
     pub compact: bool,
+    /// That of the strip.
     pub compact_width: f32,
+    pub compact_shape: CompactShape,
     pub start_view: StartView,
     pub on_top: bool,
     /// Rows of the process list, or zero for all.
@@ -523,6 +543,7 @@ impl Default for Settings {
             position: None,
             compact: false,
             compact_width: 1_000.0,
+            compact_shape: CompactShape::Strip,
             start_view: StartView::Last,
             on_top: false,
             process_top: 0,

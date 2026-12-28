@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, EventFilter, FontId, Frame, Key, KeyboardShortcut,
     Layout, Modifiers, Rangef, Rect, RichText, Role, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2,
-    WidgetInfo, pos2,
+    ViewportCommand, WidgetInfo, pos2,
     text::{CCursorRange, LayoutJob, TextWrapping},
     text_edit::TextEditState,
     vec2,
@@ -25,10 +25,11 @@ use crate::{
     rail,
     resources::{Devices, Resource, Row},
     settings::{
-        GaugeSide, GaugeWidth, Gauges, HISTORY_MINUTES, MIN_WINDOW, PROCESS_TOP, Settings,
-        ShownGauge,
+        CompactShape, GaugeSide, GaugeWidth, Gauges, HISTORY_MINUTES, MIN_WINDOW, PROCESS_TOP,
+        Settings, ShownGauge,
     },
     theme::{self, Palette},
+    title,
     tour::{self, Place},
     widgets::{
         Check, Draw, announced, as_block, block, choose, chosen, collapse, dialog_open,
@@ -267,6 +268,9 @@ impl App {
                 gauges::show(ui, history, gauge, seconds, devices, sample);
             });
             tile.response.on_hover_ui(|ui| {
+                // A hint cannot leave the window, which can be as narrow as a gauge.
+                let room = ui.ctx().content_rect().width() - 24.0;
+                ui.set_max_width(room.min(ui.available_width()));
                 for (name, value) in details() {
                     ui.label(format!("{name}: {value}"));
                 }
@@ -335,21 +339,23 @@ impl App {
         }
     }
 
-    /// Draws the gauges beside the chart and the lists. They share the height, and their details have no place there.
+    /// Draws the gauges above each other, beside the chart and the lists or alone. They share the height, and their details
+    /// have no place there.
     fn gauge_column(&mut self, ui: &mut Ui, area: Rect, placed: &Arranged) {
         let palette = theme::palette(ui);
         let frames = palette.design.frames;
         let line = Stroke::new(1.0, palette.border);
         let margin = gauge_margin(frames);
         let tall = (area.height() / placed.rows.len() as f32).min(TALLEST);
+        let wide = area.width() / placed.rows.first().map_or(1, Vec::len) as f32;
         let mut shown = self.store.settings.gauges(&self.devices).into_iter();
         let mut top = area.top();
         for row in &placed.rows {
             for (index, gauge) in shown.by_ref().take(row.len()).enumerate() {
-                let left = area.left() + index as f32 * COLUMN;
-                let cell = Rect::from_min_size(pos2(left, top), vec2(COLUMN, tall));
+                let left = area.left() + index as f32 * wide;
+                let cell = Rect::from_min_size(pos2(left, top), vec2(wide, tall));
                 let high = gauges::height(gauge.1.or(palette.design.gauges)) + 2.0 * margin.y;
-                let middle = Rect::from_center_size(cell.center(), vec2(COLUMN, high));
+                let middle = Rect::from_center_size(cell.center(), vec2(wide, high));
                 self.gauge(ui, middle, gauge, Some(cell));
                 if frames == Frames::None && index > 0 {
                     ui.painter().vline(left, cell.y_range(), line);
@@ -360,7 +366,7 @@ impl App {
                 ui.painter().hline(area.x_range(), top, line);
             }
         }
-        if frames == Frames::None {
+        if frames == Frames::None && !self.store.settings.compact {
             let inner = if placed.side == GaugeSide::Left {
                 area.right()
             } else {
@@ -380,13 +386,34 @@ impl App {
         }
     }
 
-    /// The gauges of the compact view, which are always a strip.
-    pub fn compact_gauges(&mut self, ui: &mut Ui) {
-        // There, the window is as high as the gauges. What limits them is the screen.
+    /// Where the gauges of the compact view are. There, the window is as high as they are. What limits them is the screen.
+    fn compact_arrangement(&self, ui: &Ui) -> Arranged {
         let room = vec2(ui.available_width(), compact_room(ui));
         let design = theme::palette(ui).design;
-        let placed = arrange(&self.store.settings, &self.devices, &design, room);
-        self.gauge_strip(ui, &placed);
+        arrange(&self.store.settings, &self.devices, &design, room)
+    }
+
+    /// Whether the window is the narrow column of the compact view.
+    pub fn is_column(&self, ui: &Ui) -> bool {
+        self.store.settings.compact && self.compact_arrangement(ui).side.is_beside()
+    }
+
+    /// The gauges of the compact view.
+    pub fn compact_gauges(&mut self, ui: &mut Ui) {
+        let placed = self.compact_arrangement(ui);
+        if !placed.side.is_beside() {
+            self.gauge_strip(ui, &placed);
+            return;
+        }
+        let design = theme::palette(ui).design;
+        let high = placed.rows.len() as f32 * highest(&self.store.settings, &self.devices, &design);
+        let (id, area) = ui.allocate_space(vec2(ui.available_width(), high));
+        // Beside its buttons, the title has hardly any room to drag the window.
+        let drag = ui.interact(area, id.with("move the window"), Sense::DRAG);
+        if drag.drag_started_by(egui::PointerButton::Primary) {
+            title::hand_over(ui.ctx(), ViewportCommand::StartDrag);
+        }
+        self.gauge_column(ui, area, &placed);
     }
 
     /// How far the handle of the details was dragged, while it is, and how much of the details shows.
@@ -1176,10 +1203,17 @@ pub fn compact_room(ui: &Ui) -> f32 {
     screen.map_or(f32::INFINITY, |screen| screen.y)
 }
 
+/// The height of the highest gauge with its margins.
+fn highest(settings: &Settings, devices: &Devices, design: &Design) -> f32 {
+    let styles = settings.gauges(devices).into_iter();
+    let high = styles.map(|(_, style)| gauges::height(style.or(design.gauges)));
+    high.fold(0.0, f32::max) + 2.0 * gauge_margin(design.frames).y
+}
+
 /// Where the gauges are.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arranged {
-    /// Never [`GaugeSide::Theme`].
+    /// Never [`GaugeSide::Theme`]. The compact view has them at the left if it is a column.
     pub side: GaugeSide,
     /// The parts of the width that the gauges of each row take.
     pub rows: Vec<Vec<f32>>,
@@ -1198,20 +1232,24 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
     let styles = settings.gauges(devices).into_iter();
     let styles: Vec<Gauges> = styles.map(|(_, style)| style.or(design.gauges)).collect();
     let margin = gauge_margin(design.frames);
-    let high = styles.iter().map(|style| gauges::height(*style));
-    let mut high = high.fold(0.0, f32::max) + 2.0 * margin.y;
+    let mut high = highest(settings, devices, design);
     let mut drawn = settings.drawn(devices);
-    let own_side = if settings.compact {
-        // A theme or a side would change the shape of its window.
-        GaugeSide::Top
-    } else {
-        settings.gauge_side
+    // A theme would change the shape of the window of the compact view.
+    let own_side = match settings.compact_shape {
+        _ if !settings.compact => settings.gauge_side,
+        CompactShape::Strip => GaugeSide::Top,
+        CompactShape::Column => GaugeSide::Left,
     };
     let mut side = own_side.or(design.arrangement.side);
     let window = Rect::from_min_size(egui::Pos2::ZERO, room);
     if side.is_beside() {
         let count = drawn.len();
-        for columns in 1..=2 {
+        if settings.compact && count as f32 * high + title::HEIGHT <= room.y {
+            let rows = vec![vec![1.0]; count];
+            return Arranged { side, rows };
+        }
+        let most = if settings.compact { 0 } else { 2 };
+        for columns in 1..=most {
             let rest = window.with_min_x(columns as f32 * COLUMN);
             let wide = if design.has_rail() {
                 rail::place(rest, true).is_some()
@@ -1509,6 +1547,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_compact_column_becomes_a_strip_where_the_screen_is_too_low() {
+        let devices = Devices::default();
+        let settings = Settings {
+            compact: true,
+            compact_shape: CompactShape::Column,
+            ..Default::default()
+        };
+        let count = settings.drawn(&devices).len();
+        let least = count as f32 * 106.0 + title::HEIGHT;
+        let at = |high: f32| arrange(&settings, &devices, &Design::PLAIN, vec2(200.0, high));
+        assert_eq!(counts(&at(least).rows), vec![1; count]);
+        assert!(at(least).side.is_beside());
+        assert_eq!(at(least - 1.0).side, GaugeSide::Top);
+        // The shape is only that of the compact view.
+        let whole = Settings {
+            compact: false,
+            gauge_side: GaugeSide::Top,
+            ..settings.clone()
+        };
+        let whole = arrange(&whole, &devices, &Design::PLAIN, vec2(1_000.0, 824.0));
+        assert_eq!(whole.side, GaugeSide::Top);
     }
 
     #[test]

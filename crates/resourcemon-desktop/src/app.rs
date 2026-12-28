@@ -12,8 +12,10 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[cfg(target_os = "macos")]
 use crate::menu::Command;
 use eframe::egui::{
-    self, Align, Button, Frame, Key, KeyboardShortcut, Layout, MenuBar, Modifiers, Panel, Stroke,
-    Ui, Vec2, ViewportCommand, vec2,
+    self, Align, Button, Frame, Key, KeyboardShortcut, Layout, MenuBar, Modifiers, Panel,
+    PopupCloseBehavior, Role, Stroke, Ui, Vec2, ViewportCommand, WidgetInfo,
+    containers::menu::{MenuButton, MenuConfig},
+    vec2,
 };
 use resourcemon_core::{History, ProcessSample, Sampler, SamplerStatus, SystemInfo, SystemSample};
 use resourcemon_monitor::{probe, report};
@@ -26,6 +28,7 @@ use crate::{
     bench::TestsWindow,
     captures::Captures,
     chart::Review,
+    dashboard::compact_room,
     dialog,
     export::{self, Export},
     format::percent,
@@ -34,7 +37,7 @@ use crate::{
     hardware::HardwareWindow,
     history::{self, HistoryWindow},
     keeper::Keeper,
-    picture,
+    picture, pictures,
     preferences::{Closed, Preferences, Section},
     processes::ProcessPage,
     resources::Devices,
@@ -49,7 +52,7 @@ use crate::{
 use crate::{
     lang::tr,
     tf,
-    widgets::{Check, announced, chosen, dialog_open},
+    widgets::{Check, announced, chosen, dialog_open, expander},
 };
 
 pub const GUIDE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F1);
@@ -144,6 +147,10 @@ pub struct App {
     lost_focus: f64,
     /// The height that the compact window was last given.
     compact_height: Option<f32>,
+    /// Whether the compact window was last made a narrow column.
+    compact_column: bool,
+    /// The height of the menu that holds all others there, while it is open.
+    menu_height: f32,
     /// Until when sizes of the window are its old ones, after changing the view.
     changing_until: f64,
     /// The theme the native window was last told about, and whether it was dark.
@@ -230,6 +237,8 @@ impl App {
             #[cfg(windows)]
             service: Default::default(),
             compact_height: None,
+            compact_column: false,
+            menu_height: 0.0,
             changing_until: 0.0,
             store,
         }
@@ -254,19 +263,26 @@ impl App {
     }
 
     /// Makes the compact window exactly as high as its contents.
-    fn fit_compact(&mut self, ctx: &egui::Context, height: f32) {
+    fn fit_compact(&mut self, ctx: &egui::Context, height: f32, column: bool) {
         let height = height.ceil();
-        if self.compact_height == Some(height) {
+        if self.compact_height == Some(height) && self.compact_column == column {
             return;
         }
+        if self.compact_column != column {
+            self.changing_until = ctx.input(|input| input.time) + 1.0;
+        }
         self.compact_height = Some(height);
+        self.compact_column = column;
+        let [least, most, chosen] = if column {
+            [settings::COMPACT_COLUMN; 3]
+        } else {
+            let chosen = self.store.settings.compact_width;
+            [settings::MIN_WINDOW[0], settings::MAX_WINDOW, chosen]
+        };
         let size = |width| vec2(width, height - self.title.extra(ctx));
-        let least = size(settings::MIN_WINDOW[0]);
-        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(least));
-        let most = size(settings::MAX_WINDOW);
-        ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(most));
-        let chosen = size(self.store.settings.compact_width);
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(chosen));
+        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(size(least)));
+        ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(size(most)));
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size(chosen)));
     }
 
     fn set_on_top(&mut self, ctx: &egui::Context, on_top: bool) {
@@ -632,14 +648,19 @@ impl App {
                     self.problems(ui);
                     if self.store.settings.compact {
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
+                        let column = self.is_column(ui);
                         self.compact_gauges(ui);
                         // An open menu cannot leave the window, so the window makes room for it.
-                        let menu = if egui::Popup::is_any_open(ui.ctx()) {
-                            MENU_ROOM
-                        } else {
-                            0.0
-                        };
-                        self.fit_compact(ui.ctx(), ui.cursor().top() + menu);
+                        let mut height = ui.cursor().top();
+                        if egui::Popup::is_any_open(ui.ctx()) {
+                            height = if column {
+                                // Over the gauges, which are often high enough.
+                                height.max(title::HEIGHT + self.menu_height + 24.0)
+                            } else {
+                                height + MENU_ROOM
+                            };
+                        }
+                        self.fit_compact(ui.ctx(), height, column);
                     } else {
                         self.dashboard(ui);
                     }
@@ -760,8 +781,11 @@ impl App {
             tour::place(ui.ctx(), tour::Place::Menus, edge);
         }
         let needed = self.has_menu_row();
+        let narrow = self.is_column(ui);
         let row = |ui: &mut Ui| {
-            if !above {
+            if !above && narrow {
+                self.one_menu(ui, &mut open_preferences, &mut chosen, &mut on_top);
+            } else if !above {
                 self.title.show_name(ui);
                 let first = ui.cursor().left();
                 self.menu_lists(ui, &mut open_preferences, &mut chosen, &mut on_top);
@@ -771,7 +795,9 @@ impl App {
             free[0] = ui.cursor().left();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.title.reserve(ui);
-                if let Some(version) = self.updates.offer() {
+                // The one menu of the column has it too.
+                let offer = self.updates.offer().filter(|_| above || !narrow);
+                if let Some(version) = offer {
                     let button = Button::new(tf!("Update to {version}", version)).truncate();
                     if ui.add(button).clicked() {
                         self.open_about(ui.ctx());
@@ -924,84 +950,133 @@ impl App {
         compact: &mut bool,
         on_top: &mut bool,
     ) {
-        ui.menu_button(tr("File"), |ui| {
-            let shortcut = ui.ctx().format_shortcut(&OPEN);
-            let button = Button::new(tr("Open incident…")).shortcut_text(shortcut);
-            if chosen(ui, button) {
-                self.choose_incident(ui.ctx());
-            }
-            let shortcut = ui.ctx().format_shortcut(&EXPORT);
-            let button = Button::new(tr("Export CSV…")).shortcut_text(shortcut);
-            if chosen(ui, button) {
-                self.open_export();
-            }
-            ui.separator();
-            let shortcut = ui.ctx().format_shortcut(&PREFERENCES);
-            let button = Button::new(tr("Preferences…")).shortcut_text(shortcut);
-            *open_preferences |= chosen(ui, button);
-            ui.separator();
-            if chosen(ui, Button::new(tr("Exit"))) {
-                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
-            }
-        });
-        ui.menu_button(tr("View"), |ui| {
-            for (value, name) in [(false, tr("Full view")), (true, tr("Compact view"))] {
-                if chosen(ui, egui::RadioButton::new(*compact == value, name)) {
-                    *compact = value;
-                }
-            }
-            ui.separator();
-            let check = ui.add(Check::new(on_top, tr("Keep on top")));
-            if check
-                .on_hover_text(tr("Keep the window on top of others"))
-                .clicked()
-            {
-                ui.close();
-            }
-            ui.separator();
-            let shortcut = ui.ctx().format_shortcut(&HISTORY);
-            let button = Button::new(tr("History")).shortcut_text(shortcut);
-            if chosen(ui, button) {
-                self.open_history(ui.ctx());
-            }
-        });
-        ui.menu_button(tr("Tools"), |ui| {
-            let shortcut = ui.ctx().format_shortcut(&HARDWARE);
-            if chosen(ui, Button::new(tr("Hardware Info")).shortcut_text(shortcut)) {
-                self.open_hardware(ui.ctx());
-            }
-            // Only Windows tells how much memory belongs to a process alone.
-            if cfg!(windows) && chosen(ui, Button::new(tr("Memory growth"))) {
-                self.open_growth(ui.ctx());
-            }
-            if chosen(ui, Button::new(tr("Performance tests"))) {
-                self.open_tests(ui.ctx());
-            }
-        });
-        ui.menu_button(tr("Help"), |ui| {
-            ui.menu_button(tr("Guided tour"), |ui| {
-                for (topic, name) in Topic::ALL {
-                    if chosen(ui, Button::new(tr(name))) {
-                        self.start_tour(topic);
+        ui.menu_button(tr("File"), |ui| self.file_menu(ui, open_preferences, false));
+        ui.menu_button(tr("View"), |ui| self.view_menu(ui, compact, on_top, false));
+        ui.menu_button(tr("Tools"), |ui| self.tools_menu(ui, false));
+        ui.menu_button(tr("Help"), |ui| self.help_menu(ui, false));
+    }
+
+    /// All menus below each other behind one button, for the narrow column of the compact view.
+    fn one_menu(
+        &mut self,
+        ui: &mut Ui,
+        open_preferences: &mut bool,
+        compact: &mut bool,
+        on_top: &mut bool,
+    ) {
+        let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        let button = Button::new("").min_size(vec2(36.0, 28.0));
+        let (button, _) = MenuButton::from_button(button).config(config).ui(ui, |ui| {
+            ui.set_max_width(settings::COMPACT_COLUMN - 32.0);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            // The topics of the tour can make it higher than the screen, where the taskbar needs room too.
+            let most = compact_room(ui) - 2.0 * title::HEIGHT - 24.0;
+            ui.set_max_height(most);
+            let list = egui::ScrollArea::vertical().max_height(most);
+            list.show(ui, |ui| {
+                if let Some(version) = self.updates.offer() {
+                    if chosen(ui, Button::new(tf!("Update to {version}", version))) {
+                        self.open_about(ui.ctx());
                     }
-                    if topic == Topic::Basics {
-                        ui.separator();
-                    }
+                    ui.separator();
                 }
+                self.view_menu(ui, compact, on_top, true);
+                ui.separator();
+                self.tools_menu(ui, true);
+                ui.separator();
+                self.help_menu(ui, true);
+                ui.separator();
+                self.file_menu(ui, open_preferences, true);
             });
-            ui.separator();
-            let shortcut = ui.ctx().format_shortcut(&GUIDE);
-            let button = Button::new(tr("Guide")).shortcut_text(shortcut);
-            if chosen(ui, button) {
-                self.open_guide(ui.ctx());
-            }
-            if chosen(ui, Button::new(tr("Keyboard shortcuts"))) {
-                self.open_shortcuts(ui.ctx());
-            }
-            if chosen(ui, Button::new(tr("About ResourceMon"))) {
-                self.open_about(ui.ctx());
-            }
+            self.menu_height = ui.min_rect().height();
         });
+        button.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr("Menu")));
+        pictures::menu(ui.painter(), button.rect.center(), theme::palette(ui).text);
+        button.on_hover_text(tr("Menu"));
+    }
+
+    fn file_menu(&mut self, ui: &mut Ui, open_preferences: &mut bool, narrow: bool) {
+        let button = item(ui, tr("Open incident…"), &OPEN, narrow);
+        if chosen(ui, button) {
+            self.choose_incident(ui.ctx());
+        }
+        let button = item(ui, tr("Export CSV…"), &EXPORT, narrow);
+        if chosen(ui, button) {
+            self.open_export();
+        }
+        ui.separator();
+        let button = item(ui, tr("Preferences…"), &PREFERENCES, narrow);
+        *open_preferences |= chosen(ui, button);
+        ui.separator();
+        if chosen(ui, Button::new(tr("Exit"))) {
+            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
+    fn view_menu(&mut self, ui: &mut Ui, compact: &mut bool, on_top: &mut bool, narrow: bool) {
+        for (value, name) in [(false, tr("Full view")), (true, tr("Compact view"))] {
+            if chosen(ui, egui::RadioButton::new(*compact == value, name)) {
+                *compact = value;
+            }
+        }
+        ui.separator();
+        let check = ui.add(Check::new(on_top, tr("Keep on top")));
+        if check
+            .on_hover_text(tr("Keep the window on top of others"))
+            .clicked()
+        {
+            ui.close();
+        }
+        ui.separator();
+        let button = item(ui, tr("History"), &HISTORY, narrow);
+        if chosen(ui, button) {
+            self.open_history(ui.ctx());
+        }
+    }
+
+    fn tools_menu(&mut self, ui: &mut Ui, narrow: bool) {
+        let button = item(ui, tr("Hardware Info"), &HARDWARE, narrow);
+        if chosen(ui, button) {
+            self.open_hardware(ui.ctx());
+        }
+        // Only Windows tells how much memory belongs to a process alone.
+        if cfg!(windows) && chosen(ui, Button::new(tr("Memory growth"))) {
+            self.open_growth(ui.ctx());
+        }
+        if chosen(ui, Button::new(tr("Performance tests"))) {
+            self.open_tests(ui.ctx());
+        }
+    }
+
+    fn help_menu(&mut self, ui: &mut Ui, narrow: bool) {
+        let topics = |ui: &mut Ui| {
+            for (topic, name) in Topic::ALL {
+                if chosen(ui, Button::new(tr(name))) {
+                    self.start_tour(topic);
+                }
+                if topic == Topic::Basics {
+                    ui.separator();
+                }
+            }
+        };
+        if narrow {
+            // A list beside this one would not fit in the window.
+            let id = egui::Id::unique("topics of the tour");
+            expander(ui, id, tr("Guided tour"), topics);
+        } else {
+            ui.menu_button(tr("Guided tour"), topics);
+        }
+        ui.separator();
+        let button = item(ui, tr("Guide"), &GUIDE, narrow);
+        if chosen(ui, button) {
+            self.open_guide(ui.ctx());
+        }
+        if chosen(ui, Button::new(tr("Keyboard shortcuts"))) {
+            self.open_shortcuts(ui.ctx());
+        }
+        if chosen(ui, Button::new(tr("About ResourceMon"))) {
+            self.open_about(ui.ctx());
+        }
     }
 
     fn problems(&self, ui: &mut Ui) {
@@ -1358,6 +1433,16 @@ impl App {
     }
 }
 
+/// An item of a menu with its keys, for which a `narrow` menu has no room.
+fn item(ui: &Ui, name: &str, keys: &egui::KeyboardShortcut, narrow: bool) -> Button<'static> {
+    let button = Button::new(name.to_owned());
+    if narrow {
+        button
+    } else {
+        button.shortcut_text(ui.ctx().format_shortcut(keys))
+    }
+}
+
 /// Brings another window of the app to the front.
 fn raise(ctx: &egui::Context, window: &str) {
     let id = egui::ViewportId::from_hash_of(window);
@@ -1455,7 +1540,7 @@ mod tests {
         activity::{SERVICES, Tab},
         chart::ChartKind,
         resources::Resource,
-        settings::{ChartPalette, GaugeSide, GaugeWidth, Gauges, ShownGauge},
+        settings::{ChartPalette, CompactShape, GaugeSide, GaugeWidth, Gauges, ShownGauge},
     };
 
     /// Replays snapshots, then repeats the last one.
@@ -2381,6 +2466,80 @@ mod tests {
         assert_eq!(harness.state().compact_height, Some(height));
         view(&mut harness, "Full view");
         assert!(harness.query_by_label("alpha").is_some());
+    }
+
+    #[test]
+    fn the_compact_view_can_be_a_column_with_all_menus_behind_one_button() {
+        let mut harness = harness(vec![full(0.0, vec![process(1, "alpha", 1.0)])]);
+        let settings = &mut harness.state_mut().store.settings;
+        settings.compact = true;
+        settings.compact_shape = CompactShape::Column;
+        // Two gauges, so that the menu is higher than they are.
+        settings.shown_gauges.truncate(2);
+        harness.set_size(vec2(200.0, 250.0));
+        harness.run();
+        let [cpu, memory] = ["CPU", "Memory"].map(|name| harness.get_by_label(name).rect());
+        assert_eq!(cpu.left(), memory.left());
+        assert_eq!(memory.top() - cpu.top(), 106.0);
+        assert!(harness.query_by_label("File").is_none());
+        assert!(
+            harness
+                .query_by_label_contains("details of the gauges")
+                .is_none()
+        );
+        let height = harness.state().compact_height.unwrap();
+        assert!((212.0..260.0).contains(&height), "{height}");
+        harness.get_by_label("Menu").click();
+        harness.run();
+        let with_menu = harness.state().compact_height.unwrap();
+        assert!(with_menu > 300.0, "{with_menu}");
+        harness.set_size(vec2(200.0, with_menu));
+        harness.run();
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(200.0, with_menu));
+        for item in ["Compact view", "Hardware Info", "About ResourceMon", "Exit"] {
+            let place = harness.get_by_label(item).rect();
+            assert!(window.contains_rect(place), "{item}: {place}");
+        }
+        // Its topics are below it instead of beside it, and the window grows with them.
+        assert!(harness.query_by_label("Start with the basics").is_none());
+        harness.get_by_label("Guided tour").click();
+        harness.run();
+        harness.get_by_label("Start with the basics");
+        let with_tour = harness.state().compact_height.unwrap();
+        assert!(with_tour > with_menu + 100.0, "{with_tour}");
+        harness.set_size(vec2(200.0, with_tour));
+        harness.run();
+        let exit = harness.get_by_label("Exit").rect();
+        assert!(exit.bottom() < with_tour, "{exit}");
+        harness.get_by_label("Full view").click();
+        harness.run();
+        assert!(!harness.state().store.settings.compact);
+    }
+
+    #[test]
+    fn the_shape_of_the_compact_view_is_chosen_in_preferences() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_200.0, 1_400.0));
+        let app = harness.state_mut();
+        app.open_preferences().go(Section::Appearance);
+        harness.run();
+        let list = harness.get_all_by_label("Gauges");
+        list.last().unwrap().click();
+        harness.run();
+        let shape = "Shape of the compact view";
+        let list = harness.get_by_role_and_label(Role::ComboBox, shape);
+        list.scroll_to_me();
+        harness.run();
+        let list = harness.get_by_role_and_label(Role::ComboBox, shape);
+        list.click();
+        harness.run();
+        harness.get_by_label("Column").click();
+        harness.run();
+        harness.get_by_label("Save").click();
+        harness.run();
+        let settings = &harness.state().store.settings;
+        assert_eq!(settings.compact_shape, CompactShape::Column);
+        assert!(!settings.compact);
     }
 
     #[test]
@@ -4996,6 +5155,9 @@ mod tests {
             app.store.settings.compact_width, 800.0,
             "the app is changing it"
         );
+        app.changing_until = 0.0;
+        told(window(200.0, 700.0), |ctx| app.remember_place(ctx));
+        assert_eq!(app.store.settings.compact_width, 800.0, "a column");
     }
 
     #[test]

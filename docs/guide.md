@@ -274,6 +274,10 @@ Keep the readings within reach.
 2. View, "Keep on top" keeps the window above others. In Preferences, "General" has a shortcut that shows and hides the
    window from anywhere.
 
+"Shape of the compact view" in Preferences, under the shown gauges, makes it a narrow column for the edge of the screen. All
+menus are then behind the button at its top, and you can drag the window by its gauges. Where the screen is too low for
+the gauges, it stays a strip.
+
 Most things have a key: F7 opens History, Ctrl+F the search, Ctrl+Tab the next list, and F8 pauses the chart. Help,
 Keyboard shortcuts lists them all.
 

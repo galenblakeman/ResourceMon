@@ -1,7 +1,7 @@
 # 0015: Layouts for the gauges, which a theme can suggest
 
-Status: proposed, 27 December 2026. Steps 1 and 2 below are built: widths, new rows, the four sides and what themes add. The
-compact column and arranging on the dashboard are not. Try all of it in the [mockup](../design/gauge-layouts.html), which follows the
+Status: proposed, 27 December 2026. Steps 1 to 3 below are built: widths, new rows, the four sides, what themes add and the
+compact column. Arranging on the dashboard is not. Try the layouts in the [mockup](../design/gauge-layouts.html), which follows the
 rules below: open the file in a browser.
 
 ## Context
@@ -72,7 +72,7 @@ Frames follow the side:
 
 ### Where it is chosen
 
-- **Preferences, Gauges**: Position is the first choice under "Shown gauges". Each gauge in that list gets its width and "Begins a new row". A small
+- **Preferences, Gauges**: Position is the first choice under "Shown gauges", and the shape of the compact view the last. Each gauge in that list gets its width and "Begins a new row". A small
   picture above the list shows the result, drawn by the same rules, because the main window only changes after Save.
 - **On the dashboard**, as the last step: View, "Arrange gauges". Drag a gauge to its place, or its edge to another width. A drop
   between two rows begins a new one. Escape restores what was there. Preferences does the same with keys.
@@ -84,6 +84,10 @@ Strip has the rows of the user. Column is 200 points wide, so its menus go behin
 higher than the screen. The compact view never follows the side of a theme, because its window would change its shape with a
 theme.
 
+The one menu has the items of all four below each other, without their keys, and the topics of the tour open below instead of beside
+it, because a menu cannot leave the window. The window grows while the menu is open. The buttons leave hardly any title to hold, so the
+window is also dragged by its gauges. The width of the strip is kept for when it returns.
+
 ## How it is built
 
 One function without drawing, `arrange` in `dashboard.rs`, takes the settings, the design of the theme and the room, and returns the
@@ -94,7 +98,7 @@ use it. The pictures of the themes are drawn from `arrangement` alone, as they h
 | --- | --- | --- |
 | 1, done | Widths and new rows, the list and the picture in Preferences | Both views have it |
 | 2, done | The four sides, `arrangement` in `Design`, the pictures of the themes | New pictures in `docs/themes.md` for the five themes |
-| 3 | The compact column | `MIN_WINDOW` and the menus. The riskiest on Linux and on a Mac |
+| 3, done | The compact column, with all menus behind one button | Tried on Windows only. The riskiest on Linux and on a Mac |
 | 4 | Arranging on the dashboard | |
 
 Each step can ship alone, with its texts in the nine languages and in the guide, which says now that the gauges are at the top.

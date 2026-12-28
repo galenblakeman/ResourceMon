@@ -125,6 +125,7 @@
   "Keep the readings within reach.": "让读数触手可及。",
   "View, \"Compact view\" leaves only the gauges. Choose it again for the whole window.": "查看中的“紧凑视图”只保留仪表。再次选择即可恢复完整窗口。",
   "View, \"Keep on top\" keeps the window above others. In Preferences, \"General\" has a shortcut that shows and hides the window from anywhere.": "查看中的“始终置顶”让窗口保持在其他窗口之上。设置的“常规”中有一个快捷键，可在任何位置显示和隐藏窗口。",
+  "\"Shape of the compact view\" in Preferences, under the shown gauges, makes it a narrow column for the edge of the screen. All menus are then behind the button at its top, and you can drag the window by its gauges. Where the screen is too low for the gauges, it stays a strip.": "设置中“显示的仪表”部分有“紧凑视图的形状”，可将其变为适合屏幕边缘的窄竖列。此时所有菜单都在顶部的按钮中，您可以拖动仪表来移动窗口。如果屏幕高度不足以容纳仪表，则保持为横条。",
   "Most things have a key: F7 opens History, Ctrl+F the search, Ctrl+Tab the next list, and F8 pauses the chart. Help, Keyboard shortcuts lists them all.": "大多数功能都有按键：F7 打开历史，Ctrl+F 打开搜索，Ctrl+Tab 切换到下一个列表，F8 暂停图表。帮助中的键盘快捷键列出了全部按键。",
   "Slow memory growth": "缓慢的内存增长",
   "Tools, Memory growth lists running processes whose memory kept rising for hours, judged by the lowest amount of each hour. ResourceMon must see a process for 14 hours to tell. A program that fills a cache looks the same as one with a fault, so watch whether it stops. This works on Windows.": "工具中的内存增长列出内存连续数小时上升的正在运行的进程，依据是每小时的最低值。ResourceMon 必须观察进程 14 小时才能判断。正在填充缓存的程序看起来与有故障的程序相同，因此请观察增长是否会停止。此功能适用于 Windows。",

@@ -40,22 +40,27 @@ pub fn select(ui: &mut Ui, name: &str, selected: String, options: impl FnOnce(&m
 /// Names a drop-down list for screen readers, and lets them open and close it.
 pub fn named_list(list: Response, name: &str) -> Response {
     let ctx = list.ctx.clone();
-    let open = ComboBox::is_open(&ctx, list.id);
-    let wanted = if open {
-        Action::Collapse
-    } else {
-        Action::Expand
-    };
-    ctx.accesskit_node_builder(list.id, |node| {
-        node.set_expanded(open);
-        node.add_action(wanted);
-    });
-    if ctx.input(|input| input.has_accesskit_action_request(list.id, wanted)) {
+    if told_to_turn(&list, ComboBox::is_open(&ctx, list.id)) {
         // The name that egui gives to the open list.
         egui::Popup::toggle_id(&ctx, list.id.with("popup"));
         ctx.request_repaint();
     }
     list.accessible_name(name)
+}
+
+/// Tells screen readers whether something is open, and returns whether one of them asks to change that.
+fn told_to_turn(button: &Response, open: bool) -> bool {
+    let wanted = if open {
+        Action::Collapse
+    } else {
+        Action::Expand
+    };
+    button.ctx.accesskit_node_builder(button.id, |node| {
+        node.set_expanded(open);
+        node.add_action(wanted);
+    });
+    let asked = |input: &egui::InputState| input.has_accesskit_action_request(button.id, wanted);
+    button.ctx.input(asked)
 }
 
 /// A tab, underlined while it is selected.
@@ -546,13 +551,11 @@ pub fn expander(ui: &mut Ui, id: egui::Id, name: &str, contents: impl FnOnce(&mu
         .layout(name.to_owned(), font, palette.text, room);
     let size = vec2(ROUND + 8.0 + text.size().x, text.size().y.max(24.0));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    if response.clicked() {
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+    if told_to_turn(&response, state.is_open()) || response.clicked() {
         state.toggle(ui);
     }
-    let (enabled, open) = (ui.is_enabled(), state.is_open());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
-    ui.ctx()
-        .accesskit_node_builder(response.id, |node| node.set_expanded(open));
     let look = ui.style().interact(&response);
     let center = pos2(rect.left() + ROUND / 2.0, rect.center().y);
     let line = if response.has_focus() || response.hovered() {
@@ -1047,6 +1050,33 @@ mod tests {
             ));
             harness.run();
             assert_eq!(harness.query_by_label("Second").is_some(), open);
+        }
+    }
+
+    #[test]
+    fn a_screen_reader_opens_and_closes_an_expander() {
+        use egui_kittest::{
+            Harness,
+            kittest::{NodeT, Queryable},
+        };
+        let mut harness = Harness::new_ui(|ui| {
+            expander(ui, egui::Id::unique("more"), "More", |ui| {
+                ui.label("Inside");
+            });
+        });
+        for (action, open) in [(Action::Expand, true), (Action::Collapse, false)] {
+            let button = harness.get_by_label("More");
+            let (target_node, target_tree) = button.accesskit_node().locate();
+            harness.event(egui::Event::AccessKitActionRequest(
+                egui::accesskit::ActionRequest {
+                    action,
+                    target_tree,
+                    target_node,
+                    data: None,
+                },
+            ));
+            harness.run();
+            assert_eq!(harness.query_by_label("Inside").is_some(), open);
         }
     }
 

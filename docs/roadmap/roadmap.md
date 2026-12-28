@@ -348,7 +348,15 @@ The second step followed on the same day: the gauges can be at the top, at the b
 - The pictures of the themes in Preferences and in [themes](../themes.md) show the places.
 - Every theme is drawn at every side in a test, in the usual window and in the smallest. Looked at on Windows only, in English, in nine
   setups. The compact view keeps its shape.
-- Not built yet: a compact column, and dragging on the dashboard.
+
+The third step, also on that day: the compact view can be a column, 200 points wide.
+
+- All menus are behind one button, below each other and without their keys. The window grows while the menu is open, and can be dragged
+  by its gauges.
+- Gauges that are higher than the screen stay a strip. The column keeps the width that the strip had.
+- Screen readers can now open what opens below its name, such as the topics of the tour in that menu.
+- Looked at on Windows only, in English, in seven themes. To try by hand: dragging the column, and all of it on Linux and on a Mac.
+- Not built yet: dragging on the dashboard.
 
 ## More than two disks
 

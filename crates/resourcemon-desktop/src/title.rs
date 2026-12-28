@@ -331,8 +331,7 @@ fn paint(
 }
 
 /// The window manager gets the end of a drag that it does, so for egui the button would stay down.
-#[cfg(any(not(windows), test))]
-fn hand_over(ctx: &egui::Context, command: ViewportCommand) {
+pub fn hand_over(ctx: &egui::Context, command: ViewportCommand) {
     ctx.send_viewport_cmd(command);
     ctx.stop_dragging();
     ctx.input_mut(|input| input.pointer = Default::default());

@@ -76,7 +76,11 @@ fn viewport(settings: &settings::Settings, glass: bool) -> egui::ViewportBuilder
         .with_transparent(glass);
     viewport = if settings.compact {
         // The first frame corrects the height.
-        viewport.with_inner_size([settings.compact_width, 150.0])
+        let width = match settings.compact_shape {
+            settings::CompactShape::Strip => settings.compact_width,
+            settings::CompactShape::Column => settings::COMPACT_COLUMN,
+        };
+        viewport.with_inner_size([width, 150.0])
     } else {
         viewport
             .with_inner_size(settings.window)
@@ -225,6 +229,9 @@ mod tests {
         let compact = viewport(&settings, false);
         assert_eq!(compact.inner_size.map(|size| size.x), Some(640.0));
         assert_eq!(compact.min_inner_size, None);
+        settings.compact_shape = settings::CompactShape::Column;
+        let column = viewport(&settings, false);
+        assert_eq!(column.inner_size.map(|size| size.x), Some(200.0));
         assert_eq!(compact.window_level, Some(egui::WindowLevel::AlwaysOnTop));
     }
 }

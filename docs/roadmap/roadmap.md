@@ -336,6 +336,12 @@ server. See [ADR 0014](../adr/0014-four-disks.md).
 - Incident files hold which volumes were shown, so that they open with the same disks.
 - The terminal monitor shows as many of them as there is room for, and always the first.
 
+## Less work on Linux
+
+Done on 27 December 2026. Processes are read from `/proc` without `sysinfo`, and on all systems a reading draws one frame instead of
+two. The app used 65 instead of 98 ms of processor time per second, see [Collectors on Linux](../benchmarks/results.md#collectors-on-linux).
+The single frame was not looked at on Windows or a Mac.
+
 ## WinMon's keys and habits
 
 On 2026-12-25 the desktop app was given the keys, menus and remembered choices of WinMon, and then what its lists still

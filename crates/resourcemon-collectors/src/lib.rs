@@ -26,6 +26,8 @@ use sysinfo::{
 mod autostart;
 #[cfg(not(windows))]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_processes;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]

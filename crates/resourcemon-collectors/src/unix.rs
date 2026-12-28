@@ -1,21 +1,28 @@
-//! Processes, GPUs and swap from `sysinfo`, which reads procfs, sysfs and NVML on Linux and the kernel and
-//! IOKit on macOS.
+//! GPUs, swap and, except on Linux, processes from `sysinfo`, which reads procfs, sysfs and NVML on Linux and the kernel
+//! and IOKit on macOS.
 
+#[cfg(not(target_os = "linux"))]
+use std::sync::Arc;
 use std::{
     collections::HashMap,
     ffi::OsStr,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 #[cfg(target_os = "linux")]
 use resourcemon_core::{Connection, Connections, Protocol};
-use resourcemon_core::{GpuSample, ProcessKey, ProcessSample, Program, Usage};
+use resourcemon_core::{GpuSample, ProcessKey};
+#[cfg(not(target_os = "linux"))]
+use resourcemon_core::{ProcessSample, Program, Usage};
+#[cfg(not(target_os = "linux"))]
+use sysinfo::UpdateKind;
 use sysinfo::{
     Components, CpuRefreshKind, Disk, Gpus, Networks, Pid, ProcessRefreshKind, ProcessesToUpdate,
-    Signal, System, UpdateKind,
+    Signal, System,
 };
 
+#[cfg(target_os = "linux")]
+use crate::linux_processes::Processes;
 #[cfg(target_os = "macos")]
 use crate::macos_readings;
 use crate::{
@@ -24,6 +31,9 @@ use crate::{
 };
 
 pub struct Platform {
+    #[cfg(target_os = "linux")]
+    processes: Processes,
+    #[cfg(not(target_os = "linux"))]
     logical_processors: f32,
     gpus: Option<Gpus>,
     networks: Option<Networks>,
@@ -35,10 +45,10 @@ pub struct Platform {
     #[cfg(target_os = "macos")]
     mac: Mac,
     /// Those of the last pass. `None` for one whose file is hidden.
+    #[cfg(not(target_os = "linux"))]
     programs: HashMap<ProcessKey, Option<Arc<Program>>>,
+    #[cfg(not(target_os = "linux"))]
     first_pass: bool,
-    /// The bytes in a page of memory. `None` on macOS.
-    page: Option<u64>,
 }
 
 /// Not written for these systems.
@@ -148,8 +158,11 @@ impl Target {
 }
 
 impl Platform {
-    pub fn new(logical_processors: usize) -> Self {
+    pub fn new(#[cfg_attr(target_os = "linux", expect(unused))] logical_processors: usize) -> Self {
         Self {
+            #[cfg(target_os = "linux")]
+            processes: Processes::new(),
+            #[cfg(not(target_os = "linux"))]
             logical_processors: logical_processors as f32,
             gpus: available("GPUs", Gpus::new()),
             networks: available("network interfaces", Networks::new()),
@@ -159,30 +172,25 @@ impl Platform {
             processor_time: ProcessorTime::default(),
             #[cfg(target_os = "macos")]
             mac: Mac::new(),
+            #[cfg(not(target_os = "linux"))]
             programs: HashMap::new(),
+            #[cfg(not(target_os = "linux"))]
             first_pass: true,
-            page: page_size(),
         }
     }
 
     pub fn collect(&mut self, system: &mut System, seconds: f64) -> PlatformSample {
-        let first_pass = std::mem::take(&mut self.first_pass);
-        let updated = system.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing()
-                .with_cpu()
-                .with_memory()
-                .with_disk_usage()
-                .with_exe(UpdateKind::OnlyIfNotSet)
-                .without_tasks(),
-        );
         system.refresh_memory();
         let read = |file: &str| std::fs::read_to_string(file).unwrap_or_default();
-        let (user, kernel) = self.processor_time.shares(&read("/proc/stat"), seconds);
+        let stat = read("/proc/stat");
+        #[cfg(target_os = "linux")]
+        let processes = self.processes.read(&stat, seconds);
+        #[cfg(not(target_os = "linux"))]
+        let processes = self.processes(system, seconds);
+        let (user, kernel) = self.processor_time.shares(&stat, seconds);
         let memory = read("/proc/meminfo");
         let sample = PlatformSample {
-            processes: (updated > 0).then(|| self.processes(system, first_pass, seconds)),
+            processes,
             gpus: self.gpus(),
             swap_used: Some(system.used_swap()),
             clock_mhz: clock_mhz(system),
@@ -248,14 +256,28 @@ impl Platform {
             .collect()
     }
 
-    fn processes(&mut self, system: &System, first_pass: bool, seconds: f64) -> Vec<ProcessSample> {
+    #[cfg(not(target_os = "linux"))]
+    fn processes(&mut self, system: &mut System, seconds: f64) -> Option<Vec<ProcessSample>> {
+        let first_pass = std::mem::take(&mut self.first_pass);
+        let updated = system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing()
+                .with_cpu()
+                .with_memory()
+                .with_disk_usage()
+                .with_exe(UpdateKind::OnlyIfNotSet)
+                .without_tasks(),
+        );
+        if updated == 0 {
+            return None;
+        }
         let mut before = std::mem::take(&mut self.programs);
-        system
+        let processes = system
             .processes()
             .values()
             .map(|process| {
                 // macOS refuses to describe other users' processes, which sysinfo reports as all zero.
-                // Linux really has processes without resident memory: kernel threads.
                 let readable = !cfg!(target_os = "macos") || process.memory() > 0;
                 let cpu = process.cpu_usage() / self.logical_processors;
                 // Starting a program reads files, so one without any is another user's, whose use is hidden.
@@ -285,7 +307,6 @@ impl Platform {
                     name: whole_name(process.name(), process.exe())
                         .to_string_lossy()
                         .into(),
-                    private: self.page.and_then(|page| private(key.pid, page)),
                     usage: Usage {
                         cpu: (readable && compared && cpu.is_finite())
                             .then(|| cpu.clamp(0.0, 100.0)),
@@ -297,7 +318,8 @@ impl Platform {
                     ..Default::default()
                 }
             })
-            .collect()
+            .collect();
+        Some(processes)
     }
 
     fn gpus(&mut self) -> Vec<GpuSample> {
@@ -327,7 +349,7 @@ impl Platform {
 }
 
 /// The kernel of Linux cuts names after 15 bytes. The file has the rest, unless it is hidden or runs a script.
-fn whole_name<'a>(name: &'a OsStr, file: Option<&'a Path>) -> &'a OsStr {
+pub fn whole_name<'a>(name: &'a OsStr, file: Option<&'a Path>) -> &'a OsStr {
     let start = name.as_encoded_bytes();
     file.and_then(Path::file_name)
         .filter(|file| start.len() == 15 && file.as_encoded_bytes().starts_with(start))
@@ -362,32 +384,6 @@ pub fn disk_key(disk: &Disk) -> Option<String> {
     // Mapped devices are links to the kernel's name.
     let device = std::fs::canonicalize(disk.name()).ok()?;
     Some(device.file_name()?.to_str()?.to_owned())
-}
-
-/// What belongs to a process alone, without the files and the memory that it can share. Linux tells it of every process.
-fn private(pid: u32, page: u64) -> Option<u64> {
-    let text = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok()?;
-    private_pages(&text)?.checked_mul(page)
-}
-
-/// From `/proc/<pid>/statm`: the pages in memory without those that are shared.
-fn private_pages(statm: &str) -> Option<u64> {
-    let mut fields = statm.split_ascii_whitespace().skip(1);
-    let resident: u64 = fields.next()?.parse().ok()?;
-    Some(resident.saturating_sub(fields.next()?.parse().ok()?))
-}
-
-/// From what the kernel tells each program when it starts.
-fn page_size() -> Option<u64> {
-    /// `AT_PAGESZ` in the kernel's headers.
-    const PAGE_SIZE: usize = 6;
-    const WORD: usize = size_of::<usize>();
-    let bytes = std::fs::read("/proc/self/auxv").ok()?;
-    let (words, _) = bytes.as_chunks::<WORD>();
-    let (pairs, _) = words.as_chunks::<2>();
-    let mut pairs = pairs.iter().map(|pair| pair.map(usize::from_ne_bytes));
-    let [_, size] = pairs.find(|[kind, _]| *kind == PAGE_SIZE)?;
-    Some(size as u64).filter(|size| size.is_power_of_two())
 }
 
 /// Reads who has which socket. Other users' processes keep theirs to themselves, so some have no owner.
@@ -447,19 +443,6 @@ fn sockets_of(process: &Path) -> impl Iterator<Item = u64> + use<> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn private_memory_leaves_out_what_is_shared() {
-        assert_eq!(private_pages("6706 4290 2804 16 0 1500 0"), Some(1_486));
-        assert_eq!(private_pages("0 0 0 0 0 0 0"), Some(0), "a kernel thread");
-        assert_eq!(private_pages("10 5 7"), Some(0), "read while it changed");
-        assert_eq!(private_pages("10 5"), None);
-        if cfg!(target_os = "linux") {
-            let page = page_size().unwrap();
-            assert!((4_096..=65_536).contains(&page));
-            assert!(private(std::process::id(), page).unwrap() > 0);
-        }
-    }
 
     #[test]
     fn cut_names_are_completed_from_the_file() {

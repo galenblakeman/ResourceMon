@@ -2910,22 +2910,31 @@ mod tests {
 
     #[test]
     fn a_resource_can_be_left_out_of_the_chart() {
-        let mut harness = harness(vec![full(0.0, vec![])]);
-        harness.run();
-        harness.get_by_label("Chart options").click();
-        harness.run();
-        harness
-            .get_by_role_and_label(Role::CheckBox, "Memory")
-            .click();
-        harness.run();
-        let hidden = &harness.state().store.settings.chart_hidden;
-        assert_eq!(*hidden, [Resource::Memory]);
-        let chart = harness.get_by_label_contains("Chart of the last");
-        let label = chart.accesskit_node().label().unwrap_or_default();
-        assert!(
-            !label.contains("Memory") && label.contains("CPU"),
-            "{label}"
-        );
+        side_by_side([Theme::System, Theme::Orbital, Theme::Helix], |theme| {
+            let mut harness = harness(vec![full(0.0, vec![])]);
+            harness.state_mut().store.settings.theme = theme;
+            let settings = harness.state().store.settings.clone();
+            theme::select(&harness.ctx, &settings, &Surroundings::default());
+            harness.run();
+            harness
+                .get_by_role_and_label(Role::Button, "Chart options")
+                .focus();
+            harness.run();
+            harness.key_press(Key::Space);
+            harness.run();
+            harness
+                .get_by_role_and_label(Role::CheckBox, "Memory")
+                .click();
+            harness.run();
+            let hidden = &harness.state().store.settings.chart_hidden;
+            assert_eq!(*hidden, [Resource::Memory]);
+            let chart = harness.get_by_label_contains("Chart of the last");
+            let label = chart.accesskit_node().label().unwrap_or_default();
+            assert!(
+                !label.contains("Memory") && label.contains("CPU"),
+                "{label}"
+            );
+        });
     }
 
     #[test]
@@ -3077,10 +3086,20 @@ mod tests {
             Theme::SolarStorm,
             Theme::Candy,
             Theme::Porcelain,
+            Theme::Studio84,
+            Theme::PulseRibbons,
+            Theme::VectorCells,
+            Theme::QuantumColumns,
         ];
         side_by_side(themes.into_iter().chain(others), |theme| {
             let mut harness = harness(vec![full(0.0, vec![process(1, "one", 1.0)])]);
             harness.state_mut().store.settings.theme = theme;
+            harness
+                .state_mut()
+                .store
+                .settings
+                .monitoring
+                .history_minutes = 60;
             let settings = harness.state().store.settings.clone();
             theme::select(&harness.ctx, &settings, &Surroundings::default());
             // LCARS has its blocks only at the first width.
@@ -3091,21 +3110,34 @@ mod tests {
                     harness.state_mut().store.settings.chart = kind;
                     harness.run();
                 }
-                for (name, minutes) in [("Last 10 minutes", 10), ("Last 2 minutes", 2)] {
-                    harness.get_by_label(name).click();
+                for (name, minutes) in [("Last 60 minutes", 60), ("Last 2 minutes", 2)] {
+                    let button = harness.get_by_role_and_label(Role::RadioButton, name);
+                    if minutes == 2 {
+                        button.focus();
+                        harness.run();
+                        harness.key_press(Key::Space);
+                    } else {
+                        button.click();
+                    }
                     harness.run();
                     assert_eq!(harness.state().store.settings.chart_minutes, minutes);
                 }
                 for (name, list) in [(SERVICES, Tab::Services), ("Processes", Tab::Processes)] {
-                    harness
-                        .get_by_role_and_label(Role::RadioButton, name)
-                        .click();
+                    let tab = harness.get_by_role_and_label(Role::RadioButton, name);
+                    if list == Tab::Processes {
+                        tab.focus();
+                        harness.run();
+                        harness.key_press(Key::Space);
+                    } else {
+                        tab.click();
+                    }
                     harness.run();
                     assert_eq!(harness.state().store.settings.activity, list);
                 }
-                for name in ["Pause view", "Resume live"] {
+                for (name, paused) in [("Pause view", true), ("Resume live", false)] {
                     harness.get_by_label(name).click();
                     harness.run();
+                    assert_eq!(harness.state().review.paused(), paused);
                 }
             }
         });

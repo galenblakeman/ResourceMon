@@ -19,6 +19,7 @@ use crate::{
     finishes::{Alert, Design},
     format,
     lang::tr,
+    pictures::{diamond, hexagon},
     resources::{Devices, Resource},
     settings::Gauges,
     theme::{self, Palette},
@@ -980,16 +981,6 @@ fn alert_mark(center: Pos2, critical: bool, color: Color32) -> Shape {
     Shape::convex_polygon(corners, fill, Stroke::new(1.3, color))
 }
 
-fn diamond(center: Pos2, radius: f32, fill: Color32, stroke: Stroke) -> Shape {
-    let corners = [
-        vec2(0.0, -radius),
-        vec2(radius, 0.0),
-        vec2(0.0, radius),
-        vec2(-radius, 0.0),
-    ];
-    Shape::convex_polygon(corners.map(|offset| center + offset).to_vec(), fill, stroke)
-}
-
 /// The same outline as the peak mark in an instrument.
 fn peak_icon(painter: &Painter, center: Pos2, color: Color32) {
     painter.add(diamond(
@@ -1544,18 +1535,6 @@ impl Marks {
         let count = (area.width() / pitch).round().clamp(7.0, 48.0) as usize;
         let pitch = area.width() / count as f32;
         let half = vec2(pitch * 0.43, (pitch * 0.32).min(area.height() / 6.0));
-        let cell = |center: Pos2, size: Vec2| {
-            [
-                (-1.0, 0.0),
-                (-0.52, -1.0),
-                (0.52, -1.0),
-                (1.0, 0.0),
-                (0.52, 1.0),
-                (-0.52, 1.0),
-            ]
-            .map(|(x, y)| center + vec2(x * size.x, y * size.y))
-            .to_vec()
-        };
         let slot = |level: f32| ((level * count as f32) as usize).min(count - 1);
         let current = self.value.map(slot);
         let peak = self.peak.map(slot);
@@ -1586,7 +1565,7 @@ impl Marks {
                 ));
                 for center in [one, two] {
                     self.painter.add(Shape::convex_polygon(
-                        cell(center, half * 0.78),
+                        hexagon(center, half * 0.78),
                         self.behind,
                         Stroke::new(1.0, self.track),
                     ));
@@ -1612,9 +1591,9 @@ impl Marks {
             let edge = if active || locator { self.fill } else { track };
             let stroke = Stroke::new(if locator { 2.0 } else { 1.0 }, edge);
             self.painter
-                .add(Shape::convex_polygon(cell(center, size), fill, stroke));
+                .add(Shape::convex_polygon(hexagon(center, size), fill, stroke));
             if Some(index) == peak && !locator {
-                let corners = cell(center, size);
+                let corners = hexagon(center, size);
                 for (one, two) in corners.iter().zip(corners.iter().cycle().skip(1)) {
                     let points = [one.lerp(*two, 0.12), one.lerp(*two, 0.74)];
                     self.painter

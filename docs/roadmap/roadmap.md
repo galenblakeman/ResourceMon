@@ -3,6 +3,32 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Candy controls · 28 December 2026
+
+Candy uses cream for resting buttons and cherry pink for selections. The selected time range, activity tab and filter
+choices each have a small inset yellow indicator.
+
+## Solar Storm and Corona controls · 28 December 2026
+
+Solar Storm puts a violet-to-teal edge on the active activity tab. Corona uses a narrow green halo on the selected time
+range and activity tab, with a separate inner outline for keyboard focus.
+
+## Orbital and Helix controls · 28 December 2026
+
+Orbital repeats the chart's amber live edge on the selected time range and activity tab. Helix has recessed circular
+bezels around its button icons and an arc of gauge ticks on each range and tab, lit while selected.
+
+## Vector Cells and Quantum Columns controls · 28 December 2026
+
+Vector Cells joins the time ranges with a rail and puts a hexagon at the end of each key and activity tab. Quantum
+Columns gives each of these controls a vertical track and a diamond. Selection lights the marker in both themes.
+
+## Studio 84 and Pulse Ribbons controls · 28 December 2026
+
+The main chart's time ranges and the activity tabs now use cream keys and an amber lamp in Studio 84, and a cyan band
+with a bright endpoint in Pulse Ribbons. Studio 84's Pause view and Resume live share a rocker that stays recessed and
+lit while paused. Keyboard focus has its own outline.
+
 ## Seven gauges with depth · 28 December 2026
 
 Orbit, Rings, Cockpit, Black hole, Corona, Ribbon and Polar Vector are larger in tiles of the same size and are shaded as

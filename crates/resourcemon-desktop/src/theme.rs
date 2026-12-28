@@ -126,7 +126,23 @@ pub struct Palette {
     pub segment: Color32,
     pub segment_text: Color32,
     pub design: Design,
+    pub dashboard_controls: DashboardControls,
     layers: Layers,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DashboardControls {
+    #[default]
+    Plain,
+    Studio,
+    Pulse,
+    Vector,
+    Quantum,
+    Orbital,
+    Helix,
+    SolarStorm,
+    Corona,
+    Candy,
 }
 
 impl Palette {
@@ -191,6 +207,18 @@ impl Palette {
                 settings::Theme::PolarVector | settings::Theme::Orbital
             ),
             precision_telemetry: finish.theme == settings::Theme::Orbital,
+            dashboard_controls: match finish.theme {
+                settings::Theme::Studio84 => DashboardControls::Studio,
+                settings::Theme::PulseRibbons => DashboardControls::Pulse,
+                settings::Theme::VectorCells => DashboardControls::Vector,
+                settings::Theme::QuantumColumns => DashboardControls::Quantum,
+                settings::Theme::Orbital => DashboardControls::Orbital,
+                settings::Theme::Helix => DashboardControls::Helix,
+                settings::Theme::SolarStorm => DashboardControls::SolarStorm,
+                settings::Theme::Corona => DashboardControls::Corona,
+                settings::Theme::Candy => DashboardControls::Candy,
+                _ => DashboardControls::Plain,
+            },
             scope: (finish.theme == settings::Theme::Studio84).then(|| {
                 let matched = named_colors(finish, ChartPalette::Theme);
                 let traces = if colors == matched {
@@ -322,7 +350,12 @@ impl Palette {
     pub fn button(&self, ui: &egui::Ui, response: &egui::Response) -> (Color32, Stroke, Color32) {
         let look = ui.style().interact(response);
         let Some([color, ..]) = self.design.blocks else {
-            return (look.weak_bg_fill, look.bg_stroke, look.fg_stroke.color);
+            let line = match self.dashboard_controls {
+                DashboardControls::Orbital if response.has_focus() => Stroke::new(1.5, self.text),
+                DashboardControls::Orbital => Stroke::new(1.0, self.edge),
+                _ => look.bg_stroke,
+            };
+            return (look.weak_bg_fill, line, look.fg_stroke.color);
         };
         let line = if response.has_focus() {
             Stroke::new(2.0, self.text)

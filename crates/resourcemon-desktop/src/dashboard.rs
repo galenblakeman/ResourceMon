@@ -8,8 +8,8 @@ use std::{
 
 use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, EventFilter, FontId, Frame, Key, KeyboardShortcut,
-    Layout, Modifiers, Rangef, Rect, RichText, Role, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2,
-    ViewportCommand, WidgetInfo, pos2,
+    Layout, Modifiers, Rangef, Rect, RichText, Role, Sense, Shape, Stroke, TextEdit, Ui, UiBuilder,
+    Vec2, ViewportCommand, WidgetInfo, pos2,
     text::{CCursorRange, LayoutJob, TextWrapping},
     text_edit::TextEditState,
     vec2,
@@ -31,12 +31,13 @@ use crate::{
         GaugeSide, GaugeWidth, Gauges, HISTORY_MINUTES, MIN_WINDOW, PROCESS_TOP, Settings,
         ShownGauge,
     },
-    theme::{self, Palette},
+    theme::{self, DashboardControls, Palette},
     title,
     tour::{self, Place},
     widgets::{
-        Check, Draw, announced, as_block, block, choose, chosen, collapse, dialog_open,
-        icon_button, magnifier, named_list, picture_button, search_button, tab,
+        Check, Draw, activity_tab, announced, as_block, block, chart_range, chosen, collapse,
+        dialog_open, icon_button, magnifier, named_list, pause_button, picture_button,
+        search_button,
     },
 };
 use crate::{lang::tr, tf};
@@ -854,18 +855,41 @@ impl App {
             .max_rect(footer.shrink2(vec2(8.0, 4.0)))
             .layout(layout);
         ui.scope_builder(builder, |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
+            let controls = palette.dashboard_controls;
+            ui.spacing_mut().item_spacing.x = match controls {
+                DashboardControls::Plain
+                | DashboardControls::SolarStorm
+                | DashboardControls::Corona => 6.0,
+                DashboardControls::Vector => 5.0,
+                _ => 3.0,
+            };
             ui.spacing_mut().interact_size.y = 22.0;
             ui.spacing_mut().button_padding = vec2(8.0, 2.0);
+            let rail =
+                (controls == DashboardControls::Vector && blocks.is_none() && ranges.len() > 1)
+                    .then(|| ui.painter().add(Shape::Noop));
+            let mut group = Rect::NOTHING;
             for minutes in ranges.into_iter().rev().filter(|_| blocks.is_none()) {
                 let name = format!("{minutes}m");
-                let button = choose(ui, &mut settings.chart_minutes, minutes, &name)
+                let button = chart_range(ui, &name, settings.chart_minutes == minutes)
                     .on_hover_text(tf!("Show the last {minutes} minutes", minutes));
+                if button.clicked() {
+                    settings.chart_minutes = minutes;
+                }
+                group = group.union(button.rect);
                 button.accessible_name(tf!("Last {minutes} minutes", minutes));
+            }
+            if let Some(rail) = rail {
+                let y = group.center().y;
+                let ends = [pos2(group.left() + 6.0, y), pos2(group.right() - 8.0, y)];
+                ui.painter().set(
+                    rail,
+                    Shape::line_segment(ends, Stroke::new(2.0, palette.track)),
+                );
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 if blocks.is_none() {
-                    let button = picture_button(ui, pause, picture, [false; 3]);
+                    let button = pause_button(ui, pause, picture, paused);
                     toggled |= button.on_hover_text(hint).clicked();
                 }
                 if !status.is_empty() {
@@ -1000,7 +1024,7 @@ impl App {
                     let color = colors[(index + 2) % colors.len()];
                     block(ui, blocks[index], tr(name), color, Some(chosen))
                 } else {
-                    tab(ui, tr(name), chosen, 14.0)
+                    activity_tab(ui, tr(name), chosen)
                 };
                 let tab = tab.on_hover_text(list.help());
                 tabs = tabs.union(tab.rect);

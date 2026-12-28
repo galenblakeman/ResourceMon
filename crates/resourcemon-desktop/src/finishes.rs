@@ -461,7 +461,7 @@ pub static FINISHES: [Finish; 29] = [
         palette: ChartPalette::Candy,
         light: true,
         surface: hex(0xFFF8F1),
-        raised: hex(0xFFFFFF),
+        raised: hex(0xFFF2DD),
         chrome: hex(0xF7A6C7),
         header: hex(0xFBD3E2),
         plot: hex(0xFFFCF9),
@@ -479,7 +479,6 @@ pub static FINISHES: [Finish; 29] = [
         glass: None,
         design: Design {
             corners: Corners::Round,
-            blocks: Some([hex(0xFFE9A8), hex(0xE3D0FF), hex(0xFFD0B5), hex(0xA9EFE3)]),
             lines: Lines {
                 fade: true,
                 ..Lines::PLAIN

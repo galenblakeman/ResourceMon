@@ -3,8 +3,8 @@
 use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 
 use eframe::egui::{
-    self, Align, Align2, Button, Color32, ColorImage, ComboBox, Frame, Label, Layout, Rect,
-    Response, RichText, Role, Sense, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo,
+    self, Align, Align2, Button, Color32, ColorImage, ComboBox, Frame, Label, Layout, Mesh, Rect,
+    Response, RichText, Role, Sense, Shadow, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo,
     accesskit::Action, pos2, vec2,
 };
 use egui_extras::TableRow;
@@ -13,8 +13,10 @@ use resourcemon_core::Program;
 pub use resourcemon_monitor::{Unit, round_up};
 
 use crate::{
+    chart,
     finishes::{Corners, Frames},
-    processes, theme,
+    processes,
+    theme::{self, DashboardControls},
 };
 use crate::{lang::tr, pictures, tf};
 
@@ -65,8 +67,24 @@ fn told_to_turn(button: &Response, open: bool) -> bool {
 
 /// A tab, underlined while it is selected.
 pub fn tab(ui: &mut Ui, name: &str, selected: bool, size: f32) -> Response {
+    draw_tab(ui, name, selected, size, false)
+}
+
+/// An activity tab can share its face with the chart's time keys.
+pub fn activity_tab(ui: &mut Ui, name: &str, selected: bool) -> Response {
+    draw_tab(ui, name, selected, 14.0, true)
+}
+
+fn draw_tab(ui: &mut Ui, name: &str, selected: bool, size: f32, dashboard: bool) -> Response {
     let palette = theme::palette(ui);
-    let color = if selected {
+    let controls = if dashboard {
+        palette.dashboard_controls
+    } else {
+        DashboardControls::Plain
+    };
+    let color = if selected && controls == DashboardControls::Candy {
+        palette.selected_text
+    } else if selected {
         palette.text
     } else {
         palette.header_weak
@@ -78,9 +96,28 @@ pub fn tab(ui: &mut Ui, name: &str, selected: bool, size: f32) -> Response {
     };
     let text = ui.painter().layout_no_wrap(name.to_owned(), font, color);
     let wrapped = palette.design.frames == Frames::Wrapped;
-    let padding = vec2(if wrapped { 14.0 } else { 8.0 }, 8.0);
-    let (rect, response) = ui.allocate_exact_size(text.size() + 2.0 * padding, Sense::click());
+    let [left, right] = dashboard_label_insets(controls);
+    let padding = vec2(
+        if wrapped {
+            14.0
+        } else if left + right > 0.0 {
+            5.0
+        } else {
+            8.0
+        },
+        8.0,
+    );
+    let size = text.size() + 2.0 * padding + vec2(left + right, 0.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, name));
+    if controls != DashboardControls::Plain {
+        let face = rect.shrink2(vec2(0.0, 2.0));
+        dashboard_control(ui, &palette, face, &response, selected);
+        let label = Rect::from_min_max(face.min + vec2(left, 0.0), face.max - vec2(right, 0.0));
+        let corner = Align2::CENTER_CENTER.align_size_within_rect(text.size(), label);
+        ui.painter().galley(corner.min, text, color);
+        return response;
+    }
     if response.hovered() && !selected {
         let fill = palette.text.gamma_multiply(0.06);
         ui.painter().rect_filled(rect, palette.corners(4), fill);
@@ -370,6 +407,9 @@ pub fn filters<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
 /// One of several choices beside each other. The chosen one is filled. Its height is that of other controls here.
 pub fn chip(ui: &mut Ui, name: &str, selected: bool) -> Response {
     let palette = theme::palette(ui);
+    if palette.dashboard_controls == DashboardControls::Candy {
+        return dashboard_choice(ui, &palette, name, selected);
+    }
     let (fill, color, line) = if selected {
         (palette.segment, palette.segment_text, palette.segment_text)
     } else if let Some([color, ..]) = palette.design.blocks {
@@ -393,6 +433,339 @@ pub fn chip(ui: &mut Ui, name: &str, selected: bool) -> Response {
             .rect_stroke(around, palette.corners(5), line, egui::StrokeKind::Outside);
     }
     response
+}
+
+/// A time range on the main chart.
+pub fn chart_range(ui: &mut Ui, name: &str, selected: bool) -> Response {
+    let palette = theme::palette(ui);
+    let controls = palette.dashboard_controls;
+    if matches!(
+        controls,
+        DashboardControls::Plain | DashboardControls::SolarStorm
+    ) {
+        return chip(ui, name, selected);
+    }
+    dashboard_choice(ui, &palette, name, selected)
+}
+
+fn dashboard_choice(ui: &mut Ui, palette: &theme::Palette, name: &str, selected: bool) -> Response {
+    let controls = palette.dashboard_controls;
+    let font = if selected {
+        theme::semibold(12.0)
+    } else {
+        egui::FontId::proportional(12.0)
+    };
+    let color = if selected && controls == DashboardControls::Candy {
+        palette.selected_text
+    } else {
+        palette.text
+    };
+    let label = ui.painter().layout_no_wrap(name.to_owned(), font, color);
+    let [left, right] = dashboard_label_insets(controls);
+    let padding = if left + right > 0.0 {
+        5.0
+    } else {
+        ui.spacing().button_padding.x
+    };
+    let size = vec2(
+        (label.size().x + 2.0 * padding + left + right).max(32.0),
+        ui.spacing().interact_size.y.min(26.0),
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, name));
+    dashboard_control(ui, palette, rect, &response, selected);
+    let offset = match controls {
+        DashboardControls::Studio => 2.0,
+        DashboardControls::Pulse => -1.0,
+        _ => 0.0,
+    };
+    let area = Rect::from_min_max(rect.min + vec2(left, 0.0), rect.max - vec2(right, 0.0));
+    let corner = Align2::CENTER_CENTER.align_size_within_rect(label.size(), area);
+    ui.painter()
+        .galley(corner.min + vec2(0.0, offset), label, color);
+    response
+}
+
+/// Room for a marker on the leading or trailing edge of a label.
+fn dashboard_label_insets(controls: DashboardControls) -> [f32; 2] {
+    match controls {
+        DashboardControls::Vector => [0.0, 14.0],
+        DashboardControls::Quantum => [14.0, 0.0],
+        DashboardControls::Orbital => [0.0, 9.0],
+        DashboardControls::Helix => [16.0, 0.0],
+        DashboardControls::Candy => [0.0, 12.0],
+        _ => [0.0, 0.0],
+    }
+}
+
+fn dashboard_control(
+    ui: &Ui,
+    palette: &theme::Palette,
+    rect: Rect,
+    response: &Response,
+    selected: bool,
+) {
+    let painter = ui.painter();
+    let pressed = response.is_pointer_button_down_on();
+    let fill = if pressed {
+        palette.selected.lerp_to_gamma(palette.accent, 0.12)
+    } else if selected {
+        palette.selected
+    } else if response.hovered() {
+        palette.hover
+    } else {
+        palette.control
+    };
+    match palette.dashboard_controls {
+        DashboardControls::Plain => return,
+        DashboardControls::Studio => {
+            let bevel = palette.control.lerp_to_gamma(palette.text, 0.37);
+            let (top, bottom) = if selected || pressed {
+                (1.5, 0.5)
+            } else {
+                (0.0, 2.5)
+            };
+            let face = Rect::from_min_max(rect.min + vec2(0.0, top), rect.max - vec2(0.0, bottom));
+            painter.rect_filled(rect, 4, bevel);
+            let fill = if selected || pressed {
+                palette.control.lerp_to_gamma(palette.selected, 0.35)
+            } else if response.hovered() {
+                palette.control.lerp_to_gamma(Color32::WHITE, 0.55)
+            } else {
+                palette.control
+            };
+            painter.rect(
+                face,
+                4,
+                fill,
+                Stroke::new(1.0, palette.edge),
+                egui::StrokeKind::Inside,
+            );
+            let inset = face.shrink2(vec2(4.0, 1.5));
+            painter.hline(
+                inset.x_range(),
+                inset.top(),
+                Stroke::new(
+                    1.0,
+                    if selected || pressed {
+                        bevel
+                    } else {
+                        Color32::WHITE
+                    },
+                ),
+            );
+            let lamp = pos2(face.center().x, face.top() + 4.5);
+            if selected {
+                let amber = Color32::from_rgb(255, 176, 56);
+                painter.circle_filled(lamp, 3.2, amber.gamma_multiply(0.38));
+                painter.circle(lamp, 1.8, amber, Stroke::new(0.8, palette.accent));
+            } else {
+                painter.circle_filled(lamp, 1.4, bevel);
+            }
+        }
+        DashboardControls::Pulse => {
+            painter.rect(
+                rect,
+                palette.corners(4),
+                fill,
+                Stroke::new(1.0, palette.edge),
+                egui::StrokeKind::Inside,
+            );
+            if selected {
+                let y = rect.bottom() - 4.0;
+                let start = pos2(rect.left() + 9.0, y);
+                let end = pos2(rect.right() - 6.0, y);
+                let accent = palette.accent;
+                painter.line_segment([start, end], Stroke::new(4.0, accent.gamma_multiply(0.26)));
+                painter.line_segment([start, end], Stroke::new(1.25, accent));
+                painter.circle_filled(end, 3.0, accent.gamma_multiply(0.36));
+                painter.circle_filled(end, 1.8, palette.text);
+            }
+        }
+        DashboardControls::Vector => {
+            let y = rect.center().y;
+            let left = rect.left();
+            let right = rect.right();
+            let corners = vec![
+                pos2(left, y),
+                pos2(left + 4.0, rect.top()),
+                pos2(right - 6.0, rect.top()),
+                pos2(right, y),
+                pos2(right - 6.0, rect.bottom()),
+                pos2(left + 4.0, rect.bottom()),
+            ];
+            let edge = if response.has_focus() {
+                Stroke::new(1.5, palette.text)
+            } else {
+                Stroke::new(1.0, palette.edge)
+            };
+            painter.add(Shape::convex_polygon(corners, fill, edge));
+            let cap = pictures::hexagon(pos2(right - 8.0, y), vec2(5.4, 4.5));
+            let (fill, edge) = if selected {
+                (palette.accent, palette.text)
+            } else {
+                (palette.card, palette.edge)
+            };
+            painter.add(Shape::convex_polygon(cap, fill, Stroke::new(1.0, edge)));
+            return;
+        }
+        DashboardControls::Quantum => {
+            painter.rect(
+                rect,
+                palette.corners(4),
+                fill,
+                Stroke::new(1.0, palette.edge),
+                egui::StrokeKind::Inside,
+            );
+            let center = pos2(rect.left() + 9.0, rect.center().y);
+            let track = rect.shrink2(vec2(0.0, 4.0));
+            painter.vline(center.x, track.y_range(), Stroke::new(1.0, palette.edge));
+            let (fill, edge) = if selected {
+                let beam = center.y..=track.bottom();
+                for (width, color) in chart::glow(1.6, palette.accent) {
+                    painter.vline(center.x, beam.clone(), Stroke::new(width, color));
+                }
+                painter.vline(center.x, beam, Stroke::new(1.6, palette.accent));
+                painter.hline(
+                    center.x - 3.0..=center.x + 3.0,
+                    track.bottom(),
+                    Stroke::new(1.1, palette.accent),
+                );
+                (palette.accent, palette.text)
+            } else {
+                (palette.card, palette.edge)
+            };
+            painter.add(pictures::diamond(center, 3.8, fill, Stroke::new(1.0, edge)));
+        }
+        DashboardControls::Orbital | DashboardControls::Helix => {
+            painter.rect(
+                rect,
+                palette.corners(4),
+                fill,
+                Stroke::new(1.0, palette.edge),
+                egui::StrokeKind::Inside,
+            );
+            if palette.dashboard_controls == DashboardControls::Orbital {
+                if selected {
+                    chart::live_edge(painter, rect.shrink2(vec2(4.0, 3.0)), palette.accent);
+                }
+            } else {
+                let center = pos2(rect.left() + 11.0, rect.center().y);
+                let color = if selected {
+                    palette.accent
+                } else {
+                    palette.edge
+                };
+                for tick in 0..=6_u8 {
+                    let angle = (135.0 + 45.0 * f32::from(tick)).to_radians();
+                    let direction = vec2(angle.cos(), angle.sin());
+                    let inner = if tick % 3 == 0 { 4.0 } else { 5.0 };
+                    let ends = [center + inner * direction, center + 7.0 * direction];
+                    if selected {
+                        painter.line_segment(ends, Stroke::new(3.0, color.gamma_multiply(0.27)));
+                    }
+                    painter.line_segment(ends, Stroke::new(1.15, color));
+                }
+            }
+        }
+        DashboardControls::SolarStorm => {
+            if selected || response.hovered() || pressed {
+                painter.rect(
+                    rect,
+                    palette.corners(4),
+                    fill.lerp_to_gamma(palette.control, 0.45),
+                    Stroke::new(1.0, palette.edge),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            if selected {
+                let edge = rect.shrink2(vec2(8.0, 0.0));
+                let y = edge.bottom() - 3.0;
+                let mut mesh = Mesh::default();
+                for (x, color) in [
+                    (edge.left(), Color32::from_rgb(202, 138, 255)),
+                    (edge.center().x, Color32::from_rgb(141, 161, 255)),
+                    (edge.right(), Color32::from_rgb(100, 238, 202)),
+                ] {
+                    mesh.colored_vertex(pos2(x, y - 5.0), Color32::TRANSPARENT);
+                    mesh.colored_vertex(pos2(x, y - 2.0), color);
+                    mesh.colored_vertex(pos2(x, y), color);
+                }
+                // Each pair of color stops spans a soft inner edge and a bright lower edge.
+                for left in [0, 3] {
+                    for top in [left, left + 1] {
+                        mesh.add_triangle(top, top + 1, top + 3);
+                        mesh.add_triangle(top + 1, top + 3, top + 4);
+                    }
+                }
+                painter.add(mesh);
+            }
+        }
+        DashboardControls::Corona => {
+            let corners = palette.corners(4);
+            let edge = if selected {
+                let halo = Shadow {
+                    offset: [0, 0],
+                    blur: 4,
+                    spread: 1,
+                    color: palette.accent.gamma_multiply(0.46),
+                };
+                painter.add(halo.as_shape(rect, corners));
+                palette.accent
+            } else {
+                palette.edge
+            };
+            painter.rect(
+                rect,
+                corners,
+                fill,
+                Stroke::new(1.0, edge),
+                egui::StrokeKind::Inside,
+            );
+        }
+        DashboardControls::Candy => {
+            let (fill, edge) = if selected {
+                (palette.selected, palette.accent)
+            } else if pressed || response.hovered() {
+                (palette.hover, palette.weak)
+            } else {
+                (palette.control, palette.edge)
+            };
+            painter.rect(
+                rect,
+                palette.corners(4),
+                fill,
+                Stroke::new(1.0, edge),
+                egui::StrokeKind::Inside,
+            );
+            let well = Rect::from_center_size(rect.right_center() - vec2(8.0, 0.0), vec2(8.0, 5.0));
+            let recess = fill.lerp_to_gamma(palette.text, if selected { 0.45 } else { 0.16 });
+            painter.rect_filled(well, 2.5, recess);
+            if selected {
+                painter.rect_filled(well.shrink(0.9), 2.0, Color32::from_rgb(255, 224, 102));
+            }
+        }
+    }
+    if response.has_focus() {
+        let inset = if palette.dashboard_controls == DashboardControls::Corona {
+            2.0
+        } else {
+            0.5
+        };
+        painter.rect_stroke(
+            rect.shrink(inset),
+            palette.corners(4),
+            Stroke::new(
+                1.5,
+                if selected && palette.dashboard_controls == DashboardControls::Candy {
+                    palette.selected_text
+                } else {
+                    palette.text
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+    }
 }
 
 /// Sets `value` when its chip is clicked.
@@ -423,11 +796,22 @@ pub fn drawn_button(ui: &mut Ui, enabled: bool, name: &str, draw: Draw) -> Respo
 
 /// A button with a drawing before its text, and with a chevron after it if it opens a menu. Without room, only the
 /// drawing shows. `accent` marks the most important one.
-pub fn picture_button(
+pub fn picture_button(ui: &mut Ui, name: &str, draw: Draw, options: [bool; 3]) -> Response {
+    draw_picture_button(ui, name, draw, options, None)
+}
+
+/// The dashboard's Pause view and Resume live share one rocker in Studio 84.
+pub fn pause_button(ui: &mut Ui, name: &str, draw: Draw, paused: bool) -> Response {
+    let studio = theme::palette(ui).dashboard_controls == DashboardControls::Studio;
+    draw_picture_button(ui, name, draw, [false; 3], studio.then_some(paused))
+}
+
+fn draw_picture_button(
     ui: &mut Ui,
     name: &str,
     draw: Draw,
     [short, menu, accent]: [bool; 3],
+    rocker: Option<bool>,
 ) -> Response {
     let palette = theme::palette(ui);
     let font = egui::FontId::proportional(13.0);
@@ -445,7 +829,15 @@ pub fn picture_button(
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
     let (mut fill, mut line, mut ink) = palette.button(ui, &response);
-    if accent && let Some([.., last]) = palette.design.blocks {
+    if accent && palette.dashboard_controls == DashboardControls::Candy {
+        fill = palette.selected;
+        ink = palette.selected_text;
+        line = if response.has_focus() {
+            Stroke::new(1.5, ink)
+        } else {
+            Stroke::new(1.0, palette.accent)
+        };
+    } else if accent && let Some([.., last]) = palette.design.blocks {
         fill = last;
         ink = theme::on(last);
     } else if accent {
@@ -453,16 +845,29 @@ pub fn picture_button(
         line = Stroke::new(1.0, palette.accent);
     }
     let painter = ui.painter();
-    painter.rect(
-        rect,
-        palette.corners(4),
-        fill,
-        line,
-        egui::StrokeKind::Inside,
+    let helix = palette.dashboard_controls == DashboardControls::Helix;
+    let icon = pos2(
+        rect.left() + if helix { 14.0 } else { 15.0 },
+        rect.center().y,
     );
-    draw(painter, pos2(rect.left() + 15.0, rect.center().y), ink);
+    if let Some(engaged) = rocker {
+        dashboard_control(ui, &palette, rect, &response, engaged);
+    } else if !helix || !short || menu {
+        painter.rect(
+            rect,
+            palette.corners(4),
+            fill,
+            line,
+            egui::StrokeKind::Inside,
+        );
+    }
+    if helix {
+        helix_bezel(painter, &palette, icon, fill, &response);
+    }
+    draw(painter, icon, ink);
     if !short {
-        let at = pos2(rect.left() + 27.0, rect.center().y - text.size().y / 2.0);
+        let left = rect.left() + if helix { 31.0 } else { 27.0 };
+        let at = pos2(left, rect.center().y - text.size().y / 2.0);
         painter.galley_with_override_text_color(at, text, ink);
     }
     if menu {
@@ -898,11 +1303,41 @@ pub fn icon_button(
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
     let palette = theme::palette(ui);
     let (fill, line, ink) = palette.button(ui, &response);
-    let inside = egui::StrokeKind::Inside;
-    ui.painter()
-        .rect(rect, palette.corners(4), fill, line, inside);
+    let painter = ui.painter();
+    if palette.dashboard_controls == DashboardControls::Helix {
+        helix_bezel(painter, &palette, rect.center(), fill, &response);
+    } else {
+        painter.rect(
+            rect,
+            palette.corners(4),
+            fill,
+            line,
+            egui::StrokeKind::Inside,
+        );
+    }
     draw(ui.painter(), rect.center(), ink);
     response.on_hover_text(label)
+}
+
+/// The recessed ring around an icon in Helix.
+fn helix_bezel(
+    painter: &egui::Painter,
+    palette: &theme::Palette,
+    center: egui::Pos2,
+    fill: Color32,
+    response: &Response,
+) {
+    let rim = if response.hovered() || response.is_pointer_button_down_on() {
+        palette.accent
+    } else {
+        palette.edge
+    };
+    let inset = fill.lerp_to_gamma(palette.card, 0.65);
+    painter.circle(center, 12.0, inset, Stroke::new(1.2, rim));
+    painter.circle_stroke(center, 9.8, Stroke::new(0.8, rim.gamma_multiply(0.5)));
+    if response.has_focus() {
+        painter.circle_stroke(center, 13.0, Stroke::new(1.5, palette.text));
+    }
 }
 
 /// The title of a column that sorts when clicked. `sorted` tells whether it does now, and whether in descending order.
@@ -1125,10 +1560,9 @@ mod tests {
 
     #[test]
     fn a_marked_button_has_text_for_its_own_color() {
-        for finish in crate::finishes::FINISHES
-            .iter()
-            .filter(|finish| finish.design.blocks.is_some())
-        {
+        for finish in crate::finishes::FINISHES.iter().filter(|finish| {
+            finish.design.blocks.is_some() || finish.theme == crate::settings::Theme::Candy
+        }) {
             let ctx = egui::Context::default();
             let look = theme::own_look(&ctx, finish);
             let mut output = ctx.run_ui(Default::default(), |ui| {
@@ -1146,6 +1580,9 @@ mod tests {
                 Shape::Text(text) => text.override_text_color,
                 _ => None,
             });
+            if finish.theme == crate::settings::Theme::Candy {
+                assert_eq!(fill, Some(finish.selected));
+            }
             assert_eq!(ink, fill.map(theme::on), "{:?}", finish.theme);
         }
     }

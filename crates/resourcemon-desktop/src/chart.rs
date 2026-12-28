@@ -1417,20 +1417,7 @@ impl Plot<'_> {
             return;
         }
         for area in &drawn.graphs {
-            let x = area.right() - 0.75;
-            for (width, color) in glow(1.25, self.palette.accent) {
-                self.painter
-                    .vline(x, area.y_range(), Stroke::new(width, color));
-            }
-            self.painter
-                .vline(x, area.y_range(), Stroke::new(1.25, self.palette.accent));
-            let tip = pos2(x, area.top() + 6.0);
-            let marker = vec![tip, tip + vec2(-5.0, -5.0), tip + vec2(0.0, -5.0)];
-            self.painter.add(Shape::convex_polygon(
-                marker,
-                self.palette.accent,
-                Stroke::NONE,
-            ));
+            live_edge(&self.painter, *area, self.palette.accent);
         }
     }
 
@@ -1995,6 +1982,18 @@ fn bins(run: &[[f64; 2]], width: f64) -> Option<(Vec<[f64; 2]>, Vec<[f64; 2]>)> 
 /// The widths and colors of what to draw below a line so that it glows, the widest first.
 pub fn glow(width: f32, color: Color32) -> [(f32, Color32); 2] {
     [(5.0, 0.09), (2.6, 0.2)].map(|(wider, part)| (width * wider, color.gamma_multiply(part)))
+}
+
+/// Orbital's live edge, also used as the selection mark on its controls.
+pub fn live_edge(painter: &Painter, area: Rect, color: Color32) {
+    let x = area.right() - 0.75;
+    for (width, color) in glow(1.25, color) {
+        painter.vline(x, area.y_range(), Stroke::new(width, color));
+    }
+    painter.vline(x, area.y_range(), Stroke::new(1.25, color));
+    let tip = pos2(x, area.top() + 6.0);
+    let marker = vec![tip, tip + vec2(-5.0, -5.0), tip + vec2(0.0, -5.0)];
+    painter.add(Shape::convex_polygon(marker, color, Stroke::NONE));
 }
 
 /// A line that keeps each value until the next one.

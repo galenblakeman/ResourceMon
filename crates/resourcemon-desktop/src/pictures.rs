@@ -220,6 +220,29 @@ pub fn play(painter: &Painter, center: Pos2, color: Color32) {
     painter.add(Shape::convex_polygon(corners, color, Stroke::NONE));
 }
 
+pub fn diamond(center: Pos2, radius: f32, fill: Color32, stroke: Stroke) -> Shape {
+    let corners = [
+        vec2(0.0, -radius),
+        vec2(radius, 0.0),
+        vec2(0.0, radius),
+        vec2(-radius, 0.0),
+    ];
+    Shape::convex_polygon(corners.map(|offset| center + offset).to_vec(), fill, stroke)
+}
+
+pub fn hexagon(center: Pos2, half: Vec2) -> Vec<Pos2> {
+    [
+        (-1.0, 0.0),
+        (-0.52, -1.0),
+        (0.52, -1.0),
+        (1.0, 0.0),
+        (0.52, 1.0),
+        (-0.52, 1.0),
+    ]
+    .map(|(x, y)| center + vec2(x * half.x, y * half.y))
+    .to_vec()
+}
+
 #[cfg(windows)]
 const SPEAKER: [(f32, f32); 7] = [
     (2.0, 6.0),

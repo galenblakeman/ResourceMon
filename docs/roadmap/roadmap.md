@@ -356,7 +356,6 @@ The third step, also on that day: the compact view can be a column, 200 points w
 - Gauges that are higher than the screen stay a strip. The column keeps the width that the strip had.
 - Screen readers can now open what opens below its name, such as the topics of the tour in that menu.
 - Looked at on Windows only, in English, in seven themes. To try by hand: dragging the column, and all of it on Linux and on a Mac.
-- Not built yet: dragging on the dashboard.
 
 Then the gauges could also be at both sides, with the chart and the lists between two columns.
 
@@ -364,6 +363,14 @@ Then the gauges could also be at both sides, with the chart and the lists betwee
   blocks of LCARS, they are at the top.
 - Orbital brings this place now instead of the left, for those who follow the theme.
 - Looked at on Windows only, in English, in Orbital, LCARS, Dark, Porcelain and Photon.
+
+As the last step, View has "Arrange gauges", which lets the gauges be dragged on the dashboard.
+
+- A gauge goes to another place, to the other side or to a new row. With gauges at both sides, that sets how many are at the left,
+  which Preferences can set too. The edge between two gauges changes their widths.
+- Escape ends a drag, and then all of it. What would not fit is not offered.
+- The text of a gauge took the drag, because it can be selected. That also kept the narrow column of the compact view from being
+  moved by it, and is corrected for both.
 
 ## More than two disks
 

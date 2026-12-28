@@ -24,6 +24,7 @@ use resourcemon_monitor::{reading::Reading, update};
 
 use crate::{
     agents::AgentsPage,
+    arranging::Layout as GaugeLayout,
     ask::AskPage,
     background::Task,
     captures,
@@ -1099,6 +1100,18 @@ impl Preferences {
         self.shown_gauges(ui, sample);
     }
 
+    #[cfg(test)]
+    pub fn has_layout(&self, layout: &GaugeLayout) -> bool {
+        GaugeLayout::of(&self.draft) == *layout
+    }
+
+    /// Takes over what was arranged on the dashboard, unless it was changed here too.
+    pub fn follow_gauges(&mut self, before: &GaugeLayout, now: &GaugeLayout) {
+        if GaugeLayout::of(&self.draft) == *before {
+            now.put(&mut self.draft);
+        }
+    }
+
     /// Opens the pictures of the styles for one gauge or for all of them.
     fn browse_styles(&mut self, ctx: &Context, of: Option<Reading>, title: String, now: Gauges) {
         if self.styles.is_some() {
@@ -1117,6 +1130,12 @@ impl Preferences {
         choice(ui, tr("Position of the gauges"), "", |ui| {
             select_side(ui, &mut self.draft);
         });
+        let side = design_of(ui, self.draft.theme).arrangement.side;
+        if self.draft.gauge_side.or(side) == GaugeSide::Both {
+            choice(ui, tr("Gauges at the left"), "", |ui| {
+                select_left(ui, &mut self.draft, &devices);
+            });
+        }
         picture_of_gauges(ui, &self.draft, &devices);
         let resources: Vec<Resource> = devices.shown().collect();
         let here = |reading: &Reading| resources.contains(&reading.resource());
@@ -1254,6 +1273,9 @@ impl Preferences {
         }
         if let Some(at) = remove {
             gauges.remove(at);
+            if let Some(left) = &mut self.draft.gauges_left {
+                *left -= usize::from(at < *left);
+            }
         }
         let others = Reading::all().filter(here);
         let others = others.filter(|reading| rows.iter().all(|(_, shown)| shown != reading));
@@ -1911,6 +1933,26 @@ fn select_side(ui: &mut Ui, settings: &mut Settings) {
             ui.selectable_value(&mut settings.gauge_side, side, tr(name));
         }
     });
+}
+
+/// How many of the gauges are at the left with gauges at both sides, to choose.
+fn select_left(ui: &mut Ui, settings: &mut Settings, devices: &Devices) {
+    let half = tr("Half of them");
+    let now = settings.gauges_left.map(|_| settings.at_left(devices));
+    let selected = now.map_or(half.into(), |count| count.to_string());
+    let mut chosen = now;
+    select(ui, tr("Gauges at the left"), selected, |ui| {
+        ui.selectable_value(&mut chosen, None, half);
+        for count in 0..=settings.drawn(devices).len() {
+            ui.selectable_value(&mut chosen, Some(count), count.to_string());
+        }
+    });
+    if chosen != now {
+        settings.gauges_left = None;
+        if let Some(count) = chosen {
+            settings.set_left(devices, count);
+        }
+    }
 }
 
 fn select_shape(ui: &mut Ui, shape: &mut CompactShape) {

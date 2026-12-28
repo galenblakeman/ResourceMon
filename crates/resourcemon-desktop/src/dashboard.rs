@@ -116,16 +116,22 @@ impl App {
 
     pub fn dashboard(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
+        self.arranging_keys(ui.ctx());
         let palette = theme::palette(ui);
         let design = &palette.design;
         let whole = ui.available_rect_before_wrap();
         let placed = arrange(&self.store.settings, &self.devices, design, whole.size());
         let mut area = whole;
+        let mut sides = [Rect::NOTHING; 2];
         if placed.side.is_beside() {
-            let [left, right] = placed.beside();
+            let [mut left, mut right] = placed.beside();
+            if self.arranging.is_some() && placed.side == GaugeSide::Both {
+                // A gauge can be dragged to a side that has none.
+                (left, right) = (COLUMN, COLUMN);
+            }
             area.min.x += left;
             area.max.x -= right;
-            let sides = [
+            sides = [
                 whole.with_max_x(area.left()),
                 whole.with_min_x(area.right()),
             ];
@@ -175,6 +181,7 @@ impl App {
                 rail::beside(ui.painter(), area, [two, three]);
             }
         }
+        self.arrange_gauges(ui, &placed, whole.size(), sides, rest);
     }
 
     /// The color of what is around the chart and the lists, which can be that of an alert.
@@ -264,6 +271,10 @@ impl App {
         let layout = Layout::top_down_justified(Align::LEFT);
         let column = &mut ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
         column.set_width(place.width());
+        if self.arranging.is_some() || self.store.settings.compact && panel.is_some() {
+            // Here a drag moves the gauge or the window, also by its text.
+            column.style_mut().interaction.selectable_labels = false;
+        }
         let below = column.painter().add(egui::Shape::Noop);
         let tile = Frame::new().inner_margin(gauge_margin(frames));
         let tile = tile.show(column, |ui| {
@@ -272,6 +283,10 @@ impl App {
             let tile = ui.scope(|ui| {
                 gauges::show(ui, history, gauge, seconds, devices, sample);
             });
+            // It would hide where a gauge can be dropped.
+            if self.arranging.is_some() {
+                return;
+            }
             tile.response.on_hover_ui(|ui| {
                 // A hint cannot leave the window, which can be as narrow as a gauge.
                 let room = ui.ctx().content_rect().width() - 24.0;
@@ -293,7 +308,7 @@ impl App {
 
     /// Draws gauges beside each other, each in its part of the width, and below them as much of their details as `open`
     /// says.
-    fn gauge_row(&self, ui: &mut Ui, shown: &[(Reading, Gauges)], parts: &[f32], open: f32) {
+    fn gauge_row(&mut self, ui: &mut Ui, shown: &[(Reading, Gauges)], parts: &[f32], open: f32) {
         let palette = theme::palette(ui);
         let frames = palette.design.frames;
         let empty = SystemSample::default();
@@ -320,6 +335,10 @@ impl App {
             }
         }
         ui.advance_cursor_after_rect(whole.with_max_y(bottom));
+        let high = Rangef::new(whole.top(), bottom + open);
+        let cells = columns.iter();
+        let cells = cells.map(|place| Rect::from_x_y_ranges(*place, high));
+        self.gauge_cells.extend(cells);
         if open > 0.0 {
             let size = vec2(ui.available_width(), open);
             let (area, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -352,6 +371,7 @@ impl App {
         }
         let at_left = rows.start < placed.left;
         let before: usize = placed.rows[..rows.start].iter().map(Vec::len).sum();
+        self.gauge_cells.truncate(before);
         let palette = theme::palette(ui);
         let frames = palette.design.frames;
         let line = Stroke::new(1.0, palette.border);
@@ -368,6 +388,7 @@ impl App {
                 let high = gauges::height(gauge.1.or(palette.design.gauges)) + 2.0 * margin.y;
                 let middle = Rect::from_center_size(cell.center(), vec2(wide, high));
                 self.gauge(ui, middle, gauge, Some(cell));
+                self.gauge_cells.push(cell);
                 if frames == Frames::None && index > 0 {
                     ui.painter().vline(left, cell.y_range(), line);
                 }
@@ -463,6 +484,7 @@ impl App {
             self.details_handle(ui, placed.rows.len(), pulled, open, upward);
         }
         let area = ui.available_rect_before_wrap();
+        self.gauge_cells.clear();
         let mut rest = &shown[..];
         for (index, parts) in placed.rows.iter().enumerate() {
             if index > 0 && frames == Frames::None {
@@ -1229,6 +1251,8 @@ pub struct Arranged {
     pub rows: Vec<Vec<f32>>,
     /// How many of the rows are at the left of the chart and the lists. The others are at the right.
     pub left: usize,
+    /// Whether the rows are those of the user or of the theme, and not automatic.
+    pub own: bool,
 }
 
 impl Arranged {
@@ -1278,9 +1302,16 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
         if settings.compact && count as f32 * high + title::HEIGHT <= room.y {
             let rows = vec![vec![1.0]; count];
             let left = count;
-            return Arranged { side, rows, left };
+            let own = false;
+            return Arranged {
+                side,
+                rows,
+                left,
+                own,
+            };
         }
         let both = side == GaugeSide::Both;
+        let at_left = settings.at_left(devices);
         let least = if both { 2 } else { 1 };
         let most = if settings.compact { 0 } else { 2 };
         for columns in least..=most {
@@ -1290,18 +1321,29 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
             } else {
                 rest.width() >= MIN_WINDOW[0]
             };
-            if wide && count.div_ceil(columns) as f32 * high <= room.y {
+            let tallest = if both {
+                at_left.max(count - at_left)
+            } else {
+                count.div_ceil(columns)
+            };
+            if wide && tallest as f32 * high <= room.y {
                 // Two columns are at both sides, or beside each other at one.
                 let columns = if both { 1 } else { columns };
                 let rows = drawn.chunks(columns);
                 let rows = rows.map(|row| vec![1.0 / columns as f32; row.len()]);
                 let rows: Vec<_> = rows.collect();
                 let left = match side {
-                    GaugeSide::Both => count.div_ceil(2),
+                    GaugeSide::Both => at_left,
                     GaugeSide::Right => 0,
                     _ => rows.len(),
                 };
-                return Arranged { side, rows, left };
+                let own = false;
+                return Arranged {
+                    side,
+                    rows,
+                    left,
+                    own,
+                };
             }
         }
         side = GaugeSide::Top;
@@ -1324,16 +1366,21 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
         };
         own_rows(&drawn, fit)
     });
-    let rows = own
-        .filter(|rows| rows.len() as f32 * high + SPLITTER + LEAST[1] <= room.y)
-        .unwrap_or_else(|| {
-            let columns = gauges_in_row(drawn.len(), width, least);
-            let rows = drawn.chunks(columns);
-            rows.map(|row| vec![1.0 / columns as f32; row.len()])
-                .collect()
-        });
+    let rows = own.filter(|rows| rows.len() as f32 * high + SPLITTER + LEAST[1] <= room.y);
+    let own = rows.is_some();
+    let rows = rows.unwrap_or_else(|| {
+        let columns = gauges_in_row(drawn.len(), width, least);
+        let rows = drawn.chunks(columns);
+        rows.map(|row| vec![1.0 / columns as f32; row.len()])
+            .collect()
+    });
     let left = 0;
-    Arranged { side, rows, left }
+    Arranged {
+        side,
+        rows,
+        left,
+        own,
+    }
 }
 
 /// The rows that the user chose, if any. A row is full when `fit` gauges of the normal width are in it, and those in it

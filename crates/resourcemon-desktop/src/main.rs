@@ -5,6 +5,7 @@ mod about;
 mod activity;
 mod agents;
 mod app;
+mod arranging;
 mod ask;
 mod background;
 mod bench;

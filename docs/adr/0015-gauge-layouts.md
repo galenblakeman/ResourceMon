@@ -1,7 +1,6 @@
 # 0015: Layouts for the gauges, which a theme can suggest
 
-Status: proposed, 27 December 2026. Steps 1 to 3 below are built: widths, new rows, the sides, what themes add and the
-compact column. Arranging on the dashboard is not. Try the layouts in the [mockup](../design/gauge-layouts.html), which follows the
+Status: accepted, 27 December 2026. All steps below are built. Try the layouts in the [mockup](../design/gauge-layouts.html), which follows the
 rules below: open the file in a browser.
 
 ## Context
@@ -44,6 +43,8 @@ There is no free canvas. Gauges keep an order, and rows are filled from it, so n
 6. With Both sides, each side has one column. The first half of the gauges is at the left, in their order, and the others are at the
    right. The left has one more if their number is odd. So the window needs 944 points, or 1,084 with the blocks of LCARS. Both
    sides divide the height by the larger number, so that all gauges have the same size.
+7. `gauges_left` in the settings sets another number at the left. It counts places in the whole list, so that a gauge whose device is
+   not there now does not shift it. It is set by dragging a gauge to the other side, or in Preferences, where "Half of them" removes it.
 
 ### What a theme adds
 
@@ -78,7 +79,8 @@ Frames follow the side:
 - **Preferences, Gauges**: Position is the first choice under "Shown gauges", and the shape of the compact view the last. Each gauge in that list gets its width and "Begins a new row". A small
   picture above the list shows the result, drawn by the same rules, because the main window only changes after Save.
 - **On the dashboard**, as the last step: View, "Arrange gauges". Drag a gauge to its place, or its edge to another width. A drop
-  between two rows begins a new one. Escape restores what was there. Preferences does the same with keys.
+  between two rows begins a new one, and a drop at the other side changes how many are at each. Escape ends a drag, and the next one
+  restores what was there. Preferences does the same with keys.
 - **The pictures of the themes** in "Browse…" show the arrangement, and so does the line below them.
 
 ### The compact view
@@ -103,7 +105,7 @@ use it. The pictures of the themes are drawn from `arrangement` alone, as they h
 | 2, done | The four sides, `arrangement` in `Design`, the pictures of the themes | New pictures in `docs/themes.md` for the five themes |
 | 3, done | The compact column, with all menus behind one button | Tried on Windows only. The riskiest on Linux and on a Mac |
 | 3b, done | Both sides | Orbital suggests it instead of the left, with a new picture |
-| 4 | Arranging on the dashboard | |
+| 4, done | Arranging on the dashboard, with the number at each side | Tried on Windows only, with simulated pointer input |
 
 Each step can ship alone, with its texts in the nine languages and in the guide, which says now that the gauges are at the top.
 

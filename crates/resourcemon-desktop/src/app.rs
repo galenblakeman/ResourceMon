@@ -24,6 +24,7 @@ use resourcemon_storage::Storage;
 use crate::{
     about::{self, About},
     activity::{Activity, Tab},
+    arranging::Arranging,
     ask::{self, Ask, AskPanel, Asked},
     bench::TestsWindow,
     captures::Captures,
@@ -135,7 +136,11 @@ pub struct App {
     about: Option<About>,
     pub captures: Captures,
     /// The Preferences window, while it is open.
-    preferences: Option<Preferences>,
+    pub preferences: Option<Preferences>,
+    /// The gauges being arranged on the dashboard.
+    pub arranging: Option<Arranging>,
+    /// Where the gauges were drawn, in their order.
+    pub gauge_cells: Vec<egui::Rect>,
     /// What Preferences showed last, until the app ends.
     preferences_section: Section,
     /// Whether to show how traffic is counted.
@@ -236,6 +241,8 @@ impl App {
             title: Title::default(),
             #[cfg(windows)]
             service: Default::default(),
+            arranging: None,
+            gauge_cells: Vec::new(),
             compact_height: None,
             compact_column: false,
             menu_height: 0.0,
@@ -247,6 +254,7 @@ impl App {
     /// Changes between the whole dashboard and only its gauges.
     pub fn set_compact(&mut self, ctx: &egui::Context, compact: bool) {
         self.store.settings.compact = compact;
+        self.arranging = None;
         self.compact_height = None;
         // Long enough for every system to resize the window.
         self.changing_until = ctx.input(|input| input.time) + 1.0;
@@ -415,6 +423,7 @@ impl App {
                     self.set_compact(ctx, compact);
                 }
             }
+            Command::Arrange => self.start_arranging(ctx),
             Command::OnTop => self.set_on_top(ctx, !self.store.settings.on_top),
             Command::History => self.open_history(ctx),
             Command::Hardware => self.open_hardware(ctx),
@@ -427,6 +436,7 @@ impl App {
 
     fn start_tour(&mut self, topic: Topic) {
         self.end_tour();
+        self.arranging = None;
         self.tour = Some(Tour::new(topic, &mut self.store.settings));
     }
 
@@ -724,7 +734,7 @@ impl App {
     }
 
     /// Puts back what the tour changed.
-    fn end_tour(&mut self) {
+    pub fn end_tour(&mut self) {
         let Some(tour) = self.tour.take() else { return };
         match (tour.history, &mut self.history) {
             (Some(None), _) => self.history = None,
@@ -1020,6 +1030,10 @@ impl App {
             }
         }
         ui.separator();
+        if chosen(ui, Button::new(tr("Arrange gauges"))) {
+            self.start_arranging(ui.ctx());
+            *compact = false;
+        }
         let check = ui.add(Check::new(on_top, tr("Keep on top")));
         if check
             .on_hover_text(tr("Keep the window on top of others"))
@@ -1421,6 +1435,7 @@ impl App {
         let folder = self.store.path().and_then(Path::parent);
         self.captures.folder = folder.map(|folder| after.monitoring.incidents(folder));
         self.store.settings = after;
+        self.arranging = None;
         if !self.store.settings.ask.on {
             self.ask.stop();
         }
@@ -1986,6 +2001,13 @@ mod tests {
         harness.get_by_label("At both sides").click();
         harness.run();
         harness.get_by_label("At the left: CPU, Memory, Disk (C:). At the right: Network, GPU");
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Gauges at the left")
+            .click();
+        harness.run();
+        harness.get_by_label("4").click();
+        harness.run();
+        harness.get_by_label("At the left: CPU, Memory, Disk (C:), Network. At the right: GPU");
         harness.get_by_label("Save").click();
         harness.run();
         assert_eq!(harness.state().store.settings.gauge_side, GaugeSide::Both);
@@ -2190,6 +2212,143 @@ mod tests {
         // The gauge of the second disk, which is not here, kept its place.
         let expected = ["memory", "cpu", "disk", "second-disk", "network", "gpu"];
         assert_eq!(shown.collect::<Vec<_>>(), expected);
+    }
+
+    /// Drags with the mouse, and leaves the button down.
+    fn drag(harness: &mut Harness<'_, App>, from: egui::Pos2, to: egui::Pos2) {
+        harness.hover_at(from);
+        harness.run_steps(2);
+        harness.drag_at(from);
+        harness.run_steps(2);
+        harness.hover_at(to);
+        harness.run_steps(2);
+    }
+
+    fn drawn(harness: &Harness<'_, App>) -> Vec<String> {
+        let app = harness.state();
+        let drawn = app.store.settings.drawn(&app.devices).into_iter();
+        drawn.map(|(_, gauge)| gauge.reading).collect()
+    }
+
+    #[test]
+    fn a_gauge_is_dragged_to_the_other_side_on_the_dashboard() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_000.0, 860.0));
+        harness.state_mut().store.settings.gauge_side = GaugeSide::Both;
+        harness.run_steps(3);
+        harness.get_by_label("View").click();
+        harness.run_steps(3);
+        harness.get_by_label("Arrange gauges").click();
+        harness.run_steps(3);
+        harness.get_by_label("Drag a gauge to move it, also to the other side.");
+        let before = drawn(&harness);
+        assert_eq!(before, ["cpu", "memory", "disk", "network", "gpu"]);
+        let left = |harness: &Harness<'_, App>| {
+            let app = harness.state();
+            app.store.settings.at_left(&app.devices)
+        };
+        let cell = |harness: &Harness<'_, App>, at: usize| harness.state().gauge_cells[at].center();
+
+        // Within a side, half of them stay there.
+        let (from, to) = (cell(&harness, 0), cell(&harness, 1) + vec2(0.0, 20.0));
+        drag(&mut harness, from, to);
+        harness.drop_at(to);
+        harness.run_steps(3);
+        assert_eq!(drawn(&harness), ["memory", "cpu", "disk", "network", "gpu"]);
+        assert_eq!(harness.state().store.settings.gauges_left, None);
+
+        // Below the others of the other side.
+        let (from, to) = (cell(&harness, 1), cell(&harness, 4) + vec2(0.0, 200.0));
+        drag(&mut harness, from, to);
+        harness.drop_at(to);
+        harness.run_steps(3);
+        let moved = ["memory", "disk", "network", "gpu", "cpu"];
+        assert_eq!(
+            (drawn(&harness), left(&harness)),
+            (moved.map(String::from).to_vec(), 2)
+        );
+
+        // Escape ends only the drag.
+        let (from, to) = (cell(&harness, 0), cell(&harness, 3));
+        drag(&mut harness, from, to);
+        harness.key_press(Key::Escape);
+        harness.run_steps(3);
+        harness.drop_at(to);
+        harness.run_steps(3);
+        assert_eq!(
+            (drawn(&harness), left(&harness)),
+            (moved.map(String::from).to_vec(), 2)
+        );
+        assert!(harness.state().arranging.is_some());
+
+        // A side can be emptied, and takes gauges again.
+        for _ in 0..2 {
+            let (from, to) = (cell(&harness, 0), cell(&harness, 4));
+            drag(&mut harness, from, to);
+            harness.drop_at(to);
+            harness.run_steps(3);
+        }
+        assert_eq!(left(&harness), 0);
+        let from = cell(&harness, 0);
+        let to = egui::pos2(60.0, 300.0);
+        drag(&mut harness, from, to);
+        harness.drop_at(to);
+        harness.run_steps(3);
+        assert_eq!(left(&harness), 1);
+
+        // The next Escape gives back what was there before all of this.
+        harness.key_press(Key::Escape);
+        harness.run_steps(3);
+        assert!(harness.state().arranging.is_none());
+        assert_eq!(drawn(&harness), before);
+        assert_eq!(harness.state().store.settings.gauges_left, None);
+    }
+
+    #[test]
+    fn rows_and_widths_of_gauges_are_dragged_on_the_dashboard() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_000.0, 860.0));
+        harness.state_mut().store.settings.gauge_side = GaugeSide::Top;
+        harness.run_steps(3);
+        let ctx = harness.ctx.clone();
+        harness.state_mut().start_arranging(&ctx);
+        harness.run_steps(3);
+        let cell = |harness: &Harness<'_, App>, at: usize| harness.state().gauge_cells[at];
+        let from = cell(&harness, 4).center();
+        let to = egui::pos2(500.0, cell(&harness, 0).bottom());
+        drag(&mut harness, from, to);
+        harness.drop_at(to);
+        harness.run_steps(3);
+        assert!(cell(&harness, 4).top() >= cell(&harness, 0).bottom());
+        let row = cell(&harness, 4).width();
+        assert_eq!(harness.state().gauge_cells.len(), 5);
+        assert_eq!(cell(&harness, 0).width(), row / 4.0);
+
+        // The first of four gets two of five parts.
+        let edge = cell(&harness, 0).right_center();
+        drag(&mut harness, edge, edge + vec2(130.0, 0.0));
+        assert_eq!(cell(&harness, 0).width(), row * 0.4);
+        // The way back is open as long as the button is down.
+        harness.hover_at(edge);
+        harness.run_steps(2);
+        assert_eq!(cell(&harness, 0).width(), row / 4.0);
+        harness.hover_at(edge + vec2(130.0, 0.0));
+        harness.run_steps(2);
+        harness.drop_at(edge + vec2(130.0, 0.0));
+        harness.run_steps(3);
+        harness.get_by_label("Keep changes").click();
+        harness.run_steps(3);
+        let app = harness.state();
+        assert!(app.arranging.is_none());
+        let gauges = &app.store.settings.shown_gauges;
+        assert_eq!(gauges[0].width, crate::settings::GaugeWidth::Double);
+        assert!(gauges.iter().any(|one| one.reading == "gpu" && one.new_row));
+        // Preferences follows if it is open, so that saving there does not bring back what was before.
+        let app = harness.state_mut();
+        app.open_preferences();
+        let other = crate::arranging::Layout::of(&Settings::default());
+        app.put_layout(&other);
+        assert!(app.preferences.as_ref().unwrap().has_layout(&other));
     }
 
     #[test]
@@ -2505,6 +2664,17 @@ mod tests {
                 .query_by_label_contains("details of the gauges")
                 .is_none()
         );
+        // The window moves with a gauge, also by the text on it.
+        let from = cpu.left_bottom() + vec2(80.0, 40.0);
+        harness.hover_at(from);
+        harness.run();
+        harness.drag_at(from);
+        harness.step();
+        let output = &harness.output().viewport_output[&egui::ViewportId::ROOT];
+        let moves = output.commands.contains(&ViewportCommand::StartDrag);
+        assert!(moves, "{:?}", output.commands);
+        harness.drop_at(from);
+        harness.run();
         let height = harness.state().compact_height.unwrap();
         assert!((212.0..260.0).contains(&height), "{height}");
         harness.get_by_label("Menu").click();

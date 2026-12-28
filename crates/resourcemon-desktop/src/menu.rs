@@ -23,6 +23,7 @@ pub enum Command {
     Export,
     Full,
     Compact,
+    Arrange,
     OnTop,
     History,
     Hardware,
@@ -44,6 +45,7 @@ impl Command {
             Self::Export,
             Self::Full,
             Self::Compact,
+            Self::Arrange,
             Self::OnTop,
             Self::History,
             Self::Hardware,
@@ -133,12 +135,21 @@ impl MacMenu {
         )?;
         let full = Command::Full.check(tr("Full view"));
         let compact = Command::Compact.check(tr("Compact view"));
+        let arrange = Command::Arrange.item(tr("Arrange gauges"), None);
         let on_top = Command::OnTop.check(tr("Keep on top"));
         let history = Command::History.item(tr("History"), Some(HISTORY));
         let view = Submenu::with_items(
             tr("View"),
             true,
-            &[&full, &compact, &line(), &on_top, &line(), &history],
+            &[
+                &full,
+                &compact,
+                &line(),
+                &arrange,
+                &on_top,
+                &line(),
+                &history,
+            ],
         )?;
         let tools = Submenu::with_items(
             tr("Tools"),

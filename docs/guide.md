@@ -83,6 +83,11 @@ both sides, with the first half of them at the left. Some themes have a place of
 default" follows. At the bottom, the grip for their details is above them. Beside the chart there is no grip, and with
 too little room they go back to the top until the window is larger. The compact view does not follow this.
 
+To arrange the gauges where they are, choose "Arrange gauges" in the View menu. Drag a gauge to its new place, also
+from one side to the other: that sets how many are at each side. Above or below the chart, drop it at the edge of a row
+to begin a new row, and drag the edge between two gauges to change their widths. Escape ends a drag, and the next one
+gives back what was there before. In Preferences, "Gauges at the left" sets the number too.
+
 Up to four disks can be shown. Choose them in Preferences, under "Monitored devices". The alert "Any disk, free space"
 watches every drive, also those without a gauge. It leaves out drives that are read-only or report no activity, such as the
 drive of a cloud service, and those that are no larger than the limit.

@@ -468,6 +468,8 @@ pub struct Settings {
     /// Not in the compact view. A file without it is from before there was a choice, and an update moves nothing.
     #[serde(default)]
     pub gauge_side: GaugeSide,
+    /// How many of `shown_gauges` are at the left with gauges at both sides. If it is not set, half of those that are drawn.
+    pub gauges_left: Option<usize>,
     pub window: [f32; 2],
     /// The corner of the window in pixels of the desktop. Only on Windows.
     pub position: Option<[i32; 2]>,
@@ -542,6 +544,7 @@ impl Default for Settings {
             gauges: Gauges::Theme,
             sync_gauges: true,
             gauge_side: GaugeSide::Theme,
+            gauges_left: None,
             window: [1_000.0, 860.0],
             position: None,
             compact: false,
@@ -610,6 +613,43 @@ impl Settings {
             (reading, own.or(self.gauges))
         };
         self.drawn(devices).into_iter().map(styled).collect()
+    }
+
+    /// Where the gauges that are drawn are in `shown_gauges`.
+    fn places(&self, devices: &Devices) -> Vec<usize> {
+        let resources: Vec<Resource> = devices.shown().collect();
+        let gauges = self.shown_gauges.iter().enumerate();
+        let known = gauges.filter_map(|(at, gauge)| Some((at, Reading::find(&gauge.reading)?)));
+        let drawn = known.filter(|(_, reading)| resources.contains(&reading.resource()));
+        drawn.map(|(at, _)| at).collect()
+    }
+
+    /// How many of the drawn gauges are at the left with gauges at both sides.
+    pub fn at_left(&self, devices: &Devices) -> usize {
+        let places = self.places(devices);
+        match self.gauges_left.filter(|_| !places.is_empty()) {
+            Some(end) => places.into_iter().filter(|at| *at < end).count(),
+            None => self.drawn(devices).len().div_ceil(2),
+        }
+    }
+
+    /// Changes how many that is.
+    pub fn set_left(&mut self, devices: &Devices, count: usize) {
+        let places = self.places(devices);
+        let last = count.checked_sub(1).and_then(|last| places.get(last));
+        self.gauges_left = Some(last.map_or(0, |last| last + 1));
+    }
+
+    /// Replaces the gauges that are drawn. Those of devices that are not there now keep their places.
+    pub fn put_gauges(&mut self, devices: &Devices, drawn: Vec<ShownGauge>) {
+        let places = self.places(devices);
+        if places.is_empty() {
+            self.shown_gauges = drawn;
+            return;
+        }
+        for (at, gauge) in places.into_iter().zip(drawn) {
+            self.shown_gauges[at] = gauge;
+        }
     }
 
     /// The gauges to draw. Those of a second disk need one. If none is left, all resources show.
@@ -764,6 +804,8 @@ impl Settings {
         if self.shown_gauges.is_empty() {
             self.shown_gauges = defaults.shown_gauges;
         }
+        let most = self.shown_gauges.len();
+        self.gauges_left = self.gauges_left.map(|left| left.min(most));
         if ![1, 7].contains(&self.trend_days) {
             self.trend_days = defaults.trend_days;
         }

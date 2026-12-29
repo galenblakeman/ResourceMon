@@ -57,6 +57,21 @@ has separate readings and peaks for each direction. Narrow tiles reserve space f
 have a keyboard-accessible Details menu, unavailable readings have a name, and hollow peak markers are easier to tell apart
 from live readings. The style chooser groups gauges by purpose and explains when another drawing will be used.
 
+A review of all styles followed. Turbine, Honeycomb, Core map and Thermometer put a detail that is too long in two rows, and
+Needle keeps a short one in one row. A low value lights one segment of Segmented bar and Segmented arc, and Numbers only
+shows the peak.
+
+## Zones and Range · 28 December 2026
+
+- Needle, Geiger, Thermometer, Tape, Left bar, Bottom bar, Segmented bar and Segmented arc show where warning and critical load
+  begin, as Orbit, Cockpit, Quantum column, Vector cells, Pulse ribbon and Studio 84 did. Rates, fans and watts have no such level.
+- The new style Range shows what is usual: a band from the lowest to the highest reading in the time of the peak, a tick at the
+  average, and the current value. WinMon does not have it. No theme begins with it.
+- Tape keeps a detail that fits in one row, away from its pointer.
+
+Not done: zones for Bowl, which most plain themes have, and for the styles that draw a history. Nobody who speaks the other
+languages has read the new paragraph of the guide.
+
 ## Themes after a review · 28 December 2026
 
 - Warning and critical differ in brightness by at least 1.5 to 1 in every theme, not only in hue. A gauge that is almost

@@ -101,6 +101,10 @@ gauge its own style. ResourceMon keeps those styles while it is on.
 "Browse…" beside "Gauge style" opens pictures of all styles, with your own gauges above them in the style that you click.
 With "Sync gauges" off, the button beside each gauge does the same for that one.
 
+The style "Range" shows what is usual: a band from the lowest to the highest reading in the time of the peak, a tick
+at the average, and a mark for now. Bars, needles and other gauges with a scale also show where almost full begins, in
+the two colors that they change to.
+
 Right-click the chart or the free room of the dashboard to change the theme, the style of all gauges and their position,
 to arrange them, or to switch to the compact view. A right click on a gauge changes only that gauge: its style, its
 width and its place, or removes it. All of this applies at once. If "Sync gauges" is on, a style for one gauge turns it

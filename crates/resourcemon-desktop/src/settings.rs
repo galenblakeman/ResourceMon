@@ -75,10 +75,14 @@ pub enum Theme {
     QuantumColumns,
     VectorCells,
     PulseRibbons,
+    Synapse,
+    Reactor,
+    Forge,
+    Topograph,
 }
 
 impl Theme {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 34] = [
         Self::System,
         Self::Light,
         Self::Dark,
@@ -109,10 +113,14 @@ impl Theme {
         Self::QuantumColumns,
         Self::VectorCells,
         Self::PulseRibbons,
+        Self::Synapse,
+        Self::Reactor,
+        Self::Forge,
+        Self::Topograph,
     ];
 
     /// In the order of a list: the plain ones, then the others by their names in the language of the window.
-    pub fn listed() -> [Self; 30] {
+    pub fn listed() -> [Self; Self::ALL.len()] {
         // shortcut: compares letters by their codes, so Łupek comes last in Polish; needs a collator if that bothers.
         let mut themes = Self::ALL;
         themes[3..].sort_by_cached_key(|theme| theme.name().to_lowercase());
@@ -130,6 +138,10 @@ impl Theme {
             Self::PulseRibbons => tr("Pulse Ribbons").into(),
             Self::Studio84 => tr("Studio 84").into(),
             Self::SolarStorm => tr("Solar Storm").into(),
+            Self::Synapse => tr("SYNAPSE").into(),
+            Self::Reactor => tr("REACTOR").into(),
+            Self::Forge => tr("FORGE").into(),
+            Self::Topograph => tr("TOPOGRAPH").into(),
             theme => tr(&format!("{theme:?}")).into(),
         }
     }
@@ -179,10 +191,14 @@ pub enum ChartPalette {
     QuantumColumns,
     VectorCells,
     PulseRibbons,
+    Synapse,
+    Reactor,
+    Forge,
+    Topograph,
 }
 
 impl ChartPalette {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 40] = [
         Self::Theme,
         Self::Classic,
         Self::Ocean,
@@ -219,6 +235,10 @@ impl ChartPalette {
         Self::QuantumColumns,
         Self::VectorCells,
         Self::PulseRibbons,
+        Self::Synapse,
+        Self::Reactor,
+        Self::Forge,
+        Self::Topograph,
     ];
 }
 
@@ -585,6 +605,10 @@ pub struct Settings {
     /// Names of programs that come first in the list of connections.
     pub pinned_connections: Vec<String>,
     pub chart: ChartKind,
+    /// Whether instrument themes open their own view in the chart panel.
+    pub instrument_view: bool,
+    pub instrument_motion: bool,
+    pub topograph_flat: bool,
     /// Resources left out of the chart.
     pub chart_hidden: Vec<Resource>,
     /// The large one of the Focus chart.
@@ -654,6 +678,9 @@ impl Default for Settings {
             pinned_services: Vec::new(),
             pinned_connections: Vec::new(),
             chart: ChartKind::Overlay,
+            instrument_view: true,
+            instrument_motion: true,
+            topograph_flat: false,
             chart_hidden: Vec::new(),
             chart_focus: Resource::Cpu,
             chart_minutes: 2,
@@ -1279,6 +1306,30 @@ mod tests {
         assert_eq!(names[3..6], ["Airlock", "Candy", "Copper"]);
         assert!(names[3..].is_sorted_by_key(|name| name.to_lowercase()));
         assert!(Theme::ALL.iter().all(|theme| names.contains(&theme.name())));
+    }
+
+    #[test]
+    fn instrument_themes_and_their_display_preferences_survive_a_restart() {
+        for theme in [
+            Theme::Synapse,
+            Theme::Reactor,
+            Theme::Forge,
+            Theme::Topograph,
+        ] {
+            let (_folder, path) = folder();
+            let mut store = Store::open(Some(path.clone()));
+            store.settings.theme = theme;
+            store.settings.instrument_view = false;
+            store.settings.instrument_motion = false;
+            store.settings.topograph_flat = true;
+            store.save();
+            drop(store);
+            let settings = Store::open(Some(path)).settings.clone();
+            assert_eq!(settings.theme, theme);
+            assert!(!settings.instrument_view);
+            assert!(!settings.instrument_motion);
+            assert!(settings.topograph_flat);
+        }
     }
 
     fn folder() -> (tempfile::TempDir, PathBuf) {

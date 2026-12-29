@@ -158,6 +158,10 @@ impl Review {
         self.focus = true;
     }
 
+    pub fn take_focus(&mut self) -> bool {
+        std::mem::take(&mut self.focus)
+    }
+
     pub fn select(&mut self, elapsed: f64) {
         self.selected = Some(elapsed);
     }
@@ -368,7 +372,7 @@ impl<'a> Chart<'a> {
             plot.mark(&drawn, sample, true);
         }
         let slots = review.slots.clone();
-        if std::mem::take(&mut review.focus) {
+        if review.take_focus() {
             response.request_focus();
         }
         self.choose(ui, &plot, &drawn, response, review, &slots)

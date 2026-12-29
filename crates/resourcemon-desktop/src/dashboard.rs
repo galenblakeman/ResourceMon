@@ -23,7 +23,7 @@ use crate::{
     captures::{Captures, Outcome},
     chart::{self, Chart, ChartKind},
     finishes::{Design, Frames},
-    format, gauges, pictures,
+    format, gauges, instruments, pictures,
     processes::AVERAGE_SECONDS,
     rail,
     resources::{Devices, Resource, Row},
@@ -691,15 +691,19 @@ impl App {
         let ask_key = ui.ctx().format_shortcut(&ASK);
         let settings = &mut self.store.settings;
         let resources: Vec<Resource> = self.devices.shown().collect();
+        let instrument = instruments::View::of(&palette);
         header(ui, |ui| {
             ui.label(RichText::new(tr("Chart")).font(theme::semibold(15.0)));
-            let before = (settings.chart, settings.chart_focus);
-            let (mut kind, mut focus) = before;
+            let active = instrument.filter(|_| settings.instrument_view);
+            let before = (settings.chart, settings.chart_focus, active.is_some());
+            let (mut kind, mut focus, mut custom) = before;
             let focus_on = |resource| tf!("Focus: {name}", name = self.devices.name(resource));
-            let selected = match settings.chart {
-                ChartKind::Focus => focus_on(settings.chart_focus),
-                other => tr(other.name()).into(),
-            };
+            let selected = active
+                .map(|view| view.name())
+                .unwrap_or_else(|| match settings.chart {
+                    ChartKind::Focus => focus_on(settings.chart_focus),
+                    other => tr(other.name()).into(),
+                });
             let list = egui::ComboBox::from_id_salt("chart type")
                 .selected_text(selected)
                 .width(150.0)
@@ -710,21 +714,32 @@ impl App {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     ui.spacing_mut().button_padding.y = 3.0;
                     ui.spacing_mut().interact_size.y = 26.0;
+                    if let Some(view) = instrument {
+                        if ui.selectable_label(custom, view.name()).clicked() {
+                            custom = true;
+                        }
+                        ui.separator();
+                    }
                     let mut focus_help = "";
                     for (one, name, help) in ChartKind::ALL {
                         if one == ChartKind::Focus {
                             focus_help = tr(help);
                             continue;
                         }
-                        ui.selectable_value(&mut kind, one, tr(name))
-                            .on_hover_text(tr(help));
+                        if ui
+                            .selectable_label(!custom && kind == one, tr(name))
+                            .on_hover_text(tr(help))
+                            .clicked()
+                        {
+                            (kind, custom) = (one, false);
+                        }
                     }
                     ui.separator();
                     for resource in &resources {
-                        let chosen = kind == ChartKind::Focus && focus == *resource;
+                        let chosen = !custom && kind == ChartKind::Focus && focus == *resource;
                         let button = ui.selectable_label(chosen, focus_on(*resource));
                         if button.on_hover_text(focus_help).clicked() {
-                            (kind, focus) = (ChartKind::Focus, *resource);
+                            (kind, focus, custom) = (ChartKind::Focus, *resource, false);
                         }
                     }
                 })
@@ -741,7 +756,10 @@ impl App {
                         || self.review.has_traffic(&self.readings.history, seconds);
                     chart_options(ui, settings, &self.devices, &resources, traffic);
                 });
-            if before != (kind, focus) {
+            if before != (kind, focus, custom) {
+                if instrument.is_some() {
+                    settings.instrument_view = custom;
+                }
                 settings.show_chart(kind, focus);
                 settings.chart_collapsed = false;
             }
@@ -829,11 +847,17 @@ impl App {
         };
         let size = vec2(ui.available_width(), height);
         let area = Rect::from_min_size(ui.cursor().min, size);
-        let chosen = chart.show(ui, size, &mut self.review);
+        let instrument =
+            instrument.filter(|_| settings.instrument_view && instruments::View::fits(size));
+        let chosen = if let Some(view) = instrument {
+            view.show(ui, size, &chart, settings, &mut self.review)
+        } else {
+            chart.show(ui, size, &mut self.review)
+        };
         let until = self.review.until().unwrap_or(0.0);
         let selected = self.review.selected();
         let selected = selected.and_then(|at| self.readings.history.nearest(at));
-        if let Some(sample) = selected {
+        if let Some(sample) = selected.filter(|_| instrument.is_none()) {
             let moment = self.activity.moments.nearest(sample.elapsed);
             toggled |= chart::card(
                 ui,

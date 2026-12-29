@@ -74,6 +74,42 @@ Runs longer than ten minutes have not been made.
   [ADR 0003](../adr/0003-native-windows-collectors.md).
 - Volume lists and capacity are read every 10 seconds, activity in every pass.
 
+## Instrument dashboards
+
+Version 8.4.0, release build, Windows 11 build 26300 on a Ryzen 9 9950X3D and RTX 5080. Each run opened one
+1100 × 640 dashboard with the activity panel collapsed, 1-second collection and the 2-minute chart range.
+After seven seconds of warmup, Windows process and per-process GPU counters were sampled 16 times at one-second
+intervals. GPU engine use is the mean sum of the process's engine percentages. Frame counts came from application
+trace events. Orbital was measured before and after the new themes and averaged.
+
+| View | CPU ms/s | Working set MiB | Private MiB | GPU engine % | GPU dedicated MiB | Frames/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Orbital | 33.79 | 110.20 | 97.20 | 0.0194 | 20.29 | 1.62 |
+| Synapse | 44.77 | 114.19 | 100.73 | 0.0512 | 20.30 | 4.02 |
+| Reactor | 42.87 | 112.76 | 100.94 | 0.0548 | 21.80 | 4.15 |
+| Forge | 34.27 | 107.59 | 94.49 | 0.0176 | 20.29 | 1.52 |
+| Topograph | 32.39 | 110.11 | 96.32 | 0.0171 | 20.29 | 1.52 |
+| Synapse, motion off | 31.43 | 112.32 | 100.16 | 0.0179 | 21.80 | 1.52 |
+| Reactor, motion off | 36.17 | 108.67 | 95.63 | 0.0183 | 20.29 | 1.52 |
+
+Focus events were sent to the test window without moving keyboard focus. Windows reset that state partway through
+the first pass, so the averages for the moving views include both active animation and sample-driven drawing.
+Disabling motion brought both views back to the ordinary frame rate. Forge and Topograph also drew at that rate.
+
+A second pass renewed test focus between counter samples to keep animation active. It used ten samples per window.
+
+| View | CPU ms/s | Working set MiB | GPU engine % | Frames/s |
+| --- | ---: | ---: | ---: | ---: |
+| Orbital | 40.99 | 109.76 | 0.0197 | 1.94 |
+| Synapse | 48.72 | 113.76 | 0.1166 | 8.96 |
+| Reactor | 47.25 | 111.20 | 0.1168 | 8.88 |
+| Synapse, minimized | 27.47 | 109.54 | 0.0000 | 0.00 |
+| Reactor, minimized | 30.49 | 107.51 | 0.0000 | 0.00 |
+
+With motion active, Synapse and Reactor used an extra 7.73 and 6.26 ms of CPU time per second, respectively.
+GPU engine use increased by about 0.10 percentage points. Both stopped drawing when minimized and continued
+collecting readings. These short runs describe one Windows machine.
+
 ## Compared with WinMon
 
 ### Version 0.1.0

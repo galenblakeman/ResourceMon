@@ -1394,6 +1394,8 @@ impl App {
             pinned_services: before.pinned_services.clone(),
             pinned_connections: before.pinned_connections.clone(),
             chart: before.chart,
+            instrument_view: before.instrument_view,
+            topograph_flat: before.topograph_flat,
             chart_hidden: before.chart_hidden.clone(),
             chart_focus: before.chart_focus,
             chart_minutes: before.chart_minutes,
@@ -6042,6 +6044,44 @@ mod tests {
         let settings = &harness.state().store.settings;
         assert_eq!(settings.chart, ChartKind::Focus);
         assert_eq!(settings.chart_focus, Resource::Memory);
+    }
+
+    #[test]
+    fn instrument_history_fits_at_high_dpi_and_can_return_to_the_standard_chart() {
+        let mut harness = harness(vec![full(1.0, Vec::new()), full(2.0, Vec::new())]);
+        harness.set_pixels_per_point(2.0);
+        for theme in [
+            Theme::Synapse,
+            Theme::Reactor,
+            Theme::Forge,
+            Theme::Topograph,
+        ] {
+            let ctx = harness.ctx.clone();
+            let app = harness.state_mut();
+            app.store.settings.activity_collapsed = true;
+            let mut settings = app.store.settings.clone();
+            settings.theme = theme;
+            settings.instrument_motion = false;
+            app.apply(&ctx, settings);
+            for size in [vec2(600.0, 480.0), vec2(1100.0, 640.0)] {
+                harness.set_size(size);
+                harness.run_steps(3);
+                let history = harness.get_by_label("Instrument history").rect();
+                let pause = harness.get_by_label("Pause view").rect();
+                assert!(pause.top() >= history.bottom(), "{theme:?} at {size:?}");
+            }
+        }
+        harness.get_by_label("Chart type").click();
+        harness.run_steps(3);
+        harness.get_by_label("Focus: Memory").click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().store.settings.chart, ChartKind::Focus);
+        assert!(harness.query_by_label("Instrument history").is_none());
+        harness.get_by_label("Chart type").click();
+        harness.run_steps(3);
+        harness.get_by_label("TOPOGRAPH").click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Instrument history").is_some());
     }
 
     #[test]

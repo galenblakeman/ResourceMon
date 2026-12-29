@@ -50,6 +50,8 @@ const DETAIL: f32 = 24.0;
 const DETAILS: f32 = 3.0 * DETAIL;
 /// The width of a gauge beside the chart and the lists. Every style has room in it, in every kind of frame.
 const COLUMN: f32 = 172.0;
+/// What parts the chart and the lists from the gauges beside them. The chart gives it.
+const GAP: f32 = 8.0;
 /// A Quantum Columns instrument in its tall, narrow bank.
 const QUANTUM_COLUMN: f32 = 80.0;
 /// The most height that such a gauge takes. Its drawing stays as high as it is elsewhere.
@@ -200,6 +202,25 @@ impl App {
             self.gauge_column(ui, gauges, placed, rows);
         }
         self.quick.panels.extend(sides);
+        let palette = theme::palette(ui);
+        let frames = palette.design.frames;
+        // These have a gap and lines of their own around the chart and the lists.
+        if !matches!(frames, Frames::Cut | Frames::Brackets) {
+            let line = Stroke::new(1.0, palette.border);
+            // The blocks of color keep the gap at both sides, and part the left one by themselves.
+            let rail = frames == Frames::Rail;
+            let inner = area.shrink2(vec2(GAP, 0.0));
+            if left > 0.0 && !rail {
+                area.min.x = inner.left();
+                ui.painter().vline(inner.left() - 1.0, area.y_range(), line);
+            }
+            if right > 0.0 {
+                ui.painter().vline(inner.right(), area.y_range(), line);
+                if !rail {
+                    area.max.x = inner.right();
+                }
+            }
+        }
         (area, sides)
     }
 
@@ -484,7 +505,6 @@ impl App {
         if rows.is_empty() {
             return;
         }
-        let at_left = rows.start < placed.left;
         let before: usize = placed.rows[..rows.start].iter().map(Vec::len).sum();
         self.gauge_cells.truncate(before);
         let palette = theme::palette(ui);
@@ -534,10 +554,6 @@ impl App {
             if frames == Frames::None && top < area.bottom() - 1.0 {
                 ui.painter().hline(area.x_range(), top, line);
             }
-        }
-        if frames == Frames::None && !self.store.settings.compact {
-            let inner = if at_left { area.right() } else { area.left() };
-            ui.painter().vline(inner, area.y_range(), line);
         }
         let gauges = area.with_max_y(top);
         // With gauges at both sides, a tour points at the first ones.
@@ -1751,7 +1767,7 @@ fn framed(ui: &mut Ui, area: Rect, accent: Color32, contents: impl FnOnce(&mut U
     let area = match frames {
         Frames::None | Frames::Edge | Frames::Wrapped | Frames::Rail => area,
         Frames::Cut | Frames::Brackets => {
-            let mut area = area.shrink2(vec2(8.0, 0.0));
+            let mut area = area.shrink2(vec2(GAP, 0.0));
             let window = ui.ctx().content_rect().bottom();
             area.max.y = area.max.y.min(window - 6.0).max(area.min.y);
             if !palette.has_picture() {

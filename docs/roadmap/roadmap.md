@@ -3,6 +3,14 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Gauges apart from the chart · 29 December 2026
+
+- With gauges at a side, every theme has a gap of 8 points and a line between them and the chart. Before, only LCARS and the nine themes
+  with panels had the gap, and Sapphire, Photon, Synapse, Studio 84 and the two of Phosphor had no line either.
+- Copper has the gauge style Chronos instead of Geiger, which both of Phosphor have, and Sapphire has Prism lens instead of Bottom
+  bar. Both themes put the gauges at both sides, for those who follow the theme.
+- Looked at on Windows only, in English: all 31 themes with gauges at both sides, and some at one side or beside the chart only.
+
 ## Load dial and System map in every theme · 29 December 2026
 
 The views of Reactor and Synapse are the charts [Load dial and System map](../themes.md#instrument-dashboards) now, in every theme.

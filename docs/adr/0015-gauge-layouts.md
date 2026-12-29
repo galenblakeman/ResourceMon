@@ -66,6 +66,8 @@ works in every theme. High contrast has the plain one.
 | Airlock | Both sides | Its large turbines fill the height |
 | Polar Vector | Both sides | Its segmented arcs frame the chart |
 | Studio 84 | Both sides | Its analog meters frame the chart |
+| Copper | Both sides | Its dials are instruments on a panel of brushed metal |
+| Sapphire | Both sides | Its glass rings are high, and cost the chart no height there |
 | Helix | Right | Its rings are the highest style. In a column they cost the chart no height |
 | Photon | Top, with the first gauge in a row of its own | The light runs along the whole width of the window |
 | Event Horizon | Top, with the first gauge twice as wide | Its CPU gauge leads the row |
@@ -82,9 +84,10 @@ Frames follow the side:
 
 | Frames | In a column |
 | --- | --- |
-| None | The lines between gauges are level, and one upright line parts the column from the rest |
+| None | The lines between gauges are level |
 | Cut, Wrapped | The same panels above each other |
 | Brackets, Edge | Only around or above the chart and the lists, as now |
+| All | A gap of 8 points parts the gauges from the chart and the lists, which give it from their 600. Where these have no panel of their own, an upright line is at its edge |
 | Rail (LCARS) | The blocks stay beside the chart and the lists that they are for, so the column is outside them. With both sides, they are between the left column and the chart. There they show from a width of 740 points on, as the chart and the lists keep 600. The bands show only with the gauges at the top. At the bottom, two blocks are beside the gauges |
 
 ### Where it is chosen

@@ -3264,6 +3264,40 @@ mod tests {
     }
 
     #[test]
+    fn a_gap_parts_the_chart_from_the_gauges_beside_it_in_every_theme() {
+        side_by_side(Theme::ALL, |theme| {
+            let mut harness = harness(vec![full(0.0, vec![])]);
+            harness.set_size(vec2(1_200.0, 900.0));
+            let settings = &mut harness.state_mut().store.settings;
+            settings.theme = theme;
+            settings.gauge_side = GaugeSide::Both;
+            let settings = settings.clone();
+            theme::select(&harness.ctx, &settings, &Surroundings::default());
+            harness.run_steps(3);
+            let cells = &harness.state().gauge_cells;
+            let middle = harness.ctx.content_rect().center().x;
+            let (left, right): (Vec<egui::Rect>, Vec<egui::Rect>) =
+                cells.iter().partition(|cell| cell.right() < middle);
+            let left = left.iter().map(|cell| cell.right()).fold(0.0, f32::max);
+            let right = right
+                .iter()
+                .map(|cell| cell.left())
+                .fold(f32::INFINITY, f32::min);
+            // The bar above the chart keeps 8 points free inside it.
+            let title = harness.get_by_label("Chart").rect();
+            let last = harness.get_by_label("Hide chart").rect();
+            assert!(
+                title.left() - left >= 16.0,
+                "{theme:?}: {title} after {left}"
+            );
+            assert!(
+                right - last.right() >= 16.0,
+                "{theme:?}: {last} before {right}"
+            );
+        });
+    }
+
+    #[test]
     fn themes_with_a_design_of_their_own_keep_every_choice() {
         side_by_side(Theme::ALL, |theme| {
             let mut harness = harness(vec![full(0.0, vec![process(1, "one", 1.0)])]);

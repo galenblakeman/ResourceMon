@@ -513,7 +513,8 @@ pub static FINISHES: [Finish; 31] = [
         layers: Layers::BRUSHED,
         glass: None,
         design: Design {
-            gauges: Gauges::Geiger,
+            gauges: Gauges::Chronos,
+            arrangement: Arrangement::at(GaugeSide::Both),
             lines: Lines {
                 guides: Guides::Dots,
                 ..Lines::PLAIN
@@ -766,7 +767,8 @@ pub static FINISHES: [Finish; 31] = [
             chrome: 208,
         }),
         design: Design {
-            gauges: Gauges::BottomBar,
+            gauges: Gauges::Prism,
+            arrangement: Arrangement::at(GaugeSide::Both),
             lines: Lines::GLOWING,
             frames: Frames::Edge,
             alert: Some(Alert {

@@ -13,8 +13,11 @@ Apply, Manage and Reset Window Layout.
 The View menu has "Save layout…", "Apply layout", "Manage layouts…" and "Reset layout". `layouts.rs` has all of it.
 
 - **A layout is where things are and what is shown**: the gauges, the view, the size of the window, "Keep on top", the chart with
-  its resources and time, what is closed, and the open list. The gauges keep the styles of their own that they had. The theme, the order and filters of lists, the devices and all that is
-  measured are not in it, so a layout never changes the colors of the app or what it records.
+  its resources and time, what is closed, and the open list. The gauges keep the styles of their own that they had. The order
+  and filters of lists, the devices and all that is measured are not in it, so a layout never changes what the app records.
+- **The theme is in it only with "Include the theme"**, which is off at first. Most layouts are about places, but one for games can
+  want another look. The chart of the layout counts, not the one that the theme brings. A chart palette or gauge style that was
+  chosen apart from the theme stays, as with any change of theme.
 - **It has no place for the window.** On another set of screens the window would be out of sight. A size larger than the screen is
   made smaller.
 - **Nine layouts, with Ctrl+1 to Ctrl+9.** Visual Studio has Ctrl+Alt, which is AltGr on many keyboards, and Ctrl+0 resets the zoom

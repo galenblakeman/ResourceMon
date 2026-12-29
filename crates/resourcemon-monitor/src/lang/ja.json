@@ -887,6 +887,7 @@
   "Running processes whose private memory kept rising over the recorded hours, largest first. A cache that is still filling looks the same as a leak. Restarting the app frees the memory.": "記録された時間を通じてプライベート メモリが増え続けた実行中のプロセスを、増加量の多い順に表示します。まだ増えている途中のキャッシュも、メモリ リークと同じように見えます。アプリを再起動するとメモリは解放されます。",
   "Running, {passed} of {seconds} seconds": "実行中、{passed}/{seconds} 秒",
   "Runs it slowly and with less power, at low priority. Has little effect on Windows 10.": "低い優先度で、低速かつ省電力で実行します。Windows 10 ではほとんど効果がありません。",
+  "Include the theme": "テーマを含める",
   "Save layout…": "レイアウトを保存…",
   "Synapse": "Synapse",
   "Sampling interval": "サンプリング間隔",

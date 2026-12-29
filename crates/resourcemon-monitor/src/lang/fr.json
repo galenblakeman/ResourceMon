@@ -887,6 +887,7 @@
   "Running processes whose private memory kept rising over the recorded hours, largest first. A cache that is still filling looks the same as a leak. Restarting the app frees the memory.": "Processus en cours dont la mémoire privée n’a cessé d’augmenter pendant les heures enregistrées, de la plus forte hausse à la plus faible. Un cache qui se remplit encore ressemble à une fuite. Redémarrer l’application libère la mémoire.",
   "Running, {passed} of {seconds} seconds": "En cours, {passed} secondes sur {seconds}",
   "Runs it slowly and with less power, at low priority. Has little effect on Windows 10.": "L’exécute lentement et avec moins d’énergie, en priorité basse. Peu d’effet sous Windows 10.",
+  "Include the theme": "Inclure le thème",
   "Save layout…": "Enregistrer la disposition…",
   "Synapse": "Synapse",
   "Sampling interval": "Intervalle d’échantillonnage",

@@ -5528,6 +5528,54 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_brings_its_theme_only_if_that_was_included() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let ctx = harness.ctx.clone();
+        let theme = |harness: &mut Harness<'_, App>, theme| {
+            let app = harness.state_mut();
+            let mut after = app.store.settings.clone();
+            after.theme = theme;
+            app.change_look(&ctx, after);
+        };
+        theme(&mut harness, Theme::Reactor);
+        // Another chart than the theme brings.
+        harness.state_mut().store.settings.chart = ChartKind::Overlay;
+        for (name, with) in [("Plain", false), ("Themed", true)] {
+            harness.state_mut().save_layout(&ctx);
+            harness.run();
+            harness
+                .get_by_role_and_label(Role::TextInput, "Layout name")
+                .type_text(name);
+            harness.run();
+            if with {
+                harness.get_by_label("Include the theme").click();
+                harness.run();
+            }
+            harness.get_by_label("Save").click_accesskit();
+            harness.run();
+            // The next one begins without a name.
+            harness.state_mut().reset_layout(&ctx);
+        }
+        theme(&mut harness, Theme::Copper);
+        let app = harness.state_mut();
+        app.open_preferences();
+        app.apply_saved(&ctx, 0);
+        assert_eq!(app.store.settings.theme, Theme::Copper);
+        for _ in 0..2 {
+            app.apply_saved(&ctx, 1);
+            assert_eq!(app.store.settings.theme, Theme::Reactor);
+            assert_eq!(app.store.settings.chart, ChartKind::Overlay);
+        }
+        app.previous_layout(&ctx);
+        assert_eq!(app.store.settings.theme, Theme::Copper);
+        app.previous_layout(&ctx);
+        assert_eq!(app.store.settings.theme, Theme::Reactor);
+        app.reset_layout(&ctx);
+        assert_eq!(app.store.settings.theme, Theme::Reactor);
+    }
+
+    #[test]
     fn a_layout_changes_the_view_from_the_menu() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.run();

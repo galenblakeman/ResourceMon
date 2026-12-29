@@ -887,6 +887,7 @@
   "Running processes whose private memory kept rising over the recorded hours, largest first. A cache that is still filling looks the same as a leak. Restarting the app frees the memory.": "기록된 시간 동안 전용 메모리가 계속 늘어난 실행 중인 프로세스를 증가량이 큰 순서로 표시합니다. 아직 채워지는 중인 캐시도 메모리 누수와 똑같이 보입니다. 앱을 다시 시작하면 메모리가 해제됩니다.",
   "Running, {passed} of {seconds} seconds": "실행 중, {seconds}초 중 {passed}초",
   "Runs it slowly and with less power, at low priority. Has little effect on Windows 10.": "낮은 우선 순위로 전력을 적게 사용하며 느리게 실행합니다. Windows 10에서는 효과가 거의 없습니다.",
+  "Include the theme": "테마 포함",
   "Save layout…": "레이아웃 저장…",
   "Synapse": "Synapse",
   "Sampling interval": "샘플링 간격",

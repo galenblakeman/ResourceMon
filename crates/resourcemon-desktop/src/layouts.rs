@@ -17,8 +17,9 @@ use crate::{
     lang::tr,
     palettes::clean_name,
     pictures,
+    preferences::choose_theme,
     resources::Resource,
-    settings::Settings,
+    settings::{Settings, Theme},
     tf, theme,
     widgets::{Draw, announced, chosen, drawn_button, expander, icon_button, told_to_close},
 };
@@ -37,7 +38,7 @@ const KEYS: [Key; 9] = [
 ];
 pub const MAX_LAYOUTS: usize = KEYS.len();
 
-/// Where things are in the main window and what it shows, but not how they look or what is measured.
+/// Where things are in the main window and what it shows, but not what is measured.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedLayout {
@@ -60,6 +61,9 @@ pub struct SavedLayout {
     activity_collapsed: bool,
     activity: Tab,
     actions_hidden: bool,
+    /// Only where the user asked for it. Others leave the theme as it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    theme: Option<Theme>,
 }
 
 impl Default for SavedLayout {
@@ -89,6 +93,7 @@ impl SavedLayout {
             activity_collapsed: settings.activity_collapsed,
             activity: settings.activity,
             actions_hidden: settings.actions_hidden,
+            theme: None,
         }
     }
 
@@ -179,8 +184,8 @@ fn pressed(input: &mut InputState) -> Option<usize> {
 
 /// The window that is open for them.
 enum Window {
-    /// With the name as typed.
-    Save(String),
+    /// With the name as typed, and whether the theme is part of it.
+    Save(String, bool),
     /// With the list as it will be.
     Manage(Vec<SavedLayout>),
 }
@@ -260,8 +265,12 @@ impl App {
 
     pub fn save_layout(&mut self, ctx: &Context) {
         let last = &self.layouts.last;
-        let last = find(&self.store.settings.layouts, last).map(|_| last.clone());
-        self.open_layouts(ctx, Window::Save(last.unwrap_or_default()));
+        let layouts = &self.store.settings.layouts;
+        let window = match find(layouts, last) {
+            Some(at) => Window::Save(last.clone(), layouts[at].theme.is_some()),
+            None => Window::Save(String::new(), false),
+        };
+        self.open_layouts(ctx, window);
     }
 
     pub fn manage_layouts(&mut self, ctx: &Context) {
@@ -299,7 +308,16 @@ impl App {
     fn apply_layout(&mut self, ctx: &Context, layout: &SavedLayout) {
         self.end_tour();
         self.arranging = None;
-        let before = SavedLayout::of(self.layouts.last.clone(), &self.store.settings);
+        let mut before = SavedLayout::of(self.layouts.last.clone(), &self.store.settings);
+        // First, as a theme can bring a chart, but that of the layout counts.
+        if let Some(theme) = layout.theme {
+            before.theme = Some(self.store.settings.theme);
+            let mut after = self.store.settings.clone();
+            choose_theme(&mut after, theme, ctx.global_style().visuals.dark_mode);
+            if after != self.store.settings {
+                self.change_look(ctx, after);
+            }
+        }
         self.put_layout(&layout.gauges);
         let settings = &mut self.store.settings;
         layout.put(settings);
@@ -310,7 +328,8 @@ impl App {
             settings.compact_width = settings.compact_width.min(screen.x);
         }
         *settings = std::mem::take(settings).sanitized();
-        let now = SavedLayout::of(before.name.clone(), settings);
+        let mut now = SavedLayout::of(before.name.clone(), settings);
+        now.theme = layout.theme;
         if (now.compact, now.window, now.compact_width)
             != (before.compact, before.window, before.compact_width)
         {
@@ -330,12 +349,12 @@ impl App {
             return;
         };
         let (title, size) = match window {
-            Window::Save(_) => (tr("Save layout…"), [420.0, 170.0]),
+            Window::Save(..) => (tr("Save layout…"), [420.0, 240.0]),
             Window::Manage(_) => (tr("Manage layouts…"), [480.0, 420.0]),
         };
         let title = title.trim_end_matches('…');
         let saved = &self.store.settings.layouts;
-        let done = dialog::show(ctx, id(), title, size, [360.0, 170.0], |ui| {
+        let done = dialog::show(ctx, id(), title, size, [360.0, 240.0], |ui| {
             contents(ui, &mut window, saved)
         });
         match done {
@@ -343,7 +362,7 @@ impl App {
             Some(false) => {}
             Some(true) => {
                 match window {
-                    Window::Save(name) => self.keep_layout(&name),
+                    Window::Save(name, theme) => self.keep_layout(&name, theme),
                     Window::Manage(layouts) => self.store.settings.layouts = layouts,
                 }
                 sanitize(&mut self.store.settings.layouts);
@@ -354,12 +373,13 @@ impl App {
     }
 
     /// Saves what is there now, in the place of one with the same name.
-    fn keep_layout(&mut self, name: &str) {
+    fn keep_layout(&mut self, name: &str, theme: bool) {
         let Some(name) = clean_name(name) else { return };
         // It shows other things than the user chose.
         self.end_tour();
         self.layouts.last.clone_from(&name);
-        let layout = SavedLayout::of(name, &self.store.settings);
+        let mut layout = SavedLayout::of(name, &self.store.settings);
+        layout.theme = theme.then_some(self.store.settings.theme);
         let layouts = &mut self.store.settings.layouts;
         match find(layouts, &layout.name) {
             Some(at) => layouts[at] = layout,
@@ -376,7 +396,7 @@ fn contents(ui: &mut Ui, window: &mut Window, saved: &[SavedLayout]) -> Option<b
     }
     let mut action = tr("Save");
     let (ready, note) = match window {
-        Window::Save(name) => {
+        Window::Save(name, _) => {
             let name = clean_name(name);
             let there = name.as_ref().and_then(|name| find(saved, name));
             let full = there.is_none() && saved.len() >= MAX_LAYOUTS;
@@ -418,7 +438,7 @@ fn contents(ui: &mut Ui, window: &mut Window, saved: &[SavedLayout]) -> Option<b
     let frame = frame.inner_margin(Margin::symmetric(20, 12));
     CentralPanel::default().frame(frame).show(ui, |ui| {
         match window {
-            Window::Save(name) => {
+            Window::Save(name, theme) => {
                 ui.label(tr("Layout name"));
                 let edit = TextEdit::singleline(name).desired_width(f32::INFINITY);
                 let edit = ui.add(edit).accessible_name(tr("Layout name"));
@@ -429,6 +449,7 @@ fn contents(ui: &mut Ui, window: &mut Window, saved: &[SavedLayout]) -> Option<b
                 } else if ui.memory(|memory| memory.focused().is_none()) {
                     edit.request_focus();
                 }
+                ui.checkbox(theme, tr("Include the theme"));
             }
             Window::Manage(layouts) => manage(ui, layouts),
         }
@@ -485,7 +506,7 @@ fn manage(ui: &mut Ui, layouts: &mut Vec<SavedLayout>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{GaugeSide, Theme};
+    use crate::settings::GaugeSide;
 
     fn named(name: &str) -> SavedLayout {
         SavedLayout {

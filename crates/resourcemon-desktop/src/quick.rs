@@ -364,7 +364,7 @@ impl App {
     }
 
     /// Changes how the app looks, here and in Preferences unless it was changed there.
-    fn change_look(&mut self, ctx: &Context, after: Settings) {
+    pub fn change_look(&mut self, ctx: &Context, after: Settings) {
         if let Some(preferences) = &mut self.preferences {
             preferences.follow(&self.store.settings, &after);
         }

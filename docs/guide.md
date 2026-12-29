@@ -92,8 +92,9 @@ to begin a new row, and drag the edge between two gauges to change their widths.
 gives back what was there before. In Preferences, "Gauges at the left" sets the number too.
 
 To keep how the window is set up, choose "Save layout…" in the View menu and give it a name. A layout has the gauges
-with their own styles, the chart, the open list, the view, "Keep on top" and the size of the window, but not the theme
-or the place of the window. With the name of a saved one, "Replace" puts the new one in its place.
+with their own styles, the chart, the open list, the view, "Keep on top" and the size of the window, but not the place
+of the window. The theme is part of it only with "Include the theme". With the name of a saved one, "Replace" puts the
+new one in its place.
 
 "Apply layout" in the same menu shows a saved one again, and so do Ctrl+1 to Ctrl+9. "Previous layout" there goes back
 to what was before, until the app closes. "Manage layouts…" renames, sorts and removes them, and their order sets the

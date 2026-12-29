@@ -887,6 +887,7 @@
   "Running processes whose private memory kept rising over the recorded hours, largest first. A cache that is still filling looks the same as a leak. Restarting the app frees the memory.": "在已记录的时段内专用内存持续上升的正在运行的进程，按增量从大到小排列。仍在填充的缓存看起来与内存泄漏相同。重新启动应用会释放内存。",
   "Running, {passed} of {seconds} seconds": "正在运行，{passed}/{seconds} 秒",
   "Runs it slowly and with less power, at low priority. Has little effect on Windows 10.": "以低优先级、较低功耗缓慢运行进程。在 Windows 10 上效果甚微。",
+  "Include the theme": "包含主题",
   "Save layout…": "保存布局…",
   "Synapse": "Synapse",
   "Sampling interval": "采样间隔",

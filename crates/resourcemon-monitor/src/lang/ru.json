@@ -887,6 +887,7 @@
   "Running processes whose private memory kept rising over the recorded hours, largest first. A cache that is still filling looks the same as a leak. Restarting the app frees the memory.": "Запущенные процессы, частная память которых постоянно росла в течение записанных часов, начиная с наибольшего прироста. Кэш, который ещё заполняется, выглядит так же, как утечка. Перезапуск приложения освобождает память.",
   "Running, {passed} of {seconds} seconds": "Выполняется, {passed} из {seconds} с",
   "Runs it slowly and with less power, at low priority. Has little effect on Windows 10.": "Процесс выполняется медленно, с низким энергопотреблением и низким приоритетом. В Windows 10 эффект невелик.",
+  "Include the theme": "Включить тему",
   "Save layout…": "Сохранить макет…",
   "Synapse": "Synapse",
   "Sampling interval": "Интервал опроса",

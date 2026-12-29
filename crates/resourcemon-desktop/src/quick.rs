@@ -38,6 +38,8 @@ pub struct Quick {
     pub title: Vec<Rect>,
     /// Where the name ends and the menus begin.
     pub name_end: f32,
+    /// Whether some gauges are smaller than chosen, for lack of room, as they were last drawn.
+    pub shrunk: bool,
     /// A right click there that only the system noticed.
     pub title_click: Option<Pos2>,
     /// How high the menu is, while it is open.
@@ -193,7 +195,8 @@ impl App {
     /// What there is for all gauges in a menu of its own.
     pub fn gauges_menu(&mut self, ui: &mut Ui, compact: &mut bool) {
         let mut after = self.store.settings.clone();
-        let browse = all_gauges(ui, &mut after, &theme::palette(ui).design, false);
+        let design = theme::palette(ui).design;
+        let browse = all_gauges(ui, &mut after, &design, false, self.quick.shrunk);
         if after != self.store.settings {
             self.change_look(ui.ctx(), after);
         }
@@ -328,20 +331,9 @@ impl App {
             }
         });
         if menu.widths {
-            list(ui, narrow, tr("Size"), |ui| {
-                let now = settings.shown_gauges[at].width;
-                let mut width = now;
-                for (one, name) in GaugeWidth::ALL {
-                    choice(ui, &mut width, one, tr(name));
-                }
-                if menu.shrunk.contains(&place) {
-                    ui.set_max_width(220.0);
-                    ui.weak(tr(TOO_LARGE));
-                }
-                if width != now {
-                    settings.shown_gauges[at].width = width;
-                }
-            });
+            let width = &mut settings.shown_gauges[at].width;
+            let shrunk = menu.shrunk.contains(&place);
+            *width = size_list(ui, Some(*width), shrunk).unwrap_or(*width);
         }
         list(ui, narrow, tr("Details"), |ui| details(ui, settings));
         ui.separator();
@@ -449,13 +441,36 @@ fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
     });
     ui.separator();
     ui.weak(tr("All gauges"));
-    if all_gauges(ui, settings, &menu.design, menu.narrow) {
+    let shrunk = !menu.shrunk.is_empty();
+    if all_gauges(ui, settings, &menu.design, menu.narrow, shrunk) {
         menu.browse = Some(Browse::Styles(None));
     }
 }
 
-/// The style and the position of all gauges. Returns whether to show the pictures of the styles.
-fn all_gauges(ui: &mut Ui, settings: &mut Settings, design: &Design, narrow: bool) -> bool {
+/// The sizes that gauges can have. Returns the chosen one, which is `now` until then.
+fn size_list(ui: &mut Ui, now: Option<GaugeWidth>, shrunk: bool) -> Option<GaugeWidth> {
+    let mut width = now;
+    // The narrow column has no sizes.
+    list(ui, false, tr("Size"), |ui| {
+        for (one, name) in GaugeWidth::ALL {
+            choice(ui, &mut width, Some(one), tr(name));
+        }
+        if shrunk {
+            ui.set_max_width(220.0);
+            ui.weak(tr(TOO_LARGE));
+        }
+    });
+    width
+}
+
+/// The style, the size and the position of all gauges. Returns whether to show the pictures of the styles.
+fn all_gauges(
+    ui: &mut Ui,
+    settings: &mut Settings,
+    design: &Design,
+    narrow: bool,
+    shrunk: bool,
+) -> bool {
     let default = |name| tf!("{name} (theme default)", name = tr(name));
     let mut browse = false;
     list(ui, narrow, tr("Style"), |ui| {
@@ -477,6 +492,17 @@ fn all_gauges(ui: &mut Ui, settings: &mut Settings, design: &Design, narrow: boo
             });
         }
     });
+    if !narrow {
+        let gauges = &mut settings.shown_gauges;
+        // None is marked while they differ.
+        let first = gauges.first().map(|gauge| gauge.width);
+        let now = first.filter(|width| gauges.iter().all(|gauge| gauge.width == *width));
+        if let Some(width) = size_list(ui, now, shrunk) {
+            for gauge in gauges {
+                gauge.width = width;
+            }
+        }
+    }
     list(ui, narrow, tr("Position"), |ui| {
         let side = &mut settings.gauge_side;
         let own = default(design.side.name());

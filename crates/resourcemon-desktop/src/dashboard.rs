@@ -131,6 +131,7 @@ impl App {
         let mut whole = ui.available_rect_before_wrap();
         let room = whole.size();
         let placed = arrange(&self.store.settings, &self.devices, design, room);
+        self.quick.shrunk = !placed.shrunk.is_empty();
         if !placed.across.is_empty() {
             whole.min.y = self.gauges_across(ui, whole, &placed);
         }
@@ -602,6 +603,7 @@ impl App {
     /// The gauges of the compact view.
     pub fn compact_gauges(&mut self, ui: &mut Ui) {
         let placed = self.compact_arrangement(ui);
+        self.quick.shrunk = !placed.shrunk.is_empty();
         if !placed.side.is_beside() {
             self.gauge_strip(ui, &placed);
             return;

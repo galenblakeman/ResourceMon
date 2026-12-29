@@ -2570,6 +2570,55 @@ mod tests {
     }
 
     #[test]
+    fn all_gauges_get_a_size_at_once() {
+        let sizes = |harness: &Harness<'_, App>| {
+            let gauges = harness.state().store.settings.shown_gauges.iter();
+            gauges.map(|gauge| gauge.width).collect::<Vec<_>>()
+        };
+        for compact in [false, true] {
+            let mut harness = harness(vec![full(0.0, vec![])]);
+            harness.set_size(vec2(1_200.0, 1_200.0));
+            let settings = &mut harness.state_mut().store.settings;
+            settings.gauge_side = GaugeSide::Top;
+            settings.compact = compact;
+            settings.shown_gauges[1].width = GaugeWidth::Row;
+            let mixed = sizes(&harness);
+            harness.run_steps(3);
+            // To look at the sizes changes none.
+            choose(&mut harness, &["All gauges", "Size"]);
+            assert_eq!(sizes(&harness), mixed);
+            choose(&mut harness, &["Large"]);
+            assert_eq!(sizes(&harness), vec![GaugeWidth::Double; mixed.len()]);
+            assert!(!egui::Popup::is_any_open(&harness.ctx));
+            choose(&mut harness, &["All gauges", "Size", "Normal size"]);
+            assert_eq!(sizes(&harness), vec![GaugeWidth::Normal; mixed.len()]);
+        }
+        // The menu of a right click has it too, and both tell when there is no room.
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.state_mut().store.settings.gauge_side = GaugeSide::Both;
+        for (high, told) in [(1_200.0, false), (430.0, true)] {
+            harness.set_size(vec2(1_200.0, high));
+            harness.run_steps(3);
+            let chart = harness.get_by_label("Chart").rect().center();
+            right_click(&mut harness, chart);
+            choose(&mut harness, &["Size", "Large"]);
+            for title in [false, true] {
+                if title {
+                    choose(&mut harness, &["All gauges"]);
+                } else {
+                    right_click(&mut harness, chart);
+                }
+                choose(&mut harness, &["Size"]);
+                let note = harness.query_by_label(crate::quick::TOO_LARGE);
+                assert_eq!(note.is_some(), told, "{high} {title}");
+                harness.key_press(Key::Escape);
+                harness.key_press(Key::Escape);
+                harness.run_steps(4);
+            }
+        }
+    }
+
+    #[test]
     fn keys_open_the_menu_of_a_row() {
         let rows = vec![process(1, "alpha", 5.0), process(2, "beta", 4.0)];
         let mut harness = harness(vec![full(0.0, rows)]);

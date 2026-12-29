@@ -1,6 +1,6 @@
 //! WinMon's themes but for Frost, and its chart palettes, copied from its `ThemeFinishes.cs`, `ApplicationTheme.cs` and `ChartPalettes.cs`, and
-//! Orbital, Airlock, Helix, Photon, LCARS, the two of Phosphor, Singularity, Corona and Solar Storm, which WinMon does not have. The designs, and the accents of Copper and Gunmetal, are not
-//! from WinMon either.
+//! Orbital, Airlock, Helix, Photon, LCARS, the two of Phosphor, Singularity, Corona and Solar Storm, which WinMon does not have. The designs, the accents of Copper and Gunmetal, and the tracks of Crystal, Gunmetal
+//! and Slate are not from WinMon either.
 
 use eframe::egui::Color32;
 
@@ -542,7 +542,7 @@ pub static FINISHES: [Finish; 29] = [
         text: hex(0xEDF5FC),
         muted: hex(0xC5D3E0),
         line: hex(0x5A7894),
-        track: hex(0x5C7185),
+        track: hex(0x425466),
         highlight: hex(0x95C5E7),
         accent: Some(hex(0xA5D0F2)),
         layers: Layers::SHEEN,
@@ -615,7 +615,7 @@ pub static FINISHES: [Finish; 29] = [
         text: hex(0xECF3F5),
         muted: hex(0xB6C5CB),
         line: hex(0x53626B),
-        track: hex(0x667985),
+        track: hex(0x495761),
         highlight: hex(0x849BA6),
         accent: Some(hex(0x9CC3DA)),
         layers: Layers::BRUSHED,
@@ -793,7 +793,7 @@ pub static FINISHES: [Finish; 29] = [
         text: hex(0xF1F6F9),
         muted: hex(0xCAD6DD),
         line: hex(0x647986),
-        track: hex(0x718591),
+        track: hex(0x556774),
         highlight: hex(0xB7CBD7),
         accent: Some(hex(0xB6CAD7)),
         layers: Layers::PLAIN,

@@ -3,6 +3,19 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Gauges with depth · 28 December 2026
+
+Gauges that look like real instruments are shaded now, with light from the upper left as Orbit has it. They are still drawn with
+plain shapes.
+
+- Turbine has twisted blades, a round hub and a duct around it. Studio 84 has a frame that casts a shadow on the face, a shadow
+  below the needle and a reflection in the glass, below the scale so that it stays readable. Thermometer is a round tube
+  with a ball, and Event Horizon has a glowing ball in the middle.
+- Bowl, Segmented arc, Needle and Geiger belong to several themes, so they follow the reflection of the theme. Their lit part is a
+  round tube of metal in Gunmetal and of glass in Crystal and Prism, and Geiger is a sunken dial in Copper. In themes without a
+  reflection, such as Phosphor, Light and Dark, they are as flat as before, and in high contrast too.
+- Only what is lit is raised, or it would be hard to see where the value ends.
+
 ## Quieter zones and buttons in the colors of their theme · 28 December 2026
 
 - Bowl shows where warning and critical load begin too, on a thin line outside, as Needle does. Of the styles without zones,

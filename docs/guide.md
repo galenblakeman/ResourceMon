@@ -74,6 +74,8 @@ Preferences, under "Appearance" and "Gauges", chooses which gauges there are, in
 be up to 12, such as the temperature of the CPU, the memory of the GPU or the power that each draws.
 
 Drag a gauge in that list by its dots or its name to move it, or use its arrows. Escape during a drag puts it back.
+"Reset to defaults" below the list brings back the gauges that were there at first, with their order, sizes, styles and
+position.
 
 A right click on a gauge sets its size. "Large" is twice as wide at the top and at the bottom, and twice as high beside
 the chart, with its history below it. "A row of its own" gives it the whole width, also above gauges beside the chart.

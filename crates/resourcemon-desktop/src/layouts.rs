@@ -43,7 +43,7 @@ pub const MAX_LAYOUTS: usize = KEYS.len();
 #[serde(default)]
 pub struct SavedLayout {
     pub name: String,
-    gauges: Layout,
+    pub gauges: Layout,
     gauge_details: bool,
     window: [f32; 2],
     compact: bool,
@@ -118,7 +118,7 @@ impl SavedLayout {
     }
 
     /// What Reset brings back: new settings, with gauges for all disks that were chosen.
-    fn first(monitoring: &Monitoring) -> Self {
+    pub fn first(monitoring: &Monitoring) -> Self {
         let mut settings = Settings {
             monitoring: monitoring.clone(),
             ..Default::default()

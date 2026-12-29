@@ -36,6 +36,7 @@ use crate::{
     finishes::{Frames, PALETTES},
     format,
     gallery::{Gallery, Outcome},
+    layouts::SavedLayout,
     palettes::{self, Colors, CustomPalette, MAX_PALETTES},
     picture, pictures, quick,
     resources::{Devices, Resource},
@@ -1399,6 +1400,13 @@ impl Preferences {
                 });
             });
         });
+        let first = SavedLayout::first(&self.draft.monitoring).gauges;
+        let changed = GaugeLayout::of(&self.draft) != first;
+        ui.add_space(8.0);
+        let reset = Button::new(tr("Reset to defaults"));
+        if tinted(ui, |ui| ui.add_enabled(changed, reset)).clicked() {
+            first.put(&mut self.draft);
+        }
         if let Some((reading, title, style)) = browse {
             self.browse_styles(ui.ctx(), Some(reading), title, style);
         }

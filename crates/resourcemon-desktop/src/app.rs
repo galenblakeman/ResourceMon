@@ -2274,6 +2274,42 @@ mod tests {
     }
 
     #[test]
+    fn the_shown_gauges_return_to_their_defaults_in_preferences() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_200.0, 1_400.0));
+        let settings = &mut harness.state_mut().store.settings;
+        settings.monitoring.third_disk = "Z:\\".into();
+        let mut expected = settings.clone();
+        expected.add_disks(&Default::default());
+        let expected = crate::arranging::Layout::of(&expected);
+        settings.gauges = Gauges::Bowl;
+        settings.gauge_side = GaugeSide::Both;
+        settings.gauges_left = Some(1);
+        settings.gauges_beside_chart = true;
+        settings.shown_gauges.swap(0, 1);
+        settings.shown_gauges[0].style = Gauges::Tape;
+        settings.shown_gauges[1].width = GaugeWidth::Double;
+        settings.shown_gauges.truncate(3);
+        harness
+            .state_mut()
+            .open_preferences()
+            .go(Section::Appearance);
+        harness.run();
+        harness.get_all_by_label("Gauges").last().unwrap().click();
+        harness.run();
+        harness.get_by_label("Reset to defaults").click_accesskit();
+        harness.run();
+        let reset = harness.get_by_label("Reset to defaults");
+        assert!(reset.accesskit_node().is_disabled());
+        harness.get_by_label("Save").click();
+        harness.run();
+        let settings = &harness.state().store.settings;
+        assert_eq!(crate::arranging::Layout::of(settings), expected);
+        // The style for all gauges is above the list, so it stays.
+        assert_eq!(settings.gauges, Gauges::Bowl);
+    }
+
+    #[test]
     fn gauges_keep_a_width_and_a_row_and_preferences_show_them() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.set_size(Vec2::new(1_200.0, 1_400.0));

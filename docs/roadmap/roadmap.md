@@ -3,6 +3,22 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Gauges that are easier to read · 29 December 2026
+
+After a review of all themes and gauges:
+
+- The last blade, cell or block of Turbine, Honeycomb, Blocks and Cockpit fills in part, so that a load near zero does not look like one of 10%.
+- The gauges of 13 more themes show where a warning begins. In Vector Cells and Quantum Columns these parts are quieter.
+- Pulse ribbon draws the recent readings. Before, its shape was nearly the same at every load. Reactor core has the value on its wings
+  and in its core only, with one mark for the peak.
+- A gauge whose scale follows its readings tells the scale. Without room for both, it takes the place of the peak, which is in the hint.
+- In a column, a gauge has its history below it where there is room. The first gauge of Photon and Vector Cells has no row of its own.
+- Sapphire and Studio 84 name the lines of the chart. "Distinguish lines by pattern" gives them dashes and dots in every theme.
+- The light Colorblind palette has new colors: memory and the first disk looked the same with red-green color blindness.
+- Chronos has the color of its resource, and brass only in Copper. In light themes, the number of a warning is on amber.
+
+Nobody who speaks the other languages has read the two new texts.
+
 ## The menu of the title bar · 29 December 2026
 
 A right click on the name or the free room in the title bar opens the menu of the chart, with the theme, the style and the position,

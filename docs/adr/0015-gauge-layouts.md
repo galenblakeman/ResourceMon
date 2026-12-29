@@ -37,8 +37,10 @@ There is no free canvas. Gauges keep an order, and rows are filled from it, so n
    is twice as high there: it has two of the places that share the height, with its history below its drawing, or a higher
    history if that is its drawing. In two columns it has both instead, as one with a row of its own has. A new row counts
    for nothing there. Where the window is too low for these sizes, all gauges have the same until it is higher.
-2. The gauges share the height, up to 140 points each. The drawings keep their height of 98 or 116 points, in the middle.
-   Turbine can grow. If all gauges have it, they share the height up to 270 points each.
+2. The gauges share the height, up to 270 points each. The drawings keep their height of 98 or 116 points. With 48 points more,
+   a gauge has its history below its drawing. Turbine and the styles that draw a history grow instead. If one of them is only
+   text, each has up to 140 points. Changed on 29 December 2026: before, only Turbine had more than 140 points, and a part of
+   the column stayed empty in most themes.
 3. If they are too many for one column at the left or at the right, there are two. All 12 fit in a window of the usual size, but not beside the blocks
    of LCARS, which need 1,084 points.
 4. The chart and the lists keep at least 600 points, the least width of the window today. Where that or the height is not enough,
@@ -69,8 +71,7 @@ works in every theme. High contrast has the plain one.
 | Copper | Both sides | Its dials are instruments on a panel of brushed metal |
 | Sapphire | Both sides | Its glass rings are high, and cost the chart no height there |
 | Helix | Right | Its rings are the highest style. In a column they cost the chart no height |
-| Photon | Top, with the first gauge in a row of its own | The light runs along the whole width of the window |
-| Event Horizon | Top, with the first gauge twice as wide | Its CPU gauge leads the row |
+| Event Horizon, Photon, Vector Cells | Top, with the first gauge twice as wide | The CPU gauge leads the row. In Photon and Vector Cells it had a row of its own until 29 December 2026, which took as much height as the chart |
 | Phosphor, Phosphor Amber | Bottom | The status line of a terminal |
 | LCARS | Top | Its bands turn between the gauges and the chart |
 | All others | Top | As now |
@@ -138,7 +139,7 @@ Tests to write with the steps:
 
 ## Consequences
 
-- Gauges cannot be higher than now. That needs new drawings for about 25 styles.
+- The drawings cannot be higher than now. That needs new ones for about 25 styles. What is left of the height is for a history.
 - Wide gauges are worth it for History line, History bars, Light trail and the bars. Dials only got more room around them at
   first. Changed on 28 December 2026: from 305 points on, a dial keeps 215 of them and has its history beside it, and what
   repeats, such as bars and cells, repeats more often instead of getting larger. The light of Light trail then only runs along

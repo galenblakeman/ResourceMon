@@ -54,12 +54,10 @@ const COLUMN: f32 = 172.0;
 const GAP: f32 = 8.0;
 /// A Quantum Columns instrument in its tall, narrow bank.
 const QUANTUM_COLUMN: f32 = 80.0;
-/// The most height that such a gauge takes. Its drawing stays as high as it is elsewhere.
-const TALLEST: f32 = 140.0;
-/// The wider spacing of the two Pulse Ribbons banks.
-const PULSE_CARD: f32 = 180.0;
-/// The same where every gauge can grow with it.
-const TALLEST_GROWN: f32 = 270.0;
+/// The most height that such a gauge takes. Its drawing stays as high as it is elsewhere, with its history below it.
+const TALLEST: f32 = 270.0;
+/// The same with one that is only text, which has no history to fill it.
+const TALLEST_TEXT: f32 = 140.0;
 /// The least width beside the names of the lists that the search needs. With less, it has a row of its own.
 const SEARCH_ROOM: f32 = 290.0;
 /// What the search and the chevron beside the names of the lists need at least.
@@ -511,17 +509,11 @@ impl App {
         let line = Stroke::new(1.0, palette.border);
         let margin = gauge_margin(frames);
         let shown = self.store.settings.gauges(&self.devices);
-        let grow = shown
-            .iter()
-            .all(|(_, style)| gauges::grows(style.or(palette.design.gauges)));
-        let tallest =
-            if palette.design.gauges == Gauges::PulseRibbon && !self.store.settings.compact {
-                PULSE_CARD
-            } else if grow {
-                TALLEST_GROWN
-            } else {
-                TALLEST
-            };
+        let tallest = if shown.iter().any(|(_, style)| *style == Gauges::None) {
+            TALLEST_TEXT
+        } else {
+            TALLEST
+        };
         let tall = if placed.quantum_bank && placed.of_chart.is_some() {
             area.height()
         } else if placed.quantum_bank {
@@ -1487,7 +1479,7 @@ pub struct Arranged {
     pub places: Vec<usize>,
     /// How many of the rows are at the left of the chart and the lists. The others are at the right.
     pub left: usize,
-    /// Whether the rows are those of the user or of the theme, and not automatic.
+    /// Whether the rows and sizes are those of the user or of the theme, and not automatic.
     pub own: bool,
     /// A single bank of tall, narrow Quantum Columns beside the chart.
     pub quantum_bank: bool,
@@ -1604,10 +1596,9 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
         let at_left = settings.at_left(devices);
         let least = if both { 2 } else { 1 };
         let most = if settings.compact { 0 } else { 2 };
-        // Those for which the chart would have to be higher.
-        let mut higher: Option<Arranged> = None;
-        // The sizes of the user count where there is room for them.
+        // The sizes of the user count where there is room for them, also if the chart has to be higher.
         for sized in [true, false] {
+            let mut higher: Option<Arranged> = None;
             for columns in least..=most {
                 let rest = window.with_min_x(columns as f32 * COLUMN);
                 let wide = if design.has_rail() {
@@ -1640,7 +1631,7 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
                     rows,
                     places,
                     left,
-                    own: false,
+                    own: sized,
                     quantum_bank: false,
                     of_chart: None,
                 };
@@ -1654,9 +1645,9 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
                     higher = Some(placed);
                 }
             }
-        }
-        if let Some(placed) = higher {
-            return placed;
+            if let Some(placed) = higher {
+                return placed;
+            }
         }
         side = GaugeSide::Top;
     }
@@ -2117,6 +2108,27 @@ mod tests {
     }
 
     #[test]
+    fn the_chart_makes_room_for_a_double_gauge_beside_it() {
+        let devices = Devices::default();
+        let mut settings = Settings {
+            gauge_side: GaugeSide::Both,
+            gauges_beside_chart: true,
+            chart_share: 0.48,
+            ..Default::default()
+        };
+        settings.shown_gauges[0].width = GaugeWidth::Double;
+        settings.shown_gauges[1].width = GaugeWidth::Double;
+        let at = |high| arrange(&settings, &devices, &Design::PLAIN, vec2(1_706.0, high));
+        // Five places at the left, each 106 points high, are more than the chart has.
+        let placed = at(1_000.0);
+        assert_eq!(placed.places, [2, 2, 1, 1, 1]);
+        assert_eq!((placed.of_chart, placed.own), (Some(530.0), true));
+        // Where the lists would lose their room, all gauges are as high.
+        let placed = at(530.0 + SPLITTER + LEAST[1] - 1.0);
+        assert_eq!((placed.places, placed.own), (vec![1; 5], false));
+    }
+
+    #[test]
     fn the_compact_column_becomes_a_strip_where_the_screen_is_too_low() {
         let devices = Devices::default();
         let settings = Settings {
@@ -2174,7 +2186,7 @@ mod tests {
         let room = vec2(1_000.0, 824.0);
         let mut settings = Settings::default();
         let rows = |settings: &Settings| counts(&arrange(settings, &devices, photon, room).rows);
-        assert_eq!(rows(&settings), [1, 4]);
+        assert_eq!(rows(&settings), [5]);
         settings.shown_gauges[2].new_row = true;
         assert_eq!(rows(&settings), [2, 3]);
         settings.shown_gauges[2].new_row = false;

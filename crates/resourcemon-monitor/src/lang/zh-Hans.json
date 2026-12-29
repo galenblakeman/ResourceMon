@@ -80,6 +80,8 @@
   "Always on top": "始终置顶",
   "Animate active instruments while the dashboard is focused.": "仪表板处于焦点时为活动仪表播放动画。",
   "Animate instruments": "启用仪表动画",
+  "Distinguish lines by pattern": "用线型区分线条",
+  "Dashes and dots tell the lines of the chart apart, not only their colors.": "图表中的线条不仅用颜色，还用虚线和点线来区分。",
   "Another app is using {shortcut}. Choose another.": "其他应用正在使用 {shortcut}。请选择其他快捷键。",
   "Another copy of ResourceMon is open, so changes made here are not saved.": "另一个 ResourceMon 已打开，因此此处所做的更改不会保存。",
   "Any app not responding": "任一应用无响应",

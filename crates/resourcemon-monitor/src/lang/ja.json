@@ -80,6 +80,8 @@
   "Always on top": "常に手前に表示",
   "Animate active instruments while the dashboard is focused.": "ダッシュボードにフォーカスがある間、動作中の計器をアニメーション表示します。",
   "Animate instruments": "計器をアニメーション表示",
+  "Distinguish lines by pattern": "線を模様で区別",
+  "Dashes and dots tell the lines of the chart apart, not only their colors.": "色だけでなく、破線や点線でもグラフの線を区別します。",
   "Another app is using {shortcut}. Choose another.": "{shortcut} は別のアプリが使用中です。別の組み合わせを選んでください。",
   "Another copy of ResourceMon is open, so changes made here are not saved.": "別の ResourceMon が開いているため、ここでの変更は保存されません。",
   "Any app not responding": "いずれかのアプリが応答なし",

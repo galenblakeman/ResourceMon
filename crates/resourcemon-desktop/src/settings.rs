@@ -694,6 +694,8 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instrument_view: Option<bool>,
     pub instrument_motion: bool,
+    /// Whether the lines of the chart have patterns in every theme.
+    pub line_patterns: bool,
     /// Resources left out of the chart.
     pub chart_hidden: Vec<Resource>,
     /// The large one of the Focus chart.
@@ -767,6 +769,7 @@ impl Default for Settings {
             chart: ChartKind::Overlay,
             instrument_view: None,
             instrument_motion: true,
+            line_patterns: false,
             chart_hidden: Vec::new(),
             chart_focus: Resource::Cpu,
             chart_minutes: 2,

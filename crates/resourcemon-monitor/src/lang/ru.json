@@ -80,6 +80,8 @@
   "Always on top": "Поверх всех окон",
   "Animate active instruments while the dashboard is focused.": "Анимирует активные приборы, пока панель находится в фокусе.",
   "Animate instruments": "Анимировать приборы",
+  "Distinguish lines by pattern": "Различать линии по рисунку",
+  "Dashes and dots tell the lines of the chart apart, not only their colors.": "Линии графика различаются штрихами и точками, а не только цветом.",
   "Another app is using {shortcut}. Choose another.": "Сочетание {shortcut} занято другим приложением. Выберите другое.",
   "Another copy of ResourceMon is open, so changes made here are not saved.": "Открыта другая копия ResourceMon, поэтому изменения, сделанные здесь, не сохраняются.",
   "Any app not responding": "Любое приложение не отвечает",

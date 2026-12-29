@@ -80,6 +80,8 @@
   "Always on top": "항상 위에 표시",
   "Animate active instruments while the dashboard is focused.": "대시보드에 포커스가 있을 때 활성 계기를 움직입니다.",
   "Animate instruments": "계기 애니메이션",
+  "Distinguish lines by pattern": "선을 무늬로 구분",
+  "Dashes and dots tell the lines of the chart apart, not only their colors.": "색상뿐 아니라 파선과 점선으로도 차트의 선을 구분합니다.",
   "Another app is using {shortcut}. Choose another.": "다른 앱에서 {shortcut}을(를) 사용 중입니다. 다른 단축키를 선택하세요.",
   "Another copy of ResourceMon is open, so changes made here are not saved.": "다른 ResourceMon이 열려 있어 여기서 변경한 내용은 저장되지 않습니다.",
   "Any app not responding": "응답하지 않는 앱",

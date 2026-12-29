@@ -800,6 +800,12 @@ impl Preferences {
                 self.theme(ui);
                 toggle(
                     ui,
+                    tr("Distinguish lines by pattern"),
+                    tr("Dashes and dots tell the lines of the chart apart, not only their colors."),
+                    &mut self.draft.line_patterns,
+                );
+                toggle(
+                    ui,
                     tr("Animate instruments"),
                     tr("Animate active instruments while the dashboard is focused."),
                     &mut self.draft.instrument_motion,
@@ -932,6 +938,9 @@ impl Preferences {
         let draft = &self.draft;
         let finish = theme::finish(draft.theme, ui.visuals().dark_mode);
         let mut palette = Palette::new(finish, theme::chart_colors(finish, draft), false);
+        if draft.line_patterns {
+            palette = palette.with_patterns();
+        }
         if let Some(picture) = self.picture.clone().filter(|_| !draft.picture.is_empty()) {
             palette = palette.with_picture(picture, draft.picture_opacity, finish.light);
         }

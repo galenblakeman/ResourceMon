@@ -2130,7 +2130,7 @@ mod tests {
     }
 
     #[test]
-    fn turbines_fill_the_height_beside_the_chart_unless_another_gauge_cannot() {
+    fn gauges_fill_the_height_beside_the_chart_and_only_turbines_grow_with_it() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.set_size(Vec2::new(1_280.0, 860.0));
         let settings = &mut harness.state_mut().store.settings;
@@ -2153,10 +2153,10 @@ mod tests {
         assert!(high > 250.0 && apart > 140.0, "{high} {apart}");
         let settings = &mut harness.state_mut().store.settings;
         settings.sync_gauges = false;
-        settings.shown_gauges[1].style = Gauges::Rings;
+        settings.shown_gauges[0].style = Gauges::Bowl;
         harness.run();
         let (high, apart) = sizes(&harness);
-        assert!(high <= 140.0 && apart < 40.0, "{high} {apart}");
+        assert!(high > 250.0 && apart < 40.0, "{high} {apart}");
     }
 
     #[test]
@@ -2518,15 +2518,15 @@ mod tests {
         let ctx = harness.ctx.clone();
         harness.state_mut().restyle(&ctx);
         harness.run_steps(3);
-        let alone = |harness: &Harness<'_, App>| {
+        let wider = |harness: &Harness<'_, App>| {
             let cells = &harness.state().gauge_cells;
-            cells[1].top() >= cells[0].bottom()
+            cells[0].width() > 1.5 * cells[1].width()
         };
-        assert!(alone(&harness));
+        assert!(wider(&harness));
         let first = harness.state().gauge_cells[0].center();
         right_click(&mut harness, first);
         choose(&mut harness, &["Width", "Normal width"]);
-        assert!(!alone(&harness));
+        assert!(!wider(&harness));
     }
 
     #[test]
@@ -2588,8 +2588,12 @@ mod tests {
         for side in [GaugeSide::Top, GaugeSide::Bottom, GaugeSide::Right] {
             let mut harness = harness(vec![full(0.0, vec![])]);
             // Too narrow for all in one row, so the last row has room left. Beside the chart it is below them.
-            let width = if side.is_beside() { 1_400.0 } else { 900.0 };
-            harness.set_size(vec2(width, 1_400.0));
+            let beside = side.is_beside();
+            harness.set_size(if beside {
+                vec2(1_400.0, 2_200.0)
+            } else {
+                vec2(900.0, 1_400.0)
+            });
             let settings = &mut harness.state_mut().store.settings;
             settings.gauge_side = side;
             harness.run_steps(3);

@@ -280,6 +280,15 @@ impl Palette {
         }
     }
 
+    /// Gives each line of the chart a pattern, also in a theme that only has colors for them.
+    pub fn with_patterns(mut self) -> Self {
+        self.design.lines.patterns = true;
+        if let Some(screen) = &mut self.scope {
+            Arc::make_mut(screen).design.lines.patterns = true;
+        }
+        self
+    }
+
     pub fn chart_surface(&self) -> &Self {
         self.scope.as_deref().unwrap_or(self)
     }
@@ -855,7 +864,7 @@ pub fn on(color: Color32) -> Color32 {
     }
 }
 
-fn contrast(one: Color32, other: Color32) -> f32 {
+pub fn contrast(one: Color32, other: Color32) -> f32 {
     let luminance = |color: Color32| {
         let [red, green, blue, _] = Rgba::from(color).to_array();
         0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05
@@ -1396,6 +1405,9 @@ pub fn select(ctx: &egui::Context, settings: &settings::Settings, around: &Surro
             None => chart_colors(finish, settings),
         };
         let mut palette = dressed(ctx, finish, colors, around.shows_glass());
+        if settings.line_patterns {
+            palette = palette.with_patterns();
+        }
         if let Some(picture) = &around.picture
             && contrast.is_none()
         {

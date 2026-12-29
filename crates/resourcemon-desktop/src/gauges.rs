@@ -9,7 +9,7 @@ use eframe::egui::{
     ecolor::Hsva,
     emath::{Rot2, TSTransform},
     epaint::RectShape,
-    pos2,
+    lerp, pos2,
     text::LayoutJob,
     vec2,
 };
@@ -35,6 +35,7 @@ pub const RINGS: f32 = 116.0;
 /// The blocks in a column.
 const BLOCKS: u8 = 14;
 const SEGMENTS: u16 = 10;
+const BRASS: Color32 = Color32::from_rgb(234, 200, 143);
 /// How strong the color of a zone is that the value has not reached.
 const QUIET: f32 = 0.45;
 /// Room above full scale for the peak mark of a history.
@@ -57,6 +58,12 @@ const WIDE: f32 = 305.0;
 /// The part of a wide tile that such a drawing and its texts keep, and the space after it.
 const DIAL: f32 = 215.0;
 const DIAL_GAP: f32 = 12.0;
+/// The least height of a history below a drawing, with the space between them.
+const BELOW: f32 = 48.0;
+/// The least width of a VU meter with numbers on its scale.
+const VU_LABELS: f32 = 110.0;
+/// Behind a number that is a warning, in light themes. There, a warning that can be read is as dark as any other text.
+const AMBER: Color32 = Color32::from_rgb(255, 184, 28);
 
 struct Gauge<'a> {
     name: String,
@@ -152,12 +159,10 @@ fn plots(style: Gauges) -> bool {
     )
 }
 
-/// The height of a style in a tile that has `room`. With twice the room that it needs, as a gauge that is twice as
-/// high has it, it takes all: for its history, or for one below it.
+/// The height of a style in a tile that has `room`. It takes all where a history fits: its own, or one below it.
 pub fn height_in(style: Gauges, room: f32) -> f32 {
     let alone = height_alone(style, room);
-    let fixed = matches!(style, Gauges::None | Gauges::PulseRibbon);
-    if !fixed && room + 1.0 >= 2.0 * alone {
+    if style != Gauges::None && room + 1.0 >= alone + BELOW {
         room
     } else {
         alone
@@ -167,7 +172,7 @@ pub fn height_in(style: Gauges, room: f32) -> f32 {
 /// The height of a style in a tile that has `room`, without a history below it.
 fn height_alone(style: Gauges, room: f32) -> f32 {
     if style == Gauges::PulseRibbon {
-        room.clamp(RINGS, 172.0)
+        room.max(RINGS)
     } else if (grows(style) && room >= LARGE)
         || (style == Gauges::QuantumColumn && room >= TALL_COLUMN)
     {
@@ -234,6 +239,7 @@ pub fn show(
         critical: palette.critical,
         aurora: aurora(&palette, alert),
         reflection: palette.layers.reflection,
+        metal: (palette.design.gauges == Gauges::Chronos).then_some(BRASS),
         value: value.map(level),
         peak: peak.map(level),
         limits,
@@ -246,7 +252,7 @@ pub fn show(
         Gauges::CoreMap if gauge.cores.is_empty() => Gauges::Honeycomb,
         other => other,
     };
-    // Twice as high, a style that has no history of its own to grow keeps its height and has one below it.
+    // In a higher tile, a style that has no history of its own to grow keeps its height and has one below it.
     let height = if plots(style) {
         size.y
     } else {
@@ -268,7 +274,13 @@ pub fn show(
     } else {
         full
     };
+    let tells = match style {
+        Gauges::None | Gauges::Thermometer => true,
+        Gauges::Vu => tile.width() >= VU_LABELS,
+        _ => matches!(gauge.unit, Unit::Percent | Unit::Celsius),
+    };
     let face = Face {
+        scale: (!tells).then(|| gauge.unit.scale(top)),
         gauge,
         marks,
         palette: &palette,
@@ -343,6 +355,8 @@ struct Face<'a> {
     highest: Option<(f64, &'a SystemSample)>,
     /// Full scale.
     top: f64,
+    /// The scale as text, where it follows the readings and the drawing does not tell it.
+    scale: Option<String>,
     color: Color32,
     /// Of a number beside a drawing that already has the color.
     ink: Color32,
@@ -410,11 +424,34 @@ impl Face<'_> {
         fitted(ui, &self.gauge.text, self.gauge.unit, width, size, color)
     }
 
+    /// Places the current value, as [`put`] does.
+    fn put_number(&self, ui: &mut Ui, place: Rect, layout: Layout, number: LayoutJob) -> Rect {
+        let behind = ui.painter().add(Shape::Noop);
+        let badge = self
+            .is_badge()
+            .then(|| ui.painter().layout_job(number.clone()));
+        let text = put(ui, place, layout, number);
+        if let Some(galley) = badge {
+            // Around the digits. Lines are higher, and centered ones as wide as their place.
+            let corner = text.center() - galley.size() / 2.0;
+            let digits = galley.mesh_bounds.translate(corner.to_vec2());
+            let badge = RectShape::filled(digits.expand2(vec2(5.0, 3.0)), 4, AMBER);
+            ui.painter().set(behind, badge);
+        }
+        text
+    }
+
+    /// Whether this is a warning in a light theme, where amber is behind it instead of being its color.
+    fn is_badge(&self) -> bool {
+        let warns = self.palette.alert(self.gauge.strain) == Some(self.palette.warning);
+        warns && Alert::critical(self.gauge.strain) == Some(false) && self.marks.light()
+    }
+
     /// The name, value and detail in rows, as the styles without an arc or a history have them.
     fn labels(&self, ui: &mut Ui, indent: f32, color: Color32) {
         let row = |top, bottom| self.row(top, bottom).with_min_x(self.tile.left() + indent);
         let text = self.number(ui, self.tile.width() - indent, [27.0, 16.0], color);
-        put(ui, row(21.0, 55.0), left(), text);
+        self.put_number(ui, row(21.0, 55.0), left(), text);
         if self.tight() {
             self.detail_lines(ui, row(56.0, 84.0), left());
         } else {
@@ -429,7 +466,12 @@ impl Face<'_> {
         // A shape says what the color says, for those who cannot tell the colors apart and for high contrast.
         if let Some(critical) = Alert::critical(self.gauge.strain) {
             let x = (title.right() + 10.0).min(self.full.right() - 6.0);
-            let mark = alert_mark(pos2(x, title.center().y), critical, self.ink);
+            let mark = alert_mark(
+                pos2(x, title.center().y),
+                critical,
+                self.ink,
+                self.is_badge(),
+            );
             ui.painter().add(mark);
             // The peak keeps away from it.
             title.max.x = x + 6.0;
@@ -437,7 +479,16 @@ impl Face<'_> {
         title
     }
 
-    fn peak_beside(&self, ui: &mut Ui, title: Rect, space: Rect) {
+    /// The scale of a rate and the peak. Without room for both, the peak only has its mark in the drawing.
+    fn peak_beside(&self, ui: &mut Ui, title: Rect, mut space: Rect) {
+        if let Some(scale) = &self.scale {
+            let width = text_width(ui, scale, 10.0);
+            if title.right() + width + 6.0 <= space.right() {
+                let right = Layout::right_to_left(Align::Center);
+                let text = RichText::new(scale).size(10.0).weak();
+                space.max.x = put(ui, space, right, text).left() - 10.0;
+            }
+        }
         let wide_enough = self.full.width() >= NARROW;
         if let Some((_, sample)) = self.highest.filter(|_| wide_enough) {
             let text = (self.gauge.peak_text)(sample);
@@ -471,7 +522,7 @@ impl Face<'_> {
     fn texts_beside(&self, ui: &mut Ui, indent: f32) {
         let row = |top, bottom| self.row(top, bottom).with_min_x(self.tile.left() + indent);
         let text = self.number(ui, self.tile.width() - indent, [25.0, 14.0], self.ink);
-        put(ui, row(32.0, 66.0), left(), text);
+        self.put_number(ui, row(32.0, 66.0), left(), text);
         if self.detail_width(ui, 11.0) <= self.tile.width() - indent {
             put(ui, row(66.0, 82.0), left(), self.detail(11.0));
         } else {
@@ -498,7 +549,7 @@ impl Face<'_> {
                 self.marks
                     .instrument(style, self.row(20.0, 73.0), self.gauge.unit, self.top);
                 let text = self.number(ui, self.tile.width(), [23.0, 14.0], self.ink);
-                put(ui, self.row(71.0, 98.0), centered(), text);
+                self.put_number(ui, self.row(71.0, 98.0), centered(), text);
                 put(ui, self.row(102.0, 116.0), centered(), self.detail(12.0));
             }
             Gauges::None => {
@@ -512,7 +563,7 @@ impl Face<'_> {
                 let width = 2.0 * arc.radius.x - 2.0 * arc.thickness;
                 let place = Rect::from_center_size(arc.center - vec2(0.0, 14.0), vec2(width, 28.0));
                 let text = self.number(ui, width, [22.0, 13.0], self.color);
-                put(ui, place, centered(), text);
+                self.put_number(ui, place, centered(), text);
                 put(ui, self.row(82.0, 98.0), centered(), self.detail(12.0));
             }
             Gauges::Needle => self.needle(ui),
@@ -542,7 +593,7 @@ impl Face<'_> {
                 self.marks.geiger(self.tile.min + vec2(31.0, 64.0));
                 let beside = self.row(34.0, 72.0).with_min_x(self.tile.left() + 66.0);
                 let text = self.number(ui, beside.width(), [28.0, 15.0], self.palette.text);
-                put(ui, beside, Layout::right_to_left(Align::Center), text);
+                self.put_number(ui, beside, Layout::right_to_left(Align::Center), text);
                 put(ui, self.row(80.0, 98.0), left(), self.detail(12.0));
             }
             Gauges::Rings | Gauges::Vector => self.round_with_text(ui, style),
@@ -556,7 +607,7 @@ impl Face<'_> {
                 self.marks.cockpit(center);
                 let place = Rect::from_center_size(center, vec2(78.0, 30.0));
                 let text = self.number(ui, place.width(), [22.0, 13.0], self.ink);
-                put(ui, place, centered(), text);
+                self.put_number(ui, place, centered(), text);
                 put(ui, self.row(82.0, 98.0), centered(), self.detail(12.0));
             }
             Gauges::Thermometer => {
@@ -595,7 +646,7 @@ impl Face<'_> {
         if self.height >= TALL_COLUMN {
             self.header(ui, 0.0);
             let text = self.number(ui, self.tile.width(), [25.0, 14.0], self.ink);
-            put(ui, self.row(20.0, 50.0), centered(), text);
+            self.put_number(ui, self.row(20.0, 50.0), centered(), text);
             if let Some((_, sample)) = self.highest {
                 let peak = RichText::new((self.gauge.peak_text)(sample))
                     .size(10.0)
@@ -637,7 +688,7 @@ impl Face<'_> {
         } else if self.tight() {
             self.header(ui, 0.0);
             let text = self.number(ui, self.tile.width(), [24.0, 14.0], self.ink);
-            put(ui, self.row(18.0, 46.0), centered(), text);
+            self.put_number(ui, self.row(18.0, 46.0), centered(), text);
             let area = self.row(46.0, 88.0);
             let size = vec2(area.width().min(51.0), area.height());
             self.marks
@@ -649,7 +700,7 @@ impl Face<'_> {
             self.marks.quantum_column(instrument, None);
             let beside = self.row(28.0, 68.0).with_min_x(self.tile.left() + 66.0);
             let text = self.number(ui, beside.width(), [27.0, 15.0], self.ink);
-            put(ui, beside, left(), text);
+            self.put_number(ui, beside, left(), text);
             put(ui, self.row(98.0, 116.0), left(), self.detail(12.0));
         }
     }
@@ -662,7 +713,7 @@ impl Face<'_> {
             self.peak_beside(ui, title, text_box(0.0, 18.0));
             let value_box = text_box(20.0, 62.0);
             let text = self.number(ui, value_box.width(), [34.0, 18.0], self.ink);
-            put(ui, value_box, left(), text);
+            self.put_number(ui, value_box, left(), text);
             put(ui, text_box(64.0, 84.0), left(), self.detail(12.0));
             self.marks.painter.vline(
                 divider,
@@ -674,7 +725,7 @@ impl Face<'_> {
         } else {
             self.header_with_peak(ui);
             let text = self.number(ui, self.tile.width(), [24.0, 14.0], self.ink);
-            put(ui, self.row(20.0, 50.0), left(), text);
+            self.put_number(ui, self.row(20.0, 50.0), left(), text);
             put(ui, self.row(50.0, 67.0), left(), self.detail(12.0));
             self.marks.vector_cells(self.row(70.0, 98.0), false);
         }
@@ -684,36 +735,44 @@ impl Face<'_> {
         self.header_with_peak(ui);
         let text = self.number(ui, self.tile.width(), [27.0, 14.0], self.ink);
         let ribbon_top = if self.tile.width() < 105.0 {
-            put(ui, self.row(18.0, 44.0), left(), text);
+            self.put_number(ui, self.row(18.0, 44.0), left(), text);
             self.detail_lines(ui, self.row(44.0, 70.0), left());
             71.0
         } else {
-            put(ui, self.row(20.0, 49.0), left(), text);
+            self.put_number(ui, self.row(20.0, 49.0), left(), text);
             put(ui, self.row(49.0, 66.0), left(), self.detail(12.0));
             67.0
         };
-        let scale = self.height - 17.0;
-        self.marks.pulse_ribbon(self.row(ribbon_top, scale - 4.0));
-        self.marks.calibration(self.row(scale, scale + 5.0));
-        let label = |value| {
-            RichText::new(format::short(self.gauge.unit.text(value)))
-                .size(10.0)
-                .weak()
-        };
-        let ends = self.row(scale + 5.0, self.height);
-        let zero = put(ui, ends, left(), label(0.0));
-        let high = label(self.top);
-        let width = ui
-            .painter()
-            .layout_no_wrap(
-                format::short(self.gauge.unit.text(self.top)),
-                FontId::proportional(10.0),
-                self.palette.weak,
-            )
-            .size()
-            .x;
-        if zero.right() + width + 6.0 <= ends.right() {
-            put(ui, ends, Layout::right_to_left(Align::Center), high);
+        let axis = self.height - 17.0;
+        let metric = |sample: &SystemSample| self.gauge.value(sample);
+        let (recent, _) = bars(self.history, self.seconds, &metric, 24);
+        let mut recent: Vec<_> = recent
+            .into_iter()
+            .map(|value| value.map(|value| self.level(value)))
+            .collect();
+        // The ribbon ends at the current reading, and not at the highest of the last few seconds.
+        if let Some(last) = recent.last_mut() {
+            *last = self.marks.value;
+        }
+        self.marks
+            .pulse_ribbon(self.row(ribbon_top, axis - 1.0), &recent);
+        self.marks.calibration(self.row(axis, axis + 5.0));
+        let ends = self.row(axis + 5.0, self.height);
+        let label = |text: &str| RichText::new(text).size(10.0).weak();
+        let minutes = (self.seconds / 60.0).round().max(1.0);
+        let begin = put(
+            ui,
+            ends,
+            left(),
+            label(&crate::tf!("{minutes} min ago", minutes)),
+        );
+        if begin.right() + text_width(ui, tr("Now"), 10.0) + 6.0 <= ends.right() {
+            put(
+                ui,
+                ends,
+                Layout::right_to_left(Align::Center),
+                label(tr("Now")),
+            );
         }
     }
 
@@ -732,7 +791,7 @@ impl Face<'_> {
                 .circle_filled(arc.center, 4.0, self.color);
         }
         let text = self.number(ui, self.tile.width(), [22.0, 13.0], self.color);
-        put(ui, self.row(55.0, 75.0), centered(), text);
+        self.put_number(ui, self.row(55.0, 75.0), centered(), text);
         if self.detail_width(ui, 12.0) <= self.tile.width() {
             put(ui, self.row(82.0, 98.0), centered(), self.detail(12.0));
         } else {
@@ -748,24 +807,33 @@ impl Face<'_> {
             .prism_lens(center, radius, theme::high_contrast(ui.ctx()));
         let place = |down: f32, size: Vec2| Rect::from_center_size(center + vec2(0.0, down), size);
         // As wide as the ring is open at the height of each text.
-        let name = shrunk(ui, &self.gauge.name, 76.0, [13.0, 10.0]);
+        let name = shrunk(ui, &self.gauge.name, 76.0, [13.0, 10.0]).color(self.gauge.color);
         put(ui, place(-24.0, vec2(76.0, 16.0)), centered(), name);
         let mut number = self.number(ui, 84.0, [26.0, 15.0], self.ink);
         for section in &mut number.sections {
             section.format.font_id.family = theme::semibold(1.0).family;
         }
-        put(ui, place(-4.0, vec2(94.0, 30.0)), centered(), number);
+        self.put_number(ui, place(-4.0, vec2(94.0, 30.0)), centered(), number);
         let detail = shrunk(ui, &self.gauge.detail, 82.0, [11.0, 9.0]);
         put(ui, place(19.0, vec2(88.0, 14.0)), centered(), detail);
         // A shape says what the color says, as in the header of the others.
         if let Some(critical) = Alert::critical(self.gauge.strain) {
-            let mark = alert_mark(center - vec2(0.0, 39.0), critical, self.ink);
+            let mark = alert_mark(
+                center - vec2(0.0, 39.0),
+                critical,
+                self.ink,
+                self.is_badge(),
+            );
             ui.painter().add(mark);
         }
-        if let Some((_, sample)) = self.highest {
+        let space = place(34.0, vec2(50.0, 13.0));
+        if let Some(scale) = &self.scale {
+            let scale = shrunk(ui, scale, 50.0, [10.0, 8.0]).weak();
+            put(ui, space.expand2(vec2(4.0, 0.0)), centered(), scale);
+        } else if let Some((_, sample)) = self.highest {
             let peak = shrunk(ui, &(self.gauge.peak_text)(sample), 48.0, [10.0, 9.0]);
             // The mark in front of it moves the text to the right by half of its width.
-            let space = place(34.0, vec2(50.0, 13.0)).translate(vec2(6.0, 0.0));
+            let space = space.translate(vec2(6.0, 0.0));
             let galley = WidgetText::from(peak.weak()).into_galley(
                 ui,
                 Some(TextWrapMode::Truncate),
@@ -787,7 +855,7 @@ impl Face<'_> {
         match self.reading {
             Reading::Whole(Resource::Memory) => {
                 let number = self.number(ui, self.tile.width(), [25.0, 14.0], self.ink);
-                put(ui, self.row(20.0, 50.0), centered(), number);
+                self.put_number(ui, self.row(20.0, 50.0), centered(), number);
                 let bar = self.row(57.0, 70.0).shrink2(vec2(4.0, 0.0));
                 self.marks.capacity_meter(bar, plain);
                 self.precision_detail(ui, self.row(72.0, 98.0));
@@ -811,7 +879,7 @@ impl Face<'_> {
                 self.marks.chronos_dial(center, radius, plain, recent);
                 if tight {
                     let number = self.number(ui, self.tile.width(), [20.0, 12.0], self.ink);
-                    put(ui, self.row(53.0, 76.0), centered(), number);
+                    self.put_number(ui, self.row(53.0, 76.0), centered(), number);
                     self.precision_detail(ui, self.row(76.0, 98.0));
                 } else {
                     self.texts_beside(ui, 2.0 * radius + 10.0);
@@ -982,7 +1050,7 @@ impl Face<'_> {
             }
             let place = self.row(24.0, 61.0).with_min_x(self.tile.left() + 18.0);
             let text = self.number(ui, place.width(), [25.0, 14.0], self.ink);
-            put(ui, place, left(), text);
+            self.put_number(ui, place, left(), text);
             self.detail_lines(ui, self.row(64.0, 96.0), left());
         } else if style == Gauges::LeftBar {
             let title = self.header(ui, 28.0);
@@ -1004,7 +1072,7 @@ impl Face<'_> {
         let metric = |sample: &SystemSample| self.gauge.value(sample);
         self.header_with_peak(ui);
         let text = self.number(ui, self.tile.width(), [22.0, 13.0], self.color);
-        let place = put(ui, self.row(19.0, 44.0), left(), text);
+        let place = self.put_number(ui, self.row(19.0, 44.0), left(), text);
         // The value and its detail share a row where both fit.
         let chart_top = if place.right() + 8.0 + self.detail_width(ui, 11.0) <= self.tile.right() {
             let right = Layout::right_to_left(Align::Center);
@@ -1081,7 +1149,7 @@ impl Face<'_> {
         };
         let place = beside(28.0, 64.0);
         let text = self.number(ui, place.width(), [27.0, 15.0], self.palette.text);
-        put(ui, place, left(), text);
+        self.put_number(ui, place, left(), text);
         self.detail_lines(ui, beside(64.0, 94.0), left());
     }
 
@@ -1121,7 +1189,7 @@ impl Face<'_> {
         let place = |down: f32, height: f32| {
             Rect::from_center_size(center + vec2(0.0, down), vec2(width, height))
         };
-        put(ui, place(-up, 26.0), centered(), text);
+        self.put_number(ui, place(-up, 26.0), centered(), text);
         put(
             ui,
             place(13.0, 14.0),
@@ -1138,7 +1206,7 @@ impl Face<'_> {
             self.marks
                 .turbine(area.center(), area.size().min_elem() / 2.0 / TURBINE);
             let text = self.number(ui, self.tile.width(), [32.0, 16.0], self.ink);
-            put(
+            self.put_number(
                 ui,
                 self.row(self.height - 54.0, self.height - 18.0),
                 centered(),
@@ -1165,7 +1233,7 @@ impl Face<'_> {
             [25.0, 14.0]
         };
         let text = self.number(ui, self.tile.width(), size, self.ink);
-        put(ui, self.row(18.0, 41.0), centered(), text);
+        self.put_number(ui, self.row(18.0, 41.0), centered(), text);
         if self.detail_width(ui, 12.0) <= self.tile.width() {
             put(ui, self.row(47.0, 63.0), centered(), self.detail(12.0));
         } else {
@@ -1242,10 +1310,12 @@ fn leading(text: &str) -> f64 {
 }
 
 /// A triangle after the name of a gauge that is almost full: an outline for a warning, filled for a critical one.
-fn alert_mark(center: Pos2, critical: bool, color: Color32) -> Shape {
+fn alert_mark(center: Pos2, critical: bool, color: Color32, badge: bool) -> Shape {
     let corners = [vec2(0.0, -5.0), vec2(5.5, 4.5), vec2(-5.5, 4.5)];
     let fill = if critical {
         color
+    } else if badge {
+        AMBER
     } else {
         Color32::TRANSPARENT
     };
@@ -1621,6 +1691,7 @@ pub fn small(
         critical: palette.critical,
         aurora: aurora(palette, None),
         reflection: palette.layers.reflection,
+        metal: (design.gauges == Gauges::Chronos).then_some(BRASS),
         value: Some(value),
         peak: Some(peak),
         limits: Some([0.85, 0.95]),
@@ -1645,7 +1716,8 @@ pub fn small(
             (tile.center_bottom(), Align2::CENTER_BOTTOM, palette.text)
         }
         Gauges::PulseRibbon => {
-            marks.pulse_ribbon(tile.with_max_y(tile.center().y + 12.0));
+            let recent = [0.25, 0.3, 0.55, 0.4, peak, 0.45, value].map(Some);
+            marks.pulse_ribbon(tile.with_max_y(tile.center().y + 12.0), &recent);
             (tile.center_bottom(), Align2::CENTER_BOTTOM, palette.text)
         }
         Gauges::Vu | Gauges::Reactor => {
@@ -1740,6 +1812,8 @@ struct Marks {
     aurora: [Color32; 2],
     /// What the drawings that several themes share are made of. Without a reflection, they are flat.
     reflection: Reflection,
+    /// What the needle and the cells of Chronos are made of, in the theme that has them.
+    metal: Option<Color32>,
     value: Option<f32>,
     peak: Option<f32>,
     /// Warning and critical points on this drawing's scale, where they apply.
@@ -1758,11 +1832,8 @@ impl Marks {
     ) {
         let painter = &self.painter;
         let rim = self.mark.lerp_to_gamma(self.track, 0.48);
-        let metal = if plain || self.behind.to_normalized_gamma_f32()[0] > 0.55 {
-            self.mark
-        } else {
-            Color32::from_rgb(234, 200, 143)
-        };
+        let metal = self.metal.filter(|_| !plain);
+        let scale = metal.unwrap_or(self.mark);
         if !plain {
             painter.circle_filled(center, radius, self.behind.lerp_to_gamma(self.track, 0.26));
             painter.add(round(center, radius, [-0.50, 0.50], Stroke::new(2.0, rim)));
@@ -1781,7 +1852,7 @@ impl Marks {
                 around(center, edge - length, turn(level)),
                 around(center, edge, turn(level)),
             ];
-            painter.line_segment(points, Stroke::new(0.85, self.zone(level).unwrap_or(metal)));
+            painter.line_segment(points, Stroke::new(0.85, self.zone(level).unwrap_or(scale)));
         }
         for (index, level) in recent.enumerate() {
             if let Some(level) = level.filter(|level| *level > 0.0) {
@@ -1797,7 +1868,7 @@ impl Marks {
             self.peak_at(around(center, radius + 0.5, turn(peak)));
         }
         if let Some(value) = self.value {
-            let ink = self.zone(value).unwrap_or(metal);
+            let ink = self.zone(value).or(metal).unwrap_or(self.fill);
             let tip = around(center, edge - 1.0, turn(value));
             let tail = center - (tip - center).normalized() * 3.0;
             painter.line_segment([tail, tip], Stroke::new(1.8, ink));
@@ -1853,6 +1924,7 @@ impl Marks {
             let rim = Stroke::new(0.8, self.track.gamma_multiply(0.7));
             painter.circle_stroke(center, radius - 0.4, rim);
         }
+        self.zone_ring(center, radius - 1.0, turn);
         if let Some(value) = self.value.filter(|value| *value > 0.0) {
             let ends = [turn(0.0), turn(value)];
             let bright = match self.zone(value) {
@@ -1897,11 +1969,11 @@ impl Marks {
             let segment =
                 Rect::from_min_size(pos2(x, area.top()), vec2((width - 1.0).max(0.0), 8.0));
             let alert = self.value.and_then(|level| self.zone(level));
-            let color = if plain || color != self.fill || alert.is_some() {
-                color
-            } else {
-                self.fill
-                    .lerp_to_gamma(Color32::from_rgb(236, 194, 122), 0.70)
+            let color = match self.metal {
+                Some(metal) if !plain && color == self.fill && alert.is_none() => {
+                    self.fill.lerp_to_gamma(metal, 0.7)
+                }
+                _ => color,
             };
             self.painter.rect_filled(segment, 0, color);
         }
@@ -1961,6 +2033,15 @@ impl Marks {
         self.zone(level).map_or(self.track, quiet)
     }
 
+    /// The zones as a thin line around a round drawing. `turn` is where a level is.
+    fn zone_ring(&self, center: Pos2, radius: f32, turn: impl Fn(f32) -> f32) {
+        for (part, color) in self.zones() {
+            let line = Stroke::new(2.0, color.gamma_multiply(0.75));
+            self.painter
+                .add(round(center, radius, part.map(&turn), line));
+        }
+    }
+
     /// The zones in a level bar, below what the value fills.
     fn bar_zones(&self, bar: Rect) {
         for ([from, to], color) in self.zones() {
@@ -2008,7 +2089,7 @@ impl Marks {
             for i in 0..12 {
                 let x = band.left() - 7.0 + i as f32 * (band.width() + 7.0) / 11.0;
                 let line = [pos2(x, band.bottom()), pos2(x + 7.0, band.top())];
-                painter.line_segment(line, Stroke::new(0.8, color.gamma_multiply(0.62)));
+                painter.line_segment(line, Stroke::new(0.8, color.gamma_multiply(0.35)));
             }
         }
         for tick in 0..=10_u8 {
@@ -2132,7 +2213,7 @@ impl Marks {
         }
         for (index, center) in centers.into_iter().enumerate() {
             let level = (index as f32 + 0.5) / count as f32;
-            let track = self.zone(level).unwrap_or(self.track);
+            let track = self.unlit(level);
             let locator = Some(index) == current;
             let active = current.is_some_and(|current| index < current)
                 || locator && self.value.is_some_and(|value| value > 0.0);
@@ -2165,78 +2246,75 @@ impl Marks {
         }
     }
 
-    /// A folded signal ribbon whose amplitude and traveling node both carry the current reading.
-    fn pulse_ribbon(&self, area: Rect) {
-        const STEPS: u32 = 40;
-        let area = area.shrink2(vec2(5.0, 0.0));
-        let height = area.height().min(38.0);
-        let amplitude = height * (0.28 + 0.20 * self.value.unwrap_or_default());
-        let at = |t: f32| {
-            let fold = |t: f32| {
-                let t = t.clamp(0.0, 1.0);
-                t * t * (3.0 - 2.0 * t)
-            };
-            let lift = fold((t - 0.22) / 0.40) - 0.55 * fold((t - 0.60) / 0.28);
-            pos2(
-                area.left() + area.width() * t,
-                area.bottom() - height * 0.25 - amplitude * lift,
-            )
-        };
-        let edges = |t: f32| {
-            let center = at(t);
-            let spread = height * (0.06 + 0.17 * (PI * t).sin().powi(2));
-            [center - vec2(0.0, spread), center + vec2(0.0, spread)]
-        };
-        let color = if self.value.is_some() {
-            self.fill
-        } else {
-            self.track
-        };
-        let mut band = Mesh::default();
-        let mut edges_above = Vec::with_capacity(STEPS as usize + 1);
-        let mut edges_below = Vec::with_capacity(STEPS as usize + 1);
-        for i in 0..=STEPS {
-            let [above, below] = edges(i as f32 / STEPS as f32);
-            edges_above.push(above);
-            edges_below.push(below);
-            band.colored_vertex(above, color.gamma_multiply(0.45));
-            band.colored_vertex(below, color.gamma_multiply(0.11));
-            if i > 0 {
-                let at = 2 * i;
-                band.add_triangle(at - 2, at - 1, at);
-                band.add_triangle(at - 1, at + 1, at);
-            }
-        }
+    /// The recent levels as a ribbon, which is wider where they are higher. It ends at the current one.
+    fn pulse_ribbon(&self, area: Rect, recent: &[Option<f32>]) {
+        const FOLDS: usize = 6;
+        const HALF: f32 = 0.08;
+        // Its upper edge and the mark of the peak stay inside, also at full scale.
+        let mut area = area.shrink2(vec2(5.0, 3.0));
+        area.min.y += 4.0 + HALF * area.height();
+        let half = |level: f32| 1.0 + HALF * area.height() * level;
         let painter = &self.painter;
-        painter.add(band);
-        painter.add(Shape::line(edges_above, Stroke::new(1.2, color)));
-        painter.add(Shape::line(
-            edges_below,
-            Stroke::new(1.0, color.gamma_multiply(0.75)),
-        ));
-        if let Some([warning, _]) = self
-            .limits
-            .filter(|[warning, _]| (0.0..1.0).contains(warning))
-        {
-            for step in 0..6 {
-                let t = warning + (1.0 - warning) * step as f32 / 6.0;
-                let [_, below] = edges(t);
-                let [above, _] = edges((t + 4.0 / area.width()).min(1.0));
-                painter.line_segment([below, above], Stroke::new(0.8, self.warning));
-            }
+        let y = |level: f32| area.bottom() - area.height() * level;
+        let last = recent.len().saturating_sub(1).max(1) as f32;
+        let x = |at: f32| area.left() + area.width() * at / last;
+        painter.hline(area.x_range(), y(0.0), Stroke::new(1.0, self.track));
+        for ([from, _], color) in self.zones() {
+            let ends = [pos2(area.left(), y(from)), pos2(area.right(), y(from))];
+            let line = Stroke::new(1.0, color.gamma_multiply(0.6));
+            painter.extend(Shape::dashed_line(&ends, line, 2.0, 4.0));
         }
-        if let Some(peak) = self.peak {
+        let known: Vec<(usize, f32)> = recent
+            .iter()
+            .enumerate()
+            .filter_map(|(at, level)| Some((at, (*level)?)))
+            .collect();
+        for run in known.chunk_by(|one, next| one.0 + 1 == next.0) {
+            let mut line = Vec::with_capacity(run.len() * FOLDS);
+            for pair in run.windows(2) {
+                for step in 0..FOLDS {
+                    let t = step as f32 / FOLDS as f32;
+                    let eased = t * t * (3.0 - 2.0 * t);
+                    line.push((x(pair[0].0 as f32 + t), lerp(pair[0].1..=pair[1].1, eased)));
+                }
+            }
+            line.extend(run.last().map(|(at, level)| (x(*at as f32), *level)));
+            let mut band = Mesh::default();
+            let mut edges = [Vec::new(), Vec::new()];
+            for (at, (x, level)) in line.into_iter().enumerate() {
+                let half = half(level);
+                for (side, strength) in [(-1.0, 0.45), (1.0, 0.11)] {
+                    let point = pos2(x, y(level) + side * half);
+                    edges[usize::from(side > 0.0)].push(point);
+                    band.colored_vertex(point, self.fill.gamma_multiply(strength));
+                }
+                if at > 0 {
+                    let at = 2 * at as u32;
+                    band.add_triangle(at - 2, at - 1, at);
+                    band.add_triangle(at - 1, at + 1, at);
+                }
+            }
+            painter.add(band);
+            let [above, below] = edges;
+            painter.add(Shape::line(above, Stroke::new(1.2, self.fill)));
+            let quiet = self.fill.gamma_multiply(0.75);
+            painter.add(Shape::line(below, Stroke::new(1.0, quiet)));
+        }
+        // The latest of equal peaks.
+        let highest = known.iter().max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((at, level)) = highest.filter(|_| self.peak.is_some()) {
+            let above = y(*level) - half(*level) - 3.0;
             painter.circle(
-                edges(peak)[0] - vec2(0.0, 2.0),
-                3.0,
+                pos2(x(*at as f32), above),
+                2.5,
                 self.behind,
                 Stroke::new(1.1, self.mark),
             );
         }
         if let Some(value) = self.value {
-            let point = at(value);
-            painter.circle_filled(point, 6.0, color.gamma_multiply(0.22));
-            painter.circle(point, 3.5, self.mark, Stroke::new(1.6, color));
+            let point = pos2(area.right(), y(value));
+            painter.circle_filled(point, 6.0, self.fill.gamma_multiply(0.22));
+            painter.circle(point, 3.5, self.mark, Stroke::new(1.6, self.fill));
         }
     }
 
@@ -2263,7 +2341,7 @@ impl Marks {
         }
     }
 
-    // The iris and both wings share one scale, increasing outward from the hub.
+    /// Both wings have the scale, from the hub outward. The core grows with the value.
     fn reactor(&self, area: Rect) {
         let p = &self.painter;
         let c = area.center();
@@ -2279,11 +2357,11 @@ impl Marks {
                     let color = if self.value.is_some_and(|v| v >= t) {
                         self.fill
                     } else {
-                        self.track
+                        self.unlit(t)
                     };
                     p.line_segment([at(t) - d, at(t) + d], Stroke::new(2.6, color));
                 }
-                if let Some(peak) = self.peak {
+                if let Some(peak) = self.peak.filter(|_| sign > 0.0) {
                     self.peak_at(at(peak) - vec2(0.0, 17.0));
                 }
             }
@@ -2293,14 +2371,6 @@ impl Marks {
             let start = i as f32 / 12.0 - 0.25;
             let end = start + 0.068;
             p.add(round(c, r, [start, end], Stroke::new(3.0, self.track)));
-            if let Some(v) = self.value.filter(|v| *v > start + 0.25) {
-                p.add(round(
-                    c,
-                    r,
-                    [start, end.min(v - 0.25)],
-                    Stroke::new(3.0, self.fill),
-                ));
-            }
         }
         if let Some(v) = self.value {
             let size = r * (0.12 + 0.4 * v);
@@ -2313,9 +2383,6 @@ impl Marks {
             p.add(ball(c, size, self.fill, 0.0));
             // It shines by itself too.
             p.add(halo(c, [0.0, size * 0.8], relief(0.35)));
-        }
-        if let Some(peak) = self.peak {
-            self.peak_at(around(c, r + 4.0, peak - 0.25));
         }
     }
 
@@ -2353,8 +2420,17 @@ impl Marks {
             let a = (level - 0.5) * 2.1;
             pivot + vec2(a.sin() * w * 0.44, -a.cos() * area.height() * 0.59) * r
         };
-        let scale = unit.text(ceiling);
+        let scale = format::short(unit.text(ceiling));
         let full = leading(&scale);
+        // The unit has a corner of the face, as it does not fit beside the last number.
+        let digits = scale.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+        painter.text(
+            face.right_bottom() - vec2(8.0, 6.0),
+            Align2::RIGHT_BOTTOM,
+            digits.trim(),
+            FontId::proportional(8.0),
+            ink,
+        );
         for i in 0..=20_u8 {
             let t = f32::from(i) / 20.0;
             let color = if self.limits.is_some_and(|[warning, _]| t >= warning) {
@@ -2368,17 +2444,11 @@ impl Marks {
             if i > 0 {
                 painter.line_segment([at(t - 0.05, 1.0), at(t, 1.0)], stroke);
             }
-            if major && w >= 110.0 {
+            if major && w >= VU_LABELS {
                 painter.text(
                     at(t, 1.0) - vec2(0.0, 10.5),
                     Align2::CENTER_CENTER,
-                    if i == 20 {
-                        format::short(scale.clone())
-                    } else {
-                        format!("{:.1}", full * f64::from(i) / 20.0)
-                            .trim_end_matches(".0")
-                            .to_owned()
-                    },
+                    format!("{:.1}", full * f64::from(i) / 20.0).trim_end_matches(".0"),
                     FontId::proportional(8.0),
                     color,
                 );
@@ -2477,9 +2547,7 @@ impl Marks {
             let ends = [0.0, end].map(|out| around(center, 34.5 * scale + out, at));
             painter.line_segment(ends, Stroke::new(1.0, self.track));
         }
-        for ([from, to], color) in self.zones() {
-            painter.add(arc(33.5 * scale, from, to, 2.0, color.gamma_multiply(0.75)));
-        }
+        self.zone_ring(center, 33.5 * scale, turn);
         for (point, strength, size) in orbit_trail(center, 23.0 * scale, recent) {
             painter.circle_filled(point, size, self.fill.gamma_multiply(strength));
         }
@@ -2533,6 +2601,7 @@ impl Marks {
         let radius = 32.5 * scale;
         let full = [turn(0.0), turn(1.0)];
         painter.add(round(center, radius, full, Stroke::new(1.5, self.track)));
+        self.zone_ring(center, radius + 3.0 * scale, turn);
         if let Some(value) = self.value.filter(|value| *value > 0.0) {
             self.lit(center, radius, value, 4.0);
         }
@@ -2562,6 +2631,7 @@ impl Marks {
             let ends = [0.0, long].map(|out| around(center, 36.0 * scale + out, at));
             painter.line_segment(ends, Stroke::new(1.0, self.track));
         }
+        self.zone_ring(center, 35.0 * scale, turn);
         if let Some(value) = self.value.filter(|value| *value > 0.0) {
             let steps = (48.0 * value).ceil() as u16;
             painter.add(sheet(steps, 1, |along, out| {
@@ -2615,6 +2685,10 @@ impl Marks {
         let path = folds(center, scale);
         let painter = &self.painter;
         painter.add(Shape::line(path.clone(), Stroke::new(1.5, self.track)));
+        for ([from, to], color) in self.zones() {
+            let line = Stroke::new(1.5, color.gamma_multiply(0.75));
+            painter.add(Shape::line(part_of(&path, from, to), line));
+        }
         if let Some(value) = self.value.filter(|value| *value > 0.0) {
             let lit = first_part(&path, value);
             let last = lit.len() - 1;
@@ -2736,6 +2810,7 @@ impl Marks {
             let line = Stroke::new(width, color);
             self.painter.add(round(center, middle, full, line));
         }
+        self.zone_ring(center, middle + 0.5 * wide + 1.5, turn);
         if let Some(value) = self.value.filter(|value| *value > 0.0) {
             self.lit(center, middle, value, wide);
             let shine = [turn(0.0), turn(value)];
@@ -2785,7 +2860,8 @@ impl Marks {
             ];
             let corners = corners.map(|(by, side)| around(center, radius - by, at + side));
             if key >= lit {
-                self.solid(corners.to_vec(), track);
+                let empty = self.unlit((f32::from(key) + 0.5) / f32::from(KEYS));
+                self.solid(corners.to_vec(), empty);
                 continue;
             }
             let shadow = corners.map(|corner| corner + vec2(0.9, 1.4));
@@ -2844,6 +2920,12 @@ impl Marks {
                 first_part(&[area.left_bottom(), area.right_bottom()], level)
             }
         };
+        let whole = along(1.0);
+        for ([from, to], color) in self.zones() {
+            let line = Stroke::new(1.5, color.gamma_multiply(0.75));
+            self.painter
+                .add(Shape::line(part_of(&whole, from, to), line));
+        }
         if let Some(value) = self.value.filter(|value| *value > 0.0) {
             let path = along(value);
             for (width, color) in chart::glow(2.0, self.fill) {
@@ -2869,13 +2951,17 @@ impl Marks {
         let count = f32::from(BLOCKS);
         let pitch = (area.height() + 2.0) / count;
         let at = |level: f32| (level * count).ceil().clamp(0.0, count) as u8;
-        let lit = self.value.map_or(0, at);
         let peak = self.peak.map(|peak| at(peak).max(1) - 1);
         for index in 0..BLOCKS {
             let bottom = area.bottom() - f32::from(index) * pitch;
             let block = Rect::from_x_y_ranges(area.x_range(), bottom - pitch + 2.0..=bottom);
-            let color = if index < lit { self.fill } else { self.track };
-            self.painter.rect_filled(block, 0, color);
+            let empty = self.unlit((f32::from(index) + 0.5) / count);
+            self.painter.rect_filled(block, 0, empty);
+            let lit = lit_part(self.value, index, BLOCKS);
+            if lit > 0.0 {
+                let part = block.with_min_y(block.bottom() - block.height() * lit);
+                self.painter.rect_filled(part, 0, self.fill);
+            }
             if Some(index) == peak {
                 self.peak_at(block.right_center() - vec2(3.0, 0.0));
             }
@@ -2925,20 +3011,26 @@ impl Marks {
                 .add(Shape::closed_line(frame(0.0), Stroke::new(1.2, metal)));
 
             let count = f32::from(PARTS);
-            let lit = level.map_or(0, |level| (level * count).ceil() as u8);
             for part in 0..PARTS {
                 let index = f32::from(part);
                 let ends = between((index + 0.16) / count, (index + 0.84) / count);
                 let middle = (index + 0.5) / count;
                 let zone = self.zone(middle);
-                let color = match (part < lit, side < 0.0) {
-                    (true, true) => zone.unwrap_or(self.fill),
-                    (true, false) => self.fill.gamma_multiply(0.6),
-                    (false, true) => zone.map_or(self.track, |zone| zone.gamma_multiply(QUIET)),
-                    (false, false) => self.track,
+                let empty = zone.map(|zone| zone.gamma_multiply(QUIET));
+                let empty = empty.filter(|_| side < 0.0).unwrap_or(self.track);
+                scale(0.0, ends, wide, empty);
+                let lit = lit_part(level, part, PARTS);
+                if lit <= 0.0 {
+                    continue;
+                }
+                let ends = between((index + 0.16) / count, (index + 0.16 + 0.68 * lit) / count);
+                let color = if side < 0.0 {
+                    zone.unwrap_or(self.fill)
+                } else {
+                    self.fill.gamma_multiply(0.6)
                 };
                 scale(0.0, ends, wide, color);
-                if part < lit && side < 0.0 {
+                if side < 0.0 {
                     scale(0.32 * wide, ends, 1.8, Color32::from_white_alpha(100));
                     scale(-0.38 * wide, ends, 2.2, Color32::from_black_alpha(60));
                 }
@@ -2999,11 +3091,10 @@ impl Marks {
         }
     }
 
-    /// The blades of a fan, of which the value lights some, clockwise from the top.
+    /// The blades of a fan, which the value lights one after the other, clockwise from the top.
     fn turbine(&self, center: Pos2, scale: f32) {
         let radius = (TURBINE - 4.0) * scale;
         let count = f32::from(BLADES);
-        let lit = self.value.map_or(0, |value| (value * count).ceil() as u8);
         // The duct: a ring that is darker where it turns away from the light.
         self.painter.add(band(
             center,
@@ -3016,6 +3107,7 @@ impl Marks {
                 shade(self.track, 0.16 * way.x + 0.19 * way.y - 0.2)
             },
         ));
+        self.zone_ring(center, radius + 1.2 * scale, |level| level);
         for blade in 0..BLADES {
             let at = |radius, by: f32| around(center, radius, (f32::from(blade) + by) / count);
             // Swept back, and convex, as the painter needs it.
@@ -3023,8 +3115,8 @@ impl Marks {
             let mut shape = vec![at(9.0 * scale, 0.0)];
             shape.extend(edge);
             shape.push(at(9.0 * scale, 0.6));
-            let color = if blade < lit { self.fill } else { self.track };
-            self.solid(shape, color);
+            let lit = lit_part(self.value, blade, BLADES);
+            self.solid(shape, self.track.lerp_to_gamma(self.fill, lit));
             // Each is twisted: its front edge catches the light, and the back one goes down below the next.
             self.painter.add(sheet(6, 4, |along, out| {
                 // Straight from the hub to the rim, as the edges of the blade are.
@@ -3060,14 +3152,14 @@ impl Marks {
         const RADIUS: f32 = 8.2;
         let count = f32::from(CELLS);
         let at = |level: f32| (level * count).ceil().clamp(0.0, count) as u8;
-        let lit = self.value.map_or(0, at);
         let peak = self.peak.map(|peak| at(peak).max(1) - 1);
         for cell in 0..CELLS {
             let (row, column) = (f32::from(cell / 4), f32::from(cell % 4));
             let shift = if cell / 4 % 2 == 0 { 0.0 } else { WIDE / 2.0 };
             let center = corner + vec2(9.0 + column * WIDE + shift, 57.0 - row * 14.0);
             let shape = [0, 1, 2, 3, 4, 5_u8].map(|k| around(center, RADIUS, f32::from(k) / 6.0));
-            let color = if cell < lit { self.fill } else { self.track };
+            let empty = self.unlit((f32::from(cell) + 0.5) / count);
+            let color = empty.lerp_to_gamma(self.fill, lit_part(self.value, cell, CELLS));
             self.solid(shape.to_vec(), color);
             if Some(cell) == peak {
                 let line = Stroke::new(1.5, self.mark);
@@ -3421,10 +3513,16 @@ fn spread(values: impl Iterator<Item = f64>) -> Option<[f64; 3]> {
     (count > 0).then(|| [low, sum / f64::from(count), high])
 }
 
-/// How many of `count` segments are lit. A low value lights one, so that only nothing looks like nothing.
+/// How many of `count` segments are lit. A low value lights one, so that only nothing looks like nothing, and less than
+/// 0.05% is written as nothing too.
 fn lit_segments(value: Option<f32>, count: u16) -> u16 {
     let value = value.unwrap_or(0.0);
-    ((value * f32::from(count)).round() as u16).max(u16::from(value > 0.0))
+    ((value * f32::from(count)).round() as u16).max(u16::from(value >= 0.0005))
+}
+
+/// How much of one of `count` parts is lit. The last one grows until the next one begins.
+fn lit_part(value: Option<f32>, index: u8, count: u8) -> f32 {
+    (value.unwrap_or(0.0) * f32::from(count) - f32::from(index)).clamp(0.0, 1.0)
 }
 
 /// Points of the short history inside an orbital gauge, oldest and faintest first.
@@ -3477,6 +3575,16 @@ fn bars(
         }
     }
     (bars, peak.map(|(bar, _)| bar))
+}
+
+/// What is between two parts of the length of a path.
+fn part_of(whole: &[Pos2], from: f32, to: f32) -> Vec<Pos2> {
+    let begin = first_part(whole, from);
+    let end = first_part(whole, to);
+    let passed = begin.len() - 1;
+    let mut path = vec![begin[passed]];
+    path.extend(&end[passed..]);
+    path
 }
 
 #[cfg(test)]
@@ -3541,20 +3649,16 @@ mod tests {
     }
 
     #[test]
-    fn a_style_takes_the_height_of_a_tile_only_with_twice_the_room_that_it_needs() {
-        // The highest that a gauge of the normal size gets beside the chart, and the least of one twice as high.
-        let (single, double) = (180.0, 2.0 * HEIGHT);
+    fn a_style_takes_the_height_of_a_tile_only_with_room_for_a_history() {
         for (style, _) in Gauges::ALL {
-            // A turbine grows by itself.
-            assert!(
-                grows(style) || height_in(style, single) < single,
-                "{style:?}"
-            );
-            let fixed = matches!(style, Gauges::None | Gauges::PulseRibbon);
-            let room = 2.0 * height(style);
+            let fixed = style == Gauges::None;
+            let room = height(style) + BELOW;
             assert_eq!(height_in(style, room) == room, !fixed, "{style:?}");
+            // Pulse ribbons get higher by themselves.
+            let less = room - 2.0;
+            let own = style == Gauges::PulseRibbon;
+            assert!(own || height_in(style, less) == height(style), "{style:?}");
         }
-        assert_eq!(height_in(Gauges::Bowl, double), double);
     }
 
     #[test]
@@ -3661,6 +3765,7 @@ mod tests {
             critical,
             aurora: [Color32::BLUE; 2],
             reflection: Reflection::None,
+            metal: None,
             value: Some(0.5),
             peak: None,
             limits,
@@ -3702,6 +3807,7 @@ mod tests {
                 critical: Color32::RED,
                 aurora: [Color32::BLUE; 2],
                 reflection,
+                metal: None,
                 value: Some(0.5),
                 peak: Some(0.7),
                 limits: None,
@@ -3747,12 +3853,70 @@ mod tests {
         for (value, lit) in [
             (None, 0),
             (Some(0.0), 0),
+            (Some(0.0004), 0),
             (Some(0.004), 1),
             (Some(0.039), 1),
             (Some(0.79), 8),
             (Some(1.0), 10),
         ] {
             assert_eq!(lit_segments(value, SEGMENTS), lit, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn the_last_part_grows_with_the_value() {
+        let lit = |value| [0, 1, 2, 3].map(|index| lit_part(value, index, 4));
+        assert_eq!(lit(None), [0.0; 4]);
+        assert_eq!(lit(Some(0.0)), [0.0; 4]);
+        assert_eq!(lit(Some(0.375)), [1.0, 0.5, 0.0, 0.0]);
+        assert_eq!(lit(Some(1.0)), [1.0; 4]);
+    }
+
+    #[test]
+    fn a_part_of_a_path_keeps_its_corners() {
+        let path = [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0)];
+        let part = part_of(&path, 0.25, 0.75);
+        assert_eq!(part, [pos2(5.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 5.0)]);
+        assert_eq!(part_of(&path, 0.75, 1.0), [pos2(10.0, 5.0), path[2]]);
+    }
+
+    #[test]
+    fn numbers_are_readable_on_the_amber_of_a_warning() {
+        for finish in crate::finishes::FINISHES.iter().filter(|one| one.light) {
+            let colors = theme::chart_colors(finish, &Default::default());
+            let palette = Palette::new(finish, colors, false);
+            for color in [palette.warning, palette.text] {
+                let contrast = theme::contrast(color, AMBER);
+                assert!(contrast >= 4.5, "{:?}: {contrast}", finish.theme);
+            }
+        }
+    }
+
+    #[test]
+    fn a_scale_that_follows_the_readings_is_told() {
+        let mut harness = drawing(Shown {
+            history: half_a_minute(Some(42.0)),
+            gauge: (Reading::Whole(Resource::Network), Gauges::Bowl),
+            width: 155.0,
+            room: 0.0,
+        });
+        for (style, name) in Gauges::ALL {
+            if style == Gauges::None {
+                continue;
+            }
+            harness.state_mut().gauge.1 = style;
+            harness.run_steps(1);
+            let mut found = String::new();
+            for shape in &harness.output().shapes {
+                texts(&shape.shape, &mut found);
+            }
+            // The face of a VU meter has the number and the unit apart.
+            let expected = if style == Gauges::Vu {
+                "\n50\n"
+            } else {
+                "0–50 MB/s"
+            };
+            assert!(found.contains(expected), "{name}: {found}");
         }
     }
 
@@ -3979,6 +4143,7 @@ mod tests {
                 critical: Color32::RED,
                 aurora: [Color32::BLUE; 2],
                 reflection: Reflection::None,
+                metal: None,
                 value: level,
                 peak: None,
                 limits: None,

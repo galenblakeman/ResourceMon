@@ -80,6 +80,8 @@
   "Always on top": "Siempre visible",
   "Animate active instruments while the dashboard is focused.": "Anima los instrumentos activos mientras el panel tiene el foco.",
   "Animate instruments": "Animar instrumentos",
+  "Distinguish lines by pattern": "Distinguir las líneas por su patrón",
+  "Dashes and dots tell the lines of the chart apart, not only their colors.": "Los guiones y puntos distinguen las líneas del gráfico, no solo sus colores.",
   "Another app is using {shortcut}. Choose another.": "Otra aplicación está usando {shortcut}. Elige otro atajo.",
   "Another copy of ResourceMon is open, so changes made here are not saved.": "Hay otra copia de ResourceMon abierta, por lo que los cambios hechos aquí no se guardan.",
   "Any app not responding": "Cualquier aplicación que no responda",

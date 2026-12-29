@@ -7,8 +7,12 @@ All 31 themes of ResourceMon, by their style. Choose a picture to see it full si
 To use one, open Preferences, "Theme and charts" under "Appearance", and choose "Browse…". The theme System is Light or Dark, as your system is.
 The chart palettes and gauges can be combined with every theme.
 
+"Distinguish lines by pattern" in the same place gives the lines of the chart dashes and dots, besides their colors. Phosphor,
+Phosphor Amber and Polar Vector always have them.
+
 Many gauges show where almost full begins, at 85% and 95%, in two warning colors that stay quiet until the reading gets there. The
-buttons, tabs and time ranges have the shapes and colors of their theme too.
+buttons, tabs and time ranges have the shapes and colors of their theme too. In a light theme, the number of a warning is on amber.
+A gauge whose scale follows its readings, such as that of the network, tells the scale beside its name where there is room.
 
 "Choose a theme" has a tab for each of these four styles, and every theme is in one of them. The tabs Light, Dark and Glass show
 the same themes in another way. System is only in "All".
@@ -47,8 +51,8 @@ Also in this group are the instrument dashboards [Synapse](#system-map-the-chart
 
 **Polar Vector** is a light theme with rings of raised keys around their values on both sides of a fine blue grid.
 
-**Quantum Columns**, **Vector Cells** and **Pulse Ribbons** replace the usual dials with containment beams, a branching
-computation lattice and folded signal paths. Their layouts put the instruments at the left, above the chart and on both sides.
+**Quantum Columns**, **Vector Cells** and **Pulse Ribbons** replace the usual dials with containment beams, a
+computation lattice and ribbons of the recent readings, which are wider where the load was higher. Their layouts put the instruments at the left, above the chart and on both sides.
 
 [Back to the top](#themes)
 
@@ -60,7 +64,7 @@ computation lattice and folded signal paths. Their layouts put the instruments a
 | [![Orbital](images/theme-orbital.png)](images/theme-orbital.png) **Orbital** | [![Singularity](images/theme-singularity.png)](images/theme-singularity.png) **Singularity** |
 | [![Solar Storm](images/theme-solarstorm.png)](images/theme-solarstorm.png) **Solar Storm** |  |
 
-**Event Horizon** gives the first gauge twice the width of the others, with scales on both sides of a ring.
+**Event Horizon** gives the first gauge twice the width of the others, with the same scale on both sides of a core that grows with it.
 
 **Orbital** is a precision telemetry theme. Its live chart edge, quiet warning bands and fine instrument grid distinguish
 the present from history, while each orbital gauge shows its recent trail, peak and warning sectors.

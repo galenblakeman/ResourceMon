@@ -769,7 +769,10 @@ pub static FINISHES: [Finish; 31] = [
         design: Design {
             gauges: Gauges::Prism,
             arrangement: Arrangement::at(GaugeSide::Both),
-            lines: Lines::GLOWING,
+            lines: Lines {
+                ends: Ends::Names,
+                ..Lines::GLOWING
+            },
             frames: Frames::Edge,
             alert: Some(Alert {
                 warning: hex(0xFFD666),
@@ -1001,7 +1004,7 @@ pub static FINISHES: [Finish; 31] = [
             corners: Corners::Square,
             gauges: Gauges::Trail,
             arrangement: Arrangement {
-                first: GaugeWidth::Row,
+                first: GaugeWidth::Double,
                 ..Arrangement::PLAIN
             },
             lines: Lines {
@@ -1353,6 +1356,7 @@ pub static FINISHES: [Finish; 31] = [
             arrangement: Arrangement::at(GaugeSide::Both),
             frames: Frames::Wrapped,
             lines: Lines {
+                ends: Ends::Names,
                 glow: true,
                 ..Lines::PLAIN
             },
@@ -1443,7 +1447,7 @@ pub static FINISHES: [Finish; 31] = [
             gauges: Gauges::VectorCells,
             arrangement: Arrangement {
                 side: GaugeSide::Top,
-                first: GaugeWidth::Row,
+                first: GaugeWidth::Double,
             },
             frames: Frames::Cut,
             lines: Lines {
@@ -1785,12 +1789,12 @@ pub static PALETTES: [Colors; 37] = [
             hex(0xD8A3FF),
         ],
         light: [
-            hex(0x0173B3),
-            hex(0xA8733B),
-            hex(0x908000),
-            hex(0x8C356B),
-            hex(0x0A7A59),
-            hex(0x973B00),
+            hex(0x0551E4),
+            hex(0xA8550A),
+            hex(0x3B3102),
+            hex(0x72036D),
+            hex(0x1D7771),
+            hex(0x863D1E),
             hex(0x8C3A9B),
         ],
     },

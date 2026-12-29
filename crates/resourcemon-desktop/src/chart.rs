@@ -250,6 +250,7 @@ enum Look {
     LongDashed,
     DashDotted,
     DashDotDotted,
+    TwoDotted,
     /// Only the area below it is filled.
     Band,
 }
@@ -1795,6 +1796,9 @@ impl Look {
                 let (dashes, gaps) = ([10.0, 2.0, 2.0], [4.0; 3]);
                 Shape::dashed_line_with_offset(&line, stroke, &dashes, &gaps, 0.0)
             }
+            Self::TwoDotted => {
+                Shape::dashed_line_with_offset(&line, stroke, &[2.5; 2], &[2.5, 6.5], 0.0)
+            }
             Self::Band => Vec::new(),
         }
     }
@@ -1808,6 +1812,7 @@ fn look_of(resource: Resource, lines: Lines) -> Look {
         (Resource::Disk(2), true) => Look::Dashed,
         (Resource::Disk(3), _) => Look::DashDotDotted,
         (Resource::Network, true) => Look::DashDotted,
+        (Resource::Gpu, true) => Look::TwoDotted,
         (Resource::Disk(1), _) => Look::Dashed,
         (Resource::Disk(2), _) => Look::Dotted,
         _ => Look::Solid,
@@ -2174,7 +2179,7 @@ mod tests {
         }
         let disks = (0..DISKS).map(Resource::Disk);
         let mut looks: Vec<Look> = Vec::new();
-        for one in disks.chain([Resource::Network]) {
+        for one in disks.chain([Resource::Network, Resource::Gpu]) {
             let look = look_of(one, lines);
             assert!(look != Look::Solid && !looks.contains(&look), "{one:?}");
             looks.push(look);

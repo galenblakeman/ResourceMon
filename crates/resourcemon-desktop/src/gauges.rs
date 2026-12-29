@@ -360,6 +360,14 @@ impl Face<'_> {
         RichText::new(&self.gauge.detail).size(size)
     }
 
+    fn detail_width(&self, ui: &Ui, size: f32) -> f32 {
+        let (text, font) = (self.gauge.detail.clone(), FontId::proportional(size));
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text, font, Color32::PLACEHOLDER);
+        galley.size().x
+    }
+
     fn detail_lines(&self, ui: &mut Ui, area: Rect, layout: Layout) {
         let detail = &self.gauge.detail;
         let pair = detail
@@ -445,7 +453,11 @@ impl Face<'_> {
         let row = |top, bottom| self.row(top, bottom).with_min_x(self.tile.left() + indent);
         let text = self.number(ui, self.tile.width() - indent, [25.0, 14.0], self.ink);
         put(ui, row(32.0, 66.0), left(), text);
-        put(ui, row(66.0, 82.0), left(), self.detail(11.0));
+        if self.detail_width(ui, 11.0) <= self.tile.width() - indent {
+            put(ui, row(66.0, 82.0), left(), self.detail(11.0));
+        } else {
+            self.detail_lines(ui, row(62.0, 86.0), left());
+        }
     }
 
     fn history_line(&self, area: Rect, opacity: f32) {
@@ -469,7 +481,7 @@ impl Face<'_> {
                 put(ui, self.row(102.0, 116.0), centered(), self.detail(12.0));
             }
             Gauges::None => {
-                self.header(ui, 0.0);
+                self.header_with_peak(ui);
                 self.labels(ui, 0.0, self.color);
             }
             Gauges::Theme | Gauges::Bowl | Gauges::SegmentedArc => {
@@ -698,7 +710,11 @@ impl Face<'_> {
         }
         let text = self.number(ui, self.tile.width(), [22.0, 13.0], self.color);
         put(ui, self.row(55.0, 75.0), centered(), text);
-        self.detail_lines(ui, self.row(76.0, 98.0), centered());
+        if self.detail_width(ui, 12.0) <= self.tile.width() {
+            put(ui, self.row(82.0, 98.0), centered(), self.detail(12.0));
+        } else {
+            self.detail_lines(ui, self.row(76.0, 98.0), centered());
+        }
     }
 
     /// A column at the left edge, with the texts beside it.
@@ -736,14 +752,8 @@ impl Face<'_> {
         self.header_with_peak(ui);
         let text = self.number(ui, self.tile.width(), [22.0, 13.0], self.color);
         let place = put(ui, self.row(19.0, 44.0), left(), text);
-        let font = FontId::proportional(11.0);
-        let short = ui.painter().layout_no_wrap(
-            self.gauge.detail.clone(),
-            font.clone(),
-            Color32::PLACEHOLDER,
-        );
         // The value and its detail share a row where both fit.
-        let chart_top = if place.right() + 8.0 + short.size().x <= self.tile.right() {
+        let chart_top = if place.right() + 8.0 + self.detail_width(ui, 11.0) <= self.tile.right() {
             let right = Layout::right_to_left(Align::Center);
             put(ui, self.row(22.0, 44.0), right, self.detail(11.0));
             48.0
@@ -2538,7 +2548,7 @@ impl Marks {
     }
 
     fn segments(&self, count: u16) -> impl Iterator<Item = (u16, Color32)> {
-        let lit = (self.value.unwrap_or(0.0) * f32::from(count)).round() as u16;
+        let lit = lit_segments(self.value, count);
         let (fill, track) = (self.fill, self.track);
         (0..count).map(move |index| (index, if index < lit { fill } else { track }))
     }
@@ -2690,6 +2700,12 @@ impl Marks {
                 .circle_filled(pos2(area.right() - 2.5, y - 1.0), 2.3, self.fill);
         }
     }
+}
+
+/// How many of `count` segments are lit. A low value lights one, so that only nothing looks like nothing.
+fn lit_segments(value: Option<f32>, count: u16) -> u16 {
+    let value = value.unwrap_or(0.0);
+    ((value * f32::from(count)).round() as u16).max(u16::from(value > 0.0))
 }
 
 /// Points of the short history inside an orbital gauge, oldest and faintest first.
@@ -2893,6 +2909,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_nothing_lights_no_segment() {
+        for (value, lit) in [
+            (None, 0),
+            (Some(0.0), 0),
+            (Some(0.004), 1),
+            (Some(0.039), 1),
+            (Some(0.79), 8),
+            (Some(1.0), 10),
+        ] {
+            assert_eq!(lit_segments(value, SEGMENTS), lit, "{value:?}");
+        }
+    }
+
     /// What a gauge is drawn from.
     struct Shown {
         history: History,
@@ -2912,7 +2942,7 @@ mod tests {
             let usual = Some(f32::from(second) * 2.0);
             sample.cpu.total = if second == 29 { last } else { usual };
             sample.cpu.logical = vec![40.0, 44.0];
-            (sample.memory.total, sample.memory.used) = (16 << 30, 4 << 30);
+            (sample.memory.total, sample.memory.used) = (128 << 30, 96 << 30);
             sample.networks = vec![resourcemon_core::NetworkSample {
                 id: "Ethernet".into(),
                 receive: last.map(|last| f64::from(last) * 1e6),
@@ -2956,6 +2986,9 @@ mod tests {
         match shape {
             Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, found)),
             Shape::Text(text) => {
+                if text.galley.elided {
+                    *found += "cut: ";
+                }
                 *found += text.galley.text();
                 *found += "\n";
             }
@@ -2994,6 +3027,29 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_gauge_of_the_usual_width_shows_its_whole_detail_and_its_peak() {
+        let mut harness = drawing(Shown {
+            history: half_a_minute(Some(42.0)),
+            gauge: (Reading::Whole(Resource::Memory), Gauges::Bowl),
+            width: 155.0,
+            room: 0.0,
+        });
+        for (style, name) in Gauges::ALL {
+            let shown = harness.state_mut();
+            shown.gauge = (Reading::Whole(Resource::Memory), style);
+            harness.run_steps(1);
+            let mut found = String::new();
+            for shape in &harness.output().shapes {
+                texts(&shape.shape, &mut found);
+            }
+            assert!(found.contains("128.0 GiB"), "{name}: {found}");
+            assert!(!found.contains("cut: "), "{name}: {found}");
+            // The current value and the peak are the same here.
+            assert_eq!(found.matches("75.0%").count(), 2, "{name}: {found}");
         }
     }
 }

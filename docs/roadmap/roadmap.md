@@ -51,6 +51,10 @@ has separate readings and peaks for each direction. Narrow tiles reserve space f
 have a keyboard-accessible Details menu, unavailable readings have a name, and hollow peak markers are easier to tell apart
 from live readings. The style chooser groups gauges by purpose and explains when another drawing will be used.
 
+A review of all styles followed. Turbine, Honeycomb, Core map and Thermometer put a detail that is too long in two rows, and
+Needle keeps a short one in one row. A low value lights one segment of Segmented bar and Segmented arc, and Numbers only
+shows the peak.
+
 ## Themes after a review · 28 December 2026
 
 - Warning and critical differ in brightness by at least 1.5 to 1 in every theme, not only in hue. A gauge that is almost

@@ -1,8 +1,8 @@
 # Themes
 
-All 29 themes of ResourceMon, in the groups of "Choose a theme" in the app. Choose a picture to see it full size.
+All 33 themes of ResourceMon, in the groups of "Choose a theme" in the app. Choose a picture to see it full size.
 
-[Light](#light) · [Dark](#dark) · [Glass](#glass) · [Futuristic](#futuristic) · [Space](#space) · [Retro](#retro)
+[Light](#light) · [Dark](#dark) · [Glass](#glass) · [Futuristic](#futuristic) · [Space](#space) · [Retro](#retro) · [Instrument dashboards](#instrument-dashboards)
 
 To use one, open Preferences, "Theme and charts" under "Appearance", and choose "Browse…". The theme System is Light or Dark, as your system is.
 The chart palettes and gauges can be combined with every theme.
@@ -63,6 +63,8 @@ the present from history, while each orbital gauge shows its recent trail, peak 
 **Quantum Columns**, **Vector Cells** and **Pulse Ribbons** replace the usual dials with containment beams, a branching
 computation lattice and folded signal paths. Their layouts put the instruments at the left, above the chart and on both sides.
 
+Also in this group are the [Synapse](#synapse) and [Topograph](#topograph) instrument dashboards.
+
 | | |
 | --- | --- |
 | [![Airlock](images/theme-airlock.png)](images/theme-airlock.png) **Airlock** | [![Helix](images/theme-helix.png)](images/theme-helix.png) **Helix** |
@@ -75,7 +77,7 @@ computation lattice and folded signal paths. Their layouts put the instruments a
 
 ## Space
 
-Also in this group: [Orbital, Singularity, Quantum Columns, Vector Cells and Pulse Ribbons](#futuristic).
+The group also includes [Orbital, Singularity, Quantum Columns, Vector Cells and Pulse Ribbons](#futuristic) and the [Reactor](#reactor) instrument dashboard.
 
 | | |
 | --- | --- |
@@ -90,7 +92,7 @@ Also in this group: [Orbital, Singularity, Quantum Columns, Vector Cells and Pul
 
 **Studio 84** puts analog meters on both sides of a green oscilloscope chart, with a cream background for the process table.
 
-Also in this group: [LCARS](#futuristic).
+The group also includes [LCARS](#futuristic) and the [Forge](#forge) instrument dashboard.
 
 | | |
 | --- | --- |
@@ -101,3 +103,79 @@ Also in this group: [LCARS](#futuristic).
 their green or amber. **Copper** has the same needles on brushed metal.
 
 [Back to the top](#themes)
+
+## Instrument dashboards
+
+Synapse, Reactor, Forge, and Topograph each provide a view in the **Chart** menu. Choose any standard chart from the same menu.
+The time range and Pause view controls also work in the instrument views. Hover for a sample, click to hold that time, or
+Tab to the history region and use Left and Right to move between samples. The gauges keep showing live readings.
+These views use the disk, network adapter, and GPU chosen under **Monitored devices**. A dash indicates a missing reading.
+
+The instrument views are available on Windows, macOS, and Linux, with the same sensor availability as the standard
+gauges. They use egui shapes and reuse the existing history. Each instrument view draws up to 40 time buckets and can
+miss short peaks on long time ranges. The standard charts remain available for more detailed history and for layouts
+with very little room. Screen readers can reach the history controls. The standard charts provide a fuller textual
+description for some readings.
+
+The native screenshots were checked at 1100 × 640 and 600 × 480 on Windows. See the
+[CPU, GPU, and memory measurements](benchmarks/results.md#instrument-dashboards).
+
+### Synapse
+
+[![Synapse on Windows](images/theme-synapse.png)](images/theme-synapse.png)
+
+Synapse maps the machine as a network. Up to 64 logical processors orbit the CPU. Node size and connection strength
+follow utilization. A GPU cluster sits opposite eight memory segments, each representing one eighth of memory capacity.
+The two paths for each device show read and write or receive and send. Their strength increases logarithmically with
+throughput. They use the first monitored disk and the selected network adapter.
+
+CPU, memory, and GPU history appear as separate ribbons. **Details** expands the current readings, including both
+directions of disk and network throughput. Active connections request animation frames every 125 ms while
+the window is focused and the history is live. Use **Animate instruments** under **Preferences → Appearance →
+Theme and charts** to disable motion.
+
+### Reactor
+
+[![Reactor on Windows](images/theme-reactor.png)](images/theme-reactor.png)
+
+The amber inner ring shows CPU utilization and the cyan ring nearest it shows GPU utilization. Two bands of radial
+ticks show the same resources over time, from earliest at the lower left to latest at the lower right. The side banks
+show temperatures, memory, power, and both directions of disk and network throughput.
+
+The core labels warnings and critical readings with the affected resource. It uses the same utilization and temperature
+thresholds as the standard gauges. Temperature bars use a 0–100 °C reference scale. Power uses watts where the sensor
+reports them and a percentage for GPU power where only its share of the limit is reported. The CPU ring has a moving
+marker while the dashboard is focused and live. **Animate instruments** also controls this marker.
+
+### Forge
+
+[![Forge on Windows](images/theme-forge.png)](images/theme-forge.png)
+
+Forge uses mechanical needles and seven-segment readouts for CPU and GPU utilization. The capacity bank uses vertical
+segments for system memory and GPU memory where the adapter reports capacity. The oscilloscope plots CPU and GPU
+utilization on a common 0–100% scale and shows disk and network rates below it.
+
+The scope and gauges update with the readings. Warning labels appear next to the needles when there's room. The
+seven-segment displays round utilization to whole percentages and the smaller text shows the finer reading.
+
+### Topograph
+
+[![Topograph on Windows](images/theme-topograph.png)](images/theme-topograph.png)
+
+Topograph maps time from left to right and plots each logical processor on its own terrain row. Elevation follows
+utilization. Contours mark 25%, 50%, and 75%. Use **Previous** and **Next** to page through 12 processors at a time.
+The GPU has its own profile below the CPU terrain. Hover over either plot to inspect the sample and its per-processor
+readings.
+
+The side of the map shows layered memory capacity, receive above and send below the network centerline, and separate
+CPU and GPU temperature heat strips. Network heights use the largest displayed throughput. Thermal shading covers
+25–100 °C, with readings beyond the ends retaining their numerical values. Choose **2D map** for a flat heatmap.
+The flat view also appears automatically when the terrain gets too small. Topograph advances with the samples.
+
+### Visual references
+
+The designs draw on data-driven flow, spacecraft consoles, graticules, and contour maps. [Wind Map](https://www.moma.org/collection/works/163892?with_images=1) ·
+[GMUNK](https://gmunk.com/TRON-Legacy) · [UISPACE](https://uispace.org/) ·
+[Territory Studio](https://territorystudio.com/project/prometheus/) · [Cantina Creative](https://cantinacreative.com/series/falcon-winter-soldier) ·
+[NASA Mission Control](https://www.nasa.gov/johnson/history/apollo-mcc-restoration/) · [Tektronix](https://www.tek.com/en/documents/primer/oscilloscope-basics) ·
+[USGS](https://www.usgs.gov/faqs/what-a-topographic-map)

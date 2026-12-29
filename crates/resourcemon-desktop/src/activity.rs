@@ -3112,10 +3112,17 @@ mod tests {
         // One service has its own menu, not that of all in the process. Jobs cannot be stopped here.
         let stop = harness.query_by_label("Stop service…");
         assert_eq!(stop.is_none(), JOBS);
-        harness.get_by_label("Add auto capture rule").click();
-        harness.run();
-        let event = harness.state_mut().1.take();
-        assert!(matches!(event, Some(Event::Watch(Metric::ServiceStop, name)) if name == "b"));
+        // Only Windows tells when a service stops.
+        if captures::is_measured(Metric::ServiceStop) {
+            harness.get_by_label("Add auto capture rule").click();
+            harness.run();
+            let event = harness.state_mut().1.take();
+            assert!(matches!(event, Some(Event::Watch(Metric::ServiceStop, name)) if name == "b"));
+        } else {
+            assert!(harness.query_by_label("Add auto capture rule").is_none());
+            harness.key_press(Key::Escape);
+            harness.run();
+        }
 
         // While one changes, its rows say so, and nothing else can be asked for.
         harness.state_mut().0.busy = Some(("b".into(), "Stopping"));
@@ -3619,8 +3626,14 @@ mod tests {
         assert_eq!(stop.is_none(), JOBS);
         let disabled = stop.is_none_or(|stop| stop.accesskit_node().is_disabled());
         assert!(disabled, "that was in the past");
-        let event = click(&mut harness, "Add auto capture rule");
-        assert!(matches!(event, Some(Event::Watch(Metric::ServiceStop, name)) if name == "one"));
+        if captures::is_measured(Metric::ServiceStop) {
+            let event = click(&mut harness, "Add auto capture rule");
+            assert!(
+                matches!(event, Some(Event::Watch(Metric::ServiceStop, name)) if name == "one")
+            );
+        } else {
+            assert!(harness.query_by_label("Add auto capture rule").is_none());
+        }
         harness.state_mut().1.services.push(service("two"));
         harness.run();
         let two = harness.query_by_label_contains("The two");

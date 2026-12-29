@@ -1,11 +1,9 @@
 //! Instrument dashboards share the main chart's history, range and review.
 
-mod forge;
 mod radial;
 mod reactor;
 mod synapse;
 mod telemetry;
-mod topograph;
 
 use std::time::Duration;
 
@@ -28,8 +26,6 @@ use telemetry::{Frame, Timeline};
 pub enum View {
     Synapse,
     Reactor,
-    Forge,
-    Topograph,
 }
 
 impl View {
@@ -37,8 +33,6 @@ impl View {
         match palette.dashboard_controls {
             DashboardControls::Finish(Theme::Synapse) => Some(Self::Synapse),
             DashboardControls::Finish(Theme::Reactor) => Some(Self::Reactor),
-            DashboardControls::Finish(Theme::Forge) => Some(Self::Forge),
-            DashboardControls::Finish(Theme::Topograph) => Some(Self::Topograph),
             _ => None,
         }
     }
@@ -47,8 +41,6 @@ impl View {
         match self {
             Self::Synapse => Theme::Synapse.name(),
             Self::Reactor => Theme::Reactor.name(),
-            Self::Forge => Theme::Forge.name(),
-            Self::Topograph => Theme::Topograph.name(),
         }
     }
 
@@ -93,36 +85,6 @@ impl View {
                     }
                 }
             }
-            Self::Forge => {
-                let dial = center - vec2(radius * 1.6, 0.0);
-                painter.circle_stroke(dial, radius * 0.70, accent);
-                let grid_area = Rect::from_center_size(
-                    center + vec2(radius * 0.85, 0.0),
-                    vec2(radius * 2.6, radius * 1.5),
-                );
-                painter.rect_stroke(grid_area, 0, accent, StrokeKind::Inside);
-                for index in 1..5 {
-                    let x = grid_area.left() + grid_area.width() * index as f32 / 5.0;
-                    painter.vline(x, grid_area.y_range(), grid);
-                }
-                painter.hline(grid_area.x_range(), grid_area.center().y, grid);
-            }
-            Self::Topograph => {
-                let left = center - vec2(radius * 2.4, 0.0);
-                for row in 0..5 {
-                    let a = left + vec2(0.0, (row as f32 - 2.0) * radius * 0.32);
-                    let b = a + vec2(radius * 4.8, -radius * 0.50);
-                    painter.line_segment([a, b], accent);
-                }
-                for column in 0..9 {
-                    let from = left
-                        + vec2(
-                            column as f32 * radius * 0.60,
-                            -radius * (0.64 + column as f32 / 16.0),
-                        );
-                    painter.line_segment([from, from + vec2(0.0, radius * 1.28)], grid);
-                }
-            }
         }
     }
 
@@ -160,7 +122,6 @@ impl View {
         let active = match self {
             Self::Synapse => frame.active(),
             Self::Reactor => frame.cpu.is_some_and(|cpu| cpu > 0.0),
-            Self::Forge | Self::Topograph => false,
         };
         let phase = phase(ui, settings.instrument_motion, review.paused(), active);
         // Absolute controls inside the plot must not move the dashboard's layout cursor.
@@ -171,15 +132,6 @@ impl View {
                 HistoryHit::Linear(synapse::draw(panel, &plot, body, &frame, &timeline, phase))
             }
             Self::Reactor => reactor::draw(&plot, body, &frame, &timeline, phase),
-            Self::Forge => forge::draw(&plot, body, &frame, &timeline),
-            Self::Topograph => topograph::draw(
-                panel,
-                &plot,
-                body,
-                &frame,
-                &timeline,
-                &mut settings.topograph_flat,
-            ),
         };
         let target = hit.rect();
         let response = ui.interact(
@@ -235,20 +187,6 @@ impl View {
                 }
                 let reading = Frame::new(chart.devices, sample);
                 ui.label(reading.summary());
-                if let HistoryHit::Landscape { first, rows, .. } = hit {
-                    ui.separator();
-                    ui.strong(tr("Logical processors"));
-                    ui.columns(2, |lanes| {
-                        for (index, core) in (first..first + rows).enumerate() {
-                            let reading = telemetry::core(sample, core).map(|value| value * 100.0);
-                            lanes[index % 2].label(format!(
-                                "{}  {}",
-                                core + 1,
-                                format::percent(reading)
-                            ));
-                        }
-                    });
-                }
                 ui.separator();
             }
             ui.label(tr(
@@ -274,11 +212,6 @@ impl View {
 
 enum HistoryHit {
     Linear(Rect),
-    Landscape {
-        area: Rect,
-        first: usize,
-        rows: usize,
-    },
     Dial {
         area: Rect,
         center: Pos2,
@@ -289,22 +222,20 @@ enum HistoryHit {
 impl HistoryHit {
     fn rect(&self) -> Rect {
         match *self {
-            Self::Linear(area) | Self::Dial { area, .. } | Self::Landscape { area, .. } => area,
+            Self::Linear(area) | Self::Dial { area, .. } => area,
         }
     }
 
     fn position(&self, point: Pos2) -> Option<f32> {
         match *self {
-            Self::Linear(area) | Self::Landscape { area, .. } => {
-                Some(((point.x - area.left()) / area.width()).clamp(0.0, 1.0))
-            }
+            Self::Linear(area) => Some(((point.x - area.left()) / area.width()).clamp(0.0, 1.0)),
             Self::Dial { center, radius, .. } => radial::position(center, radius, point),
         }
     }
 
     fn mark(&self, plot: &Plot<'_>, at: f32) {
         let ends = match *self {
-            Self::Linear(area) | Self::Landscape { area, .. } => {
+            Self::Linear(area) => {
                 let x = area.left() + area.width() * at;
                 [pos2(x, area.top()), pos2(x, area.bottom())]
             }

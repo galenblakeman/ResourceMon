@@ -77,12 +77,10 @@ pub enum Theme {
     PulseRibbons,
     Synapse,
     Reactor,
-    Forge,
-    Topograph,
 }
 
 impl Theme {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 32] = [
         Self::System,
         Self::Light,
         Self::Dark,
@@ -115,8 +113,6 @@ impl Theme {
         Self::PulseRibbons,
         Self::Synapse,
         Self::Reactor,
-        Self::Forge,
-        Self::Topograph,
     ];
 
     /// In the order of a list: the plain ones, then the others by their names in the language of the window.
@@ -140,8 +136,6 @@ impl Theme {
             Self::SolarStorm => tr("Solar Storm").into(),
             Self::Synapse => tr("SYNAPSE").into(),
             Self::Reactor => tr("REACTOR").into(),
-            Self::Forge => tr("FORGE").into(),
-            Self::Topograph => tr("TOPOGRAPH").into(),
             theme => tr(&format!("{theme:?}")).into(),
         }
     }
@@ -193,12 +187,10 @@ pub enum ChartPalette {
     PulseRibbons,
     Synapse,
     Reactor,
-    Forge,
-    Topograph,
 }
 
 impl ChartPalette {
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 38] = [
         Self::Theme,
         Self::Classic,
         Self::Ocean,
@@ -237,8 +229,6 @@ impl ChartPalette {
         Self::PulseRibbons,
         Self::Synapse,
         Self::Reactor,
-        Self::Forge,
-        Self::Topograph,
     ];
 }
 
@@ -614,7 +604,6 @@ pub struct Settings {
     /// Whether instrument themes open their own view in the chart panel.
     pub instrument_view: bool,
     pub instrument_motion: bool,
-    pub topograph_flat: bool,
     /// Resources left out of the chart.
     pub chart_hidden: Vec<Resource>,
     /// The large one of the Focus chart.
@@ -686,7 +675,6 @@ impl Default for Settings {
             chart: ChartKind::Overlay,
             instrument_view: true,
             instrument_motion: true,
-            topograph_flat: false,
             chart_hidden: Vec::new(),
             chart_focus: Resource::Cpu,
             chart_minutes: 2,
@@ -1332,25 +1320,18 @@ mod tests {
 
     #[test]
     fn instrument_themes_and_their_display_preferences_survive_a_restart() {
-        for theme in [
-            Theme::Synapse,
-            Theme::Reactor,
-            Theme::Forge,
-            Theme::Topograph,
-        ] {
+        for theme in [Theme::Synapse, Theme::Reactor] {
             let (_folder, path) = folder();
             let mut store = Store::open(Some(path.clone()));
             store.settings.theme = theme;
             store.settings.instrument_view = false;
             store.settings.instrument_motion = false;
-            store.settings.topograph_flat = true;
             store.save();
             drop(store);
             let settings = Store::open(Some(path)).settings.clone();
             assert_eq!(settings.theme, theme);
             assert!(!settings.instrument_view);
             assert!(!settings.instrument_motion);
-            assert!(settings.topograph_flat);
         }
     }
 

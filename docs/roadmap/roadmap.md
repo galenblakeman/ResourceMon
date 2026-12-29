@@ -602,9 +602,8 @@ The changes for Linux were tested without a desktop, and those for macOS were on
 
 ## Instrument dashboards
 
-Synapse, Reactor, Forge, and Topograph add a network of live devices, radial reactor instruments, an industrial
-oscilloscope, and a terrain view to the Chart menu. All four share the live history and the controls for reviewing
-the past. The terrain has a flat view, and the moving instruments can be turned off in Preferences.
+Synapse and Reactor add a network of live devices and radial reactor instruments to the Chart menu. Both share the
+live history and the controls for reviewing the past, and their motion can be turned off in Preferences.
 See [Instrument dashboards](../themes.md#instrument-dashboards).
 
 ## Distribution

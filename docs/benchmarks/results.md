@@ -87,14 +87,12 @@ trace events. Orbital was measured before and after the new themes and averaged.
 | Orbital | 33.79 | 110.20 | 97.20 | 0.0194 | 20.29 | 1.62 |
 | Synapse | 44.77 | 114.19 | 100.73 | 0.0512 | 20.30 | 4.02 |
 | Reactor | 42.87 | 112.76 | 100.94 | 0.0548 | 21.80 | 4.15 |
-| Forge | 34.27 | 107.59 | 94.49 | 0.0176 | 20.29 | 1.52 |
-| Topograph | 32.39 | 110.11 | 96.32 | 0.0171 | 20.29 | 1.52 |
 | Synapse, motion off | 31.43 | 112.32 | 100.16 | 0.0179 | 21.80 | 1.52 |
 | Reactor, motion off | 36.17 | 108.67 | 95.63 | 0.0183 | 20.29 | 1.52 |
 
 Focus events were sent to the test window without moving keyboard focus. Windows reset that state partway through
 the first pass, so the averages for the moving views include both active animation and sample-driven drawing.
-Disabling motion brought both views back to the ordinary frame rate. Forge and Topograph also drew at that rate.
+Disabling motion brought both views back to the ordinary frame rate.
 
 A second pass renewed test focus between counter samples to keep animation active. It used ten samples per window.
 
@@ -128,7 +126,7 @@ application trace events.
 | Porcelain with Prism lens | 26.87 | 110.08 | 0.0379 | 1.31 |
 
 Both styles drew at the ordinary sample-driven rate. Each row is one short run on the same machine, so small differences can
-vary with the workload.
+vary with the workload. Prism lens was measured before it was redrawn on 29 December 2026.
 
 ## Compared with WinMon
 

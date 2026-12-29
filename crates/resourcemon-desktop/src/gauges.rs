@@ -5,8 +5,10 @@ use std::f32::consts::{PI, TAU};
 
 use eframe::egui::{
     Align, Align2, Color32, FontId, Label, Layout, Mesh, Painter, Pos2, Rect, RichText, Sense,
-    Shape, Stroke, TextFormat, TextStyle, Ui, UiBuilder, Vec2,
+    Shape, Stroke, TextFormat, TextStyle, TextWrapMode, Ui, UiBuilder, Vec2, WidgetText,
+    ecolor::Hsva,
     emath::{Rot2, TSTransform},
+    epaint::RectShape,
     pos2,
     text::LayoutJob,
     vec2,
@@ -78,7 +80,7 @@ impl Gauge<'_> {
     }
 }
 
-/// Whether a style has its text beside a drawing, so that it becomes a bowl in a tile narrower than [`NARROW`].
+/// Whether a style has its text beside or in a drawing, so that it becomes a bowl in a tile narrower than [`NARROW`].
 pub fn needs_room(style: Gauges) -> bool {
     matches!(
         style,
@@ -91,6 +93,7 @@ pub fn needs_room(style: Gauges) -> bool {
             | Gauges::BlackHole
             | Gauges::Corona
             | Gauges::Ribbon
+            | Gauges::Prism
     )
 }
 
@@ -123,6 +126,7 @@ pub fn height(style: Gauges) -> f32 {
             | Gauges::Reactor
             | Gauges::QuantumColumn
             | Gauges::PulseRibbon
+            | Gauges::Prism
     ) {
         RINGS
     } else {
@@ -475,7 +479,8 @@ impl Face<'_> {
             Gauges::QuantumColumn => self.quantum_column(ui),
             Gauges::VectorCells => self.vector_cells(ui),
             Gauges::PulseRibbon => self.pulse_ribbon(ui),
-            Gauges::Chronos | Gauges::Prism => self.precision_meter(ui, style),
+            Gauges::Chronos => self.precision_meter(ui),
+            Gauges::Prism => self.prism_lens(ui),
             Gauges::Vu | Gauges::Reactor => {
                 self.header_with_peak(ui);
                 self.marks
@@ -722,19 +727,56 @@ impl Face<'_> {
         }
     }
 
-    fn precision_meter(&self, ui: &mut Ui, style: Gauges) {
+    /// The value as a part of a glass ring, with all texts in it.
+    fn prism_lens(&self, ui: &mut Ui) {
+        let radius = RINGS / 2.0;
+        let center = pos2(self.tile.center().x, self.tile.top() + radius);
+        self.marks
+            .prism_lens(center, radius, theme::high_contrast(ui.ctx()));
+        let place = |down: f32, size: Vec2| Rect::from_center_size(center + vec2(0.0, down), size);
+        // As wide as the ring is open at the height of each text.
+        let name = shrunk(ui, &self.gauge.name, 76.0, [13.0, 10.0]);
+        put(ui, place(-24.0, vec2(76.0, 16.0)), centered(), name);
+        let mut number = self.number(ui, 84.0, [26.0, 15.0], self.ink);
+        for section in &mut number.sections {
+            section.format.font_id.family = theme::semibold(1.0).family;
+        }
+        put(ui, place(-4.0, vec2(94.0, 30.0)), centered(), number);
+        let detail = shrunk(ui, &self.gauge.detail, 82.0, [11.0, 9.0]);
+        put(ui, place(19.0, vec2(88.0, 14.0)), centered(), detail);
+        // A shape says what the color says, as in the header of the others.
+        if let Some(critical) = Alert::critical(self.gauge.strain) {
+            let mark = alert_mark(center - vec2(0.0, 39.0), critical, self.ink);
+            ui.painter().add(mark);
+        }
+        if let Some((_, sample)) = self.highest {
+            let peak = shrunk(ui, &(self.gauge.peak_text)(sample), 48.0, [10.0, 9.0]);
+            // The mark in front of it moves the text to the right by half of its width.
+            let space = place(34.0, vec2(50.0, 13.0)).translate(vec2(6.0, 0.0));
+            let galley = WidgetText::from(peak.weak()).into_galley(
+                ui,
+                Some(TextWrapMode::Truncate),
+                space.width(),
+                TextStyle::Small,
+            );
+            let at = Align2::CENTER_CENTER.align_size_within_rect(galley.size(), space);
+            put(ui, at.expand2(vec2(1.0, 0.0)), centered(), galley);
+            self.peak_icon(ui, at);
+        }
+    }
+
+    fn precision_meter(&self, ui: &mut Ui) {
         self.header_with_peak(ui);
-        let prism = style == Gauges::Prism;
         let plain = theme::high_contrast(ui.ctx());
         match self.reading {
             Reading::Whole(Resource::Memory) => {
                 let number = self.number(ui, self.tile.width(), [25.0, 14.0], self.ink);
                 put(ui, self.row(20.0, 50.0), centered(), number);
                 let bar = self.row(57.0, 70.0).shrink2(vec2(4.0, 0.0));
-                self.marks.capacity_meter(bar, prism, plain);
+                self.marks.capacity_meter(bar, plain);
                 self.precision_detail(ui, self.row(72.0, 98.0));
             }
-            Reading::Whole(Resource::Network) => self.precision_rates(ui, prism, plain),
+            Reading::Whole(Resource::Network) => self.precision_rates(ui, plain),
             _ => {
                 let tight = self.tight();
                 let radius = (self.tile.width() * 0.22).min(if tight { 16.0 } else { 32.0 });
@@ -743,19 +785,15 @@ impl Face<'_> {
                 } else {
                     self.tile.min + vec2(radius + 4.0, 57.0)
                 };
-                if prism {
-                    self.marks.prism_lens(center, radius, plain);
-                } else {
-                    let recent = matches!(self.reading, Reading::Whole(Resource::Cpu)).then(|| {
-                        let metric = |sample: &SystemSample| self.gauge.value(sample);
-                        bars(self.history, self.seconds, &metric, 20).0
-                    });
-                    let recent = recent
-                        .iter()
-                        .flatten()
-                        .map(|part| part.map(|v| self.level(v)));
-                    self.marks.chronos_dial(center, radius, plain, recent);
-                }
+                let recent = matches!(self.reading, Reading::Whole(Resource::Cpu)).then(|| {
+                    let metric = |sample: &SystemSample| self.gauge.value(sample);
+                    bars(self.history, self.seconds, &metric, 20).0
+                });
+                let recent = recent
+                    .iter()
+                    .flatten()
+                    .map(|part| part.map(|v| self.level(v)));
+                self.marks.chronos_dial(center, radius, plain, recent);
                 if tight {
                     let number = self.number(ui, self.tile.width(), [20.0, 12.0], self.ink);
                     put(ui, self.row(53.0, 76.0), centered(), number);
@@ -775,7 +813,7 @@ impl Face<'_> {
         }
     }
 
-    fn precision_rates(&self, ui: &mut Ui, prism: bool, plain: bool) {
+    fn precision_rates(&self, ui: &mut Ui, plain: bool) {
         let rates = self
             .reading
             .directions(self.devices, self.sample)
@@ -810,7 +848,6 @@ impl Face<'_> {
             self.marks.precision_track(
                 track.shrink2(vec2(1.0, 0.0)),
                 rate.map(|value| self.level(value)),
-                prism,
                 plain,
             );
         }
@@ -1144,6 +1181,16 @@ fn put(
     ui.scope_builder(builder, |ui| ui.add(label).rect).inner
 }
 
+/// Text in the first size, or smaller down to the second where it would be wider than `width`.
+fn shrunk(ui: &Ui, text: &str, width: f32, [most, least]: [f32; 2]) -> RichText {
+    let font = FontId::proportional(most);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    let size = most * width / galley.size().x.max(1.0);
+    RichText::new(text).size(size.clamp(least, most))
+}
+
 /// A value with a smaller unit. Both shrink where the widest value would not fit, so that the size does not change
 /// from one reading to the next.
 fn fitted(
@@ -1249,6 +1296,19 @@ fn shade(color: Color32, by: f32) -> Color32 {
         Color32::WHITE
     };
     color.lerp_to_gamma(end, by.abs().min(1.0))
+}
+
+/// A color nearer to cyan or yellow, whichever is closer, as light at the end of a prism.
+fn bright(color: Color32) -> Color32 {
+    let mut color = Hsva::from(color);
+    let (from, toward) = match color.h {
+        hue if hue > 0.83 => (hue - 1.0, 1.0 / 6.0),
+        hue if hue > 0.33 => (hue, 0.5),
+        hue => (hue, 1.0 / 6.0),
+    };
+    color.h = (from + 0.5 * (toward - from)).rem_euclid(1.0);
+    color.v += 0.7 * (1.0 - color.v);
+    color.into()
 }
 
 /// A surface whose color changes from point to point. `vertex` gets the parts of the way across both sides.
@@ -1642,45 +1702,91 @@ impl Marks {
         }
     }
 
+    /// The value as a gradient in a ring of glass, which bends the light into pale colors.
     fn prism_lens(&self, center: Pos2, radius: f32, plain: bool) {
+        // Clockwise from the top: lavender, cyan, white, blue and blue again.
+        const SPECTRUM: [Color32; 6] = [
+            Color32::from_rgb(204, 226, 250),
+            Color32::from_rgb(214, 212, 250),
+            Color32::from_rgb(208, 242, 252),
+            Color32::from_rgb(253, 246, 254),
+            Color32::from_rgb(190, 220, 253),
+            Color32::from_rgb(204, 226, 250),
+        ];
         let painter = &self.painter;
-        let edge = radius - 4.0;
-        if !plain {
-            let glass = self.behind.lerp_to_gamma(self.fill, 0.12);
-            painter.circle_filled(center, radius - 1.0, glass);
-            painter.circle_stroke(center, radius - 1.0, Stroke::new(0.9, self.track));
-            painter.add(round(
+        let wide = 0.15 * radius;
+        let middle = radius - 1.0 - wide / 2.0;
+        let all = [0.0, 1.0];
+        if plain {
+            let scale = [turn(0.0), turn(1.0)];
+            painter.add(round(center, middle, scale, Stroke::new(3.0, self.track)));
+        } else {
+            let light = self.light();
+            let glass = shade(self.behind, if light { 0.6 } else { 0.04 });
+            // The arc shines into the lens from the left.
+            painter.add(sheet(48, 8, |turn, out| {
+                let side = out * Vec2::angled(TAU * turn);
+                let tint = 0.28 * out.powi(3) * (0.6 - 0.4 * side.x);
+                let color = glass.lerp_to_gamma(self.fill, tint);
+                (center + side * (middle - wide / 4.0), color)
+            }));
+            let strength = if light { 0.85 } else { 0.16 };
+            painter.add(band(
                 center,
-                radius - 1.0,
-                [-0.28, 0.03],
-                Stroke::new(0.9, self.mark),
+                middle,
+                all,
+                |_| wide,
+                |along| {
+                    let at = along * (SPECTRUM.len() - 1) as f32;
+                    let from = (at as usize).min(SPECTRUM.len() - 2);
+                    let color = SPECTRUM[from].lerp_to_gamma(SPECTRUM[from + 1], at - from as f32);
+                    self.behind.lerp_to_gamma(color, strength)
+                },
             ));
+            let edge = Color32::from_white_alpha(if light { 200 } else { 60 });
+            for radius in [middle - wide / 2.0, middle + wide / 2.0] {
+                painter.circle_stroke(center, radius, Stroke::new(1.0, edge));
+            }
+            let rim = Stroke::new(0.8, self.track.gamma_multiply(0.7));
+            painter.circle_stroke(center, radius - 0.4, rim);
         }
-        painter.add(round(
-            center,
-            edge,
-            [turn(0.0), turn(1.0)],
-            Stroke::new(3.0, self.track),
-        ));
         if let Some(value) = self.value.filter(|value| *value > 0.0) {
             let ends = [turn(0.0), turn(value)];
-            painter.add(round(center, edge, ends, Stroke::new(4.0, self.fill)));
+            let bright = match self.zone(value) {
+                _ if plain => self.fill,
+                // Critical must not look like a warning.
+                Some(_) => shade(self.fill, 0.35),
+                None => bright(self.fill),
+            };
+            // A short arc has no room for a middle.
+            let deep = (value / 0.1).min(1.0);
+            for end in ends {
+                let cap = Rect::from_center_size(around(center, middle, end), vec2(4.0, wide));
+                painter.add(RectShape::filled(cap, 1.5, bright).with_angle(TAU * end));
+            }
+            painter.add(band(
+                center,
+                middle,
+                ends,
+                |_| wide,
+                |along| bright.lerp_to_gamma(self.fill, deep * (PI * along).sin().max(0.0).sqrt()),
+            ));
             if !plain {
                 painter.add(band(
                     center,
-                    edge + 0.9,
+                    radius - 1.5,
                     ends,
                     |_| 1.0,
-                    |t| self.fill.lerp_to_gamma(self.mark, 0.3 * (1.0 - t)),
+                    |_| shade(bright, 0.4).gamma_multiply(0.7),
                 ));
             }
         }
         if let Some(peak) = self.peak {
-            self.peak_at(around(center, radius + 0.5, turn(peak)));
+            self.peak_at(around(center, middle, turn(peak)));
         }
     }
 
-    fn capacity_meter(&self, area: Rect, prism: bool, plain: bool) {
+    fn capacity_meter(&self, area: Rect, plain: bool) {
         const CELLS: u16 = 16;
         let width = area.width() / f32::from(CELLS);
         for (index, color) in self.segments(CELLS) {
@@ -1688,20 +1794,13 @@ impl Marks {
             let segment =
                 Rect::from_min_size(pos2(x, area.top()), vec2((width - 1.0).max(0.0), 8.0));
             let alert = self.value.and_then(|level| self.zone(level));
-            let color = if prism || plain || color != self.fill || alert.is_some() {
+            let color = if plain || color != self.fill || alert.is_some() {
                 color
             } else {
                 self.fill
                     .lerp_to_gamma(Color32::from_rgb(236, 194, 122), 0.70)
             };
-            self.painter.rect_filled(segment, u8::from(prism), color);
-            if prism && !plain {
-                self.painter.hline(
-                    segment.x_range(),
-                    segment.top(),
-                    Stroke::new(0.7, color.lerp_to_gamma(self.mark, 0.35)),
-                );
-            }
+            self.painter.rect_filled(segment, 0, color);
         }
         if let Some(peak) = self.peak {
             let x = area.left() + area.width() * peak;
@@ -1712,12 +1811,11 @@ impl Marks {
         }
     }
 
-    fn precision_track(&self, track: Rect, level: Option<f32>, prism: bool, plain: bool) {
-        let radius = if prism { 3 } else { 1 };
-        self.painter.rect_filled(track, radius, self.track);
+    fn precision_track(&self, track: Rect, level: Option<f32>, plain: bool) {
+        self.painter.rect_filled(track, 1, self.track);
         if let Some(level) = level.filter(|part| *part > 0.0) {
             let filled = track.with_max_x(track.left() + track.width() * level);
-            self.painter.rect_filled(filled, radius, self.fill);
+            self.painter.rect_filled(filled, 1, self.fill);
             if !plain {
                 let edge = self.fill.lerp_to_gamma(self.mark, 0.35);
                 self.painter
@@ -3382,6 +3480,16 @@ mod tests {
         }
         let square = Rect::from_center_size(Pos2::ZERO, Vec2::splat(80.0));
         assert!(path.iter().all(|point| square.contains(*point)));
+    }
+
+    #[test]
+    fn light_at_the_end_of_a_prism_is_nearer_to_cyan_or_yellow() {
+        let hue = |red, green, blue| Hsva::from(bright(Color32::from_rgb(red, green, blue))).h;
+        assert!((0.5..0.66).contains(&hue(0, 0, 200)));
+        assert!((0.01..0.16).contains(&hue(200, 0, 0)));
+        // From magenta through red, and not through blue.
+        let magenta = hue(200, 0, 90);
+        assert!(!(0.17..0.95).contains(&magenta), "{magenta}");
     }
 
     #[test]

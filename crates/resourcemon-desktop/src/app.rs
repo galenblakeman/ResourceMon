@@ -1395,7 +1395,6 @@ impl App {
             pinned_connections: before.pinned_connections.clone(),
             chart: before.chart,
             instrument_view: before.instrument_view,
-            topograph_flat: before.topograph_flat,
             chart_hidden: before.chart_hidden.clone(),
             chart_focus: before.chart_focus,
             chart_minutes: before.chart_minutes,
@@ -1851,8 +1850,8 @@ mod tests {
                     harness.set_size(size.into());
                     harness.run();
                     let labels = harness.query_all_by_label("CPU");
-                    // The other one is a column of the process table.
-                    let gauges = labels.filter(|label| label.rect().top() < 60.0);
+                    // The other one is a column of the process table. Prism lens has the name in its ring.
+                    let gauges = labels.filter(|label| label.rect().top() < 80.0);
                     assert_eq!(gauges.count(), 1, "{name}");
                     assert_eq!(harness.query_all_by_label("Network").count(), 1, "{name}");
                 }
@@ -6050,12 +6049,7 @@ mod tests {
     fn instrument_history_fits_at_high_dpi_and_can_return_to_the_standard_chart() {
         let mut harness = harness(vec![full(1.0, Vec::new()), full(2.0, Vec::new())]);
         harness.set_pixels_per_point(2.0);
-        for theme in [
-            Theme::Synapse,
-            Theme::Reactor,
-            Theme::Forge,
-            Theme::Topograph,
-        ] {
+        for theme in [Theme::Synapse, Theme::Reactor] {
             let ctx = harness.ctx.clone();
             let app = harness.state_mut();
             app.store.settings.activity_collapsed = true;
@@ -6079,7 +6073,7 @@ mod tests {
         assert!(harness.query_by_label("Instrument history").is_none());
         harness.get_by_label("Chart type").click();
         harness.run_steps(3);
-        harness.get_by_label("TOPOGRAPH").click();
+        harness.get_by_label("REACTOR").click();
         harness.run_steps(3);
         assert!(harness.query_by_label("Instrument history").is_some());
     }

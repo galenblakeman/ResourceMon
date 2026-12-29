@@ -60,7 +60,6 @@ impl Filter {
                     | Theme::Orbital
                     | Theme::Photon
                     | Theme::Singularity
-                    | Theme::Topograph
                     | Theme::Synapse
             ),
             Self::Space => matches!(
@@ -78,7 +77,6 @@ impl Filter {
             Self::Retro => matches!(
                 theme,
                 Theme::Studio84
-                    | Theme::Forge
                     | Theme::Copper
                     | Theme::Lcars
                     | Theme::Phosphor

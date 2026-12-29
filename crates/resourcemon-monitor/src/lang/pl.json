@@ -1020,7 +1020,6 @@
   "There are no saved layouts yet.": "Nie ma jeszcze zapisanych układów.",
   "There is room for {count} layouts. Use the name of one to replace it, or remove one first.": "Limit układów: {count}. Użyj nazwy istniejącego, aby go zastąpić, albo najpierw jakiś usuń.",
   "This replaces the saved layout with this name.": "To zastąpi zapisany układ o tej nazwie.",
-  "Chronos": "Chronos",
   "Prism lens": "Soczewka pryzmatyczna",
   "Tells in History which programs used a disk. It does not look at names of files.": "Pokazuje w Historii, które programy używały dysku. Nie sprawdza nazw plików.",
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "Zmiany usługi w tle nie są jeszcze zastosowane. Wybierz Zastosuj lub Cofnij.",

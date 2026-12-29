@@ -35,7 +35,6 @@ pub const RINGS: f32 = 116.0;
 /// The blocks in a column.
 const BLOCKS: u8 = 14;
 const SEGMENTS: u16 = 10;
-const BRASS: Color32 = Color32::from_rgb(234, 200, 143);
 /// How strong the color of a zone is that the value has not reached.
 const QUIET: f32 = 0.45;
 /// Room above full scale for the peak mark of a history.
@@ -239,7 +238,6 @@ pub fn show(
         critical: palette.critical,
         aurora: aurora(&palette, alert),
         reflection: palette.layers.reflection,
-        metal: (palette.design.gauges == Gauges::Chronos).then_some(BRASS),
         value: value.map(level),
         peak: peak.map(level),
         limits,
@@ -542,7 +540,6 @@ impl Face<'_> {
             Gauges::QuantumColumn => self.quantum_column(ui),
             Gauges::VectorCells => self.vector_cells(ui),
             Gauges::PulseRibbon => self.pulse_ribbon(ui),
-            Gauges::Chronos => self.precision_meter(ui),
             Gauges::Prism => self.prism_lens(ui),
             Gauges::Vu | Gauges::Reactor => {
                 self.header_with_peak(ui);
@@ -843,56 +840,6 @@ impl Face<'_> {
             let at = Align2::CENTER_CENTER.align_size_within_rect(galley.size(), space);
             put(ui, at.expand2(vec2(1.0, 0.0)), centered(), galley);
             self.peak_icon(ui, at);
-        }
-    }
-
-    fn precision_meter(&self, ui: &mut Ui) {
-        if self.reading == Reading::Whole(Resource::Network) {
-            return self.double_bar(ui);
-        }
-        self.header_with_peak(ui);
-        let plain = theme::high_contrast(ui.ctx());
-        match self.reading {
-            Reading::Whole(Resource::Memory) => {
-                let number = self.number(ui, self.tile.width(), [25.0, 14.0], self.ink);
-                self.put_number(ui, self.row(20.0, 50.0), centered(), number);
-                let bar = self.row(57.0, 70.0).shrink2(vec2(4.0, 0.0));
-                self.marks.capacity_meter(bar, plain);
-                self.precision_detail(ui, self.row(72.0, 98.0));
-            }
-            _ => {
-                let tight = self.tight();
-                let radius = (self.tile.width() * 0.22).min(if tight { 16.0 } else { 32.0 });
-                let center = if tight {
-                    pos2(self.tile.center().x, self.tile.top() + 37.0)
-                } else {
-                    self.tile.min + vec2(radius + 4.0, 57.0)
-                };
-                let recent = matches!(self.reading, Reading::Whole(Resource::Cpu)).then(|| {
-                    let metric = |sample: &SystemSample| self.gauge.value(sample);
-                    bars(self.history, self.seconds, &metric, 20).0
-                });
-                let recent = recent
-                    .iter()
-                    .flatten()
-                    .map(|part| part.map(|v| self.level(v)));
-                self.marks.chronos_dial(center, radius, plain, recent);
-                if tight {
-                    let number = self.number(ui, self.tile.width(), [20.0, 12.0], self.ink);
-                    self.put_number(ui, self.row(53.0, 76.0), centered(), number);
-                    self.precision_detail(ui, self.row(76.0, 98.0));
-                } else {
-                    self.texts_beside(ui, 2.0 * radius + 10.0);
-                }
-            }
-        }
-    }
-
-    fn precision_detail(&self, ui: &mut Ui, area: Rect) {
-        if self.detail_width(ui, 11.0) <= area.width() {
-            put(ui, area, centered(), self.detail(11.0));
-        } else {
-            self.detail_lines(ui, area, centered());
         }
     }
 
@@ -1691,7 +1638,6 @@ pub fn small(
         critical: palette.critical,
         aurora: aurora(palette, None),
         reflection: palette.layers.reflection,
-        metal: (design.gauges == Gauges::Chronos).then_some(BRASS),
         value: Some(value),
         peak: Some(peak),
         limits: Some([0.85, 0.95]),
@@ -1812,8 +1758,6 @@ struct Marks {
     aurora: [Color32; 2],
     /// What the drawings that several themes share are made of. Without a reflection, they are flat.
     reflection: Reflection,
-    /// What the needle and the cells of Chronos are made of, in the theme that has them.
-    metal: Option<Color32>,
     value: Option<f32>,
     peak: Option<f32>,
     /// Warning and critical points on this drawing's scale, where they apply.
@@ -1823,59 +1767,6 @@ struct Marks {
 }
 
 impl Marks {
-    fn chronos_dial(
-        &self,
-        center: Pos2,
-        radius: f32,
-        plain: bool,
-        recent: impl Iterator<Item = Option<f32>>,
-    ) {
-        let painter = &self.painter;
-        let rim = self.mark.lerp_to_gamma(self.track, 0.48);
-        let metal = self.metal.filter(|_| !plain);
-        let scale = metal.unwrap_or(self.mark);
-        if !plain {
-            painter.circle_filled(center, radius, self.behind.lerp_to_gamma(self.track, 0.26));
-            painter.add(round(center, radius, [-0.50, 0.50], Stroke::new(2.0, rim)));
-            painter.add(round(
-                center,
-                radius - 1.0,
-                [-0.27, 0.05],
-                Stroke::new(0.8, self.mark),
-            ));
-        }
-        let edge = radius - 5.0;
-        for index in 0..=20 {
-            let level = index as f32 / 20.0;
-            let length = if index % 5 == 0 { 4.0 } else { 2.0 };
-            let points = [
-                around(center, edge - length, turn(level)),
-                around(center, edge, turn(level)),
-            ];
-            painter.line_segment(points, Stroke::new(0.85, self.zone(level).unwrap_or(scale)));
-        }
-        for (index, level) in recent.enumerate() {
-            if let Some(level) = level.filter(|level| *level > 0.0) {
-                let at = turn(index as f32 / 20.0);
-                let points = [
-                    around(center, edge + 1.0, at),
-                    around(center, edge + 1.0 + 2.0 * level, at),
-                ];
-                painter.line_segment(points, Stroke::new(0.8, self.fill));
-            }
-        }
-        if let Some(peak) = self.peak {
-            self.peak_at(around(center, radius + 0.5, turn(peak)));
-        }
-        if let Some(value) = self.value {
-            let ink = self.zone(value).or(metal).unwrap_or(self.fill);
-            let tip = around(center, edge - 1.0, turn(value));
-            let tail = center - (tip - center).normalized() * 3.0;
-            painter.line_segment([tail, tip], Stroke::new(1.8, ink));
-            painter.circle_filled(center, 2.5, ink);
-        }
-    }
-
     /// The value as a gradient in a ring of glass, which bends the light into pale colors.
     fn prism_lens(&self, center: Pos2, radius: f32, plain: bool) {
         // Clockwise from the top: lavender, cyan, white, blue and blue again.
@@ -1958,31 +1849,6 @@ impl Marks {
         }
         if let Some(peak) = self.peak {
             self.peak_at(around(center, middle, turn(peak)));
-        }
-    }
-
-    fn capacity_meter(&self, area: Rect, plain: bool) {
-        const CELLS: u16 = 16;
-        let width = area.width() / f32::from(CELLS);
-        for (index, color) in self.segments(CELLS) {
-            let x = area.left() + f32::from(index) * width;
-            let segment =
-                Rect::from_min_size(pos2(x, area.top()), vec2((width - 1.0).max(0.0), 8.0));
-            let alert = self.value.and_then(|level| self.zone(level));
-            let color = match self.metal {
-                Some(metal) if !plain && color == self.fill && alert.is_none() => {
-                    self.fill.lerp_to_gamma(metal, 0.7)
-                }
-                _ => color,
-            };
-            self.painter.rect_filled(segment, 0, color);
-        }
-        if let Some(peak) = self.peak {
-            let x = area.left() + area.width() * peak;
-            self.peak_at(pos2(
-                x.clamp(area.left() + 2.0, area.right() - 2.0),
-                area.bottom(),
-            ));
         }
     }
 
@@ -3765,7 +3631,6 @@ mod tests {
             critical,
             aurora: [Color32::BLUE; 2],
             reflection: Reflection::None,
-            metal: None,
             value: Some(0.5),
             peak: None,
             limits,
@@ -3807,7 +3672,6 @@ mod tests {
                 critical: Color32::RED,
                 aurora: [Color32::BLUE; 2],
                 reflection,
-                metal: None,
                 value: Some(0.5),
                 peak: Some(0.7),
                 limits: None,
@@ -4143,7 +4007,6 @@ mod tests {
                 critical: Color32::RED,
                 aurora: [Color32::BLUE; 2],
                 reflection: Reflection::None,
-                metal: None,
                 value: level,
                 peak: None,
                 limits: None,

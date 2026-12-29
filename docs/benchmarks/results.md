@@ -114,7 +114,7 @@ without focus and so without motion, and used 30–33 and 31–34 ms/s of CPU ti
 ## Gauge styles
 
 Version 8.4.0, Windows release build, Ryzen 9 9950X3D and GeForce RTX 5080. Each view ran in a separate 1100 × 640 window
-with the activity panel collapsed, a 1-second collection interval, and the 2-minute chart range. Each pair uses the
+with the activity panel collapsed, a 1-second collection interval, and the 2-minute chart range. Both use the
 same theme and chart.
 
 After seven seconds of warmup, 12 samples were taken around one second apart. CPU is process time per second of elapsed
@@ -123,12 +123,10 @@ application trace events.
 
 | View | CPU ms/s | Working set MiB | GPU engine % | Frames/s |
 | --- | ---: | ---: | ---: | ---: |
-| Midnight | 36.43 | 113.18 | 0.0631 | 1.43 |
-| Midnight with Chronos | 29.42 | 111.88 | 0.0458 | 1.31 |
 | Porcelain | 30.09 | 111.24 | 0.0618 | 1.39 |
 | Porcelain with Prism lens | 26.87 | 110.08 | 0.0379 | 1.31 |
 
-Both styles drew at the ordinary sample-driven rate. Each row is one short run on the same machine, so small differences can
+Both drew at the ordinary sample-driven rate. Each row is one short run on the same machine, so small differences can
 vary with the workload. Prism lens was measured before it was redrawn on 29 December 2026.
 
 ## Compared with WinMon

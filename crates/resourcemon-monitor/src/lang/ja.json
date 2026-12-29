@@ -1020,7 +1020,6 @@
   "There are no saved layouts yet.": "保存されたレイアウトはまだありません。",
   "There is room for {count} layouts. Use the name of one to replace it, or remove one first.": "レイアウトは {count} 個まで保存できます。既存の名前を使って置き換えるか、先に 1 つ削除してください。",
   "This replaces the saved layout with this name.": "この名前で保存されたレイアウトを置き換えます。",
-  "Chronos": "Chronos",
   "Prism lens": "プリズムレンズ",
   "Tells in History which programs used a disk. It does not look at names of files.": "どのプログラムがディスクを使用したかを履歴に表示します。ファイル名は確認しません。",
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "バックグラウンド サービスの変更はまだ適用されていません。「適用」または「元に戻す」を選択してください。",

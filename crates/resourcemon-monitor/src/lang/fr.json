@@ -1020,7 +1020,6 @@
   "There are no saved layouts yet.": "Aucune disposition n’est encore enregistrée.",
   "There is room for {count} layouts. Use the name of one to replace it, or remove one first.": "Il y a de la place pour {count} dispositions. Utilisez le nom de l’une d’elles pour la remplacer, ou supprimez-en une d’abord.",
   "This replaces the saved layout with this name.": "Cela remplace la disposition enregistrée sous ce nom.",
-  "Chronos": "Chronos",
   "Prism lens": "Lentille prismatique",
   "Tells in History which programs used a disk. It does not look at names of files.": "Indique dans l’historique quels programmes ont utilisé un disque. Les noms des fichiers ne sont pas examinés.",
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "Les modifications du service en arrière-plan ne sont pas encore appliquées. Choisissez Appliquer ou Annuler les modifications.",

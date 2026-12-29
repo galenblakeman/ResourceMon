@@ -322,6 +322,8 @@ pub enum Gauges {
     Rings,
     Trail,
     Blocks,
+    /// Chronos was a style for a day after 8.4.0, and settings can still name it.
+    #[serde(alias = "chronos")]
     Geiger,
     Cockpit,
     Thermometer,
@@ -340,7 +342,6 @@ pub enum Gauges {
     QuantumColumn,
     VectorCells,
     PulseRibbon,
-    Chronos,
     Prism,
     /// Numbers without a drawing.
     #[serde(alias = "values")]
@@ -349,7 +350,7 @@ pub enum Gauges {
 
 impl Gauges {
     /// Without [`Self::Theme`], which has no name of its own.
-    pub const ALL: [(Self, &str); 35] = [
+    pub const ALL: [(Self, &str); 34] = [
         (Self::Bowl, mark("Bowl")),
         (Self::Needle, mark("Needle")),
         (Self::SegmentedArc, mark("Segmented arc")),
@@ -381,7 +382,6 @@ impl Gauges {
         (Self::QuantumColumn, mark("Quantum column")),
         (Self::VectorCells, mark("Vector cells")),
         (Self::PulseRibbon, mark("Pulse ribbon")),
-        (Self::Chronos, mark("Chronos")),
         (Self::Prism, mark("Prism lens")),
         (Self::Vu, mark("VU meter")),
         (Self::None, mark("Numbers only")),
@@ -397,7 +397,6 @@ impl Gauges {
                 Self::Needle,
                 Self::Geiger,
                 Self::Vu,
-                Self::Chronos,
                 Self::Cockpit,
                 Self::Rings,
                 Self::Vector,
@@ -1319,23 +1318,29 @@ mod tests {
         assert_eq!(hidden(Resource::Memory), [Gauges::Mirror, Gauges::CoreMap]);
         assert_eq!(hidden(Resource::Network), [Gauges::CoreMap]);
         let all = Gauges::groups_for(None).map(|(_, styles)| styles.len());
-        assert_eq!(all, [10, 9, 5, 11]);
+        assert_eq!(all, [9, 9, 5, 11]);
     }
 
     #[test]
-    fn chronos_and_prism_are_kept_as_global_and_individual_gauge_styles() {
+    fn gauge_styles_are_kept_for_all_gauges_and_for_one() {
         let (_folder, path) = folder();
         let mut store = Store::open(Some(path.clone()));
-        store.settings.gauges = Gauges::Chronos;
+        store.settings.gauges = Gauges::Geiger;
         store.settings.sync_gauges = false;
         let mut cpu = ShownGauge::new(Reading::Whole(Resource::Cpu));
         cpu.style = Gauges::Prism;
         store.settings.shown_gauges = vec![cpu];
         store.save();
         let read = Store::open(Some(path));
-        assert_eq!(read.settings.gauges, Gauges::Chronos);
+        assert_eq!(read.settings.gauges, Gauges::Geiger);
         assert_eq!(read.settings.shown_gauges[0].style, Gauges::Prism);
         assert!(!read.settings.sync_gauges);
+    }
+
+    #[test]
+    fn settings_that_name_chronos_get_geiger() {
+        let old: Settings = toml::from_str("gauges = \"chronos\"\n").unwrap();
+        assert_eq!(old.gauges, Gauges::Geiger);
     }
 
     #[test]

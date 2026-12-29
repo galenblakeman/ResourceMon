@@ -3,6 +3,11 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Without Chronos · 29 December 2026
+
+The gauge style Chronos is gone. Its dials were too fine for their size and suited no theme. No release had it. Copper has Geiger again,
+still at both sides, and settings that name Chronos get Geiger.
+
 ## Gauges that are easier to read · 29 December 2026
 
 After a review of all themes and gauges:

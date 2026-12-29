@@ -1020,7 +1020,6 @@
   "There are no saved layouts yet.": "Ainda não há layouts salvos.",
   "There is room for {count} layouts. Use the name of one to replace it, or remove one first.": "Há espaço para {count} layouts. Use o nome de um deles para substituí-lo ou remova um antes.",
   "This replaces the saved layout with this name.": "Isto substitui o layout salvo com este nome.",
-  "Chronos": "Chronos",
   "Prism lens": "Lente prismática",
   "Tells in History which programs used a disk. It does not look at names of files.": "Mostra no Histórico quais programas usaram um disco. Não examina nomes de arquivos.",
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "As alterações no serviço em segundo plano ainda não foram aplicadas. Escolha Aplicar ou Desfazer.",

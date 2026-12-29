@@ -513,7 +513,7 @@ pub static FINISHES: [Finish; 31] = [
         layers: Layers::BRUSHED,
         glass: None,
         design: Design {
-            gauges: Gauges::Chronos,
+            gauges: Gauges::Geiger,
             arrangement: Arrangement::at(GaugeSide::Both),
             lines: Lines {
                 guides: Guides::Dots,

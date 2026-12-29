@@ -1020,7 +1020,6 @@
   "There are no saved layouts yet.": "还没有已保存的布局。",
   "There is room for {count} layouts. Use the name of one to replace it, or remove one first.": "最多可保存 {count} 个布局。请使用现有布局的名称来替换它，或先移除一个。",
   "This replaces the saved layout with this name.": "这将替换使用此名称保存的布局。",
-  "Chronos": "Chronos",
   "Prism lens": "棱镜透镜",
   "Tells in History which programs used a disk. It does not look at names of files.": "在历史记录中显示哪些程序使用了磁盘。不查看文件名。",
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "后台服务的更改尚未应用。请选择“应用”或“撤消”。",

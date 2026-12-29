@@ -1020,7 +1020,6 @@
   "There are no saved layouts yet.": "Сохранённых макетов пока нет.",
   "There is room for {count} layouts. Use the name of one to replace it, or remove one first.": "Можно сохранить не более {count} макетов. Используйте название существующего, чтобы заменить его, или сначала удалите один.",
   "This replaces the saved layout with this name.": "Сохранённый макет с этим названием будет заменён.",
-  "Chronos": "Chronos",
   "Prism lens": "Призматическая линза",
   "Tells in History which programs used a disk. It does not look at names of files.": "Показывает в истории, какие программы использовали диск. Имена файлов не просматриваются.",
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "Изменения фоновой службы ещё не применены. Выберите «Применить» или «Отменить изменения».",

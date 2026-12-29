@@ -130,8 +130,8 @@ startup apps.
 On Windows, starting ResourceMon again brings the running window to the front, and it opens where you left it. The menus are
 in the title bar there and on Linux; drag the window by the free room between them. On Linux you can turn that off under
 "Appearance" in Preferences. On a Mac the menus are at the top of the screen. The menu ResourceMon there has "About
-ResourceMon" and Preferences, which macOS calls Settings. Preferences are in the File menu too. The palette beside
-Preferences lists the themes.
+ResourceMon" and Preferences, which macOS calls Settings. Preferences are in the File menu too. In the title
+bar, the palette lists the themes, and the small gauge beside it has the style and the position of all gauges.
 
 ### Themes and colors
 

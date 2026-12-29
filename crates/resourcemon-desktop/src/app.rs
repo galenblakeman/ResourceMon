@@ -12,8 +12,8 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[cfg(target_os = "macos")]
 use crate::menu::Command;
 use eframe::egui::{
-    self, Align, Button, Frame, Key, KeyboardShortcut, Layout, MenuBar, Modifiers, Panel,
-    PopupCloseBehavior, Role, Stroke, Ui, Vec2, ViewportCommand, WidgetInfo,
+    self, Align, Button, Color32, Frame, Key, KeyboardShortcut, Layout, MenuBar, Modifiers,
+    Painter, Panel, PopupCloseBehavior, Pos2, Role, Stroke, Ui, Vec2, ViewportCommand, WidgetInfo,
     containers::menu::{MenuButton, MenuConfig},
     vec2,
 };
@@ -858,15 +858,14 @@ impl App {
             free[0] = ui.cursor().left();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.title.reserve(ui);
-                // The one menu of the column has it, and that row has no room.
+                // The row of the column has no room. Its one menu has the themes.
                 if !above && !narrow {
-                    let button = ui.add(Button::new("").min_size(Vec2::splat(28.0)));
-                    let name = tr("Preferences");
-                    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
-                    let ink = theme::palette(ui).text;
-                    pictures::general(ui.painter(), button.rect.center(), ink);
-                    open_preferences |= button.on_hover_text(name).clicked();
-                    self.theme_button(ui);
+                    self.title_menu(ui, tr("All gauges"), pictures::peak, |app, ui| {
+                        app.gauges_menu(ui, &mut chosen);
+                    });
+                    let theme = self.store.settings.theme.name();
+                    let theme = tf!("Theme: {name}", name = theme);
+                    self.title_menu(ui, &theme, pictures::palette, Self::theme_menu);
                 }
                 // The one menu of the column has it too.
                 let offer = self.updates.offer().filter(|_| above || !narrow);
@@ -1023,19 +1022,23 @@ impl App {
         ui.menu_button(tr("Help"), |ui| self.help_menu(ui, false));
     }
 
-    /// Opens the list of themes.
-    fn theme_button(&mut self, ui: &mut Ui) {
+    /// A button with a picture that opens a menu.
+    fn title_menu(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        picture: fn(&Painter, Pos2, Color32),
+        menu: impl FnOnce(&mut Self, &mut Ui),
+    ) {
         // The tour and arranging change settings until they end.
         let free = self.tour.is_none() && self.arranging.is_none();
         ui.add_enabled_ui(free, |ui| {
             let button = Button::new("").min_size(Vec2::splat(28.0));
-            let menu = |ui: &mut Ui| self.theme_menu(ui);
-            let (button, _) = MenuButton::from_button(button).ui(ui, menu);
-            let name = tf!("Theme: {name}", name = self.store.settings.theme.name());
-            button.widget_info(|| WidgetInfo::labeled(Role::Button, free, &name));
+            let (button, _) = MenuButton::from_button(button).ui(ui, |ui| menu(self, ui));
+            button.widget_info(|| WidgetInfo::labeled(Role::Button, free, name));
             let palette = theme::palette(ui);
             let ink = if free { palette.text } else { palette.weak };
-            pictures::palette(ui.painter(), button.rect.center(), ink);
+            picture(ui.painter(), button.rect.center(), ink);
             button.on_hover_text(name);
         });
     }
@@ -2765,7 +2768,7 @@ mod tests {
     }
 
     #[test]
-    fn a_button_beside_preferences_lists_the_themes() {
+    fn a_button_in_the_title_lists_the_themes() {
         for compact in [false, true] {
             let mut harness = harness(vec![full(0.0, vec![])]);
             let settings = &mut harness.state_mut().store.settings;
@@ -3589,19 +3592,29 @@ mod tests {
     }
 
     #[test]
-    fn one_click_in_the_title_opens_preferences() {
-        let mut harness = harness(vec![full(0.0, vec![])]);
-        harness.get_by_label("Preferences").click();
-        harness.run();
-        assert!(harness.state().preferences.is_some());
-        harness.get_by_label("Cancel").click();
-        harness.run();
+    fn a_button_in_the_title_changes_all_gauges() {
+        for compact in [false, true] {
+            let mut harness = harness(vec![full(0.0, vec![])]);
+            harness.state_mut().store.settings.compact = compact;
+            harness.run_steps(5);
+            assert!(harness.query_by_label("Preferences").is_none());
+            choose(&mut harness, &["All gauges", "Style", "Dials", "Bowl"]);
+            assert_eq!(harness.state().store.settings.gauges, Gauges::Bowl);
+            assert!(!egui::Popup::is_any_open(&harness.ctx));
+            choose(&mut harness, &["All gauges", "Position", "At the bottom"]);
+            let side = harness.state().store.settings.gauge_side;
+            assert_eq!(side, GaugeSide::Bottom);
+            choose(&mut harness, &["All gauges", "Arrange gauges"]);
+            assert!(harness.state().arranging.is_some());
+            assert!(!harness.state().store.settings.compact);
+        }
         // The column has no room for it.
+        let mut harness = harness(vec![full(0.0, vec![])]);
         let settings = &mut harness.state_mut().store.settings;
         settings.compact = true;
         settings.gauge_side = GaugeSide::Left;
         harness.run();
-        assert!(harness.query_by_label("Preferences").is_none());
+        assert!(harness.query_by_label("All gauges").is_none());
         harness.get_by_label("Menu");
     }
 

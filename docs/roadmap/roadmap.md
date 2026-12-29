@@ -48,7 +48,8 @@ A right click on the name or the free room in the title bar opens the menu of th
 on Windows and where the app draws its title on Linux. In the compact view it has "Full view" too. The menu of the system still opens
 with Alt+Space, and with a right click on the three buttons of the window.
 
-The palette beside Preferences lists the themes, with "Browse…" for their pictures. The narrow column has "Theme" in its one menu.
+The palette lists the themes, with "Browse…" for their pictures. The narrow column has "Theme" in its one menu. The small gauge
+beside the palette has what that menu has for all gauges. It took the place of the button for Preferences, which are in the File menu.
 A Mac has neither, as its menus are at the top of the screen. Nobody who speaks the other languages has read the new
 sentences of the guide.
 

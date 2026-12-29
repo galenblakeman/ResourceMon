@@ -190,6 +190,19 @@ impl App {
         }
     }
 
+    /// What there is for all gauges in a menu of its own.
+    pub fn gauges_menu(&mut self, ui: &mut Ui, compact: &mut bool) {
+        let mut after = self.store.settings.clone();
+        let browse = all_gauges(ui, &mut after, &theme::palette(ui).design, false);
+        if after != self.store.settings {
+            self.change_look(ui.ctx(), after);
+        }
+        if browse {
+            self.browse(ui.ctx(), Browse::Styles(None));
+        }
+        self.arrange_choice(ui, compact);
+    }
+
     /// The readings that have no gauge yet, as in Preferences.
     fn add_choice(&self, ui: &mut Ui, settings: &mut Settings, narrow: bool) {
         let drawn = settings.drawn(&self.devices);
@@ -429,19 +442,24 @@ fn theme_choices(ui: &mut Ui, settings: &mut Settings) -> bool {
 
 /// What there is to choose for the whole window.
 fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
-    let (design, narrow) = (&menu.design, menu.narrow);
-    let default = |name| tf!("{name} (theme default)", name = tr(name));
-    list(ui, narrow, tr("Theme"), |ui| {
+    list(ui, menu.narrow, tr("Theme"), |ui| {
         if theme_choices(ui, settings) {
             menu.browse = Some(Browse::Themes);
         }
     });
     ui.separator();
     ui.weak(tr("All gauges"));
+    if all_gauges(ui, settings, &menu.design, menu.narrow) {
+        menu.browse = Some(Browse::Styles(None));
+    }
+}
+
+/// The style and the position of all gauges. Returns whether to show the pictures of the styles.
+fn all_gauges(ui: &mut Ui, settings: &mut Settings, design: &Design, narrow: bool) -> bool {
+    let default = |name| tf!("{name} (theme default)", name = tr(name));
+    let mut browse = false;
     list(ui, narrow, tr("Style"), |ui| {
-        if chosen(ui, Button::new(tr("Browse…"))) {
-            menu.browse = Some(Browse::Styles(None));
-        }
+        browse = chosen(ui, Button::new(tr("Browse…")));
         // The way back after a gauge got a style of its own.
         let sync = ui.add(Check::new(&mut settings.sync_gauges, tr("Sync gauges")));
         let about = tr("All gauges have this style. Their own styles return when this is off.");
@@ -476,6 +494,7 @@ fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
             }
         }
     });
+    browse
 }
 
 /// Choices beside the menu, or below their name where there is no room beside it.

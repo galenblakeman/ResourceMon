@@ -3,6 +3,11 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## A brown chart in Studio 84 · 29 December 2026
+
+The chart of Studio 84 has a dark brown background and a bronze grid. The green ones clashed with its cream and tan window. The
+lines keep their colors.
+
 ## Without Chronos · 29 December 2026
 
 The gauge style Chronos is gone. Its dials were too fine for their size and suited no theme. No release had it. Copper has Geiger again,

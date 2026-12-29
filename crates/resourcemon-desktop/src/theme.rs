@@ -230,9 +230,9 @@ impl Palette {
                 };
                 let mut screen = Self::new(DARK, traces, false);
                 screen.design = finish.design;
-                screen.card = Color32::from_rgb(5, 30, 14);
-                screen.border = Color32::from_rgb(39, 90, 49);
-                screen.weak = Color32::from_rgb(189, 234, 185);
+                screen.card = Color32::from_rgb(28, 18, 10);
+                screen.border = Color32::from_rgb(92, 64, 38);
+                screen.weak = Color32::from_rgb(232, 208, 170);
                 screen.instrument_grid = true;
                 screen.precision_telemetry = false;
                 Arc::new(screen)

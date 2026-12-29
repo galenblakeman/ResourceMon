@@ -966,8 +966,26 @@ pub fn contrast_finish(colors: &ContrastColors) -> Finish {
     }
 }
 
+/// A list of all themes by their style. `choice` draws the name of one, beside its colors.
+pub fn list(ui: &mut egui::Ui, mut choice: impl FnMut(&mut egui::Ui, settings::Theme)) {
+    let mut row = |ui: &mut egui::Ui, theme| {
+        ui.horizontal(|ui| {
+            swatch(ui, theme);
+            choice(ui, theme);
+        });
+    };
+    row(ui, settings::Theme::System);
+    for (style, themes) in settings::Theme::grouped() {
+        ui.separator();
+        ui.weak(crate::lang::tr(style));
+        for theme in themes {
+            row(ui, theme);
+        }
+    }
+}
+
 /// A theme in small beside its name: its background, and its accent on it.
-pub fn swatch(ui: &mut egui::Ui, theme: settings::Theme) {
+fn swatch(ui: &mut egui::Ui, theme: settings::Theme) {
     let finish = finish(theme, ui.visuals().dark_mode);
     let (area, _) = ui.allocate_exact_size(Vec2::splat(14.0), egui::Sense::hover());
     let line = Stroke::new(1.0, palette(ui).weak);

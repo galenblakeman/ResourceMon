@@ -3358,7 +3358,7 @@ mod tests {
     #[test]
     fn preferences_apply_when_saved_and_not_when_cancelled() {
         let mut harness = harness(vec![full(0.0, vec![])]);
-        for (button, theme) in [("Cancel", Theme::System), ("Save", Theme::Copper)] {
+        for (button, theme) in [("Cancel", Theme::System), ("Save", Theme::Crystal)] {
             harness.get_by_label("File").click();
             harness.run();
             harness.get_by_label_contains("Preferences…").click();
@@ -3367,7 +3367,7 @@ mod tests {
                 .get_by_role_and_label(Role::Button, "Appearance")
                 .click();
             harness.run();
-            for (list, choice) in [("Theme", "Copper"), ("Chart palette", "High contrast")] {
+            for (list, choice) in [("Theme", "Crystal"), ("Chart palette", "High contrast")] {
                 harness.get_by_role_and_label(Role::ComboBox, list).click();
                 harness.run();
                 harness.get_by_label(choice).click();

@@ -17,7 +17,7 @@ use crate::{
     gallery::{Gallery, Outcome},
     lang::tr,
     preferences::{choose_theme, example, look_as_theme, looks_as_theme, show_styles},
-    settings::{GaugeSide, GaugeWidth, Gauges, MAX_GAUGES, Settings, Theme},
+    settings::{GaugeSide, GaugeWidth, Gauges, MAX_GAUGES, Settings},
     styles::Styles,
     tf, theme,
     widgets::{Check, chosen, dialog_open, expander},
@@ -423,12 +423,7 @@ fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
         }
         ui.separator();
         let mut theme = settings.theme;
-        for one in Theme::listed() {
-            ui.horizontal(|ui| {
-                theme::swatch(ui, one);
-                choice(ui, &mut theme, one, &one.name());
-            });
-        }
+        theme::list(ui, |ui, one| choice(ui, &mut theme, one, &one.name()));
         choose_theme(settings, theme, ui.visuals().dark_mode);
     });
     ui.separator();

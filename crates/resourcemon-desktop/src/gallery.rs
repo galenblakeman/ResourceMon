@@ -14,7 +14,7 @@ use crate::{
     finishes::{FINISHES, Finish, Form, Frames, Lines},
     gauges, instruments,
     lang::tr,
-    settings::{GaugeSide, GaugeWidth, Theme},
+    settings::{GaugeSide, GaugeWidth, Theme, ThemeStyle},
     theme::{self, Palette, lettering},
     widgets::{chip, tinted, told_to_close},
 };
@@ -26,16 +26,13 @@ const GAP: f32 = 14.0;
 const CARD: f32 = 150.0;
 const NAME: f32 = 26.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Filter {
     All,
     Light,
     Dark,
     Glass,
-    Classic,
-    Futuristic,
-    Space,
-    Retro,
+    Style(ThemeStyle),
 }
 
 impl Filter {
@@ -48,47 +45,7 @@ impl Filter {
             Self::Light => finish.light,
             Self::Dark => !finish.light,
             Self::Glass => finish.glass.is_some(),
-            Self::Classic | Self::Futuristic | Self::Space | Self::Retro => {
-                self == Self::style(theme)
-            }
-        }
-    }
-
-    /// The one group for how a theme looks, besides whether it is light, dark or glass.
-    fn style(theme: Theme) -> Self {
-        match theme {
-            Theme::System => Self::All,
-            Theme::Light
-            | Theme::Dark
-            | Theme::Candy
-            | Theme::Crystal
-            | Theme::Evergreen
-            | Theme::Gunmetal
-            | Theme::Midnight
-            | Theme::Porcelain
-            | Theme::Prism
-            | Theme::Sapphire
-            | Theme::Slate
-            | Theme::Wildberry => Self::Classic,
-            Theme::Airlock
-            | Theme::Helix
-            | Theme::Photon
-            | Theme::PolarVector
-            | Theme::PulseRibbons
-            | Theme::QuantumColumns
-            | Theme::Reactor
-            | Theme::Synapse
-            | Theme::VectorCells => Self::Futuristic,
-            Theme::Corona
-            | Theme::EventHorizon
-            | Theme::Orbital
-            | Theme::Singularity
-            | Theme::SolarStorm => Self::Space,
-            Theme::Copper
-            | Theme::Lcars
-            | Theme::Phosphor
-            | Theme::PhosphorAmber
-            | Theme::Studio84 => Self::Retro,
+            Self::Style(style) => theme.style() == Some(style),
         }
     }
 }
@@ -299,16 +256,15 @@ impl Gallery {
                 ui.horizontal_wrapped(|ui| {
                     // A chip that does not fit goes to the next line whole.
                     ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
-                    for (filter, name) in [
+                    let styles =
+                        ThemeStyle::ALL.map(|(style, name)| (Filter::Style(style), tr(name)));
+                    let filters = [
                         (Filter::All, tr("All")),
                         (Filter::Light, tr("Light")),
                         (Filter::Dark, tr("Dark")),
                         (Filter::Glass, tr("Glass")),
-                        (Filter::Classic, tr("Classic")),
-                        (Filter::Futuristic, tr("Futuristic")),
-                        (Filter::Space, tr("Space")),
-                        (Filter::Retro, tr("Retro")),
-                    ] {
+                    ];
+                    for (filter, name) in filters.into_iter().chain(styles) {
                         // Without the blur these are dark themes like the others.
                         if filter == Filter::Glass && !theme::glass_supported() {
                             continue;
@@ -328,7 +284,7 @@ impl Gallery {
             .inner_margin(Margin::symmetric(20, 4));
         CentralPanel::default().frame(frame).show(ui, |ui| {
             ScrollArea::vertical()
-                .id_salt(self.filter as u8)
+                .id_salt(self.filter)
                 .auto_shrink(false)
                 .show(ui, |ui| {
                     let themes = Theme::listed().into_iter();
@@ -607,15 +563,7 @@ mod tests {
         let glass: Vec<Theme> = shown(Filter::Glass).collect();
         let expected = [Theme::Crystal, Theme::Prism, Theme::Sapphire, Theme::Slate];
         assert_eq!(glass, expected);
-        let styles = [
-            Filter::Classic,
-            Filter::Futuristic,
-            Filter::Space,
-            Filter::Retro,
-        ];
-        for theme in Theme::ALL {
-            let homes = styles.iter().filter(|one| one.shows(theme)).count();
-            assert_eq!(homes, usize::from(theme != Theme::System), "{theme:?}");
-        }
+        let styles = ThemeStyle::ALL.map(|(style, _)| shown(Filter::Style(style)).count());
+        assert_eq!(styles, [12, 9, 5, 5]);
     }
 }

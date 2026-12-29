@@ -850,16 +850,13 @@ impl Preferences {
             }
             let mut chosen = draft.theme;
             select(ui, tr("Theme"), chosen.name(), |ui| {
-                for theme in Theme::listed() {
-                    ui.horizontal(|ui| {
-                        theme::swatch(ui, theme);
-                        let name = Button::selectable(chosen == theme, theme.name());
-                        if ui.add_sized(vec2(170.0, 24.0), name.truncate()).clicked() {
-                            chosen = theme;
-                            ui.close();
-                        }
-                    });
-                }
+                theme::list(ui, |ui, theme| {
+                    let name = Button::selectable(chosen == theme, theme.name());
+                    if ui.add_sized(vec2(170.0, 24.0), name.truncate()).clicked() {
+                        chosen = theme;
+                        ui.close();
+                    }
+                });
             });
             choose_theme(draft, chosen, ui.visuals().dark_mode);
         });

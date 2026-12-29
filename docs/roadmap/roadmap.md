@@ -125,7 +125,8 @@ Not done: zones for the styles that draw a history. Nobody who speaks the other 
 - The frame of a theme no longer turns red for memory, which stays almost full on many computers.
 - "Choose a theme" offers "With its chart palette and gauges" to whoever chose those apart from the theme. From Preferences
   its button says "Choose", because the theme is only used after "Save". The Glass group is hidden where there is no glass.
-- The lists of themes show each theme's background and accent beside its name.
+- The lists of themes show each theme's background and accent beside its name. Since 29 December 2026 they have a heading for
+  each style, as the lists of gauge styles do.
 
 ## Gauges beside the chart only · 28 December 2026
 
@@ -445,7 +446,7 @@ the themes themselves, with made-up readings and each theme's own gauge, palette
 colors of the theme. In high contrast it keeps the colors of the system, which was not looked at.
 Since 27 December 2026 it has tabs that show themes by their style, beside Light, Dark and Glass. Since 29 December 2026 the
 styles are Classic, Futuristic, Space and Retro, and each theme is in one of them, because most of Space was in Futuristic too and
-twelve themes were in none. `Filter::style` has the lists, and a theme without a style does not compile. System is only in "All".
+twelve themes were in none. `Theme::style` has the lists, and a theme without a style does not compile. System is only in "All".
 
 On the same day WinMon's named themes got designs too, but for Copper, which only got an accent of its own. Light and
 Dark got round buttons with a tint. See

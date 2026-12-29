@@ -124,6 +124,50 @@ impl Theme {
         themes
     }
 
+    /// Those of each style, in the same order. System has none, as it is one of two themes.
+    pub fn grouped() -> [(&'static str, Vec<Self>); 4] {
+        let themes = Self::listed();
+        ThemeStyle::ALL.map(|(style, name)| {
+            let own = themes.iter().filter(|one| one.style() == Some(style));
+            (name, own.copied().collect())
+        })
+    }
+
+    pub fn style(self) -> Option<ThemeStyle> {
+        Some(match self {
+            Self::System => return None,
+            Self::Light
+            | Self::Dark
+            | Self::Candy
+            | Self::Crystal
+            | Self::Evergreen
+            | Self::Gunmetal
+            | Self::Midnight
+            | Self::Porcelain
+            | Self::Prism
+            | Self::Sapphire
+            | Self::Slate
+            | Self::Wildberry => ThemeStyle::Classic,
+            Self::Airlock
+            | Self::Helix
+            | Self::Photon
+            | Self::PolarVector
+            | Self::PulseRibbons
+            | Self::QuantumColumns
+            | Self::Reactor
+            | Self::Synapse
+            | Self::VectorCells => ThemeStyle::Futuristic,
+            Self::Corona
+            | Self::EventHorizon
+            | Self::Orbital
+            | Self::Singularity
+            | Self::SolarStorm => ThemeStyle::Space,
+            Self::Copper | Self::Lcars | Self::Phosphor | Self::PhosphorAmber | Self::Studio84 => {
+                ThemeStyle::Retro
+            }
+        })
+    }
+
     pub fn name(self) -> String {
         match self {
             Self::Lcars => "LCARS".into(),
@@ -140,6 +184,24 @@ impl Theme {
             theme => tr(&format!("{theme:?}")).into(),
         }
     }
+}
+
+/// How a theme looks, besides whether it is light, dark or glass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ThemeStyle {
+    Classic,
+    Futuristic,
+    Space,
+    Retro,
+}
+
+impl ThemeStyle {
+    pub const ALL: [(Self, &str); 4] = [
+        (Self::Classic, mark("Classic")),
+        (Self::Futuristic, mark("Futuristic")),
+        (Self::Space, mark("Space")),
+        (Self::Retro, mark("Retro")),
+    ];
 }
 
 /// How settings say to follow the system.
@@ -1324,6 +1386,21 @@ mod tests {
         assert_eq!(names[3..6], ["Airlock", "Candy", "Copper"]);
         assert!(names[3..].is_sorted_by_key(|name| name.to_lowercase()));
         assert!(Theme::ALL.iter().all(|theme| names.contains(&theme.name())));
+    }
+
+    #[test]
+    fn every_theme_but_system_is_listed_once_by_its_style() {
+        let groups = Theme::grouped();
+        assert_eq!(groups[0].1[..3], [Theme::Light, Theme::Dark, Theme::Candy]);
+        let grouped: Vec<Theme> = groups.into_iter().flat_map(|(_, themes)| themes).collect();
+        assert_eq!(grouped.len(), Theme::ALL.len() - 1);
+        for theme in Theme::ALL {
+            assert_eq!(
+                grouped.contains(&theme),
+                theme != Theme::System,
+                "{theme:?}"
+            );
+        }
     }
 
     #[test]

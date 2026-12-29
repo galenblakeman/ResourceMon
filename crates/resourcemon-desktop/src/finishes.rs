@@ -496,7 +496,7 @@ pub static FINISHES: [Finish; 31] = [
         layers: Layers::BRUSHED,
         glass: None,
         design: Design {
-            gauges: Gauges::Geiger,
+            gauges: Gauges::SegmentedArc,
             side: GaugeSide::Both,
             lines: Lines {
                 guides: Guides::Dots,

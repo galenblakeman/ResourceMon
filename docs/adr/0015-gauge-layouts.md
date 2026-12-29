@@ -78,7 +78,7 @@ works in every theme. High contrast has the plain one.
 | Airlock | Both sides | Its large turbines fill the height |
 | Polar Vector | Both sides | Its segmented arcs frame the chart |
 | Studio 84 | Both sides | Its analog meters frame the chart |
-| Copper | Both sides | Its dials are instruments on a panel of brushed metal |
+| Copper | Both sides | Its segmented arcs are instruments on a panel of brushed metal |
 | Sapphire | Both sides | Its glass rings are high, and cost the chart no height there |
 | Helix | Right | Its rings are the highest style. In a column they cost the chart no height |
 | Phosphor, Phosphor Amber | Bottom | The status line of a terminal |

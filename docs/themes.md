@@ -80,7 +80,7 @@ the present from history, while each orbital gauge shows its recent trail, peak 
 | [![Studio 84](images/theme-studio84.png)](images/theme-studio84.png) **Studio 84** |  |
 
 **Phosphor** and **Phosphor Amber** put the gauges at the bottom, as the status line of a terminal, and fill the selected button with
-their green or amber. **Copper** puts sunken dials on brushed metal at both sides of the chart.
+their green or amber. **Copper** puts segmented arcs on brushed metal at both sides of the chart.
 
 **Studio 84** puts analog meters on both sides of a dark brown chart, like the smoked glass of an old receiver, with a cream background
 for the process table.

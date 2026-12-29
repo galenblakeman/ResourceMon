@@ -79,10 +79,11 @@ pub enum Theme {
     Reactor,
     Forge,
     Topograph,
+    Gravity,
 }
 
 impl Theme {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::System,
         Self::Light,
         Self::Dark,
@@ -117,6 +118,7 @@ impl Theme {
         Self::Reactor,
         Self::Forge,
         Self::Topograph,
+        Self::Gravity,
     ];
 
     /// In the order of a list: the plain ones, then the others by their names in the language of the window.
@@ -142,6 +144,7 @@ impl Theme {
             Self::Reactor => tr("REACTOR").into(),
             Self::Forge => tr("FORGE").into(),
             Self::Topograph => tr("TOPOGRAPH").into(),
+            Self::Gravity => tr("GRAVITY").into(),
             theme => tr(&format!("{theme:?}")).into(),
         }
     }
@@ -195,10 +198,11 @@ pub enum ChartPalette {
     Reactor,
     Forge,
     Topograph,
+    Gravity,
 }
 
 impl ChartPalette {
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 41] = [
         Self::Theme,
         Self::Classic,
         Self::Ocean,
@@ -239,6 +243,7 @@ impl ChartPalette {
         Self::Reactor,
         Self::Forge,
         Self::Topograph,
+        Self::Gravity,
     ];
 }
 
@@ -1337,6 +1342,7 @@ mod tests {
             Theme::Reactor,
             Theme::Forge,
             Theme::Topograph,
+            Theme::Gravity,
         ] {
             let (_folder, path) = folder();
             let mut store = Store::open(Some(path.clone()));

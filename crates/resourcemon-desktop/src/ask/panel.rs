@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::{
     Ask, Connection, Data, Provider,
-    chats::{self, Chat, MAX_TURNS, Turn},
+    chats::{self, Chat, MAX_TURNS, Saving, Turn},
     provider::Tokens,
     seen::{self, Seen},
     suggestions,
@@ -109,6 +109,7 @@ pub struct AskPanel {
     /// Earlier chats, once they are loaded.
     chats: Option<Vec<Chat>>,
     path: Option<PathBuf>,
+    saving: Saving,
     browsing: bool,
     clearing: bool,
 }
@@ -145,25 +146,35 @@ impl AskPanel {
 
     fn save(&mut self) {
         self.chats();
-        if let (Some(path), Some(chats)) = (&self.path, &self.chats)
-            && let Err(problem) = chats::save(path, chats)
-        {
-            self.problem = Some(problem);
+        if let (Some(path), Some(chats)) = (self.path.clone(), self.chats.clone()) {
+            self.saving.start(move || chats::save(&path, chats));
         }
     }
 
     fn start_over(&mut self, chat: Chat) {
         self.stop();
         self.chat = chat;
-        if let Some(path) = &self.path {
+        let mut problem = None;
+        if let Some(path) = &self.path
+            && !self.chat.turns.is_empty()
+        {
+            // Its readings may just be written.
+            problem = self.saving.wait();
             chats::load_readings(path, &mut self.chat);
         }
         self.sent = None;
         self.rule = None;
-        self.problem = None;
+        self.problem = problem;
         self.asking = false;
         self.browsing = false;
         self.focus = true;
+    }
+
+    /// Keeps what there is of an answer, and waits until it is saved.
+    pub fn close(&mut self) {
+        self.receive();
+        self.stop();
+        self.saving.wait();
     }
 
     pub fn stop(&mut self) {
@@ -206,15 +217,17 @@ impl AskPanel {
         let chat = self.chat.clone();
         chats::keep(self.chats(), &chat);
         self.save();
-        if let Some(path) = &self.path
-            && let Err(problem) = chats::save_readings(path, &chat)
-        {
-            self.problem = Some(problem);
+        if let Some(path) = self.path.clone() {
+            self.saving
+                .start(move || chats::save_readings(&path, &chat));
         }
     }
 
     /// Takes in what came since the last time, also while the panel is closed.
     pub fn receive(&mut self) {
+        if let Some(problem) = self.saving.problem() {
+            self.problem = Some(problem);
+        }
         while let Some((same, talk)) = &self.talk {
             let event = match talk.events.try_recv() {
                 Ok(event) => event,
@@ -1045,6 +1058,9 @@ mod tests {
         harness.run_steps(3);
         harness.get_by_label("Delete").click();
         harness.run_steps(3);
+        let panel = &mut harness.state_mut().panel;
+        panel.problem = panel.problem.take().or(panel.saving.wait());
+        harness.run_steps(1);
         harness.get_by_label("There are no earlier chats.");
         harness.get_by_label_contains("still on this computer");
     }

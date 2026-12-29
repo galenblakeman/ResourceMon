@@ -1071,7 +1071,7 @@ impl<'a> Chart<'a> {
             _ if peak <= 0.0 => 1e6,
             _ => scale(peak),
         };
-        let value = |part| format::short(usage_text(key, Some(top * f64::from(part))));
+        let value = |part| format::short(format::usage_text(key, Some(top * f64::from(part))));
         let before = plot.area;
         plot.make_room(QUARTERS.map(value));
         // The parts were made for the whole width.
@@ -1351,7 +1351,7 @@ impl<'a> Chart<'a> {
                 named
                     .chain([rest])
                     .map(|(color, name, value)| {
-                        (color, name, usage_text(key, known.then_some(value)))
+                        (color, name, format::usage_text(key, known.then_some(value)))
                     })
                     .collect()
             }
@@ -1944,16 +1944,6 @@ fn shortened(name: &str) -> String {
     }
     let start: String = name.chars().take(27).collect();
     format!("{}…", start.trim_end())
-}
-
-/// A reading of a process as text.
-pub fn usage_text(key: SortKey, value: Option<f64>) -> String {
-    match key {
-        SortKey::Cpu | SortKey::Gpu => format::percent(value.map(|value| value as f32)),
-        SortKey::Memory | SortKey::GpuMemory => format::bytes(value.map(|value| value as u64)),
-        SortKey::Io | SortKey::Network => format::rate(value),
-        _ => value.map_or(format::MISSING.into(), |value| format::count(value as u64)),
-    }
 }
 
 /// The highest and the lowest reading of each `width` seconds, both at the middle of their times. `None` if the

@@ -670,11 +670,7 @@ impl<'a> Step<'a> {
             now - since + self.interval >= f64::from(seconds) - self.interval / 2.0
         };
         match self.level(value) {
-            Level::Unknown => {
-                run.holding = None;
-                run.clear = None;
-            }
-            Level::Near => {
+            Level::Unknown | Level::Near => {
                 run.holding = None;
                 run.clear = None;
             }

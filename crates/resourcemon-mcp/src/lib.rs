@@ -567,12 +567,11 @@ where
             top: 0,
         };
         let live = self.live.snapshot().await?;
-        let query = ProcessQuery {
+        let mut query = ProcessQuery {
             filter,
-            sort,
-            descending: !matches!(sort, SortKey::Name | SortKey::Pid),
             ..Default::default()
         };
+        query.set_sort(sort);
         let mut value = report::processes(live.system.time, list(&live), &query, page);
         report::explain_traffic(&mut value, list(&live), resourcemon_collectors::no_traffic);
         Ok(value)
@@ -649,12 +648,10 @@ where
             state: state.as_deref(),
             workers: asked.include_workers.unwrap_or(true),
         };
-        let services = resourcemon_collectors::services();
-        let services = services.ok_or(if cfg!(target_os = "macos") {
-            "The jobs of launchd could not be read."
-        } else {
-            "The services of this system could not be read."
-        })?;
+        // Can take seconds on Linux, and other requests must not wait for them.
+        let services = tokio::task::spawn_blocking(resourcemon_collectors::services).await;
+        let services = services.map_err(|error| error.to_string())?;
+        let services = services.ok_or(report::NO_SERVICES)?;
         let live = self.live.snapshot().await?;
         report::services(live.system.time, &services, list(&live), &asked, page)
     }
@@ -785,19 +782,21 @@ where
         let _permit = permit(&self.recording)?;
         let (last, range) = self.live.collect(seconds, |_, _| ()).await?;
         let devices = Devices::new(&self.monitoring(), &last.system);
-        self.live
-            .recent(|recent| {
-                recent::save(
-                    &recent.history,
-                    range,
-                    (measure, &devices),
-                    &last.info,
-                    INTERVAL,
-                    &path,
-                    resourcemon_collectors::events,
-                )
-            })
-            .map(report::now)
+        let history = self.live.recent(|recent| recent.history.clone());
+        // Reads logs and waits for the disk, and other requests must not wait for them.
+        let save = move || {
+            recent::save(
+                &history,
+                range,
+                (measure, &devices),
+                &last.info,
+                INTERVAL,
+                &path,
+                resourcemon_collectors::events,
+            )
+        };
+        let saved = tokio::task::spawn_blocking(save).await;
+        saved.map_err(|error| error.to_string())?.map(report::now)
     }
 
     async fn start_watch(&self, asked: StartWatch) -> Result<Value, String> {
@@ -985,7 +984,7 @@ where
         // Reads many files, and other requests must not wait for them.
         let startup = tokio::task::spawn_blocking(resourcemon_collectors::startup).await;
         let startup = startup.map_err(|error| error.to_string())?;
-        let startup = startup.ok_or("ResourceMon cannot list these on this system yet.")?;
+        let startup = startup.ok_or(report::NO_STARTUP)?;
         Ok(report::startup(&startup, &filter, windows_tasks, page))
     }
 
@@ -1085,7 +1084,8 @@ where
             None => self.saved()?.captures(),
         };
         Ok(report::now(report::incidents(
-            &captures::list(&folder)?,
+            // One more than can be asked for tells whether there are more.
+            &captures::list(&folder, captures::KEPT + 1)?,
             limit,
         )))
     }

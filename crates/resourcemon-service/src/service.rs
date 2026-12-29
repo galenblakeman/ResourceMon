@@ -216,7 +216,14 @@ fn work(stop: &Stop) -> Result<(), String> {
         Record::new(storage)
     });
     let every = if options.record { RECORD } else { FORGET };
-    let sampler = Sampler::start(every, || Machine(SystemCollector::new().ok()), || {});
+    let new = || {
+        Machine(
+            SystemCollector::new()
+                .ok()
+                .map(SystemCollector::without_programs),
+        )
+    };
+    let sampler = Sampler::start(every, new, || {});
     let sampler = sampler.map_err(|error| error.to_string())?;
     let ended = publish_until(stop, PUBLISH, || {
         let mut live = sources.read(began);

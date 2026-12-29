@@ -4,6 +4,7 @@ use std::{
     collections::VecDeque,
     fs, io,
     path::{Path, PathBuf},
+    process,
     sync::{
         Arc,
         mpsc::{self, Receiver, SyncSender},
@@ -34,7 +35,7 @@ pub const EXTENSION: &str = "rmincident";
 const BEFORE: f64 = 30.0;
 const AFTER: f64 = 15.0;
 /// Automatic incidents that are kept. Those that the user saved are never deleted.
-const KEPT: usize = 200;
+pub const KEPT: usize = 200;
 const AUTOMATIC: &str = "capture-";
 /// Those that someone asked to watch for. They are never deleted.
 const WATCHED: &str = "watch-";
@@ -183,7 +184,8 @@ impl Captures {
             if let Some(folder) = self.folder.as_ref().filter(|_| !fired.rule.alert_only) {
                 let stamp = format::stamp(sample.time.unwrap_or_else(SystemTime::now));
                 let prefix = if self.on_request { WATCHED } else { AUTOMATIC };
-                let name = format!("{prefix}{stamp}-{number}.{EXTENSION}");
+                // Another program can notice the same in the same second.
+                let name = format!("{prefix}{stamp}-{}-{number}.{EXTENSION}", process::id());
                 self.pending.push(Pending {
                     number,
                     header: Header {
@@ -412,10 +414,10 @@ pub fn import(file: &Path, folder: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// What the newest incident files are about. Files that cannot be read are left out.
-pub fn list(folder: &Path) -> Result<Vec<Incident>, String> {
+/// What the newest incident files are about, `most` of them. Files that cannot be read are left out.
+pub fn list(folder: &Path, most: usize) -> Result<Vec<Incident>, String> {
     let files = files(folder).map_err(|error| error.to_string())?;
-    let incidents = files.into_iter().take(KEPT).filter_map(|(time, path)| {
+    let incidents = files.into_iter().take(most).filter_map(|(time, path)| {
         let header = Header::open(&path)
             .inspect_err(|error| tracing::warn!("{}: {error}", path.display()))
             .ok()?;
@@ -817,7 +819,7 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(captures.marks().len(), 1);
-        let incidents = list(captures.folder.as_ref().unwrap()).unwrap();
+        let incidents = list(captures.folder.as_ref().unwrap(), KEPT).unwrap();
         assert_eq!(incidents.len(), 1);
         assert!(incidents[0].reason.starts_with("CPU above 90% for 10 s"));
         let recording = Recording::open(&incidents[0].path).unwrap();
@@ -840,7 +842,10 @@ mod tests {
         captures.observe(&sample, None, &info, &Devices::default(), &settings);
         history.push(sample, SECOND);
         captures.close(&history);
-        assert_eq!(list(&folder.path().join("captures")).unwrap().len(), 1);
+        assert_eq!(
+            list(&folder.path().join("captures"), KEPT).unwrap().len(),
+            1
+        );
     }
 
     #[test]
@@ -858,7 +863,7 @@ mod tests {
             history.push(sample, SECOND);
         }
         captures.close(&history);
-        let incidents = list(captures.folder.as_ref().unwrap()).unwrap();
+        let incidents = list(captures.folder.as_ref().unwrap(), KEPT).unwrap();
         let recording = Recording::open(&incidents[0].path).unwrap();
         let first = recording.samples[0].elapsed;
         assert_eq!((first, recording.header.moment), (19.0, Some(19.0)));
@@ -980,7 +985,12 @@ mod tests {
         assert_eq!(files(folder.path()).unwrap().len(), 2);
         assert!(files(&folder.path().join("none")).unwrap().is_empty());
         // None of them is a real recording.
-        assert!(list(folder.path()).unwrap().is_empty());
+        assert!(list(folder.path(), KEPT).unwrap().is_empty());
+        for number in 0..3 {
+            let path = folder.path().join(format!("{number}.{EXTENSION}"));
+            Header::default().save(&path, &[]).unwrap();
+        }
+        assert_eq!(list(folder.path(), KEPT).unwrap().len(), 3);
     }
 
     #[test]

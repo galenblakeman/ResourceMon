@@ -7,7 +7,7 @@ use std::{
     fs,
     io::{self, IsTerminal},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic},
     time::Duration,
 };
 
@@ -184,13 +184,6 @@ enum Tab {
     Hardware,
 }
 
-/// Why there are none to list.
-pub const NO_SERVICES: &str = if cfg!(target_os = "macos") {
-    "The jobs of launchd could not be read."
-} else {
-    "The services of this system could not be read."
-};
-
 impl Tab {
     const ALL: [(Self, &str); 5] = [
         (Self::Processes, "Processes"),
@@ -319,8 +312,15 @@ pub fn run(chosen: &Watch) -> Result<String, String> {
     let create = || SystemCollector::new().expect("this operating system is not supported");
     let sampler = Sampler::start(INTERVAL, create, || {}).map_err(|error| error.to_string())?;
     // This also gives the terminal back after a panic.
+    let stopped = crate::stopped().map_err(|error| error.to_string())?;
     let mut terminal = ratatui::try_init().map_err(|error| error.to_string())?;
-    let ended = monitor.run(&mut terminal, &sampler, next_event);
+    let ended = monitor.run(&mut terminal, &sampler, || {
+        // So that the terminal and the recording are left in order.
+        if stopped.load(atomic::Ordering::Relaxed) {
+            return Err(io::Error::other("The monitor was stopped."));
+        }
+        next_event()
+    });
     ratatui::restore();
     monitor.stop_recording();
     let file = file.filter(|_| !chosen.no_save);
@@ -498,8 +498,7 @@ impl Monitor {
             match monitor.tab {
                 Tab::Processes => {
                     let key = report::sort_key(sort)?;
-                    monitor.query.sort = key;
-                    monitor.query.descending = !matches!(key, SortKey::Name | SortKey::Pid);
+                    monitor.query.set_sort(key);
                 }
                 Tab::Services => monitor.service_sort = place(&SERVICE_SORTS)?,
                 Tab::Usage => monitor.usage_sort = place(&USAGE_SORTS)?,
@@ -819,7 +818,7 @@ impl Monitor {
             cells.extend(
                 SORTS[..8]
                     .iter()
-                    .map(|(_, key)| amount(*key, key.value(&row.usage))),
+                    .map(|(_, key)| format::usage_text(*key, key.value(&row.usage))),
             );
             Entry {
                 id: if grouped {
@@ -904,22 +903,42 @@ impl Monitor {
     fn past(&self) -> Result<List, String> {
         let sample = self.shown().ok_or("Nothing was recorded then.")?;
         let filter = self.filters[Tab::Processes as usize].trim().to_lowercase();
+        let tab = Tab::Processes as usize;
+        let (only_pinned, only_apps) = (self.pinned_only[tab], self.apps_only[tab]);
+        let pinned = |app: &resourcemon_core::App| self.query.pinned.contains(&app.name);
         let mut apps: Vec<_> = sample.apps.top.iter().collect();
-        apps.retain(|app| app.name.to_lowercase().contains(&filter));
+        apps.retain(|app| {
+            app.name.to_lowercase().contains(&filter)
+                && (!only_pinned || pinned(app))
+                // Where windows are not known, all programs stay, as in the other lists.
+                && (!only_apps
+                    || self.windowed.is_empty()
+                    || self.windowed.contains(&text::clean(&app.name)))
+        });
         let value = |app: &resourcemon_core::App| app.value(self.query.sort).unwrap_or(-1.0);
         if self.query.sort == SortKey::Name {
             apps.sort_by_cached_key(|app| app.name.to_lowercase());
         } else {
-            apps.sort_by(|a, b| value(b).total_cmp(&value(a)));
+            apps.sort_by(|a, b| value(a).total_cmp(&value(b)));
+        }
+        if self.query.descending {
+            apps.reverse();
+        }
+        apps.sort_by_key(|app| !pinned(app));
+        if self.tops[tab] > 0 && filter.is_empty() {
+            apps.truncate(apps.partition_point(|app| pinned(app)) + self.tops[tab]);
         }
         let rows = apps.into_iter().map(|app| {
             let mut name = text::clean(&app.name);
+            if pinned(app) {
+                name.insert_str(0, "* ");
+            }
             if app.processes > 1 {
                 name += &format!(" ×{}", app.processes);
             }
             let values = SORTS[..8]
                 .iter()
-                .map(|(_, key)| amount(*key, app.value(*key)));
+                .map(|(_, key)| format::usage_text(*key, app.value(*key)));
             Entry {
                 id: app.name.to_string(),
                 program: Some(app.name.clone()),
@@ -929,6 +948,12 @@ impl Monitor {
         let rows = rows.collect();
         let mut list = self.process_list(rows, true, String::new());
         list.note = "The busiest programs then. Others were not kept.".into();
+        if only_apps {
+            list.note += " Only apps.";
+        }
+        if only_pinned {
+            list.note += " Only pinned.";
+        }
         Ok(list)
     }
 
@@ -938,7 +963,7 @@ impl Monitor {
 
     fn services(&self) -> Result<List, String> {
         let lists = self.lists()?;
-        let services = lists.services.ok_or(NO_SERVICES)?;
+        let services = lists.services.ok_or(report::NO_SERVICES)?;
         let asked = report::Services {
             sort: SERVICE_SORTS[self.service_sort],
             filter: &self.filters[Tab::Services as usize],
@@ -1014,7 +1039,8 @@ impl Monitor {
                 let values = [counts[0], counts[1], receive, send, received, sent];
                 let entry = Entry {
                     id: cells[0].clone(),
-                    program: Some(cells[0].as_str().into()),
+                    // Whole, because it is compared with the names of processes.
+                    program: name.map(Into::into),
                     cells,
                 };
                 (values, entry)
@@ -1277,9 +1303,12 @@ impl Monitor {
             ' ' => {
                 if self.paused.take().is_none() {
                     self.pause(0);
-                } else if let Some(newest) = self.waiting.take() {
-                    self.latest = Some(newest);
-                    self.read();
+                } else {
+                    self.recent.history.hold(None);
+                    if let Some(newest) = self.waiting.take() {
+                        self.latest = Some(newest);
+                        self.read();
+                    }
                 }
             }
             '[' => self.pause(-1),
@@ -1405,6 +1434,8 @@ impl Monitor {
             .history
             .step(at, steps)
             .map_or(at, |sample| sample.elapsed);
+        // Otherwise a long pause would lose what it shows.
+        self.recent.history.hold(Some(at - HISTORY.as_secs_f64()));
         match &mut self.paused {
             Some(paused) => paused.at = at,
             None => {
@@ -1990,15 +2021,6 @@ fn gauge(share: Option<f64>, width: usize) -> String {
     format!("{}{}", "█".repeat(full), "░".repeat(empty))
 }
 
-fn amount(key: SortKey, value: Option<f64>) -> String {
-    match key {
-        SortKey::Cpu | SortKey::Gpu => format::percent(value.map(|value| value as f32)),
-        SortKey::Memory | SortKey::GpuMemory => format::bytes(value.map(|value| value as u64)),
-        SortKey::Io | SortKey::Network => format::rate(value),
-        _ => value.map_or(format::MISSING.into(), |value| format::count(value as u64)),
-    }
-}
-
 fn without_number(head: &str) -> &str {
     head.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ')
 }
@@ -2433,7 +2455,10 @@ mod tests {
         assert_eq!(monitor.list.rows[0].cells[0], "p3");
         assert!(screen(&mut monitor, 100, 30).contains("PAUSED"));
         monitor.key(KeyEvent::from(KeyCode::F(2)));
-        assert!(monitor.list.note.contains(NO_SERVICES), "none were kept");
+        assert!(
+            monitor.list.note.contains(report::NO_SERVICES),
+            "none were kept"
+        );
         monitor.key(KeyEvent::from(KeyCode::F(4)));
         let names: Vec<_> = monitor.list.rows.iter().map(|row| &row.cells[0]).collect();
         assert_eq!(names, ["p1", "p2", "p3"], "until then");
@@ -2443,11 +2468,43 @@ mod tests {
         for second in 7..=90 {
             monitor.observe(snapshot(second, Vec::new()));
         }
+        press(&mut monitor, " ");
+        for second in 91..=90 + 2 * HISTORY.as_secs() as u32 {
+            monitor.observe(snapshot(second, Vec::new()));
+        }
+        assert_eq!(monitor.shown().unwrap().elapsed, 90.0, "also a long one");
         let minute = |code| KeyEvent::new(code, KeyModifiers::ALT);
         monitor.key(minute(KeyCode::Left));
         assert_eq!(monitor.shown().unwrap().elapsed, 30.0);
         monitor.key(minute(KeyCode::Right));
         assert_eq!(monitor.shown().unwrap().elapsed, 90.0);
+    }
+
+    #[test]
+    fn a_past_list_keeps_the_choices_of_the_present_one() {
+        let mut monitor = monitor(&Watch::default());
+        let processes = [("a", 5.0), ("b", 3.0), ("c", 1.0)];
+        let processes = processes.iter().zip(1..);
+        let processes = processes.map(|((name, cpu), pid)| process(pid, name, *cpu));
+        monitor.observe(snapshot(1, processes.collect()));
+        monitor.observe(snapshot(2, Vec::new()));
+        let names = |monitor: &Monitor| -> Vec<String> {
+            let rows = monitor.list.rows.iter();
+            rows.map(|row| row.cells[0].clone()).collect()
+        };
+        press(&mut monitor, "[");
+        assert_eq!(names(&monitor), ["a", "b", "c"]);
+        press(&mut monitor, "1");
+        assert_eq!(names(&monitor), ["c", "b", "a"]);
+        monitor.query.pinned.insert("b".into());
+        monitor.tops[0] = 1;
+        monitor.refresh();
+        assert_eq!(names(&monitor), ["* b", "c"]);
+        press(&mut monitor, "n");
+        assert_eq!(names(&monitor), ["* b"]);
+        monitor.windowed.insert("a".into());
+        press(&mut monitor, "na");
+        assert_eq!(names(&monitor), ["a"]);
     }
 
     #[test]

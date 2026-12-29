@@ -19,13 +19,13 @@ use resourcemon_core::{
     Startup, StartupApp, SystemInfo, SystemSample, TRAFFIC_SPAN, TRAFFIC_STEP, Traffic, Usage,
     UsageMeter, UsageTotals, Used, by_program, service_groups,
 };
-use resourcemon_monitor::{dates, measures};
+use resourcemon_monitor::{captures, dates, measures};
 use resourcemon_storage::{Reader, USAGE_DAYS};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     background::Task,
-    chart::{Titles, usage_text},
+    chart::Titles,
     dialog, format, pictures,
     processes::{Recent, branch, on_selection, open_location, pin, small_chart},
     resources::Resource,
@@ -232,7 +232,7 @@ pub struct Recorded<'a> {
 /// What the lists held when one sample was taken.
 struct Past {
     /// The list, the sample and the choices above the list.
-    about: (Tab, f64, Option<&'static str>, bool, u32),
+    about: (Tab, f64, f64, Option<&'static str>, bool, u32),
     /// `None` if it was not kept.
     found: Option<(Vec<Item>, String)>,
 }
@@ -480,6 +480,8 @@ impl Activity {
             list.page.pinned_only = false;
             list.page.apps_only = false;
             list.page.wanted = Some(name.to_owned());
+            // It may be too new for what was read before.
+            list.start_again();
         }
     }
 
@@ -587,6 +589,7 @@ impl Activity {
         let about = (
             tab,
             recorded.sample.elapsed,
+            recorded.seconds,
             self.state,
             self.workers,
             self.live_minutes(),
@@ -1515,14 +1518,11 @@ impl ListPage {
             .filter(|item| !self.pinned_only || self.is_pinned(item))
             .filter(|item| !self.apps_only || item.windowed)
             .collect();
-        shown.sort_by(|a, b| {
-            let by_name = || a.name.to_lowercase().cmp(&b.name.to_lowercase());
-            let Some(column) = self.sorted() else {
-                return by_name();
-            };
+        shown.sort_by_cached_key(|item| item.name.to_lowercase());
+        if let Some(column) = self.sorted() {
             let order = |item: &Item| item.cells.get(column).map_or(-1.0, |cell| cell.order);
-            order(b).total_cmp(&order(a)).then_with(by_name)
-        });
+            shown.sort_by(|a, b| order(b).total_cmp(&order(a)));
+        }
         shown.sort_by_cached_key(|item| !self.is_pinned(item));
         if top > 0 {
             shown.truncate(shown.partition_point(|item| self.is_pinned(item)) + top);
@@ -1869,6 +1869,7 @@ impl ListPage {
             _ => None,
         };
         if let Some((metric, name)) = watched
+            && captures::is_measured(metric)
             && ui.button(tr("Add auto capture rule")).clicked()
         {
             event = Some(Event::Watch(metric, name));
@@ -2536,7 +2537,7 @@ fn service(group: &ServiceGroup, processes: &[ProcessSample], recent: Option<&Re
     let of = |usage: &Usage| {
         [SortKey::Cpu, SortKey::Memory, SortKey::Io].map(|key| {
             let value = key.value(usage);
-            let text = usage_text(key, value);
+            let text = format::usage_text(key, value);
             let order = value.unwrap_or(-1.0);
             Cell { text, order }
         })
@@ -3532,6 +3533,20 @@ mod tests {
             assert!(found > 0, "{tab:?} at {second}: no {text:?}");
         }
         drop(harness);
+        // The time that is added up can change while the moment stays.
+        let ctx = egui::Context::default();
+        for seconds in [60.0, 30.0] {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let recorded = Recorded {
+                    history: &history,
+                    sample: history.nearest(100.0).unwrap(),
+                    seconds,
+                };
+                activity.show_past(ui, Tab::Usage, recorded, &around, 0, &mut icons);
+            });
+            output.textures_delta.clear();
+            assert_eq!(activity.past.as_ref().unwrap().about.2, seconds);
+        }
         assert!(
             !activity.services.page.recorded,
             "live lists are not affected"

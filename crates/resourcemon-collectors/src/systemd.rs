@@ -12,7 +12,7 @@ use std::{
 
 use resourcemon_core::{EXITED, FAILED, ProcessKey, RUNNING, STOPPED, Service, StartMode};
 
-use crate::{ServiceAction, run::run};
+use crate::{ServiceAction, linux_processes::parent_of, run::run};
 
 /// Reading how services start takes systemd about a second, and it rarely changes.
 const INSTALLED_AGE: Duration = Duration::from_secs(600);
@@ -201,12 +201,6 @@ fn service_of(cgroup: &str) -> Option<&str> {
     unit.ends_with(".service").then_some(unit)
 }
 
-/// From `/proc/<pid>/stat`. The name before it can contain spaces and parentheses.
-fn parent(stat: &str) -> Option<u32> {
-    let (_, rest) = stat.rsplit_once(')')?;
-    rest.split_whitespace().nth(1)?.parse().ok()
-}
-
 /// The main process of each service: the first that no other process of the service started.
 fn hosts() -> HashMap<String, u32> {
     let mut members: HashMap<String, Vec<u32>> = HashMap::new();
@@ -222,10 +216,10 @@ fn hosts() -> HashMap<String, u32> {
             members.entry(service.to_owned()).or_default().push(pid);
         }
     }
-    let parent = |pid: u32| parent(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?);
     let hosts = members.into_iter().filter_map(|(service, mut pids)| {
         pids.sort_unstable();
-        let first = |pid: &&u32| parent(**pid).is_some_and(|by| pids.binary_search(&by).is_err());
+        let first =
+            |pid: &&u32| parent_of(**pid).is_some_and(|by| pids.binary_search(&by).is_err());
         let host = pids.iter().find(first).copied()?;
         Some((service, host))
     });
@@ -374,8 +368,6 @@ strange.service   new      -
         ] {
             assert_eq!(service_of(cgroup), service, "{cgroup}");
         }
-        assert_eq!(parent("12 (a) b (c)) S 7 12 12 0"), Some(7));
-        assert_eq!(parent("12"), None);
     }
 
     /// None of these reaches systemd.

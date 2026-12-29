@@ -33,6 +33,23 @@ const MAX_LOGS: usize = 8;
 /// How many disks can be shown.
 const MAX_DISKS: usize = 4;
 
+/// Replaces a file in one step, so that a crash or a power cut leaves either the old one or the new one.
+pub fn replace(path: &Path, write: impl FnOnce(&File) -> io::Result<()>) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".tmp");
+    let temporary = path.with_file_name(name);
+    let written = File::create(&temporary)
+        .and_then(|file| write(&file).and_then(|()| file.sync_all()))
+        .and_then(|()| std::fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
 /// What a recording is about.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -98,22 +115,7 @@ impl Header {
 
     /// Saves an incident. The file at `path` is replaced only once the new one is complete.
     pub fn save(&self, path: &Path, samples: &[SystemSample]) -> io::Result<()> {
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        let mut name = path.file_name().unwrap_or_default().to_owned();
-        name.push(".tmp");
-        let temporary = path.with_file_name(name);
-        let written = File::create(&temporary)
-            .and_then(|file| {
-                self.write(BufWriter::new(&file), samples)?;
-                file.sync_all()
-            })
-            .and_then(|()| std::fs::rename(&temporary, path));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&temporary);
-        }
-        written
+        replace(path, |file| self.write(BufWriter::new(file), samples))
     }
 
     /// Reads only what an incident file is about.

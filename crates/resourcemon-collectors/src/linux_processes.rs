@@ -3,12 +3,12 @@
 
 use std::{
     collections::HashMap,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs::{self, File},
     io::Read,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 use resourcemon_core::{ProcessKey, ProcessSample, Program, Usage};
@@ -19,10 +19,25 @@ use crate::{linux::processor_ticks, platform::whole_name};
 /// Set for the threads of the kernel, in `include/linux/sched.h`.
 const KERNEL_THREAD: u64 = 0x0020_0000;
 
+/// When a process started, in seconds since 1970, as in its key.
+fn started(stat: &Stat) -> u64 {
+    /// Read once, because it moves when the clock is set, and processes are known by their start.
+    static BOOT: OnceLock<u64> = OnceLock::new();
+    let boot = *BOOT.get_or_init(|| System::boot_time().unwrap_or(0));
+    (stat.started / rustix::param::clock_ticks_per_second().max(1)).saturating_add(boot)
+}
+
+/// When the process that has this ID now started. `sysinfo` would answer by the present clock.
+pub fn start_of(pid: u32) -> Option<u64> {
+    parse(&fs::read(format!("/proc/{pid}/stat")).ok()?).map(|stat| started(&stat))
+}
+
+/// The process that started another one.
+pub fn parent_of(pid: u32) -> Option<u32> {
+    parse(&fs::read(format!("/proc/{pid}/stat")).ok()?)?.parent
+}
+
 pub struct Processes {
-    /// In seconds since 1970. Read once, because it moves when the clock is set, and processes are known by their start.
-    boot: u64,
-    ticks_per_second: u64,
     /// The bytes in a page of memory.
     page: u64,
     /// Of all processors together, at the last pass.
@@ -36,6 +51,8 @@ pub struct Processes {
 /// What is remembered of a process until the next pass.
 struct Known {
     name: Arc<str>,
+    /// As the kernel has it, which changes when it goes on as another program.
+    comm: OsString,
     /// `None` if its file is hidden.
     program: Option<Arc<Program>>,
     ticks: u64,
@@ -46,8 +63,6 @@ struct Known {
 impl Processes {
     pub fn new() -> Self {
         Self {
-            boot: System::boot_time().unwrap_or(0),
-            ticks_per_second: rustix::param::clock_ticks_per_second().max(1),
             page: rustix::param::page_size() as u64,
             total: None,
             known: HashMap::new(),
@@ -78,7 +93,7 @@ impl Processes {
             };
             let key = ProcessKey {
                 pid,
-                started: (stat.started / self.ticks_per_second).saturating_add(self.boot),
+                started: started(&stat),
             };
             let old = last.remove(&key);
             let cpu = old.as_ref().zip(passed).map(|(old, passed)| {
@@ -102,12 +117,19 @@ impl Processes {
             let (name, program) = match old {
                 Some(Known {
                     name,
+                    comm,
                     program: Some(program),
                     ..
-                }) => (name, Some(program)),
+                }) if comm == stat.name => (name, Some(program)),
                 old => {
                     let file = (!stat.kernel).then(|| program_file(pid)).flatten();
-                    // A process can change its name at any time, and the kernel's threads do. It keeps the first.
+                    // A process can change its name at any time, and the kernel's threads do. It keeps the first, unless
+                    // it runs another program now.
+                    let old = old.filter(|old| match (&old.program, &file) {
+                        (Some(program), Some(file)) => file.to_string_lossy() == *program.path,
+                        _ => true,
+                    });
+                    let before = old.as_ref().and_then(|old| old.program.clone());
                     let name = old.map_or_else(
                         || {
                             let name = whole_name(&stat.name, file.as_deref());
@@ -115,11 +137,11 @@ impl Processes {
                         },
                         |old| old.name,
                     );
-                    let program = file.map(|file| {
-                        Arc::new(Program {
-                            path: file.to_string_lossy().into(),
+                    let program = before.or_else(|| {
+                        Some(Arc::new(Program {
+                            path: file?.to_string_lossy().into(),
                             ..Default::default()
-                        })
+                        }))
                     });
                     (name, program)
                 }
@@ -128,6 +150,7 @@ impl Processes {
                 key,
                 Known {
                     name: name.clone(),
+                    comm: stat.name,
                     program: program.clone(),
                     ticks: stat.ticks,
                     files,
@@ -172,7 +195,7 @@ fn program_file(pid: u32) -> Option<PathBuf> {
 }
 
 struct Stat {
-    name: std::ffi::OsString,
+    name: OsString,
     parent: Option<u32>,
     kernel: bool,
     /// Of processor time, in programs and in the kernel.
@@ -270,6 +293,45 @@ mod tests {
             cancelled_write_bytes: 5\n";
         assert_eq!(parse_files(text), Some([4_096, 0]));
         assert_eq!(parse_files(b""), None, "hidden");
+    }
+
+    #[test]
+    fn a_process_that_goes_on_as_another_program_gets_its_name() {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "read line; exec sleep 30"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (pid, waiting) = (child.id(), child.stdin.take());
+        let mut processes = Processes::new();
+        let mut look = || {
+            let all = processes.read("", 0.0).unwrap();
+            let found = all.into_iter().find(|one| one.key.pid == pid);
+            let found = found.unwrap();
+            (found.key, found.name, found.program.unwrap().path.clone())
+        };
+        let until = |look: &mut dyn FnMut() -> (ProcessKey, Arc<str>, Arc<str>), name: &str| {
+            for _ in 0..100 {
+                let found = look();
+                if &*found.1 == name {
+                    return found;
+                }
+                sleep(Duration::from_millis(50));
+            }
+            panic!("it never became {name}");
+        };
+        let (key, _, shell) = until(&mut look, "sh");
+        // Ends the wait of the shell.
+        drop(waiting);
+        let (after, _, program) = until(&mut look, "sleep");
+        assert_eq!(after, key, "still the same process");
+        assert_ne!(program, shell);
+        assert_eq!(start_of(key.pid), Some(key.started));
+        assert_eq!(crate::end_processes(&[key]), Ok(()));
+        child.wait().unwrap();
+        for ended in [&[key][..], &[key, key]] {
+            assert!(crate::end_processes(ended).is_err(), "nothing was ended");
+        }
     }
 
     #[test]

@@ -98,8 +98,8 @@ impl Recorder {
         let Some(time) = sample.time.map(milliseconds) else {
             return false;
         };
-        let finished = self.lows.observe(time, processes.unwrap_or_default());
-        let finished = processes.and(finished);
+        // Without a list nothing is known, not even that programs ended.
+        let finished = processes.and_then(|processes| self.lows.observe(time, processes));
         let saved = finished.is_some();
         if let Some((hour, lows)) = finished {
             self.storage.save_lows(hour, lows);

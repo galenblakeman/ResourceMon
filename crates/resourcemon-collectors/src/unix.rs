@@ -120,6 +120,14 @@ impl Mac {
     }
 }
 
+/// When a process started, as in its key.
+pub fn started(process: &sysinfo::Process) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    return crate::linux_processes::start_of(process.pid().as_u32());
+    #[cfg(not(target_os = "linux"))]
+    Some(process.start_time())
+}
+
 /// A process that may be ended.
 pub struct Target(System, Pid);
 
@@ -134,7 +142,7 @@ impl Target {
         let kind = ProcessRefreshKind::nothing().without_tasks();
         system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, kind);
         match system.process(pid) {
-            Some(process) if process.start_time() == key.started => Ok(Self(system, pid)),
+            Some(process) if started(process) == Some(key.started) => Ok(Self(system, pid)),
             _ => Err(crate::ENDED),
         }
     }
@@ -142,7 +150,7 @@ impl Target {
     /// Asks it to end, so that it can save its work.
     pub fn end(mut self) -> Result<(), &'static str> {
         let process = self.0.process(self.1).ok_or(crate::ENDED)?;
-        let started = process.start_time();
+        let before = started(process);
         if process.kill_with(Signal::Term) == Some(true) {
             return Ok(());
         }
@@ -151,7 +159,7 @@ impl Target {
         self.0
             .refresh_processes_specifics(ProcessesToUpdate::Some(&[self.1]), true, kind);
         match self.0.process(self.1) {
-            Some(process) if process.start_time() == started => Err("the system did not allow it"),
+            Some(process) if started(process) == before => Err("the system did not allow it"),
             _ => Ok(()),
         }
     }

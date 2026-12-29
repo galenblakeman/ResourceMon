@@ -194,6 +194,8 @@ fn main() -> eframe::Result {
             None
         }
     };
+    #[cfg(not(windows))]
+    store.claim();
     let settings = &mut store.settings;
     settings.compact = settings.starts_compact();
     settings.speak();

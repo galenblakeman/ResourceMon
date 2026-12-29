@@ -287,7 +287,7 @@ pub fn latest_minutes(now: SystemTime) -> (i64, i64) {
 
 /// What was busy around a time that a saved incident holds.
 fn captured(saved: &Saved, at: SystemTime) -> Option<Value> {
-    let mut incidents = captures::list(&saved.captures()).ok()?;
+    let mut incidents = captures::list(&saved.captures(), captures::KEPT).ok()?;
     incidents.retain(|incident| apart(incident.time, at) <= HELD);
     incidents.sort_by_key(|incident| apart(incident.time, at));
     incidents.into_iter().take(OPENED).find_map(|incident| {

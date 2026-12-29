@@ -37,9 +37,12 @@ use windows::{
                 SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONS_FLAG,
                 SERVICE_FAILURE_ACTIONSW, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
                 SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING, SERVICE_STATUS,
-                SERVICE_STOPPED, SERVICE_WIN32_OWN_PROCESS, StartServiceW,
+                SERVICE_STOPPED, SERVICE_WIN32_OWN_PROCESS,
             },
-            Threading::{GetCurrentProcess, OpenProcessToken},
+            Threading::{
+                GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_SYNCHRONIZE,
+                WaitForSingleObject,
+            },
         },
         UI::Shell::{FOLDERID_ProgramFiles, KNOWN_FOLDER_FLAG, SHGetKnownFolderPath},
     },
@@ -47,7 +50,7 @@ use windows::{
 };
 
 use super::super::{
-    service_control::{elevated, status, wait},
+    service_control::{PATIENCE, elevated, start, status, wait},
     services::{Handle, command},
 };
 use super::{Access, NAME, Options, wide};
@@ -345,12 +348,6 @@ fn register(
     }
 }
 
-fn start(service: &Handle) -> windows::core::Result<()> {
-    // SAFETY: the handle allows this.
-    unsafe { StartServiceW(service.0, None) }?;
-    wait(service, SERVICE_RUNNING)
-}
-
 fn configure(service: &Handle, automatic: bool) -> windows::core::Result<()> {
     let mut about = wide(
         "Counts the network traffic of each program, reads the processor's temperature, and records history while \
@@ -445,14 +442,23 @@ fn clear(folder: &Path, with_history: bool) -> io::Result<()> {
     Ok(())
 }
 
+/// Also waits for its process, which holds the program a moment longer than the service runs.
 fn stop(service: &Handle) -> windows::core::Result<()> {
+    let id = status(service)?.dwProcessId;
+    // SAFETY: has no preconditions. The handle belongs to `process` alone.
+    let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, id).map(|one| Owned::new(one)) };
     let mut answer = SERVICE_STATUS::default();
     // SAFETY: the handle allows this, and the answer outlives the call.
     match unsafe { ControlService(service.0, SERVICE_CONTROL_STOP, &mut answer) } {
         Err(error) if is(&error, ERROR_SERVICE_NOT_ACTIVE) => Ok(()),
         Err(error) => Err(error),
         Ok(()) => wait(service, SERVICE_STOPPED),
+    }?;
+    if let Ok(process) = process {
+        // SAFETY: the handle is open. If this takes too long, replacing the program tells why.
+        unsafe { WaitForSingleObject(*process, PATIENCE.as_millis() as u32) };
     }
+    Ok(())
 }
 
 fn directory(path: &Path, access: &str) -> windows::core::Result<()> {

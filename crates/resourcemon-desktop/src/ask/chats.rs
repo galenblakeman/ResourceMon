@@ -4,6 +4,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    thread::{self, JoinHandle},
     time::SystemTime,
 };
 
@@ -13,7 +14,10 @@ use serde_json::{Value, json};
 
 use super::{provider::Tokens, seen::Seen, talk::Reading};
 use crate::settings::replace;
-use crate::{lang::tr, tf};
+use crate::{
+    lang::{self, tr},
+    tf,
+};
 
 const MAX_CHATS: usize = 100;
 /// Longer chats are slow and costly. A new one starts fresh.
@@ -140,8 +144,43 @@ fn move_readings(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub fn save(path: &Path, chats: &[Chat]) -> Result<(), String> {
-    let mut chats = chats.to_vec();
+/// Work on the files of the chats, one after the other. A drive can be slow, and the window must not wait for it.
+#[derive(Default)]
+pub struct Saving(Option<JoinHandle<Result<(), String>>>);
+
+impl Saving {
+    pub fn start(&mut self, work: impl FnOnce() -> Result<(), String> + Send + 'static) {
+        let mut before = Self(self.0.take());
+        let language = lang::chosen();
+        self.0 = Some(thread::spawn(move || {
+            lang::choose(language);
+            let before = before.wait().map_or(Ok(()), Err);
+            work().and(before)
+        }));
+    }
+
+    /// What went wrong, once all is done.
+    pub fn problem(&mut self) -> Option<String> {
+        let done = self.0.as_ref().is_some_and(JoinHandle::is_finished);
+        done.then(|| self.wait())?
+    }
+
+    /// Waits until all is done, and returns what went wrong.
+    pub fn wait(&mut self) -> Option<String> {
+        let ended = self.0.take()?.join();
+        ended
+            .unwrap_or_else(|_| Err(tr("The work ended unexpectedly.").into()))
+            .err()
+    }
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        self.wait();
+    }
+}
+
+pub fn save(path: &Path, mut chats: Vec<Chat>) -> Result<(), String> {
     loop {
         let bytes = serde_json::to_vec(&chats).map_err(|error| error.to_string())?;
         if bytes.len() as u64 > MAX_FILE && chats.pop().is_some() {
@@ -244,6 +283,28 @@ mod tests {
     }
 
     #[test]
+    fn work_is_done_in_order_and_tells_every_problem() {
+        let (sender, done) = std::sync::mpsc::channel();
+        let mut saving = Saving::default();
+        for number in 0..3_u64 {
+            let sender = sender.clone();
+            saving.start(move || {
+                // Without an order the later ones would overtake.
+                thread::sleep(std::time::Duration::from_millis(30 - 10 * number));
+                sender.send(number).unwrap();
+                if number == 1 {
+                    Err("full".into())
+                } else {
+                    Ok(())
+                }
+            });
+        }
+        assert_eq!(saving.wait().as_deref(), Some("full"));
+        assert_eq!(done.try_iter().collect::<Vec<_>>(), [0, 1, 2]);
+        assert_eq!((saving.problem(), saving.wait()), (None, None));
+    }
+
+    #[test]
     fn the_newest_chats_are_kept() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("chats.json");
@@ -253,7 +314,7 @@ mod tests {
             keep(&mut chats, &chat(id, &["Yes"]));
         }
         keep(&mut chats, &chat(50, &["Yes", "No"]));
-        save(&path, &chats).unwrap();
+        save(&path, chats).unwrap();
         assert!(!fs::read_to_string(&path).unwrap().contains("private.exe"));
         let loaded = load(&path).unwrap();
         assert_eq!(loaded.len(), MAX_CHATS);
@@ -268,7 +329,7 @@ mod tests {
         let mut chats = vec![chat(1, &["It is private.exe."]), chat(2, &["Yes"])];
         chats[0].turns[0].readings[0].result =
             json!({ "processes": [{ "name": "private.exe", "cpu_percent": 5.0 }] }).to_string();
-        save(&path, &chats).unwrap();
+        save(&path, chats.clone()).unwrap();
         for chat in &chats {
             save_readings(&path, chat).unwrap();
         }
@@ -287,7 +348,7 @@ mod tests {
         // A file of the user stays.
         let notes = folder.path().join("chat-readings").join("notes.txt");
         fs::write(&notes, "").unwrap();
-        save(&path, &chats[1..]).unwrap();
+        save(&path, chats[1..].to_vec()).unwrap();
         assert!(!readings_file(&path, 1).exists());
         assert!(readings_file(&path, 2).exists() && notes.exists());
     }
@@ -322,7 +383,7 @@ mod tests {
         save_readings(&path, &old).unwrap();
         fs::write(&path, "[{").unwrap();
         assert_eq!(load(&path), Ok(Vec::new()));
-        save(&path, std::slice::from_ref(&new)).unwrap();
+        save(&path, vec![new.clone()]).unwrap();
         save_readings(&path, &new).unwrap();
         let aside = folder.path().join("chat-readings.invalid");
         assert!(aside.join("1.json").exists() && !aside.join("2.json").exists());

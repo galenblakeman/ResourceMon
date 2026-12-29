@@ -220,7 +220,7 @@ impl App {
             history: None,
             hardware: None,
             tests: None,
-            ask: AskPanel::new(store.path()),
+            ask: AskPanel::new(store.path().filter(|_| !store.is_taken())),
             guide: Guide::default(),
             growth: false,
             tour: None,
@@ -1371,7 +1371,10 @@ impl App {
             self.apply(ui.ctx(), *settings);
         }
         unused.retain(|picture| *picture != self.store.settings.picture);
-        if let Some(folder) = self.store.path().and_then(Path::parent) {
+        // Another copy of the app still shows what it saved.
+        if let Some(folder) = self.store.path().and_then(Path::parent)
+            && !self.store.is_taken()
+        {
             for picture in unused {
                 picture::delete(folder, &picture);
             }
@@ -1403,6 +1406,7 @@ impl App {
             activity_collapsed: before.activity_collapsed,
             activity: before.activity,
             gauge_details: before.gauge_details,
+            service_offered: before.service_offered.clone(),
             // The panel changes these.
             ask: Ask {
                 width: before.ask.width,
@@ -1557,8 +1561,7 @@ impl eframe::App for App {
         self.end_tour();
         let (history, info) = (&self.readings.history, &self.readings.info);
         self.captures.close(history);
-        self.ask.receive();
-        self.ask.stop();
+        self.ask.close();
         self.keeper
             .close(history, info, &self.store.settings.monitoring);
         self.store.save();
@@ -3524,6 +3527,35 @@ mod tests {
     }
 
     #[test]
+    fn the_name_of_a_palette_can_have_several_words() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.get_by_label("File").click();
+        harness.run();
+        harness.get_by_label_contains("Preferences…").click();
+        harness.run();
+        harness
+            .get_by_role_and_label(Role::Button, "Appearance")
+            .click();
+        harness.run();
+        harness.get_by_label("Custom palettes").click();
+        harness.run();
+        harness.get_by_label("New").click();
+        harness.run();
+        harness.get_by_label("Palette name").focus();
+        harness.run();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        for key in ["Sea", " ", "green"] {
+            harness.get_by_label("Palette name").type_text(key);
+            harness.run();
+        }
+        harness.get_by_label("Save").click();
+        harness.run();
+        let settings = &harness.state().store.settings;
+        assert_eq!(settings.palettes[0].name, "Sea green");
+        assert_eq!(settings.custom_palette, "Sea green");
+    }
+
+    #[test]
     fn a_palette_can_be_made_used_and_deleted() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         for (button, left) in [("New", 1), ("Delete", 0)] {
@@ -4052,6 +4084,35 @@ mod tests {
         harness.run_steps(2);
         assert!(harness.state().searching);
         harness.get_by_label("alpha");
+    }
+
+    #[test]
+    fn long_names_of_the_lists_stay_beside_the_search() {
+        // The languages of East Asia have short names, and need fonts of the system.
+        side_by_side(["en", "de", "es", "fr", "pl", "pt-BR", "ru"], |id| {
+            crate::lang::choose(id);
+            let mut store = Store::open(None);
+            store.settings.language = id.into();
+            let mut harness = harness_in(store, vec![full(0.0, programs())]);
+            harness.set_size(vec2(600.0, 760.0));
+            for theme in [Theme::Light, Theme::Helix] {
+                let settings = &mut harness.state_mut().store.settings;
+                settings.theme = theme;
+                let settings = settings.clone();
+                theme::select(&harness.ctx, &settings, &Surroundings::default());
+                let search = tr("Search the list");
+                for (tab, name) in Tab::available() {
+                    harness.state_mut().store.settings.activity = tab;
+                    harness.run_steps(20);
+                    let search = harness.get_by_role_and_label(Role::Button, search).rect();
+                    let tab = harness.get_by_role_and_label(Role::RadioButton, tr(name));
+                    let tab = tab.rect();
+                    let fits = tab.left() >= 0.0 && tab.right() <= search.left();
+                    let beside = tab.y_range().contains(search.center().y);
+                    assert!(fits && beside, "{id} {theme:?} {name}: {tab} {search}");
+                }
+            }
+        });
     }
 
     #[test]

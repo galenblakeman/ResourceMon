@@ -166,6 +166,10 @@ pub struct Preferences {
     shortcut: (String, tray::Status),
     /// The chosen picture, for the preview.
     picture: Option<TextureHandle>,
+    /// The name of the one that was loaded last. A damaged one is not read again in every frame.
+    loaded: String,
+    /// What is being typed as the name of a palette, and which one it is.
+    typed: Option<(usize, String)>,
     /// A file dialog, while it is open.
     files: Task<Done>,
     /// What the user wants gone. Taken by the application as soon as it is set, without waiting for Save.
@@ -233,6 +237,8 @@ impl Preferences {
             recorded: None,
             shortcut: (settings.shortcut.clone(), shortcut),
             picture: None,
+            loaded: String::new(),
+            typed: None,
             files: Task::default(),
             clear: None,
             asking: None,
@@ -1027,7 +1033,9 @@ impl Preferences {
         let mut delete = false;
         choice(ui, tr("Name"), "", |ui| {
             delete = tinted(ui, |ui| ui.button(tr("Delete"))).clicked();
-            let mut name = palette.name.clone();
+            // As typed, because a name that is cleaned at every key loses the space before the next word.
+            let typed = self.typed.take().filter(|(of, _)| *of == place);
+            let mut name = typed.map_or_else(|| palette.name.clone(), |(_, name)| name);
             let edit = egui::TextEdit::singleline(&mut name).desired_width(200.0);
             let edit = ui.add(edit).accessible_name(tr("Palette name"));
             if edit.changed()
@@ -1035,6 +1043,7 @@ impl Preferences {
             {
                 palette.name = palettes::unique_name(&name, &self.draft.palettes);
             }
+            self.typed = edit.has_focus().then_some((place, name));
         });
         choice(
             ui,
@@ -1062,7 +1071,8 @@ impl Preferences {
         let folder = self.path.as_deref().and_then(Path::parent);
         let folder = folder.map(Path::to_path_buf);
         let shown = !self.draft.picture.is_empty();
-        if shown && self.picture.is_none() {
+        if shown && self.picture.is_none() && self.loaded != self.draft.picture {
+            self.loaded.clone_from(&self.draft.picture);
             let folder = folder.as_deref();
             self.picture =
                 folder.and_then(|folder| picture::load(ui.ctx(), folder, &self.draft.picture));
@@ -1148,6 +1158,11 @@ impl Preferences {
         let draft = &mut self.draft;
         take(&mut draft.theme, &before.theme, &now.theme);
         take(&mut draft.palette, &before.palette, &now.palette);
+        take(
+            &mut draft.custom_palette,
+            &before.custom_palette,
+            &now.custom_palette,
+        );
         take(&mut draft.gauges, &before.gauges, &now.gauges);
         take(
             &mut draft.sync_gauges,
@@ -1621,7 +1636,9 @@ impl Preferences {
         let folder = monitoring.incidents(beside);
         let shown = folder.display().to_string();
         choice(ui, tr("Save incidents to"), &shown, |ui| {
-            if drawn_button(ui, folder.is_dir(), tr("Open"), pictures::folder).clicked() {
+            if drawn_button(ui, true, tr("Open"), pictures::folder).clicked() {
+                // It is made with the first incident, and the system would open another one instead.
+                let _ = std::fs::create_dir_all(&folder);
                 crate::processes::open(&folder);
             }
             let change = Button::new(tr("Change…"));
@@ -2362,6 +2379,7 @@ mod tests {
         let before = Settings::default();
         let now = Settings {
             theme: Theme::Copper,
+            custom_palette: "Mine".into(),
             gauges: Gauges::Needle,
             sync_gauges: false,
             gauge_side: GaugeSide::Left,

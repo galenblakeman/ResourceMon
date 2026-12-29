@@ -61,3 +61,9 @@ The user can keep trends for 1, 3 or 7 days and usage for 7, 14 or 35 days. The 
 the charts, the command line and the MCP server ask for no more. Probes and memory lows keep their 7 days. A shorter time deletes
 what is older at once, and the file is packed if a quarter of it is then unused. The app and the background service each
 have their own times, because each has its own file.
+
+## Addition, 28 December 2026: a clock that is wrong
+
+A clock that is far ahead when the program starts would make all saved rows look old. Until the clock can be trusted,
+their age is counted from the newest saved minute, if that is earlier than now. Detailed recordings are few and
+still follow the clock.

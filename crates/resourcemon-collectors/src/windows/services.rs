@@ -157,7 +157,7 @@ pub(super) fn command(service: &Handle) -> Option<(String, bool)> {
 
 /// `None` if Windows does not allow to see it.
 fn configuration(manager: &Handle, name: &str, buffer: &mut Buffer) -> Start {
-    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let name = super::wide(name);
     // SAFETY: the name ends with zero and lives until the call returns.
     let service = unsafe { OpenServiceW(manager.0, PCWSTR(name.as_ptr()), SERVICE_QUERY_CONFIG) };
     let service = Handle(service.ok()?);

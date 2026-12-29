@@ -20,7 +20,7 @@ use resourcemon_core::{
 use crate::{
     activity::{CPU_HELP, IO_HELP, Tab},
     background::Task,
-    chart::{below, usage_text},
+    chart::below,
     control::{Choice, Controls},
     dialog, format, pictures,
     popout::{self, PopOut},
@@ -158,6 +158,8 @@ pub struct ProcessPage {
     dialog: Option<Dialog>,
     /// What only Properties and Copy details show.
     identity: Task<Facts>,
+    /// Whose identity that is.
+    identified: Option<ProcessKey>,
     /// What to copy once `identity` is there.
     copying: Option<Selected>,
     popouts: Vec<PopOut>,
@@ -827,7 +829,7 @@ impl ProcessPage {
                                 line.col(|_| ());
                             }
                             for (key, ..) in &columns {
-                                let value = usage_text(*key, key.value(&others.usage));
+                                let value = format::usage_text(*key, key.value(&others.usage));
                                 line.col(|ui| {
                                     ui.with_layout(right, |ui| ui.weak(value));
                                 });
@@ -865,7 +867,7 @@ impl ProcessPage {
                         }
                     }
                     for (key, ..) in &columns {
-                        let value = usage_text(*key, key.value(&row.usage));
+                        let value = format::usage_text(*key, key.value(&row.usage));
                         let (_, cell) = line.col(|ui| {
                             ui.with_layout(right, |ui| {
                                 ui.add(Label::new(value).selectable(false));
@@ -880,7 +882,7 @@ impl ProcessPage {
                     let response = line.response();
                     row_item(&response, Some(selected), &row_name(row, process), || {
                         let columns = columns.iter();
-                        let value = |key: SortKey| usage_text(key, key.value(&row.usage));
+                        let value = |key: SortKey| format::usage_text(key, key.value(&row.usage));
                         columns.map(|(key, name, _)| (tr(name), value(*key))).collect()
                     });
                     lines.push(response.rect.bottom());
@@ -903,7 +905,7 @@ impl ProcessPage {
                 });
                 // Drawn last, when the scale of all of them is known.
                 let top = chart_top(charted, peak);
-                let range = usage_text(charted, Some(top.into()));
+                let range = format::usage_text(charted, Some(top.into()));
                 let range = format!("{} · 0 – {range}", sort_name(charted));
                 for (painter, color, values, cell) in charts {
                     small_chart(&painter, &values, RECENT, top, color);
@@ -1135,16 +1137,21 @@ impl ProcessPage {
                 })
             };
             self.identity.start(ui.ctx(), read);
+            self.identified = Some(key);
         }
     }
 
     fn dialogs(&mut self, ui: &mut Ui, processes: &[ProcessSample]) {
         if let Some(result) = self.identity.take() {
             let facts = result.unwrap_or_default();
-            if let Some(selected) = self.copying.take() {
+            // By now another one can be open.
+            let its = |selected: &Selected| matches!(selected, Selected::Process(process) if Some(process.key) == self.identified);
+            if let Some(selected) = self.copying.take_if(|selected| its(selected)) {
                 let properties = properties(&selected, processes, Some(&facts));
                 ui.ctx().copy_text(dialog::as_text(&properties));
-            } else if let Some(Dialog::Properties(_, place)) = &mut self.dialog {
+            } else if let Some(Dialog::Properties(selected, place)) = &mut self.dialog
+                && its(selected)
+            {
                 *place = Some(facts);
             }
         }
@@ -1216,13 +1223,13 @@ pub fn recorded(ui: &mut Ui, sample: &SystemSample, key: SortKey, when: &str) {
                 });
                 for (key, ..) in &columns {
                     line.col(|ui| {
-                        let value = usage_text(*key, app.value(*key));
+                        let value = format::usage_text(*key, app.value(*key));
                         ui.with_layout(right, |ui| ui.label(value));
                     });
                 }
                 let response = line.response();
                 row_item(&response, None, &title(app), || {
-                    let value = |key: SortKey| usage_text(key, app.value(key));
+                    let value = |key: SortKey| format::usage_text(key, app.value(key));
                     let columns = columns.iter();
                     columns
                         .map(|(key, name, _)| (tr(name), value(*key)))
@@ -1273,7 +1280,7 @@ pub fn recorded_text(sample: &SystemSample, key: SortKey) -> String {
     for app in apps {
         text += &format!("\n{}", title(app));
         for (key, ..) in &columns {
-            text += &format!("\t{}", usage_text(*key, app.value(*key)));
+            text += &format!("\t{}", format::usage_text(*key, app.value(*key)));
         }
     }
     text + "\n"
@@ -1486,7 +1493,7 @@ fn properties(
     }
     for (key, name, _) in COLUMNS {
         if let Some(value) = key.value(&usage) {
-            list.push((tr(name), usage_text(key, Some(value))));
+            list.push((tr(name), format::usage_text(key, Some(value))));
         }
         if key == SortKey::Gpu
             && let Some(engine) = &usage.gpu_engine
@@ -1567,6 +1574,13 @@ fn window_state<'a>(members: impl Iterator<Item = &'a ProcessSample>) -> Option<
     })
 }
 
+/// Waits for a program on a thread. On Linux and macOS it would otherwise stay in the list of processes once it ended.
+fn started(program: std::io::Result<std::process::Child>) -> std::io::Result<()> {
+    let mut program = program?;
+    std::thread::spawn(move || program.wait());
+    Ok(())
+}
+
 /// Opens a file, a folder, a page or a part of the system's settings with the program that the system has for it.
 /// Returns whether that started.
 pub fn open(target: impl AsRef<std::ffi::OsStr>) -> bool {
@@ -1578,7 +1592,7 @@ pub fn open(target: impl AsRef<std::ffi::OsStr>) -> bool {
         "xdg-open"
     };
     let opened = std::process::Command::new(program).arg(target).spawn();
-    opened
+    started(opened)
         .inspect_err(|error| tracing::warn!("not opened: {error}"))
         .is_ok()
 }
@@ -1600,7 +1614,7 @@ pub fn open_location(path: &str) {
         let folder = std::path::Path::new(path).parent();
         Command::new("xdg-open").args(folder).spawn()
     };
-    if let Err(error) = opened {
+    if let Err(error) = started(opened) {
         tracing::warn!("file manager not opened: {error}");
     }
 }
@@ -1868,6 +1882,37 @@ mod tests {
         });
         output.textures_delta.clear();
         assert!(page.dialog.is_none(), "nothing is selected");
+    }
+
+    #[test]
+    fn facts_go_only_to_the_process_they_are_about() {
+        use egui_kittest::Harness;
+        let processes = [process(1, None), process(2, None)];
+        let ended = |asked: u32| {
+            let mut page = ProcessPage {
+                dialog: Some(Dialog::Properties(
+                    Selected::Process(processes[1].clone().into()),
+                    None,
+                )),
+                identified: Some(processes[asked as usize - 1].key),
+                ..Default::default()
+            };
+            page.identity = Task::done(Ok(Facts::default()));
+            let list = processes.clone();
+            let mut harness = Harness::new_ui_state(
+                move |ui, page: &mut ProcessPage| {
+                    if ui.ctx().cumulative_pass_nr() == 0 {
+                        theme::install_fonts(ui.ctx());
+                        return;
+                    }
+                    page.dialogs(ui, &list);
+                },
+                page,
+            );
+            harness.run_steps(3);
+            matches!(harness.state().dialog, Some(Dialog::Properties(_, Some(_))))
+        };
+        assert!(!ended(1) && ended(2));
     }
 
     #[test]

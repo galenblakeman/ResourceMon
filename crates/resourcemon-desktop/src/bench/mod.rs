@@ -171,6 +171,7 @@ mod tests {
         let progress = Progress::default();
         let setup = disk::Setup {
             drive: sample.disks[0].id.to_string().into(),
+            mounts: Vec::new(),
             blocks: 1_024,
             passes: 3,
         };

@@ -149,6 +149,7 @@ impl App {
             let strip = ui.scope_builder(strip, |ui| app.gauge_strip(ui, &placed));
             let gauges = area.with_max_y(strip.response.rect.bottom());
             tour::place(ui.ctx(), Place::Gauges, gauges);
+            app.quick.panels.push(gauges);
             gauges
         };
         let mut bands = false;
@@ -198,6 +199,7 @@ impl App {
         for (gauges, rows) in sides.into_iter().zip(placed.sides()) {
             self.gauge_column(ui, gauges, placed, rows);
         }
+        self.quick.panels.extend(sides);
         (area, sides)
     }
 
@@ -275,6 +277,7 @@ impl App {
                 chart = rest;
             }
         }
+        self.quick.areas.push(chart);
         framed(ui, chart, accent, |ui| self.chart(ui, left));
         framed(ui, activity, accent, |ui| self.activity(ui, below));
         if squeezed {
@@ -1067,6 +1070,11 @@ impl App {
         let (mut narrow, mut opened) = (false, false);
         let blocks = beside.and_then(|area| rail::stack(area, Tab::available().count()));
         let colors = theme::palette(ui).design.blocks.unwrap_or_default();
+        let bar = vec2(ui.available_width(), HEADER);
+        let bar = Rect::from_min_size(ui.cursor().min, bar);
+        self.quick.areas.push(bar);
+        // The tabs are beside the lists in some themes.
+        self.quick.areas.extend(blocks.iter().flatten());
         header(ui, |ui| {
             let settings = &mut self.store.settings;
             let mut tabs = Rect::NOTHING;

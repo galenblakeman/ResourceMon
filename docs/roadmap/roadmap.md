@@ -124,11 +124,13 @@ Every style was looked at twice as wide and in a row of its own. Before, 20 of t
 
 ## A menu for the right mouse button · 28 December 2026
 
-A right click on the chart or on free room of the dashboard opens a menu (`quick.rs`) with the theme, the style and the position
-of all gauges, "Arrange gauges", the two views, "Keep on top" and Preferences. WinMon does not have this.
+A right click anywhere on the chart or on the bar with the tabs of the lists opens a menu (`quick.rs`) with the theme, the style
+and the position of all gauges, and "Arrange gauges". WinMon does not have this. At first it opened on any free room and had
+the two views, "Keep on top" and Preferences too, which the menus above have.
 
 - A gauge has a menu of its own, below its name: style, width, details, a new row and removing it. At first it had the other menu
   below that, which was too long, and "Style of Network" and "Gauge style" were hard to tell apart.
+- "Add a gauge" is in the menu of a gauge, and alone in that of the free room around the gauges.
 - "Use this style for all gauges" is in the menu of a gauge, because the way back to "Sync gauges" is now in the other one.
 - Gauges fill the compact view, so their menu has "Full view" there. The theme and the position are in Preferences then.
 - The title bar keeps the menu of the system.

@@ -857,7 +857,7 @@ impl App {
         free
     }
 
-    pub fn raise_preferences(&mut self, ctx: &egui::Context) {
+    fn raise_preferences(&mut self, ctx: &egui::Context) {
         if self.preferences.is_some() {
             raise(ctx, "preferences");
         }
@@ -1045,7 +1045,7 @@ impl App {
         }
     }
 
-    /// In the View menu and in the menu of a right click, as [`view_choices`] and [`on_top_choice`].
+    /// In the View menu and in the menu of a right click.
     pub fn arrange_choice(&mut self, ui: &mut Ui, compact: &mut bool) {
         if chosen(ui, Button::new(tr("Arrange gauges"))) {
             self.start_arranging(ui.ctx());
@@ -1468,7 +1468,7 @@ pub fn narrow_menu(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     list.show(ui, contents);
 }
 
-pub fn view_choices(ui: &mut Ui, compact: &mut bool) {
+fn view_choices(ui: &mut Ui, compact: &mut bool) {
     for (value, name) in [(false, tr("Full view")), (true, tr("Compact view"))] {
         if chosen(ui, egui::RadioButton::new(*compact == value, name)) {
             *compact = value;
@@ -1476,7 +1476,7 @@ pub fn view_choices(ui: &mut Ui, compact: &mut bool) {
     }
 }
 
-pub fn on_top_choice(ui: &mut Ui, on_top: &mut bool) {
+fn on_top_choice(ui: &mut Ui, on_top: &mut bool) {
     let check = ui.add(Check::new(on_top, tr("Keep on top")));
     if check
         .on_hover_text(tr("Keep the window on top of others"))
@@ -2487,6 +2487,95 @@ mod tests {
     }
 
     #[test]
+    fn a_gauge_is_added_from_a_right_click_on_the_gauges() {
+        for side in [GaugeSide::Top, GaugeSide::Bottom, GaugeSide::Right] {
+            let mut harness = harness(vec![full(0.0, vec![])]);
+            // Too narrow for all in one row, so the last row has room left. Beside the chart it is below them.
+            let width = if side.is_beside() { 1_400.0 } else { 900.0 };
+            harness.set_size(vec2(width, 1_400.0));
+            let settings = &mut harness.state_mut().store.settings;
+            settings.gauge_side = side;
+            harness.run_steps(3);
+            let first = harness.state().gauge_cells[0].center();
+            right_click(&mut harness, first);
+            choose(&mut harness, &["Add a gauge", "CPU temperature"]);
+            let last = |harness: &Harness<'_, App>| drawn(harness).last().cloned();
+            assert_eq!(drawn(&harness).len(), 6, "{side:?}");
+            assert_eq!(last(&harness).as_deref(), Some("cpu_temperature_celsius"));
+            assert!(!egui::Popup::is_any_open(&harness.ctx));
+
+            right_click(&mut harness, first);
+            choose(&mut harness, &["Add a gauge", "CPU fan"]);
+
+            // In the free room there is only this.
+            harness.run_steps(3);
+            let cells = harness.state().gauge_cells.clone();
+            let free = if side.is_beside() {
+                cells[6].center_bottom() + vec2(0.0, 20.0)
+            } else {
+                egui::pos2(
+                    harness.ctx.content_rect().right() - 20.0,
+                    cells[6].center().y,
+                )
+            };
+            assert!(cells.iter().all(|cell| !cell.contains(free)), "{side:?}");
+            right_click(&mut harness, free);
+            for other in ["Remove", "Theme", "Arrange gauges", "Full view"] {
+                assert!(harness.query_by_label(other).is_none(), "{side:?}: {other}");
+            }
+            // One that is there is not offered again.
+            choose(&mut harness, &["Add a gauge"]);
+            let offered = |name| {
+                let found = harness.query_by_role_and_label(Role::Button, name);
+                found.is_some()
+            };
+            assert!(!offered("CPU temperature") && offered("Committed memory"));
+            choose(&mut harness, &["Committed memory"]);
+            assert_eq!(drawn(&harness).len(), 8, "{side:?}");
+        }
+    }
+
+    #[test]
+    fn the_menu_for_all_gauges_opens_only_on_the_chart_and_the_tabs() {
+        // In the second one the tabs are beside the lists.
+        for theme in [Theme::Dark, Theme::Lcars] {
+            let rows = vec![process(1, "alpha", 5.0)];
+            let mut harness = harness(vec![full(0.0, rows)]);
+            let settings = &mut harness.state_mut().store.settings;
+            settings.theme = theme;
+            settings.gauge_side = GaugeSide::Top;
+            let ctx = harness.ctx.clone();
+            harness.state_mut().restyle(&ctx);
+            harness.run_steps(3);
+            let title = harness.get_by_label("Chart").rect().center();
+            let tab = harness.get_by_label("Connections").rect().center();
+            let row = harness.get_all_by_label_contains("alpha").next().unwrap();
+            let below = row.rect().center() + vec2(0.0, 60.0);
+            let gauges = &harness.state().gauge_cells;
+            let menus = egui::pos2(harness.ctx.content_rect().center().x, 4.0);
+            assert!(gauges.iter().all(|gauge| !gauge.contains(menus)));
+            let plot = title + vec2(200.0, 80.0);
+            for (at, opens) in [
+                (title, true),
+                (plot, true),
+                (tab, true),
+                (below, false),
+                (menus, false),
+            ] {
+                right_click(&mut harness, at);
+                let shown = harness.query_by_label("Arrange gauges").is_some();
+                assert_eq!(shown, opens, "{theme:?}: {at}");
+                for gone in ["Full view", "Compact view", "Keep on top", "Preferences…"] {
+                    assert!(harness.query_by_label(gone).is_none(), "{gone}");
+                }
+                harness.key_press(Key::Escape);
+                harness.run_steps(4);
+                assert!(!egui::Popup::is_any_open(&harness.ctx));
+            }
+        }
+    }
+
+    #[test]
     fn the_menu_of_a_right_click_fits_in_the_compact_view() {
         for side in [GaugeSide::Bottom, GaugeSide::Right] {
             let mut harness = harness(vec![full(0.0, vec![])]);
@@ -2507,7 +2596,7 @@ mod tests {
             harness.set_size(vec2(width, height));
             harness.run_steps(5);
             let window = harness.ctx.content_rect();
-            for item in ["Style", "Details", "Remove", "Full view"] {
+            for item in ["Style", "Details", "Remove", "Add a gauge", "Full view"] {
                 let item = harness.get_by_label(item).rect();
                 let item = item.expand(6.0);
                 assert!(window.contains_rect(item), "{side:?}: {item} in {window}");

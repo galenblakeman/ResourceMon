@@ -737,6 +737,14 @@ impl Settings {
         self.gauges_left = Some(last.map_or(0, |last| last + 1));
     }
 
+    /// Adds a gauge after the others.
+    pub fn add_gauge(&mut self, devices: &Devices, reading: Reading) {
+        // Without any that this computer has, others are drawn, which would go as soon as there is one.
+        let drawn = self.drawn(devices).into_iter().map(|(_, gauge)| gauge);
+        self.put_gauges(devices, drawn.collect());
+        self.shown_gauges.push(ShownGauge::new(reading));
+    }
+
     /// Removes one of `shown_gauges`.
     pub fn remove_gauge(&mut self, at: usize) {
         self.shown_gauges.remove(at);

@@ -1,5 +1,5 @@
-//! The menus of a right click on the dashboard: on a gauge for that gauge alone, elsewhere for the whole window, with what is
-//! otherwise chosen in Preferences and in the View menu. Rows of lists have menus of their own.
+//! The menus of a right click on the dashboard: on a gauge for that gauge alone, on the free room around the gauges to add
+//! one, and on the chart and the tabs for all of them, with what is otherwise chosen in Preferences. Rows of lists have menus of their own.
 
 use eframe::egui::{
     Align, Button, Context, Id, Layout, Popup, PopupCloseBehavior, PopupKind, Pos2, RadioButton,
@@ -9,14 +9,15 @@ use resourcemon_core::History;
 use resourcemon_monitor::reading::Reading;
 
 use crate::{
-    app::{App, narrow_menu, on_top_choice, view_choices},
+    app::{App, narrow_menu},
     arranging::{follows_theme, settle},
     dashboard::arrange,
+    fields::by_device,
     finishes::Design,
     gallery::{Gallery, Outcome},
     lang::tr,
     preferences::{choose_theme, example, look_as_theme, looks_as_theme, show_styles},
-    settings::{GaugeSide, GaugeWidth, Gauges, Settings, Theme},
+    settings::{GaugeSide, GaugeWidth, Gauges, MAX_GAUGES, Settings, Theme},
     styles::Styles,
     tf, theme,
     widgets::{Check, chosen, dialog_open, expander},
@@ -28,6 +29,12 @@ pub struct Quick {
     /// Where the click was, and on which gauge.
     at: Pos2,
     gauge: Option<Reading>,
+    /// Whether it was on the chart or the tabs.
+    whole: bool,
+    /// Where the menu for the whole window opens: the chart and the tabs, as this frame drew them.
+    pub areas: Vec<Rect>,
+    /// Where the gauges are, with the free room around them.
+    pub panels: Vec<Rect>,
     /// How high the menu is, while it is open.
     pub height: f32,
     gallery: Option<Gallery>,
@@ -61,16 +68,23 @@ pub fn key_id() -> Id {
 }
 
 impl App {
-    /// Opens the menu after a right click in `area` that nothing else took, or after the keys of a gauge.
+    /// Opens the menu after a right click on the gauges, the chart or the tabs that nothing else took, or after the keys of a gauge.
+    /// `area` is that of the whole dashboard.
     pub fn quick_menu(&mut self, ui: &mut Ui, area: Rect) {
+        let areas = std::mem::take(&mut self.quick.areas);
+        let mut panels = std::mem::take(&mut self.quick.panels);
+        if self.store.settings.compact {
+            panels.push(area);
+        }
         let ctx = ui.ctx().clone();
         let id = Id::unique("quick menu");
         let is_open = Popup::is_id_open(&ctx, id);
         let clicked = ctx.input(|input| input.pointer.secondary_clicked());
         let at = ctx.pointer_interact_pos().filter(|at| {
             // Not on a menu or a dialog, and not where a row has just opened its own menu.
+            let mut places = areas.iter().chain(&panels);
             clicked
-                && area.contains(*at)
+                && places.any(|place| place.contains(*at))
                 && ctx.layer_id_at(*at) == Some(ui.layer_id())
                 && (is_open || !Popup::is_any_open(&ctx))
         });
@@ -85,6 +99,7 @@ impl App {
         let before = self.store.settings.clone();
         if let Some(at) = at {
             self.quick.at = at;
+            self.quick.whole = areas.iter().any(|area| area.contains(at));
             let cell = self.gauge_cells.iter().position(|cell| cell.contains(at));
             let shown = before.gauges(&self.devices);
             self.quick.gauge = cell.and_then(|cell| Some(shown.get(cell)?.0));
@@ -101,8 +116,7 @@ impl App {
             browse: None,
         };
         let mut after = before.clone();
-        let (mut compact, mut on_top) = (before.compact, before.on_top);
-        let mut preferences = false;
+        let mut compact = before.compact;
         Popup::new(id, ctx.clone(), self.quick.at, ui.layer_id())
             .kind(PopupKind::Menu)
             .layout(Layout::top_down_justified(Align::Min))
@@ -111,9 +125,11 @@ impl App {
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 let mut contents = |ui: &mut Ui| {
-                    if let Some(gauge) = self.quick.gauge
-                        && self.gauge_choices(ui, &mut after, gauge, &mut menu)
-                    {
+                    if !self.quick.whole {
+                        if let Some(gauge) = self.quick.gauge {
+                            self.gauge_choices(ui, &mut after, gauge, &mut menu);
+                        }
+                        self.add_choice(ui, &mut after, narrow);
                         // Gauges fill this view, so there is hardly another place to click.
                         if before.compact {
                             ui.separator();
@@ -125,11 +141,6 @@ impl App {
                     }
                     look_choices(ui, &mut after, &mut menu);
                     self.arrange_choice(ui, &mut compact);
-                    ui.separator();
-                    view_choices(ui, &mut compact);
-                    on_top_choice(ui, &mut on_top);
-                    ui.separator();
-                    preferences = chosen(ui, Button::new(tr("Preferences…")));
                 };
                 if narrow {
                     narrow_menu(ui, contents);
@@ -144,25 +155,34 @@ impl App {
         if compact != self.store.settings.compact {
             self.set_compact(&ctx, compact);
         }
-        if on_top != self.store.settings.on_top {
-            self.set_on_top(&ctx, on_top);
-        }
-        if preferences {
-            self.raise_preferences(&ctx);
-        }
         if let Some(browse) = menu.browse {
             self.browse(&ctx, browse);
         }
     }
 
-    /// What there is to choose for one gauge. Returns whether there is anything.
-    fn gauge_choices(
-        &self,
-        ui: &mut Ui,
-        settings: &mut Settings,
-        gauge: Reading,
-        menu: &mut Menu,
-    ) -> bool {
+    /// The readings that have no gauge yet, as in Preferences.
+    fn add_choice(&self, ui: &mut Ui, settings: &mut Settings, narrow: bool) {
+        let drawn = settings.drawn(&self.devices);
+        let resources: Vec<_> = self.devices.shown().collect();
+        let others: Vec<_> = Reading::all()
+            .filter(|one| resources.contains(&one.resource()))
+            .filter(|one| drawn.iter().all(|(shown, _)| shown != one))
+            .map(|one| (one.resource(), one))
+            .collect();
+        let room = settings.shown_gauges.len() < MAX_GAUGES && !others.is_empty();
+        ui.add_enabled_ui(room, |ui| {
+            list(ui, narrow, tr("Add a gauge"), |ui| {
+                by_device(ui, &self.devices, others.into_iter(), |ui, reading| {
+                    if chosen(ui, Button::new(reading.name(&self.devices))) {
+                        settings.add_gauge(&self.devices, reading);
+                    }
+                });
+            });
+        });
+    }
+
+    /// What there is to choose for one gauge.
+    fn gauge_choices(&self, ui: &mut Ui, settings: &mut Settings, gauge: Reading, menu: &mut Menu) {
         let (design, narrow) = (&menu.design, menu.narrow);
         let drawn = settings.drawn(&self.devices);
         let place = drawn.iter().position(|(reading, _)| *reading == gauge);
@@ -170,7 +190,7 @@ impl App {
         // Without any that this computer has, others are drawn that are not in the settings.
         let at = all.position(|one| one.reading == gauge.key());
         let (Some(place), Some(at)) = (place, at) else {
-            return false;
+            return;
         };
         let name = gauge.name(&self.devices);
         let details = |ui: &mut Ui, settings: &Settings| {
@@ -313,7 +333,6 @@ impl App {
                 settings.remove_gauge(at);
             }
         });
-        true
     }
 
     /// Changes how the app looks, here and in Preferences unless it was changed there.

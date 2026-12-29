@@ -51,7 +51,7 @@ Follow a spike from the chart to the program behind it.
 
 Let Ask AI read the last minutes, and check its answer against the readings.
 
-1. Open "Ask AI" above the chart. The first time, choose who answers in Preferences, under "Ask AI".
+1. Turn on Ask AI in Preferences, under "Ask AI", and choose who answers. Then open "Ask AI" above the chart.
 2. Choose "What was busy in the last 5 minutes?" under "Suggestions", and send it. An online provider gets readings
    only after you allow it.
 3. Compare the answer with the charts below it. "ResourceMon data used" lists what the model read.

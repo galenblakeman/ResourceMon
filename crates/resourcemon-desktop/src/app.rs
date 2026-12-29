@@ -5202,8 +5202,8 @@ mod tests {
             };
             let places: Vec<f32> = items.iter().map(|item| place(item)).collect();
             assert!(places.is_sorted_by(|a, b| a < b), "{menu}: {places:?}");
-            // Only the button above the chart is left.
-            assert_eq!(harness.get_all_by_label_contains("Ask AI").count(), 1);
+            // Its only button is above the chart, and only while it is on.
+            assert!(harness.query_by_label_contains("Ask AI").is_none());
             harness.key_press(Key::Escape);
             harness.run();
         }

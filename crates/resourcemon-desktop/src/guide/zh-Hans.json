@@ -28,7 +28,7 @@
   "Choose \"Resume live\" when you are done.": "完成后选择“恢复实时”。",
   "Try it: ask what was busy": "试一试：询问什么最繁忙",
   "Let Ask AI read the last minutes, and check its answer against the readings.": "让“询问 AI”读取最近几分钟，并对照读数检查它的回答。",
-  "Open \"Ask AI\" above the chart. The first time, choose who answers in Preferences, under \"Ask AI\".": "打开图表上方的“询问 AI”。第一次使用时，请在设置的“询问 AI”下选择由谁回答。",
+  "Turn on Ask AI in Preferences, under \"Ask AI\", and choose who answers. Then open \"Ask AI\" above the chart.": "在设置的“询问 AI”下启用此功能，并选择由谁回答。然后打开图表上方的“询问 AI”。",
   "Choose \"What was busy in the last 5 minutes?\" under \"Suggestions\", and send it. An online provider gets readings only after you allow it.": "在“建议”下选择“过去 5 分钟内什么最繁忙？”并发送。在线提供商只有在您允许后才会收到读数。",
   "Compare the answer with the charts below it. \"ResourceMon data used\" lists what the model read.": "将回答与其下方的图表进行比较。“使用的 ResourceMon 数据”列出模型读取的内容。",
   "Use the buttons below the charts to see that moment in History, or a program that the answer names in Processes.": "使用图表下方的按钮，可在历史中查看该时刻，或在进程中查看回答提到的程序。",

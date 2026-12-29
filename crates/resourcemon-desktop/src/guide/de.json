@@ -28,7 +28,7 @@
   "Choose \"Resume live\" when you are done.": "Wählen Sie „Live fortsetzen“, wenn Sie fertig sind.",
   "Try it: ask what was busy": "Zum Ausprobieren: fragen, was ausgelastet war",
   "Let Ask AI read the last minutes, and check its answer against the readings.": "Lassen Sie „KI fragen“ die letzten Minuten lesen, und prüfen Sie die Antwort anhand der Messwerte.",
-  "Open \"Ask AI\" above the chart. The first time, choose who answers in Preferences, under \"Ask AI\".": "Öffnen Sie „KI fragen“ über dem Diagramm. Wählen Sie beim ersten Mal in den Einstellungen unter „KI fragen“, wer antwortet.",
+  "Turn on Ask AI in Preferences, under \"Ask AI\", and choose who answers. Then open \"Ask AI\" above the chart.": "Aktivieren Sie „KI fragen“ in den Einstellungen unter „KI fragen“ und wählen Sie, wer antwortet. Öffnen Sie dann „KI fragen“ über dem Diagramm.",
   "Choose \"What was busy in the last 5 minutes?\" under \"Suggestions\", and send it. An online provider gets readings only after you allow it.": "Wählen Sie unter „Vorschläge“ die Frage „Was war in den letzten 5 Minuten ausgelastet?“ und senden Sie sie ab. Ein Onlineanbieter erhält Messwerte erst, wenn Sie es erlauben.",
   "Compare the answer with the charts below it. \"ResourceMon data used\" lists what the model read.": "Vergleichen Sie die Antwort mit den Diagrammen darunter. „Verwendete ResourceMon-Daten“ führt auf, was das Modell gelesen hat.",
   "Use the buttons below the charts to see that moment in History, or a program that the answer names in Processes.": "Mit den Schaltflächen unter den Diagrammen sehen Sie diesen Moment im Verlauf oder ein in der Antwort genanntes Programm unter Prozesse.",

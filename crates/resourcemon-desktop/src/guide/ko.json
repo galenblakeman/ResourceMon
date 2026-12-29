@@ -28,7 +28,7 @@
   "Choose \"Resume live\" when you are done.": "끝나면 “실시간 보기 재개”를 선택하세요.",
   "Try it: ask what was busy": "직접 해 보기: 무엇이 바빴는지 질문",
   "Let Ask AI read the last minutes, and check its answer against the readings.": "“AI에게 질문”이 지난 몇 분을 읽게 하고, 답변을 측정값과 비교해 확인하세요.",
-  "Open \"Ask AI\" above the chart. The first time, choose who answers in Preferences, under \"Ask AI\".": "차트 위의 “AI에게 질문”을 여세요. 처음에는 설정의 “AI에게 질문”에서 누가 답할지 선택합니다.",
+  "Turn on Ask AI in Preferences, under \"Ask AI\", and choose who answers. Then open \"Ask AI\" above the chart.": "설정의 “AI에게 질문”에서 기능을 켜고 누가 답할지 선택하세요. 그런 다음 차트 위의 “AI에게 질문”을 여세요.",
   "Choose \"What was busy in the last 5 minutes?\" under \"Suggestions\", and send it. An online provider gets readings only after you allow it.": "“추천 질문”에서 “지난 5분 동안 무엇이 바빴나요?”를 선택해 보내세요. 온라인 제공업체는 허용한 뒤에만 측정값을 받습니다.",
   "Compare the answer with the charts below it. \"ResourceMon data used\" lists what the model read.": "답변을 그 아래의 차트와 비교하세요. “사용된 ResourceMon 데이터”는 모델이 읽은 내용을 보여 줍니다.",
   "Use the buttons below the charts to see that moment in History, or a program that the answer names in Processes.": "차트 아래의 단추로 그 시점을 기록에서 보거나, 답변에 나온 프로그램을 프로세스에서 볼 수 있습니다.",

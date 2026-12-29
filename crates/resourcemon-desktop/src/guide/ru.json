@@ -28,7 +28,7 @@
   "Choose \"Resume live\" when you are done.": "Когда закончите, выберите «Вернуться к текущим».",
   "Try it: ask what was busy": "Попробуйте: спросите, что было загружено",
   "Let Ask AI read the last minutes, and check its answer against the readings.": "Пусть «Спросить ИИ» прочитает последние минуты, а вы сверьте ответ с показаниями.",
-  "Open \"Ask AI\" above the chart. The first time, choose who answers in Preferences, under \"Ask AI\".": "Откройте «Спросить ИИ» над графиком. В первый раз выберите в настройках, в разделе «Спросить ИИ», кто отвечает.",
+  "Turn on Ask AI in Preferences, under \"Ask AI\", and choose who answers. Then open \"Ask AI\" above the chart.": "Включите «Спросить ИИ» в настройках, в разделе «Спросить ИИ», и выберите, кто отвечает. Затем откройте «Спросить ИИ» над графиком.",
   "Choose \"What was busy in the last 5 minutes?\" under \"Suggestions\", and send it. An online provider gets readings only after you allow it.": "Выберите «Что было загружено за последние 5 минут?» в списке «Подсказки» и отправьте вопрос. Онлайн-поставщик получает показания только после вашего разрешения.",
   "Compare the answer with the charts below it. \"ResourceMon data used\" lists what the model read.": "Сравните ответ с графиками под ним. «Использованные данные ResourceMon» показывают, что прочитала модель.",
   "Use the buttons below the charts to see that moment in History, or a program that the answer names in Processes.": "Кнопки под графиками показывают этот момент в истории или программу, названную в ответе, в списке «Процессы».",

@@ -747,16 +747,21 @@ impl App {
                 collapse(ui, labels, &mut settings.chart_collapsed, true);
                 let names = [tr("Ask AI"), tr("Auto captures"), tr("History")];
                 // The drawings, the chevron and what is between the buttons.
+                let ask_on = settings.ask.on;
                 let room = names
                     .iter()
+                    .skip(usize::from(!ask_on))
                     .map(|name| button_width(ui, name) + 8.0)
                     .sum::<f32>()
                     + 14.0;
                 let short = ui.available_width() < room;
-                let button = picture_button(ui, names[0], pictures::chat, [short, false, asking]);
-                let open = |node: &mut egui::accesskit::Node| node.set_expanded(asking);
-                ui.ctx().accesskit_node_builder(button.id, open);
-                ask = button.on_hover_text(ask_key).clicked();
+                if ask_on {
+                    let states = [short, false, asking];
+                    let button = picture_button(ui, names[0], pictures::chat, states);
+                    let open = |node: &mut egui::accesskit::Node| node.set_expanded(asking);
+                    ui.ctx().accesskit_node_builder(button.id, open);
+                    ask = button.on_hover_text(ask_key).clicked();
+                }
                 picked = captures_menu(ui, &self.captures, settings.monitoring.capture, short);
                 let history = picture_button(ui, names[2], pictures::clock, [short, false, false])
                     .on_hover_text(tr("Look through the recording and longer trends"));

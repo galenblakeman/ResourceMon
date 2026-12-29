@@ -28,7 +28,7 @@
   "Choose \"Resume live\" when you are done.": "終わったら「ライブに戻る」を選びます。",
   "Try it: ask what was busy": "試してみる: 何の負荷が高かったかを質問する",
   "Let Ask AI read the last minutes, and check its answer against the readings.": "「AI に質問」に直近の数分間を読み取らせ、その回答を測定値と照らし合わせます。",
-  "Open \"Ask AI\" above the chart. The first time, choose who answers in Preferences, under \"Ask AI\".": "グラフの上の「AI に質問」を開きます。初回は、設定の「AI に質問」で誰が答えるかを選びます。",
+  "Turn on Ask AI in Preferences, under \"Ask AI\", and choose who answers. Then open \"Ask AI\" above the chart.": "設定の「AI に質問」で機能を有効にし、誰が答えるかを選びます。次に、グラフの上の「AI に質問」を開きます。",
   "Choose \"What was busy in the last 5 minutes?\" under \"Suggestions\", and send it. An online provider gets readings only after you allow it.": "「候補」で「過去 5 分間で負荷が高かったのは何ですか?」を選び、送信します。オンラインのプロバイダーには、許可した後にのみ測定値が送られます。",
   "Compare the answer with the charts below it. \"ResourceMon data used\" lists what the model read.": "回答をその下のグラフと比べます。「使用した ResourceMon データ」には、モデルが読み取った内容が表示されます。",
   "Use the buttons below the charts to see that moment in History, or a program that the answer names in Processes.": "グラフの下のボタンで、その時点を履歴で、または回答に出てくるプログラムをプロセスで表示します。",

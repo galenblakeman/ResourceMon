@@ -850,6 +850,7 @@ impl Preferences {
             }
             let mut chosen = draft.theme;
             select(ui, tr("Theme"), chosen.name(), |ui| {
+                egui::containers::menu::menu_style(ui.style_mut());
                 theme::list(ui, |ui, theme| {
                     let name = Button::selectable(chosen == theme, theme.name());
                     if ui.add_sized(vec2(170.0, 24.0), name.truncate()).clicked() {

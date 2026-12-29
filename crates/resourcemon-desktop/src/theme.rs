@@ -966,7 +966,7 @@ pub fn contrast_finish(colors: &ContrastColors) -> Finish {
     }
 }
 
-/// A list of all themes by their style. `choice` draws the name of one, beside its colors.
+/// A menu of all themes, with a submenu for each style. `choice` draws the name of one, beside its colors.
 pub fn list(ui: &mut egui::Ui, mut choice: impl FnMut(&mut egui::Ui, settings::Theme)) {
     let mut row = |ui: &mut egui::Ui, theme| {
         ui.horizontal(|ui| {
@@ -976,11 +976,9 @@ pub fn list(ui: &mut egui::Ui, mut choice: impl FnMut(&mut egui::Ui, settings::T
     };
     row(ui, settings::Theme::System);
     for (style, themes) in settings::Theme::grouped() {
-        ui.separator();
-        ui.weak(crate::lang::tr(style));
-        for theme in themes {
-            row(ui, theme);
-        }
+        crate::quick::list(ui, false, crate::lang::tr(style), |ui| {
+            themes.into_iter().for_each(|theme| row(ui, theme));
+        });
     }
 }
 

@@ -2467,7 +2467,7 @@ mod tests {
         let chart = harness.get_by_label("Chart").rect().center();
         right_click(&mut harness, chart);
         assert!(harness.query_by_label("Remove").is_none());
-        choose(&mut harness, &["Theme", "Midnight"]);
+        choose(&mut harness, &["Theme", "Classic", "Midnight"]);
         assert_eq!(harness.state().store.settings.theme, Theme::Midnight);
         right_click(&mut harness, chart);
         choose(&mut harness, &["Position", "At the right"]);
@@ -3367,11 +3367,14 @@ mod tests {
                 .get_by_role_and_label(Role::Button, "Appearance")
                 .click();
             harness.run();
-            for (list, choice) in [("Theme", "Crystal"), ("Chart palette", "High contrast")] {
+            for (list, choices) in [
+                ("Theme", &["Classic", "Crystal"][..]),
+                ("Chart palette", &["High contrast"]),
+            ] {
                 harness.get_by_role_and_label(Role::ComboBox, list).click();
                 harness.run();
-                harness.get_by_label(choice).click();
-                harness.run();
+                choose(&mut harness, choices);
+                assert!(!egui::Popup::is_any_open(&harness.ctx), "{list}");
             }
             harness.get_by_label(button).click();
             harness.run();

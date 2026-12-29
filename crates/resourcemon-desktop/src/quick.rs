@@ -469,7 +469,7 @@ fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
 }
 
 /// Choices beside the menu, or below their name where there is no room beside it.
-fn list(ui: &mut Ui, below: bool, name: &str, contents: impl FnOnce(&mut Ui)) {
+pub fn list(ui: &mut Ui, below: bool, name: &str, contents: impl FnOnce(&mut Ui)) {
     let scrolled = |ui: &mut Ui, most: f32| {
         ui.set_max_height(most);
         // Most of a long list should show.

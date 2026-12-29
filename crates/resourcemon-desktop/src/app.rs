@@ -852,6 +852,7 @@ impl App {
                     let ink = theme::palette(ui).text;
                     pictures::general(ui.painter(), button.rect.center(), ink);
                     open_preferences |= button.on_hover_text(name).clicked();
+                    self.theme_button(ui);
                 }
                 // The one menu of the column has it too.
                 let offer = self.updates.offer().filter(|_| above || !narrow);
@@ -1008,6 +1009,23 @@ impl App {
         ui.menu_button(tr("Help"), |ui| self.help_menu(ui, false));
     }
 
+    /// Opens the list of themes.
+    fn theme_button(&mut self, ui: &mut Ui) {
+        // The tour and arranging change settings until they end.
+        let free = self.tour.is_none() && self.arranging.is_none();
+        ui.add_enabled_ui(free, |ui| {
+            let button = Button::new("").min_size(Vec2::splat(28.0));
+            let menu = |ui: &mut Ui| self.theme_menu(ui);
+            let (button, _) = MenuButton::from_button(button).ui(ui, menu);
+            let name = tf!("Theme: {name}", name = self.store.settings.theme.name());
+            button.widget_info(|| WidgetInfo::labeled(Role::Button, free, &name));
+            let palette = theme::palette(ui);
+            let ink = if free { palette.text } else { palette.weak };
+            pictures::palette(ui.painter(), button.rect.center(), ink);
+            button.on_hover_text(name);
+        });
+    }
+
     /// All menus below each other behind one button, for the narrow column of the compact view.
     fn one_menu(
         &mut self,
@@ -1027,6 +1045,8 @@ impl App {
                     ui.separator();
                 }
                 self.view_menu(ui, compact, on_top, true);
+                ui.separator();
+                crate::quick::list(ui, true, tr("Theme"), |ui| self.theme_menu(ui));
                 ui.separator();
                 self.tools_menu(ui, true);
                 ui.separator();
@@ -2677,6 +2697,32 @@ mod tests {
     }
 
     #[test]
+    fn a_button_beside_preferences_lists_the_themes() {
+        for compact in [false, true] {
+            let mut harness = harness(vec![full(0.0, vec![])]);
+            let settings = &mut harness.state_mut().store.settings;
+            settings.theme = Theme::Dark;
+            settings.compact = compact;
+            harness.run_steps(5);
+            choose(&mut harness, &["Theme: Dark", "Classic", "Midnight"]);
+            assert_eq!(harness.state().store.settings.theme, Theme::Midnight);
+            assert!(!egui::Popup::is_any_open(&harness.ctx));
+            choose(&mut harness, &["Theme: Midnight", "Browse…"]);
+            harness.get_by_label("Use this theme");
+        }
+        // The column has it in its one menu.
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        let settings = &mut harness.state_mut().store.settings;
+        settings.compact = true;
+        settings.gauge_side = GaugeSide::Right;
+        harness.set_size(vec2(crate::settings::COMPACT_COLUMN, 860.0));
+        harness.run_steps(5);
+        assert!(harness.query_by_label_contains("Theme: ").is_none());
+        choose(&mut harness, &["Menu", "Theme", "Classic", "Midnight"]);
+        assert_eq!(harness.state().store.settings.theme, Theme::Midnight);
+    }
+
+    #[test]
     fn a_right_click_on_the_title_opens_the_menu_for_all_gauges() {
         for compact in [false, true] {
             let mut harness = harness(vec![full(0.0, vec![])]);
@@ -2684,8 +2730,8 @@ mod tests {
             harness.state_mut().store.settings.compact = compact;
             harness.run_steps(5);
             let name = harness.get_by_label("ResourceMon").rect().center();
-            let preferences = harness.get_by_label("Preferences").rect();
-            let free = preferences.left_center() - vec2(30.0, 0.0);
+            let theme = harness.get_by_label_contains("Theme: ").rect();
+            let free = theme.left_center() - vec2(30.0, 0.0);
             for at in [name, free] {
                 right_click(&mut harness, at);
                 harness.get_by_label("Theme");

@@ -28,7 +28,10 @@ Nobody who speaks the other languages has read the two new texts.
 
 A right click on the name or the free room in the title bar opens the menu of the chart, with the theme, the style and the position,
 on Windows and where the app draws its title on Linux. In the compact view it has "Full view" too. The menu of the system still opens
-with Alt+Space, and with a right click on the three buttons of the window. Nobody who speaks the other languages has read the new
+with Alt+Space, and with a right click on the three buttons of the window.
+
+The palette beside Preferences lists the themes, with "Browse…" for their pictures. The narrow column has "Theme" in its one menu.
+A Mac has neither, as its menus are at the top of the screen. Nobody who speaks the other languages has read the new
 sentences of the guide.
 
 ## Menus of rows · 29 December 2026

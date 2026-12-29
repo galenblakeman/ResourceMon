@@ -1163,6 +1163,7 @@
   "The {name} reached {now} °C, so the test ended.": "{name}が {now} °C に達したため、テストを終了しました。",
   "Theme": "テーマ",
   "Theme and charts": "テーマとグラフ",
+  "Theme: {name}": "テーマ: {name}",
   "There are no custom palettes yet. New starts from the current colors.": "カスタムパレットはまだありません。「新規」は現在の色から始まります。",
   "There are no earlier chats.": "以前のチャットはありません。",
   "There are no models yet. Load one in the program first.": "まだモデルがありません。先にプログラムでモデルを読み込んでください。",

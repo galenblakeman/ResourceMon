@@ -345,6 +345,18 @@ pub fn general(painter: &Painter, center: Pos2, color: Color32) {
     }
 }
 
+/// The palette of a painter.
+pub fn palette(painter: &Painter, center: Pos2, color: Color32) {
+    let mut edge = arc((8.0, 8.0), 6.5, 60.0, 360.0);
+    // Where the thumb goes.
+    edge.extend([(13.3, 10.0), (10.2, 10.0), (9.6, 11.4), (11.25, 13.63)]);
+    lines(painter, center, color, &[&edge]);
+    for (x, y) in [(4.8, 9.0), (6.3, 5.2), (10.3, 5.2)] {
+        let at = center + vec2(x - 8.0, y - 8.0) * 0.875;
+        painter.circle_filled(at, 1.2, color);
+    }
+}
+
 /// A chart on a screen.
 pub fn appearance(painter: &Painter, center: Pos2, color: Color32) {
     let screen: &[(f32, f32)] = &[

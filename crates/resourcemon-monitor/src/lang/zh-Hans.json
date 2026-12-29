@@ -1163,6 +1163,7 @@
   "The {name} reached {now} °C, so the test ended.": "{name}温度达到 {now} °C，测试已结束。",
   "Theme": "主题",
   "Theme and charts": "主题和图表",
+  "Theme: {name}": "主题：{name}",
   "There are no custom palettes yet. New starts from the current colors.": "还没有自定义调色板。新建会从当前颜色开始。",
   "There are no earlier chats.": "没有以前的聊天。",
   "There are no models yet. Load one in the program first.": "尚无模型。请先在该程序中加载一个模型。",

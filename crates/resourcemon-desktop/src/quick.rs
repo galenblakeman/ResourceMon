@@ -173,6 +173,18 @@ impl App {
         }
     }
 
+    /// The themes in a menu of their own.
+    pub fn theme_menu(&mut self, ui: &mut Ui) {
+        let mut after = self.store.settings.clone();
+        let browse = theme_choices(ui, &mut after);
+        if after != self.store.settings {
+            self.change_look(ui.ctx(), after);
+        }
+        if browse {
+            self.browse(ui.ctx(), Browse::Themes);
+        }
+    }
+
     /// The readings that have no gauge yet, as in Preferences.
     fn add_choice(&self, ui: &mut Ui, settings: &mut Settings, narrow: bool) {
         let drawn = settings.drawn(&self.devices);
@@ -427,18 +439,24 @@ impl App {
     }
 }
 
+/// The themes, below their pictures. Returns whether to show those.
+fn theme_choices(ui: &mut Ui, settings: &mut Settings) -> bool {
+    let browse = chosen(ui, Button::new(tr("Browse…")));
+    ui.separator();
+    let mut theme = settings.theme;
+    theme::list(ui, |ui, one| choice(ui, &mut theme, one, &one.name()));
+    choose_theme(settings, theme, ui.visuals().dark_mode);
+    browse
+}
+
 /// What there is to choose for the whole window.
 fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
     let (design, narrow) = (&menu.design, menu.narrow);
     let default = |name| tf!("{name} (theme default)", name = tr(name));
     list(ui, narrow, tr("Theme"), |ui| {
-        if chosen(ui, Button::new(tr("Browse…"))) {
+        if theme_choices(ui, settings) {
             menu.browse = Some(Browse::Themes);
         }
-        ui.separator();
-        let mut theme = settings.theme;
-        theme::list(ui, |ui, one| choice(ui, &mut theme, one, &one.name()));
-        choose_theme(settings, theme, ui.visuals().dark_mode);
     });
     ui.separator();
     ui.weak(tr("All gauges"));

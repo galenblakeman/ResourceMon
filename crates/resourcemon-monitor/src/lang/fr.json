@@ -1163,6 +1163,7 @@
   "The {name} reached {now} °C, so the test ended.": "Température atteinte : {now} °C ({name}). Le test s’est donc arrêté.",
   "Theme": "Thème",
   "Theme and charts": "Thème et graphiques",
+  "Theme: {name}": "Thème : {name}",
   "There are no custom palettes yet. New starts from the current colors.": "Il n’y a pas encore de palette personnalisée. Nouveau part des couleurs actuelles.",
   "There are no earlier chats.": "Il n’y a pas de discussion précédente.",
   "There are no models yet. Load one in the program first.": "Il n’y a pas encore de modèle. Chargez-en d’abord un dans le programme.",

@@ -807,7 +807,7 @@
   "Readings ended unexpectedly.": "As leituras terminaram inesperadamente.",
   "Readings stayed away for too long, so the test ended.": "As leituras ficaram ausentes por muito tempo, por isso o teste foi encerrado.",
   "Reading…": "Lendo…",
-  "Reads the temperature and power of the processor, and the sensors of many MSI motherboards, if the PawnIO driver is installed.": "Lê a temperatura e a potência do processador, e os sensores de muitas placas-mãe MSI, se o driver PawnIO estiver instalado.",
+  "Reads the temperature and power of the processor, and the sensors of many motherboards, if the PawnIO driver is installed.": "Lê a temperatura e a potência do processador, e os sensores de muitas placas-mãe, se o driver PawnIO estiver instalado.",
   "Reads, writes and copies 256 MiB ten times with one thread, then follows a random path through it for the latency. The result is the middle value. It measures speed, and does not look for faulty memory.": "Lê, grava e copia 256 MiB dez vezes com um thread e depois segue um caminho aleatório pelos dados para medir a latência. O resultado é o valor do meio. Mede a velocidade e não procura memória com defeito.",
   "Ready": "Pronto",
   "Receive": "Recebimento",

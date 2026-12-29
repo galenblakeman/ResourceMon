@@ -724,6 +724,12 @@ A second audit followed on 29 December 2026. The largest corrections:
 - Icons are whole where Windows enlarges everything. This was not looked at on such a screen yet.
 - Errors of the MCP server do not name the folder of the user.
 
+## More main boards · 29 December 2026
+
+The background service also reads the temperatures and fans of boards with a Nuvoton NCT6779 or NCT679x, as on many of ASUS and
+ASRock. This was only tried on a simulated chip, so it needs someone with such a board before a release names it. Chips of ITE,
+as on most boards of Gigabyte, are not read. See [ADR 0008](../adr/0008-background-service.md).
+
 ## Instrument dashboards
 
 Synapse and Reactor add a network of live devices and radial reactor instruments to the Chart menu. Both share the

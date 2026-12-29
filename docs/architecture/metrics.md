@@ -39,7 +39,7 @@ zero.
 | Disk health | Life used, spare blocks and warnings of NVMe drives | yes | no | no |
 | CPU temperature | The warmest sensor of the processor | with the service and PawnIO, tested on one Ryzen 9 9950X3D | yes, tested on one Ryzen 7 5800U | Apple silicon, the mean of the sensors in the cores, tried on one M2 Pro |
 | CPU package power | The energy counter of the processor, in watts | with the service and PawnIO. Read on one Ryzen 9 9950X3D, not compared with another program | no | no |
-| Fans, temperatures and voltages of the main board | The monitoring chip, a Nuvoton NCT6683, NCT6686 or NCT6687, as on most MSI boards. A fan shows up once it has turned | with the service and PawnIO. The values of one board (PRO X870E-P WIFI) were checked, and arrive through the service. A fan can differ by 30% for one reading | no | Apple silicon, the fans only |
+| Fans, temperatures and voltages of the main board | The monitoring chip, a Nuvoton NCT6683, NCT6686 or NCT6687, as on most MSI boards, or an NCT6779 or NCT679x, as on many of ASUS and ASRock, without voltages. A fan shows up once it has turned | with the service and PawnIO. The values of one board (PRO X870E-P WIFI) were checked, and arrive through the service. NCT6779 and NCT679x were never tried on a real board. A fan can differ by 30% for one reading | no | Apple silicon, the fans only |
 | CPU performance limit | How fast Windows lets it run. Less than 100% is held back | yes | no | no |
 | System zones | Thermal zones of the firmware. They are not the processor, and many computers have none | yes, not seen on a real computer | no | no |
 

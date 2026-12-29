@@ -4,11 +4,13 @@
 // The registers, the identification and the names are adapted from adaa-superio, `src/nct.rs` and `src/boards.rs`
 // (https://github.com/triple112/adaa-superio), which took them from LibreHardwareMonitor (Copyright (C)
 // LibreHardwareMonitor and Contributors; Partial Copyright (C) Michael Möller and Contributors). The names of the fans on
-// newer boards and the places of the voltages are from LibreHardwareMonitor 0.9.6 itself.
+// newer boards and the places of the voltages are from LibreHardwareMonitor 0.9.6 itself, and so is what is here about
+// NCT6779 and NCT679x, from its `LpcIO.cs` and `Nct677X.cs` of December 2026.
 
 //! Fans, temperatures and voltages that the main board's monitoring chip measures, through the PawnIO driver.
 //!
-//! Only Nuvoton's NCT668x, which most boards of MSI have. Nothing is set: the only writes choose what to read next.
+//! Only chips of Nuvoton: NCT668x, which most boards of MSI have, and NCT6779 and NCT679x, as on many boards of ASUS and
+//! ASRock. The second kind was never tried on a real board. Nothing is set: the only writes choose what to read next.
 
 use std::time::Duration;
 
@@ -33,6 +35,10 @@ enum Chip {
     Nct6687,
     /// The one on newer boards, which has fewer sensors and other places for the fans.
     Nct6687R,
+    /// NCT6779 and all of NCT679x, which differ in how many fans they count.
+    Nct679x {
+        fans: usize,
+    },
 }
 
 impl Chip {
@@ -44,6 +50,13 @@ impl Chip {
             // Both say the same about themselves.
             (0xD5, 0x92) if newer.iter().any(|name| board.contains(name)) => Some(Self::Nct6687R),
             (0xD5, 0x92) => Some(Self::Nct6687),
+            (0xC5, 0x60..=0x6F) => Some(Self::Nct679x { fans: 5 }),
+            (0xC8, 0x03) | (0xC9, 0x11 | 0x13) | (0xD1, 0x21) | (0xD3, 0x52) | (0xD4, 0x23) => {
+                Some(Self::Nct679x { fans: 6 })
+            }
+            // The second chip of this board says the same, but has its sensors elsewhere.
+            (0xD4, 0x2A) if board.contains("X870E NOVA") => None,
+            (0xD4, 0x2A | 0x2B | 0x51) | (0xD8, 0x02 | 0x06) => Some(Self::Nct679x { fans: 7 }),
             _ => None,
         }
     }
@@ -87,8 +100,15 @@ impl Board {
         let product = about("BaseBoardProduct").to_uppercase();
         for (slot, place) in PLACES.into_iter().enumerate() {
             let driver = Driver::open(MODULE)?;
-            let found = turns.take(1_000, || find(&driver, slot as u64, place, &product));
-            if let Some((chip, base)) = found.ok_or("another program is using the chip")? {
+            let found = turns.take(1_000, || {
+                let (chip, base) = find(&driver, slot as u64, place, &product)?;
+                let answers = !matches!(chip, Chip::Nct679x { .. }) || answers(&driver, base);
+                Some((chip, base, answers))
+            });
+            if let Some((chip, base, answers)) = found.ok_or("another program is using the chip")? {
+                if !answers {
+                    return Err("the firmware of this board locked its monitoring chip".into());
+                }
                 return Ok(Self {
                     driver,
                     turns,
@@ -154,6 +174,21 @@ fn register(ports: &impl Ports, base: u16, address: u16) -> Option<u8> {
     value
 }
 
+/// The same for NCT679x, where the page is behind a register of its own.
+fn paged(ports: &impl Ports, base: u16, address: u16) -> Option<u8> {
+    let (index, data) = (base + 5, base + 6);
+    let [page, low] = address.to_be_bytes();
+    ports.write(index, 0x4E)?;
+    ports.write(data, page)?;
+    ports.write(index, low)?;
+    ports.read(data)
+}
+
+/// Whether a NCT679x names its maker. The firmware can lock its ports, and opening them would change a setting.
+fn answers(ports: &impl Ports, base: u16) -> bool {
+    [0x804F, 0x004F].map(|address| paged(ports, base, address)) == [Some(0x5C), Some(0xA3)]
+}
+
 /// Two bytes each: whole degrees, and a half in the highest bit of the second.
 const TEMPERATURES: u16 = 0x100;
 /// Two bytes each, in 16ths of a millivolt.
@@ -167,6 +202,10 @@ const NEWER_FANS: [u16; 16] = [
     0x140, 0x142, 0x144, 0x146, 0x148, 0x14A, 0x14C, 0x14E, 0x150, 0x152, 0x15E, 0x15C, 0x15A,
     0x158, 0x156, 0x154,
 ];
+/// The same for NCT679x: whole degrees in one byte, for the system, the processor's socket and four connectors.
+const PAGED_TEMPERATURES: [u16; 6] = [0x490, 0x491, 0x492, 0x493, 0x494, 0x495];
+/// Two bytes each: how long a turn takes, in 13 bits.
+const PAGED_FANS: [u16; 7] = [0x4B0, 0x4B2, 0x4B4, 0x4B6, 0x4B8, 0x4BA, 0x4CC];
 /// What MSI connects to them, in this order. Boards of others get numbers.
 const MSI_TEMPERATURES: [&str; 6] = [
     "CPU",
@@ -216,6 +255,9 @@ fn sensors(
     msi: bool,
     turned: &mut u32,
 ) -> Option<Vec<BoardSensor>> {
+    if let Chip::Nct679x { fans } = chip {
+        return paged_sensors(ports, base, fans, turned);
+    }
     let pair = |address| {
         let high = register(ports, base, address)?;
         Some([high, register(ports, base, address + 1)?])
@@ -260,6 +302,49 @@ fn sensors(
         for (index, times, name) in RAILS {
             let volts = f32::from(u16::from_be_bytes(pair(VOLTAGES + 2 * index)?)) / 16_000.0;
             add(BoardSensorKind::Voltage, name.into(), volts * times);
+        }
+    }
+    Some(found)
+}
+
+/// The same for NCT679x. Boards connect them differently, so they get numbers. The voltages need the resistors of each
+/// board, which are not known.
+fn paged_sensors(
+    ports: &impl Ports,
+    base: u16,
+    fans: usize,
+    turned: &mut u32,
+) -> Option<Vec<BoardSensor>> {
+    // Locked ports say 0xFF everywhere, which would be fans that stand still. This can change after sleep.
+    if !answers(ports, base) {
+        return None;
+    }
+    let mut found = Vec::new();
+    for (index, address) in PAGED_TEMPERATURES.into_iter().enumerate() {
+        let kind = BoardSensorKind::Temperature;
+        let value = f32::from(paged(ports, base, address)? as i8);
+        // A connector without a sensor often says something above this, or below zero.
+        if kind.allows(value) && value <= 125.0 {
+            let name = format!("Temperature {}", index + 1).into();
+            found.push(BoardSensor { kind, name, value });
+        }
+    }
+    for (index, address) in PAGED_FANS.into_iter().take(fans).enumerate() {
+        let kind = BoardSensorKind::Fan;
+        let high = u16::from(paged(ports, base, address)?);
+        let low = u16::from(paged(ports, base, address + 1)?);
+        let value = match high << 5 | low & 0x1F {
+            0x1FFF => 0.0,
+            time => (1_350_000.0 / f32::from(time)).round(),
+        };
+        // Too short a time is no fan.
+        if !kind.allows(value) {
+            continue;
+        }
+        *turned |= u32::from(value > 0.0) << index;
+        if *turned >> index & 1 == 1 {
+            let name = format!("Fan {}", index + 1).into();
+            found.push(BoardSensor { kind, name, value });
         }
     }
     Some(found)
@@ -312,6 +397,37 @@ mod tests {
             page: RefCell::new(0xFF),
             index: RefCell::new(0),
             memory,
+        }
+    }
+
+    /// A NCT679x behind its two ports.
+    struct Paged {
+        page: RefCell<u8>,
+        index: RefCell<u8>,
+        locked: bool,
+        memory: Vec<(u16, u8)>,
+    }
+
+    impl Ports for Paged {
+        fn read(&self, port: u16) -> Option<u8> {
+            assert_eq!(port, BASE + 6);
+            let address = u16::from_be_bytes([*self.page.borrow(), *self.index.borrow()]);
+            let mut memory = self.memory.iter();
+            let value = memory.find_map(|(place, value)| (*place == address).then_some(*value));
+            Some(if self.locked {
+                0xFF
+            } else {
+                value.unwrap_or(0)
+            })
+        }
+
+        fn write(&self, port: u16, value: u8) -> Option<()> {
+            match port - BASE {
+                5 => *self.index.borrow_mut() = value,
+                6 if *self.index.borrow() == 0x4E => *self.page.borrow_mut() = value,
+                _ => panic!("nothing else is ever written"),
+            }
+            Some(())
         }
     }
 
@@ -377,6 +493,40 @@ mod tests {
     }
 
     #[test]
+    fn a_paged_chip_reads_until_it_is_locked() {
+        let maker = [(0x804F, 0x5C), (0x004F, 0xA3)];
+        // The third has no sensor, and the fourth is broken.
+        let warm = [(0x490, 34), (0x491, 41), (0x492, 0xF0), (0x493, 127)];
+        // 1,125 in 13 bits, then a fan that stands still, and one that the smaller chips do not have.
+        let fans = [(0x4B0, 0x23), (0x4B1, 0x05), (0x4B2, 0xFF), (0x4B3, 0x1F)];
+        let last = [(0x4CC, 0x23), (0x4CD, 0x05)];
+        let mut chip = Paged {
+            page: RefCell::new(0),
+            index: RefCell::new(0),
+            locked: false,
+            memory: [&maker[..], &warm, &fans, &last].concat(),
+        };
+        let mut turned = 0;
+        let mut read = |chip: &Paged, fans| {
+            let found = sensors(chip, Chip::Nct679x { fans }, BASE, true, &mut turned);
+            found.map(|found| texts(&found))
+        };
+        let expected = [
+            "Temperature 1 34.00",
+            "Temperature 2 41.00",
+            "Fan 1 1200.00",
+        ];
+        assert_eq!(read(&chip, 6).unwrap(), expected);
+        assert_eq!(read(&chip, 7).unwrap()[3], "Fan 7 1200.00");
+        chip.memory
+            .retain(|(place, _)| *place != 0x4B0 && *place != 0x4B1);
+        chip.memory.extend([(0x4B0, 0xFF), (0x4B1, 0x1F)]);
+        assert_eq!(read(&chip, 6).unwrap()[2], "Fan 1 0.00", "it turned before");
+        chip.locked = true;
+        assert_eq!(read(&chip, 6), None, "not fans that stand still");
+    }
+
+    #[test]
     fn a_busy_chip_is_left_alone() {
         let chip = fake(vec![(0x100, vec![61, 0])]);
         *chip.page.borrow_mut() = 0x01;
@@ -389,7 +539,12 @@ mod tests {
         let find = |id, revision, board| Chip::identify(id, revision, board);
         assert_eq!(find(0xD5, 0x92, "PRO X870E-P WIFI"), Some(Chip::Nct6687R));
         assert_eq!(find(0xD5, 0x92, "MAG B550 TOMAHAWK"), Some(Chip::Nct6687));
-        assert_eq!(find(0xD8, 0x02, ""), None, "of another family");
+        assert_eq!(find(0xC5, 0x62, ""), Some(Chip::Nct679x { fans: 5 }));
+        assert_eq!(find(0xD4, 0x23, ""), Some(Chip::Nct679x { fans: 6 }));
+        assert_eq!(find(0xD4, 0x41, ""), Some(Chip::Nct6686));
+        assert_eq!(find(0xD8, 0x02, ""), Some(Chip::Nct679x { fans: 7 }));
+        assert_eq!(find(0xD4, 0x2A, "X870E NOVA WIFI"), None, "the second one");
+        assert_eq!(find(0x86, 0x89, ""), None, "of another maker");
         assert_eq!(find(0xFF, 0xFF, ""), None, "nothing is there");
     }
 

@@ -807,7 +807,7 @@
   "Readings ended unexpectedly.": "读取意外结束。",
   "Readings stayed away for too long, so the test ended.": "读数中断时间过长，测试已结束。",
   "Reading…": "正在读取…",
-  "Reads the temperature and power of the processor, and the sensors of many MSI motherboards, if the PawnIO driver is installed.": "如果已安装 PawnIO 驱动程序，则读取处理器的温度和功率，以及许多微星主板的传感器。",
+  "Reads the temperature and power of the processor, and the sensors of many motherboards, if the PawnIO driver is installed.": "如果已安装 PawnIO 驱动程序，则读取处理器的温度和功率，以及许多主板的传感器。",
   "Reads, writes and copies 256 MiB ten times with one thread, then follows a random path through it for the latency. The result is the middle value. It measures speed, and does not look for faulty memory.": "用一个线程对 256 MiB 进行十次读取、写入和复制，然后按随机路径访问以测量延迟。结果取中间值。此测试测量速度，不检测内存故障。",
   "Ready": "就绪",
   "Receive": "接收",

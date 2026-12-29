@@ -355,7 +355,7 @@ Close other programs first, and compare only runs with the same choices.
 
 Windows only, and optional. Install it in Preferences under "Background service"; Windows asks for the permission of an
 administrator. Then ResourceMon also shows what each program receives and sends, and the processor's temperature and power
-and the sensors of many MSI boards, if the PawnIO driver is installed. The service records trends and usage while the app is closed, and the last hour in detail, which
+and the sensors of many motherboards, if the PawnIO driver is installed. The service records trends and usage while the app is closed, and the last hour in detail, which
 fills the chart when you open the app. After an update of the app, it offers once to update the service. "Remove the service"
 undoes it, and asks whether what it recorded should go too.
 
@@ -461,7 +461,8 @@ the MCP server are in English.
 - Crashes and process controls are only there on Windows.
 - macOS tells little about programs of other users and of the system, so their readings and connections are missing.
 - On Windows, network traffic by program and the processor's temperature need the background service.
-- The fans, temperatures and voltages of the main board need the background service, the PawnIO driver and one of many MSI boards. They are in
+- The fans, temperatures and voltages of the main board need the background service, the PawnIO driver and a supported
+  monitoring chip from Nuvoton, as on many boards of MSI, ASUS and ASRock. Only an MSI board was tried so far. They are in
   the details of the CPU gauge. A fan that has not turned since the service started is left out.
 - On Linux, the fan and power of a graphics card come from its driver in the kernel, such as AMD's. NVIDIA's own driver does
   not tell them there. A CPU fan shows if the board's driver names it so, and the number of processes otherwise.

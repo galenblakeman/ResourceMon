@@ -49,6 +49,9 @@ has three services for them. The owner wants all three things, and ResourceMon m
   they do not know, so versions can differ. The first version of the pipe, which was never released, did not have this.
 - Reading every two seconds takes about 0.8% of one processor and 12 MB on the test computer, instead of 0.4% and 11 MB for a
   reading every five seconds without the detail.
-- Sensors of the main board need code for each kind of monitoring chip. Only the kind that most MSI boards have is read, because it is
-  the only one there was a computer to try on. Other boards say so in Preferences.
+- Sensors of the main board need code for each kind of monitoring chip. At first only the kind that most MSI boards have
+  was read, because it is the only one there was a computer to try on. Since 29 December 2026 Nuvoton's NCT6779 and NCT679x are read
+  too, as on many boards of ASUS and ASRock. They follow LibreHardwareMonitor and were only tried on a simulated chip. The
+  firmware can lock them. ResourceMon does not unlock them, as other tools do, because that changes a setting of the chip.
+  Boards that cannot be read say so in Preferences.
 - Version 5 of the database adds received and sent bytes to the usage of programs.

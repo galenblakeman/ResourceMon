@@ -325,7 +325,7 @@ impl ServicePage {
             (
                 tr("Read temperatures, power and fans"),
                 tr(
-                    "Reads the temperature and power of the processor, and the sensors of many MSI motherboards, if the PawnIO driver is installed.",
+                    "Reads the temperature and power of the processor, and the sensors of many motherboards, if the PawnIO driver is installed.",
                 ),
                 &mut chosen.sensors,
             ),

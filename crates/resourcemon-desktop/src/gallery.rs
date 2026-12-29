@@ -77,6 +77,7 @@ impl Filter {
             Self::Retro => matches!(
                 theme,
                 Theme::Studio84
+                    | Theme::Forge
                     | Theme::Copper
                     | Theme::Lcars
                     | Theme::Phosphor

@@ -77,10 +77,11 @@ pub enum Theme {
     PulseRibbons,
     Synapse,
     Reactor,
+    Forge,
 }
 
 impl Theme {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::System,
         Self::Light,
         Self::Dark,
@@ -113,6 +114,7 @@ impl Theme {
         Self::PulseRibbons,
         Self::Synapse,
         Self::Reactor,
+        Self::Forge,
     ];
 
     /// In the order of a list: the plain ones, then the others by their names in the language of the window.
@@ -136,6 +138,7 @@ impl Theme {
             Self::SolarStorm => tr("Solar Storm").into(),
             Self::Synapse => tr("SYNAPSE").into(),
             Self::Reactor => tr("REACTOR").into(),
+            Self::Forge => tr("FORGE").into(),
             theme => tr(&format!("{theme:?}")).into(),
         }
     }
@@ -187,10 +190,11 @@ pub enum ChartPalette {
     PulseRibbons,
     Synapse,
     Reactor,
+    Forge,
 }
 
 impl ChartPalette {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 39] = [
         Self::Theme,
         Self::Classic,
         Self::Ocean,
@@ -229,6 +233,7 @@ impl ChartPalette {
         Self::PulseRibbons,
         Self::Synapse,
         Self::Reactor,
+        Self::Forge,
     ];
 }
 

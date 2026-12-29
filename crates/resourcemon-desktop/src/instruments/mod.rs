@@ -1,5 +1,6 @@
 //! Instrument dashboards share the main chart's history, range and review.
 
+mod forge;
 mod radial;
 mod reactor;
 mod synapse;
@@ -26,6 +27,7 @@ use telemetry::{Frame, Timeline};
 pub enum View {
     Synapse,
     Reactor,
+    Forge,
 }
 
 impl View {
@@ -33,6 +35,7 @@ impl View {
         match palette.dashboard_controls {
             DashboardControls::Finish(Theme::Synapse) => Some(Self::Synapse),
             DashboardControls::Finish(Theme::Reactor) => Some(Self::Reactor),
+            DashboardControls::Finish(Theme::Forge) => Some(Self::Forge),
             _ => None,
         }
     }
@@ -41,6 +44,7 @@ impl View {
         match self {
             Self::Synapse => Theme::Synapse.name(),
             Self::Reactor => Theme::Reactor.name(),
+            Self::Forge => Theme::Forge.name(),
         }
     }
 
@@ -79,12 +83,12 @@ impl View {
         let timeline = Timeline::new(chart.history, review.until(), chart.seconds, interval);
         let frame = Frame::new(chart.devices, sample);
         let playback = timeline.range();
-        let phase = phase(
-            ui,
-            settings.instrument_motion,
-            review.paused(),
-            frame.active(),
-        );
+        let active = match self {
+            Self::Synapse => frame.active(),
+            Self::Reactor => frame.cpu.is_some_and(|cpu| cpu > 0.0),
+            Self::Forge => false,
+        };
+        let phase = phase(ui, settings.instrument_motion, review.paused(), active);
         // Absolute controls inside the plot must not move the dashboard's layout cursor.
         let panel = &mut ui.new_child(egui::UiBuilder::new().max_rect(rect));
         let body = area.with_min_y(area.top() + 24.0);
@@ -93,6 +97,7 @@ impl View {
                 HistoryHit::Linear(synapse::draw(panel, &plot, body, &frame, &timeline, phase))
             }
             Self::Reactor => reactor::draw(&plot, body, &frame, &timeline, phase),
+            Self::Forge => forge::draw(&plot, body, &frame, &timeline),
         };
         let target = hit.rect();
         let response = ui.interact(

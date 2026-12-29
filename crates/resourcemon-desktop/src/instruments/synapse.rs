@@ -1,6 +1,6 @@
 use std::f32::consts::TAU;
 
-use eframe::egui::{Align2, Color32, Pos2, Rect, Stroke, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, Pos2, Rect, Stroke, pos2, vec2};
 use resourcemon_monitor::Resource;
 
 use super::{
@@ -12,7 +12,6 @@ use crate::{format, lang::tr};
 const NODES: usize = 64;
 
 pub(super) fn draw(
-    ui: &mut Ui,
     plot: &Plot<'_>,
     area: Rect,
     frame: &Frame<'_>,
@@ -24,60 +23,33 @@ pub(super) fn draw(
     plot.panel(history_area, 12);
     graph(plot, network.shrink(8.0), frame, phase);
 
-    let control = Rect::from_min_size(history_area.min + vec2(8.0, 5.0), vec2(82.0, 20.0));
-    let id = ui.scope_id().with("synapse details");
-    let mut details = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
-    if ui
-        .put(
-            control,
-            eframe::egui::Button::selectable(details, tr("Details")).truncate(),
-        )
-        .clicked()
-    {
-        details = !details;
-        ui.data_mut(|data| data.insert_temp(id, details));
-    }
-    let trace = history_area.shrink(8.0).with_min_y(control.bottom() + 4.0);
-    if details {
-        let y = trace.height() / 5.0;
-        for (index, row) in frame.summary().lines().enumerate() {
-            plot.text(
-                trace.min + vec2(0.0, index as f32 * y),
-                Align2::LEFT_TOP,
-                row,
-                10.0,
-                plot.palette.text,
-            );
-        }
-        // The historical cursor stays available when the ribbons are expanded into their readings.
-    } else {
-        let lanes = [
-            (tr("CPU"), Resource::Cpu, frame.cpu),
-            (tr("Memory"), Resource::Memory, frame.memory),
-            (tr("GPU"), Resource::Gpu, frame.gpu),
-        ];
-        let row = trace.height() / lanes.len() as f32;
-        for (index, (name, resource, value)) in lanes.into_iter().enumerate() {
-            let lane = Rect::from_min_size(
-                trace.min + vec2(0.0, index as f32 * row),
-                vec2(trace.width(), row),
-            );
-            let color = plot.palette.chart.of(resource);
-            plot.text(lane.min, Align2::LEFT_TOP, name, 10.0, color);
-            plot.text(
-                lane.right_top(),
-                Align2::RIGHT_TOP,
-                format::percent(value.map(|value| value as f32)),
-                10.0,
-                plot.palette.text,
-            );
-            let signal = lane
-                .with_min_y(lane.top() + 14.0)
-                .with_max_y(lane.bottom() - 3.0);
-            ribbon(plot, signal, history, color, |sample| {
-                fraction(frame.devices.value(resource, sample))
-            });
-        }
+    let trace = history_area.shrink(8.0);
+    let lanes = [
+        (tr("CPU"), Resource::Cpu, frame.cpu),
+        (tr("Memory"), Resource::Memory, frame.memory),
+        (tr("GPU"), Resource::Gpu, frame.gpu),
+    ];
+    let row = trace.height() / lanes.len() as f32;
+    for (index, (name, resource, value)) in lanes.into_iter().enumerate() {
+        let lane = Rect::from_min_size(
+            trace.min + vec2(0.0, index as f32 * row),
+            vec2(trace.width(), row),
+        );
+        let color = plot.palette.chart.of(resource);
+        plot.text(lane.min, Align2::LEFT_TOP, name, 10.0, color);
+        plot.text(
+            lane.right_top(),
+            Align2::RIGHT_TOP,
+            format::percent(value.map(|value| value as f32)),
+            10.0,
+            plot.palette.text,
+        );
+        let signal = lane
+            .with_min_y(lane.top() + 14.0)
+            .with_max_y(lane.bottom() - 3.0);
+        ribbon(plot, signal, history, color, |sample| {
+            fraction(frame.devices.value(resource, sample))
+        });
     }
     trace
 }

@@ -85,7 +85,8 @@ their green or amber. **Copper** has the same needles in sunken dials on brushed
 
 Synapse and Reactor each provide a view in the **Chart** menu. Choose any standard chart from the same menu.
 The time range and Pause view controls also work in the instrument views. Hover for a sample, click to hold that time, or
-Tab to the history region and use Left and Right to move between samples. The gauges keep showing live readings.
+Tab to the history region and use Left and Right to move between samples. The view then shows the readings of that time,
+and the gauges stay live.
 These views use the disk, network adapter, and GPU chosen under **Monitored devices**. A dash indicates a missing reading.
 
 The instrument views are available on Windows, macOS, and Linux, with the same sensor availability as the standard
@@ -106,10 +107,9 @@ follow utilization. A GPU cluster sits opposite eight memory segments, each repr
 The two paths for each device show read and write or receive and send. Their strength increases logarithmically with
 throughput. They use the first monitored disk and the selected network adapter.
 
-CPU, memory, and GPU history appear as separate ribbons. **Details** expands the current readings, including both
-directions of disk and network throughput. Active connections request animation frames every 125 ms while
-the window is focused and the history is live. Use **Animate instruments** under **Preferences → Appearance →
-Theme and charts** to disable motion.
+CPU, memory, and GPU history appear as separate ribbons.
+Active connections request animation frames every 125 ms while the window is focused and the history is live. Use
+**Animate instruments** under **Preferences → Appearance → Theme and charts** to disable motion.
 
 ### Reactor
 

@@ -7,6 +7,9 @@ All 29 themes of ResourceMon, in the groups of "Choose a theme" in the app. Choo
 To use one, open Preferences, "Theme and charts" under "Appearance", and choose "Browse…". The theme System is Light or Dark, as your system is.
 The chart palettes and gauges can be combined with every theme.
 
+Many gauges show where almost full begins, at 85% and 95%, in two warning colors that stay quiet until the reading gets there. The
+buttons, tabs and time ranges have the shapes and colors of their theme too.
+
 ## Light
 
 Also in this group: [Airlock](#futuristic).
@@ -16,6 +19,8 @@ Also in this group: [Airlock](#futuristic).
 | [![Light](images/theme-light.png)](images/theme-light.png) **Light** | [![Candy](images/theme-candy.png)](images/theme-candy.png) **Candy** |
 | [![Porcelain](images/theme-porcelain.png)](images/theme-porcelain.png) **Porcelain** | [![Polar Vector](images/theme-polarvector.png)](images/theme-polarvector.png) **Polar Vector** |
 | [![Studio 84](images/theme-studio84.png)](images/theme-studio84.png) **Studio 84** |  |
+
+**Candy** has cream buttons, and cherry pink for what is selected. In **Porcelain** the selection is blue.
 
 [Back to the top](#themes)
 
@@ -28,6 +33,9 @@ The Futuristic and Retro groups also include light themes.
 | [![Dark](images/theme-dark.png)](images/theme-dark.png) **Dark** | [![Evergreen](images/theme-evergreen.png)](images/theme-evergreen.png) **Evergreen** |
 | [![Gunmetal](images/theme-gunmetal.png)](images/theme-gunmetal.png) **Gunmetal** | [![Midnight](images/theme-midnight.png)](images/theme-midnight.png) **Midnight** |
 | [![Wildberry](images/theme-wildberry.png)](images/theme-wildberry.png) **Wildberry** |  |
+
+**Midnight** has a pair of curved scales on each gauge: the reading at the left, and its peak at the right. In
+**Evergreen** the selection is green.
 
 [Back to the top](#themes)
 
@@ -74,6 +82,8 @@ Also in this group: [Orbital, Singularity, Quantum Columns, Vector Cells and Pul
 | [![Corona](images/theme-corona.png)](images/theme-corona.png) **Corona** | [![Event Horizon](images/theme-eventhorizon.png)](images/theme-eventhorizon.png) **Event Horizon** |
 | [![Solar Storm](images/theme-solarstorm.png)](images/theme-solarstorm.png) **Solar Storm** |  |
 
+**Event Horizon** gives the first gauge twice the width of the others, with scales on both sides of a ring.
+
 [Back to the top](#themes)
 
 ## Retro
@@ -86,5 +96,8 @@ Also in this group: [LCARS](#futuristic).
 | --- | --- |
 | [![Copper](images/theme-copper.png)](images/theme-copper.png) **Copper** | [![Phosphor](images/theme-phosphor.png)](images/theme-phosphor.png) **Phosphor** |
 | [![Phosphor Amber](images/theme-phosphoramber.png)](images/theme-phosphoramber.png) **Phosphor Amber** |  |
+
+**Phosphor** and **Phosphor Amber** put the gauges at the bottom, as the status line of a terminal, and fill the selected button with
+their green or amber. **Copper** has the same needles on brushed metal.
 
 [Back to the top](#themes)

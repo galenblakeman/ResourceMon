@@ -57,8 +57,12 @@ function Save-Window([IntPtr]$Window, [string]$Name, [int]$Rows = 0) {
     $drawn = [Native.Window]::PrintWindow($Window, $target, 2) # PW_RENDERFULLCONTENT, also behind other windows
     $canvas.ReleaseHdc($target)
     # Windows shows nothing new while the screen is off, and then gives an empty picture without an error.
-    $middle = [int]($picture.Height / 2)
-    $colors = 0..($picture.Width - 60) | ForEach-Object { $picture.GetPixel($_ + 30, $middle).ToArgb() } | Sort-Object -Unique
+    # Several rows, because one can be empty in a black theme.
+    $colors = foreach ($row in 1..7) {
+        $y = [int]($picture.Height * $row / 8)
+        0..($picture.Width - 60) | ForEach-Object { $picture.GetPixel($_ + 30, $y).ToArgb() }
+    }
+    $colors = $colors | Sort-Object -Unique
     if (!$drawn -or @($colors).Count -lt 2) { throw "The picture of $Name is empty. Is the screen on?" }
     # Without the thin border of Windows too.
     $part = [Drawing.Rectangle]::FromLTRB($seen.Left - $all.Left + 1, $seen.Top - $all.Top + 1, $seen.Right - $all.Left - 1, $seen.Bottom - $all.Top - 1)
@@ -70,6 +74,7 @@ function Save-Window([IntPtr]$Window, [string]$Name, [int]$Rows = 0) {
 }
 
 $Exe = (Resolve-Path $Exe).Path
+$version = (Get-Item $Exe).VersionInfo.ProductVersion
 [void](New-Item -ItemType Directory -Force $Out)
 $Out = (Resolve-Path $Out).Path
 $work = Join-Path ([IO.Path]::GetTempPath()) "resourcemon-screenshots-$PID"
@@ -96,6 +101,8 @@ activity_collapsed = true
 history_minutes = $minutes
 shortcut = "None"
 check_updates = false
+# Otherwise the app asks to update an older background service, in front of everything.
+service_offered = "$version"
 "@
         $apps += @{ Name = $name; Process = Start-Process $Exe -PassThru }
     }

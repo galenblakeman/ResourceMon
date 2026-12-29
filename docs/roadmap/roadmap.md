@@ -13,7 +13,7 @@ longer a prototype. The [parity checklist](parity.md) shows each feature.
 - The selected button is filled with amber in Phosphor Amber, copper in Copper, green in Evergreen and blue in Porcelain. Dark,
   Gunmetal and Slate give tabs and time ranges the corners of their other buttons.
 
-Not done: new pictures for [themes](../themes.md) and the README.
+The pictures of [themes](../themes.md) and the README are new, and show the controls and gauges of the sections below too.
 
 ## Dashboard controls in every theme · 28 December 2026
 
@@ -60,8 +60,6 @@ or shaders, and nothing moves between two readings.
 - Cockpit shows where warning and critical load begin.
 - In the four with text beside them, the drawing is half as wide as the tile, up to 80 points, and the details are in two rows.
 
-Not done: new pictures for [themes](../themes.md) and the README.
-
 ## Checking and choosing gauges · 28 December 2026
 
 Gauge peaks now use the same reading as the instrument. A whole network gauge leads with the busier direction, and Mirror
@@ -93,8 +91,6 @@ Not done: zones for the styles that draw a history. Nobody who speaks the other 
 - "Choose a theme" offers "With its chart palette and gauges" to whoever chose those apart from the theme. From Preferences
   its button says "Choose", because the theme is only used after "Save". The Glass group is hidden where there is no glass.
 - The lists of themes show each theme's background and accent beside its name.
-
-Not done: new pictures for [themes](../themes.md) and the README, which still show the old colors.
 
 ## Gauges beside the chart only · 28 December 2026
 

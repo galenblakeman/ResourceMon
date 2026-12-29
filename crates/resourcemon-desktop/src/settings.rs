@@ -279,6 +279,8 @@ pub enum Gauges {
     QuantumColumn,
     VectorCells,
     PulseRibbon,
+    Chronos,
+    Prism,
     /// Numbers without a drawing.
     #[serde(alias = "values")]
     None,
@@ -286,7 +288,7 @@ pub enum Gauges {
 
 impl Gauges {
     /// Without [`Self::Theme`], which has no name of its own.
-    pub const ALL: [(Self, &str); 32] = [
+    pub const ALL: [(Self, &str); 34] = [
         (Self::Bowl, mark("Bowl")),
         (Self::Needle, mark("Needle")),
         (Self::SegmentedArc, mark("Segmented arc")),
@@ -317,6 +319,8 @@ impl Gauges {
         (Self::QuantumColumn, mark("Quantum column")),
         (Self::VectorCells, mark("Vector cells")),
         (Self::PulseRibbon, mark("Pulse ribbon")),
+        (Self::Chronos, mark("Chronos")),
+        (Self::Prism, mark("Prism lens")),
         (Self::Vu, mark("Studio 84")),
         (Self::None, mark("Numbers only")),
     ];
@@ -367,6 +371,8 @@ impl Gauges {
                 Self::Vu,
                 Self::Reactor,
                 Self::PulseRibbon,
+                Self::Chronos,
+                Self::Prism,
             ],
         ),
     ];
@@ -1188,6 +1194,22 @@ mod tests {
         for (style, name) in Gauges::ALL {
             assert!(grouped.contains(&&style), "{name}");
         }
+    }
+
+    #[test]
+    fn chronos_and_prism_are_kept_as_global_and_individual_gauge_styles() {
+        let (_folder, path) = folder();
+        let mut store = Store::open(Some(path.clone()));
+        store.settings.gauges = Gauges::Chronos;
+        store.settings.sync_gauges = false;
+        let mut cpu = ShownGauge::new(Reading::Whole(Resource::Cpu));
+        cpu.style = Gauges::Prism;
+        store.settings.shown_gauges = vec![cpu];
+        store.save();
+        let read = Store::open(Some(path));
+        assert_eq!(read.settings.gauges, Gauges::Chronos);
+        assert_eq!(read.settings.shown_gauges[0].style, Gauges::Prism);
+        assert!(!read.settings.sync_gauges);
     }
 
     #[test]

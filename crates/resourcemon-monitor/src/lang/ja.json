@@ -996,6 +996,8 @@
   "Quantum Columns": "Quantum Columns",
   "Style": "スタイル",
   "TOPOGRAPH": "TOPOGRAPH",
+  "Chronos": "Chronos",
+  "Prism lens": "プリズムレンズ",
   "Tells in History which programs used a disk. It does not look at names of files.": "どのプログラムがディスクを使用したかを履歴に表示します。ファイル名は確認しません。",
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "バックグラウンド サービスの変更はまだ適用されていません。「適用」または「元に戻す」を選択してください。",
   "The lists below the chart then have the whole width.": "グラフの下のリストは、幅いっぱいに表示されます。",

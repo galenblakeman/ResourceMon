@@ -475,6 +475,7 @@ impl Face<'_> {
             Gauges::QuantumColumn => self.quantum_column(ui),
             Gauges::VectorCells => self.vector_cells(ui),
             Gauges::PulseRibbon => self.pulse_ribbon(ui),
+            Gauges::Chronos | Gauges::Prism => self.precision_meter(ui, style),
             Gauges::Vu | Gauges::Reactor => {
                 self.header_with_peak(ui);
                 self.marks
@@ -718,6 +719,100 @@ impl Face<'_> {
             put(ui, self.row(82.0, 98.0), centered(), self.detail(12.0));
         } else {
             self.detail_lines(ui, self.row(76.0, 98.0), centered());
+        }
+    }
+
+    fn precision_meter(&self, ui: &mut Ui, style: Gauges) {
+        self.header_with_peak(ui);
+        let prism = style == Gauges::Prism;
+        let plain = theme::high_contrast(ui.ctx());
+        match self.reading {
+            Reading::Whole(Resource::Memory) => {
+                let number = self.number(ui, self.tile.width(), [25.0, 14.0], self.ink);
+                put(ui, self.row(20.0, 50.0), centered(), number);
+                let bar = self.row(57.0, 70.0).shrink2(vec2(4.0, 0.0));
+                self.marks.capacity_meter(bar, prism, plain);
+                self.precision_detail(ui, self.row(72.0, 98.0));
+            }
+            Reading::Whole(Resource::Network) => self.precision_rates(ui, prism, plain),
+            _ => {
+                let tight = self.tight();
+                let radius = (self.tile.width() * 0.22).min(if tight { 16.0 } else { 32.0 });
+                let center = if tight {
+                    pos2(self.tile.center().x, self.tile.top() + 37.0)
+                } else {
+                    self.tile.min + vec2(radius + 4.0, 57.0)
+                };
+                if prism {
+                    self.marks.prism_lens(center, radius, plain);
+                } else {
+                    let recent = matches!(self.reading, Reading::Whole(Resource::Cpu)).then(|| {
+                        let metric = |sample: &SystemSample| self.gauge.value(sample);
+                        bars(self.history, self.seconds, &metric, 20).0
+                    });
+                    let recent = recent
+                        .iter()
+                        .flatten()
+                        .map(|part| part.map(|v| self.level(v)));
+                    self.marks.chronos_dial(center, radius, plain, recent);
+                }
+                if tight {
+                    let number = self.number(ui, self.tile.width(), [20.0, 12.0], self.ink);
+                    put(ui, self.row(53.0, 76.0), centered(), number);
+                    self.precision_detail(ui, self.row(76.0, 98.0));
+                } else {
+                    self.texts_beside(ui, 2.0 * radius + 10.0);
+                }
+            }
+        }
+    }
+
+    fn precision_detail(&self, ui: &mut Ui, area: Rect) {
+        if self.detail_width(ui, 11.0) <= area.width() {
+            put(ui, area, centered(), self.detail(11.0));
+        } else {
+            self.detail_lines(ui, area, centered());
+        }
+    }
+
+    fn precision_rates(&self, ui: &mut Ui, prism: bool, plain: bool) {
+        let rates = self
+            .reading
+            .directions(self.devices, self.sample)
+            .unwrap_or_default();
+        for (index, (name, rate)) in [tr("Receive"), tr("Send")]
+            .into_iter()
+            .zip(rates)
+            .enumerate()
+        {
+            let rate = rate.filter(|value| value.is_finite() && *value >= 0.0);
+            let y = 19.0 + index as f32 * 38.0;
+            let rate_text = format::rate(rate);
+            let track = if self.tight() {
+                put(
+                    ui,
+                    self.row(y, y + 13.0),
+                    left(),
+                    RichText::new(name).size(10.0),
+                );
+                put(
+                    ui,
+                    self.row(y + 13.0, y + 29.0),
+                    left(),
+                    RichText::new(rate_text).size(12.0),
+                );
+                self.row(y + 29.0, y + 34.0)
+            } else {
+                let text = RichText::new(format!("{name} {rate_text}")).size(11.0);
+                put(ui, self.row(y, y + 19.0), left(), text);
+                self.row(y + 22.0, y + 30.0)
+            };
+            self.marks.precision_track(
+                track.shrink2(vec2(1.0, 0.0)),
+                rate.map(|value| self.level(value)),
+                prism,
+                plain,
+            );
         }
     }
 
@@ -1491,6 +1586,146 @@ struct Marks {
 }
 
 impl Marks {
+    fn chronos_dial(
+        &self,
+        center: Pos2,
+        radius: f32,
+        plain: bool,
+        recent: impl Iterator<Item = Option<f32>>,
+    ) {
+        let painter = &self.painter;
+        let rim = self.mark.lerp_to_gamma(self.track, 0.48);
+        let metal = if plain || self.behind.to_normalized_gamma_f32()[0] > 0.55 {
+            self.mark
+        } else {
+            Color32::from_rgb(234, 200, 143)
+        };
+        if !plain {
+            painter.circle_filled(center, radius, self.behind.lerp_to_gamma(self.track, 0.26));
+            painter.add(round(center, radius, [-0.50, 0.50], Stroke::new(2.0, rim)));
+            painter.add(round(
+                center,
+                radius - 1.0,
+                [-0.27, 0.05],
+                Stroke::new(0.8, self.mark),
+            ));
+        }
+        let edge = radius - 5.0;
+        for index in 0..=20 {
+            let level = index as f32 / 20.0;
+            let length = if index % 5 == 0 { 4.0 } else { 2.0 };
+            let points = [
+                around(center, edge - length, turn(level)),
+                around(center, edge, turn(level)),
+            ];
+            painter.line_segment(points, Stroke::new(0.85, self.zone(level).unwrap_or(metal)));
+        }
+        for (index, level) in recent.enumerate() {
+            if let Some(level) = level.filter(|level| *level > 0.0) {
+                let at = turn(index as f32 / 20.0);
+                let points = [
+                    around(center, edge + 1.0, at),
+                    around(center, edge + 1.0 + 2.0 * level, at),
+                ];
+                painter.line_segment(points, Stroke::new(0.8, self.fill));
+            }
+        }
+        if let Some(peak) = self.peak {
+            self.peak_at(around(center, radius + 0.5, turn(peak)));
+        }
+        if let Some(value) = self.value {
+            let ink = self.zone(value).unwrap_or(metal);
+            let tip = around(center, edge - 1.0, turn(value));
+            let tail = center - (tip - center).normalized() * 3.0;
+            painter.line_segment([tail, tip], Stroke::new(1.8, ink));
+            painter.circle_filled(center, 2.5, ink);
+        }
+    }
+
+    fn prism_lens(&self, center: Pos2, radius: f32, plain: bool) {
+        let painter = &self.painter;
+        let edge = radius - 4.0;
+        if !plain {
+            let glass = self.behind.lerp_to_gamma(self.fill, 0.12);
+            painter.circle_filled(center, radius - 1.0, glass);
+            painter.circle_stroke(center, radius - 1.0, Stroke::new(0.9, self.track));
+            painter.add(round(
+                center,
+                radius - 1.0,
+                [-0.28, 0.03],
+                Stroke::new(0.9, self.mark),
+            ));
+        }
+        painter.add(round(
+            center,
+            edge,
+            [turn(0.0), turn(1.0)],
+            Stroke::new(3.0, self.track),
+        ));
+        if let Some(value) = self.value.filter(|value| *value > 0.0) {
+            let ends = [turn(0.0), turn(value)];
+            painter.add(round(center, edge, ends, Stroke::new(4.0, self.fill)));
+            if !plain {
+                painter.add(band(
+                    center,
+                    edge + 0.9,
+                    ends,
+                    |_| 1.0,
+                    |t| self.fill.lerp_to_gamma(self.mark, 0.3 * (1.0 - t)),
+                ));
+            }
+        }
+        if let Some(peak) = self.peak {
+            self.peak_at(around(center, radius + 0.5, turn(peak)));
+        }
+    }
+
+    fn capacity_meter(&self, area: Rect, prism: bool, plain: bool) {
+        const CELLS: u16 = 16;
+        let width = area.width() / f32::from(CELLS);
+        for (index, color) in self.segments(CELLS) {
+            let x = area.left() + f32::from(index) * width;
+            let segment =
+                Rect::from_min_size(pos2(x, area.top()), vec2((width - 1.0).max(0.0), 8.0));
+            let alert = self.value.and_then(|level| self.zone(level));
+            let color = if prism || plain || color != self.fill || alert.is_some() {
+                color
+            } else {
+                self.fill
+                    .lerp_to_gamma(Color32::from_rgb(236, 194, 122), 0.70)
+            };
+            self.painter.rect_filled(segment, u8::from(prism), color);
+            if prism && !plain {
+                self.painter.hline(
+                    segment.x_range(),
+                    segment.top(),
+                    Stroke::new(0.7, color.lerp_to_gamma(self.mark, 0.35)),
+                );
+            }
+        }
+        if let Some(peak) = self.peak {
+            let x = area.left() + area.width() * peak;
+            self.peak_at(pos2(
+                x.clamp(area.left() + 2.0, area.right() - 2.0),
+                area.bottom(),
+            ));
+        }
+    }
+
+    fn precision_track(&self, track: Rect, level: Option<f32>, prism: bool, plain: bool) {
+        let radius = if prism { 3 } else { 1 };
+        self.painter.rect_filled(track, radius, self.track);
+        if let Some(level) = level.filter(|part| *part > 0.0) {
+            let filled = track.with_max_x(track.left() + track.width() * level);
+            self.painter.rect_filled(filled, radius, self.fill);
+            if !plain {
+                let edge = self.fill.lerp_to_gamma(self.mark, 0.35);
+                self.painter
+                    .hline(filled.x_range(), filled.top(), Stroke::new(0.8, edge));
+            }
+        }
+    }
+
     /// The parts of the scale where warning and critical load are, with their colors.
     fn zones(&self) -> impl Iterator<Item = ([f32; 2], Color32)> {
         let colors = [self.warning, self.critical];

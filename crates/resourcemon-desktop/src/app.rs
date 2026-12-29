@@ -38,6 +38,7 @@ use crate::{
     hardware::HardwareWindow,
     history::{self, HistoryWindow},
     keeper::Keeper,
+    layouts::Layouts,
     picture, pictures,
     preferences::{Closed, Preferences, Section},
     processes::ProcessPage,
@@ -143,12 +144,13 @@ pub struct App {
     /// Where the gauges were drawn, in their order.
     pub gauge_cells: Vec<egui::Rect>,
     pub quick: Quick,
+    pub layouts: Layouts,
     /// What Preferences showed last, until the app ends.
     preferences_section: Section,
     /// Whether to show how traffic is counted.
     pub count_traffic: bool,
     around: Surroundings,
-    tray: Tray,
+    pub tray: Tray,
     presence: Presence,
     had_focus: bool,
     lost_focus: f64,
@@ -175,9 +177,10 @@ impl App {
         ctx: &egui::Context,
         store: Store,
         sampler: Sampler,
-        tray: Tray,
+        mut tray: Tray,
         glass: bool,
     ) -> Self {
+        tray.show_layouts(&store.settings.layouts);
         theme::install_fonts(ctx);
         let around = Surroundings {
             glass,
@@ -246,6 +249,7 @@ impl App {
             arranging: None,
             gauge_cells: Vec::new(),
             quick: Quick::default(),
+            layouts: Layouts::default(),
             compact_height: None,
             compact_column: false,
             menu_height: 0.0,
@@ -266,9 +270,10 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(Vec2::INFINITY));
             let title = vec2(0.0, self.title.extra(ctx));
             let size = Vec2::from(self.store.settings.window) - title;
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
             let least = Vec2::from(settings::MIN_WINDOW) - title;
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(least));
+            // Last, because `winit` asks for the present size again with a new limit, which adds the title once more.
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         }
         self.store.save();
     }
@@ -432,6 +437,11 @@ impl App {
             }
             Command::Arrange => self.start_arranging(ctx),
             Command::OnTop => self.set_on_top(ctx, !self.store.settings.on_top),
+            Command::SaveLayout => self.save_layout(ctx),
+            Command::ApplyLayout(at) => self.apply_saved(ctx, at),
+            Command::PreviousLayout => self.previous_layout(ctx),
+            Command::ManageLayouts => self.manage_layouts(ctx),
+            Command::ResetLayout => self.reset_layout(ctx),
             Command::History => self.open_history(ctx),
             Command::Hardware => self.open_hardware(ctx),
             Command::Tests => self.open_tests(ctx),
@@ -494,6 +504,7 @@ impl App {
             || self.guide.open
             || self.growth
             || self.shortcuts
+            || self.layouts.is_open()
             || self.about.is_some()
     }
 
@@ -707,6 +718,7 @@ impl App {
         self.process_page.controls.show(ui.ctx());
         self.show_preferences(ui);
         self.show_quick(ui.ctx());
+        self.show_layouts(ui.ctx());
     }
 
     fn show_tour(&mut self, ui: &Ui) {
@@ -764,7 +776,9 @@ impl App {
 
     fn shows_menus_above(&self) -> bool {
         let settings = &self.store.settings;
-        self.tray.shows_menus(settings.compact, settings.on_top)
+        let previous = self.layouts.has_previous();
+        self.tray
+            .shows_menus(settings.compact, settings.on_top, previous)
     }
 
     /// Returns where the row is free, from left to right.
@@ -793,6 +807,9 @@ impl App {
         let export = ui.input_mut(|input| input.consume_shortcut(&EXPORT));
         if export && !self.store.settings.compact {
             self.open_export();
+        }
+        if !dialog_open(ui.ctx()) {
+            self.layout_keys(ui.ctx());
         }
         let (compact, mut on_top) = (self.store.settings.compact, self.store.settings.on_top);
         let mut chosen = compact;
@@ -1038,6 +1055,13 @@ impl App {
         ui.separator();
         self.arrange_choice(ui, compact);
         on_top_choice(ui, on_top);
+        ui.separator();
+        let before = (self.store.settings.compact, self.store.settings.on_top);
+        self.layout_choices(ui, narrow);
+        let now = (self.store.settings.compact, self.store.settings.on_top);
+        if now != before {
+            (*compact, *on_top) = now;
+        }
         ui.separator();
         let button = item(ui, tr("History"), &HISTORY, narrow);
         if chosen(ui, button) {
@@ -1400,6 +1424,7 @@ impl App {
             chart_minutes: before.chart_minutes,
             chart_views: before.chart_views.clone(),
             lists: before.lists.clone(),
+            layouts: before.layouts.clone(),
             actions_hidden: before.actions_hidden,
             trend_days: before.trend_days,
             chart_share: before.chart_share,
@@ -1488,7 +1513,7 @@ fn on_top_choice(ui: &mut Ui, on_top: &mut bool) {
 }
 
 /// An item of a menu with its keys, for which a `narrow` menu has no room.
-fn item(ui: &Ui, name: &str, keys: &egui::KeyboardShortcut, narrow: bool) -> Button<'static> {
+pub fn item(ui: &Ui, name: &str, keys: &egui::KeyboardShortcut, narrow: bool) -> Button<'static> {
     let button = Button::new(name.to_owned());
     if narrow {
         button
@@ -1552,7 +1577,8 @@ impl eframe::App for App {
         );
         let windows = ui.input(|input| input.raw.viewports.len());
         self.set_backdrop(ui.visuals().dark_mode, windows, frame);
-        dialog::follow(ui.ctx(), frame, self.presence == Presence::Shown);
+        let shown = self.presence == Presence::Shown;
+        dialog::follow(ui.ctx(), frame, shown, self.store.settings.on_top);
         // With `RUST_LOG=resourcemon=trace`, the profiling script times startup and counts frames.
         tracing::trace!("frame");
         self.show(ui);
@@ -5239,6 +5265,177 @@ mod tests {
         harness.get_by_label("Cancel").click();
         harness.run();
         assert!(harness.state().export.is_none());
+    }
+
+    #[test]
+    fn a_layout_is_saved_applied_and_undone_from_the_view_menu() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        let view = |harness: &mut Harness<'_, App>, item: &str| {
+            harness.get_by_label("View").click();
+            harness.run();
+            harness.get_by_label_contains(item).click_accesskit();
+            harness.run();
+        };
+        let name = |harness: &mut Harness<'_, App>, text: &str| {
+            harness
+                .get_by_role_and_label(Role::TextInput, "Layout name")
+                .type_text(text);
+            harness.run();
+        };
+        harness.run();
+        harness.state_mut().store.settings.activity = Tab::Usage;
+        harness.state_mut().store.settings.gauge_side = GaugeSide::Bottom;
+        view(&mut harness, "Save layout");
+        name(&mut harness, "Work");
+        harness.get_by_label("Save").click_accesskit();
+        harness.run();
+        assert!(!harness.state().layouts.is_open());
+        assert_eq!(harness.state().store.settings.layouts[0].name, "Work");
+
+        // A list that is open in Preferences keeps the new one when it is saved.
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        let stale = Settings {
+            layouts: Vec::new(),
+            ..app.store.settings.clone()
+        };
+        app.apply(&ctx, stale);
+        assert_eq!(app.store.settings.layouts.len(), 1);
+
+        view(&mut harness, "Reset layout");
+        let settings = &harness.state().store.settings;
+        assert_eq!(settings.activity, Tab::Processes);
+        assert_eq!(settings.gauge_side, GaugeSide::Theme);
+        assert_eq!(settings.layouts.len(), 1);
+
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::Num1);
+        harness.run();
+        let settings = &harness.state().store.settings;
+        assert_eq!(settings.activity, Tab::Usage);
+        assert_eq!(settings.gauge_side, GaugeSide::Bottom);
+
+        // Neither a held key nor the same layout again takes away the way back.
+        for repeat in [true, false] {
+            harness.event(Event::Key {
+                key: Key::Num1,
+                physical_key: Some(Key::Num1),
+                pressed: true,
+                repeat,
+                modifiers: Modifiers::COMMAND,
+            });
+            harness.run();
+        }
+        harness.state_mut().apply_saved(&ctx, 0);
+        harness.state_mut().previous_layout(&ctx);
+        let settings = &harness.state().store.settings;
+        assert_eq!(settings.activity, Tab::Processes);
+
+        // The same name replaces it, and says so.
+        view(&mut harness, "Save layout");
+        name(&mut harness, "work");
+        harness.get_by_label("This replaces the saved layout with this name.");
+        harness.get_by_label("Replace").click_accesskit();
+        harness.run();
+        assert_eq!(harness.state().store.settings.layouts.len(), 1);
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::Num1);
+        harness.run();
+        assert_eq!(harness.state().store.settings.activity, Tab::Processes);
+    }
+
+    #[test]
+    fn a_layout_changes_the_view_from_the_menu() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let app = harness.state_mut();
+        let compact = Settings {
+            compact: true,
+            on_top: true,
+            ..app.store.settings.clone()
+        };
+        app.store.settings.layouts =
+            vec![crate::layouts::SavedLayout::of("Corner".into(), &compact)];
+        harness.get_by_label("View").click();
+        harness.run();
+        harness.get_by_label_contains("Apply layout").click();
+        harness.run();
+        harness.get_by_label_contains("Corner").click_accesskit();
+        harness.run();
+        let settings = &harness.state().store.settings;
+        assert!(settings.compact && settings.on_top);
+    }
+
+    #[test]
+    fn the_compact_strip_has_room_for_the_view_menu_and_all_layouts() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.store.settings.layouts = (1..=crate::layouts::MAX_LAYOUTS)
+            .map(|at| crate::layouts::SavedLayout::of(format!("Mine {at}"), &Settings::default()))
+            .collect();
+        app.set_compact(&ctx, true);
+        harness.run();
+        harness.get_by_label("View").click();
+        harness.run();
+        let height = harness.state().compact_height.unwrap();
+        let last = harness.get_by_label_contains("History").rect().bottom();
+        assert!(last + 8.0 <= height, "{last} of {height}");
+        harness.get_by_label_contains("Apply layout").click();
+        harness.run();
+        let first = harness.get_by_label_contains("Mine 1").rect().top();
+        let last = harness.get_by_label("Previous layout").rect().bottom();
+        // It moves up as far as it must.
+        assert!(
+            last - first + 24.0 <= height,
+            "{first} to {last} of {height}"
+        );
+    }
+
+    #[test]
+    fn the_size_of_the_full_view_is_asked_for_after_its_limits() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let ctx = harness.ctx.clone();
+        harness.state_mut().set_compact(&ctx, true);
+        harness.run();
+        harness.state_mut().set_compact(&ctx, false);
+        harness.step();
+        let commands = &harness.output().viewport_output[&egui::ViewportId::ROOT].commands;
+        let mut sizes = commands.iter().filter(|command| {
+            use ViewportCommand::{InnerSize, MaxInnerSize, MinInnerSize};
+            matches!(command, InnerSize(_) | MinInnerSize(_) | MaxInnerSize(_))
+        });
+        assert_eq!(sizes.clone().count(), 3);
+        assert!(matches!(
+            sizes.next_back(),
+            Some(ViewportCommand::InnerSize(_))
+        ));
+    }
+
+    #[test]
+    fn layouts_are_renamed_sorted_and_removed_only_with_save() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        let named = |name: &str| crate::layouts::SavedLayout::of(name.into(), &Settings::default());
+        app.store.settings.layouts = ["One", "Two", "Three"].map(named).into();
+        for (button, names) in [
+            ("Cancel", vec!["One", "Two", "Three"]),
+            ("Save", vec!["Three", "One"]),
+        ] {
+            harness.state_mut().manage_layouts(&ctx);
+            harness.run();
+            for change in ["Remove Two", "Move Three up"] {
+                harness.get_by_label(change).click_accesskit();
+                harness.run();
+            }
+            harness.get_by_label(button).click_accesskit();
+            harness.run();
+            let layouts = harness.state().store.settings.layouts.iter();
+            let now: Vec<_> = layouts.map(|one| &*one.name).collect();
+            assert_eq!(now, names, "{button}");
+        }
     }
 
     #[test]

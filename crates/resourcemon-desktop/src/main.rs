@@ -24,6 +24,7 @@ mod hardware;
 mod history;
 mod instruments;
 mod keeper;
+mod layouts;
 mod logs;
 #[cfg(target_os = "macos")]
 mod menu;

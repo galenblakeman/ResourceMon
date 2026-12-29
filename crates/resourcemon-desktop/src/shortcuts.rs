@@ -10,7 +10,7 @@ use crate::{
     dashboard::{NEXT_LIST, PREVIOUS_LIST},
     dialog, history,
     lang::tr,
-    pictures, theme,
+    layouts, pictures, theme,
     widgets::{drawn_button, told_to_close},
 };
 
@@ -73,6 +73,14 @@ fn list(ui: &mut Ui, global: &str) {
                 (tr("Open incident…"), key(OPEN)),
                 (tr("Show what the computer is built from"), key(HARDWARE)),
                 (tr("Open or close Ask AI"), key(ASK)),
+                (
+                    tr("Apply one of the saved layouts"),
+                    format!(
+                        "{} … {}",
+                        key(layouts::shortcut(0)),
+                        key(layouts::shortcut(layouts::MAX_LAYOUTS - 1))
+                    ),
+                ),
                 (tr("Search the list"), key(SEARCH)),
                 (tr("Go to the next activity panel tab"), key(NEXT_LIST)),
                 (

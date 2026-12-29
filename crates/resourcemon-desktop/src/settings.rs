@@ -17,6 +17,7 @@ use crate::{
     activity::Tab,
     ask::Ask,
     chart::ChartKind,
+    layouts::{self, SavedLayout},
     palettes::{CustomPalette, MAX_PALETTES},
     picture::is_stored,
     resources::{Devices, Resource},
@@ -649,6 +650,8 @@ pub struct Settings {
     pub chart_views: Vec<ChartView>,
     /// The gauges in their order, at most [`MAX_GAUGES`].
     pub shown_gauges: Vec<ShownGauge>,
+    /// Those that the user saved, in the order of their keys.
+    pub layouts: Vec<SavedLayout>,
 }
 
 impl Default for Settings {
@@ -705,6 +708,7 @@ impl Default for Settings {
                 .filter(|resource| Devices::default().offers(*resource))
                 .map(|resource| ShownGauge::new(Reading::Whole(resource)))
                 .collect(),
+            layouts: Vec::new(),
         }
     }
 }
@@ -959,6 +963,7 @@ impl Settings {
         ] {
             pinned.truncate(MAX_PINNED);
         }
+        layouts::sanitize(&mut self.layouts);
         self.palettes.truncate(MAX_PALETTES);
         if self.custom().is_none() {
             self.custom_palette.clear();

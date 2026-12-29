@@ -91,6 +91,14 @@ from one side to the other: that sets how many are at each side. Above or below 
 to begin a new row, and drag the edge between two gauges to change their widths. Escape ends a drag, and the next one
 gives back what was there before. In Preferences, "Gauges at the left" sets the number too.
 
+To keep how the window is set up, choose "Save layout…" in the View menu and give it a name. A layout has the gauges
+with their own styles, the chart, the open list, the view, "Keep on top" and the size of the window, but not the theme
+or the place of the window. With the name of a saved one, "Replace" puts the new one in its place.
+
+"Apply layout" in the same menu shows a saved one again, and so do Ctrl+1 to Ctrl+9. "Previous layout" there goes back
+to what was before, until the app closes. "Manage layouts…" renames, sorts and removes them, and their order sets the
+keys. "Reset layout" brings back how the window was at first, and keeps the saved ones.
+
 Up to four disks can be shown. Choose them in Preferences, under "Monitored devices". The alert "Any disk, free space"
 watches every drive, also those without a gauge. It leaves out drives that are read-only or report no activity, such as the
 drive of a cloud service, and those that are no larger than the limit.

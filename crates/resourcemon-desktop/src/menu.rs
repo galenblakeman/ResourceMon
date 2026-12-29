@@ -9,6 +9,7 @@ use tray_icon::menu::{
 use crate::{
     app::{EXPORT, GUIDE, HARDWARE, HISTORY, OPEN, PREFERENCES},
     lang::tr,
+    layouts::{self, MAX_LAYOUTS},
     tour::Topic,
 };
 
@@ -25,6 +26,12 @@ pub enum Command {
     Compact,
     Arrange,
     OnTop,
+    SaveLayout,
+    /// By its place in the list.
+    ApplyLayout(usize),
+    PreviousLayout,
+    ManageLayouts,
+    ResetLayout,
     History,
     Hardware,
     Tests,
@@ -47,6 +54,10 @@ impl Command {
             Self::Compact,
             Self::Arrange,
             Self::OnTop,
+            Self::SaveLayout,
+            Self::PreviousLayout,
+            Self::ManageLayouts,
+            Self::ResetLayout,
             Self::History,
             Self::Hardware,
             Self::Tests,
@@ -55,6 +66,7 @@ impl Command {
         ]
         .into_iter()
         .chain(topics)
+        .chain((0..MAX_LAYOUTS).map(Self::ApplyLayout))
     }
 
     fn id(self) -> MenuId {
@@ -89,11 +101,12 @@ pub struct MacMenu {
     full: CheckMenuItem,
     compact: CheckMenuItem,
     on_top: CheckMenuItem,
+    previous: MenuItem,
 }
 
 impl MacMenu {
     /// Replaces the menus of the app, in the language of this thread. Call it on the thread of the window.
-    pub fn install() -> Result<Self> {
+    pub fn install(layouts: &[String]) -> Result<Self> {
         let line = PredefinedMenuItem::separator;
         // The system shows the name of the app instead of this one.
         let app = Submenu::with_items(
@@ -137,6 +150,17 @@ impl MacMenu {
         let compact = Command::Compact.check(tr("Compact view"));
         let arrange = Command::Arrange.item(tr("Arrange gauges"), None);
         let on_top = Command::OnTop.check(tr("Keep on top"));
+        let apply = Submenu::new(tr("Apply layout"), true);
+        for (at, name) in layouts.iter().enumerate().take(MAX_LAYOUTS) {
+            // One alone would mark the next letter as a key.
+            let name = name.replace('&', "&&");
+            apply.append(&Command::ApplyLayout(at).item(&name, Some(layouts::shortcut(at))))?;
+        }
+        if !layouts.is_empty() {
+            apply.append(&line())?;
+        }
+        let previous = Command::PreviousLayout.item(tr("Previous layout"), None);
+        apply.append(&previous)?;
         let history = Command::History.item(tr("History"), Some(HISTORY));
         let view = Submenu::with_items(
             tr("View"),
@@ -147,6 +171,11 @@ impl MacMenu {
                 &line(),
                 &arrange,
                 &on_top,
+                &line(),
+                &Command::SaveLayout.item(tr("Save layout…"), None),
+                &apply,
+                &Command::ManageLayouts.item(tr("Manage layouts…"), None),
+                &Command::ResetLayout.item(tr("Reset layout"), None),
                 &line(),
                 &history,
             ],
@@ -195,11 +224,15 @@ impl MacMenu {
             full,
             compact,
             on_top,
+            previous,
         })
     }
 
     /// Checks what is so now. A click changes the mark of its item by itself, also of one that was chosen already.
-    pub fn follow(&self, compact: bool, on_top: bool) {
+    pub fn follow(&self, compact: bool, on_top: bool, previous: bool) {
+        if self.previous.is_enabled() != previous {
+            self.previous.set_enabled(previous);
+        }
         for (item, checked) in [
             (&self.full, !compact),
             (&self.compact, compact),
@@ -224,6 +257,9 @@ mod tests {
         assert_eq!(Command::find(&MenuId::new("7")), None);
         for shortcut in [EXPORT, GUIDE, HARDWARE, HISTORY, OPEN, PREFERENCES] {
             assert!(accelerator(shortcut).is_some(), "{shortcut:?}");
+        }
+        for at in 0..MAX_LAYOUTS {
+            assert!(accelerator(layouts::shortcut(at)).is_some(), "{at}");
         }
     }
 }

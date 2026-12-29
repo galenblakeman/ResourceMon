@@ -3,6 +3,15 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Saved layouts · 29 December 2026
+
+View has "Save layout…", "Apply layout", "Manage layouts…" and "Reset layout", as Visual Studio has them for its windows. Ctrl+1 to
+Ctrl+9 apply the saved ones, and "Previous layout" goes back. [ADR 0016](../adr/0016-saved-layouts.md) says what a layout has.
+WinMon does not have this.
+
+- Looked at on Windows only, in English and in Dark. The menu of a Mac has the same items, but nobody has tried it there.
+- Nobody who speaks the other languages has read the new texts.
+
 ## Chronos and Prism lens · 28 December 2026
 
 Chronos and Prism lens are individual [gauge styles](../themes.md#gauge-styles) that users can combine with their existing

@@ -5,6 +5,7 @@ use eframe::egui::{
     self, Align2, Area, Context, CursorIcon, FontId, Frame, Id, Key, Modifiers, Order, Pos2, Rect,
     Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
     app::App,
@@ -21,12 +22,19 @@ use crate::{
 const EDGE: f32 = 14.0;
 
 /// What arranging changes.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Layout {
     gauges: Vec<ShownGauge>,
     left: Option<usize>,
     side: GaugeSide,
     beside_chart: bool,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self::of(&Settings::default())
+    }
 }
 
 impl Layout {

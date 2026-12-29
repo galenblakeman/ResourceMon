@@ -47,6 +47,8 @@ pub struct Tray {
     items: Option<[MenuItem; 2]>,
     #[cfg(target_os = "macos")]
     menu: Option<crate::menu::MacMenu>,
+    #[cfg(target_os = "macos")]
+    layouts: Vec<String>,
     tooltip: String,
     keys: Option<GlobalHotKeyManager>,
     wanted: Option<HotKey>,
@@ -124,7 +126,7 @@ impl Tray {
             icon: icon.ok(),
             items: Some([show, exit]),
             #[cfg(target_os = "macos")]
-            menu: install_menu(),
+            menu: install_menu(&[]),
             keys: keys.and_then(Result::ok),
             events: Some(events),
             #[cfg(windows)]
@@ -145,15 +147,26 @@ impl Tray {
         }
         #[cfg(target_os = "macos")]
         if self.menu.is_some() {
-            self.menu = install_menu();
+            self.menu = install_menu(&self.layouts);
+        }
+    }
+
+    /// Lists the saved layouts in the menus at the top of the screen.
+    pub fn show_layouts(&mut self, _layouts: &[crate::layouts::SavedLayout]) {
+        #[cfg(target_os = "macos")]
+        {
+            self.layouts = _layouts.iter().map(|one| one.name.clone()).collect();
+            if self.menu.is_some() {
+                self.menu = install_menu(&self.layouts);
+            }
         }
     }
 
     /// Whether the menus are at the top of the screen instead of in the window. Also puts their marks right.
-    pub fn shows_menus(&self, _compact: bool, _on_top: bool) -> bool {
+    pub fn shows_menus(&self, _compact: bool, _on_top: bool, _previous: bool) -> bool {
         #[cfg(target_os = "macos")]
         if let Some(menu) = &self.menu {
-            menu.follow(_compact, _on_top);
+            menu.follow(_compact, _on_top, _previous);
             return true;
         }
         false
@@ -256,8 +269,8 @@ impl Tray {
 
 /// Without them, the window shows its own.
 #[cfg(target_os = "macos")]
-fn install_menu() -> Option<crate::menu::MacMenu> {
-    crate::menu::MacMenu::install()
+fn install_menu(layouts: &[String]) -> Option<crate::menu::MacMenu> {
+    crate::menu::MacMenu::install(layouts)
         .inspect_err(|error| tracing::warn!("no menus at the top of the screen: {error}"))
         .ok()
 }

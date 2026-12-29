@@ -20,6 +20,8 @@ struct Place {
     /// What the title and the borders add to a window.
     frame: Vec2,
     scale: f32,
+    /// Whether it stays above others, so that its windows must too.
+    on_top: bool,
 }
 
 impl Place {
@@ -42,7 +44,7 @@ struct Opening {
 }
 
 /// Looks where the app is, for windows that open in this frame.
-pub fn follow(ctx: &Context, frame: &eframe::Frame, shown: bool) {
+pub fn follow(ctx: &Context, frame: &eframe::Frame, shown: bool, on_top: bool) {
     let monitor = frame
         .winit_window()
         .and_then(|window| window.current_monitor());
@@ -69,6 +71,7 @@ pub fn follow(ctx: &Context, frame: &eframe::Frame, shown: bool) {
             screen,
             frame: frame * scale,
             scale,
+            on_top,
         }
     });
     ctx.data_mut(|data| data.insert_temp(Id::NULL, place));
@@ -135,10 +138,14 @@ pub fn show<T>(
     let mut builder = ViewportBuilder::default()
         .with_app_id("ResourceMon")
         .with_min_inner_size(smallest);
+    let place = ctx.data(|data| data.get_temp::<Place>(Id::NULL));
+    if place.is_some_and(|place| place.on_top) {
+        builder = builder.with_always_on_top();
+    }
     let key = Id::unique(("opening", id));
     if !ctx.input(|input| input.raw.viewports.contains_key(&id)) {
         builder = builder.with_inner_size(size);
-        if let Some(place) = ctx.data(|data| data.get_temp::<Place>(Id::NULL)) {
+        if let Some(place) = place {
             let opening = Opening {
                 place,
                 size: size.into(),
@@ -203,6 +210,7 @@ mod tests {
             screen,
             frame: vec2(20.0, 40.0),
             scale: 2.0,
+            on_top: false,
         };
         let app = |x, y, width, height| Some(Rect::from_min_size(pos2(x, y), vec2(width, height)));
         let window = |app| place(app).window(vec2(190.0, 80.0));

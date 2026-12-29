@@ -1825,13 +1825,13 @@ mod tests {
     #[test]
     fn a_failed_save_is_reported_and_retried() {
         let (folder, path) = folder();
-        // A file where the folder should be.
-        fs::write(folder.path().join("nested"), "").unwrap();
         let mut store = Store::open(Some(path.clone()));
+        assert_eq!(store.problem, None);
+        // A file where the folder should be. Only now, because Linux and macOS could not read the settings either.
+        fs::write(folder.path().join("nested"), "").unwrap();
         store.save();
         assert!(store.problem.is_some());
         fs::remove_file(folder.path().join("nested")).unwrap();
-        store.path = Some(path.clone());
         store.save();
         assert_eq!(store.problem, None);
         assert!(path.exists());

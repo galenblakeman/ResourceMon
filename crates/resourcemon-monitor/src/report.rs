@@ -28,6 +28,12 @@ use crate::{
 
 /// Why there are no events and no crashes.
 pub const ONLY_WINDOWS: &str = mark("ResourceMon can read these only on Windows.");
+pub const NO_STARTUP: &str = "ResourceMon cannot list these on this system yet.";
+pub const NO_SERVICES: &str = if cfg!(target_os = "macos") {
+    "The jobs of launchd could not be read."
+} else {
+    "The services of this system could not be read."
+};
 pub const NO_CONNECTIONS: &str = "ResourceMon cannot read connections on this system yet.";
 /// The longest text to search for, in characters.
 pub const MAX_FILTER: usize = 256;

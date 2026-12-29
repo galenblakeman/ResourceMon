@@ -36,9 +36,15 @@ use sysinfo::{Disk, System};
 
 use crate::{DiskActivity, InterfaceCounters, PlatformSample};
 
+/// Text as Windows wants it, with a zero at the end.
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
 pub struct Platform {
     processes: processes::ProcessReader,
-    programs: programs::Programs,
+    /// `None` to open none of their files.
+    pub programs: Option<programs::Programs>,
     counters: Option<Counters>,
     adapters: gpu::Adapters,
     drives: drives::Drives,
@@ -111,7 +117,7 @@ impl Platform {
         }
         Self {
             processes: processes::ProcessReader::new(logical_processors),
-            programs: programs::Programs::default(),
+            programs: Some(programs::Programs::default()),
             counters,
             adapters: gpu::Adapters::default(),
             drives: drives::Drives::default(),
@@ -134,14 +140,18 @@ impl Platform {
             board,
         } = sensors;
         if let Some(processes) = &mut processes {
-            let keys = processes.iter().map(|process| process.key);
-            let programs = self.programs.find(keys);
-            let windowed = programs::windowed();
-            for (process, program) in processes.iter_mut().zip(programs) {
-                process.program = program;
-                let window = windowed.get(&process.key.pid);
-                process.windowed = Some(window.is_some());
-                process.hung = Some(window == Some(&true));
+            if let Some(programs) = &mut self.programs {
+                let keys = processes.iter().map(|process| process.key);
+                let programs = programs.find(keys);
+                let windowed = programs::windowed();
+                for (process, program) in processes.iter_mut().zip(programs) {
+                    process.program = program;
+                    let window = windowed.get(&process.key.pid);
+                    process.windowed = Some(window.is_some());
+                    process.hung = Some(window == Some(&true));
+                }
+            }
+            for process in processes {
                 let traffic = traffic.map(|all| all.get(&process.key.pid).copied());
                 let traffic = traffic.map(Option::unwrap_or_default);
                 process.usage.received = traffic.map(|(received, _)| received);

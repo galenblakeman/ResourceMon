@@ -46,7 +46,8 @@ mod platform;
 #[path = "unix.rs"]
 mod platform;
 
-/// Ends all of these processes, or none if one of them must not be ended. A process that ended by itself is skipped.
+/// Ends all of these processes, or none if one of them must not be ended. A process that ended by itself is skipped,
+/// unless all did.
 ///
 /// Returns the first one that could not be ended, and why. If the system refuses only when it is told to end one, the
 /// others are ended.
@@ -58,9 +59,12 @@ pub fn end_processes(keys: &[ProcessKey]) -> Result<(), (ProcessKey, &'static st
         }
         match platform::Target::open(*key) {
             Ok(target) => targets.push((*key, target)),
-            Err(ENDED) if keys.len() > 1 => {}
+            Err(ENDED) => {}
             Err(reason) => return Err((*key, reason)),
         }
+    }
+    if let (true, Some(key)) = (targets.is_empty(), keys.first()) {
+        return Err((*key, ENDED));
     }
     let mut all = Ok(());
     for (key, target) in targets {
@@ -321,7 +325,11 @@ pub fn identity(key: ProcessKey) -> Identity {
         return Identity::default();
     };
     // The ID can belong to another process by now.
-    let since = SystemTime::UNIX_EPOCH + Duration::from_secs(process.start_time());
+    #[cfg(windows)]
+    let since = process.start_time();
+    #[cfg(not(windows))]
+    let since = platform::started(process).unwrap_or(0);
+    let since = SystemTime::UNIX_EPOCH + Duration::from_secs(since);
     let same = started(key).is_some_and(|known| {
         let apart = known
             .duration_since(since)
@@ -545,6 +553,14 @@ impl SystemCollector {
         })
     }
 
+    /// For the background service, which has more rights than the programs that it sees. It needs only their names, so it
+    /// opens none of their files, which can be anywhere, also on another computer.
+    #[cfg(windows)]
+    pub fn without_programs(mut self) -> Self {
+        self.platform.programs = None;
+        self
+    }
+
     fn cpu(&mut self, first_pass: bool, platform: &PlatformSample) -> CpuSample {
         let clock_mhz = platform.clock_mhz;
         self.processors.refresh_cpu_usage();
@@ -636,13 +652,17 @@ impl SystemCollector {
             // macOS keeps these beside "/" on one disk, and each reports the activity and capacity of all of it.
             .filter(|disk| !disk.mount_point().starts_with("/System/Volumes"))
             .map(|disk| {
-                let id = shared(names, &without_user(&disk.mount_point().to_string_lossy()));
+                let mount = disk.mount_point().to_string_lossy();
+                // shortcut: volumes of two users with the same name share it, so only the first can be chosen. Number
+                // them if somebody has that.
+                let id = shared(names, &without_user(&mount));
                 let usage = disk.usage();
                 let activity = platform::disk_key(disk).and_then(|key| activity.get(&key));
                 // Mounting reads a volume, so one that never counted a byte has no counters: a network or virtual one.
                 let (read, write) = match (usage.total_read_bytes, usage.total_written_bytes) {
                     (0, 0) => (None, None),
-                    (read, written) => self.disk_rates.update(&id, read, written),
+                    // By the real place, so that these two at least do not mix their counters.
+                    (read, written) => self.disk_rates.update(&mount.into(), read, written),
                 };
                 DiskSample {
                     name: shared(names, &disk_name(disk.name(), &id)),

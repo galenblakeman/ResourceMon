@@ -22,7 +22,7 @@ use crate::{
     app::{OPEN, Readings},
     background::Task,
     captures::{self, EXTENSION, Incident},
-    chart::{Chart, ChartKind, Review, Titles, usage_text},
+    chart::{Chart, ChartKind, Review, Titles},
     dialog, format, pictures,
     processes::recorded,
     reliability::{self, ReliabilityView},
@@ -803,7 +803,7 @@ impl HistoryWindow {
             )
         };
         let machine = |value: f64| unit.text(value);
-        let program = |value: f64| usage_text(key, Some(value));
+        let program = |value: f64| format::usage_text(key, Some(value));
         let right = Layout::right_to_left(Align::Center);
         let mut lines = Vec::new();
         let table = TableBuilder::new(ui)
@@ -908,7 +908,7 @@ impl HistoryWindow {
         };
         if self.stale && !self.listing.running() {
             let folder = folder.to_owned();
-            let list = move || captures::list(&folder);
+            let list = move || captures::list(&folder, captures::KEPT);
             self.listing.start(ui.ctx(), list);
         }
         ui.label(RichText::new(tf!("In {folder}", folder = folder.display())).weak());

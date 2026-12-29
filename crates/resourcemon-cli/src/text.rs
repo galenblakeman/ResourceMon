@@ -647,7 +647,7 @@ pub fn memory_growth(answer: &Value) -> String {
     let rows = items(&answer["processes"]).map(|process| {
         vec![
             name(&process["title"]),
-            count(&process["pid"]),
+            count(&process["pid"]).replace(',', ""),
             bytes(&process["growth_bytes"]),
             bytes(&process["from_bytes"]),
             bytes(&process["to_bytes"]),
@@ -789,9 +789,9 @@ const NO_TRAFFIC: &str = if cfg!(windows) {
     "Network by program cannot be read on this system.\n"
 };
 
-/// Whether nothing in a list has this reading.
+/// Whether nothing in a list has this reading. An empty list tells nothing about that.
 fn is_unknown(list: &Value, key: &str) -> bool {
-    items(list).all(|item| item[key].is_null())
+    items(list).next().is_some() && items(list).all(|item| item[key].is_null())
 }
 
 pub fn processes(answer: &Value) -> String {
@@ -1381,6 +1381,7 @@ mod tests {
             assert_eq!(usage(&answer).ends_with(NO_TRAFFIC), !known);
         }
         assert_eq!(processes(&json!({})), "No process matches.\n");
+        assert!(!usage(&json!({ "programs": [] })).ends_with(NO_TRAFFIC));
     }
 
     #[test]

@@ -2545,12 +2545,7 @@ impl Marks {
 
     /// A hollow marker, offset from the current mark when the two share a level.
     fn peak_at(&self, at: Pos2) {
-        self.painter.add(diamond(
-            at,
-            3.2,
-            Color32::TRANSPARENT,
-            Stroke::new(1.35, self.mark),
-        ));
+        peak_icon(&self.painter, at, self.mark);
     }
 
     fn rail(&self, rail: Rect, empty: Color32) {

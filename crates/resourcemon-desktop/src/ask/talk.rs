@@ -275,7 +275,10 @@ impl Thread {
             }
             let goes_on = reply.end == End::Calls && may_call;
             if !goes_on {
-                let blind = client.without_tools && question.data != Data::Off;
+                // It can also have refused tools only after it had read something.
+                let blind = client.without_tools
+                    && question.data != Data::Off
+                    && answer.readings.is_empty();
                 answer.note = note(reply.end, wrote, blind)?;
                 if reply.end == End::Answered {
                     messages.push(reply.message);
@@ -385,6 +388,10 @@ fn note(end: End, wrote: bool, blind: bool) -> Result<Option<&'static str>, Stri
         _ if !wrote => {
             return Err(tr("The model gave no answer. Try again, or another model.").into());
         }
+        // It wanted to read more, and was not allowed to.
+        End::Calls => Some(tr(
+            "The answer is not finished, because it needed more readings than one question may use.",
+        )),
         _ if blind => Some(tr(
             "This model cannot read data, so this answer uses no readings.",
         )),
@@ -660,6 +667,9 @@ mod tests {
     fn the_end_of_an_answer_is_explained() {
         assert_eq!(note(End::Answered, true, false), Ok(None));
         assert_eq!(note(End::Refused, false, false), Ok(Some(REFUSED)));
+        let unfinished = note(End::Calls, true, false).unwrap().unwrap();
+        assert!(unfinished.contains("not finished"));
+        assert!(note(End::Calls, false, false).is_err());
         let blind = note(End::Answered, true, true).unwrap().unwrap();
         assert!(blind.contains("uses no readings"));
         assert!(

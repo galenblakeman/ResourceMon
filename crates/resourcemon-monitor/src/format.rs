@@ -7,8 +7,19 @@ use crate::{
     tf,
 };
 use jiff::{Timestamp, tz::TimeZone};
+use resourcemon_core::SortKey;
 
 pub const MISSING: &str = "–";
+
+/// A reading of a process as text.
+pub fn usage_text(key: SortKey, value: Option<f64>) -> String {
+    match key {
+        SortKey::Cpu | SortKey::Gpu => percent(value.map(|value| value as f32)),
+        SortKey::Memory | SortKey::GpuMemory => bytes(value.map(|value| value as u64)),
+        SortKey::Io | SortKey::Network => rate(value),
+        _ => value.map_or(MISSING.into(), |value| count(value as u64)),
+    }
+}
 
 /// The local time of day.
 pub fn time(time: SystemTime) -> String {

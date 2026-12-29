@@ -1,7 +1,8 @@
 //! Preferences, kept in a small TOML file.
 
 use std::{
-    fs, io,
+    fs::{self, File},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -968,6 +969,10 @@ pub struct Store {
     pub problem: Option<String>,
     path: Option<PathBuf>,
     saved: Option<Settings>,
+    /// Whether another copy of the app saves its settings and chats here.
+    taken: bool,
+    /// Held as long as this copy does.
+    _lock: Option<File>,
 }
 
 impl Store {
@@ -978,6 +983,8 @@ impl Store {
             problem: None,
             path,
             saved: None,
+            taken: false,
+            _lock: None,
         };
         let Some(path) = &store.path else {
             store.problem =
@@ -1016,6 +1023,40 @@ impl Store {
         store
     }
 
+    /// Lets only the first copy of the app save here, as each would undo the changes of the other.
+    #[cfg(any(not(windows), test))]
+    pub fn claim(&mut self) {
+        let Some(folder) = self.path.as_deref().and_then(Path::parent) else {
+            return;
+        };
+        let lock = fs::create_dir_all(folder).and_then(|()| {
+            let mut options = File::options();
+            options.create(true).truncate(false).write(true);
+            options.open(folder.join("settings.lock"))
+        });
+        // Some folders on a network have no locks. The app works there too.
+        let Ok(lock) = lock else { return };
+        let taken = || matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock));
+        // One that was just closed can still be saving.
+        let mut waited = 0;
+        while taken() && waited < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            waited += 1;
+        }
+        if waited == 10 {
+            self.taken = true;
+            let problem =
+                tr("Another copy of ResourceMon is open, so changes made here are not saved.");
+            self.problem = Some(problem.into());
+        }
+        self._lock = Some(lock);
+    }
+
+    /// Whether another copy of the app saves here, and this one must not.
+    pub fn is_taken(&self) -> bool {
+        self.taken
+    }
+
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }
@@ -1023,7 +1064,7 @@ impl Store {
     /// Writes the settings if they changed since the last time.
     pub fn save(&mut self) {
         let Some(path) = &self.path else { return };
-        if self.saved.as_ref() == Some(&self.settings) {
+        if self.taken || self.saved.as_ref() == Some(&self.settings) {
             return;
         }
         match write(path, &self.settings) {
@@ -1060,6 +1101,29 @@ mod tests {
 
     use super::*;
     use crate::palettes::Colors;
+
+    #[test]
+    fn only_the_first_copy_saves() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        let open = || {
+            let mut store = Store::open(Some(path.clone()));
+            store.claim();
+            store
+        };
+        let (mut first, mut second) = (open(), open());
+        assert!(!first.is_taken() && first.problem.is_none());
+        assert!(second.is_taken() && second.problem.is_some());
+        first.settings.chart_minutes = 10;
+        first.save();
+        second.settings.chart_minutes = 5;
+        second.save();
+        assert!(second.problem.is_some(), "it still says so");
+        drop((first, second));
+        let next = open();
+        assert!(!next.is_taken());
+        assert_eq!(next.settings.chart_minutes, 10);
+    }
 
     #[test]
     fn settings_with_the_removed_theme_open_with_light_and_keep_the_rest() {

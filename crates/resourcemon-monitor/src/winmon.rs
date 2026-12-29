@@ -4,6 +4,7 @@
 
 use std::{
     borrow::Cow,
+    fmt,
     fs::File,
     io::{self, Error, ErrorKind, Read},
     path::Path,
@@ -14,22 +15,28 @@ use std::{
 use flate2::read::GzDecoder;
 use resourcemon_core::{
     Apps, Changed, Changes, DiskSample, DiskUser, Event, EventKind, Events, Failure, GpuSample,
-    LogState, MemorySample, NetworkSample, ProcessKey, ProcessSample, SystemInfo, SystemSample,
-    ThermalZone,
+    LogState, MAX_HISTORY_SAMPLES, MemorySample, NetworkSample, ProcessKey, ProcessSample,
+    SystemInfo, SystemSample, ThermalZone,
 };
 use resourcemon_storage::{Header, Recording};
-use serde::Deserialize;
+use serde::{
+    Deserialize, Deserializer,
+    de::{Error as _, SeqAccess, Visitor},
+};
 
 pub const EXTENSION: &str = "wmincident";
 const VERSION: u32 = 3;
 const MAX_FILE: u64 = 16 << 20;
 const MAX_CONTENT: u64 = 64 << 20;
+/// Each can take much more memory than text. Gaps are left out later, so there may be more than a recording has.
+const MAX_OBSERVATIONS: usize = 2 * MAX_HISTORY_SAMPLES;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Incident {
     version: u32,
     frequency: f64,
+    #[serde(deserialize_with = "observations")]
     observations: Vec<Observation>,
     metric: String,
     selected_index: usize,
@@ -207,6 +214,30 @@ struct Thermal {
 struct Zone {
     name: Arc<str>,
     celsius: f32,
+}
+
+/// Stops at the limit, before the rest takes memory.
+fn observations<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Observation>, D::Error> {
+    struct Limited;
+    impl<'de> Visitor<'de> for Limited {
+        type Value = Vec<Observation>;
+
+        fn expecting(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(to, "at most {MAX_OBSERVATIONS} observations")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut from: A) -> Result<Self::Value, A::Error> {
+            let mut all = Vec::new();
+            while let Some(one) = from.next_element()? {
+                if all.len() == MAX_OBSERVATIONS {
+                    return Err(A::Error::invalid_length(all.len() + 1, &self));
+                }
+                all.push(one);
+            }
+            Ok(all)
+        }
+    }
+    from.deserialize_seq(Limited)
 }
 
 pub fn open(path: &Path) -> io::Result<Recording> {
@@ -684,6 +715,20 @@ mod tests {
         assert!(unknown.header.events.is_none(), "nobody looked");
         let mut disks = unknown.samples.iter().flat_map(|sample| &sample.disks);
         assert!(disks.all(|disk| disk.users.is_none()), "some were lost");
+    }
+
+    #[test]
+    fn too_many_observations_are_refused_before_they_take_memory() {
+        let parse = |count: usize| {
+            let one = r#"{"Sample":{"Timestamp":"2026-12-01T22:24:10Z","MonotonicTimestamp":0}}"#;
+            let all = vec![one; count].join(",");
+            serde_json::from_str::<Incident>(&format!(
+                r#"{{"Version":3,"Frequency":1,"Observations":[{all}],"Metric":"Cpu","SelectedIndex":0}}"#
+            ))
+        };
+        assert!(parse(MAX_OBSERVATIONS).is_ok());
+        let error = parse(MAX_OBSERVATIONS + 1).err().unwrap().to_string();
+        assert!(error.contains("at most"), "{error}");
     }
 
     #[test]

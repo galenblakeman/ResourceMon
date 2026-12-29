@@ -40,6 +40,8 @@ use windows::{
     core::{PCWSTR, PWSTR},
 };
 
+use super::wide;
+
 pub use board::Board;
 pub use options::Options;
 pub use pipe::{Live, Publisher, Reader, Sensors, read};
@@ -49,10 +51,6 @@ pub use trace::clock;
 pub use traffic::Traffic;
 
 pub const NAME: &str = "ResourceMonBackground";
-
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain([0]).collect()
-}
 
 /// Who may do what with something new, from the text form of Windows.
 struct Access(PSECURITY_DESCRIPTOR);

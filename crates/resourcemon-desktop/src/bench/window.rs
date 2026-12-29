@@ -413,9 +413,12 @@ impl TestsWindow {
                     return;
                 }
                 let (blocks, passes) = (self.size, self.passes);
+                let ids: Vec<_> = sample.disks.iter().map(|disk| disk.id.clone()).collect();
                 task.start(ctx, move || {
+                    let mount = |id: &Arc<str>| resourcemon_collectors::mount_point(id);
                     let setup = disk::Setup {
-                        drive: resourcemon_collectors::mount_point(&drive),
+                        drive: mount(&drive),
+                        mounts: ids.iter().map(mount).collect(),
                         blocks,
                         passes,
                     };

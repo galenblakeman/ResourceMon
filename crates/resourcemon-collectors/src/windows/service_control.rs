@@ -42,12 +42,12 @@ use windows::{
     core::{Error, HRESULT, Owned, PCWSTR, w},
 };
 
-use super::{end, services::Handle};
+use super::{end, services::Handle, wide};
 use crate::ServiceAction;
 
 const ARGUMENT: &str = "--service-action";
 /// As the Services console of Windows waits.
-const PATIENCE: Duration = Duration::from_secs(30);
+pub(super) const PATIENCE: Duration = Duration::from_secs(30);
 const ACTIONS: [(&str, ServiceAction); 3] = [
     ("start", ServiceAction::Start),
     ("stop", ServiceAction::Stop),
@@ -104,7 +104,6 @@ fn told(code: u32) -> Result<(), String> {
 
 /// Runs a program with administrator rights, for which Windows asks the user, and returns its exit code.
 pub(super) fn elevated(program: &str, arguments: &str) -> windows::core::Result<u32> {
-    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
     let (program, arguments) = (wide(program), wide(arguments));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -155,7 +154,7 @@ fn parse(arguments: &[String]) -> Option<(&str, ServiceAction, ProcessKey)> {
 }
 
 fn execute(name: &str, action: ServiceAction, host: ProcessKey) -> windows::core::Result<()> {
-    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let name = wide(name);
     // SAFETY: no pointers are passed.
     let manager = unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) }?;
     let manager = Handle(manager);
@@ -188,7 +187,7 @@ fn change(service: &Handle, action: ServiceAction, host: ProcessKey) -> windows:
     Ok(())
 }
 
-fn start(service: &Handle) -> windows::core::Result<()> {
+pub(super) fn start(service: &Handle) -> windows::core::Result<()> {
     // SAFETY: the handle allows this.
     unsafe { StartServiceW(service.0, None) }?;
     wait(service, SERVICE_RUNNING)

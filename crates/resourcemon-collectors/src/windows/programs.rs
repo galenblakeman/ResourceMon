@@ -1,15 +1,16 @@
 //! What Windows knows about a program: its file, its title and its icon, and which processes have a window.
 #![allow(unsafe_code)]
 
-use std::{collections::HashMap, ffi::c_void, mem::size_of, ptr, sync::Arc};
+use std::{collections::HashMap, ffi::c_void, fs, mem::size_of, ptr, sync::Arc, time::SystemTime};
 
+use super::end;
 use ntapi::ntexapi::{
     NtQuerySystemInformation, SYSTEM_PROCESS_ID_INFORMATION, SystemProcessIdInformation,
 };
 use resourcemon_core::{Icon, ProcessKey, Program};
 use windows::{
     Win32::{
-        Foundation::{FILETIME, HANDLE, HWND, LPARAM, TRUE},
+        Foundation::{HANDLE, HWND, LPARAM, TRUE},
         Graphics::{
             Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
             Gdi::{
@@ -22,8 +23,8 @@ use windows::{
             GetFileVersionInfoSizeW, GetFileVersionInfoW, QueryDosDeviceW, VerQueryValueW,
         },
         System::Threading::{
-            GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
-            PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+            OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            QueryFullProcessImageNameW,
         },
         UI::{
             Shell::ExtractIconExW,
@@ -52,7 +53,8 @@ const ICON_SIZE: usize = 32;
 pub struct Programs {
     /// `None` when Windows does not tell which file a process runs.
     processes: HashMap<ProcessKey, Option<Arc<Program>>>,
-    files: HashMap<String, Arc<Program>>,
+    /// With the time of each file, because an update puts another one in its place.
+    files: HashMap<String, (Option<SystemTime>, Arc<Program>)>,
 }
 
 impl Programs {
@@ -66,12 +68,15 @@ impl Programs {
                     let Some(path) = path(key.pid) else {
                         return Some(None);
                     };
-                    if let Some(program) = self.files.get(&path) {
+                    let changed = fs::metadata(&path).and_then(|file| file.modified()).ok();
+                    if let Some((then, program)) = self.files.get(&path)
+                        && *then == changed
+                    {
                         return Some(Some(program.clone()));
                     }
                     budget = budget.checked_sub(1)?;
                     let program = Arc::new(read(&path));
-                    self.files.insert(path, program.clone());
+                    self.files.insert(path, (changed, program.clone()));
                     Some(Some(program))
                 })?;
                 self.processes.insert(key, known.clone());
@@ -80,7 +85,7 @@ impl Programs {
             .collect();
         if self.files.len() > MAX_KEPT {
             self.files
-                .retain(|_, program| Arc::strong_count(program) > 1);
+                .retain(|_, (_, program)| Arc::strong_count(program) > 1);
         }
         found
     }
@@ -199,11 +204,7 @@ fn certain(key: ProcessKey) -> Option<Owned<HANDLE>> {
     // SAFETY: has no preconditions. The handle belongs to this function alone.
     let process: Owned<HANDLE> =
         unsafe { Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, key.pid).ok()?) };
-    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
-    // SAFETY: the handle is open and all four times outlive the call.
-    unsafe { GetProcessTimes(*process, &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
-    let created = u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime);
-    (created == key.started).then_some(process)
+    (end::created(*process).ok()? == key.started).then_some(process)
 }
 
 pub fn image(process: &Owned<HANDLE>) -> Option<String> {
@@ -466,6 +467,15 @@ mod tests {
         ));
         programs.find(std::iter::empty());
         assert!(programs.processes.is_empty());
+        // As if the file was another one then.
+        for (time, _) in programs.files.values_mut() {
+            *time = None;
+        }
+        let updated = programs.find([own].into_iter());
+        assert!(!Arc::ptr_eq(
+            updated[0].as_ref().unwrap(),
+            found[0].as_ref().unwrap()
+        ));
     }
 
     #[test]

@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::wide;
 use resourcemon_core::DiskHealth;
 use windows::{
     Win32::{
@@ -84,10 +85,6 @@ fn volumes() -> impl Iterator<Item = String> {
         // SAFETY: the text ends with zero and outlives the call.
         unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == FIXED }
     })
-}
-
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain([0]).collect()
 }
 
 /// Opens a volume without any access rights, which allows questions only.

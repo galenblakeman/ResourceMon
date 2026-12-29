@@ -293,6 +293,7 @@ pub fn rule(
         ]);
         let names = names
             .iter()
+            .filter(|metric| captures::is_measured(**metric))
             .filter_map(|metric| serde_json::to_value(metric).ok());
         let names: Vec<_> = names
             .filter_map(|name| name.as_str().map(str::to_owned))
@@ -323,6 +324,11 @@ pub fn rule(
                 "Only an address that the app records can be watched. Add it in its Preferences, under Monitored devices, \
                  and then use its number.",
             )?;
+    }
+    if !captures::is_measured(kind) {
+        return Err(
+            "This system does not tell what that needs, so it would never be noticed.".into(),
+        );
     }
     if !(1..=300).contains(&seconds) {
         return Err("The condition must hold for 1 to 300 seconds.".into());
@@ -643,10 +649,19 @@ mod tests {
         let rule =
             |metric, limit, seconds, program| rule(metric, limit, seconds, program, &addresses);
         assert!(rule("program-cpu", Some(90.0), 5, "a.exe").is_ok());
-        assert!(rule("service-memory", Some(90.0), 5, "Spooler").is_ok());
-        assert!(rule("service-stop", None, 5, "Spooler").unwrap().alert_only);
         assert!(rule("disk-space", Some(50.0), 5, "").unwrap().alert_only);
-        assert!(rule("paging", Some(500.0), 5, "").is_ok());
+        // Only Windows tells these. Elsewhere such a rule would wait in vain.
+        for (metric, limit, program) in [
+            ("service-memory", Some(90.0), "Spooler"),
+            ("service-stop", None, "Spooler"),
+            ("paging", Some(500.0), ""),
+        ] {
+            assert_eq!(
+                rule(metric, limit, 5, program).is_ok(),
+                cfg!(windows),
+                "{metric}"
+            );
+        }
         for known in ["2", "192.0.2.1"].iter().filter(|_| cfg!(windows)) {
             let rule = rule("probe-timeout", None, 5, known).unwrap();
             assert_eq!(rule.program, "192.0.2.1");

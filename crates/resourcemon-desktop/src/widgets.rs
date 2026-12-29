@@ -862,7 +862,7 @@ fn draw_picture_button(
         );
     }
     if helix {
-        helix_bezel(painter, &palette, icon, fill, &response);
+        helix_bezel(painter, &palette, icon, fill, &response, accent);
     }
     draw(painter, icon, ink);
     if !short {
@@ -1305,7 +1305,7 @@ pub fn icon_button(
     let (fill, line, ink) = palette.button(ui, &response);
     let painter = ui.painter();
     if palette.dashboard_controls == DashboardControls::Helix {
-        helix_bezel(painter, &palette, rect.center(), fill, &response);
+        helix_bezel(painter, &palette, rect.center(), fill, &response, false);
     } else {
         painter.rect(
             rect,
@@ -1319,15 +1319,16 @@ pub fn icon_button(
     response.on_hover_text(label)
 }
 
-/// The recessed ring around an icon in Helix.
+/// The recessed ring around an icon in Helix. `lit` as long as what it opens is there.
 fn helix_bezel(
     painter: &egui::Painter,
     palette: &theme::Palette,
     center: egui::Pos2,
     fill: Color32,
     response: &Response,
+    lit: bool,
 ) {
-    let rim = if response.hovered() || response.is_pointer_button_down_on() {
+    let rim = if lit || response.hovered() || response.is_pointer_button_down_on() {
         palette.accent
     } else {
         palette.edge

@@ -12,7 +12,8 @@ use std::{
 };
 
 use resourcemon_core::{
-    Growth, HourlyLows, Probes, ProcessKey, SystemSample, Trend, UsageTotals, milliseconds,
+    Growth, HourlyLows, Probes, ProcessKey, SystemSample, TREND_DAYS, Trend, UsageTotals,
+    milliseconds,
 };
 
 use crate::{
@@ -23,9 +24,9 @@ use crate::{
 };
 
 /// How long one-minute trends are kept.
-pub const KEPT_DAYS: u32 = 7;
+pub const KEPT_DAYS: u32 = TREND_DAYS[TREND_DAYS.len() - 1];
 /// How long it is kept what programs used.
-pub const USAGE_DAYS: u32 = 35;
+pub const USAGE_DAYS: u32 = resourcemon_core::USAGE_DAYS[resourcemon_core::USAGE_DAYS.len() - 1];
 /// How long the longest histories are kept, in days.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Kept {
@@ -437,7 +438,7 @@ fn open(folder: &Path) -> Result<((Database, File), Option<String>), String> {
     Ok(((database, lock), aside))
 }
 
-/// `settled` is whether the clock can be trusted to tell what is from the future.
+/// `settled` is whether the clock can be trusted to tell what is old or from the future.
 fn perform(
     database: &mut Database,
     beside: Option<&Path>,
@@ -450,8 +451,14 @@ fn perform(
     let future = if settled { now } else { i64::MAX / 2 };
     let clean = |database: &Database| {
         let oldest = now - KEPT_SAMPLES.as_millis() as i64;
-        let minutes = |days| now / 60_000 - i64::from(days) * 24 * 60;
-        let hours = now / 3_600_000 - i64::from(kept.usage) * 24;
+        let today = now / 60_000;
+        // Until then, only what was old already when the last run ended.
+        let today = database
+            .newest
+            .filter(|_| !settled)
+            .map_or(today, |newest| newest.min(today));
+        let minutes = |days| today - i64::from(days) * 24 * 60;
+        let hours = today / 60 - i64::from(kept.usage) * 24;
         let others = minutes(KEPT_DAYS);
         database.clean(future, oldest, [minutes(kept.trends), others], hours)
     };
@@ -712,13 +719,6 @@ mod tests {
     }
 
     #[test]
-    fn the_longest_times_that_can_be_chosen_are_the_usual_ones() {
-        let last = |days: [u32; 3]| days[2];
-        assert_eq!(last(resourcemon_core::TREND_DAYS), KEPT_DAYS);
-        assert_eq!(last(resourcemon_core::USAGE_DAYS), USAGE_DAYS);
-    }
-
-    #[test]
     fn others_can_read_while_the_app_writes() {
         let folder = tempfile::tempdir().unwrap();
         assert!(Reader::open(folder.path(), None).unwrap().is_none());
@@ -772,6 +772,24 @@ mod tests {
         assert_eq!(database.trends("cpu", 0).unwrap().len(), 1);
         perform(&mut database, None, save(minute + 1), true, Kept::default()).unwrap();
         assert!(database.trends("cpu", 0).unwrap().is_empty());
+
+        // Or that it is long after them.
+        let today = milliseconds(SystemTime::now()) / 60_000;
+        let old = today - 60 * 24 * 60;
+        let ancient = old - 60 * 24 * 60;
+        for minute in [ancient, old] {
+            database.save_trends(&[("cpu", trend(minute))]).unwrap();
+        }
+        drop((database, _lock));
+        let ((mut database, _lock), _) = open(folder.path()).unwrap();
+        perform(&mut database, None, save(today), false, Kept::default()).unwrap();
+        let minutes = |database: &Database| {
+            let kept = database.trends("cpu", 0).unwrap();
+            kept.iter().map(|trend| trend.minute).collect::<Vec<_>>()
+        };
+        assert_eq!(minutes(&database), [old, today], "short runs delete too");
+        perform(&mut database, None, save(today), true, Kept::default()).unwrap();
+        assert_eq!(minutes(&database), [today]);
     }
 
     #[test]

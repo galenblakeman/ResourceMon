@@ -35,8 +35,8 @@ use crate::{
     title,
     tour::{self, Place},
     widgets::{
-        Check, Draw, activity_tab, announced, as_block, block, chart_range, chosen, collapse,
-        dialog_open, icon_button, magnifier, named_list, pause_button, picture_button,
+        Check, Draw, activity_tab, announced, as_block, block, button_width, chart_range, chosen,
+        collapse, dialog_open, icon_button, magnifier, named_list, pause_button, picture_button,
         search_button,
     },
 };
@@ -60,6 +60,8 @@ const PULSE_CARD: f32 = 180.0;
 const TALLEST_GROWN: f32 = 270.0;
 /// The least width beside the names of the lists that the search needs. With less, it has a row of its own.
 const SEARCH_ROOM: f32 = 290.0;
+/// What the search and the chevron beside the names of the lists need at least.
+const TAB_BUTTONS: f32 = 80.0;
 pub const NEXT_LIST: KeyboardShortcut = KeyboardShortcut::new(Modifiers::CTRL, Key::Tab);
 pub const PREVIOUS_LIST: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::CTRL.plus(Modifiers::SHIFT), Key::Tab);
@@ -715,16 +717,13 @@ impl App {
                 // The drawings, the chevron and what is between the buttons.
                 let room = names
                     .iter()
-                    .map(|name| {
-                        let font = FontId::proportional(13.0);
-                        let text = (*name).to_owned();
-                        let text = ui.painter().layout_no_wrap(text, font, Color32::WHITE);
-                        text.size().x + 46.0
-                    })
+                    .map(|name| button_width(ui, name) + 8.0)
                     .sum::<f32>()
                     + 14.0;
                 let short = ui.available_width() < room;
                 let button = picture_button(ui, names[0], pictures::chat, [short, false, asking]);
+                let open = |node: &mut egui::accesskit::Node| node.set_expanded(asking);
+                ui.ctx().accesskit_node_builder(button.id, open);
                 ask = button.on_hover_text(ask_key).clicked();
                 picked = captures_menu(ui, &self.captures, settings.monitoring.capture, short);
                 let history = picture_button(ui, names[2], pictures::clock, [short, false, false])
@@ -1012,30 +1011,51 @@ impl App {
         header(ui, |ui| {
             let settings = &mut self.store.settings;
             let mut tabs = Rect::NOTHING;
-            for (index, (list, name)) in Tab::available().enumerate() {
-                let chosen = settings.activity == list;
-                let tab = if let Some(blocks) = &blocks {
-                    if chosen {
-                        let title = RichText::new(tr(name)).font(theme::semibold(18.0));
-                        // The block has the same name for screen readers.
-                        let title = egui::Label::new(title.color(theme::palette(ui).accent));
-                        ui.add(title.selectable(false));
+            let shown_id = egui::Id::unique("shown activity");
+            let shown: Option<Tab> = ui.data(|data| data.get_temp(shown_id));
+            let mut draw = |ui: &mut Ui| {
+                for (index, (list, name)) in Tab::available().enumerate() {
+                    let chosen = settings.activity == list;
+                    let tab = if let Some(blocks) = &blocks {
+                        if chosen {
+                            let title = RichText::new(tr(name)).font(theme::semibold(18.0));
+                            // The block has the same name for screen readers.
+                            let title = egui::Label::new(title.color(theme::palette(ui).accent));
+                            ui.add(title.selectable(false));
+                        }
+                        let color = colors[(index + 2) % colors.len()];
+                        block(ui, blocks[index], tr(name), color, Some(chosen))
+                    } else {
+                        activity_tab(ui, tr(name), chosen)
+                    };
+                    let tab = tab.on_hover_text(list.help());
+                    tabs = tabs.union(tab.rect);
+                    if settings.activity == list {
+                        tour::place(ui.ctx(), Place::Tab, tab.rect);
                     }
-                    let color = colors[(index + 2) % colors.len()];
-                    block(ui, blocks[index], tr(name), color, Some(chosen))
-                } else {
-                    activity_tab(ui, tr(name), chosen)
-                };
-                let tab = tab.on_hover_text(list.help());
-                tabs = tabs.union(tab.rect);
-                if settings.activity == list {
-                    tour::place(ui.ctx(), Place::Tab, tab.rect);
+                    if tab.clicked() {
+                        settings.activity = list;
+                        settings.activity_collapsed = false;
+                    }
+                    // Also when it was chosen with the keyboard or a menu.
+                    if tab.gained_focus()
+                        || shown != Some(settings.activity) && settings.activity == list
+                    {
+                        tab.scroll_to_me(None);
+                    }
                 }
-                if tab.clicked() {
-                    settings.activity = list;
-                    settings.activity_collapsed = false;
-                }
+            };
+            if blocks.is_some() {
+                draw(ui);
+            } else {
+                // Long names in a narrow window would otherwise lie below the buttons.
+                let room = ui.available_width() - TAB_BUTTONS;
+                egui::ScrollArea::horizontal()
+                    .max_width(room)
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, draw);
             }
+            ui.data_mut(|data| data.insert_temp(shown_id, settings.activity));
             tour::place(ui.ctx(), Place::Lists, tabs);
             narrow = ui.available_width() < SEARCH_ROOM;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

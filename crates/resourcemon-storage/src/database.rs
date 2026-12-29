@@ -84,6 +84,10 @@ type Result<T> = std::result::Result<T, rusqlite::Error>;
 
 pub struct Database {
     connection: Connection,
+    /// Whether usage was not saved since it was opened. The first processes may be counted already, before a restart.
+    resumed: bool,
+    /// The newest minute that was there when it was opened, which was saved with another clock.
+    pub newest: Option<i64>,
 }
 
 /// An address that tells SQLite to read a file as it is.
@@ -179,7 +183,14 @@ impl Database {
         if sound != "ok" {
             return Err(Unusable::Damaged);
         }
-        Ok(Self { connection })
+        let newest = "SELECT max(minute) FROM (SELECT max(minute) AS minute FROM trends UNION ALL
+            SELECT max(minute) FROM probes UNION ALL SELECT max(hour) * 60 FROM usage)";
+        let newest = connection.query_row(newest, [], |row| row.get(0))?;
+        Ok(Self {
+            connection,
+            resumed: true,
+            newest,
+        })
     }
 
     /// Opens the database beside the program that writes it, without changing it.
@@ -192,7 +203,12 @@ impl Database {
             let version: i32 =
                 connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
             let version = usize::try_from(version).unwrap_or_default();
-            Ok((Self { connection }, version))
+            let database = Self {
+                connection,
+                resumed: false,
+                newest: None,
+            };
+            Ok((database, version))
         };
         let mut opened = open(path, flags);
         let mut log = path.as_os_str().to_owned();
@@ -337,7 +353,7 @@ impl Database {
                     gpu = coalesce(gpu + excluded.gpu, gpu, excluded.gpu),
                     received = coalesce(received + excluded.received, received, excluded.received),
                     sent = coalesce(sent + excluded.sent, sent, excluded.sent),
-                    processes = processes + excluded.processes,
+                    processes = iif(?10, max(processes, excluded.processes), processes + excluded.processes),
                     last = coalesce(max(last, excluded.last), last, excluded.last)",
             )?;
             for (program, used) in &totals.programs {
@@ -353,11 +369,14 @@ impl Database {
                     used.processes,
                     used.last,
                     used.received,
-                    used.sent
+                    used.sent,
+                    self.resumed
                 ])?;
             }
         }
-        transaction.commit()
+        transaction.commit()?;
+        self.resumed = false;
+        Ok(())
     }
 
     /// The hours with usage and how many seconds of each were observed.
@@ -760,10 +779,18 @@ mod tests {
         assert_eq!((a.received, a.sent), (Some(1.0), None));
         // Two in one hour. Those of the next can be the same ones.
         assert_eq!((a.processes, a.last), (2, Some(5)));
+        // The first after a restart can be the same ones too.
+        drop(database);
+        let mut database = Database::open(&path).unwrap().0;
+        for count in [1, 2] {
+            database.save_usage(101, &second).unwrap();
+            let again = database.usage(101, 102).unwrap();
+            assert_eq!(again.programs["b"].processes, count);
+        }
         assert_eq!(database.usage(101, 101).unwrap(), UsageTotals::default());
 
         database.clean(101 * 3_600_000, 0, [0; 2], 101).unwrap();
-        assert_eq!(database.usage(0, 200).unwrap().busy, 9.0);
+        assert_eq!(database.usage(0, 200).unwrap().busy, 27.0);
         let usage = Kinds {
             usage: true,
             ..Default::default()

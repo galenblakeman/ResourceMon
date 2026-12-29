@@ -1,4 +1,4 @@
-//! Looks for a new version once a day, and installs one when asked to.
+//! Looks for a new version once a day, or after an hour if that failed, and installs one when asked to.
 
 use std::time::{Duration, Instant, SystemTime};
 
@@ -14,6 +14,7 @@ use crate::{
 
 const FIRST: Duration = Duration::from_secs(10);
 const AGAIN: Duration = Duration::from_secs(24 * 3_600);
+const RETRY: Duration = Duration::from_secs(3_600);
 
 pub struct Updates {
     check: Task<Option<Version>>,
@@ -61,8 +62,14 @@ impl Updates {
                     None => tr("You have the newest version.").into(),
                 };
             }
-            Some(Err(error)) if self.asked => self.note = error,
-            Some(Err(error)) => tracing::warn!("{error}"),
+            Some(Err(error)) => {
+                self.next = Instant::now() + RETRY;
+                if self.asked {
+                    self.note = error;
+                } else {
+                    tracing::warn!("{error}");
+                }
+            }
             None => {}
         }
         match self.install.take() {
@@ -138,9 +145,12 @@ mod tests {
             let mut updates = Updates {
                 check: Task::done(check),
                 asked,
+                next: Instant::now() + AGAIN,
                 ..Updates::default()
             };
             updates.follow(&ctx, false);
+            let soon = updates.next <= Instant::now() + RETRY;
+            assert_eq!(soon, !worked, "a failed check is tried again sooner");
             assert!(!updates.check.running());
             assert_eq!(updates.checked.is_some(), worked, "only an answer counts");
             (updates.offer, updates.note)

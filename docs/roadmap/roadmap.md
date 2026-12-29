@@ -531,6 +531,20 @@ lacked, such as traffic in Connections and the load at startup. The remaining di
 [Parity](parity.md#interaction). The comparison was made from WinMon's code. The main windows
 were then photographed side by side, see [Looks](parity.md#looks). The themes with names and the colors of the other windows followed on 2026-12-26.
 
+## Audit of all crates
+
+Done on 28 December 2026. All eight crates were read for errors, risks, slow paths and code that is not needed, and what was confirmed
+is corrected. The largest corrections:
+
+- The background service does not open the files of programs any more. It has the rights of the system, and needs no icons.
+- On Linux and macOS, a second copy of the app does not overwrite the settings and chats of the first.
+- Automatic captures of the same second have names of their own.
+- Capture rules that a system cannot measure are refused instead of never firing.
+- A clock that is wrong at the start does not delete saved history.
+- The names of the lists stay beside the search in a narrow window. They were looked at in Russian on Windows.
+
+The changes for Linux were tested without a desktop, and those for macOS were only checked by the compiler.
+
 ## Distribution
 
 8.0.0, 8.1.0, 8.3.0 and 8.3.1 are on GitHub, signed and with the notices of the dependencies and fonts.

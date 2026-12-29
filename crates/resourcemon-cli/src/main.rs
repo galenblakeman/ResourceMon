@@ -681,7 +681,9 @@ fn run_kept(kept: &Kept, as_json: bool, now: SystemTime) -> Result<String, Strin
             output,
             force,
             source,
-        } => return export(*kind, *duration, output, *force, source),
+        } => (export(*kind, *duration, output, *force, source), |value| {
+            format!("Saved {}.\n", value["file"].as_str().unwrap_or(""))
+        }),
     };
     shown(answer, as_json)
 }
@@ -725,7 +727,7 @@ fn port_owner(port: u16) -> Result<Value, String> {
 }
 
 fn all_services() -> Result<Vec<Service>, String> {
-    resourcemon_collectors::services().ok_or(watch::NO_SERVICES.into())
+    resourcemon_collectors::services().ok_or(report::NO_SERVICES.into())
 }
 
 fn services(asked: &report::Services, top: usize) -> Result<Value, String> {
@@ -756,7 +758,7 @@ fn past_usage(
 
 fn startup(filter: &str, windows_tasks: bool) -> Result<Value, String> {
     let startup = resourcemon_collectors::startup();
-    let startup = startup.ok_or("ResourceMon cannot list these on this system yet.")?;
+    let startup = startup.ok_or(report::NO_STARTUP)?;
     Ok(report::startup(&startup, filter, windows_tasks, first(0)))
 }
 
@@ -827,14 +829,16 @@ fn captures_folder(other: Option<&Path>) -> Result<PathBuf, String> {
 }
 
 fn incidents(folder: Option<&Path>) -> Result<Value, String> {
-    let incidents = captures::list(&captures_folder(folder)?)?;
+    let incidents = captures::list(&captures_folder(folder)?, usize::MAX)?;
     Ok(report::now(report::incidents(&incidents, usize::MAX)))
 }
 
 fn import(file: &Path) -> Result<Value, String> {
     let path = captures::import(file, &Saved::open()?.captures())?;
-    let value = serde_json::json!({ "file": path.display().to_string() });
-    Ok(report::now(value))
+    // Not in the answer, because the folder can name the user.
+    eprintln!("Saved {}", path.display());
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    Ok(report::now(serde_json::json!({ "file": name })))
 }
 
 fn compare(first: &Path, second: &Path, metric: Option<usize>) -> Result<Value, String> {
@@ -1077,6 +1081,8 @@ fn capture(chosen: &Capture) -> Result<Value, String> {
     let stopped = stopped().map_err(|error| error.to_string())?;
     let mut watch = Some(watch);
     let (mut told, mut noticed) = (0, 0);
+    // The status tells only the last few captures.
+    let mut problem = None;
     eprintln!(
         "Watching. Incidents go to {}. Ctrl+C stops and saves what there is.",
         folder.display()
@@ -1095,6 +1101,9 @@ fn capture(chosen: &Capture) -> Result<Value, String> {
             let reason = status["captures"][0]["reason"].as_str();
             eprintln!("{}", text::clean(reason.unwrap_or("Noticed")));
         }
+        let mut captures = status["captures"].as_array().into_iter().flatten();
+        let failed = captures.find_map(|capture| capture["problem"].as_str());
+        problem = problem.take().or(failed.map(str::to_owned));
         let saved = status["saved"].as_u64().unwrap_or(0);
         if saved > told {
             told = saved;
@@ -1110,7 +1119,8 @@ fn capture(chosen: &Capture) -> Result<Value, String> {
     let status = recent.watch_status();
     let mut captures = status["captures"].as_array().into_iter().flatten();
     // Those that are saved were told already.
-    match captures.find_map(|capture| capture["problem"].as_str()) {
+    let last = captures.find_map(|capture| capture["problem"].as_str());
+    match problem.as_deref().or(last) {
         Some(problem) => Err(format!("An incident was not saved: {problem}")),
         None => Ok(report::now(status)),
     }
@@ -1145,12 +1155,11 @@ fn section(part: &str) -> Result<Value, String> {
 }
 
 fn processes(live: &Snapshot, chosen: &Processes) -> Value {
-    let query = ProcessQuery {
+    let mut query = ProcessQuery {
         filter: chosen.filter.clone(),
-        sort: chosen.sort,
-        descending: !matches!(chosen.sort, SortKey::Name | SortKey::Pid),
         ..Default::default()
     };
+    query.set_sort(chosen.sort);
     let mut value = report::processes(live.system.time, list(live), &query, first(chosen.top));
     report::explain_traffic(&mut value, list(live), resourcemon_collectors::no_traffic);
     value
@@ -1181,7 +1190,9 @@ fn slowness(
     now: SystemTime,
 ) -> Result<Value, String> {
     if !app.is_empty() {
-        return Err("--app is only for freeze and crash. For a slow app use details.".into());
+        return Err(
+            "--app is only for freeze and crash. For a slow app use processes --filter.".into(),
+        );
     }
     match (at, file) {
         (Some(at), _) => {
@@ -1234,6 +1245,9 @@ fn status(chosen: &Processes, as_json: bool) -> Result<String, String> {
         for key in ["running", "matching", "processes"] {
             value[key] = processes[key].clone();
         }
+        if let Some(note) = processes.get("traffic_note") {
+            value["traffic_note"] = note.clone();
+        }
         return Ok(json(&value));
     }
     let machine = text::machine(&live.info, &live.system, &devices);
@@ -1283,7 +1297,7 @@ fn export(
     output: &Path,
     force: bool,
     source: &Source,
-) -> Result<String, String> {
+) -> Result<Value, String> {
     if output.exists() && !force {
         return Err(format!(
             "{} exists. Add --force to replace it.",
@@ -1297,7 +1311,8 @@ fn export(
     let text = exported(kind, duration, source)?;
     settings::replace(output, text.as_bytes())
         .map_err(|error| format!("{} could not be written: {error}.", output.display()))?;
-    Ok(format!("Saved {}.\n", output.display()))
+    let value = serde_json::json!({ "file": output.display().to_string() });
+    Ok(report::now(value))
 }
 
 fn exported(kind: Kind, duration: Duration, source: &Source) -> Result<String, String> {

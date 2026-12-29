@@ -23,6 +23,8 @@ const FOLDER: &str = "ResourceMon-DiskTest-";
 pub struct Setup {
     /// Where the drive is mounted.
     pub drive: PathBuf,
+    /// Where all drives are.
+    pub mounts: Vec<PathBuf>,
     pub blocks: usize,
     pub passes: usize,
 }
@@ -32,7 +34,7 @@ pub fn speeds(series: Vec<Series>) -> Plot {
 }
 
 pub fn run(progress: &Progress, setup: &Setup) -> Result<(), End> {
-    let place = place(&setup.drive);
+    let place = place(&setup.drive, &setup.mounts, std::env::home_dir());
     tidy(&place);
     let mut memory = vec![0_u8; BLOCK + ALIGNED];
     let start = memory.as_ptr().align_offset(ALIGNED);
@@ -144,9 +146,14 @@ fn measure(
 }
 
 /// A folder on this drive where the user may write.
-fn place(drive: &Path) -> PathBuf {
+fn place(drive: &Path, mounts: &[PathBuf], home: Option<PathBuf>) -> PathBuf {
+    let on = |home: &Path, mount: &Path| home.starts_with(mount) && mount.starts_with(drive);
     // On Windows anyone may make a folder at the top of a drive.
-    let home = std::env::home_dir().filter(|home| cfg!(not(windows)) && home.starts_with(drive));
+    let home = home.filter(|home| {
+        // Another drive can be mounted between them, and would be the one that is tested.
+        let mut others = mounts.iter().filter(|mount| *mount != drive);
+        cfg!(not(windows)) && on(home, drive) && !others.any(|mount| on(home, mount))
+    });
     home.unwrap_or_else(|| drive.to_owned())
 }
 
@@ -198,6 +205,19 @@ fn open(path: &Path) -> io::Result<File> {
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))]
+    #[test]
+    fn the_home_folder_is_used_only_on_its_own_drive() {
+        let at = |drive: &str, mounts: &[&str]| {
+            let mounts: Vec<PathBuf> = mounts.iter().map(Into::into).collect();
+            place(Path::new(drive), &mounts, Some("/home/me".into()))
+        };
+        assert_eq!(at("/", &["/", "/boot"]), Path::new("/home/me"));
+        assert_eq!(at("/", &["/", "/home"]), Path::new("/"));
+        assert_eq!(at("/home", &["/", "/home"]), Path::new("/home/me"));
+        assert_eq!(at("/data", &["/", "/data"]), Path::new("/data"));
+    }
+
     #[test]
     fn a_small_file_is_written_and_read_and_gone() {
         let folder = tempfile::tempdir().unwrap();
@@ -208,6 +228,7 @@ mod tests {
         fs::write(used.join("file"), "").unwrap();
         let setup = Setup {
             drive: folder.path().into(),
+            mounts: Vec::new(),
             blocks: 8,
             passes: 2,
         };
@@ -229,6 +250,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let setup = Setup {
             drive: folder.path().into(),
+            mounts: Vec::new(),
             blocks: 8,
             passes: 1,
         };

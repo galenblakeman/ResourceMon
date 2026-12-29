@@ -79,7 +79,8 @@ A right click on a gauge sets its size. "Large" is twice as wide at the top and 
 the chart, with its history below it. "A row of its own" gives it the whole width, also above gauges beside the chart.
 With the keyboard, move to the gauge with Tab and press Enter or Shift+F10. The picture above the list in Preferences
 shows the result. Where there is not enough room, the chart gets higher first, if the gauges are only beside it. Then
-large gauges become normal one after the other, from the last one on, until the window is larger.
+large gauges become normal one after the other, from the last one on, until the window is larger. Each theme keeps its
+own sizes.
 
 "Position of the gauges" puts them at the top, at the bottom, or beside the chart: at the left, at the right, or at
 both sides, with the first half of them at the left. Some themes have a place of their own for them, which "theme

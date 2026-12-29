@@ -64,7 +64,7 @@ computation lattice and ribbons of the recent readings, which are wider where th
 | [![Orbital](images/theme-orbital.png)](images/theme-orbital.png) **Orbital** | [![Singularity](images/theme-singularity.png)](images/theme-singularity.png) **Singularity** |
 | [![Solar Storm](images/theme-solarstorm.png)](images/theme-solarstorm.png) **Solar Storm** |  |
 
-**Event Horizon** gives the first gauge twice the width of the others, with the same scale on both sides of a core that grows with it.
+**Event Horizon** has the same scale on both sides of a core that grows with the load.
 
 **Orbital** is a precision telemetry theme. Its live chart edge, quiet warning bands and fine instrument grid distinguish
 the present from history, while each orbital gauge shows its recent trail, peak and warning sectors.

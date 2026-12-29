@@ -23,6 +23,10 @@ and gauges are.
 Changed on 29 December 2026: before, the size was a width at the top and a height beside the chart, where no gauge could have a row of its
 own, and all sizes were dropped if one did not fit. Now one size means the same everywhere and shrinks step by step.
 
+Changed on 29 December 2026: each theme keeps its own sizes, because sizes chosen for one looked like a mistake of the next. `width` is
+that of the theme in use, and `theme_sizes` has those of the others. The order, the position and new rows are still the same in all themes.
+A saved layout gives its sizes to the theme that it is applied in.
+
 There is no free canvas. Gauges keep an order, and rows are filled from it, so nothing can overlap or be lost outside the window.
 
 ### Rules for a strip, at the top or at the bottom
@@ -65,7 +69,7 @@ There is no free canvas. Gauges keep an order, and rows are filled from it, so n
 
 ### What a theme adds
 
-`Design` gets an `arrangement`: a side, and the width of the first gauge. As with `gauges`, it is only a default, and every layout
+`Design` gets a `side`. As with `gauges`, it is only a default, and every layout
 works in every theme. High contrast has the plain one.
 
 | Theme | Arrangement | Why |
@@ -77,13 +81,12 @@ works in every theme. High contrast has the plain one.
 | Copper | Both sides | Its dials are instruments on a panel of brushed metal |
 | Sapphire | Both sides | Its glass rings are high, and cost the chart no height there |
 | Helix | Right | Its rings are the highest style. In a column they cost the chart no height |
-| Event Horizon, Photon, Vector Cells | Top, with the first gauge twice as wide | The CPU gauge leads the row. In Photon and Vector Cells it had a row of its own until 29 December 2026, which took as much height as the chart |
 | Phosphor, Phosphor Amber | Bottom | The status line of a terminal |
 | LCARS | Top | Its bands turn between the gauges and the chart |
 | All others | Top | As now |
 
-- The width that a theme gives the first gauge counts only while Position is "Theme default" and no gauge has a width or a row of
-  the user.
+- Changed on 29 December 2026: no theme gives a gauge a size. Before, the first gauge was twice as wide in Event Horizon, Photon and
+  Vector Cells, and a little wider in Quantum Columns. It looked like a mistake beside themes with equal gauges.
 - The setting names what it stands for, such as "Left (theme default)", as the gauge style does.
 - **An update moves nothing.** Settings without `gauge_side` are read as Top. New settings begin with "Theme default".
 
@@ -109,7 +112,7 @@ Frames follow the side:
 ### The compact view
 
 Its shape follows the position of the gauges, also that of a theme: a strip for Top and Bottom, and a column for Left, Right and
-Both sides. The strip has the rows of the user, but not the width that a theme gives the first gauge. The column is 200 points
+Both sides. The strip has the rows of the user. The column is 200 points
 wide, so its menus go behind one button. It becomes a strip if the gauges are higher than the screen.
 
 Changed on 28 December 2026, before any release had it: the shape was a setting of its own, `compact_shape`, so that the window
@@ -124,12 +127,12 @@ window is also dragged by its gauges. The width of the strip is kept for when it
 
 One function without drawing, `arrange` in `dashboard.rs`, takes the settings, the design of the theme and the room, and returns the
 side and the rows, with the part of the width that each gauge takes. The dashboard, the compact view and the picture in Preferences
-use it. The pictures of the themes are drawn from `arrangement` alone, as they have three gauges and always room.
+use it. The pictures of the themes are drawn from `side` alone, as they have three gauges and always room.
 
 | Step | Contents | Also |
 | --- | --- | --- |
 | 1, done | Widths and new rows, the list and the picture in Preferences | Both views have it |
-| 2, done | The four sides, `arrangement` in `Design`, the pictures of the themes | New pictures in `docs/themes.md` for the five themes |
+| 2, done | The four sides, `side` in `Design`, the pictures of the themes | New pictures in `docs/themes.md` for the five themes |
 | 3, done | The compact column, with all menus behind one button | Tried on Windows only. The riskiest on Linux and on a Mac |
 | 3b, done | Both sides | Orbital suggests it instead of the left, with a new picture |
 | 4, done | Arranging on the dashboard, with the number at each side | Tried on Windows only, with simulated pointer input |

@@ -1,6 +1,7 @@
 //! Preferences, kept in a small TOML file.
 
 use std::{
+    collections::BTreeMap,
     fs::{self, File},
     io,
     path::{Path, PathBuf},
@@ -40,7 +41,7 @@ pub const MIN_WINDOW: [f32; 2] = [600.0, 480.0];
 pub const COMPACT_COLUMN: f32 = 200.0;
 pub const MAX_WINDOW: f32 = 16_384.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
     System,
@@ -735,6 +736,8 @@ pub struct Settings {
     pub chart_views: Vec<ChartView>,
     /// The gauges in their order, at most [`MAX_GAUGES`].
     pub shown_gauges: Vec<ShownGauge>,
+    /// The sizes that gauges have in the other themes, by their readings. Those in `shown_gauges` are of the theme in use.
+    pub theme_sizes: BTreeMap<Theme, BTreeMap<String, GaugeWidth>>,
     /// Those that the user saved, in the order of their keys.
     pub layouts: Vec<SavedLayout>,
 }
@@ -794,6 +797,7 @@ impl Default for Settings {
                 .filter(|resource| Devices::default().offers(*resource))
                 .map(|resource| ShownGauge::new(Reading::Whole(resource)))
                 .collect(),
+            theme_sizes: BTreeMap::new(),
             layouts: Vec::new(),
         }
     }
@@ -975,6 +979,26 @@ impl Settings {
         }
     }
 
+    /// Uses another theme with the sizes that its gauges had there. Without any, they are those of the theme.
+    pub fn change_theme(&mut self, theme: Theme) {
+        if self.theme == theme {
+            return;
+        }
+        let sizes = self.shown_gauges.iter();
+        let sizes = sizes.filter(|gauge| gauge.width != GaugeWidth::Normal);
+        let sizes: BTreeMap<_, _> = sizes
+            .map(|gauge| (gauge.reading.clone(), gauge.width))
+            .collect();
+        if !sizes.is_empty() {
+            self.theme_sizes.insert(self.theme, sizes);
+        }
+        self.theme = theme;
+        let own = self.theme_sizes.remove(&theme).unwrap_or_default();
+        for gauge in &mut self.shown_gauges {
+            gauge.width = own.get(&gauge.reading).copied().unwrap_or_default();
+        }
+    }
+
     /// Shows the chart that belongs to the theme, if it was another one `before`. When a theme with a chart of its own
     /// goes, the last one that belongs to none returns.
     pub fn follow_theme(&mut self, before: Theme) {
@@ -1063,6 +1087,10 @@ impl Settings {
         self.shown_gauges.truncate(MAX_GAUGES);
         if self.shown_gauges.is_empty() {
             self.shown_gauges = defaults.shown_gauges;
+        }
+        self.theme_sizes.remove(&self.theme);
+        for sizes in self.theme_sizes.values_mut() {
+            sizes.retain(|reading, _| Reading::find(reading).is_some());
         }
         let most = self.shown_gauges.len();
         self.gauges_left = self.gauges_left.map(|left| left.min(most));
@@ -1576,6 +1604,36 @@ mod tests {
         assert_eq!(choose(&mut settings, Theme::Light), ChartKind::Overlay);
         settings.show_chart(ChartKind::LoadDial, Resource::Cpu);
         assert_eq!(choose(&mut settings, Theme::Slate), ChartKind::LoadDial);
+    }
+
+    #[test]
+    fn each_theme_keeps_its_own_sizes_of_the_gauges() {
+        use GaugeWidth::{Double, Normal, Row};
+        let sizes = |settings: &Settings| {
+            let gauges = settings.shown_gauges.iter().take(3);
+            gauges.map(|gauge| gauge.width).collect::<Vec<_>>()
+        };
+        let mut settings = Settings::default().sanitized();
+        settings.change_theme(Theme::Studio84);
+        settings.shown_gauges[0].width = Double;
+        settings.shown_gauges[1].width = Row;
+        settings.change_theme(Theme::Slate);
+        assert_eq!(sizes(&settings), [Normal; 3]);
+        settings.shown_gauges[2].width = Double;
+        let text = toml::to_string(&settings).unwrap();
+        let mut settings = toml::from_str::<Settings>(&text).unwrap().sanitized();
+        assert_eq!(sizes(&settings), [Normal, Normal, Double]);
+        // They stay with their readings in another order.
+        settings.shown_gauges.swap(0, 1);
+        settings.change_theme(Theme::Studio84);
+        assert_eq!(sizes(&settings), [Row, Double, Normal]);
+        // Sizes that were taken back do not return.
+        for gauge in &mut settings.shown_gauges {
+            gauge.width = Normal;
+        }
+        settings.change_theme(Theme::Dark);
+        settings.change_theme(Theme::Studio84);
+        assert_eq!(sizes(&settings), [Normal; 3]);
     }
 
     #[test]

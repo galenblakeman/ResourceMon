@@ -10,7 +10,6 @@ use resourcemon_monitor::reading::Reading;
 
 use crate::{
     app::{App, narrow_menu},
-    arranging::{follows_theme, settle},
     dashboard::arrange,
     fields::by_device,
     finishes::Design,
@@ -59,8 +58,6 @@ struct Menu {
     narrow: bool,
     /// Whether gauges can have different sizes.
     widths: bool,
-    /// Whether they are beside the chart.
-    beside: bool,
     /// Which of the drawn ones are smaller than chosen, for lack of room.
     shrunk: Vec<usize>,
     browse: Option<Browse>,
@@ -127,7 +124,6 @@ impl App {
             design,
             narrow,
             widths: !narrow && !placed.quantum_bank,
-            beside: placed.side.is_beside(),
             shrunk: placed.shrunk,
             browse: None,
         };
@@ -320,16 +316,7 @@ impl App {
         });
         if menu.widths {
             list(ui, narrow, tr("Size"), |ui| {
-                // Beside the chart, a theme gives no gauge a size.
-                let by_theme = place == 0
-                    && !menu.beside
-                    && !settings.compact
-                    && follows_theme(settings, &self.devices, design);
-                let now = if by_theme {
-                    design.arrangement.first
-                } else {
-                    settings.shown_gauges[at].width
-                };
+                let now = settings.shown_gauges[at].width;
                 let mut width = now;
                 for (one, name) in GaugeWidth::ALL {
                     choice(ui, &mut width, one, tr(name));
@@ -340,9 +327,6 @@ impl App {
                 }
                 if width != now {
                     settings.shown_gauges[at].width = width;
-                    if !settings.compact {
-                        settle(settings, &self.devices, design);
-                    }
                 }
             });
         }
@@ -477,12 +461,12 @@ fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
     });
     list(ui, narrow, tr("Position"), |ui| {
         let side = &mut settings.gauge_side;
-        let own = default(design.arrangement.side.name());
+        let own = default(design.side.name());
         choice(ui, side, GaugeSide::Theme, &own);
         for (one, name) in GaugeSide::ALL {
             choice(ui, side, one, tr(name));
         }
-        if side.or(design.arrangement.side).is_beside() {
+        if side.or(design.side).is_beside() {
             ui.separator();
             let only = &mut settings.gauges_beside_chart;
             let only = ui.add(Check::new(only, tr("Beside the chart only")));

@@ -34,7 +34,8 @@ After a review of all themes and gauges:
 - Pulse ribbon draws the recent readings. Before, its shape was nearly the same at every load. Reactor core has the value on its wings
   and in its core only, with one mark for the peak.
 - A gauge whose scale follows its readings tells the scale. Without room for both, it takes the place of the peak, which is in the hint.
-- In a column, a gauge has its history below it where there is room. The first gauge of Photon and Vector Cells has no row of its own.
+- In a column, a gauge has its history below it where there is room. All gauges have the same size in every theme,
+  and each theme keeps the sizes that are chosen in it.
 - Sapphire and Studio 84 name the lines of the chart. "Distinguish lines by pattern" gives them dashes and dots in every theme.
 - The light Colorblind palette has new colors: memory and the first disk looked the same with red-green color blindness.
 - Chronos has the color of its resource, and brass only in Copper. In light themes, the number of a warning is on amber.

@@ -5,7 +5,7 @@
 use eframe::egui::Color32;
 
 use crate::lang::mark;
-use crate::settings::{ChartPalette, GaugeSide, GaugeWidth, Gauges, Theme};
+use crate::settings::{ChartPalette, GaugeSide, Gauges, Theme};
 
 pub struct Finish {
     pub theme: Theme,
@@ -45,30 +45,13 @@ pub struct Design {
     pub corners: Corners,
     /// What the gauges of the theme are. Any others can be chosen with it.
     pub gauges: Gauges,
-    pub arrangement: Arrangement,
+    /// Where the gauges are, as long as the user has not chosen a place. Never [`GaugeSide::Theme`].
+    pub side: GaugeSide,
     pub lines: Lines,
     pub frames: Frames,
     /// Colors that fill buttons, which then have dark text.
     pub blocks: Option<[Color32; 4]>,
     pub alert: Option<Alert>,
-}
-
-/// Where the gauges of a theme are, as long as the user has not chosen a place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Arrangement {
-    /// Never [`GaugeSide::Theme`].
-    pub side: GaugeSide,
-    /// The width of the first gauge, as long as no gauge has one or a new row from the user.
-    pub first: GaugeWidth,
-}
-
-impl Arrangement {
-    pub const PLAIN: Self = Self::at(GaugeSide::Top);
-
-    const fn at(side: GaugeSide) -> Self {
-        let first = GaugeWidth::Normal;
-        Self { side, first }
-    }
 }
 
 /// The colors of a gauge whose resource is almost fully used.
@@ -103,7 +86,7 @@ impl Design {
         display: Typeface::System,
         corners: Corners::Usual,
         gauges: Gauges::Bowl,
-        arrangement: Arrangement::PLAIN,
+        side: GaugeSide::Top,
         lines: Lines::PLAIN,
         frames: Frames::None,
         blocks: None,
@@ -361,7 +344,7 @@ const PHOSPHOR: Design = Design {
     display: Typeface::ShareTech,
     corners: Corners::Square,
     gauges: Gauges::Geiger,
-    arrangement: Arrangement::at(GaugeSide::Bottom),
+    side: GaugeSide::Bottom,
     lines: Lines {
         guides: Guides::Dots,
         ends: Ends::Names,
@@ -514,7 +497,7 @@ pub static FINISHES: [Finish; 31] = [
         glass: None,
         design: Design {
             gauges: Gauges::Geiger,
-            arrangement: Arrangement::at(GaugeSide::Both),
+            side: GaugeSide::Both,
             lines: Lines {
                 guides: Guides::Dots,
                 ..Lines::PLAIN
@@ -768,7 +751,7 @@ pub static FINISHES: [Finish; 31] = [
         }),
         design: Design {
             gauges: Gauges::Prism,
-            arrangement: Arrangement::at(GaugeSide::Both),
+            side: GaugeSide::Both,
             lines: Lines {
                 ends: Ends::Names,
                 ..Lines::GLOWING
@@ -879,7 +862,7 @@ pub static FINISHES: [Finish; 31] = [
             display: Typeface::Saira,
             corners: Corners::Cut,
             gauges: Gauges::Orbit,
-            arrangement: Arrangement::at(GaugeSide::Both),
+            side: GaugeSide::Both,
             lines: Lines {
                 guides: Guides::Grid,
                 ends: Ends::Names,
@@ -922,7 +905,7 @@ pub static FINISHES: [Finish; 31] = [
             display: Typeface::Oxanium,
             corners: Corners::Cut,
             gauges: Gauges::Turbine,
-            arrangement: Arrangement::at(GaugeSide::Both),
+            side: GaugeSide::Both,
             lines: Lines {
                 fade: true,
                 ..Lines::NAMED
@@ -966,7 +949,7 @@ pub static FINISHES: [Finish; 31] = [
             display: Typeface::Exo,
             corners: Corners::Round,
             gauges: Gauges::Rings,
-            arrangement: Arrangement::at(GaugeSide::Right),
+            side: GaugeSide::Right,
             lines: Lines::GLOWING,
             frames: Frames::Brackets,
             blocks: None,
@@ -1003,10 +986,7 @@ pub static FINISHES: [Finish; 31] = [
             display: Typeface::Oxanium,
             corners: Corners::Square,
             gauges: Gauges::Trail,
-            arrangement: Arrangement {
-                first: GaugeWidth::Double,
-                ..Arrangement::PLAIN
-            },
+            side: GaugeSide::Top,
             lines: Lines {
                 form: Form::Steps,
                 ends: Ends::Squares,
@@ -1048,7 +1028,7 @@ pub static FINISHES: [Finish; 31] = [
             display: Typeface::Antonio,
             corners: Corners::Round,
             gauges: Gauges::Blocks,
-            arrangement: Arrangement::PLAIN,
+            side: GaugeSide::Top,
             lines: Lines {
                 form: Form::Columns,
                 guides: Guides::None,
@@ -1147,7 +1127,7 @@ pub static FINISHES: [Finish; 31] = [
             display: Typeface::Exo,
             corners: Corners::Round,
             gauges: Gauges::BlackHole,
-            arrangement: Arrangement::PLAIN,
+            side: GaugeSide::Top,
             lines: Lines {
                 guides: Guides::None,
                 ends: Ends::Names,
@@ -1259,10 +1239,7 @@ pub static FINISHES: [Finish; 31] = [
             display: Typeface::Oxanium,
             corners: Corners::Cut,
             gauges: Gauges::Reactor,
-            arrangement: Arrangement {
-                first: GaugeWidth::Double,
-                ..Arrangement::PLAIN
-            },
+            side: GaugeSide::Top,
             frames: Frames::Cut,
             lines: Lines {
                 form: Form::Pulse,
@@ -1309,7 +1286,7 @@ pub static FINISHES: [Finish; 31] = [
             display: Typeface::Exo,
             corners: Corners::Cut,
             gauges: Gauges::Vector,
-            arrangement: Arrangement::at(GaugeSide::Both),
+            side: GaugeSide::Both,
             frames: Frames::Cut,
             lines: Lines {
                 // Its palette is one hue.
@@ -1353,7 +1330,7 @@ pub static FINISHES: [Finish; 31] = [
             display: Typeface::Antonio,
             corners: Corners::Usual,
             gauges: Gauges::Vu,
-            arrangement: Arrangement::at(GaugeSide::Both),
+            side: GaugeSide::Both,
             frames: Frames::Wrapped,
             lines: Lines {
                 ends: Ends::Names,
@@ -1398,7 +1375,7 @@ pub static FINISHES: [Finish; 31] = [
             display: Typeface::Oxanium,
             corners: Corners::Cut,
             gauges: Gauges::QuantumColumn,
-            arrangement: Arrangement::at(GaugeSide::Left),
+            side: GaugeSide::Left,
             frames: Frames::Cut,
             lines: Lines {
                 form: Form::Pulse,
@@ -1445,10 +1422,7 @@ pub static FINISHES: [Finish; 31] = [
             display: Typeface::Oxanium,
             corners: Corners::Cut,
             gauges: Gauges::VectorCells,
-            arrangement: Arrangement {
-                side: GaugeSide::Top,
-                first: GaugeWidth::Double,
-            },
+            side: GaugeSide::Top,
             frames: Frames::Cut,
             lines: Lines {
                 form: Form::Steps,
@@ -1491,7 +1465,7 @@ pub static FINISHES: [Finish; 31] = [
             display: Typeface::Exo,
             corners: Corners::Cut,
             gauges: Gauges::PulseRibbon,
-            arrangement: Arrangement::at(GaugeSide::Both),
+            side: GaugeSide::Both,
             frames: Frames::Brackets,
             lines: Lines {
                 form: Form::Direct,
@@ -1570,7 +1544,7 @@ pub static FINISHES: [Finish; 31] = [
             display: Typeface::Oxanium,
             corners: Corners::Cut,
             gauges: Gauges::Reactor,
-            arrangement: Arrangement::at(GaugeSide::Top),
+            side: GaugeSide::Top,
             frames: Frames::Brackets,
             alert: Some(Alert {
                 warning: hex(0xFFF045),

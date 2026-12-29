@@ -2618,24 +2618,6 @@ mod tests {
     }
 
     #[test]
-    fn the_width_that_a_theme_gives_the_first_gauge_can_be_undone() {
-        let mut harness = harness(vec![full(0.0, vec![])]);
-        harness.state_mut().store.settings.theme = Theme::Photon;
-        let ctx = harness.ctx.clone();
-        harness.state_mut().restyle(&ctx);
-        harness.run_steps(3);
-        let wider = |harness: &Harness<'_, App>| {
-            let cells = &harness.state().gauge_cells;
-            cells[0].width() > 1.5 * cells[1].width()
-        };
-        assert!(wider(&harness));
-        let first = harness.state().gauge_cells[0].center();
-        right_click(&mut harness, first);
-        choose(&mut harness, &["Size", "Normal size"]);
-        assert!(!wider(&harness));
-    }
-
-    #[test]
     fn a_right_click_elsewhere_changes_the_look_and_leaves_rows_their_own_menu() {
         let rows = vec![process(1, "alpha", 5.0)];
         let mut harness = harness(vec![full(0.0, rows)]);

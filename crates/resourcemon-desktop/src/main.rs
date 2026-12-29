@@ -81,7 +81,7 @@ fn viewport(settings: &settings::Settings, glass: bool) -> egui::ViewportBuilder
     viewport = if settings.compact {
         // The first frame corrects the height.
         let theme = &theme::finish(settings.theme, false).design;
-        let side = settings.gauge_side.or(theme.arrangement.side);
+        let side = settings.gauge_side.or(theme.side);
         let width = if side.is_beside() {
             settings::COMPACT_COLUMN
         } else {

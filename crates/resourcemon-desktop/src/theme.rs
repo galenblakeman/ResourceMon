@@ -1847,7 +1847,7 @@ mod tests {
         ] {
             let finish = finish(theme, true);
             assert!(finish.light);
-            assert_eq!(finish.design.arrangement.side, GaugeSide::Both);
+            assert_eq!(finish.design.side, GaugeSide::Both);
             assert_eq!(finish.design.gauges, gauge);
             let palette = Palette::new(finish, named_colors(finish, ChartPalette::Theme), false);
             let screen = palette.chart_surface();

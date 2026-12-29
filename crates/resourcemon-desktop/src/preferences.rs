@@ -1161,11 +1161,22 @@ impl Preferences {
         GaugeLayout::of(&self.draft) == *layout
     }
 
-    /// Takes over what was arranged on the dashboard, unless it was changed here too.
-    pub fn follow_gauges(&mut self, before: &GaugeLayout, now: &GaugeLayout) {
-        if GaugeLayout::of(&self.draft) == *before {
-            now.put(&mut self.draft);
+    /// Takes over the theme of the dashboard and what was arranged there, unless it was changed here too.
+    pub fn follow_gauges(
+        &mut self,
+        (theme, before): (Theme, &GaugeLayout),
+        (new_theme, now): (Theme, &GaugeLayout),
+    ) {
+        let draft = &mut self.draft;
+        let own = Some(draft.theme).filter(|own| *own != theme);
+        // The sizes are those of the theme that the dashboard had, also if another one was chosen here.
+        draft.change_theme(theme);
+        let same = GaugeLayout::of(draft) == *before;
+        draft.change_theme(new_theme);
+        if same {
+            now.put(draft);
         }
+        draft.change_theme(own.unwrap_or(new_theme));
     }
 
     /// Takes over what was chosen in the menu of the dashboard, except what was changed here too.
@@ -1175,9 +1186,11 @@ impl Preferences {
                 draft.clone_from(now);
             }
         }
-        self.follow_gauges(&GaugeLayout::of(before), &GaugeLayout::of(now));
+        self.follow_gauges(
+            (before.theme, &GaugeLayout::of(before)),
+            (now.theme, &GaugeLayout::of(now)),
+        );
         let draft = &mut self.draft;
-        take(&mut draft.theme, &before.theme, &now.theme);
         take(&mut draft.palette, &before.palette, &now.palette);
         take(
             &mut draft.custom_palette,
@@ -1223,7 +1236,7 @@ impl Preferences {
         choice(ui, tr("Position of the gauges"), "", |ui| {
             select_side(ui, &mut self.draft);
         });
-        let side = design_of(ui, self.draft.theme).arrangement.side;
+        let side = design_of(ui, self.draft.theme).side;
         if self.draft.gauge_side.or(side) == GaugeSide::Both {
             choice(ui, tr("Gauges at the left"), "", |ui| {
                 select_left(ui, &mut self.draft, &devices);
@@ -2017,7 +2030,7 @@ pub fn design_of(ui: &Ui, theme: Theme) -> &'static Design {
 
 /// Where the gauges are, to choose.
 fn select_side(ui: &mut Ui, settings: &mut Settings) {
-    let own = design_of(ui, settings.theme).arrangement.side;
+    let own = design_of(ui, settings.theme).side;
     let default = tf!("{name} (theme default)", name = tr(own.name()));
     let selected = match settings.gauge_side {
         GaugeSide::Theme => default.clone(),
@@ -2202,7 +2215,7 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
         );
         note(ui, about);
     }
-    let wanted = draft.gauge_side.or(design.arrangement.side);
+    let wanted = draft.gauge_side.or(design.side);
     if others && wanted != placed.side {
         note(
             ui,
@@ -2366,7 +2379,7 @@ fn example_devices(example: &History) -> Devices {
     Devices::new(&Settings::default().monitoring, &sample)
 }
 
-/// Whoever had the palette or the gauges of the theme gets those of the new theme.
+/// Whoever had the palette or the gauges of the theme gets those of the new theme. Each theme has its own sizes of gauges.
 pub fn choose_theme(draft: &mut Settings, theme: Theme, dark: bool) {
     if draft.theme == theme {
         return;
@@ -2378,7 +2391,7 @@ pub fn choose_theme(draft: &mut Settings, theme: Theme, dark: bool) {
     if draft.gauges == old.design.gauges {
         draft.gauges = Gauges::Theme;
     }
-    draft.theme = theme;
+    draft.change_theme(theme);
 }
 
 /// Whether the chart palette, the gauges and their position are those of the theme.
@@ -2417,6 +2430,7 @@ fn below_tabs(ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::GaugeWidth;
 
     #[test]
     fn preferences_follow_the_menu_unless_they_were_changed_there() {
@@ -2440,6 +2454,35 @@ mod tests {
             ..now
         };
         assert_eq!(preferences.draft, expected);
+    }
+
+    #[test]
+    fn preferences_keep_the_sizes_of_each_theme_apart() {
+        let sized = |settings: &Settings, at: usize| {
+            let mut settings = settings.clone();
+            settings.shown_gauges[at].width = GaugeWidth::Double;
+            settings
+        };
+        let themed = |settings: &Settings, theme| {
+            let mut settings = settings.clone();
+            choose_theme(&mut settings, theme, true);
+            settings
+        };
+        let before = themed(&Settings::default(), Theme::Slate);
+        let preferences = |draft: &Settings| Preferences::new(draft, None, tray::Status::Off);
+        // Another theme was chosen here, and then a size on the dashboard.
+        let mut open = preferences(&themed(&before, Theme::Copper));
+        open.follow(&before, &sized(&before, 0));
+        assert_eq!(open.draft, themed(&sized(&before, 0), Theme::Copper));
+        // A size was chosen here, and then another theme on the dashboard.
+        let mut open = preferences(&sized(&before, 1));
+        open.follow(&before, &themed(&before, Theme::Copper));
+        assert_eq!(open.draft, themed(&sized(&before, 1), Theme::Copper));
+        // Only the dashboard changed.
+        let mut open = preferences(&sized(&before, 0));
+        let now = themed(&sized(&before, 0), Theme::Copper);
+        open.follow(&sized(&before, 0), &now);
+        assert_eq!(open.draft, now);
     }
 
     #[test]

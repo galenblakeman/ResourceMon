@@ -14,7 +14,7 @@ use crate::{
     finishes::{FINISHES, Finish, Form, Frames, Lines},
     gauges, instruments,
     lang::tr,
-    settings::{GaugeSide, GaugeWidth, Theme, ThemeStyle},
+    settings::{GaugeSide, Theme, ThemeStyle},
     theme::{self, Palette, lettering},
     widgets::{chip, tinted, told_to_close},
 };
@@ -353,7 +353,7 @@ fn describe(theme: Theme, finish: &Finish) -> String {
     parts.extend(glass.map(|_| tr("Glass").into()));
     let gauges = tr(finish.design.gauges.name());
     parts.push(format!("{}: {gauges}", tr("Gauges")));
-    let side = finish.design.arrangement.side;
+    let side = finish.design.side;
     parts.extend((side != GaugeSide::Top).then(|| tr(side.name()).into()));
     let palette = theme::palette_name_of(finish);
     parts.push(format!("{}: {palette}", tr("Chart palette")));
@@ -410,15 +410,14 @@ fn picture(painter: &Painter, area: Rect, finish: &Finish, palette: &Palette) {
         })
     };
     let stacked = |rest: Rect| [0.02, 0.34, 0.66].map(|from| part(rest, from, from + 0.32));
-    let arrangement = design.arrangement;
-    let (cells, from, high) = match arrangement.side {
+    let (cells, from, high) = match design.side {
         GaugeSide::Left | GaugeSide::Right => {
-            let (left, right) = if arrangement.side == GaugeSide::Left {
+            let (left, right) = if design.side == GaugeSide::Left {
                 rest.split_left_right_at_x(rest.left() + third)
             } else {
                 rest.split_left_right_at_x(rest.right() - third)
             };
-            let gauges = if arrangement.side == GaugeSide::Left {
+            let gauges = if design.side == GaugeSide::Left {
                 rest = right;
                 left
             } else {
@@ -435,16 +434,6 @@ fn picture(painter: &Painter, area: Rect, finish: &Finish, palette: &Palette) {
             ([first, second, other], 0.0, 1.0)
         }
         GaugeSide::Bottom => (thirds(part(rest, 0.65, 0.99)), 0.0, 0.62),
-        _ if arrangement.first == GaugeWidth::Row => {
-            let [left, middle, _] = thirds(part(rest, 0.27, 0.51));
-            let half = left.right() + third / 2.0;
-            let cells = [
-                part(rest, 0.02, 0.26),
-                left.with_max_x(half),
-                middle.with_min_x(half).with_max_x(rest.right()),
-            ];
-            (cells, 0.53, 0.47)
-        }
         _ => (thirds(part(rest, 0.02, 0.36)), 0.38, 0.62),
     };
     for ((resource, levels), cell) in LEVELS.into_iter().zip(cells) {

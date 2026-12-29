@@ -227,21 +227,6 @@ fn has_own_rows(settings: &Settings, devices: &Devices) -> bool {
     drawn.any(|(at, (_, gauge))| gauge.width != GaugeWidth::Normal || at > 0 && gauge.new_row)
 }
 
-/// A theme gives the first gauge a row of its own as long as the user chose nothing. Whoever arranged it otherwise has
-/// chosen, also if nothing else tells so.
-pub fn settle(settings: &mut Settings, devices: &Devices, design: &Design) {
-    if follows_theme(settings, devices, design) {
-        settings.gauge_side = design.arrangement.side;
-    }
-}
-
-/// Whether the first gauge is as wide as the theme says.
-pub fn follows_theme(settings: &Settings, devices: &Devices, design: &Design) -> bool {
-    settings.gauge_side == GaugeSide::Theme
-        && design.arrangement.first != GaugeWidth::Normal
-        && !has_own_rows(settings, devices)
-}
-
 /// The dashboard that is arranged.
 struct Board<'a> {
     settings: &'a Settings,
@@ -318,9 +303,6 @@ impl Board<'_> {
         if both && (settings.gauges_left.is_some() || left(&settings) != lengths[0]) {
             settings.set_left(self.devices, lengths[0]);
         }
-        if own {
-            settle(&mut settings, self.devices, self.design);
-        }
         let fits = |placed: Arranged| {
             let rows = placed.rows.iter().map(Vec::len);
             placed.side == self.placed.side
@@ -348,7 +330,6 @@ impl Board<'_> {
                 one.width = width;
                 let mut settings = before.clone();
                 settings.put_gauges(self.devices, gauges);
-                settle(&mut settings, self.devices, self.design);
                 let placed = self.arrange(&settings);
                 if !placed.own && has_own_rows(&settings, self.devices) {
                     // There is no room for these rows.
@@ -391,10 +372,11 @@ impl App {
 
     /// Changes the gauges here, and in Preferences unless they were changed there.
     pub fn put_layout(&mut self, layout: &Layout) {
+        let theme = self.store.settings.theme;
         let before = Layout::of(&self.store.settings);
         layout.put(&mut self.store.settings);
         if let Some(preferences) = &mut self.preferences {
-            preferences.follow_gauges(&before, layout);
+            preferences.follow_gauges((theme, &before), (theme, layout));
         }
     }
 

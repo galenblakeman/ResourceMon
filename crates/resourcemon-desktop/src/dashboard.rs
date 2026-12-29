@@ -1523,7 +1523,7 @@ pub struct Arranged {
     pub shrunk: Vec<usize>,
     /// How many of the rows are at the left of the chart and the lists. The others are at the right.
     pub left: usize,
-    /// Whether all rows and sizes are those of the user or of the theme.
+    /// Whether all rows and sizes are those of the user.
     pub own: bool,
     /// A single bank of tall, narrow Quantum Columns beside the chart.
     pub quantum_bank: bool,
@@ -1586,7 +1586,7 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
     let mut high = highest(settings, devices, design);
     let drawn = settings.drawn(devices);
     // The compact view has nothing that its gauges could be below or beside, so only its shape follows.
-    let mut side = match settings.gauge_side.or(design.arrangement.side) {
+    let mut side = match settings.gauge_side.or(design.side) {
         side if !settings.compact => side,
         side if side.is_beside() => GaugeSide::Left,
         _ => GaugeSide::Top,
@@ -1611,11 +1611,9 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
             && room.x >= MIN_WINDOW[0] + count as f32 * QUANTUM_COLUMN
             && tall >= 420.0
         {
-            let mut parts = vec![1.0 / (count as f32 + 0.25); count];
-            parts[0] *= 1.25;
             return Arranged {
                 side,
-                rows: vec![parts],
+                rows: vec![vec![1.0 / count as f32; count]],
                 places: vec![1],
                 left: 1,
                 quantum_bank: true,
@@ -1665,14 +1663,6 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
     let least = least.then_some(gauges::NARROW + 2.0 * margin.x);
     let fit = fit(width, least);
     let mut sized = drawn.clone();
-    // That of the theme is only for those who chose nothing.
-    if settings.gauge_side == GaugeSide::Theme
-        && !settings.compact
-        && own_rows(&sized, fit).is_none()
-        && let Some((_, first)) = sized.first_mut()
-    {
-        first.width = design.arrangement.first;
-    }
     let mut shrunk = Vec::new();
     let rows = loop {
         let rows = own_rows(&sized, fit);
@@ -2320,14 +2310,18 @@ mod tests {
     }
 
     #[test]
-    fn event_horizon_theme_widens_only_the_default_lead_meter() {
+    fn every_theme_gives_all_gauges_the_same_size() {
         let devices = Devices::default();
-        let design = &theme::finish(crate::settings::Theme::EventHorizon, true).design;
-        let mut settings = Settings::default();
-        let layout = |s: &Settings| arrange(s, &devices, design, vec2(1200.0, 824.0)).rows;
-        assert_eq!(layout(&settings)[0][..2], [2.0 / 6.0, 1.0 / 6.0]);
-        settings.shown_gauges[1].width = GaugeWidth::Double;
-        assert_eq!(layout(&settings)[0][..2], [1.0 / 6.0, 2.0 / 6.0]);
+        let settings = Settings::default();
+        for finish in &crate::finishes::FINISHES {
+            for size in [[1_000.0, 824.0], [1_706.0, 1_209.0]] {
+                let placed = arrange(&settings, &devices, &finish.design, size.into());
+                let mut parts = placed.rows.iter().flatten();
+                let first = parts.next().unwrap();
+                assert!(parts.all(|part| part == first), "{:?}", finish.theme);
+                assert!(placed.places.iter().all(|places| *places == 1));
+            }
+        }
     }
 
     #[test]

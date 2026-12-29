@@ -3,6 +3,12 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Dashboard controls in every theme · 28 December 2026
+
+The remaining themes repeat details from their gauges and charts in their time ranges and activity tabs. Light, Dark,
+Gunmetal and Sapphire put the ranges in a shared recess. LCARS keeps its wide rail and gives its selected block a dark
+label window. Selection and keyboard focus each have their own cue.
+
 ## Candy controls · 28 December 2026
 
 Candy uses cream for resting buttons and cherry pink for selections. The selected time range, activity tab and filter

@@ -20,6 +20,8 @@ use crate::{
 };
 use crate::{lang::tr, pictures, tf};
 
+mod control_finishes;
+
 const MAX_ICONS: usize = 512;
 
 /// Whether a window beside the main one is to close. On a Mac, Command+W means that too, and nothing else handles it.
@@ -82,10 +84,10 @@ fn draw_tab(ui: &mut Ui, name: &str, selected: bool, size: f32, dashboard: bool)
     } else {
         DashboardControls::Plain
     };
-    let color = if selected && controls == DashboardControls::Candy {
-        palette.selected_text
-    } else if selected {
-        palette.text
+    let color = if selected {
+        selected_control_ink(controls, &palette)
+    } else if let DashboardControls::Finish(finish) = controls {
+        control_finishes::resting_ink(finish, &palette)
     } else {
         palette.header_weak
     };
@@ -97,8 +99,15 @@ fn draw_tab(ui: &mut Ui, name: &str, selected: bool, size: f32, dashboard: bool)
     let text = ui.painter().layout_no_wrap(name.to_owned(), font, color);
     let wrapped = palette.design.frames == Frames::Wrapped;
     let [left, right] = dashboard_label_insets(controls);
+    let wide_tabs = wrapped
+        && !matches!(
+            controls,
+            DashboardControls::Finish(
+                crate::settings::Theme::Phosphor | crate::settings::Theme::PhosphorAmber
+            )
+        );
     let padding = vec2(
-        if wrapped {
+        if wide_tabs {
             14.0
         } else if left + right > 0.0 {
             5.0
@@ -368,12 +377,27 @@ pub fn block(
     };
     let painter = ui.painter().with_clip_rect(area);
     painter.rect_filled(area, 0, color);
+    let ink = if selected == Some(true)
+        && palette.dashboard_controls == DashboardControls::Finish(crate::settings::Theme::Lcars)
+    {
+        let slot = Rect::from_min_max(
+            pos2(
+                area.left() + 4.0,
+                (area.bottom() - 23.0).max(area.top() + 2.0),
+            ),
+            area.right_bottom() - vec2(4.0, 2.0),
+        );
+        painter.rect_filled(slot, 2, palette.card);
+        theme::on(palette.card)
+    } else {
+        theme::on(color)
+    };
     let font = egui::FontId::proportional(14.0);
-    let mut text = egui::text::LayoutJob::simple_singleline(name.into(), font, theme::on(color));
+    let mut text = egui::text::LayoutJob::simple_singleline(name.into(), font, ink);
     text.wrap = egui::text::TextWrapping::truncate_at_width(area.width() - 16.0);
     let text = painter.layout_job(text);
     let corner = area.right_bottom() - vec2(9.0, 3.0) - text.size();
-    painter.galley(corner, text, theme::on(color));
+    painter.galley(corner, text, ink);
     if response.has_focus() {
         let line = Stroke::new(2.0, theme::on(color));
         painter.rect_stroke(area.shrink(2.0), 0, line, egui::StrokeKind::Inside);
@@ -455,8 +479,10 @@ fn dashboard_choice(ui: &mut Ui, palette: &theme::Palette, name: &str, selected:
     } else {
         egui::FontId::proportional(12.0)
     };
-    let color = if selected && controls == DashboardControls::Candy {
-        palette.selected_text
+    let color = if selected {
+        selected_control_ink(controls, palette)
+    } else if let DashboardControls::Finish(finish) = controls {
+        control_finishes::resting_ink(finish, palette)
     } else {
         palette.text
     };
@@ -494,7 +520,16 @@ fn dashboard_label_insets(controls: DashboardControls) -> [f32; 2] {
         DashboardControls::Orbital => [0.0, 9.0],
         DashboardControls::Helix => [16.0, 0.0],
         DashboardControls::Candy => [0.0, 12.0],
+        DashboardControls::Finish(finish) => control_finishes::label_insets(finish),
         _ => [0.0, 0.0],
+    }
+}
+
+fn selected_control_ink(controls: DashboardControls, palette: &theme::Palette) -> Color32 {
+    match controls {
+        DashboardControls::Candy => palette.selected_text,
+        DashboardControls::Finish(finish) => control_finishes::selected_ink(finish, palette),
+        _ => palette.text,
     }
 }
 
@@ -518,6 +553,10 @@ fn dashboard_control(
     };
     match palette.dashboard_controls {
         DashboardControls::Plain => return,
+        DashboardControls::Finish(finish) => {
+            control_finishes::choice(painter, rect, palette, finish, response, selected);
+            return;
+        }
         DashboardControls::Studio => {
             let bevel = palette.control.lerp_to_gamma(palette.text, 0.37);
             let (top, bottom) = if selected || pressed {
@@ -847,11 +886,29 @@ fn draw_picture_button(
     let painter = ui.painter();
     let helix = palette.dashboard_controls == DashboardControls::Helix;
     let icon = pos2(
-        rect.left() + if helix { 14.0 } else { 15.0 },
+        rect.left()
+            + if helix
+                || palette.dashboard_controls
+                    == DashboardControls::Finish(crate::settings::Theme::Airlock)
+            {
+                14.0
+            } else {
+                15.0
+            },
         rect.center().y,
     );
     if let Some(engaged) = rocker {
         dashboard_control(ui, &palette, rect, &response, engaged);
+    } else if let DashboardControls::Finish(finish) = palette.dashboard_controls {
+        control_finishes::action(
+            painter,
+            &palette,
+            finish,
+            &response,
+            fill,
+            line,
+            short && !menu,
+        );
     } else if !helix || !short || menu {
         painter.rect(
             rect,
@@ -1306,6 +1363,8 @@ pub fn icon_button(
     let painter = ui.painter();
     if palette.dashboard_controls == DashboardControls::Helix {
         helix_bezel(painter, &palette, rect.center(), fill, &response, false);
+    } else if let DashboardControls::Finish(finish) = palette.dashboard_controls {
+        control_finishes::action(painter, &palette, finish, &response, fill, line, true);
     } else {
         painter.rect(
             rect,

@@ -3136,21 +3136,7 @@ mod tests {
 
     #[test]
     fn themes_with_a_design_of_their_own_keep_every_choice() {
-        let themes = [Theme::Orbital, Theme::Helix, Theme::Photon, Theme::Lcars];
-        let others = [
-            Theme::Airlock,
-            Theme::Phosphor,
-            Theme::Singularity,
-            Theme::Corona,
-            Theme::SolarStorm,
-            Theme::Candy,
-            Theme::Porcelain,
-            Theme::Studio84,
-            Theme::PulseRibbons,
-            Theme::VectorCells,
-            Theme::QuantumColumns,
-        ];
-        side_by_side(themes.into_iter().chain(others), |theme| {
+        side_by_side(Theme::ALL, |theme| {
             let mut harness = harness(vec![full(0.0, vec![process(1, "one", 1.0)])]);
             harness.state_mut().store.settings.theme = theme;
             harness

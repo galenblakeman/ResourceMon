@@ -143,6 +143,7 @@ pub enum DashboardControls {
     SolarStorm,
     Corona,
     Candy,
+    Finish(settings::Theme),
 }
 
 impl Palette {
@@ -217,7 +218,8 @@ impl Palette {
                 settings::Theme::SolarStorm => DashboardControls::SolarStorm,
                 settings::Theme::Corona => DashboardControls::Corona,
                 settings::Theme::Candy => DashboardControls::Candy,
-                _ => DashboardControls::Plain,
+                settings::Theme::System => DashboardControls::Plain,
+                theme => DashboardControls::Finish(theme),
             },
             scope: (finish.theme == settings::Theme::Studio84).then(|| {
                 let matched = named_colors(finish, ChartPalette::Theme);

@@ -29,7 +29,7 @@ use crate::{
     resources::{Devices, Resource, Row},
     settings::{
         GaugeSide, GaugeWidth, Gauges, HISTORY_MINUTES, MIN_WINDOW, PROCESS_TOP, Settings,
-        ShownGauge,
+        ShownGauge, Theme,
     },
     theme::{self, DashboardControls, Palette},
     title,
@@ -858,6 +858,11 @@ impl App {
         };
         let hint = ui.ctx().format_shortcut(&PAUSE);
         if let (Some(blocks), Some([one, .., last])) = (&blocks, palette.design.blocks) {
+            let range_rail = Rect::from_min_max(
+                blocks[0].left_top(),
+                pos2(blocks[0].left() + 6.0, blocks[ranges.len() - 1].bottom()),
+            );
+            ui.painter().rect_filled(range_rail, 1, one);
             for (minutes, area) in ranges.iter().zip(blocks) {
                 let (minutes, name) = (*minutes, format!("{minutes}m"));
                 let chosen = Some(settings.chart_minutes == minutes);
@@ -901,9 +906,19 @@ impl App {
             };
             ui.spacing_mut().interact_size.y = 22.0;
             ui.spacing_mut().button_padding = vec2(8.0, 2.0);
-            let rail =
-                (controls == DashboardControls::Vector && blocks.is_none() && ranges.len() > 1)
-                    .then(|| ui.painter().add(Shape::Noop));
+            let joined = matches!(
+                controls,
+                DashboardControls::Vector
+                    | DashboardControls::Finish(
+                        Theme::Light
+                            | Theme::Dark
+                            | Theme::Gunmetal
+                            | Theme::Sapphire
+                            | Theme::Lcars
+                    )
+            );
+            let rail = (joined && blocks.is_none() && ranges.len() > 1)
+                .then(|| ui.painter().add(Shape::Noop));
             let mut group = Rect::NOTHING;
             for minutes in ranges.into_iter().rev().filter(|_| blocks.is_none()) {
                 let name = format!("{minutes}m");
@@ -916,12 +931,19 @@ impl App {
                 button.accessible_name(tf!("Last {minutes} minutes", minutes));
             }
             if let Some(rail) = rail {
-                let y = group.center().y;
-                let ends = [pos2(group.left() + 6.0, y), pos2(group.right() - 8.0, y)];
-                ui.painter().set(
-                    rail,
-                    Shape::line_segment(ends, Stroke::new(2.0, palette.track)),
-                );
+                let shape = if controls == DashboardControls::Vector {
+                    let y = group.center().y;
+                    let ends = [pos2(group.left() + 6.0, y), pos2(group.right() - 8.0, y)];
+                    Shape::line_segment(ends, Stroke::new(2.0, palette.track))
+                } else {
+                    let fill = match controls {
+                        DashboardControls::Finish(Theme::Light) => Color32::from_rgb(191, 213, 234),
+                        DashboardControls::Finish(Theme::Lcars) => palette.accent,
+                        _ => palette.background.lerp_to_gamma(palette.track, 0.48),
+                    };
+                    Shape::rect_filled(group.expand(2.0), palette.corners(4), fill)
+                };
+                ui.painter().set(rail, shape);
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 if blocks.is_none() {

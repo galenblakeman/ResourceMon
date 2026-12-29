@@ -507,6 +507,7 @@
   "Keep the window on top of others": "使窗口保持在其他窗口之上",
   "Keeps every logical processor and one graphics adapter fully busy. The computer gets warm, and other programs get slow. Scores count what was done after the first seconds; compare only runs of the same kind.": "使所有逻辑处理器和一个图形适配器保持满负荷。计算机会发热，其他程序会变慢。得分统计最初几秒之后完成的工作量；仅可比较同一种类的运行结果。",
   "Kept on this computer, with the readings that were used.": "保存在此计算机上，包括所使用的读数。",
+  "REACTOR": "REACTOR",
   "Read aloud": "朗读",
   "Read temperatures, power and fans": "读取温度、功率和风扇",
   "Readings of a deleted chat are still on this computer: {error}": "已删除聊天的读数仍在此计算机上：{error}",

@@ -68,6 +68,7 @@ impl Filter {
                     | Theme::QuantumColumns
                     | Theme::VectorCells
                     | Theme::PulseRibbons
+                    | Theme::Reactor
                     | Theme::Corona
                     | Theme::Orbital
                     | Theme::Singularity

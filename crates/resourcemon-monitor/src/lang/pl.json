@@ -507,6 +507,7 @@
   "Keep the window on top of others": "Utrzymuj okno nad innymi",
   "Keeps every logical processor and one graphics adapter fully busy. The computer gets warm, and other programs get slow. Scores count what was done after the first seconds; compare only runs of the same kind.": "W pełni obciąża wszystkie procesory logiczne i jedną kartę graficzną. Komputer się nagrzewa, a inne programy zwalniają. Wyniki liczą pracę wykonaną po pierwszych sekundach; porównuj tylko przebiegi tego samego rodzaju.",
   "Kept on this computer, with the readings that were used.": "Przechowywane na tym komputerze razem z użytymi odczytami.",
+  "REACTOR": "REACTOR",
   "Read aloud": "Czytaj na głos",
   "Read temperatures, power and fans": "Odczytuj temperatury, moc i wentylatory",
   "Readings of a deleted chat are still on this computer: {error}": "Odczyty z usuniętego czatu są nadal na tym komputerze: {error}",

@@ -507,6 +507,7 @@
   "Keep the window on top of others": "Держать окно поверх остальных",
   "Keeps every logical processor and one graphics adapter fully busy. The computer gets warm, and other programs get slow. Scores count what was done after the first seconds; compare only runs of the same kind.": "Полностью загружает все логические процессоры и один графический адаптер. Компьютер нагревается, а другие программы замедляются. Оценки учитывают то, что сделано после первых секунд; сравнивайте только запуски одного вида.",
   "Kept on this computer, with the readings that were used.": "Хранятся на этом компьютере вместе с использованными показаниями.",
+  "REACTOR": "REACTOR",
   "Read aloud": "Читать вслух",
   "Read temperatures, power and fans": "Считывать температуру, мощность и вентиляторы",
   "Readings of a deleted chat are still on this computer: {error}": "Показания удалённой беседы всё ещё на этом компьютере: {error}",

@@ -1,5 +1,7 @@
 //! Instrument dashboards share the main chart's history, range and review.
 
+mod radial;
+mod reactor;
 mod synapse;
 mod telemetry;
 
@@ -7,7 +9,7 @@ use std::time::Duration;
 
 use eframe::egui::{
     self, Align2, Color32, FontId, Key, Painter, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui,
-    Vec2, WidgetInfo, vec2,
+    Vec2, WidgetInfo, pos2, vec2,
 };
 use resourcemon_core::SystemSample;
 
@@ -23,12 +25,14 @@ use telemetry::{Frame, Timeline};
 #[derive(Clone, Copy)]
 pub enum View {
     Synapse,
+    Reactor,
 }
 
 impl View {
     pub fn of(palette: &Palette) -> Option<Self> {
         match palette.dashboard_controls {
             DashboardControls::Finish(Theme::Synapse) => Some(Self::Synapse),
+            DashboardControls::Finish(Theme::Reactor) => Some(Self::Reactor),
             _ => None,
         }
     }
@@ -36,6 +40,7 @@ impl View {
     pub fn name(self) -> String {
         match self {
             Self::Synapse => Theme::Synapse.name(),
+            Self::Reactor => Theme::Reactor.name(),
         }
     }
 
@@ -84,10 +89,14 @@ impl View {
         let panel = &mut ui.new_child(egui::UiBuilder::new().max_rect(rect));
         let body = area.with_min_y(area.top() + 24.0);
         let hit = match self {
-            Self::Synapse => synapse::draw(panel, &plot, body, &frame, &timeline, phase),
+            Self::Synapse => {
+                HistoryHit::Linear(synapse::draw(panel, &plot, body, &frame, &timeline, phase))
+            }
+            Self::Reactor => reactor::draw(&plot, body, &frame, &timeline, phase),
         };
+        let target = hit.rect();
         let response = ui.interact(
-            hit,
+            target,
             ui.scope_id().with("instrument timeline"),
             Sense::click(),
         );
@@ -96,21 +105,23 @@ impl View {
             response.request_focus();
         }
         if response.has_focus() {
-            plot.painter
-                .rect_stroke(hit, 2, Stroke::new(1.0, palette.accent), StrokeKind::Inside);
+            plot.painter.rect_stroke(
+                target,
+                2,
+                Stroke::new(1.0, palette.accent),
+                StrokeKind::Inside,
+            );
         }
-        let cursor = response.hover_pos().map(|point| {
-            let fraction = ((point.x - hit.left()) / hit.width()).clamp(0.0, 1.0);
-            playback[0] + f64::from(fraction) * (playback[1] - playback[0])
-        });
+        let cursor = response
+            .hover_pos()
+            .and_then(|point| hit.position(point))
+            .map(|fraction| playback[0] + f64::from(fraction) * (playback[1] - playback[0]));
         let nearest = cursor.and_then(|at| timeline.nearest(at));
         if let Some(sample) =
             nearest.or_else(|| review.selected().and_then(|at| timeline.nearest(at)))
         {
             let fraction = timeline.position(sample.elapsed);
-            let x = hit.left() + hit.width() * fraction;
-            plot.painter
-                .vline(x, hit.y_range(), Stroke::new(1.0, palette.text));
+            hit.mark(&plot, fraction);
             response.clone().on_hover_ui(|ui| {
                 if let Some(time) = sample.time {
                     ui.strong(format::time(time));
@@ -133,6 +144,44 @@ impl View {
             }
         }
         None
+    }
+}
+
+enum HistoryHit {
+    Linear(Rect),
+    Dial {
+        area: Rect,
+        center: Pos2,
+        radius: f32,
+    },
+}
+
+impl HistoryHit {
+    fn rect(&self) -> Rect {
+        match *self {
+            Self::Linear(area) | Self::Dial { area, .. } => area,
+        }
+    }
+
+    fn position(&self, point: Pos2) -> Option<f32> {
+        match *self {
+            Self::Linear(area) => Some(((point.x - area.left()) / area.width()).clamp(0.0, 1.0)),
+            Self::Dial { center, radius, .. } => radial::position(center, radius, point),
+        }
+    }
+
+    fn mark(&self, plot: &Plot<'_>, at: f32) {
+        let ends = match *self {
+            Self::Linear(area) => {
+                let x = area.left() + area.width() * at;
+                [pos2(x, area.top()), pos2(x, area.bottom())]
+            }
+            Self::Dial { center, radius, .. } => [
+                radial::point(center, radius * 0.70, at),
+                radial::point(center, radius * 1.01, at),
+            ],
+        };
+        plot.line(ends, 1.0, plot.palette.text);
     }
 }
 

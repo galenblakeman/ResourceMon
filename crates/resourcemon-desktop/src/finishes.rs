@@ -391,7 +391,7 @@ const AURORA: Design = Design {
     ..Design::PLAIN
 };
 
-pub static FINISHES: [Finish; 30] = [
+pub static FINISHES: [Finish; 31] = [
     Finish {
         theme: Theme::Light,
         palette: ChartPalette::Classic,
@@ -1538,6 +1538,42 @@ pub static FINISHES: [Finish; 30] = [
             ..Design::PLAIN
         },
     },
+    Finish {
+        theme: Theme::Reactor,
+        palette: ChartPalette::Reactor,
+        light: false,
+        surface: hex(0x11151C),
+        raised: hex(0x252B37),
+        chrome: hex(0x10131A),
+        header: hex(0x1A222D),
+        plot: hex(0x090E15),
+        selected: hex(0x473728),
+        selected_text: hex(0xF4F5F5),
+        segment: hex(0xFFC16C),
+        segment_text: hex(0x101818),
+        text: hex(0xF1F4F5),
+        muted: hex(0xBFBBC5),
+        line: hex(0x384A5B),
+        track: hex(0x304354),
+        highlight: hex(0x252B37),
+        accent: Some(hex(0xFFC16C)),
+        layers: Layers::PLAIN,
+        glass: None,
+        design: Design {
+            font: Typeface::Saira,
+            display: Typeface::Oxanium,
+            corners: Corners::Cut,
+            gauges: Gauges::Reactor,
+            arrangement: Arrangement::at(GaugeSide::Top),
+            frames: Frames::Brackets,
+            alert: Some(Alert {
+                warning: hex(0xFFF045),
+                critical: hex(0xF36D92),
+                frames: false,
+            }),
+            ..Design::PLAIN
+        },
+    },
 ];
 
 /// Colors in WinMon's order: CPU, memory, disk, network, GPU, second disk, temperature.
@@ -1558,7 +1594,20 @@ const fn same(palette: ChartPalette, name: &'static str, colors: [Color32; 7]) -
     }
 }
 
-pub static PALETTES: [Colors; 36] = [
+pub static PALETTES: [Colors; 37] = [
+    same(
+        ChartPalette::Reactor,
+        mark("REACTOR"),
+        [
+            hex(0xFFC773),
+            hex(0xC9D6E8),
+            hex(0xEC9D5B),
+            hex(0x68C2ED),
+            hex(0x76F4F9),
+            hex(0xEBA180),
+            hex(0xFA9E86),
+        ],
+    ),
     same(
         ChartPalette::Synapse,
         mark("SYNAPSE"),

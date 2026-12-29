@@ -367,33 +367,46 @@ impl Gauges {
         (Self::BlackHole, mark("Black hole")),
         (Self::Corona, mark("Corona")),
         (Self::Ribbon, mark("Ribbon")),
-        (Self::Vector, mark("Polar Vector")),
-        (Self::Reactor, mark("Event Horizon")),
+        (Self::Vector, mark("Segmented ring")),
+        (Self::Reactor, mark("Reactor core")),
         (Self::QuantumColumn, mark("Quantum column")),
         (Self::VectorCells, mark("Vector cells")),
         (Self::PulseRibbon, mark("Pulse ribbon")),
         (Self::Chronos, mark("Chronos")),
         (Self::Prism, mark("Prism lens")),
-        (Self::Vu, mark("Studio 84")),
+        (Self::Vu, mark("VU meter")),
         (Self::None, mark("Numbers only")),
     ];
 
+    /// By what a style looks like.
     pub const GROUPS: [(&str, &[Self]); 4] = [
         (
-            mark("Readouts"),
+            mark("Dials"),
             &[
                 Self::Bowl,
-                Self::Needle,
                 Self::SegmentedArc,
+                Self::Needle,
+                Self::Geiger,
+                Self::Vu,
+                Self::Chronos,
+                Self::Cockpit,
+                Self::Rings,
+                Self::Vector,
+                Self::Prism,
+            ],
+        ),
+        (
+            mark("Bars"),
+            &[
                 Self::None,
                 Self::LeftBar,
                 Self::BottomBar,
                 Self::DoubleBar,
                 Self::SegmentedBar,
                 Self::Blocks,
+                Self::Trail,
                 Self::Tape,
-                Self::QuantumColumn,
-                Self::VectorCells,
+                Self::Thermometer,
             ],
         ),
         (
@@ -403,33 +416,35 @@ impl Gauges {
                 Self::HistoryBars,
                 Self::HistoryBackdrop,
                 Self::Range,
-                Self::Trail,
-                Self::Rings,
+                Self::Mirror,
             ],
         ),
-        (mark("Directions"), &[Self::Mirror]),
         (
-            mark("Instruments"),
+            mark("Illustrated"),
             &[
-                Self::Orbit,
-                Self::Geiger,
-                Self::Cockpit,
-                Self::Thermometer,
-                Self::Turbine,
                 Self::Honeycomb,
                 Self::CoreMap,
+                Self::Turbine,
+                Self::Orbit,
                 Self::BlackHole,
                 Self::Corona,
                 Self::Ribbon,
-                Self::Vector,
-                Self::Vu,
                 Self::Reactor,
+                Self::QuantumColumn,
+                Self::VectorCells,
                 Self::PulseRibbon,
-                Self::Chronos,
-                Self::Prism,
             ],
         ),
     ];
+
+    /// The groups without the styles that a reading cannot have, or all of them for all gauges.
+    pub fn groups_for(of: Option<Reading>) -> [(&'static str, Vec<Self>); 4] {
+        Self::GROUPS.map(|(group, styles)| {
+            let styles = styles.iter().copied();
+            let suits = |style: &Self| of.is_none_or(|of| style.for_reading(of) == *style);
+            (group, styles.filter(suits).collect())
+        })
+    }
 
     /// Styles whose drawings need a particular reading.
     pub fn for_reading(self, reading: Reading) -> Self {
@@ -1250,6 +1265,22 @@ mod tests {
         for (style, name) in Gauges::ALL {
             assert!(grouped.contains(&&style), "{name}");
         }
+    }
+
+    #[test]
+    fn a_gauge_is_only_offered_the_styles_that_it_can_have() {
+        let hidden = |of: Resource| {
+            let groups = Gauges::groups_for(Some(Reading::Whole(of)));
+            let offered: Vec<_> = groups.into_iter().flat_map(|(_, styles)| styles).collect();
+            let all = Gauges::ALL.into_iter().map(|(style, _)| style);
+            all.filter(|style| !offered.contains(style))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(hidden(Resource::Cpu), [Gauges::Mirror]);
+        assert_eq!(hidden(Resource::Memory), [Gauges::Mirror, Gauges::CoreMap]);
+        assert_eq!(hidden(Resource::Network), [Gauges::CoreMap]);
+        let all = Gauges::groups_for(None).map(|(_, styles)| styles.len());
+        assert_eq!(all, [10, 9, 5, 11]);
     }
 
     #[test]

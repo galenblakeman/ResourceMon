@@ -37,7 +37,7 @@ use crate::{
     format,
     gallery::{Gallery, Outcome},
     palettes::{self, Colors, CustomPalette, MAX_PALETTES},
-    picture, pictures,
+    picture, pictures, quick,
     resources::{Devices, Resource},
     settings::{
         self, ChartPalette, GaugeSide, Gauges, MAX_GAUGES, Monitoring, NO_DISK, Settings,
@@ -2191,13 +2191,14 @@ pub fn select_gauges(ui: &mut Ui, settings: &mut Settings) {
         chosen => tr(chosen.name()).into(),
     };
     select(ui, tr("Gauge style"), selected, |ui| {
+        egui::containers::menu::menu_style(ui.style_mut());
         ui.selectable_value(&mut settings.gauges, Gauges::Theme, default);
         for (group, styles) in Gauges::GROUPS {
-            ui.separator();
-            ui.weak(tr(group));
-            for &gauges in styles {
-                ui.selectable_value(&mut settings.gauges, gauges, tr(gauges.name()));
-            }
+            quick::list(ui, false, tr(group), |ui| {
+                for &gauges in styles {
+                    ui.selectable_value(&mut settings.gauges, gauges, tr(gauges.name()));
+                }
+            });
         }
     });
 }

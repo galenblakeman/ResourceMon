@@ -269,15 +269,16 @@ impl App {
             ui.separator();
             let general = tr(settings.gauges.or(design.gauges).name());
             let general = tf!("{name} (as the others)", name = general);
-            let now = own_style(settings, at);
+            // What it draws, where it has a style that it cannot have.
+            let now = own_style(settings, at).for_reading(gauge);
             let mut style = now;
             choice(ui, &mut style, Gauges::Theme, &general);
-            for (group, styles) in Gauges::GROUPS {
-                ui.separator();
-                ui.weak(tr(group));
-                for &one in styles {
-                    choice(ui, &mut style, one, tr(one.name()));
-                }
+            for (group, styles) in Gauges::groups_for(Some(gauge)) {
+                self::group(ui, narrow, tr(group), |ui| {
+                    for one in styles {
+                        choice(ui, &mut style, one, tr(one.name()));
+                    }
+                });
             }
             if style != now {
                 set_style(settings, gauge, style);
@@ -442,11 +443,11 @@ fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
         let style = &mut settings.gauges;
         choice(ui, style, Gauges::Theme, &default(design.gauges.name()));
         for (group, styles) in Gauges::GROUPS {
-            ui.separator();
-            ui.weak(tr(group));
-            for &one in styles {
-                choice(ui, style, one, tr(one.name()));
-            }
+            self::group(ui, narrow, tr(group), |ui| {
+                for &one in styles {
+                    choice(ui, style, one, tr(one.name()));
+                }
+            });
         }
     });
     list(ui, narrow, tr("Position"), |ui| {
@@ -487,6 +488,15 @@ pub fn list(ui: &mut Ui, below: bool, name: &str, contents: impl FnOnce(&mut Ui)
             let most = ui.ctx().content_rect().height() - 32.0;
             scrolled(ui, most);
         });
+    }
+}
+
+/// A part of a list, which scrolls with it where it is below its name.
+fn group(ui: &mut Ui, below: bool, name: &str, contents: impl FnOnce(&mut Ui)) {
+    if below {
+        expander(ui, Id::unique(("quick group", name)), name, contents);
+    } else {
+        list(ui, below, name, contents);
     }
 }
 

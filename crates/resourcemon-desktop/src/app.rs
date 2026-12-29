@@ -2311,6 +2311,14 @@ mod tests {
         };
         pick(&mut harness, "Browse…", "Bowl", "Cancel");
         assert_eq!(general(&harness), before);
+        // The list itself has a submenu for each group.
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Gauge style")
+            .click();
+        harness.run();
+        choose(&mut harness, &["Bars", "Tape"]);
+        assert_eq!(general(&harness), "Tape");
+        assert!(!egui::Popup::is_any_open(&harness.ctx));
         pick(&mut harness, "Browse…", "Geiger", "Use this style");
         assert_eq!(general(&harness), "Geiger");
         // The rows only have styles while the gauges are not in step.
@@ -2369,7 +2377,7 @@ mod tests {
         for other in ["Theme", "Position", "Full view", "Preferences…"] {
             assert!(harness.query_by_label(other).is_none(), "{other}");
         }
-        choose(&mut harness, &["Style", "Geiger"]);
+        choose(&mut harness, &["Style", "Dials", "Geiger"]);
         let styles = |harness: &Harness<'_, App>| {
             let app = harness.state();
             let shown = app.store.settings.gauges(&app.devices).into_iter();
@@ -2383,8 +2391,8 @@ mod tests {
         // The others do not get back styles that nobody saw.
         let cpu = harness.state().gauge_cells[0].center();
         right_click(&mut harness, cpu);
-        choose(&mut harness, &["Style", "Orbit"]);
-        expected[0] = Gauges::Orbit;
+        choose(&mut harness, &["Style", "Dials", "Needle"]);
+        expected[0] = Gauges::Needle;
         assert_eq!(styles(&harness), expected);
 
         right_click(&mut harness, cpu);
@@ -2479,7 +2487,7 @@ mod tests {
         let side = harness.state().store.settings.gauge_side;
         assert_eq!(side, GaugeSide::Bottom);
         right_click(&mut harness, chart);
-        choose(&mut harness, &["Style", "Needle"]);
+        choose(&mut harness, &["Style", "Dials", "Needle"]);
         assert_eq!(harness.state().store.settings.gauges, Gauges::Needle);
 
         // From the pictures too, without Save.
@@ -2631,7 +2639,7 @@ mod tests {
             choose(&mut harness, &["Style"]);
             // Nor does a long list make it as high as the screen.
             assert!(harness.state().compact_height.unwrap() < 750.0, "{side:?}");
-            choose(&mut harness, &["Bowl"]);
+            choose(&mut harness, &["Dials", "Bowl"]);
             let app = harness.state();
             assert_eq!(app.store.settings.gauges(&app.devices)[0].1, Gauges::Bowl);
             assert!(app.store.settings.compact);

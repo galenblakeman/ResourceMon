@@ -26,6 +26,15 @@ of Chronos has the same bars: its own had no scale and no peak, and little traff
 
 Synapse and Reactor no longer repeat their name above the chart, and show the readings of the moment that one clicks.
 
+## Gauge styles by their look · 29 December 2026
+
+The styles are in the groups Dials, Bars, History and Illustrated (`Gauges::GROUPS`). Before, one of the four groups had almost
+half of them, another only Mirror, and similar styles were apart. Each group is a submenu, in the menus of a right click and
+in the list of Preferences. In the narrow column of the compact view it opens below its name. A single gauge is no longer offered
+Core map or Mirror where it would draw another style instead. Three styles had the name of a theme and are now Reactor core
+(Event Horizon), VU meter (Studio 84) and Segmented ring (Polar Vector). Settings keep their values. Nobody who speaks the other
+languages has read the new names.
+
 ## Chronos and Prism lens · 28 December 2026
 
 Chronos and Prism lens are individual [gauge styles](../themes.md#gauge-styles) that users can combine with their existing

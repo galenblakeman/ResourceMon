@@ -61,7 +61,8 @@ impl Styles {
         Self {
             of,
             title,
-            chosen,
+            // What the gauge draws, where it has a style that it cannot have.
+            chosen: of.map_or(chosen, |of| chosen.for_reading(of)),
             placed: false,
         }
     }
@@ -123,6 +124,7 @@ impl Styles {
         };
         let about = about_style(self.chosen.or(general));
         let texts = [name(self.chosen), about, tr("Use this style")];
+        let groups = Gauges::groups_for(self.of);
         let mut outcome = gallery::footer(ui, self.chosen, texts);
 
         let palette = theme::palette(ui);
@@ -194,10 +196,10 @@ impl Styles {
                     }
                 };
                 gallery::rows(ui, &[Gauges::Theme], least, &mut draw);
-                for (section, styles) in Gauges::GROUPS {
+                for (section, styles) in groups {
                     ui.add_space(7.0);
                     ui.heading(tr(section));
-                    ui.push_id(section, |ui| gallery::rows(ui, styles, least, &mut draw));
+                    ui.push_id(section, |ui| gallery::rows(ui, &styles, least, &mut draw));
                 }
             });
         });

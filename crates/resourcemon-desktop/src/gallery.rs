@@ -60,6 +60,7 @@ impl Filter {
                     | Theme::Orbital
                     | Theme::Photon
                     | Theme::Singularity
+                    | Theme::Synapse
             ),
             Self::Space => matches!(
                 theme,

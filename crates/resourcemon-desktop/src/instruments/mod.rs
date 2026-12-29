@@ -1,0 +1,198 @@
+//! Instrument dashboards share the main chart's history, range and review.
+
+mod synapse;
+mod telemetry;
+
+use std::time::Duration;
+
+use eframe::egui::{
+    self, Align2, Color32, FontId, Key, Painter, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui,
+    Vec2, WidgetInfo, vec2,
+};
+use resourcemon_core::SystemSample;
+
+use crate::{
+    chart::{Chart, Review},
+    format,
+    lang::tr,
+    settings::{Settings, Theme},
+    theme::{self, DashboardControls, Palette},
+};
+use telemetry::{Frame, Timeline};
+
+#[derive(Clone, Copy)]
+pub enum View {
+    Synapse,
+}
+
+impl View {
+    pub fn of(palette: &Palette) -> Option<Self> {
+        match palette.dashboard_controls {
+            DashboardControls::Finish(Theme::Synapse) => Some(Self::Synapse),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> String {
+        match self {
+            Self::Synapse => Theme::Synapse.name(),
+        }
+    }
+
+    pub fn fits(size: Vec2) -> bool {
+        size.x >= 300.0 && size.y >= 115.0
+    }
+
+    pub fn show(
+        self,
+        ui: &mut Ui,
+        size: Vec2,
+        chart: &Chart<'_>,
+        settings: &mut Settings,
+        review: &mut Review,
+    ) -> Option<f64> {
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        if !ui.is_rect_visible(rect) {
+            return None;
+        }
+        let palette = chart.palette;
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0, palette.card);
+        let area = rect.shrink2(vec2(12.0, 8.0));
+        let plot = Plot { painter, palette };
+        let title = theme::lettering(palette.design.display, 16.0);
+        plot.painter.text(
+            area.left_top(),
+            Align2::LEFT_TOP,
+            self.name(),
+            title,
+            palette.text,
+        );
+        let empty = SystemSample::default();
+        let sample = chart.history.latest().unwrap_or(&empty);
+        let interval = settings.monitoring.interval().as_secs_f64();
+        let timeline = Timeline::new(chart.history, review.until(), chart.seconds, interval);
+        let frame = Frame::new(chart.devices, sample);
+        let playback = timeline.range();
+        let phase = phase(
+            ui,
+            settings.instrument_motion,
+            review.paused(),
+            frame.active(),
+        );
+        // Absolute controls inside the plot must not move the dashboard's layout cursor.
+        let panel = &mut ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        let body = area.with_min_y(area.top() + 24.0);
+        let hit = match self {
+            Self::Synapse => synapse::draw(panel, &plot, body, &frame, &timeline, phase),
+        };
+        let response = ui.interact(
+            hit,
+            ui.scope_id().with("instrument timeline"),
+            Sense::click(),
+        );
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr("Chart")));
+        if review.take_focus() {
+            response.request_focus();
+        }
+        if response.has_focus() {
+            plot.painter
+                .rect_stroke(hit, 2, Stroke::new(1.0, palette.accent), StrokeKind::Inside);
+        }
+        let cursor = response.hover_pos().map(|point| {
+            let fraction = ((point.x - hit.left()) / hit.width()).clamp(0.0, 1.0);
+            playback[0] + f64::from(fraction) * (playback[1] - playback[0])
+        });
+        let nearest = cursor.and_then(|at| timeline.nearest(at));
+        if let Some(sample) =
+            nearest.or_else(|| review.selected().and_then(|at| timeline.nearest(at)))
+        {
+            let fraction = timeline.position(sample.elapsed);
+            let x = hit.left() + hit.width() * fraction;
+            plot.painter
+                .vline(x, hit.y_range(), Stroke::new(1.0, palette.text));
+            response.clone().on_hover_ui(|ui| {
+                if let Some(time) = sample.time {
+                    ui.strong(format::time(time));
+                }
+                let reading = Frame::new(chart.devices, sample);
+                ui.label(reading.summary());
+            });
+        }
+        if response.clicked() && cursor.is_some() {
+            return nearest.map(|sample| sample.elapsed);
+        }
+        if response.has_focus() {
+            let direction = ui.input_mut(|input| {
+                i8::from(input.consume_key(egui::Modifiers::NONE, Key::ArrowRight))
+                    - i8::from(input.consume_key(egui::Modifiers::NONE, Key::ArrowLeft))
+            });
+            if direction != 0 {
+                let at = review.selected().unwrap_or(playback[1]);
+                return timeline.step(at, direction).map(|sample| sample.elapsed);
+            }
+        }
+        None
+    }
+}
+
+fn animate(enabled: bool, paused: bool, focused: bool, minimized: bool, active: bool) -> bool {
+    enabled && !paused && focused && !minimized && active
+}
+
+fn phase(ui: &Ui, enabled: bool, paused: bool, active: bool) -> Option<f32> {
+    let time = ui.input(|input| {
+        animate(
+            enabled,
+            paused,
+            input.focused,
+            input.viewport().minimized == Some(true),
+            active,
+        )
+        .then_some(input.time)
+    })?;
+    ui.ctx().request_repaint_after(Duration::from_millis(125));
+    Some((time % 60.0) as f32)
+}
+
+struct Plot<'a> {
+    painter: Painter,
+    palette: &'a Palette,
+}
+
+impl Plot<'_> {
+    fn panel(&self, area: Rect, radius: u8) {
+        self.painter
+            .rect_filled(area, radius, self.palette.background);
+        self.painter.rect_stroke(
+            area,
+            radius,
+            Stroke::new(1.0, self.palette.border),
+            StrokeKind::Inside,
+        );
+    }
+
+    fn text(&self, at: Pos2, align: Align2, value: impl ToString, size: f32, color: Color32) {
+        self.painter
+            .text(at, align, value, FontId::monospace(size), color);
+    }
+
+    fn line(&self, points: [Pos2; 2], width: f32, color: Color32) {
+        self.painter.line_segment(points, Stroke::new(width, color));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn motion_requires_a_visible_focused_live_view_with_activity() {
+        assert!(animate(true, false, true, false, true));
+        assert!(!animate(false, false, true, false, true));
+        assert!(!animate(true, true, true, false, true));
+        assert!(!animate(true, false, false, false, true));
+        assert!(!animate(true, false, true, true, true));
+        assert!(!animate(true, false, true, false, false));
+    }
+}

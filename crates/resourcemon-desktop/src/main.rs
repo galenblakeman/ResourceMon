@@ -22,6 +22,7 @@ mod growth;
 mod guide;
 mod hardware;
 mod history;
+mod instruments;
 mod keeper;
 mod logs;
 #[cfg(target_os = "macos")]

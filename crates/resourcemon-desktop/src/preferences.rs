@@ -798,6 +798,12 @@ impl Preferences {
             }
             Look::Charts => {
                 self.theme(ui);
+                toggle(
+                    ui,
+                    tr("Animate instruments"),
+                    tr("Animate active instruments while the dashboard is focused."),
+                    &mut self.draft.instrument_motion,
+                );
                 let note = tr(
                     "Each chart view remembers its selected resources and time range. Reset takes effect when you save Preferences.",
                 );

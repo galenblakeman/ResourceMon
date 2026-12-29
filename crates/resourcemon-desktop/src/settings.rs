@@ -75,10 +75,11 @@ pub enum Theme {
     QuantumColumns,
     VectorCells,
     PulseRibbons,
+    Synapse,
 }
 
 impl Theme {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::System,
         Self::Light,
         Self::Dark,
@@ -109,10 +110,11 @@ impl Theme {
         Self::QuantumColumns,
         Self::VectorCells,
         Self::PulseRibbons,
+        Self::Synapse,
     ];
 
     /// In the order of a list: the plain ones, then the others by their names in the language of the window.
-    pub fn listed() -> [Self; 30] {
+    pub fn listed() -> [Self; Self::ALL.len()] {
         // shortcut: compares letters by their codes, so Łupek comes last in Polish; needs a collator if that bothers.
         let mut themes = Self::ALL;
         themes[3..].sort_by_cached_key(|theme| theme.name().to_lowercase());
@@ -130,6 +132,7 @@ impl Theme {
             Self::PulseRibbons => tr("Pulse Ribbons").into(),
             Self::Studio84 => tr("Studio 84").into(),
             Self::SolarStorm => tr("Solar Storm").into(),
+            Self::Synapse => tr("SYNAPSE").into(),
             theme => tr(&format!("{theme:?}")).into(),
         }
     }
@@ -179,10 +182,11 @@ pub enum ChartPalette {
     QuantumColumns,
     VectorCells,
     PulseRibbons,
+    Synapse,
 }
 
 impl ChartPalette {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 37] = [
         Self::Theme,
         Self::Classic,
         Self::Ocean,
@@ -219,6 +223,7 @@ impl ChartPalette {
         Self::QuantumColumns,
         Self::VectorCells,
         Self::PulseRibbons,
+        Self::Synapse,
     ];
 }
 
@@ -585,6 +590,9 @@ pub struct Settings {
     /// Names of programs that come first in the list of connections.
     pub pinned_connections: Vec<String>,
     pub chart: ChartKind,
+    /// Whether instrument themes open their own view in the chart panel.
+    pub instrument_view: bool,
+    pub instrument_motion: bool,
     /// Resources left out of the chart.
     pub chart_hidden: Vec<Resource>,
     /// The large one of the Focus chart.
@@ -654,6 +662,8 @@ impl Default for Settings {
             pinned_services: Vec::new(),
             pinned_connections: Vec::new(),
             chart: ChartKind::Overlay,
+            instrument_view: true,
+            instrument_motion: true,
             chart_hidden: Vec::new(),
             chart_focus: Resource::Cpu,
             chart_minutes: 2,

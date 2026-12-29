@@ -391,7 +391,7 @@ const AURORA: Design = Design {
     ..Design::PLAIN
 };
 
-pub static FINISHES: [Finish; 29] = [
+pub static FINISHES: [Finish; 30] = [
     Finish {
         theme: Theme::Light,
         palette: ChartPalette::Classic,
@@ -1503,6 +1503,41 @@ pub static FINISHES: [Finish; 29] = [
             ..Design::PLAIN
         },
     },
+    Finish {
+        theme: Theme::Synapse,
+        palette: ChartPalette::Synapse,
+        light: false,
+        surface: hex(0x100E1B),
+        raised: hex(0x1B1930),
+        chrome: hex(0x141026),
+        header: hex(0x181528),
+        plot: hex(0x090A16),
+        selected: hex(0x3D3265),
+        selected_text: hex(0xF5F1FF),
+        segment: hex(0x71FFE5),
+        segment_text: hex(0x061719),
+        text: hex(0xF2F0FF),
+        muted: hex(0xB9B1D2),
+        line: hex(0x373250),
+        track: hex(0x3E3955),
+        highlight: hex(0x272245),
+        accent: Some(hex(0x71FFE5)),
+        layers: Layers::PLAIN,
+        glass: None,
+        design: Design {
+            font: Typeface::Exo,
+            display: Typeface::Oxanium,
+            corners: Corners::Round,
+            gauges: Gauges::Orbit,
+            frames: Frames::Wrapped,
+            alert: Some(Alert {
+                warning: hex(0xFFD47E),
+                critical: hex(0xFF8297),
+                frames: false,
+            }),
+            ..Design::PLAIN
+        },
+    },
 ];
 
 /// Colors in WinMon's order: CPU, memory, disk, network, GPU, second disk, temperature.
@@ -1523,7 +1558,20 @@ const fn same(palette: ChartPalette, name: &'static str, colors: [Color32; 7]) -
     }
 }
 
-pub static PALETTES: [Colors; 35] = [
+pub static PALETTES: [Colors; 36] = [
+    same(
+        ChartPalette::Synapse,
+        mark("SYNAPSE"),
+        [
+            hex(0x68F3FF),
+            hex(0x70FFCC),
+            hex(0xF0A9FD),
+            hex(0x8AA8FF),
+            hex(0xBD9AFF),
+            hex(0xF8CB96),
+            hex(0xFF9EBD),
+        ],
+    ),
     same(
         ChartPalette::QuantumColumns,
         mark("Quantum Columns"),

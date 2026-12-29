@@ -257,6 +257,7 @@ pub enum Gauges {
     Thermometer,
     Turbine,
     Mirror,
+    DoubleBar,
     Honeycomb,
     Tape,
     CoreMap,
@@ -278,12 +279,13 @@ pub enum Gauges {
 
 impl Gauges {
     /// Without [`Self::Theme`], which has no name of its own.
-    pub const ALL: [(Self, &str); 34] = [
+    pub const ALL: [(Self, &str); 35] = [
         (Self::Bowl, mark("Bowl")),
         (Self::Needle, mark("Needle")),
         (Self::SegmentedArc, mark("Segmented arc")),
         (Self::LeftBar, mark("Left bar")),
         (Self::BottomBar, mark("Bottom bar")),
+        (Self::DoubleBar, mark("Double bar")),
         (Self::SegmentedBar, mark("Segmented bar")),
         (Self::HistoryLine, mark("History line")),
         (Self::HistoryBars, mark("History bars")),
@@ -325,6 +327,7 @@ impl Gauges {
                 Self::None,
                 Self::LeftBar,
                 Self::BottomBar,
+                Self::DoubleBar,
                 Self::SegmentedBar,
                 Self::Blocks,
                 Self::Tape,

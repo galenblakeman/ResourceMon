@@ -215,7 +215,9 @@ impl App {
                 .or(settings.gauges)
                 .or(design.gauges)
                 .for_reading(gauge);
-            if style == Gauges::Mirror {
+            if matches!(style, Gauges::Mirror | Gauges::DoubleBar)
+                && gauge.directions(&self.devices, sample).is_some()
+            {
                 let sides = if gauge.resource() == crate::resources::Resource::Network {
                     [tr("Receive"), tr("Send")]
                 } else {

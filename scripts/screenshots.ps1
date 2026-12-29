@@ -15,7 +15,7 @@ param(
         'light', 'dark', 'candy', 'copper', 'crystal', 'evergreen', 'gunmetal', 'midnight', 'porcelain', 'prism', 'sapphire', 'slate', 'wildberry'),
     # Long enough to fill a chart of two minutes.
     [int]$Warmup = 135,
-    [ValidateSet('chronos', 'prism-lens')]
+    [ValidateSet('chronos', 'prism-lens', 'double-bar')]
     [string[]]$GaugeStyles = @()
 )
 $ErrorActionPreference = 'Stop'
@@ -96,6 +96,7 @@ try {
             'history' { 'helix', 'theme', 2 }
             'chronos' { 'midnight', 'chronos', 30 }
             'prism-lens' { 'porcelain', 'prism', 30 }
+            'double-bar' { 'light', 'double-bar', 30 }
             default { $name, 'theme', 30 }
         }
         Set-Content $env:RESOURCEMON_SETTINGS @"

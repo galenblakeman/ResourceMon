@@ -133,8 +133,9 @@ The designs draw on data-driven flow and spacecraft consoles. [Wind Map](https:/
 
 ## Gauge styles
 
-Choose **Chronos** or **Prism lens** in **Preferences → Appearance → Gauges**, or from a single gauge's menu. Both follow
-the active theme and work with the existing chart, gauge positions, and details. They advance with each telemetry sample.
+Choose **Chronos**, **Prism lens** or **Double bar** in **Preferences → Appearance → Gauges**, or from a single gauge's
+menu. They follow the active theme and work with the existing chart, gauge positions, and details. They advance with each
+telemetry sample.
 
 [![Chronos gauges with Midnight on Windows](images/gauge-chronos.png)](images/gauge-chronos.png)
 
@@ -145,6 +146,14 @@ the CPU dial show recent load, from oldest at lower left to latest at lower righ
 
 **Prism lens** is a ring of glass with the name, value, detail and peak inside it. The arc of the value is brighter at its
 ends and tints the lens. High contrast uses a flat arc in the system colors.
+
+[![Double bar gauges with Light on Windows](images/gauge-double-bar.png)](images/gauge-double-bar.png)
+
+**Double bar** compares two readings of each device: receive and send for the network, read and write for a disk, usage and
+temperature for the CPU, used and committed for memory, and usage and memory for a GPU. A gauge of a single measure, such as a
+fan, has its current value and its average, and so has a device without the second reading. Bars with the same unit have the
+same scale, and a hollow marker below a bar shows its peak. An outline without a bar means that the reading is missing. Chronos
+has the same bars for the network.
 
 [Windows performance measurements](benchmarks/results.md#gauge-styles)
 

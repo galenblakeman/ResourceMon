@@ -3,6 +3,14 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Double bar · 29 December 2026
+
+Double bar is a [gauge style](../themes.md#gauge-styles) with two bars that belong together, such as receive and send or usage
+and temperature, each with its peak. Readings without a partner have their average instead. The network gauge
+of Chronos has the same bars: its own had no scale and no peak, and little traffic could not be seen.
+
+Synapse and Reactor no longer repeat their name above the chart, and show the readings of the moment that one clicks.
+
 ## Chronos and Prism lens · 28 December 2026
 
 Chronos and Prism lens are individual [gauge styles](../themes.md#gauge-styles) that users can combine with their existing

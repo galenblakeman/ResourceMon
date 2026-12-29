@@ -155,6 +155,7 @@ impl App {
                     }
                     look_choices(ui, &mut after, &mut menu);
                     self.arrange_choice(ui, &mut compact);
+                    reset_choice(ui, &mut after);
                     if before.compact {
                         ui.separator();
                         if chosen(ui, Button::new(tr("Full view"))) {
@@ -194,16 +195,18 @@ impl App {
 
     /// What there is for all gauges in a menu of its own.
     pub fn gauges_menu(&mut self, ui: &mut Ui, compact: &mut bool) {
-        let mut after = self.store.settings.clone();
+        let before = self.store.settings.clone();
+        let mut after = before.clone();
         let design = theme::palette(ui).design;
         let browse = all_gauges(ui, &mut after, &design, false, self.quick.shrunk);
-        if after != self.store.settings {
+        self.arrange_choice(ui, compact);
+        reset_choice(ui, &mut after);
+        if after != before {
             self.change_look(ui.ctx(), after);
         }
         if browse {
             self.browse(ui.ctx(), Browse::Styles(None));
         }
-        self.arrange_choice(ui, compact);
     }
 
     /// The readings that have no gauge yet, as in Preferences.
@@ -521,6 +524,17 @@ fn all_gauges(
         }
     });
     browse
+}
+
+/// Gives all gauges what the theme has for them, unless they have it.
+fn reset_choice(ui: &mut Ui, settings: &mut Settings) {
+    let mut reset = settings.clone();
+    reset.reset_gauges();
+    ui.add_enabled_ui(reset != *settings, |ui| {
+        if chosen(ui, Button::new(tr("Reset to defaults"))) {
+            *settings = reset;
+        }
+    });
 }
 
 /// Choices beside the menu, or below their name where there is no room beside it.

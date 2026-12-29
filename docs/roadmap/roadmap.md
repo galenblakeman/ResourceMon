@@ -53,6 +53,8 @@ with Alt+Space, and with a right click on the three buttons of the window.
 The palette lists the themes, with "Browse…" for their pictures. The narrow column has "Theme" in its one menu. The small gauge
 beside the palette has what that menu has for all gauges. It took the place of the button for Preferences, which are in the File menu.
 "Size" there and in the menu of the chart gives all gauges one size at once. Quantum Columns offers it too, where its bank then ends.
+"Reset to defaults" in both menus takes back the style, the size, the position and new rows of all gauges, also their own styles that
+"Sync gauges" keeps. It leaves which gauges there are and their order, which "Reset layout" in the View menu brings back.
 A Mac has neither, as its menus are at the top of the screen. Nobody who speaks the other languages has read the new
 sentences of the guide.
 

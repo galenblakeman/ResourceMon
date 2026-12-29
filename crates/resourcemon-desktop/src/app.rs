@@ -2619,6 +2619,50 @@ mod tests {
     }
 
     #[test]
+    fn all_gauges_return_to_the_defaults_of_the_theme() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        let settings = &mut harness.state_mut().store.settings;
+        settings.shown_gauges.swap(0, 1);
+        let expected = settings.clone();
+        let change = |settings: &mut Settings| {
+            settings.gauges = Gauges::Bowl;
+            settings.sync_gauges = false;
+            settings.gauge_side = GaugeSide::Both;
+            settings.gauges_left = Some(1);
+            settings.gauges_beside_chart = true;
+            settings.shown_gauges[0].style = Gauges::Tape;
+            settings.shown_gauges[1].width = GaugeWidth::Double;
+            settings.shown_gauges[2].new_row = true;
+        };
+        let gauges = |settings: &Settings| {
+            let look = (settings.gauges, settings.sync_gauges);
+            (look, crate::arranging::Layout::of(settings))
+        };
+        for title in [true, false] {
+            change(&mut harness.state_mut().store.settings);
+            harness.run_steps(3);
+            if title {
+                choose(&mut harness, &["All gauges"]);
+            } else {
+                let chart = harness.get_by_label("Chart").rect().center();
+                right_click(&mut harness, chart);
+            }
+            choose(&mut harness, &["Reset to defaults"]);
+            // Which gauges there are and their order stay.
+            assert_eq!(
+                gauges(&harness.state().store.settings),
+                gauges(&expected),
+                "{title}"
+            );
+            assert!(!egui::Popup::is_any_open(&harness.ctx));
+        }
+        // Then there is nothing to reset.
+        choose(&mut harness, &["All gauges"]);
+        let reset = harness.get_by_label("Reset to defaults");
+        assert!(reset.accesskit_node().is_disabled());
+    }
+
+    #[test]
     fn keys_open_the_menu_of_a_row() {
         let rows = vec![process(1, "alpha", 5.0), process(2, "beta", 4.0)];
         let mut harness = harness(vec![full(0.0, rows)]);

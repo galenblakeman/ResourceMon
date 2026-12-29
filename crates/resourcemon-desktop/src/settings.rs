@@ -979,6 +979,20 @@ impl Settings {
         }
     }
 
+    /// Gives all gauges the style, the size and the place of the theme. Which there are and their order stay.
+    pub fn reset_gauges(&mut self) {
+        self.gauges = Gauges::Theme;
+        self.sync_gauges = true;
+        self.gauge_side = GaugeSide::Theme;
+        self.gauges_left = None;
+        self.gauges_beside_chart = false;
+        for gauge in &mut self.shown_gauges {
+            gauge.style = Gauges::Theme;
+            gauge.width = GaugeWidth::Normal;
+            gauge.new_row = false;
+        }
+    }
+
     /// Uses another theme with the sizes that its gauges had there. Without any, they are those of the theme.
     pub fn change_theme(&mut self, theme: Theme) {
         if self.theme == theme {

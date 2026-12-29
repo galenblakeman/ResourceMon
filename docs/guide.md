@@ -117,7 +117,8 @@ at the average, and a mark for now. Bars, needles and other gauges with a scale 
 the two colors that they change to.
 
 Right-click the chart or the bar with the tabs of the lists to change the theme, or the style, the size and the position
-of all gauges, or to arrange them. A right click on a gauge changes only that gauge: its style, its size and its place, or
+of all gauges, or to arrange them. "Reset to defaults" there gives them the style, the size and the position of the theme
+again, and keeps which gauges there are. A right click on a gauge changes only that gauge: its style, its size and its place, or
 removes it. "Add a gauge" there, or in the menu of a right click on free room beside the gauges, adds another one after
 the last. All of this applies at once. If "Sync gauges" is on, a style for one gauge turns it off, and the others keep
 their look. "Use this style for all gauges" turns it on again with the style of that gauge. In the compact view, the menu

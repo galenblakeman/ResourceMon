@@ -127,7 +127,7 @@ pub struct Palette {
     pub segment_text: Color32,
     pub design: Design,
     pub dashboard_controls: DashboardControls,
-    layers: Layers,
+    pub layers: Layers,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -98,6 +98,6 @@ Also in this group: [LCARS](#futuristic).
 | [![Phosphor Amber](images/theme-phosphoramber.png)](images/theme-phosphoramber.png) **Phosphor Amber** |  |
 
 **Phosphor** and **Phosphor Amber** put the gauges at the bottom, as the status line of a terminal, and fill the selected button with
-their green or amber. **Copper** has the same needles on brushed metal.
+their green or amber. **Copper** has the same needles in sunken dials on brushed metal.
 
 [Back to the top](#themes)

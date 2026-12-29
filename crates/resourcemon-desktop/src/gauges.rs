@@ -16,7 +16,7 @@ use resourcemon_monitor::reading::Reading;
 
 use crate::{
     chart,
-    finishes::{Alert, Design},
+    finishes::{Alert, Design, Reflection},
     format,
     lang::tr,
     pictures::{diamond, hexagon},
@@ -228,6 +228,7 @@ pub fn show(
         warning: palette.warning,
         critical: palette.critical,
         aurora: aurora(&palette, alert),
+        reflection: palette.layers.reflection,
         value: value.map(level),
         peak: peak.map(level),
         limits,
@@ -1220,24 +1221,39 @@ fn halo(center: Pos2, [from, to]: [f32; 2], color: Color32) -> Mesh {
     })
 }
 
+/// How much light from the upper left a round surface gets, where it leans by these parts to the right and down.
+fn lit([right, down]: [f32; 2]) -> f32 {
+    const LIGHT: [f32; 3] = [-0.45, -0.55, 0.70];
+    let toward = (1.0 - right * right - down * down).max(0.0).sqrt();
+    (right * LIGHT[0] + down * LIGHT[1] + toward * LIGHT[2]).max(0.0)
+}
+
 /// A ball in light from the upper left. `stripes` is how strong the bands of a planet are.
 fn ball(center: Pos2, radius: f32, color: Color32, stripes: f32) -> Mesh {
     const ROWS: u16 = 8;
-    const LIGHT: [f32; 3] = [-0.45, -0.55, 0.70];
     sheet(32, ROWS, |turn, out| {
         // The last row is the soft edge.
         let part = (out * f32::from(ROWS) / f32::from(ROWS - 1)).min(1.0);
         let side = part * Vec2::angled(TAU * turn);
-        let toward = (1.0 - side.length_sq()).max(0.0).sqrt();
-        let lit = side.x * LIGHT[0] + side.y * LIGHT[1] + toward * LIGHT[2];
+        let lit = lit([side.x, side.y]);
         let stripe = stripes * (9.0 * (side.y + 0.3 * side.x)).sin();
         if out == 1.0 {
             (center + side * (radius + 0.5), Color32::TRANSPARENT)
         } else {
-            let color = shade(color, 1.2 * lit.max(0.0) - 0.75 + stripe);
+            let color = shade(color, 1.2 * lit - 0.75 + stripe);
             (center + side * (radius - 0.5), color)
         }
     })
+}
+
+/// Light from white to black over a color that is already there, from one to minus one.
+fn relief(light: f32) -> Color32 {
+    let alpha = (255.0 * light.abs().min(1.0)) as u8;
+    if light < 0.0 {
+        Color32::from_black_alpha(alpha)
+    } else {
+        Color32::from_white_alpha(alpha)
+    }
 }
 
 /// The two colors of an aurora in any theme, which are far apart in those that have one: that of the accent and that of
@@ -1294,6 +1310,28 @@ impl Arc {
             .map(|fraction| self.at(fraction, 0.0));
         Shape::line(points.collect(), Stroke::new(self.thickness, color))
     }
+
+    /// The light on a part of it that is round like a tube, to be drawn over its color. Metal reflects softly, and glass
+    /// has a narrow reflection.
+    fn surface(&self, from: f32, to: f32, reflection: Reflection) -> Mesh {
+        let half = self.thickness / 2.0;
+        let steps = (48.0 * (to - from)).ceil().clamp(1.0, 48.0) as u16;
+        sheet(steps, 8, |along, across| {
+            let fraction = from + (to - from) * along;
+            let side = 2.0 * across - 1.0;
+            let way = self.at(fraction, 1.0) - self.at(fraction, 0.0);
+            let lit = lit([side * way.x, side * way.y]);
+            let light = if reflection == Reflection::Glass {
+                0.75 * lit.powi(8) - 0.4 * (1.0 - lit).powi(2)
+            } else {
+                0.8 * lit - 0.45
+            };
+            // A mesh has hard edges, so it fades out there.
+            let edge = side.abs() == 1.0;
+            let color = relief(if edge { 0.0 } else { light });
+            (self.at(fraction, side * half), color)
+        })
+    }
 }
 
 type Metric<'a> = &'a dyn Fn(&SystemSample) -> Option<f64>;
@@ -1325,6 +1363,7 @@ pub fn small(
         warning: palette.warning,
         critical: palette.critical,
         aurora: aurora(palette, None),
+        reflection: palette.layers.reflection,
         value: Some(value),
         peak: Some(peak),
         limits: Some([0.85, 0.95]),
@@ -1441,6 +1480,8 @@ struct Marks {
     warning: Color32,
     critical: Color32,
     aurora: [Color32; 2],
+    /// What the drawings that several themes share are made of. Without a reflection, they are flat.
+    reflection: Reflection,
     value: Option<f32>,
     peak: Option<f32>,
     /// Warning and critical points on this drawing's scale, where they apply.
@@ -1817,9 +1858,15 @@ impl Marks {
         }
         if let Some(v) = self.value {
             let size = r * (0.12 + 0.4 * v);
-            p.circle_filled(c, size + 4.0, self.fill.gamma_multiply(0.18));
-            p.circle_filled(c, size, self.fill);
-            p.circle_filled(c, size * 0.55, self.behind);
+            // From inside the ball, whose edge is soft.
+            p.add(halo(
+                c,
+                [size - 1.0, size + 7.0],
+                self.fill.gamma_multiply(0.45),
+            ));
+            p.add(ball(c, size, self.fill, 0.0));
+            // It shines by itself too.
+            p.add(halo(c, [0.0, size * 0.8], relief(0.35)));
         }
         if let Some(peak) = self.peak {
             self.peak_at(around(c, r + 4.0, peak - 0.25));
@@ -1834,7 +1881,27 @@ impl Marks {
         let painter = &self.painter;
         painter.rect_filled(face, 5, ink);
         painter.rect_filled(face.shrink(1.5), 4, Color32::from_rgb(205, 167, 113));
+        // The bevel, lit from above.
+        for (y, light) in [(face.top() + 2.0, 0.6), (face.bottom() - 2.0, -0.35)] {
+            let line = Stroke::new(1.0, relief(light));
+            painter.hline(face.x_range().shrink(5.0), y, line);
+        }
         painter.rect_filled(face.shrink(3.0), 3, Color32::from_rgb(255, 237, 190));
+        // The face lies deeper than its frame, which casts a shadow on it.
+        let deep = face.shrink(3.5);
+        painter.add(sheet(1, 4, |across, down| {
+            let shadow = -0.32 * (1.0 - down).powi(2);
+            (
+                deep.min + vec2(deep.width() * across, 9.0 * down),
+                relief(shadow),
+            )
+        }));
+        // The reflection in the glass, which gets weaker on its way down. Below the scale, which stays readable.
+        painter.add(sheet(1, 1, |across, down| {
+            let x = deep.width() * (0.12 + 0.2 * across - 0.1 * down);
+            let at = deep.min + vec2(x, deep.height() * down);
+            (at, relief(0.4 * (1.0 - down)))
+        }));
         let pivot = face.center_bottom() - vec2(0.0, 6.0);
         let at = |level: f32, r: f32| {
             let a = (level - 0.5) * 2.1;
@@ -1880,12 +1947,25 @@ impl Marks {
             ));
         }
         if let Some(v) = self.value {
-            painter.line_segment([pivot, at(v, 1.04)], Stroke::new(2.0, red));
+            let ends = [pivot, at(v, 1.04)];
+            self.needle_shadow(ends);
+            painter.line_segment(ends, Stroke::new(2.0, red));
         }
-        painter.circle_filled(pivot, 2.5, ink);
+        painter.add(ball(pivot, 4.0, ink, 0.0));
     }
 
     fn arc(&self, arc: &Arc, segmented: bool) {
+        let raised = self.reflection != Reflection::None;
+        if raised {
+            // The shadow of the upper edge of the groove that the scale lies in.
+            let groove = Arc {
+                center: arc.center - vec2(0.0, 0.8),
+                thickness: arc.thickness + 1.5,
+                ..*arc
+            };
+            let shadow = shade(self.track, -0.5);
+            self.painter.add(groove.line(0.0, 1.0, shadow));
+        }
         if segmented {
             // Gaps of about two points between the smoothed ends.
             let gap = 1.4 / (PI * arc.radius.x);
@@ -1893,6 +1973,10 @@ impl Marks {
                 let from = f32::from(index) / f32::from(SEGMENTS);
                 let to = f32::from(index + 1) / f32::from(SEGMENTS);
                 self.painter.add(arc.line(from + gap, to - gap, color));
+                if raised && index < lit_segments(self.value, SEGMENTS) {
+                    self.painter
+                        .add(arc.surface(from + gap, to - gap, self.reflection));
+                }
             }
         } else {
             self.painter.add(arc.line(0.0, 1.0, self.track));
@@ -1907,12 +1991,16 @@ impl Marks {
             }
             if let Some(value) = self.value.filter(|value| *value > 0.0) {
                 self.painter.add(arc.line(0.0, value, self.fill));
+                if raised {
+                    self.painter.add(arc.surface(0.0, value, self.reflection));
+                }
             }
         }
         if let Some(peak) = self.peak {
             self.peak_at(arc.at(peak, 5.0 + arc.thickness / 2.0));
         }
-        if let Some(value) = self.value {
+        // It would be a flat spot on a raised scale, which only needs it where nothing is lit.
+        if let Some(value) = self.value.filter(|value| !raised || *value == 0.0) {
             self.painter
                 .circle_filled(arc.at(value, 0.0), 2.4, self.fill);
         }
@@ -2125,6 +2213,23 @@ impl Marks {
             radius: Vec2::splat(31.0),
             thickness: 2.0,
         };
+        let metal = self.reflection == Reflection::Metal;
+        if metal {
+            // A sunken dial: the shadow of its upper edge, and light on the lower one.
+            self.painter.add(sheet(36, 6, |along, out| {
+                let shadow = 0.12 + 0.4 * out.powi(4);
+                (arc.at(along, 34.0 * out - 31.0), relief(-shadow))
+            }));
+            let rim = Arc {
+                radius: Vec2::splat(34.0),
+                thickness: 1.2,
+                ..arc
+            };
+            self.painter.add(rim.line(0.0, 1.0, relief(-0.5)));
+            let floor = [arc.at(0.0, 3.0), arc.at(1.0, 3.0)];
+            self.painter
+                .line_segment(floor, Stroke::new(1.0, relief(0.25)));
+        }
         for tick in 0..=20_u8 {
             let level = f32::from(tick) / 20.0;
             let long = if tick % 5 == 0 { 9.0 } else { 5.0 };
@@ -2138,11 +2243,24 @@ impl Marks {
             self.peak_at(arc.at(peak, 5.0));
         }
         if let Some(value) = self.value {
-            let line = Stroke::new(2.0, self.mark);
-            self.painter
-                .line_segment([center, arc.at(value, -8.0)], line);
-            self.painter.circle_filled(center, 3.5, self.mark);
+            let ends = [center, arc.at(value, -8.0)];
+            if metal {
+                self.needle_shadow(ends);
+            }
+            self.painter.line_segment(ends, Stroke::new(2.0, self.mark));
+            if metal {
+                self.painter.add(ball(center, 5.0, self.accent, 0.0));
+            } else {
+                self.painter.circle_filled(center, 3.5, self.mark);
+            }
         }
+    }
+
+    /// The shadow of a needle on the dial behind it.
+    fn needle_shadow(&self, ends: [Pos2; 2]) {
+        let ends = ends.map(|end| end + vec2(1.4, 1.8));
+        self.painter
+            .line_segment(ends, Stroke::new(2.2, relief(-0.35)));
     }
 
     /// The value as a raised band in a groove, and the recent levels as rays around it.
@@ -2415,8 +2533,21 @@ impl Marks {
         }
         if let Some(value) = self.value {
             painter.rect_filled(column(at(value), bulb.y, 6.0), 3, self.fill);
-            painter.circle_filled(bulb, 9.0, self.fill);
+            painter.add(ball(bulb, 9.0, self.fill, 0.0));
         }
+        // The tube is round, and its glass has a reflection.
+        painter.add(sheet(8, 8, |across, down| {
+            let side = 2.0 * across - 1.0;
+            // More rows near the upper end, which is a half circle.
+            let below = (bulb.y - 4.0 - top.y) * down * down;
+            let cap = (1.0 - below / 5.0).max(0.0);
+            let half = 4.7 * (1.0 - cap * cap).sqrt();
+            let light = 0.8 * lit([side, 0.0]) - 0.45;
+            let at = pos2(top.x + half * side, top.y - 4.0 + below);
+            (at, relief(light))
+        }));
+        let shine = [top + vec2(-2.4, -1.0), pos2(top.x - 2.4, bulb.y - 11.0)];
+        painter.line_segment(shine, Stroke::new(1.0, relief(0.4)));
         if let Some(peak) = self.peak {
             self.peak_at(pos2(top.x - 8.0, at(peak)));
         }
@@ -2427,6 +2558,18 @@ impl Marks {
         let radius = (TURBINE - 4.0) * scale;
         let count = f32::from(BLADES);
         let lit = self.value.map_or(0, |value| (value * count).ceil() as u8);
+        // The duct: a ring that is darker where it turns away from the light.
+        self.painter.add(band(
+            center,
+            radius + 1.2 * scale,
+            [0.0, 1.0],
+            |_| 1.8 * scale,
+            |turn| {
+                // It faces inward, so that its lower right side is the bright one.
+                let way = around(Pos2::ZERO, 1.0, turn);
+                shade(self.track, 0.16 * way.x + 0.19 * way.y - 0.2)
+            },
+        ));
         for blade in 0..BLADES {
             let at = |radius, by: f32| around(center, radius, (f32::from(blade) + by) / count);
             // Swept back, and convex, as the painter needs it.
@@ -2436,13 +2579,28 @@ impl Marks {
             shape.push(at(9.0 * scale, 0.6));
             let color = if blade < lit { self.fill } else { self.track };
             self.solid(shape, color);
+            // Each is twisted: its front edge catches the light, and the back one goes down below the next.
+            self.painter.add(sheet(6, 4, |along, out| {
+                // Straight from the hub to the rim, as the edges of the blade are.
+                let ends = [
+                    at(9.0 * scale + 0.5, 0.04 + 0.52 * along),
+                    at(radius - 0.7, 0.23 + 0.6 * along),
+                ];
+                (ends[0].lerp(ends[1], out), relief(0.38 - 0.8 * along))
+            }));
         }
         let hub = if self.value.is_some() {
             self.mark
         } else {
             self.track
         };
-        self.painter.circle_filled(center, 5.5 * scale, hub);
+        let shadow = relief(-0.4);
+        self.painter.add(halo(
+            center + vec2(0.8, 1.2) * scale,
+            [6.0 * scale, 10.0 * scale],
+            shadow,
+        ));
+        self.painter.add(ball(center, 7.0 * scale, hub, 0.0));
         if let Some(peak) = self.peak {
             // At the blade that the peak lit last, as a whole turn would end where it began.
             let at = ((peak * count).ceil().max(1.0) - 0.5) / count;
@@ -3046,6 +3204,7 @@ mod tests {
             warning,
             critical,
             aurora: [Color32::BLUE; 2],
+            reflection: Reflection::None,
             value: Some(0.5),
             peak: None,
             limits,
@@ -3069,6 +3228,52 @@ mod tests {
         assert_eq!(ends.zones().collect::<Vec<_>>(), [([0.9, 1.0], warning)]);
         assert_eq!(marks(Some([17.0, 19.0])).zones().count(), 0);
         assert_eq!(marks(None).zones().count(), 0);
+    }
+
+    #[test]
+    fn gauges_that_themes_share_are_only_raised_where_the_theme_reflects() {
+        let meshes = |reflection, draw: &dyn Fn(&Marks)| {
+            let ctx = eframe::egui::Context::default();
+            let layer = LayerId::background();
+            draw(&Marks {
+                painter: Painter::new(ctx.clone(), layer, Rect::EVERYTHING),
+                fill: Color32::BLUE,
+                track: Color32::GRAY,
+                mark: Color32::WHITE,
+                behind: Color32::BLACK,
+                accent: Color32::BLUE,
+                warning: Color32::YELLOW,
+                critical: Color32::RED,
+                aurora: [Color32::BLUE; 2],
+                reflection,
+                value: Some(0.5),
+                peak: Some(0.7),
+                limits: None,
+                seconds: 0.0,
+            });
+            ctx.graphics(|all| {
+                let shapes = all.get(layer).unwrap().all_entries();
+                let meshes = shapes.filter_map(|shape| match &shape.shape {
+                    Shape::Mesh(mesh) => Some(mesh),
+                    _ => None,
+                });
+                meshes.inspect(|mesh| assert!(mesh.is_valid())).count()
+            })
+        };
+        let arc = Arc::new(Rect::from_min_size(Pos2::ZERO, vec2(100.0, 58.0)), 8.0, 1.2);
+        let bowl = |marks: &Marks| marks.arc(&arc, false);
+        let segments = |marks: &Marks| marks.arc(&arc, true);
+        let geiger = |marks: &Marks| marks.geiger(pos2(50.0, 50.0));
+        let [flat, metal, glass] = [Reflection::None, Reflection::Metal, Reflection::Glass];
+        // Only the lit half of the ten segments is raised, or it would be hard to tell where it ends.
+        for (reflection, expected) in [(flat, [0, 0, 0]), (metal, [1, 5, 2]), (glass, [1, 5, 0])] {
+            let drawn = [
+                meshes(reflection, &bowl),
+                meshes(reflection, &segments),
+                meshes(reflection, &geiger),
+            ];
+            assert_eq!(drawn, expected, "{reflection:?}");
+        }
     }
 
     #[test]

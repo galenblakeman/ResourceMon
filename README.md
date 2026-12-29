@@ -165,8 +165,10 @@ Install [Rust](https://rustup.rs) 1.95 or later. Windows also needs the Visual S
 workload, and macOS the Xcode command line tools.
 
 ```sh
-cargo run --release -p resourcemon-desktop
+cargo run --workspace --bin resourcemon-desktop --profile fast
 ```
+
+The `fast` profile builds again in seconds after a change.
 
 `cargo build --release` puts the programs in `target/release`: `resourcemon-desktop` is the app, `resourcemon` the
 command line, `resourcemon-mcp` the server for AI agents, and `resourcemon-service` the background service for Windows.

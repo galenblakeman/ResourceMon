@@ -1517,6 +1517,8 @@ pub struct Arranged {
     pub side: GaugeSide,
     /// The parts of the width that the gauges of each row take.
     pub rows: Vec<Vec<f32>>,
+    /// The number of columns reserved on each occupied side.
+    pub columns: usize,
     /// How many places of the height each row takes: two for a large gauge beside the chart.
     pub places: Vec<usize>,
     /// Which of the drawn gauges have a row of their own above those beside the chart. They are not in `rows`.
@@ -1554,12 +1556,6 @@ impl Arranged {
         left.max(right)
     }
 
-    /// How many gauges of the normal size are beside each other.
-    pub fn columns(&self) -> usize {
-        let beside = |row: &Vec<f32>| (row.len() as f32 / row.iter().sum::<f32>()).round() as usize;
-        self.rows.iter().map(beside).max().unwrap_or(0)
-    }
-
     /// The width of the gauges at the left and at the right of the chart and the lists.
     fn beside(&self) -> [f32; 2] {
         let width = if self.quantum_bank {
@@ -1567,7 +1563,7 @@ impl Arranged {
         } else {
             COLUMN
         };
-        let columns = self.columns() as f32;
+        let columns = self.columns as f32;
         let wide = |rows: Range<usize>| {
             if rows.is_empty() {
                 0.0
@@ -1616,6 +1612,7 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
             return Arranged {
                 side,
                 rows: vec![vec![1.0 / count as f32; count]],
+                columns: count,
                 places: vec![1],
                 left: 1,
                 quantum_bank: true,
@@ -1627,6 +1624,7 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
             return Arranged {
                 side,
                 rows: vec![vec![1.0]; count],
+                columns: 1,
                 places: vec![1; count],
                 left: count,
                 ..Arranged::default()
@@ -1756,6 +1754,7 @@ fn beside(
         let mut placed = Arranged {
             side,
             rows,
+            columns: if single { 1 } else { columns },
             places,
             across: across.clone(),
             left,
@@ -2152,10 +2151,10 @@ mod tests {
         // Five gauges, each 106 points high, in as many columns as the height of the chart needs.
         settings.chart_share = 0.9;
         let (placed, _) = at(&settings, 824.0);
-        assert_eq!((placed.columns(), placed.of_chart), (1, Some(530.0)));
+        assert_eq!((placed.columns, placed.of_chart), (1, Some(530.0)));
         settings.chart_share = 0.44;
         let (placed, _) = at(&settings, 824.0);
-        assert_eq!((placed.columns(), placed.of_chart), (2, Some(318.0)));
+        assert_eq!((placed.columns, placed.of_chart), (2, Some(318.0)));
         // The chart stays high enough for them.
         settings.chart_share = 0.1;
         assert_eq!(at(&settings, 824.0).1, [318.0, 496.0]);
@@ -2182,7 +2181,7 @@ mod tests {
         // Five gauges in six places, each 106 points high.
         let placed = at(&settings, 1_000.0, 636.0);
         assert_eq!(placed.places, [1, 2, 1, 1, 1]);
-        assert_eq!((placed.highest(), placed.columns()), (6, 1));
+        assert_eq!((placed.highest(), placed.columns), (6, 1));
         assert_eq!(placed.beside(), [COLUMN, 0.0]);
         // Too low for that, it has both of two columns instead.
         let placed = at(&settings, 1_000.0, 635.0);
@@ -2190,7 +2189,7 @@ mod tests {
             placed.rows,
             [vec![0.5], vec![1.0], vec![0.5, 0.5], vec![0.5]]
         );
-        assert_eq!((placed.highest(), placed.columns()), (4, 2));
+        assert_eq!((placed.highest(), placed.columns), (4, 2));
         assert_eq!(placed.beside(), [2.0 * COLUMN, 0.0]);
         // Without room for a second column, all are as high.
         let placed = at(&settings, 2.0 * COLUMN + MIN_WINDOW[0] - 1.0, 635.0);
@@ -2224,6 +2223,28 @@ mod tests {
         let placed = at(424.0 + SPLITTER + LEAST[1] - 1.0);
         assert_eq!(placed.places, [2, 1, 1, 1, 1]);
         assert_eq!((placed.of_chart, placed.own), (Some(318.0), false));
+    }
+
+    #[test]
+    fn all_large_gauges_can_span_two_columns() {
+        let devices = Devices::default();
+        for (side, widths) in [
+            (GaugeSide::Left, [2.0 * COLUMN, 0.0]),
+            (GaugeSide::Right, [0.0, 2.0 * COLUMN]),
+        ] {
+            let mut settings = Settings {
+                gauge_side: side,
+                ..Settings::default()
+            };
+            for gauge in &mut settings.shown_gauges {
+                gauge.width = GaugeWidth::Double;
+            }
+            let placed = arrange(&settings, &devices, &Design::PLAIN, vec2(1_200.0, 824.0));
+            assert_eq!(placed.side, side);
+            assert!(placed.shrunk.is_empty());
+            assert_eq!(placed.rows, vec![vec![1.0]; 5]);
+            assert_eq!(placed.beside(), widths);
+        }
     }
 
     #[test]

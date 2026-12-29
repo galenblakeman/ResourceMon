@@ -24,6 +24,8 @@ beside the chart. See [ADR 0015](../adr/0015-gauge-layouts.md).
 - Without room for all sizes, the chart grows first, and then the gauges shrink one by one. Before, all sizes were dropped without a word.
 - Both sides are about as high, and each fills its height. Rows at the top are about as long as each other.
 - A new row begins only by dragging, with "Arrange gauges".
+- Full-width gauges can be reordered above the side columns. Large gauges span both columns when they need two, including when every gauge
+  is large. Themes remember sizes for readings outside the active layout, and switching themes keeps unsaved size edits in Preferences.
 
 Nobody who speaks the other languages has read the new texts.
 
@@ -369,6 +371,8 @@ Decided by the owner on 24 December 2026:
   were equal. Processor time added up over 20 seconds was within 5% of Windows' own counters for the programs it tells about.
 - **Added later:** pins, CSV files, the control of services, and looking at these lists at a moment of the past. That
   history is short on purpose, because whole lists are large.
+- The Connections interface tests use scripted socket tables so they can run when Windows denies access to IP Helper.
+  The native collector test still checks real loopback sockets.
 - **Saved usage** is kept by the hour, so that days follow the local calendar. Where a time zone is not a whole hour
   from universal time, a day begins up to 45 minutes off.
 - **macOS** has all four since 26 December 2026: Services lists the jobs of launchd there, without starting or stopping them. On

@@ -736,7 +736,7 @@ pub struct Settings {
     pub chart_views: Vec<ChartView>,
     /// The gauges in their order, at most [`MAX_GAUGES`].
     pub shown_gauges: Vec<ShownGauge>,
-    /// The sizes that gauges have in the other themes, by their readings. Those in `shown_gauges` are of the theme in use.
+    /// Sizes by reading for other themes, and for readings outside the active layout in the current theme.
     pub theme_sizes: BTreeMap<Theme, BTreeMap<String, GaugeWidth>>,
     /// Those that the user saved, in the order of their keys.
     pub layouts: Vec<SavedLayout>,
@@ -998,18 +998,24 @@ impl Settings {
         if self.theme == theme {
             return;
         }
-        let sizes = self.shown_gauges.iter();
-        let sizes = sizes.filter(|gauge| gauge.width != GaugeWidth::Normal);
-        let sizes: BTreeMap<_, _> = sizes
-            .map(|gauge| (gauge.reading.clone(), gauge.width))
-            .collect();
-        if !sizes.is_empty() {
-            self.theme_sizes.insert(self.theme, sizes);
+        let sizes = self.theme_sizes.entry(self.theme).or_default();
+        for gauge in &self.shown_gauges {
+            if gauge.width == GaugeWidth::Normal {
+                sizes.remove(&gauge.reading);
+            } else {
+                sizes.insert(gauge.reading.clone(), gauge.width);
+            }
+        }
+        if sizes.is_empty() {
+            self.theme_sizes.remove(&self.theme);
         }
         self.theme = theme;
-        let own = self.theme_sizes.remove(&theme).unwrap_or_default();
+        let own = self.theme_sizes.entry(theme).or_default();
         for gauge in &mut self.shown_gauges {
-            gauge.width = own.get(&gauge.reading).copied().unwrap_or_default();
+            gauge.width = own.remove(&gauge.reading).unwrap_or_default();
+        }
+        if own.is_empty() {
+            self.theme_sizes.remove(&theme);
         }
     }
 
@@ -1102,10 +1108,17 @@ impl Settings {
         if self.shown_gauges.is_empty() {
             self.shown_gauges = defaults.shown_gauges;
         }
-        self.theme_sizes.remove(&self.theme);
-        for sizes in self.theme_sizes.values_mut() {
-            sizes.retain(|reading, _| Reading::find(reading).is_some());
+        if let Some(sizes) = self.theme_sizes.get_mut(&self.theme) {
+            for gauge in &self.shown_gauges {
+                sizes.remove(&gauge.reading);
+            }
         }
+        self.theme_sizes.retain(|_, sizes| {
+            sizes.retain(|reading, width| {
+                *width != GaugeWidth::Normal && Reading::find(reading).is_some()
+            });
+            !sizes.is_empty()
+        });
         let most = self.shown_gauges.len();
         self.gauges_left = self.gauges_left.map(|left| left.min(most));
         if ![1, 7].contains(&self.trend_days) {

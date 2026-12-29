@@ -299,6 +299,8 @@ type Lists = (Option<Vec<Service>>, Option<Connections>);
 pub struct Activity {
     services: List,
     connections: List,
+    #[cfg(test)]
+    pub(crate) scripted_connections: Option<Connections>,
     usage: List,
     startup: List,
     /// Only services in this state.
@@ -360,6 +362,8 @@ impl Default for Activity {
             connections: List::new(
                 ListPage::new(mark("Program"), &CONNECTION_COLUMNS, 4).with_pins(),
             ),
+            #[cfg(test)]
+            scripted_connections: None,
             usage: List::new(ListPage::new(mark("Program"), &USAGE_COLUMNS, 0)),
             startup: List::new(ListPage::new(mark("Name"), &STARTUP_COLUMNS, 0)),
             state: None,
@@ -782,11 +786,17 @@ impl Activity {
         }
         if !list.task.running() && list.read_at.is_none_or(|at| at.elapsed() >= interval) {
             list.read_at = Some(Instant::now());
+            let read_connections = resourcemon_collectors::connections;
+            #[cfg(test)]
+            let read_connections = {
+                let scripted = self.scripted_connections.clone();
+                move || scripted.or_else(read_connections)
+            };
             list.task.start(ui.ctx(), move || {
                 Ok(match tab {
                     Tab::Services => Found::Services(resourcemon_collectors::services()),
                     Tab::Startup => Found::Startup(resourcemon_collectors::startup()),
-                    _ => Found::Connections(resourcemon_collectors::connections()),
+                    _ => Found::Connections(read_connections()),
                 })
             });
         }

@@ -3139,6 +3139,49 @@ mod tests {
     }
 
     #[test]
+    fn full_width_gauges_can_be_reordered_above_side_columns() {
+        for (side, readings, expected) in [
+            (
+                GaugeSide::Left,
+                &["cpu", "memory", "disk", "network", "gpu"][..],
+                ["memory", "disk", "network", "gpu", "cpu"],
+            ),
+            (
+                GaugeSide::Both,
+                &["cpu", "disk", "gpu"][..],
+                ["disk", "memory", "gpu", "network", "cpu"],
+            ),
+        ] {
+            let mut harness = harness(vec![full(0.0, vec![])]);
+            harness.set_size(vec2(1_200.0, 1_200.0));
+            let settings = &mut harness.state_mut().store.settings;
+            settings.gauge_side = side;
+            settings.gauges_left = Some(3);
+            for gauge in &mut settings.shown_gauges {
+                if readings.contains(&gauge.reading.as_str()) {
+                    gauge.width = GaugeWidth::Row;
+                }
+            }
+            harness.run_steps(3);
+            choose(&mut harness, &["View", "Arrange gauges"]);
+            let cells = &harness.state().gauge_cells;
+            let from = cells[0].center();
+            let to = cells[4].center() + vec2(0.0, 20.0);
+            drag(&mut harness, from, to);
+            harness.drop_at(to);
+            harness.run_steps(3);
+
+            assert_eq!(drawn(&harness), expected, "{side:?}");
+            let settings = &harness.state().store.settings;
+            assert_eq!(settings.gauges_left, Some(3));
+            for gauge in &settings.shown_gauges {
+                let full_width = readings.contains(&gauge.reading.as_str());
+                assert_eq!(gauge.width == GaugeWidth::Row, full_width);
+            }
+        }
+    }
+
+    #[test]
     fn rows_and_widths_of_gauges_are_dragged_on_the_dashboard() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.set_size(Vec2::new(1_000.0, 860.0));
@@ -5393,15 +5436,33 @@ mod tests {
         assert_eq!(second.state().store.problem, None);
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
+    fn script_listening_connection(harness: &mut Harness<'_, App>, pid: u32, address: &str) {
+        use resourcemon_core::{Connection, Connections, Protocol};
+
+        harness.state_mut().activity.scripted_connections = Some(Connections {
+            list: vec![Connection {
+                protocol: Protocol::Tcp,
+                local: address.parse().unwrap(),
+                remote: None,
+                state: Some("listening"),
+                pid: Some(pid),
+            }],
+            ipv4: true,
+            ipv6: true,
+            own_only: false,
+        });
+    }
+
     #[test]
     #[cfg(any(windows, target_os = "linux"))]
     fn connections_are_listed_by_program() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        // Other tests in this process listen too.
-        let address = listener.local_addr().unwrap().to_string();
-        let own = process(std::process::id(), "own.exe", 1.0);
+        let address = "127.0.0.1:8080";
+        let own = process(7, "own.exe", 1.0);
+        let pid = own.key.pid;
         let others = process(1, "other.exe", 1.0);
         let mut harness = harness(vec![full(1.0, vec![own, others])]);
+        script_listening_connection(&mut harness, pid, address);
         harness.get_by_label("Connections").click();
         wait(&mut harness, |harness| {
             harness.query_by_label("own.exe").is_some()
@@ -5416,7 +5477,7 @@ mod tests {
         harness.run();
         harness.get_by_label("Properties").click();
         harness.run();
-        assert!(harness.query_all_by_label_contains(&address).count() > 0);
+        assert!(harness.query_all_by_label_contains(address).count() > 0);
         harness.get_by_label("Close").click();
         harness.run();
         harness.get_by_label("More").click();
@@ -5563,10 +5624,11 @@ mod tests {
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn connections_have_columns_for_counted_traffic() {
-        let _listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut own = process(std::process::id(), "own.exe", 1.0);
+        let mut own = process(7, "own.exe", 1.0);
+        let pid = own.key.pid;
         own.usage.received = Some(2_000.0);
         let mut harness = harness(vec![full(0.0, vec![own.clone()]), full(1.0, vec![own])]);
+        script_listening_connection(&mut harness, pid, "127.0.0.1:8080");
         harness.get_by_label("Connections").click();
         // The columns move when the list comes.
         wait(&mut harness, |harness| {

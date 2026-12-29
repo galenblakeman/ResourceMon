@@ -95,6 +95,8 @@ enum Target {
 struct Groups {
     areas: Vec<Rect>,
     cells: Vec<Vec<Rect>>,
+    /// Full-width rows above the side columns.
+    across: Vec<Rect>,
     /// Whether the gauges of a group are above each other instead of beside each other.
     stacked: bool,
     /// Whether a gauge can begin a new row.
@@ -104,6 +106,7 @@ struct Groups {
 impl Groups {
     fn new(placed: &Arranged, cells: &[Rect], sides: [Rect; 2]) -> Self {
         let stacked = placed.side.is_beside() && placed.rows.iter().all(|row| row.len() == 1);
+        let across = placed.across.iter().map(|&at| cells[at]).collect();
         let order = placed.order().into_iter();
         let cells: Vec<Rect> = order.filter_map(|at| cells.get(at).copied()).collect();
         if stacked {
@@ -116,6 +119,7 @@ impl Groups {
             return Self {
                 areas,
                 cells,
+                across,
                 stacked,
                 rows: false,
             };
@@ -135,12 +139,20 @@ impl Groups {
         Self {
             areas: groups.iter().map(area).collect(),
             cells: groups,
+            across,
             stacked,
             rows: !placed.side.is_beside(),
         }
     }
 
-    fn target(&self, at: Pos2) -> Option<Target> {
+    fn target(&self, at: Pos2, from_across: bool) -> Option<Target> {
+        if from_across
+            && let (Some(first), Some(last)) = (self.across.first(), self.across.last())
+            && first.union(*last).contains(at)
+        {
+            let before = self.across.iter().filter(|row| row.center().y < at.y);
+            return Some(Target::Before(before.count()));
+        }
         if self.stacked {
             let far = |area: &Rect| (at.x - area.center().x).abs();
             let groups = self.areas.iter().enumerate();
@@ -171,8 +183,13 @@ impl Groups {
         let level = |area: Rect, y| [pos2(area.left(), y), pos2(area.right(), y)];
         match target {
             Target::Before(row) => {
-                let area = self.areas[row.min(self.areas.len() - 1)];
-                let y = if row < self.areas.len() {
+                let rows = if self.across.is_empty() {
+                    &self.areas
+                } else {
+                    &self.across
+                };
+                let area = rows[row.min(rows.len() - 1)];
+                let y = if row < rows.len() {
                     area.top()
                 } else {
                     area.bottom()
@@ -245,6 +262,27 @@ impl Board<'_> {
     fn dropped(&self, from: usize, to: Target) -> Option<Settings> {
         let drawn = self.settings.drawn(self.devices).into_iter();
         let all: Vec<ShownGauge> = drawn.map(|(_, gauge)| gauge).collect();
+        let across = &self.placed.across;
+        if self.placed.side.is_beside()
+            && let Target::Before(to) = to
+        {
+            let from = across.iter().position(|&at| at == from)?;
+            let to = to - usize::from(from < to);
+            if from == to {
+                return None;
+            }
+            // Only the full-width gauges change places. The side columns keep their order.
+            let mut rows: Vec<_> = across.iter().map(|&at| all[at].clone()).collect();
+            let gauge = rows.remove(from);
+            rows.insert(to, gauge);
+            let mut next = all;
+            for (&at, gauge) in across.iter().zip(rows) {
+                next[at] = gauge;
+            }
+            let mut settings = self.settings.clone();
+            settings.put_gauges(self.devices, next);
+            return Some(settings);
+        }
         let order = self.placed.order();
         let mut drawn = order.iter().map(|at| all[*at].clone());
         let beside = self.placed.side.is_beside();
@@ -294,7 +332,7 @@ impl Board<'_> {
         }
         let lengths: Vec<usize> = next.iter().map(Vec::len).collect();
         let mut next: Vec<ShownGauge> = next.into_iter().flatten().collect();
-        for at in self.placed.across.iter().filter(|at| **at != from) {
+        for at in across.iter().filter(|at| **at != from) {
             next.insert((*at).min(next.len()), all[*at].clone());
         }
         settings.put_gauges(self.devices, next);
@@ -376,7 +414,7 @@ impl App {
         let before = Layout::of(&self.store.settings);
         layout.put(&mut self.store.settings);
         if let Some(preferences) = &mut self.preferences {
-            preferences.follow_gauges((theme, &before), (theme, layout));
+            preferences.follow_gauges(theme, &before, layout);
         }
     }
 
@@ -452,7 +490,7 @@ impl App {
             let Some(at) = pointer.filter(|_| held || drag.drag_stopped() && released) else {
                 continue;
             };
-            let target = groups.target(at);
+            let target = groups.target(at, placed.across.contains(&index));
             let after = target.and_then(|target| Some((target, board.dropped(index, target)?)));
             if !held {
                 next = after.map(|(_, settings)| settings);

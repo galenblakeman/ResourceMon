@@ -24,8 +24,8 @@ Changed on 29 December 2026: before, the size was a width at the top and a heigh
 own, and all sizes were dropped if one did not fit. Now one size means the same everywhere and shrinks step by step.
 
 Changed on 29 December 2026: each theme keeps its own sizes, because sizes chosen for one looked like a mistake of the next. `width` is
-that of the theme in use, and `theme_sizes` has those of the others. The order, the position and new rows are still the same in all themes.
-A saved layout gives its sizes to the theme that it is applied in.
+that of the theme in use, and `theme_sizes` has those of the others and of readings outside the active layout. The order, the position and
+new rows are still the same in all themes. A saved layout gives its sizes to the theme that it is applied in.
 
 There is no free canvas. Gauges keep an order, and rows are filled from it, so nothing can overlap or be lost outside the window.
 

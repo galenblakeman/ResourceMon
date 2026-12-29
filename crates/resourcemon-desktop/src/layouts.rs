@@ -510,7 +510,30 @@ fn manage(ui: &mut Ui, layouts: &mut Vec<SavedLayout>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::GaugeSide;
+    use crate::settings::{GaugeSide, GaugeWidth};
+
+    #[test]
+    fn a_layout_without_a_gauge_keeps_its_size_in_another_theme() {
+        let mut settings = Settings::default().sanitized();
+        settings.change_theme(Theme::Copper);
+        settings.shown_gauges[0].width = GaugeWidth::Double;
+        settings.change_theme(Theme::Slate);
+        let full = SavedLayout::of("Full".into(), &settings);
+        let mut fewer = settings.clone();
+        fewer.remove_gauge(0);
+        let fewer = SavedLayout::of("Fewer".into(), &fewer);
+        fewer.put(&mut settings);
+        settings.change_theme(Theme::Copper);
+
+        // The reading is outside the active layout when the settings are saved and reopened.
+        let text = toml::to_string(&settings).unwrap();
+        let mut settings = toml::from_str::<Settings>(&text).unwrap().sanitized();
+        settings.change_theme(Theme::Slate);
+        full.put(&mut settings);
+        assert_eq!(settings.shown_gauges[0].width, GaugeWidth::Normal);
+        settings.change_theme(Theme::Copper);
+        assert_eq!(settings.shown_gauges[0].width, GaugeWidth::Double);
+    }
 
     fn named(name: &str) -> SavedLayout {
         SavedLayout {

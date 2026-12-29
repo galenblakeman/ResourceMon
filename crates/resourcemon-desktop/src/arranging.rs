@@ -26,6 +26,7 @@ pub struct Layout {
     gauges: Vec<ShownGauge>,
     left: Option<usize>,
     side: GaugeSide,
+    beside_chart: bool,
 }
 
 impl Layout {
@@ -34,6 +35,7 @@ impl Layout {
             gauges: settings.shown_gauges.clone(),
             left: settings.gauges_left,
             side: settings.gauge_side,
+            beside_chart: settings.gauges_beside_chart,
         }
     }
 
@@ -41,6 +43,7 @@ impl Layout {
         settings.shown_gauges.clone_from(&self.gauges);
         settings.gauges_left = self.left;
         settings.gauge_side = self.side;
+        settings.gauges_beside_chart = self.beside_chart;
     }
 }
 

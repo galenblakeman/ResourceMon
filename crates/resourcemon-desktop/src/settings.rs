@@ -562,6 +562,8 @@ pub struct Settings {
     pub gauge_side: GaugeSide,
     /// How many of `shown_gauges` are at the left with gauges at both sides. If it is not set, half of those that are drawn.
     pub gauges_left: Option<usize>,
+    /// Whether those at the sides end with the chart, so that the lists below have the whole width.
+    pub gauges_beside_chart: bool,
     pub window: [f32; 2],
     /// The corner of the window in pixels of the desktop. Only on Windows.
     pub position: Option<[i32; 2]>,
@@ -636,6 +638,7 @@ impl Default for Settings {
             sync_gauges: true,
             gauge_side: GaugeSide::Theme,
             gauges_left: None,
+            gauges_beside_chart: false,
             window: [1_000.0, 860.0],
             position: None,
             compact: false,
@@ -1079,15 +1082,18 @@ mod tests {
     fn an_update_leaves_the_gauges_at_the_top_and_new_settings_follow_the_theme() {
         let old: Settings = toml::from_str("theme = \"orbital\"\n").unwrap();
         assert_eq!(old.gauge_side, GaugeSide::Top);
+        assert!(!old.gauges_beside_chart);
         assert_eq!(Settings::default().gauge_side, GaugeSide::Theme);
         for side in [GaugeSide::Theme, GaugeSide::Right, GaugeSide::Both] {
             let settings = Settings {
                 gauge_side: side,
+                gauges_beside_chart: true,
                 ..Default::default()
             };
             let text = toml::to_string(&settings).unwrap();
             let read: Settings = toml::from_str(&text).unwrap();
             assert_eq!(read.gauge_side, side);
+            assert!(read.gauges_beside_chart);
         }
     }
 

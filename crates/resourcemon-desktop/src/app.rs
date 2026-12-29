@@ -2043,6 +2043,52 @@ mod tests {
     }
 
     #[test]
+    fn every_theme_leaves_the_lists_the_whole_width_below_gauges_beside_the_chart_only() {
+        let sides = [GaugeSide::Left, GaugeSide::Right, GaugeSide::Both];
+        side_by_side(sides, |side| {
+            let mut harness = harness(vec![full(0.0, vec![]), full(1.0, vec![])]);
+            harness.set_size(Vec2::new(1_200.0, 860.0));
+            for finish in &crate::finishes::FINISHES {
+                let theme = finish.theme;
+                let settings = &mut harness.state_mut().store.settings;
+                (settings.theme, settings.gauge_side) = (theme, side);
+                settings.gauges_beside_chart = false;
+                let mut chosen = settings.clone();
+                theme::select(&harness.ctx, &chosen, &Surroundings::default());
+                harness.run();
+                let lists = |harness: &Harness<'_, App>| {
+                    // LCARS names the chosen list twice.
+                    let tab = harness.get_by_label("Connections").rect();
+                    let hide = harness.get_by_label("Hide activity").rect();
+                    (tab, hide)
+                };
+                let before = lists(&harness);
+                chosen.gauges_beside_chart = true;
+                harness.state_mut().store.settings = chosen;
+                harness.run();
+                let (tab, hide) = lists(&harness);
+                let chart = harness.get_by_label("Chart type").rect();
+                let cells = harness.state().gauge_cells.clone();
+                assert!(!cells.is_empty());
+                for cell in cells {
+                    let beside = cell.right() < chart.left() || cell.left() > chart.right();
+                    assert!(beside, "{theme:?} {side:?}: {cell} {chart}");
+                    assert!(cell.bottom() < tab.top(), "{theme:?} {side:?}: {cell}");
+                }
+                if side != GaugeSide::Right {
+                    assert!(tab.left() < before.0.left() - 100.0, "{theme:?} {side:?}");
+                }
+                if side != GaugeSide::Left {
+                    assert!(
+                        hide.right() > before.1.right() + 100.0,
+                        "{theme:?} {side:?}"
+                    );
+                }
+            }
+        });
+    }
+
+    #[test]
     fn turbines_fill_the_height_beside_the_chart_unless_another_gauge_cannot() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.set_size(Vec2::new(1_280.0, 860.0));
@@ -2139,9 +2185,14 @@ mod tests {
         harness.get_by_label("4").click();
         harness.run();
         harness.get_by_label("At the left: CPU, Memory, Disk (C:), Network. At the right: GPU");
+        harness.get_by_label("Beside the chart only").click();
+        harness.run();
+        harness.get_by_label("At the left: CPU, Memory, Disk (C:), Network. At the right: GPU");
         harness.get_by_label("Save").click();
         harness.run();
-        assert_eq!(harness.state().store.settings.gauge_side, GaugeSide::Both);
+        let settings = &harness.state().store.settings;
+        assert_eq!(settings.gauge_side, GaugeSide::Both);
+        assert!(settings.gauges_beside_chart);
     }
 
     #[test]
@@ -2388,6 +2439,11 @@ mod tests {
         assert!(harness.query_by_label("Remove").is_none());
         choose(&mut harness, &["Theme", "Midnight"]);
         assert_eq!(harness.state().store.settings.theme, Theme::Midnight);
+        right_click(&mut harness, chart);
+        choose(&mut harness, &["Position", "At the right"]);
+        right_click(&mut harness, chart);
+        choose(&mut harness, &["Position", "Beside the chart only"]);
+        assert!(harness.state().store.settings.gauges_beside_chart);
         right_click(&mut harness, chart);
         choose(&mut harness, &["Position", "At the bottom"]);
         let side = harness.state().store.settings.gauge_side;

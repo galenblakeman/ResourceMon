@@ -440,6 +440,15 @@ fn look_choices(ui: &mut Ui, settings: &mut Settings, menu: &mut Menu) {
         for (one, name) in GaugeSide::ALL {
             choice(ui, side, one, tr(name));
         }
+        if side.or(design.arrangement.side).is_beside() {
+            ui.separator();
+            let only = &mut settings.gauges_beside_chart;
+            let only = ui.add(Check::new(only, tr("Beside the chart only")));
+            let about = tr("The lists below the chart then have the whole width.");
+            if only.on_hover_text(about).clicked() {
+                ui.close();
+            }
+        }
     });
 }
 

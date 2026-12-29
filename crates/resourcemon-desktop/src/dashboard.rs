@@ -130,21 +130,8 @@ impl App {
         let placed = arrange(&self.store.settings, &self.devices, design, whole.size());
         let mut area = whole;
         let mut sides = [Rect::NOTHING; 2];
-        if placed.side.is_beside() {
-            let [mut left, mut right] = placed.beside();
-            if self.arranging.is_some() && placed.side == GaugeSide::Both {
-                // A gauge can be dragged to a side that has none.
-                (left, right) = (COLUMN, COLUMN);
-            }
-            area.min.x += left;
-            area.max.x -= right;
-            sides = [
-                whole.with_max_x(area.left()),
-                whole.with_min_x(area.right()),
-            ];
-            for (gauges, rows) in sides.into_iter().zip(placed.sides()) {
-                self.gauge_column(ui, gauges, &placed, rows);
-            }
+        if placed.side.is_beside() && placed.of_chart.is_none() {
+            (area, sides) = self.gauge_sides(ui, whole, &placed);
         }
         let blocks = design.blocks.filter(|_| design.has_rail());
         let blocks = blocks.zip(rail::place(area, placed.side.is_beside()));
@@ -178,7 +165,8 @@ impl App {
             rest.max.y -= self.strip_height(ui, &placed);
         }
         ui.scope_builder(UiBuilder::new().max_rect(rest), |ui| {
-            self.sections(ui, column, bands);
+            let beside = self.sections(ui, column, bands, whole, &placed);
+            sides = beside.unwrap_or(sides);
         });
         if placed.side == GaugeSide::Bottom {
             let gauges = strip(self, ui, below.with_min_y(rest.bottom()));
@@ -189,6 +177,26 @@ impl App {
             }
         }
         self.arrange_gauges(ui, &placed, whole.size(), sides, rest);
+    }
+
+    /// Draws the gauges at the sides of `whole`. Returns what they leave of it, and their sides.
+    fn gauge_sides(&mut self, ui: &mut Ui, whole: Rect, placed: &Arranged) -> (Rect, [Rect; 2]) {
+        let [mut left, mut right] = placed.beside();
+        if self.arranging.is_some() && placed.side == GaugeSide::Both {
+            // A gauge can be dragged to a side that has none.
+            (left, right) = (COLUMN, COLUMN);
+        }
+        let mut area = whole;
+        area.min.x += left;
+        area.max.x -= right;
+        let sides = [
+            whole.with_max_x(area.left()),
+            whole.with_min_x(area.right()),
+        ];
+        for (gauges, rows) in sides.into_iter().zip(placed.sides()) {
+            self.gauge_column(ui, gauges, placed, rows);
+        }
+        (area, sides)
     }
 
     /// The color of what is around the chart and the lists, which can be that of an alert.
@@ -212,8 +220,16 @@ impl App {
     }
 
     /// The chart and the lists. `column` is where their choices have a place on the left, if they have one, and `bands` is
-    /// whether it begins below those of the gauges.
-    fn sections(&mut self, ui: &mut Ui, column: Option<egui::Rangef>, bands: bool) {
+    /// whether it begins below those of the gauges. Gauges beside the chart only are drawn here, at the sides of `whole`,
+    /// and their sides are returned.
+    fn sections(
+        &mut self,
+        ui: &mut Ui,
+        column: Option<egui::Rangef>,
+        bands: bool,
+        whole: Rect,
+        placed: &Arranged,
+    ) -> Option<[Rect; 2]> {
         let area = ui.available_rect_before_wrap();
         let accent = self.accent(&theme::palette(ui));
         // A tour points at both.
@@ -229,7 +245,7 @@ impl App {
         } else if squeezed {
             settings.chart_collapsed = true;
         }
-        let heights = split(area.height(), settings);
+        let heights = split(area.height(), settings, placed.of_chart.unwrap_or(0.0));
         if !settings.chart_collapsed && !settings.activity_collapsed {
             let handle = Rect::from_min_size(
                 area.min + vec2(0.0, heights[0]),
@@ -237,12 +253,25 @@ impl App {
             );
             splitter(ui, handle, area.height(), &mut settings.chart_share);
         }
-        let chart = Rect::from_min_size(area.min, vec2(area.width(), heights[0]));
+        let mut chart = Rect::from_min_size(area.min, vec2(area.width(), heights[0]));
         let activity = Rect::from_min_max(pos2(area.left(), area.bottom() - heights[1]), area.max);
         let beside = |area: Rect| Some(Rect::from_x_y_ranges(column?, area.y_range()));
         let (mut left, below) = (beside(chart), beside(activity));
         if bands {
             left = left.map(rail::below_band);
+        }
+        let mut sides = None;
+        if placed.of_chart.is_some() {
+            let row = Rect::from_x_y_ranges(whole.x_range(), chart.y_range());
+            let (rest, beside) = self.gauge_sides(ui, row, placed);
+            (chart, sides) = (rest, Some(beside));
+            // The blocks of the chart stay beside it, and those of the lists at the edge.
+            if left.is_some()
+                && let Some((column, rest)) = rail::place(rest, true)
+            {
+                left = Some(Rect::from_x_y_ranges(column, rest.y_range()));
+                chart = rest;
+            }
         }
         framed(ui, chart, accent, |ui| self.chart(ui, left));
         framed(ui, activity, accent, |ui| self.activity(ui, below));
@@ -256,6 +285,7 @@ impl App {
             // If it was opened meanwhile, the other one makes room for it.
             self.chart_first ^= !std::mem::replace(hidden, false);
         }
+        sides
     }
 
     /// Draws a gauge at the top of `place` in the panel of the theme, which is `panel` or as large as the gauge. Returns
@@ -468,7 +498,9 @@ impl App {
             } else {
                 TALLEST
             };
-        let tall = if placed.quantum_bank {
+        let tall = if placed.quantum_bank && placed.of_chart.is_some() {
+            area.height()
+        } else if placed.quantum_bank {
             area.height() - HEADER - FOOTER
         } else {
             (area.height() / placed.highest() as f32).min(tallest)
@@ -1261,8 +1293,8 @@ pub fn gear(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
     }
 }
 
-/// The heights of the chart and of the activity panel.
-fn split(height: f32, settings: &Settings) -> [f32; 2] {
+/// The heights of the chart and of the activity panel. The gauges beside the chart need `gauges` of its height.
+fn split(height: f32, settings: &Settings, gauges: f32) -> [f32; 2] {
     match (settings.chart_collapsed, settings.activity_collapsed) {
         (true, true) => [HEADER, (height - HEADER).max(HEADER)],
         (true, false) => [HEADER, height - HEADER],
@@ -1270,8 +1302,9 @@ fn split(height: f32, settings: &Settings) -> [f32; 2] {
         (false, false) => {
             let height = (height - SPLITTER).max(0.0);
             // In a window too small for both, each keeps its part of the least heights.
-            let scale = (height / (LEAST[0] + LEAST[1])).min(1.0);
-            let [least, below] = LEAST.map(|least| least * scale);
+            let least = [LEAST[0].max(gauges), LEAST[1]];
+            let scale = (height / (least[0] + least[1])).min(1.0);
+            let [least, below] = least.map(|least| least * scale);
             let chart = (height * settings.chart_share).clamp(least, (height - below).max(least));
             [chart, height - chart]
         }
@@ -1369,6 +1402,8 @@ pub struct Arranged {
     pub own: bool,
     /// A single bank of tall, narrow Quantum Columns beside the chart.
     pub quantum_bank: bool,
+    /// The height that the gauges need of the chart, if they are beside it only and not beside the lists.
+    pub of_chart: Option<f32>,
 }
 
 impl Arranged {
@@ -1432,6 +1467,13 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
     let window = Rect::from_min_size(egui::Pos2::ZERO, room);
     if side.is_beside() {
         let count = drawn.len();
+        let chart_only = settings.gauges_beside_chart && !settings.compact;
+        // The height that there is, and the most that the chart can give.
+        let (tall, most_tall) = if chart_only {
+            beside_chart(room.y, settings)
+        } else {
+            (room.y, room.y)
+        };
         if settings.gauge_side == GaugeSide::Theme
             && !settings.compact
             && design.gauges == Gauges::QuantumColumn
@@ -1441,7 +1483,7 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
                 .iter()
                 .all(|(_, gauge)| gauge.width == GaugeWidth::Normal && !gauge.new_row)
             && room.x >= MIN_WINDOW[0] + count as f32 * QUANTUM_COLUMN
-            && room.y >= 420.0
+            && tall >= 420.0
         {
             let mut parts = vec![1.0 / (count as f32 + 0.25); count];
             parts[0] *= 1.25;
@@ -1452,6 +1494,7 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
                 left: 1,
                 own: false,
                 quantum_bank: true,
+                of_chart: chart_only.then_some(420.0),
             };
         }
         if settings.compact && count as f32 * high + title::HEIGHT <= room.y {
@@ -1465,12 +1508,15 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
                 left,
                 own,
                 quantum_bank: false,
+                of_chart: None,
             };
         }
         let both = side == GaugeSide::Both;
         let at_left = settings.at_left(devices);
         let least = if both { 2 } else { 1 };
         let most = if settings.compact { 0 } else { 2 };
+        // Those for which the chart would have to be higher.
+        let mut higher: Option<Arranged> = None;
         // The sizes of the user count where there is room for them.
         for sized in [true, false] {
             for columns in least..=most {
@@ -1500,18 +1546,28 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
                     GaugeSide::Right => 0,
                     _ => rows.len(),
                 };
-                let placed = Arranged {
+                let mut placed = Arranged {
                     side,
                     rows,
                     places,
                     left,
                     own: false,
                     quantum_bank: false,
+                    of_chart: None,
                 };
-                if wide && placed.highest() as f32 * high <= room.y {
+                let needed = placed.highest() as f32 * high;
+                placed.of_chart = chart_only.then_some(needed);
+                if wide && needed <= tall {
                     return placed;
                 }
+                let least = higher.as_ref().and_then(|placed| placed.of_chart);
+                if wide && needed <= most_tall && least.is_none_or(|least| needed < least) {
+                    higher = Some(placed);
+                }
             }
+        }
+        if let Some(placed) = higher {
+            return placed;
         }
         side = GaugeSide::Top;
     }
@@ -1549,7 +1605,24 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
         left,
         own,
         quantum_bank: false,
+        of_chart: None,
     }
+}
+
+/// The height that the chart has in a window without a strip of gauges, and the most that it can have. Both are zero where
+/// it is closed, also for lack of room.
+fn beside_chart(height: f32, settings: &Settings) -> (f32, f32) {
+    let alone = settings.activity_collapsed;
+    if settings.chart_collapsed || !alone && height < BOTH {
+        return (0.0, 0.0);
+    }
+    let now = split(height, settings, 0.0)[0];
+    let most = if alone {
+        now
+    } else {
+        height - SPLITTER - LEAST[1]
+    };
+    (now.min(most), most)
 }
 
 /// The rows of two columns beside the chart. With `sized`, a gauge that is not of the normal width has both.
@@ -1727,7 +1800,7 @@ mod tests {
         for share in [0.1, 0.44, 0.9] {
             settings.chart_share = share;
             for height in [0.0, 5.0, 120.0, 360.0, 600.0, 2_000.0] {
-                let [chart, activity] = split(height, &settings);
+                let [chart, activity] = split(height, &settings, 0.0);
                 assert!(chart >= 0.0 && activity >= 0.0, "{height}");
                 assert!(chart + activity <= height, "{height}");
                 if height >= 400.0 {
@@ -1736,9 +1809,9 @@ mod tests {
             }
         }
         settings.chart_collapsed = true;
-        assert_eq!(split(500.0, &settings), [HEADER, 500.0 - HEADER]);
+        assert_eq!(split(500.0, &settings, 0.0), [HEADER, 500.0 - HEADER]);
         settings.activity_collapsed = true;
-        assert_eq!(split(500.0, &settings)[0], HEADER);
+        assert_eq!(split(500.0, &settings, 0.0)[0], HEADER);
     }
 
     /// The numbers of gauges in each row.
@@ -1883,6 +1956,38 @@ mod tests {
         settings.shown_gauges.truncate(1);
         let placed = at(&settings, &Design::PLAIN, 1_000.0, 824.0);
         assert_eq!(placed.beside(), [COLUMN, 0.0]);
+    }
+
+    #[test]
+    fn gauges_beside_the_chart_only_fit_its_height_and_leave_the_lists_theirs() {
+        let devices = Devices::default();
+        let mut settings = Settings {
+            gauge_side: GaugeSide::Right,
+            gauges_beside_chart: true,
+            ..Default::default()
+        };
+        let at = |settings: &Settings, high| {
+            let placed = arrange(settings, &devices, &Design::PLAIN, vec2(1_000.0, high));
+            let heights = split(high, settings, placed.of_chart.unwrap_or(0.0));
+            (placed, heights)
+        };
+        // Five gauges, each 106 points high, in as many columns as the height of the chart needs.
+        settings.chart_share = 0.9;
+        let (placed, _) = at(&settings, 824.0);
+        assert_eq!((placed.columns(), placed.of_chart), (1, Some(530.0)));
+        settings.chart_share = 0.44;
+        let (placed, _) = at(&settings, 824.0);
+        assert_eq!((placed.columns(), placed.of_chart), (2, Some(318.0)));
+        // The chart stays high enough for them.
+        settings.chart_share = 0.1;
+        assert_eq!(at(&settings, 824.0).1, [318.0, 496.0]);
+        assert_eq!(at(&settings, 528.0).1, [318.0, LEAST[1]]);
+        let (placed, _) = at(&settings, 527.0);
+        assert_eq!((placed.side, placed.of_chart), (GaugeSide::Top, None));
+        settings.activity_collapsed = true;
+        assert_eq!(at(&settings, 400.0).0.side, GaugeSide::Right);
+        settings.chart_collapsed = true;
+        assert_eq!(at(&settings, 824.0).0.side, GaugeSide::Top);
     }
 
     #[test]

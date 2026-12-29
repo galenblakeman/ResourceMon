@@ -64,6 +64,13 @@ from live readings. The style chooser groups gauges by purpose and explains when
 
 Not done: new pictures for [themes](../themes.md) and the README, which still show the old colors.
 
+## Gauges beside the chart only · 28 December 2026
+
+- With the gauges at the left, at the right or at both sides, "Beside the chart only" ends them with the chart, so that the lists
+  have the whole width below. It is in Preferences and in the menu of a right click, below the positions, and is off at first.
+- The handle between the chart and the lists stops where the gauges would no longer fit.
+- Nobody who speaks the other languages has read the new texts.
+
 ## Twice as high beside the chart · 28 December 2026
 
 - A gauge that is twice as wide at the top or bottom is twice as high at the left, at the right and at both sides. Its drawing

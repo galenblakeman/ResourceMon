@@ -83,7 +83,8 @@ gauges arrange themselves until it is larger.
 "Position of the gauges" puts them at the top, at the bottom, or beside the chart: at the left, at the right, or at
 both sides, with the first half of them at the left. Some themes have a place of their own for them, which "theme
 default" follows. At the bottom, the grip for their details is above them. Beside the chart there is no grip, and with
-too little room they go back to the top until the window is larger.
+too little room they go back to the top until the window is larger. With "Beside the chart only", they end with the
+chart, and the lists below have the whole width.
 
 To arrange the gauges where they are, choose "Arrange gauges" in the View menu. Drag a gauge to its new place, also
 from one side to the other: that sets how many are at each side. Above or below the chart, drop it at the edge of a row

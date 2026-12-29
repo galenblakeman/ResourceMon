@@ -16,6 +16,7 @@ and gauges are.
 | Setting | Values | Key |
 | --- | --- | --- |
 | Position of the gauges | Theme default, Top, Bottom, Left, Right, Both sides | `gauge_side` |
+| Beside the chart only | on or off, for Left, Right and Both sides | `gauges_beside_chart` |
 | Width of a gauge | Normal, Twice as wide, A row of its own | `width` of a gauge |
 | Begins a new row | on or off | `new_row` of a gauge |
 
@@ -48,6 +49,11 @@ There is no free canvas. Gauges keep an order, and rows are filled from it, so n
    sides divide the height by the larger number, so that all gauges have the same size.
 7. `gauges_left` in the settings sets another number at the left. It counts places in the whole list, so that a gauge whose device is
    not there now does not shift it. It is set by dragging a gauge to the other side, or in Preferences, where "Half of them" removes it.
+8. With "Beside the chart only", the column ends with the chart, and the lists have the whole width below. The gauges take the number
+   of columns that fits the height of the chart. If none does, the chart is as high as the lowest arrangement needs, and the
+   handle between the chart and the lists stops there. The lists keep their 200 points. Where that is not enough, or the chart
+   is closed, the gauges are at the top. The blocks of LCARS for the lists are then at the edge of the window. No theme suggests
+   this, and the compact view has nothing below its gauges, so it counts for nothing there.
 
 ### What a theme adds
 

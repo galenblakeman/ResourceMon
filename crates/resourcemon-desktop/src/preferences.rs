@@ -1193,6 +1193,11 @@ impl Preferences {
                 select_left(ui, &mut self.draft, &devices);
             });
         }
+        if self.draft.gauge_side.or(side).is_beside() {
+            let only = &mut self.draft.gauges_beside_chart;
+            let about = tr("The lists below the chart then have the whole width.");
+            toggle(ui, tr("Beside the chart only"), about, only);
+        }
         picture_of_gauges(ui, &self.draft, &devices);
         if self.draft.gauge_side.or(side).is_beside() && !fits_as_column(ui, &self.draft, &devices)
         {
@@ -2045,12 +2050,17 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
     // The compact view has nothing but gauges.
     let others = !draft.compact;
     let count = if beside {
-        placed.highest()
+        placed.highest() + usize::from(placed.of_chart.is_some())
     } else {
         placed.rows.len() + usize::from(others)
     };
     let size = vec2(ui.available_width(), tall * count as f32);
-    let (area, response) = ui.allocate_exact_size(size, Sense::hover());
+    let (mut area, response) = ui.allocate_exact_size(size, Sense::hover());
+    let lists = placed.of_chart.map(|_| {
+        let (chart, lists) = area.split_top_bottom_at_y(area.bottom() - tall);
+        area = chart;
+        lists
+    });
     let spoken: Vec<String> = named.iter().map(|row| row.join(", ")).collect();
     let spoken = if placed.side == GaugeSide::Both {
         let [left, right] = placed.sides().map(|rows| spoken[rows].join(", "));
@@ -2100,8 +2110,15 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
         painter.galley(place.center() - text.size() / 2.0, text, color);
     };
     if others {
-        let name = tr("Chart and lists");
+        let name = if lists.is_some() {
+            tr("Chart")
+        } else {
+            tr("Chart and lists")
+        };
         tile(rest, name, Color32::TRANSPARENT, palette.weak);
+    }
+    if let Some(lists) = lists {
+        tile(lists, tr("Lists"), Color32::TRANSPARENT, palette.weak);
     }
     for (gauges, rows) in gauges.into_iter().zip(sides) {
         let mut top = gauges.top();
@@ -2315,6 +2332,7 @@ pub fn looks_as_theme(settings: &Settings) -> bool {
         && settings.palette == ChartPalette::Theme
         && settings.gauges == Gauges::Theme
         && settings.gauge_side == GaugeSide::Theme
+        && !settings.gauges_beside_chart
 }
 
 /// Gives up what the user chose apart from the theme, so that it looks like its picture.
@@ -2323,6 +2341,7 @@ pub fn look_as_theme(settings: &mut Settings) {
     settings.palette = ChartPalette::Theme;
     settings.gauges = Gauges::Theme;
     settings.gauge_side = GaugeSide::Theme;
+    settings.gauges_beside_chart = false;
 }
 
 /// Separates tabs from their page, in the themes whose tabs do not have a line of their own.

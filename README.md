@@ -165,7 +165,7 @@ Install [Rust](https://rustup.rs) 1.95 or later. Windows also needs the Visual S
 workload, and macOS the Xcode command line tools.
 
 ```sh
-cargo run --workspace --bin resourcemon-desktop --profile fast
+cargo run --bin resourcemon-desktop --profile fast
 ```
 
 The `fast` profile builds again in seconds after a change.

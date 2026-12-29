@@ -21,7 +21,7 @@ use windows::Win32::{
             SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
             SetWindowPos, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DPICHANGED, WM_NCCALCSIZE,
             WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-            WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCOMMAND,
+            WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_SYSCOMMAND,
         },
     },
 };
@@ -51,6 +51,8 @@ struct State {
     row: TitleRow,
     hot: Option<TitleButton>,
     pressed: Option<TitleButton>,
+    /// Where the last right click was, until the program takes it.
+    clicked: Option<[i32; 2]>,
 }
 
 struct Shared {
@@ -62,9 +64,9 @@ struct Shared {
 impl Shared {
     fn change(&self, change: impl FnOnce(&mut State)) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = (state.hot, state.pressed);
+        let before = (state.hot, state.pressed, state.clicked);
         change(&mut state);
-        let changed = before != (state.hot, state.pressed);
+        let changed = before != (state.hot, state.pressed, state.clicked);
         drop(state);
         if changed {
             (self.repaint)();
@@ -104,6 +106,12 @@ impl TitleBar {
 
     pub fn set_row(&self, row: TitleRow) {
         self.shared.change(|state| state.row = row);
+    }
+
+    /// Where a right click was since the last call, in pixels of the contents. It opens no menu of Windows.
+    pub fn take_right_click(&self) -> Option<[i32; 2]> {
+        let state = self.shared.state.lock();
+        state.unwrap_or_else(PoisonError::into_inner).clicked.take()
     }
 
     /// The button under the mouse, and whether it is held down.
@@ -181,19 +189,24 @@ fn hit(row: TitleRow, width: i32, edge: i32, x: i32, y: i32) -> u32 {
     }
 }
 
-fn hit_test(shared: &Shared, window: HWND, lparam: LPARAM) -> u32 {
+/// The place of a message about the mouse, in pixels of the contents.
+fn place(window: HWND, lparam: LPARAM) -> Option<POINT> {
     let mut point = POINT {
         x: i32::from(lparam.0 as i16),
         y: i32::from((lparam.0 >> 16) as i16),
     };
+    // SAFETY: Windows checks the handle and writes to `point`.
+    let known = unsafe { ScreenToClient(window, &mut point) }.as_bool();
+    known.then_some(point)
+}
+
+fn hit_test(shared: &Shared, window: HWND, lparam: LPARAM) -> u32 {
     let mut contents = RECT::default();
-    // SAFETY: Windows checks the handle and writes to the two variables.
-    let known = unsafe {
-        ScreenToClient(window, &mut point).as_bool() && GetClientRect(window, &mut contents).is_ok()
-    };
-    if !known {
+    // SAFETY: Windows checks the handle and writes to `contents`.
+    let known = unsafe { GetClientRect(window, &mut contents) }.is_ok();
+    let Some(point) = place(window, lparam).filter(|_| known) else {
         return HTCLIENT;
-    }
+    };
     let row = shared
         .state
         .lock()
@@ -274,6 +287,14 @@ unsafe extern "system" fn procedure(
                 let command = WPARAM(command as usize);
                 // SAFETY: Windows checks the handle. The message has no pointers.
                 let _ = unsafe { PostMessageW(Some(window), WM_SYSCOMMAND, command, LPARAM(0)) };
+            }
+            return LRESULT(0);
+        }
+        // The program has a menu of its own there. That of Windows still opens with Alt+Space.
+        WM_NCRBUTTONDOWN if wparam.0 == HTCAPTION as usize => return LRESULT(0),
+        WM_NCRBUTTONUP if wparam.0 == HTCAPTION as usize => {
+            if let Some(point) = place(window, lparam) {
+                shared.change(|state| state.clicked = Some([point.x, point.y]));
             }
             return LRESULT(0);
         }
@@ -399,6 +420,12 @@ mod tests {
         assert_eq!(bar.hot(), Some((TitleButton::Close, true)));
         send(WM_NCMOUSELEAVE, 0, 0, 0);
         assert_eq!(bar.hot(), None);
+
+        send(WM_NCRBUTTONDOWN, HTCAPTION as usize, 250, 20);
+        assert_eq!(bar.take_right_click(), None);
+        send(WM_NCRBUTTONUP, HTCAPTION as usize, 250, 20);
+        assert_eq!(bar.take_right_click(), Some([250, 20]));
+        assert_eq!(bar.take_right_click(), None, "only once");
 
         // SAFETY: the window belongs to this thread.
         unsafe { DestroyWindow(window) }.unwrap();

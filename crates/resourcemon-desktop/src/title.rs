@@ -43,6 +43,25 @@ impl Title {
         self.shown
     }
 
+    /// As if the system drew no title.
+    #[cfg(test)]
+    pub fn drawn() -> Self {
+        Self {
+            shown: true,
+            ..Self::default()
+        }
+    }
+
+    /// Where a right click was that only Windows noticed, since the last call.
+    pub fn take_right_click(&self, _ctx: &egui::Context) -> Option<Pos2> {
+        #[cfg(windows)]
+        if let Some(native) = &self.native {
+            let at = native.take_right_click()?;
+            return Some(Pos2::from(at.map(|at| at as f32)) / _ctx.pixels_per_point());
+        }
+        None
+    }
+
     /// Takes over the title of the window, once.
     #[cfg(windows)]
     pub fn install(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
@@ -355,7 +374,7 @@ fn drag(ui: &Ui, row: Rect, free: [f32; 2], maximized: bool) {
     if response.double_clicked() {
         ui.ctx()
             .send_viewport_cmd(ViewportCommand::Maximized(!maximized));
-    } else if response.drag_started() {
+    } else if response.drag_started_by(egui::PointerButton::Primary) {
         hand_over(ui.ctx(), ViewportCommand::StartDrag);
     }
     if maximized {

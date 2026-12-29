@@ -660,6 +660,13 @@ impl App {
                     let row = ui.min_rect().expand2(vec2(4.0, 2.0)).y_range();
                     let row = egui::Rect::from_x_y_ranges(area, row);
                     self.title.show(ui, row, free);
+                    self.quick.title = if self.title.is_shown() {
+                        let name = row.with_max_x(self.quick.name_end);
+                        vec![name, row.with_min_x(free[0]).with_max_x(free[1])]
+                    } else {
+                        Vec::new()
+                    };
+                    self.quick.title_click = self.title.take_right_click(ui.ctx());
                 });
         } else {
             // For the keys.
@@ -784,6 +791,7 @@ impl App {
     /// Returns where the row is free, from left to right.
     fn menus(&mut self, ui: &mut Ui) -> [f32; 2] {
         let mut free = [0.0; 2];
+        self.quick.name_end = 0.0;
         let mut open_preferences = ui.input_mut(|input| input.consume_shortcut(&PREFERENCES));
         let history = ui.input_mut(|input| {
             input.consume_shortcut(&HISTORY)
@@ -828,6 +836,7 @@ impl App {
             } else if !above {
                 self.title.show_name(ui);
                 let first = ui.cursor().left();
+                self.quick.name_end = first;
                 self.menu_lists(ui, &mut open_preferences, &mut chosen, &mut on_top);
                 let lists = ui.min_rect().with_min_x(first);
                 tour::place(ui.ctx(), tour::Place::Menus, lists);
@@ -2660,6 +2669,31 @@ mod tests {
                 harness.run_steps(4);
                 assert!(!egui::Popup::is_any_open(&harness.ctx));
             }
+        }
+    }
+
+    #[test]
+    fn a_right_click_on_the_title_opens_the_menu_for_all_gauges() {
+        for compact in [false, true] {
+            let mut harness = harness(vec![full(0.0, vec![])]);
+            harness.state_mut().title = Title::drawn();
+            harness.state_mut().store.settings.compact = compact;
+            harness.run_steps(5);
+            let name = harness.get_by_label("ResourceMon").rect().center();
+            let preferences = harness.get_by_label("Preferences").rect();
+            let free = preferences.left_center() - vec2(30.0, 0.0);
+            for at in [name, free] {
+                right_click(&mut harness, at);
+                harness.get_by_label("Theme");
+                let back = harness.query_by_label("Full view").is_some();
+                assert_eq!(back, compact);
+                harness.key_press(Key::Escape);
+                harness.run_steps(4);
+            }
+            // The menus have nothing to do with it.
+            let file = harness.get_by_label("File").rect().center();
+            right_click(&mut harness, file);
+            assert!(harness.query_by_label("Theme").is_none());
         }
     }
 

@@ -1,5 +1,5 @@
 //! The menus of a right click on the dashboard: on a gauge for that gauge alone, on the free room around the gauges to add
-//! one, and on the chart and the tabs for all of them, with what is otherwise chosen in Preferences. Rows of lists have menus of their own.
+//! one, and on the chart, the tabs and the title for all of them, with what is otherwise chosen in Preferences. Rows of lists have menus of their own.
 
 use eframe::egui::{
     Align, Button, Context, Id, Layout, Popup, PopupCloseBehavior, PopupKind, Pos2, RadioButton,
@@ -29,12 +29,18 @@ pub struct Quick {
     /// Where the click was, and on which gauge.
     at: Pos2,
     gauge: Option<Reading>,
-    /// Whether it was on the chart or the tabs.
+    /// Whether it was on the chart, the tabs or the title.
     whole: bool,
     /// Where the menu for the whole window opens: the chart and the tabs, as this frame drew them.
     pub areas: Vec<Rect>,
     /// Where the gauges are, with the free room around them.
     pub panels: Vec<Rect>,
+    /// The name and the free room in the title, where the app draws it.
+    pub title: Vec<Rect>,
+    /// Where the name ends and the menus begin.
+    pub name_end: f32,
+    /// A right click there that only the system noticed.
+    pub title_click: Option<Pos2>,
     /// How high the menu is, while it is open.
     pub height: f32,
     gallery: Option<Gallery>,
@@ -68,10 +74,11 @@ pub fn key_id() -> Id {
 }
 
 impl App {
-    /// Opens the menu after a right click on the gauges, the chart or the tabs that nothing else took, or after the keys of a gauge.
+    /// Opens the menu after a right click on the gauges, the chart, the tabs or the title that nothing else took, or after the keys of a gauge.
     /// `area` is that of the whole dashboard.
     pub fn quick_menu(&mut self, ui: &mut Ui, area: Rect) {
-        let areas = std::mem::take(&mut self.quick.areas);
+        let mut areas = std::mem::take(&mut self.quick.areas);
+        areas.append(&mut self.quick.title);
         let mut panels = std::mem::take(&mut self.quick.panels);
         if self.store.settings.compact {
             panels.push(area);
@@ -89,7 +96,7 @@ impl App {
                 && (is_open || !Popup::is_any_open(&ctx))
         });
         let key = ctx.data_mut(|data| data.remove_temp::<Pos2>(key_id()));
-        let at = at.or(key);
+        let at = at.or(key).or(self.quick.title_click.take());
         // The tour and arranging change settings until they end.
         let busy = self.tour.is_some() || self.arranging.is_some() || dialog_open(&ctx);
         if busy || at.is_none() && !is_open {
@@ -141,6 +148,12 @@ impl App {
                     }
                     look_choices(ui, &mut after, &mut menu);
                     self.arrange_choice(ui, &mut compact);
+                    if before.compact {
+                        ui.separator();
+                        if chosen(ui, Button::new(tr("Full view"))) {
+                            compact = false;
+                        }
+                    }
                 };
                 if narrow {
                     narrow_menu(ui, contents);

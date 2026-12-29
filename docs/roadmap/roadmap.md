@@ -3,6 +3,13 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## The menu of the title bar · 29 December 2026
+
+A right click on the name or the free room in the title bar opens the menu of the chart, with the theme, the style and the position,
+on Windows and where the app draws its title on Linux. In the compact view it has "Full view" too. The menu of the system still opens
+with Alt+Space, and with a right click on the three buttons of the window. Nobody who speaks the other languages has read the new
+sentences of the guide.
+
 ## Menus of rows · 29 December 2026
 
 - "Show in Processes" selects the one process that a row is about, such as the `svchost.exe` of a service. Before, it selected all
@@ -208,7 +215,7 @@ the two views, "Keep on top" and Preferences too, which the menus above have.
 - "Add a gauge" is in the menu of a gauge, and alone in that of the free room around the gauges.
 - "Use this style for all gauges" is in the menu of a gauge, because the way back to "Sync gauges" is now in the other one.
 - Gauges fill the compact view, so their menu has "Full view" there. The theme and the position are in Preferences then.
-- The title bar keeps the menu of the system.
+- The title bar kept the menu of the system, until 29 December 2026.
 - What is chosen applies and is saved at once. An open Preferences window takes it over, except what was changed there too.
 - A style for one gauge turns "Sync gauges" off. The others then follow the general style, so styles they had before are gone:
   gauges that nobody touched would otherwise change as well.

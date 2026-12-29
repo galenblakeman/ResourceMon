@@ -145,6 +145,10 @@ Choose how the window looks, in Preferences under "Appearance" and "Theme and ch
 2. "Chart palette" gives the chart other colors, in any theme. Make colors of your own under "Custom palettes".
 3. "Background picture" puts a picture of yours behind the window. Then save.
 
+Under "Theme and charts", "Distinguish lines by pattern" gives the lines of the chart dashes and dots, besides their
+colors. The themes Reactor and Synapse bring a chart of their own, and another theme brings back the one from before.
+"Animate instruments" turns the motion in these charts on or off.
+
 ### Charts and history
 
 Compare resources over time.
@@ -154,6 +158,10 @@ Compare resources over time.
 
 "Overlay" puts everything in one chart, "Focus" shows one resource with its scale and temperature, and "Temperature"
 compares what the sensors say.
+
+"Load dial" shows the load of the processor and the GPU around a dial, with temperature and power beside it. "System map"
+shows the computer as a network, where stronger connections mean more activity. Both work in every theme. Without enough
+room, the chart shows "Overlay" instead.
 
 "Program usage" leads from the processor, memory, disks and GPU to the programs that use most of them, up to ten if
 the chart is tall enough: on average over the time shown, or at the moment that you chose. A full bar is all of a

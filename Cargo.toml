@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["third-party"]
 
 [workspace.package]
-version = "8.4.0"
+version = "8.5.0"
 edition = "2024"
 # Set by sysinfo, egui and eframe.
 rust-version = "1.95"

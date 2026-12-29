@@ -38,9 +38,12 @@ under Help show you around, and on Windows they can read themselves aloud.
 
 ## Make it yours
 
-Sixteen themes have a design of their own, with their own font, gauges and way to draw the chart. Another 13 go from plain Light and
-Dark to Candy and Midnight. Choose up to 12 gauges and drag them into your order. Their 35 styles and the 35 chart palettes work
+Eighteen themes have a design of their own, with their own font, gauges and way to draw the chart. Another 13 go from plain Light and
+Dark to Candy and Midnight. Choose up to 12 gauges and drag them into your order. Their 34 styles and the 37 chart palettes work
 in every theme. Many of the styles mark where almost full begins.
+
+Put the gauges at any side of the chart, make single ones larger, and save the whole arrangement as a
+[layout](docs/guide.md#the-window-at-a-glance). Ctrl+1 to Ctrl+9 switch between saved layouts.
 
 | | |
 | --- | --- |
@@ -50,7 +53,8 @@ in every theme. Many of the styles mark where almost full begins.
 | [![Singularity](docs/images/theme-singularity.png)](docs/images/theme-singularity.png) **Singularity** | [![Corona](docs/images/theme-corona.png)](docs/images/theme-corona.png) **Corona** |
 | [![Solar Storm](docs/images/theme-solarstorm.png)](docs/images/theme-solarstorm.png) **Solar Storm** | [![Airlock](docs/images/theme-airlock.png)](docs/images/theme-airlock.png) **Airlock** |
 | [![Quantum Columns](docs/images/theme-quantumcolumns.png)](docs/images/theme-quantumcolumns.png) **Quantum Columns** | [![Vector Cells](docs/images/theme-vectorcells.png)](docs/images/theme-vectorcells.png) **Vector Cells** |
-| [![Pulse Ribbons](docs/images/theme-pulseribbons.png)](docs/images/theme-pulseribbons.png) **Pulse Ribbons** |  |
+| [![Pulse Ribbons](docs/images/theme-pulseribbons.png)](docs/images/theme-pulseribbons.png) **Pulse Ribbons** | [![Reactor](docs/images/theme-reactor.png)](docs/images/theme-reactor.png) **Reactor** |
+| [![Synapse](docs/images/theme-synapse.png)](docs/images/theme-synapse.png) **Synapse** | [![Studio 84](docs/images/theme-studio84.png)](docs/images/theme-studio84.png) **Studio 84** |
 
 **[Browse the themes](docs/themes.md)**
 
@@ -151,7 +155,7 @@ The [privacy policy](docs/PRIVACY.md) lists what is saved, for how long, and how
 
 ## Status
 
-Version 8.4.0. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
+Version 8.5.0. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
 Windows 11 x64, on a Mac with an Apple processor and on Ubuntu under X11; see
 [platforms](docs/architecture/metrics.md#platforms). The pictures above are from Windows 11.
 

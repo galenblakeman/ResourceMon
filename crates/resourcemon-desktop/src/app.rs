@@ -6275,7 +6275,7 @@ mod tests {
         assert!(harness.query_by_label("Instrument history").is_none());
         harness.get_by_label("Chart type").click();
         harness.run_steps(3);
-        harness.get_by_label("REACTOR").click();
+        harness.get_by_label("Reactor").click();
         harness.run_steps(3);
         assert!(harness.query_by_label("Instrument history").is_some());
     }

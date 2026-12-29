@@ -179,8 +179,6 @@ impl Theme {
             Self::PulseRibbons => tr("Pulse Ribbons").into(),
             Self::Studio84 => tr("Studio 84").into(),
             Self::SolarStorm => tr("Solar Storm").into(),
-            Self::Synapse => tr("SYNAPSE").into(),
-            Self::Reactor => tr("REACTOR").into(),
             theme => tr(&format!("{theme:?}")).into(),
         }
     }

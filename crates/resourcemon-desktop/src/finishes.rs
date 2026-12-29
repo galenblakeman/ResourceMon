@@ -1597,7 +1597,7 @@ const fn same(palette: ChartPalette, name: &'static str, colors: [Color32; 7]) -
 pub static PALETTES: [Colors; 37] = [
     same(
         ChartPalette::Reactor,
-        mark("REACTOR"),
+        mark("Reactor"),
         [
             hex(0xFFC773),
             hex(0xC9D6E8),
@@ -1610,7 +1610,7 @@ pub static PALETTES: [Colors; 37] = [
     ),
     same(
         ChartPalette::Synapse,
-        mark("SYNAPSE"),
+        mark("Synapse"),
         [
             hex(0x68F3FF),
             hex(0x70FFCC),

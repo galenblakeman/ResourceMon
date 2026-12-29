@@ -194,7 +194,7 @@ impl AskPanel {
             .chat
             .turns
             .last()
-            .is_some_and(|turn| turn.answer.is_empty())
+            .is_some_and(|turn| turn.answer.is_empty() && turn.incident.is_none())
         {
             // Nothing to keep, so the question can be asked again.
             let turn = self.chat.turns.pop();
@@ -248,6 +248,9 @@ impl AskPanel {
                 Event::Proposed(rule) => self.rule = Some(*rule),
                 Event::Record(seconds) => self.record = Some(seconds),
                 Event::Recorded(file) => turn.incident = Some(file),
+                Event::Used(readings, tokens, requests) => {
+                    used(turn, readings, tokens, requests);
+                }
                 Event::Failed(problem) => self.finish(&problem),
                 Event::Done(answer) => {
                     self.talk = None;
@@ -257,11 +260,8 @@ impl AskPanel {
                     if answer.note == Some(REFUSED) {
                         turn.answer.clear();
                     }
-                    turn.tokens = answer.tokens;
-                    turn.requests = answer.requests;
-                    turn.read = answer.readings.iter().map(|r| r.tool.clone()).collect();
                     turn.seen = Seen::of(&answer.readings, &turn.answer);
-                    turn.readings = answer.readings;
+                    used(turn, answer.readings, answer.tokens, answer.requests);
                     self.sent = answer.messages.map(|messages| (same, messages));
                     self.keep();
                 }
@@ -859,6 +859,14 @@ fn show_turn(ui: &mut Ui, turn: &Turn, around: &Around<'_>, again: bool) -> Opti
     pressed
 }
 
+/// Notes what an answer has read and used so far.
+fn used(turn: &mut Turn, readings: Vec<Reading>, tokens: Tokens, requests: u32) {
+    turn.tokens = tokens;
+    turn.requests = requests;
+    turn.read = readings.iter().map(|r| r.tool.clone()).collect();
+    turn.readings = readings;
+}
+
 /// The way to what an answer is about, as long as it is there.
 fn places(ui: &mut Ui, turn: &Turn, processes: &[ProcessSample]) -> Option<Asked> {
     let (seen, incident) = (&turn.seen, turn.incident.as_deref());
@@ -1279,6 +1287,44 @@ mod tests {
             (1, "Is it busy?")
         );
         assert_eq!(panel.problem.as_deref(), Some("No connection."));
+        // A recording was saved, so its button stays.
+        panel.chat.turns.push(Turn {
+            answer: String::new(),
+            incident: Some("recording-1.rmincident".into()),
+            ..turn("Claude · x")
+        });
+        panel.finish("No connection.");
+        assert_eq!(panel.chat.turns.len(), 2);
+        assert_eq!(panel.chat.turns[1].note, "No connection.");
+    }
+
+    #[test]
+    fn an_answer_that_breaks_off_tells_what_it_has_read() {
+        let mut panel = AskPanel::default();
+        panel.chat.turns = vec![Turn {
+            answer: "Let me check.".into(),
+            ..turn("Claude · x")
+        }];
+        let reading = Reading {
+            tool: "list_services".into(),
+            arguments: "{}".into(),
+            result: "{}".into(),
+        };
+        let tokens = Tokens {
+            input: 7,
+            output: 2,
+        };
+        let same = (Provider::Claude, Default::default(), true);
+        let said = vec![
+            Event::Used(vec![reading], tokens, 1),
+            Event::Failed("No connection.".into()),
+        ];
+        panel.talk = Some((same, Talk::scripted(said)));
+        panel.receive();
+        let turn = &panel.chat.turns[0];
+        assert_eq!(turn.read, ["list_services"]);
+        assert_eq!((turn.tokens.input, turn.requests), (7, 1));
+        assert_eq!(turn.note, "No connection.");
     }
 
     #[test]

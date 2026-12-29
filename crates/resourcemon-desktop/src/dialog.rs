@@ -124,6 +124,15 @@ pub fn properties<N: AsRef<str>>(
     .inner
 }
 
+fn place(ctx: &Context) -> Option<Place> {
+    ctx.data(|data| data.get_temp(Id::NULL))
+}
+
+/// Whether the main window stays above others, so that its windows must too.
+pub fn is_on_top(ctx: &Context) -> bool {
+    place(ctx).is_some_and(|place| place.on_top)
+}
+
 /// Shows a window with this size in points and the smallest one. It is placed only when it opens.
 pub fn show<T>(
     ctx: &Context,
@@ -138,8 +147,8 @@ pub fn show<T>(
     let mut builder = ViewportBuilder::default()
         .with_app_id("ResourceMon")
         .with_min_inner_size(smallest);
-    let place = ctx.data(|data| data.get_temp::<Place>(Id::NULL));
-    if place.is_some_and(|place| place.on_top) {
+    let place = place(ctx);
+    if is_on_top(ctx) {
         builder = builder.with_always_on_top();
     }
     let key = Id::unique(("opening", id));

@@ -539,6 +539,40 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_is_complete_only_if_every_file_could_be_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let read = |folder: &Path| {
+            let mut entries = Vec::new();
+            let complete = read_folder(folder, StartupSource::UserAgent, &mut entries);
+            let labels: Vec<_> = entries.into_iter().map(|entry| entry.label).collect();
+            (labels, complete)
+        };
+        assert_eq!(read(&folder.path().join("none")), (vec![], true));
+        let write = |name: &str, text: &str| fs::write(folder.path().join(name), text).unwrap();
+        let file = |facts: &str| format!("<plist version=\"1.0\"><dict>{facts}</dict></plist>");
+        write("job.plist", &file("<key>Label</key><string>job</string>"));
+        write("without-label.plist", &file(""));
+        write("note.txt", "no list");
+        assert_eq!(read(folder.path()), (vec!["job".into()], true));
+
+        let broken = folder.path().join("broken.plist");
+        fs::write(&broken, "nothing").unwrap();
+        assert_eq!(read(folder.path()), (vec!["job".into()], false));
+        // Longer than any real one, although it would be valid.
+        let long = " ".repeat(MAX_FILE as usize);
+        fs::write(
+            &broken,
+            file("<key>Label</key><string>long</string>") + &long,
+        )
+        .unwrap();
+        assert_eq!(read(folder.path()), (vec!["job".into()], false));
+        fs::remove_file(&broken).unwrap();
+        fs::create_dir(&broken).unwrap();
+        assert_eq!(read(folder.path()), (vec!["job".into()], false));
+        assert_eq!(read(&folder.path().join("note.txt")), (vec![], false));
+    }
+
+    #[test]
     fn a_program_that_does_not_end_is_stopped() {
         let start = std::time::Instant::now();
         assert!(output("/bin/sleep", &["60"]).is_none());

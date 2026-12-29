@@ -93,8 +93,13 @@ impl Processor {
     }
 }
 
-/// A step is one joule halved as often as bits 8 to 12 of `unit` say. The counter begins again after 32 bits.
+/// A step is one joule halved as often as bits 8 to 12 of `unit` say. The counter begins again after 32 bits, and when
+/// the computer sleeps. So nothing can be told after a long time.
 fn watts(unit: u64, before: u32, now: u32, time: Duration) -> Option<f32> {
+    const LONGEST: Duration = Duration::from_secs(10);
+    if time > LONGEST {
+        return None;
+    }
     let steps = f64::from(now.wrapping_sub(before));
     let watts = steps * 0.5_f64.powi((unit >> 8 & 0x1F) as i32) / time.as_secs_f64();
     // A counter that stands still is not there.
@@ -176,6 +181,8 @@ mod tests {
         );
         assert_eq!(watts(0xA_1003, 7, 7, second), None);
         assert_eq!(watts(0xA_1003, 0, 1 << 16, Duration::ZERO), None);
+        let sleep = Duration::from_secs(61);
+        assert_eq!(watts(0xA_1003, 1 << 20, 1 << 19, sleep), None);
     }
 
     #[test]

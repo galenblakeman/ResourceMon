@@ -420,7 +420,7 @@ pub fn services(
         let mut states = group.services.iter().map(|service| service.state);
         asked
             .state
-            .is_none_or(|state| states.any(|one| one == state))
+            .is_none_or(|state| states.any(|one| one.eq_ignore_ascii_case(state.trim())))
             && group.matches(&filter, processes)
     });
     groups.sort_by_cached_key(|group| group.services[0].title.to_lowercase());
@@ -430,7 +430,7 @@ pub fn services(
         groups.sort_by(|a, b| value(b).total_cmp(&value(a)));
     }
     let shown = groups.iter().skip(page.offset).take(page.limit);
-    // Only Windows tells it. Elsewhere this is all memory of the processes, which is something else.
+    // macOS does not tell it. There this is all memory of the processes, which is something else.
     let private = processes.iter().any(|process| process.private.is_some());
     let shown = shown.map(|group| {
         let services = group.services.iter().map(|service| {
@@ -789,6 +789,11 @@ fn peak<'a>(
         .filter_map(|sample| Some((sample, measures::value(devices, sample, measure)?)))
         .filter(|(_, value)| value.is_finite())
         .max_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// When a measure was highest.
+pub fn peak_at(history: &History, devices: &Devices, measure: usize) -> Option<f64> {
+    peak(history.samples(), devices, measure).map(|(sample, _)| sample.elapsed)
 }
 
 /// How many programs that match are told for each sample, unless more are asked for.
@@ -1478,8 +1483,8 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
     let reader = Reader::open(&saved.folder, saved.beside.as_deref())?;
     let bounds = reader.as_ref().map(Reader::bounds).transpose()?;
     let bounds = bounds.unwrap_or_default();
-    let background = reader.as_ref().map(Reader::background).transpose()?;
-    let background = background.flatten().unwrap_or_default();
+    let background = reader.as_ref().and_then(Reader::background);
+    let background = background.unwrap_or_default();
     let newest = bounds.newest.map(time);
     let last = bounds
         .minutes

@@ -1131,6 +1131,8 @@ pub struct Store {
     pub problem: Option<String>,
     path: Option<PathBuf>,
     saved: Option<Settings>,
+    /// Whether `problem` is about the last attempt to save.
+    unsaved: bool,
     /// Whether another copy of the app saves its settings and chats here.
     taken: bool,
     /// Held as long as this copy does.
@@ -1145,6 +1147,7 @@ impl Store {
             problem: None,
             path,
             saved: None,
+            unsaved: false,
             taken: false,
             _lock: None,
         };
@@ -1153,15 +1156,32 @@ impl Store {
                 Some(tr("No settings folder was found, so changes are not saved.").into());
             return store;
         };
+        // Keeps an unusable file for repair; saving would otherwise overwrite it.
+        let backup = path.with_extension("invalid.toml");
         match load(path) {
-            Ok(Some(settings)) => {
+            Ok(Some((settings, None))) => {
                 store.saved = Some(settings.clone());
                 store.settings = settings.sanitized();
             }
+            Ok(Some((settings, Some(error)))) => {
+                store.settings = settings.sanitized();
+                store.problem = Some(match fs::copy(path, &backup) {
+                    Ok(_) => tf!(
+                        "Some settings could not be read ({error}). Their defaults are in use, and a copy of the old file is {file}.",
+                        error,
+                        file = backup.display()
+                    ),
+                    Err(_) => {
+                        store.path = None;
+                        tf!(
+                            "Settings could not be read ({error}). Defaults are in use and changes are not saved.",
+                            error
+                        )
+                    }
+                });
+            }
             Ok(None) => {}
             Err(error) => {
-                // Keep the file for repair; saving would otherwise overwrite it.
-                let backup = path.with_extension("invalid.toml");
                 store.problem = Some(match fs::rename(path, &backup) {
                     Ok(()) => tf!(
                         "Settings could not be read ({error}). Defaults are in use, and the old file is now {file}.",
@@ -1210,6 +1230,9 @@ impl Store {
             let problem =
                 tr("Another copy of ResourceMon is open, so changes made here are not saved.");
             self.problem = Some(problem.into());
+        } else if waited > 0 && self.problem.is_none() {
+            // The other copy saved after this one had read the file.
+            *self = Self::open(self.path.clone());
         }
         self._lock = Some(lock);
     }
@@ -1232,24 +1255,42 @@ impl Store {
         match write(path, &self.settings) {
             Ok(()) => {
                 self.saved = Some(self.settings.clone());
-                self.problem = None;
+                // What was wrong with the old file stays, because the user may not have seen it yet.
+                if std::mem::take(&mut self.unsaved) {
+                    self.problem = None;
+                }
             }
             Err(error) => {
                 tracing::warn!("settings not saved: {error}");
+                self.unsaved = true;
                 self.problem = Some(tf!("Settings could not be saved: {error}", error));
             }
         }
     }
 }
 
-fn load(path: &Path) -> io::Result<Option<Settings>> {
-    match fs::read_to_string(path) {
-        Ok(text) => toml::from_str(&text).map(Some).map_err(|error| {
-            io::Error::new(io::ErrorKind::InvalidData, error.message().to_owned())
-        }),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
+/// The settings in a file, and what is wrong if it has some that cannot be used.
+fn load(path: &Path) -> io::Result<Option<(Settings, Option<String>)>> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let problem = match toml::from_str(&text) {
+        Ok(settings) => return Ok(Some((settings, None))),
+        Err(error) => error.message().to_owned(),
+    };
+    let invalid = |error: toml::de::Error| {
+        io::Error::new(io::ErrorKind::InvalidData, error.message().to_owned())
+    };
+    // One unknown value, such as a theme of a newer version, must not cost all others.
+    let table: toml::Table = toml::from_str(&text).map_err(invalid)?;
+    let usable = table.into_iter().filter(|(key, value)| {
+        let alone = toml::Table::from_iter([(key.clone(), value.clone())]);
+        alone.try_into::<Settings>().is_ok()
+    });
+    let settings = toml::Table::from_iter(usable).try_into().map_err(invalid)?;
+    Ok(Some((settings, Some(problem))))
 }
 
 fn write(path: &Path, settings: &Settings) -> io::Result<()> {
@@ -1285,6 +1326,40 @@ mod tests {
         let next = open();
         assert!(!next.is_taken());
         assert_eq!(next.settings.chart_minutes, 10);
+    }
+
+    #[test]
+    fn what_a_closing_copy_saves_last_is_not_lost() {
+        let (_folder, path) = folder();
+        let mut closing = Store::open(Some(path.clone()));
+        closing.claim();
+        let mut next = Store::open(Some(path));
+        let closed = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            closing.settings.chart_minutes = 10;
+            closing.save();
+        });
+        next.claim();
+        closed.join().unwrap();
+        assert!(!next.is_taken());
+        assert_eq!(next.settings.chart_minutes, 10);
+    }
+
+    #[test]
+    fn an_unknown_value_costs_only_its_own_setting() {
+        let (_folder, path) = folder();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let newer = "theme = \"of tomorrow\"\npinned = [\"a.exe\"]\ninterval_ms = 2000\n";
+        fs::write(&path, newer).unwrap();
+        let mut store = Store::open(Some(path.clone()));
+        assert_eq!(store.settings.theme, Settings::default().theme);
+        assert_eq!(store.settings.pinned, ["a.exe"]);
+        assert_eq!(store.settings.monitoring.interval_ms, 2_000);
+        store.save();
+        assert!(store.problem.is_some(), "it still says so");
+        let copy = fs::read_to_string(path.with_extension("invalid.toml")).unwrap();
+        assert_eq!(copy, newer);
+        assert_eq!(Store::open(Some(path)).problem, None);
     }
 
     #[test]
@@ -1654,6 +1729,7 @@ mod tests {
         let mut store = Store::open(Some(path.clone()));
         assert!(store.problem.is_some());
         store.save();
+        assert!(store.problem.is_some(), "it still says so");
         assert_eq!(
             fs::read_to_string(path.with_extension("invalid.toml")).unwrap(),
             "interval_ms = [broken"

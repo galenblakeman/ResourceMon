@@ -706,6 +706,15 @@ is corrected. The largest corrections:
 
 The changes for Linux were tested without a desktop, and those for macOS were only checked by the compiler.
 
+A second audit followed on 29 December 2026. The largest corrections:
+
+- One unknown value in the settings, such as a theme of a newer version, does not reset all others.
+- Two programs that begin a recording in the same second keep both.
+- A service that stops is followed in the list, so that it can be started again.
+- On macOS, a process that uses no processor time does not keep its last share.
+- Icons are whole where Windows enlarges everything. This was not looked at on such a screen yet.
+- Errors of the MCP server do not name the folder of the user.
+
 ## Instrument dashboards
 
 Synapse and Reactor add a network of live devices and radial reactor instruments to the Chart menu. Both share the

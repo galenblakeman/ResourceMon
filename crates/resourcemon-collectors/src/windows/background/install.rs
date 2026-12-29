@@ -236,28 +236,61 @@ fn registered() -> windows::core::Result<Handle> {
 
 /// Without `options`, those of an older one stay.
 fn install(user: &str, options: Option<Options>, forget: bool) -> windows::core::Result<()> {
-    let folder = folder().ok_or(ERROR_INVALID_PARAMETER)?;
-    let manager = manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
-    // Its program cannot be replaced while it runs.
-    let older = open(&manager, SERVICE_ALL_ACCESS).ok();
-    let mut stopped = false;
-    if let Some(older) = &older {
-        stopped = status(older)?.dwCurrentState == SERVICE_STOPPED;
-        stop(older)?;
-    }
-    let kept = older.as_ref().and_then(chosen);
-    if forget {
-        gone(fs::remove_dir_all(folder.join("history")))?;
-    }
-    place(&folder, PROGRAMS, &format!("{HISTORY}{user})"))?;
+    let (folder, manager) = target()?;
+    let (kept, stopped) = retire(&manager)?;
     let chosen = options.or(kept).unwrap_or_default();
-    let service = register(&manager, &folder.join(PROGRAM), user, chosen)?;
-    configure(&service, chosen.automatic)?;
-    // A repair starts it in any case.
-    if stopped && options.is_some() {
+    let service = replace(&manager, &folder, user, chosen, forget).inspect_err(|_| {
+        // What ran before goes on, if it is still there.
+        if !stopped && let Ok(older) = open(&manager, SERVICE_ALL_ACCESS) {
+            let _ = start(&older);
+        }
+    })?;
+    if stays_stopped(stopped, options) {
         return Ok(());
     }
     start(&service)
+}
+
+fn target() -> windows::core::Result<(PathBuf, Handle)> {
+    let folder = folder().ok_or(ERROR_INVALID_PARAMETER)?;
+    let manager = manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
+    Ok((folder, manager))
+}
+
+/// Stops an older service, because its program cannot be replaced while it runs. Returns what the user chose for it, and
+/// whether it was stopped already.
+fn retire(manager: &Handle) -> windows::core::Result<(Option<Options>, bool)> {
+    let Ok(older) = open(manager, SERVICE_ALL_ACCESS) else {
+        return Ok((None, false));
+    };
+    let stopped = status(&older)?.dwCurrentState == SERVICE_STOPPED;
+    stop(&older)?;
+    Ok((chosen(&older), stopped))
+}
+
+fn replace(
+    manager: &Handle,
+    folder: &Path,
+    user: &str,
+    options: Options,
+    forget: bool,
+) -> windows::core::Result<Handle> {
+    prepare(folder, user, forget)?;
+    let service = register(manager, &folder.join(PROGRAM), user, options)?;
+    configure(&service, options.automatic)?;
+    Ok(service)
+}
+
+fn prepare(folder: &Path, user: &str, forget: bool) -> windows::core::Result<()> {
+    if forget {
+        gone(fs::remove_dir_all(folder.join("history")))?;
+    }
+    place(folder, PROGRAMS, &format!("{HISTORY}{user})"))
+}
+
+/// Other options do not start a service that was stopped. A repair, which has none, starts it in any case.
+fn stays_stopped(stopped: bool, options: Option<Options>) -> bool {
+    stopped && options.is_some()
 }
 
 /// Makes the folders and puts a copy of this program there.
@@ -545,6 +578,8 @@ fn user() -> windows::core::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+
     use super::*;
 
     #[test]
@@ -591,6 +626,37 @@ mod tests {
         assert_eq!(read("set", &["trend-days=2"]), None);
         assert_eq!(read("remove", &[FORGET]), None);
         assert_eq!(read("format", &[]), None);
+    }
+
+    #[test]
+    fn only_other_options_leave_a_stopped_service_stopped() {
+        let options = Some(Options::default());
+        assert!(stays_stopped(true, options));
+        assert!(!stays_stopped(true, None), "a repair starts it");
+        assert!(!stays_stopped(false, options));
+        assert!(!stays_stopped(false, None));
+    }
+
+    /// The handles do not allow a change, not even for an administrator, so Windows refuses each one.
+    #[test]
+    fn a_change_that_windows_refuses_is_an_error() {
+        let manager = manager(SC_MANAGER_CONNECT).unwrap();
+        // SAFETY: the name is constant.
+        let running = unsafe { OpenServiceW(manager.0, w!("EventLog"), SERVICE_QUERY_STATUS) };
+        let running = Handle(running.unwrap());
+        assert!(is(&stop(&running).unwrap_err(), ERROR_ACCESS_DENIED));
+        assert_eq!(status(&running).unwrap().dwCurrentState, SERVICE_RUNNING);
+
+        let before = state();
+        for automatic in [true, false] {
+            let options = Options {
+                automatic,
+                ..Options::default()
+            };
+            let made = register(&manager, Path::new("C:\\none.exe"), "S-1-5-18", options);
+            assert!(is(&made.err().unwrap(), ERROR_ACCESS_DENIED));
+        }
+        assert_eq!(state(), before);
     }
 
     #[test]

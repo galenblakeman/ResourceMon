@@ -831,13 +831,7 @@ impl App {
         }
         let settings = &mut self.store.settings;
         let seconds = f64::from(settings.chart_minutes) * 60.0;
-        let live = ui.input_mut(|input| {
-            // Only while nothing else could want the key, such as an open menu or a text.
-            input.key_pressed(Key::End) || input.key_pressed(Key::Escape)
-        }) && self.review.paused()
-            && !dialog_open(ui.ctx())
-            && !ui.ctx().text_edit_focused()
-            && !egui::Popup::is_any_open(ui.ctx());
+        let live = self.review.paused() && key_for_live(ui);
         let mut toggled = ui.input_mut(|input| input.consume_shortcut(&PAUSE)) || live;
         if settings.chart_collapsed {
             // The lists follow the chosen moment without the chart too.
@@ -904,13 +898,8 @@ impl App {
         }
         let moment = selected.map_or(until, |sample| sample.elapsed);
         let clock = chart.clock(moment).unwrap_or_default();
-        let status = match (self.review.paused(), selected) {
-            (false, _) => String::new(),
-            (true, Some(_)) => tf!("Reviewing {clock}. Collection and gauges stay live.", clock),
-            (true, None) => tf!("Paused at {clock}. Select a point to review it.", clock),
-        };
-
         let paused = self.review.paused();
+        let status = review_status(paused, selected.is_some(), &clock);
         let (pause, picture): (_, Draw) = if paused {
             (tr("Resume live"), pictures::play)
         } else {
@@ -1354,6 +1343,23 @@ fn captures_menu(ui: &mut Ui, captures: &Captures, on: bool, short: bool) -> Opt
         }
     });
     open
+}
+
+/// Whether a key asks to leave the review. Only while nothing else could want it, such as an open menu or a text.
+fn key_for_live(ui: &Ui) -> bool {
+    ui.input(|input| input.key_pressed(Key::End) || input.key_pressed(Key::Escape))
+        && !dialog_open(ui.ctx())
+        && !ui.ctx().text_edit_focused()
+        && !egui::Popup::is_any_open(ui.ctx())
+}
+
+/// What is beside the button that pauses the chart. Empty while it is live.
+fn review_status(paused: bool, selected: bool, clock: &str) -> String {
+    match (paused, selected) {
+        (false, _) => String::new(),
+        (true, true) => tf!("Reviewing {clock}. Collection and gauges stay live.", clock),
+        (true, false) => tf!("Paused at {clock}. Select a point to review it.", clock),
+    }
 }
 
 /// Which resources the chart shows. `traffic` is whether it can show the network.

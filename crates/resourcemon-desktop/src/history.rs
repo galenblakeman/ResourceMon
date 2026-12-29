@@ -96,6 +96,8 @@ pub struct HistoryWindow {
     below: Below,
     /// What Windows wrote down during the recording. Read when asked for, and never saved.
     events: Option<Result<Events, String>>,
+    /// Where they are on the chart, with their names. Found once, as every sample is compared with every event.
+    event_marks: Vec<(f64, &'static str)>,
     reading: Task<Events>,
     /// The comparison of a moment, which is too much work for every frame.
     compared: Option<(f64, Resource, Compared)>,
@@ -131,6 +133,7 @@ impl HistoryWindow {
             resource: Resource::Cpu,
             below: Below::Periods,
             events: None,
+            event_marks: Vec::new(),
             reading: Task::default(),
             compared: None,
             trends,
@@ -168,6 +171,7 @@ impl HistoryWindow {
     fn restart(&mut self, chosen: Option<f64>) {
         self.compared = None;
         self.events = None;
+        self.event_marks.clear();
         self.reading = Task::default();
         if self.below == Below::Events && self.file.is_some() {
             self.below = Below::Periods;
@@ -339,6 +343,7 @@ impl HistoryWindow {
         self.file = Some((path, header.reason));
         self.restart(header.moment);
         self.events = header.events.map(Ok);
+        self.mark_events();
         self.review.focus();
     }
 
@@ -605,13 +610,8 @@ impl HistoryWindow {
                 .then(|| (sample.elapsed, answer(sample, probe)))
         });
         let mut marks: Vec<(f64, String)> = unanswered.collect();
-        if let Some(Ok(events)) = &self.events {
-            let events = events.list.iter();
-            marks.extend(events.filter_map(|event| {
-                let at = moment(&self.history, event.time)?;
-                Some((at, tr(event.kind.name()).to_owned()))
-            }));
-        }
+        let events = self.event_marks.iter();
+        marks.extend(events.map(|(at, name)| (*at, tr(name).to_owned())));
         let chart = Chart {
             history: &self.history,
             devices: &self.devices,
@@ -726,9 +726,17 @@ impl HistoryWindow {
         }
     }
 
+    fn mark_events(&mut self) {
+        let events = self.events.iter().flatten().flat_map(|events| &events.list);
+        let marks = events
+            .filter_map(|event| Some((moment(&self.history, event.time)?, event.kind.name())));
+        self.event_marks = marks.collect();
+    }
+
     fn read_events(&mut self, ctx: &Context) {
         if let Some(read) = self.reading.take() {
             self.events = Some(read);
+            self.mark_events();
         }
         let first = self.history.samples().next();
         let first = first.and_then(|sample| sample.time);
@@ -976,7 +984,6 @@ impl HistoryWindow {
     }
 }
 
-/// What an address said when a sample was taken.
 /// The reading closest to a time of the clock.
 fn moment(history: &History, time: SystemTime) -> Option<f64> {
     let apart = |sample: &SystemSample| {
@@ -1001,6 +1008,7 @@ fn line(event: &Event) -> String {
     line
 }
 
+/// What an address said when a sample was taken.
 fn answer(sample: &SystemSample, probe: ProbeReading) -> String {
     let address = tf!("Address {number}", number = probe.target);
     let when = sample.time.map(format::time).unwrap_or_default();

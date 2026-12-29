@@ -69,7 +69,8 @@ its process when rows move. Only visible rows are drawn. The files of new progra
 most 12 in a pass, so icons can follow a moment later.
 
 **Settings** are a TOML file, written to a temporary file and then renamed. A file that cannot be read is kept as
-`settings.invalid.toml` and reported in the window, and the app starts with defaults.
+`settings.invalid.toml` and reported in the window, and the app starts with defaults. If only some values are unknown,
+such as a theme of a newer version, only those get their defaults, and `settings.invalid.toml` is a copy.
 
 ## The other programs
 

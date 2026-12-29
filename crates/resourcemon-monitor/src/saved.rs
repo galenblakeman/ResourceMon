@@ -91,10 +91,8 @@ impl Saved {
     /// negative.
     pub fn detail(&self, since: SystemTime, now: SystemTime) -> Result<(History, Devices), String> {
         let reader = self.reader();
-        let background = reader.as_ref().ok().map(Reader::background).transpose()?;
-        let background = background
-            .flatten()
-            .is_some_and(|saved| saved.newest.is_some());
+        let background = reader.as_ref().ok().and_then(Reader::background);
+        let background = background.is_some_and(|saved| saved.newest.is_some());
         if !self.settings.keep_history && !background && self.file.is_none() {
             let off = "The ResourceMon app does not save detailed history. Turn on \"Keep history across \
                 restarts\" in its preferences, or use the one-minute trends.";

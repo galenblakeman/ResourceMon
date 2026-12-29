@@ -309,19 +309,7 @@ pub fn run(chosen: &Watch) -> Result<String, String> {
     let (mut monitor, file) = open(chosen, Saved::open().ok())?;
     monitor.recorder = recorder;
     let before = monitor.choices();
-    let create = || SystemCollector::new().expect("this operating system is not supported");
-    let sampler = Sampler::start(INTERVAL, create, || {}).map_err(|error| error.to_string())?;
-    // This also gives the terminal back after a panic.
-    let stopped = crate::stopped().map_err(|error| error.to_string())?;
-    let mut terminal = ratatui::try_init().map_err(|error| error.to_string())?;
-    let ended = monitor.run(&mut terminal, &sampler, || {
-        // So that the terminal and the recording are left in order.
-        if stopped.load(atomic::Ordering::Relaxed) {
-            return Err(io::Error::other("The monitor was stopped."));
-        }
-        next_event()
-    });
-    ratatui::restore();
+    let ended = show(&mut monitor);
     monitor.stop_recording();
     let file = file.filter(|_| !chosen.no_save);
     let kept = file.map_or(Ok(()), |file| remember(&file, &before, &monitor.choices()));
@@ -331,8 +319,24 @@ pub fn run(chosen: &Watch) -> Result<String, String> {
     ended.map(|()| String::new())
 }
 
+/// Measures, and has the terminal until someone quits.
+fn show(monitor: &mut Monitor) -> Result<(), String> {
+    let create = || SystemCollector::new().expect("this operating system is not supported");
+    let sampler = Sampler::start(INTERVAL, create, || {}).map_err(|error| error.to_string())?;
+    // This also gives the terminal back after a panic.
+    let stopped = crate::stopped().map_err(|error| error.to_string())?;
+    let mut terminal = ratatui::try_init().map_err(|error| error.to_string())?;
+    let ended = monitor.run(&mut terminal, &sampler, || next_event(&stopped));
+    ratatui::restore();
+    ended
+}
+
 /// Waits a moment for a key or something else that happens to the terminal.
-fn next_event() -> io::Result<Option<Event>> {
+fn next_event(stopped: &atomic::AtomicBool) -> io::Result<Option<Event>> {
+    // So that the terminal and the recording are left in order.
+    if stopped.load(atomic::Ordering::Relaxed) {
+        return Err(io::Error::other("The monitor was stopped."));
+    }
     let ready = event::poll(Duration::from_millis(100))?;
     ready.then(event::read).transpose()
 }
@@ -1159,7 +1163,9 @@ impl Monitor {
 
     /// Handles a key. Returns false to quit.
     fn key(&mut self, key: KeyEvent) -> bool {
-        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        // Windows reports AltGr as both, and many keyboards need it for letters.
+        let control = key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
         if control && key.code == KeyCode::Char('c') {
             return false;
         }
@@ -1963,12 +1969,15 @@ impl Monitor {
 fn fit(list: &List, width: usize, skip: usize) -> (Vec<(usize, usize)>, usize) {
     const NAME: usize = 18;
     let widest = |at: usize| {
-        let cells = list.rows.iter().map(|row| row.cells[at].chars().count());
+        let cells = list
+            .rows
+            .iter()
+            .map(|row| Span::raw(&*row.cells[at]).width());
         // Room for the mark of the order.
         cells
             .max()
             .unwrap_or(0)
-            .max(list.head[at].chars().count() + 1)
+            .max(Span::raw(&*list.head[at]).width() + 1)
     };
     let mut columns: Vec<(usize, usize)> =
         (0..list.head.len()).map(|at| (at, widest(at))).collect();
@@ -2108,6 +2117,12 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| monitor.draw(frame)).unwrap();
         terminal.backend().to_string()
+    }
+
+    #[test]
+    fn someone_who_stops_the_program_ends_the_monitor() {
+        let ended = next_event(&atomic::AtomicBool::new(true)).unwrap_err();
+        assert_eq!(ended.to_string(), "The monitor was stopped.");
     }
 
     #[test]
@@ -2294,6 +2309,11 @@ mod tests {
         assert_eq!(monitor.filter(), "q", "the search before");
         press(&mut monitor, "\u{1b}");
         assert_eq!(monitor.list.rows.len(), 2);
+        press(&mut monitor, "/");
+        let alt_gr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        monitor.key(KeyEvent::new(KeyCode::Char('ł'), alt_gr));
+        monitor.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+        assert_eq!(monitor.filter(), "ł");
     }
 
     #[test]

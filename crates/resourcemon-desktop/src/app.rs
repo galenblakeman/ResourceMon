@@ -158,6 +158,8 @@ pub struct App {
     compact_height: Option<f32>,
     /// Whether the compact window was last made a narrow column.
     compact_column: bool,
+    /// How much Ctrl+Plus enlarges everything. The saved sizes are those without it, because it is not saved.
+    zoom: f32,
     /// The height of the menu that holds all others there, while it is open.
     menu_height: f32,
     /// Until when sizes of the window are its old ones, after changing the view.
@@ -252,6 +254,7 @@ impl App {
             layouts: Layouts::default(),
             compact_height: None,
             compact_column: false,
+            zoom: 1.0,
             menu_height: 0.0,
             changing_until: 0.0,
             store,
@@ -269,8 +272,9 @@ impl App {
         if !compact {
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(Vec2::INFINITY));
             let title = vec2(0.0, self.title.extra(ctx));
-            let size = Vec2::from(self.store.settings.window) - title;
-            let least = Vec2::from(settings::MIN_WINDOW) - title;
+            let zoom = ctx.zoom_factor();
+            let size = Vec2::from(self.store.settings.window) / zoom - title;
+            let least = Vec2::from(settings::MIN_WINDOW) / zoom - title;
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(least));
             // Last, because `winit` asks for the present size again with a new limit, which adds the title once more.
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
@@ -297,7 +301,8 @@ impl App {
             [settings::COMPACT_COLUMN; 3]
         } else {
             let chosen = self.store.settings.compact_width;
-            [settings::MIN_WINDOW[0], settings::MAX_WINDOW, chosen]
+            let zoom = ctx.zoom_factor();
+            [settings::MIN_WINDOW[0], settings::MAX_WINDOW, chosen].map(|width| width / zoom)
         };
         let size = |width| vec2(width, height - self.title.extra(ctx));
         ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(size(least)));
@@ -321,8 +326,9 @@ impl App {
         let minimized = ctx.input(|input| input.viewport().minimized == Some(true));
         #[cfg(target_os = "linux")]
         let hidden = self.presence == Presence::Hidden;
-        // On Linux the answer comes from another program, so it is not asked for in every frame.
-        let _returned = self.follow_events(ctx, &events, minimized && self.tray.has_icon());
+        // On Linux the answer comes from another program, so it is asked for only if it matters.
+        let hides = minimized && self.store.settings.to_tray && self.presence == Presence::Shown;
+        let _returned = self.follow_events(ctx, &events, hides && self.tray.has_icon());
         #[cfg(target_os = "linux")]
         if !hidden
             && self.presence == Presence::Hidden
@@ -510,6 +516,13 @@ impl App {
 
     /// Remembers where the window is and how large.
     fn remember_place(&mut self, ctx: &egui::Context) {
+        let zoom = ctx.zoom_factor();
+        if self.zoom != zoom {
+            // The size of the window still comes with the old zoom, and the compact one needs another.
+            self.zoom = zoom;
+            self.compact_height = None;
+            return;
+        }
         ctx.input(|input| {
             if input.time < self.changing_until {
                 return;
@@ -528,15 +541,16 @@ impl App {
                     Some([corner.x, corner.y].map(|at| at.round() as i32));
             }
             // The size to restore is the one chosen by hand, not a maximized or hidden one.
+            let settings = &mut self.store.settings;
             if resized
-                && let Some(rect) = viewport.inner_rect
-                && rect.width() >= settings::MIN_WINDOW[0]
+                && !(settings.compact && self.compact_column)
+                && let Some(size) = viewport.inner_rect.map(|rect| rect.size() * zoom)
+                && size.x >= settings::MIN_WINDOW[0]
             {
-                let settings = &mut self.store.settings;
                 if settings.compact {
-                    settings.compact_width = rect.width();
-                } else if rect.height() >= settings::MIN_WINDOW[1] {
-                    settings.window = rect.size().into();
+                    settings.compact_width = size.x;
+                } else if size.y >= settings::MIN_WINDOW[1] {
+                    settings.window = size.into();
                 }
             }
         });
@@ -1296,9 +1310,8 @@ impl App {
     }
 
     fn show_tests(&mut self, ctx: &egui::Context) {
-        let interval = self.store.settings.monitoring.interval();
         if let Some(window) = &mut self.tests
-            && !window.show(ctx, self.readings.latest(), interval)
+            && !window.show(ctx, self.readings.latest())
         {
             self.tests = None;
         }
@@ -1439,6 +1452,7 @@ impl App {
         let before = &self.store.settings;
         let mut after = Settings {
             window: before.window,
+            position: before.position,
             compact: before.compact,
             compact_width: before.compact_width,
             on_top: before.on_top,
@@ -5837,6 +5851,23 @@ mod tests {
         assert!(app.about.is_some() && app.guide.open && app.hardware.is_some());
         assert!(app.history.is_some() && app.preferences.is_some());
         assert!(app.shortcuts && app.tests.is_some());
+
+        app.follow_menu(&ctx, Command::Compact);
+        app.follow_menu(&ctx, Command::Full);
+        assert!(!app.store.settings.compact);
+        app.follow_menu(&ctx, Command::Arrange);
+        assert!(app.arranging.is_some());
+        app.store.settings.chart_minutes = 10;
+        app.follow_menu(&ctx, Command::ResetLayout);
+        assert!(app.arranging.is_none() && app.store.settings.chart_minutes == 2);
+        app.follow_menu(&ctx, Command::PreviousLayout);
+        assert_eq!(app.store.settings.chart_minutes, 10);
+        app.follow_menu(&ctx, Command::ManageLayouts);
+        assert!(app.layouts.is_open());
+        let commands = told(Default::default(), |ctx| {
+            app.follow_menu(ctx, Command::Quit);
+        });
+        assert!(commands.contains(&ViewportCommand::Close));
     }
 
     #[test]
@@ -6415,6 +6446,47 @@ mod tests {
     }
 
     #[test]
+    fn a_zoom_changes_no_saved_size_and_fits_the_compact_window_again() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        let app = harness.state_mut();
+        app.store.settings.window = [900.0, 750.0];
+        let ctx = egui::Context::default();
+        ctx.set_zoom_factor(1.5);
+        let look = |app: &mut App, run: &dyn Fn(&mut App, &egui::Context)| {
+            let mut input = egui::RawInput::default();
+            let window = egui::ViewportInfo {
+                inner_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(600.0, 500.0),
+                )),
+                ..Default::default()
+            };
+            input.viewports.insert(egui::ViewportId::ROOT, window);
+            ctx.begin_pass(input);
+            run(app, &ctx);
+            let mut output = ctx.end_pass();
+            output.textures_delta.clear();
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .clone()
+        };
+        look(app, &|app, ctx| {
+            app.compact_height = Some(90.0);
+            app.store.settings.window = [1.0, 1.0];
+            app.remember_place(ctx);
+        });
+        assert_eq!(app.store.settings.window, [1.0, 1.0], "it is the old size");
+        assert_eq!(app.compact_height, None);
+        look(app, &|app, ctx| app.remember_place(ctx));
+        assert_eq!(app.store.settings.window, [900.0, 750.0]);
+        app.store.settings.compact = true;
+        app.store.settings.compact_width = 900.0;
+        let commands = look(app, &|app, ctx| app.fit_compact(ctx, 90.0, false));
+        let wide = |command: &ViewportCommand| matches!(command, ViewportCommand::InnerSize(size) if size.x == 600.0);
+        assert!(commands.iter().any(wide), "{commands:?}");
+    }
+
+    #[test]
     fn a_stopped_collector_is_reported() {
         struct Broken;
         impl Collector for Broken {
@@ -6646,6 +6718,17 @@ mod tests {
             let chart = harness.state().store.settings.chart;
             assert_eq!(Some(chart), theme.chart());
             assert_eq!(shown(chart.name()), 1, "only in the list of charts");
+            harness.get_by_label_contains("Chart of the last").focus();
+            harness.run_steps(2);
+            let mut before = chosen;
+            for key in [Key::ArrowLeft, Key::ArrowLeft, Key::Home] {
+                harness.key_press(key);
+                harness.run_steps(2);
+                let now = harness.state().review.selected().expect("a moment");
+                assert!(now < before, "{theme:?}: {key:?} from {before} to {now}");
+                before = now;
+            }
+            assert!(before < 3.0, "{theme:?}: {before}");
         }
     }
 

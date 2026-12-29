@@ -38,7 +38,8 @@ fn cut(text: &str, width: usize) -> String {
 fn table(left: usize, head: &[&str], rows: Vec<Vec<String>>) -> String {
     let head = head.iter().map(|cell| (*cell).to_owned()).collect();
     let rows: Vec<Vec<String>> = std::iter::once(head).chain(rows).collect();
-    let count = |cell: &String| cell.chars().count();
+    // Some characters take two places.
+    let count = |cell: &String| ratatui::text::Span::raw(cell).width();
     let columns = rows[0].len();
     let widths: Vec<usize> = (0..columns)
         .map(|column| {
@@ -1347,6 +1348,13 @@ mod tests {
             "N         V\na?[31m    1\nlängst  100\n"
         );
         assert_eq!(clean(&"x".repeat(50)).chars().count(), WIDTH);
+    }
+
+    #[test]
+    fn columns_line_up_after_wide_characters() {
+        let rows = [["微信", "1"], ["abcd", "2"]].map(|row| row.map(String::from).to_vec());
+        let text = table(1, &["Name", "N"], rows.to_vec());
+        assert_eq!(text, "Name  N\n微信  1\nabcd  2\n");
     }
 
     #[test]

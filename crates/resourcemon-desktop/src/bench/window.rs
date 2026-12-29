@@ -1,9 +1,6 @@
 //! The window with the tests. One runs at a time, beside the app, which goes on collecting.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Instant};
 
 use eframe::egui::{
     Align, Align2, Button, CentralPanel, Color32, ColorImage, ComboBox, Context, CornerRadius,
@@ -172,12 +169,7 @@ impl TestsWindow {
     }
 
     /// Shows the window. Returns whether it stays open.
-    pub fn show(
-        &mut self,
-        ctx: &Context,
-        sample: Option<&SystemSample>,
-        interval: Duration,
-    ) -> bool {
+    pub fn show(&mut self, ctx: &Context, sample: Option<&SystemSample>) -> bool {
         self.finish();
         let title = tr("ResourceMon Performance Tests");
         dialog::show(
@@ -200,7 +192,7 @@ impl TestsWindow {
                     }
                 }
                 if ui.input_mut(|input| input.consume_key(Default::default(), Key::F5)) {
-                    self.toggle(ui.ctx(), sample, interval);
+                    self.toggle(ui.ctx(), sample);
                 }
                 Panel::bottom("run")
                     .resizable(false)
@@ -209,7 +201,7 @@ impl TestsWindow {
                             .fill(palette.control)
                             .inner_margin(Margin::symmetric(20, 14)),
                     )
-                    .show(ui, |ui| open &= self.footer(ui, sample, interval));
+                    .show(ui, |ui| open &= self.footer(ui, sample));
                 Panel::left("pages")
                     .exact_size(210.0)
                     .resizable(false)
@@ -284,7 +276,7 @@ impl TestsWindow {
         self.picture = None;
     }
 
-    fn footer(&mut self, ui: &mut Ui, sample: Option<&SystemSample>, interval: Duration) -> bool {
+    fn footer(&mut self, ui: &mut Ui, sample: Option<&SystemSample>) -> bool {
         let mut open = true;
         if self.closing {
             let running = self.run.is_some();
@@ -320,7 +312,7 @@ impl TestsWindow {
                 };
                 let start = main_button(ui, ready, name, draw).on_hover_text("F5");
                 if start.clicked() {
-                    self.toggle(ui.ctx(), sample, interval);
+                    self.toggle(ui.ctx(), sample);
                 }
                 let outcome = self.outcomes[self.page as usize].as_ref();
                 let copy = drawn_button(ui, outcome.is_some(), tr("Copy result"), pictures::copy);
@@ -363,7 +355,7 @@ impl TestsWindow {
     }
 
     /// Starts the test of this page, or stops the one that runs.
-    fn toggle(&mut self, ctx: &Context, sample: Option<&SystemSample>, interval: Duration) {
+    fn toggle(&mut self, ctx: &Context, sample: Option<&SystemSample>) {
         if let Some(run) = &self.run {
             run.progress.stop();
             return;
@@ -386,7 +378,6 @@ impl TestsWindow {
                         limit(0).filter(|_| self.processor),
                         limit(1).filter(|_| self.adapter(sample).is_some()),
                     ],
-                    interval,
                 };
                 let feed = self.feed.clone();
                 task.start(ctx, move || Ok(stress::run(&shared, &setup, &feed)));

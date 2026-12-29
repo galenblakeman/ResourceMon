@@ -78,6 +78,8 @@ pub enum Event {
     Record(u64),
     /// The file name of the incident that was recorded.
     Recorded(String),
+    /// What the answer has read and used so far, just before that is sent.
+    Used(Vec<Reading>, Tokens, u32),
     Done(Box<Answer>),
     Failed(String),
 }
@@ -260,6 +262,10 @@ impl Thread {
             // Reading can take a while, and nothing may be sent once the user has stopped it.
             if self.stop.load(Ordering::Relaxed) {
                 return Err(tr("Stopped.").into());
+            }
+            if answer.requests > 0 {
+                let readings = answer.readings.clone();
+                self.tell(Event::Used(readings, answer.tokens, answer.requests));
             }
             answer.requests += 1;
             let may_call = answer.requests < MAX_ROUNDS && answer.readings.len() < MAX_READINGS;

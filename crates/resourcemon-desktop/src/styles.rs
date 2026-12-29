@@ -13,6 +13,7 @@ use crate::{
     gallery::{self, Card, Outcome},
     gauges,
     lang::tr,
+    preferences::design_of,
     resources::Devices,
     settings::{Gauges, Settings},
     tf, theme,
@@ -106,9 +107,7 @@ impl Styles {
         draft: &Settings,
         example: &Example<'_>,
     ) -> Option<Outcome<Gauges>> {
-        let own = theme::finish(draft.theme, ui.visuals().dark_mode)
-            .design
-            .gauges;
+        let own = design_of(ui, draft.theme).gauges;
         // What a gauge has that no style was chosen for.
         let general = match self.of {
             Some(_) => draft.gauges.or(own),

@@ -145,6 +145,7 @@ impl Database {
         };
         match Self::connect(path) {
             Err(Unusable::Damaged) => {
+                // shortcut: only the last damaged file is kept, number them if someone needs older ones.
                 let aside = path.with_extension("invalid.db");
                 set_aside(path, &aside).map_err(|error| error.to_string())?;
                 Ok((Self::connect(path).map_err(text)?, Some(aside)))
@@ -217,7 +218,12 @@ impl Database {
             // Nobody has it open. SQLite would now create files beside it, which not everyone may.
             opened = open(&unchanging(path), flags | OpenFlags::SQLITE_OPEN_URI);
         }
-        match opened.map_err(|error| error.to_string())? {
+        let text = |error: rusqlite::Error| match error.sqlite_error_code() {
+            // Its own text has the path, which can name the user, and MCP answers must not.
+            Some(ErrorCode::CannotOpen) => "the file cannot be opened".into(),
+            _ => error.to_string(),
+        };
+        match opened.map_err(text)? {
             // An app that was not started since an update leaves an older one.
             (database, 1..=VERSION) => Ok(database),
             (_, version) => Err(format!("it has version {version}, not {VERSION}")),
@@ -729,6 +735,15 @@ mod tests {
             let bytes = fs::read(file.unwrap().path()).unwrap();
             assert!(!bytes.windows(14).any(|part| part == b"secret-program"));
         }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_is_not_named() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("history.db");
+        std::fs::create_dir(&path).unwrap();
+        let error = Database::open_to_read(&path).err().unwrap();
+        assert_eq!(error, "the file cannot be opened");
     }
 
     #[test]

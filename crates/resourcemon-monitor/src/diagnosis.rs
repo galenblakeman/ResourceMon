@@ -536,7 +536,7 @@ fn by_minutes(trends: &[(Metric, Vec<Trend>)], at: i64) -> Result<Value, String>
         }
     }
     if findings.is_empty() {
-        return Err("Nothing was recorded then. The app keeps seven days while it runs.".into());
+        return Err("Nothing was recorded then. The app records only while it runs, and keeps as many days as its preferences say.".into());
     }
     let mut value = answer(
         "one-minute trends, which have no programs",

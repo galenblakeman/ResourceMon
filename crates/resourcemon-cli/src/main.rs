@@ -836,7 +836,7 @@ fn incidents(folder: Option<&Path>) -> Result<Value, String> {
 fn import(file: &Path) -> Result<Value, String> {
     let path = captures::import(file, &Saved::open()?.captures())?;
     // Not in the answer, because the folder can name the user.
-    eprintln!("Saved {}", path.display());
+    tell(format_args!("Saved {}", path.display()));
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     Ok(report::now(serde_json::json!({ "file": name })))
 }
@@ -861,7 +861,7 @@ fn record(file: Option<&Path>, seconds: u32, measure: usize) -> Result<Value, St
         &path,
         resourcemon_collectors::events,
     )?;
-    eprintln!("Saved {}", path.display());
+    tell(format_args!("Saved {}", path.display()));
     Ok(report::now(value))
 }
 
@@ -1061,6 +1061,11 @@ fn sample(seconds: u32, pid: Option<u32>) -> Result<Value, String> {
     Ok(report::now(value))
 }
 
+/// Says what happens beside the answer. Nobody may be reading any more, which must not end the program as `eprintln` would.
+fn tell(text: impl std::fmt::Display) {
+    let _ = writeln!(io::stderr(), "{text}");
+}
+
 fn capture(chosen: &Capture) -> Result<Value, String> {
     let settings = Saved::open().map_or_else(|_| Monitoring::default(), |saved| saved.settings);
     let (metric, program, addresses) = (&chosen.metric, &chosen.program, settings.probed());
@@ -1083,10 +1088,10 @@ fn capture(chosen: &Capture) -> Result<Value, String> {
     let (mut told, mut noticed) = (0, 0);
     // The status tells only the last few captures.
     let mut problem = None;
-    eprintln!(
+    tell(format_args!(
         "Watching. Incidents go to {}. Ctrl+C stops and saves what there is.",
         folder.display()
-    );
+    ));
     let (recent, _) = collect(u32::MAX, |recent, _| {
         if let Some(watch) = watch.take() {
             return recent.start_watch(watch).is_ok();
@@ -1099,7 +1104,7 @@ fn capture(chosen: &Capture) -> Result<Value, String> {
         if seen > noticed {
             noticed = seen;
             let reason = status["captures"][0]["reason"].as_str();
-            eprintln!("{}", text::clean(reason.unwrap_or("Noticed")));
+            tell(text::clean(reason.unwrap_or("Noticed")));
         }
         let mut captures = status["captures"].as_array().into_iter().flatten();
         let failed = captures.find_map(|capture| capture["problem"].as_str());
@@ -1107,12 +1112,8 @@ fn capture(chosen: &Capture) -> Result<Value, String> {
         let saved = status["saved"].as_u64().unwrap_or(0);
         if saved > told {
             told = saved;
-            eprintln!(
-                "Saved {}",
-                status["captures"][0]["file"]
-                    .as_str()
-                    .unwrap_or("an incident")
-            );
+            let file = status["captures"][0]["file"].as_str();
+            tell(format_args!("Saved {}", file.unwrap_or("an incident")));
         }
         recent.is_watching()
     })?;
@@ -1189,7 +1190,7 @@ fn slowness(
     file: Option<&Path>,
     now: SystemTime,
 ) -> Result<Value, String> {
-    if !app.is_empty() {
+    if !app.trim().is_empty() {
         return Err(
             "--app is only for freeze and crash. For a slow app use processes --filter.".into(),
         );
@@ -1219,7 +1220,7 @@ fn failures(
     let events = events_between(since, until)?;
     let resources = |moment| match moment {
         // A freeze that goes on is not in the logs yet.
-        _ if freezes && at.is_none() && app.is_empty() => slowness(app, None, None, now),
+        _ if freezes && at.is_none() && app.trim().is_empty() => slowness(app, None, None, now),
         Some(moment) => diagnosis::past(&Saved::open()?, moment, now),
         None => Err("There is no moment to look at.".into()),
     };

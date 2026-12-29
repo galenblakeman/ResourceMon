@@ -159,20 +159,7 @@ fn selection_mark(painter: &Painter, rect: Rect, finish: Theme, palette: &Palett
                 Stroke::NONE,
             ));
         }
-        Theme::EventHorizon => {
-            for side in [-1.0, 1.0] {
-                let x = middle + side * (rect.width() * 0.5 - 4.0);
-                for (offset, height, ink) in [(0.0, 3.0, color(179, 164, 235)), (3.0, 5.0, accent)]
-                {
-                    let at = pos2(x - offset * side, rect.center().y);
-                    line(
-                        [at - vec2(side, height), at + vec2(side, height)],
-                        1.25,
-                        ink,
-                    );
-                }
-            }
-        }
+        Theme::EventHorizon => side_brackets(painter, rect, accent),
         Theme::Evergreen => {
             painter.hline(ends, y, Stroke::new(1.2, accent));
         }
@@ -223,25 +210,7 @@ fn selection_mark(painter: &Painter, rect: Rect, finish: Theme, palette: &Palett
             ];
             painter.add(Shape::line(points, Stroke::new(1.4, accent)));
         }
-        Theme::PolarVector | Theme::Slate => {
-            for key in 0..3_u8 {
-                let (at, ink) = if finish == Theme::PolarVector {
-                    (
-                        pos2(
-                            rect.right() - 6.0,
-                            rect.center().y + 4.5 * (f32::from(key) - 1.0),
-                        ),
-                        color(196, 229, 255),
-                    )
-                } else {
-                    (
-                        pos2(middle + 6.0 * (f32::from(key) - 1.0), y),
-                        color(226, 211, 255),
-                    )
-                };
-                painter.rect_filled(Rect::from_center_size(at, vec2(4.0, 2.5)), 0.5, ink);
-            }
-        }
+        Theme::PolarVector | Theme::Slate => three_keys(painter, rect, finish),
         Theme::Porcelain => {
             painter.rect_stroke(
                 rect.shrink(2.0),
@@ -269,19 +238,7 @@ fn selection_mark(painter: &Painter, rect: Rect, finish: Theme, palette: &Palett
                 Color32::WHITE,
             );
         }
-        Theme::Singularity => {
-            let radius = rect.width() * 0.5 - 4.0;
-            for phase in [0.0, std::f32::consts::PI] {
-                let points = (0..=8_u8)
-                    .map(|step| {
-                        let angle = phase + (f32::from(step) - 4.0) * 0.14;
-                        let (sin, cos) = angle.sin_cos();
-                        rect.center() + vec2(radius * cos, 6.0 * sin - 5.0 * cos)
-                    })
-                    .collect();
-                painter.add(Shape::line(points, Stroke::new(1.4, accent)));
-            }
-        }
+        Theme::Singularity => two_arcs(painter, rect, accent),
         Theme::Wildberry => {
             let count = ((rect.width() - 19.0) / 4.5) as usize;
             for tick in 0..=count {
@@ -292,6 +249,58 @@ fn selection_mark(painter: &Painter, rect: Rect, finish: Theme, palette: &Palett
             }
         }
         _ => {}
+    }
+}
+
+/// Beside each other in Slate, and above each other in Polar Vector.
+fn three_keys(painter: &Painter, rect: Rect, finish: Theme) {
+    for key in 0..3_u8 {
+        let (at, ink) = if finish == Theme::PolarVector {
+            (
+                pos2(
+                    rect.right() - 6.0,
+                    rect.center().y + 4.5 * (f32::from(key) - 1.0),
+                ),
+                color(196, 229, 255),
+            )
+        } else {
+            (
+                pos2(
+                    rect.center().x + 6.0 * (f32::from(key) - 1.0),
+                    rect.bottom() - 3.5,
+                ),
+                color(226, 211, 255),
+            )
+        };
+        painter.rect_filled(Rect::from_center_size(at, vec2(4.0, 2.5)), 0.5, ink);
+    }
+}
+
+fn two_arcs(painter: &Painter, rect: Rect, accent: Color32) {
+    let radius = rect.width() * 0.5 - 4.0;
+    for phase in [0.0, std::f32::consts::PI] {
+        let points = (0..=8_u8)
+            .map(|step| {
+                let angle = phase + (f32::from(step) - 4.0) * 0.14;
+                let (sin, cos) = angle.sin_cos();
+                rect.center() + vec2(radius * cos, 6.0 * sin - 5.0 * cos)
+            })
+            .collect();
+        painter.add(Shape::line(points, Stroke::new(1.4, accent)));
+    }
+}
+
+fn side_brackets(painter: &Painter, rect: Rect, accent: Color32) {
+    let middle = rect.center().x;
+    for side in [-1.0, 1.0] {
+        let x = middle + side * (rect.width() * 0.5 - 4.0);
+        for (offset, height, ink) in [(0.0, 3.0, color(179, 164, 235)), (3.0, 5.0, accent)] {
+            let at = pos2(x - offset * side, rect.center().y);
+            painter.line_segment(
+                [at - vec2(side, height), at + vec2(side, height)],
+                Stroke::new(1.25, ink),
+            );
+        }
     }
 }
 

@@ -323,6 +323,7 @@ impl App {
         layout.put(settings);
         // It may be from a larger screen.
         if let Some(screen) = ctx.input(|input| input.viewport().monitor_size) {
+            let screen = screen * ctx.zoom_factor();
             settings.window[0] = settings.window[0].min(screen.x);
             settings.window[1] = settings.window[1].min(screen.y);
             settings.compact_width = settings.compact_width.min(screen.x);
@@ -330,8 +331,11 @@ impl App {
         *settings = std::mem::take(settings).sanitized();
         let mut now = SavedLayout::of(before.name.clone(), settings);
         now.theme = layout.theme;
-        if (now.compact, now.window, now.compact_width)
-            != (before.compact, before.window, before.compact_width)
+        // The size of a maximized window is not in the settings.
+        let maximized = ctx.input(|input| input.viewport().maximized == Some(true));
+        if maximized
+            || (now.compact, now.window, now.compact_width)
+                != (before.compact, before.window, before.compact_width)
         {
             self.set_compact(ctx, layout.compact);
         }

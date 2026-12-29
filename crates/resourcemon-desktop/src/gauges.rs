@@ -3418,7 +3418,8 @@ fn intervals(width: f32, seconds: f64, interval: f64) -> usize {
 /// The highest value in each interval, oldest first, and the latest of the highest bars.
 ///
 /// Bars cover fixed intervals of time, so a sample stays in its bar as time passes. One extra bar holds the oldest
-/// part of the history while the newest one fills.
+/// part of the history while the newest one fills. A reading stands for the time since the one before it, so a slow
+/// interval leaves no bars empty, and time without readings does.
 fn bars(
     history: &History,
     seconds: f64,
@@ -3430,14 +3431,21 @@ fn bars(
     let width = seconds / intervals as f64;
     let now = history.latest().map_or(0.0, |sample| sample.elapsed);
     let newest = (now / width).floor();
-    for sample in history.between(now - seconds, now) {
-        let age = (newest - (sample.elapsed / width).floor()) as usize;
-        let (Some(value), Some(bar)) = (metric(sample), intervals.checked_sub(age)) else {
-            continue;
-        };
-        bars[bar] = Some(value.max(bars[bar].unwrap_or(0.0)));
-        if peak.is_none_or(|(_, highest)| value >= highest) {
-            peak = Some((bar, value));
+    let place = |at: f64| intervals.checked_sub((newest - (at / width).floor()) as usize);
+    for run in history.runs(now - seconds, now, 0.0, metric) {
+        let mut before = None;
+        for [at, value] in run {
+            // A run also has a reading before the span.
+            if let Some(bar) = place(at).filter(|_| at >= now - seconds) {
+                let first = before.map_or(bar, |before| place(before).map_or(0, |bar| bar + 1));
+                for level in &mut bars[first.min(bar)..=bar] {
+                    *level = Some(value.max(level.unwrap_or(0.0)));
+                }
+                if peak.is_none_or(|(_, highest)| value >= highest) {
+                    peak = Some((bar, value));
+                }
+            }
+            before = Some(at);
         }
     }
     (bars, peak.map(|(bar, _)| bar))
@@ -3484,6 +3492,23 @@ mod tests {
         assert_eq!(peak, Some(3));
         let empty = History::new(Duration::from_secs(40));
         assert_eq!(bars(&empty, 40.0, &metric, 4), (vec![None; 5], None));
+    }
+
+    #[test]
+    fn a_slow_interval_leaves_no_bars_empty() {
+        let mut history = History::new(Duration::from_secs(60));
+        for reading in 0..=12 {
+            let mut sample = SystemSample {
+                elapsed: f64::from(reading) * 5.0,
+                ..Default::default()
+            };
+            sample.cpu.total = Some(reading as f32);
+            history.push(sample, Duration::from_secs(5));
+        }
+        let metric = |sample: &SystemSample| sample.cpu.total.map(f64::from);
+        let (values, _) = bars(&history, 60.0, &metric, 24);
+        assert!(values.iter().all(Option::is_some), "{values:?}");
+        assert_eq!(values[22..], [Some(11.0), Some(12.0), Some(12.0)]);
     }
 
     #[test]

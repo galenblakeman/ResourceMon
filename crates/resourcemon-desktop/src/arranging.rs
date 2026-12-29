@@ -341,7 +341,11 @@ impl Board<'_> {
             for (width, _) in GaugeWidth::ALL {
                 let gauge = edge.gauge + after;
                 let mut gauges = gauges.clone();
-                gauges[gauge].width = width;
+                // A disk can disappear while its edge is held.
+                let Some(one) = gauges.get_mut(gauge) else {
+                    continue;
+                };
+                one.width = width;
                 let mut settings = before.clone();
                 settings.put_gauges(self.devices, gauges);
                 settle(&mut settings, self.devices, self.design);

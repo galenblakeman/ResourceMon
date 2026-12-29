@@ -17,31 +17,43 @@ const MAX_PROCESSES: usize = 8_192;
 /// Received and sent, by process ID.
 type Totals = Mutex<Counts<u32>>;
 
-pub struct Traffic(Session<Totals>);
+pub struct Traffic {
+    session: Session<Totals>,
+    /// How many events were lost until the last reading.
+    lost: u64,
+}
 
 impl Traffic {
     /// Needs administrator rights.
     pub fn start(name: &str) -> Result<Self, String> {
         let source = Source::Provider(PROVIDER, IPV4_AND_IPV6);
-        Session::start(name, &source, Totals::default()).map(Self)
+        let session = Session::start(name, &source, Totals::default())?;
+        Ok(Self { session, lost: 0 })
     }
 
     /// Asks for what is not counted yet.
     pub fn hand_over(&self) -> bool {
-        self.0.hand_over()
+        self.session.hand_over()
     }
 
     /// Bytes from the start until the last reading. `now` comes from `clock`. `None` once the counting has ended, which
-    /// another administrator can cause.
-    pub fn read(&self, now: i64) -> Option<Bytes<u32>> {
-        let totals = &self.0.counts;
+    /// another administrator can cause, and if Windows threw events away since the last reading, because then the traffic
+    /// would look too small.
+    pub fn read(&mut self, now: i64) -> Option<Bytes<u32>> {
+        if !self.session.runs() {
+            return None;
+        }
+        let lost = self.session.lost()?;
+        let before = std::mem::replace(&mut self.lost, lost);
+        let totals = &self.session.counts;
         let mut totals = totals.lock().unwrap_or_else(PoisonError::into_inner);
-        self.0.runs().then(|| totals.read(now, MAX_PROCESSES))
+        let bytes = totals.read(now, MAX_PROCESSES);
+        (lost == before).then_some(bytes)
     }
 
     /// Forgets processes that have ended.
     pub fn keep(&self, runs: impl Fn(u32) -> bool) {
-        let totals = &self.0.counts;
+        let totals = &self.session.counts;
         let mut totals = totals.lock().unwrap_or_else(PoisonError::into_inner);
         totals.keep(|pid| runs(*pid));
     }
@@ -102,7 +114,7 @@ mod tests {
     fn counting_works_or_says_why_not() {
         // Administrators get numbers, everyone else an error.
         match Traffic::start("ResourceMon test") {
-            Ok(traffic) => assert!(traffic.hand_over() && traffic.read(clock()).is_some()),
+            Ok(mut traffic) => assert!(traffic.hand_over() && traffic.read(clock()).is_some()),
             Err(error) => assert!(!error.is_empty()),
         }
     }

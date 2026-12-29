@@ -194,6 +194,7 @@ mod tests {
         ] {
             assert_eq!(of(other), None, "{other}");
         }
+        assert_eq!(super::app(), None, "the program of the tests is in no app");
     }
 
     #[test]

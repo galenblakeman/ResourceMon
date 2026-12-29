@@ -301,8 +301,8 @@ impl Captures {
         for pending in self.pending.drain(..) {
             self.notes.retain(|note| note.number != pending.number);
         }
-        for (_, thread) in self.writing.drain(..) {
-            let _ = thread.join();
+        for (number, thread) in std::mem::take(&mut self.writing) {
+            self.finish(number, thread);
         }
     }
 

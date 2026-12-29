@@ -323,10 +323,12 @@ impl Reader {
         Ok(bounds.unwrap_or_default())
     }
 
-    /// What the background service saved, if it did.
-    pub fn background(&self) -> Result<Option<Bounds>, String> {
-        let bounds = self.beside.as_ref().map(Database::bounds).transpose();
-        bounds.map_err(|error| error.to_string())
+    /// What the background service saved, if it did. It is only an addition, so a failure is not one of the app.
+    pub fn background(&self) -> Option<Bounds> {
+        let bounds = self.beside.as_ref()?.bounds();
+        bounds
+            .inspect_err(|error| tracing::warn!("background history: {error}"))
+            .ok()
     }
 }
 

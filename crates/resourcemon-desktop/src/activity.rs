@@ -1571,13 +1571,24 @@ impl ListPage {
         } else {
             ui.add(note);
         }
-        if let Some(selected) = &mut self.selected
-            && let Some(latest) = items
+        if let Some(selected) = &self.selected {
+            let mut all = items
                 .iter()
-                .flat_map(|item| std::iter::once(item).chain(&item.children))
-                .find(|item| item.key == selected.key)
-        {
-            *selected = latest.clone();
+                .flat_map(|item| std::iter::once(item).chain(&item.children));
+            let same = all.clone().find(|item| item.key == selected.key);
+            // A service that stops leaves the row of its process, and gets one of its own.
+            let same = same.or_else(|| {
+                let [service] = &*selected.services else {
+                    return None;
+                };
+                all.find(|item| matches!(&*item.services, [one] if one.name == service.name))
+            });
+            if let Some(latest) = same {
+                self.selected = Some(latest.clone());
+            } else if !items.is_empty() && !selected.services.is_empty() {
+                // It would still offer to stop a service that has stopped.
+                self.selected = None;
+            }
         }
         let mut moved = self.keyboard(ui, &shown);
         let mut event = None;
@@ -3079,6 +3090,44 @@ mod tests {
         assert_eq!(items[1].detail, format!("c{starts}"));
         assert!(note.contains("Running 2"), "{note}");
         assert_eq!(services(&all, &[], Some(STOPPED), true, None).0.len(), 1);
+    }
+
+    #[test]
+    fn the_selected_service_is_followed_when_it_stops_and_left_when_it_is_filtered_out() {
+        let make = |name: &str, state, pid| Service {
+            name: name.into(),
+            title: format!("The {name}"),
+            state,
+            pid,
+            start: None,
+            triggered: false,
+            stoppable: state == RUNNING,
+        };
+        let running = [make("a", RUNNING, Some(5)), make("b", RUNNING, Some(5))];
+        let stopped = [make("a", RUNNING, Some(5)), make("b", STOPPED, None)];
+        let page = ListPage::new("Service", &SERVICE_COLUMNS, 1).with_pins();
+        let items = |all: &[Service], state| services(all, &[], state, true, None).0;
+        let mut harness = Harness::builder()
+            .with_size(vec2(1_000.0, 500.0))
+            .build_ui_state(
+                |ui, (page, items): &mut (ListPage, Vec<Item>)| {
+                    if ui.ctx().cumulative_pass_nr() == 0 {
+                        theme::install_fonts(ui.ctx());
+                        return;
+                    }
+                    page.show(ui, items, 0, &mut Icons::default(), "");
+                },
+                (page, items(&running, None)),
+            );
+        let (page, shown) = harness.state_mut();
+        page.selected = Some(shown[0].children[1].clone());
+        *shown = items(&stopped, None);
+        harness.run_steps(3);
+        let selected = harness.state().0.selected.as_ref().unwrap();
+        assert_eq!((&*selected.key, selected.services[0].state), ("b", STOPPED));
+        harness.state_mut().1 = items(&stopped, Some(RUNNING));
+        harness.run_steps(3);
+        assert!(harness.state().0.selected.is_none());
     }
 
     #[test]

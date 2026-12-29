@@ -394,17 +394,23 @@ impl Client {
             let request = request.timeout_connect(Some(CONNECT)).build();
             let sent = request.send_json(self.body(frame, messages, may_call));
             let refused = sent.as_ref().is_ok_and(|response| response.status() == 400);
+            let refused = refused && !self.provider.is_cloud();
             // Older local servers do not know usage, and some local models no tools.
-            if refused && !self.provider.is_cloud() && !self.without_usage {
+            if refused && !self.without_usage {
                 self.without_usage = true;
-            } else if refused
-                && !self.provider.is_cloud()
-                && !self.without_tools
-                && !frame.tools.is_empty()
-            {
-                self.without_tools = true;
-            } else {
-                break self.checked(sent)?;
+                continue;
+            }
+            match self.checked(sent) {
+                // Other reasons, such as a question that is too long, are for the user.
+                Err(problem)
+                    if refused
+                        && !self.without_tools
+                        && !frame.tools.is_empty()
+                        && problem.to_lowercase().contains("tool") =>
+                {
+                    self.without_tools = true;
+                }
+                checked => break checked?,
             }
         };
         let stream = response.into_body().into_reader();
@@ -894,10 +900,15 @@ pub mod tests {
 
     #[test]
     fn a_local_server_can_refuse_usage_and_tools() {
-        let refusal = || (400, r#"{"error":{"message":"no"}}"#.to_owned());
+        let refusal = |why| (400, format!(r#"{{"error":{{"message":"{why}"}}}}"#));
         let answer =
             "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\n";
-        let (address, serving) = serve(vec![refusal(), refusal(), (200, answer.into())]);
+        let (address, serving) = serve(vec![
+            refusal("no"),
+            refusal("x does not support tools"),
+            (200, answer.into()),
+            refusal("the context is too small"),
+        ]);
         let mut client = client(Provider::Ollama, address, None);
         let tools = [Tool {
             name: "look".into(),
@@ -915,6 +926,10 @@ pub mod tests {
             .unwrap();
         assert_eq!(reply.message["content"], "Hi");
         assert!(client.without_tools);
+        client.without_tools = false;
+        let problem = client.ask(&frame, &messages, true, &stop, &mut |_| {});
+        assert!(problem.is_err_and(|problem| problem.contains("too small")));
+        assert!(!client.without_tools, "the model may have tools");
         let requests = serving.join().unwrap();
         let has = |index: usize, field: &str| requests[index].1.get(field).is_some();
         assert!(has(0, "stream_options") && has(0, "tools"));

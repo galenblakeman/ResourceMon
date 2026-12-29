@@ -863,7 +863,12 @@ where
 
     async fn diagnosis(&self, asked: Diagnose) -> Result<Value, String> {
         let freezes = match asked.symptom.as_deref().map(str::trim) {
-            None | Some("slow") if asked.app.is_some() => {
+            None | Some("slow")
+                if asked
+                    .app
+                    .as_deref()
+                    .is_some_and(|app| !app.trim().is_empty()) =>
+            {
                 return Err(
                     "app is only for freeze and crash. For a slow app use get_process_details."
                         .into(),
@@ -1106,13 +1111,14 @@ where
             }
             None => moment,
         };
-        let center = at.unwrap_or(last.elapsed);
+        let center = at.or_else(|| report::peak_at(&history, &devices, measure));
+        let center = center.unwrap_or(last.elapsed);
         let before = history.samples().filter(|sample| sample.elapsed < center);
+        let around = before.count().saturating_sub(limit / 2);
+        // The last page is full too.
+        let around = around.min(history.samples().count().saturating_sub(limit));
         let page = Page {
-            offset: asked
-                .offset
-                .unwrap_or(before.count().saturating_sub(limit / 2))
-                .min(MAX_HISTORY_SAMPLES),
+            offset: asked.offset.unwrap_or(around).min(MAX_HISTORY_SAMPLES),
             limit,
             top,
         };
@@ -1809,7 +1815,7 @@ mod tests {
         let file = folder.path().join("first.rmincident");
         let asked = json!({ "duration_seconds": 1, "metric": "memory", "file": file });
         let saved = client.call("record_incident", asked.clone()).await.unwrap();
-        assert_eq!(saved["observations"], 2);
+        assert_eq!(saved["observations"], 1);
         assert!(
             client.call("record_incident", asked).await.is_err(),
             "it exists now"
@@ -1825,7 +1831,7 @@ mod tests {
         let sample = client.call("sample_performance", sample).await.unwrap();
         assert_eq!(
             (&sample["process"]["name"], &sample["observations"]),
-            (&json!("p7"), &json!(2))
+            (&json!("p7"), &json!(1))
         );
         assert_eq!(sample["metrics"][1]["intervals"][0]["average"], 95.0);
         let history = json!({ "metric": "memory" });
@@ -1936,6 +1942,13 @@ mod tests {
             .save(&captures.join("a.rmincident"), &samples)
             .unwrap();
         let storage = Storage::open(folder.path(), None, || {});
+        let asked_for = Header {
+            moment: None,
+            ..header.clone()
+        };
+        asked_for
+            .save(&folder.path().join("b.rmincident"), &samples)
+            .unwrap();
         storage.record(header, samples);
         let trend = Trend {
             minute: milliseconds(now) / 60_000,
@@ -2034,5 +2047,11 @@ mod tests {
         let path = captures.join("a.rmincident");
         let asked = json!({ "file": path, "metric": "memory" });
         assert!(client.call("read_incident_bundle", asked).await.is_ok());
+        // Without a moment, the samples are around the peak.
+        let asked = json!({ "file": folder.path().join("b.rmincident") });
+        let incident = client.call("read_incident_bundle", asked).await.unwrap();
+        let points = incident["history"]["points"].as_array().unwrap();
+        assert_eq!(points.len(), 31);
+        assert!(points.iter().any(|point| point["value"] == 99.0));
     }
 }

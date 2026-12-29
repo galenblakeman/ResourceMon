@@ -142,7 +142,7 @@ impl Sources {
         Live {
             version: Some(env!("CARGO_PKG_VERSION").into()),
             elapsed,
-            traffic: self.traffic.as_ref().and_then(|traffic| traffic.read(now)),
+            traffic: self.traffic.as_mut().and_then(|traffic| traffic.read(now)),
             disks: self.disks.as_mut().and_then(|disks| disks.read(now)),
             processor: self.processor.as_ref().and_then(Processor::temperature),
             power: self.processor.as_mut().and_then(Processor::power),

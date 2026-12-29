@@ -12,7 +12,7 @@ use resourcemon_core::{
 
 use crate::{
     chart::{Chart, ChartKind, Review, Titles},
-    format, pictures,
+    dialog, format, pictures,
     resources::{Devices, Resource},
     theme, title,
     widgets::{Check, Draw, announced, choose, drawn_button, told_to_close},
@@ -142,7 +142,7 @@ impl PopOut {
             .with_app_id("ResourceMon")
             .with_inner_size([710.0, 450.0 + above])
             .with_min_inner_size([550.0, 360.0 + above])
-            .with_window_level(if self.on_top {
+            .with_window_level(if self.on_top || dialog::is_on_top(ctx) {
                 WindowLevel::AlwaysOnTop
             } else {
                 WindowLevel::Normal

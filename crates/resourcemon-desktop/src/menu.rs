@@ -107,124 +107,30 @@ pub struct MacMenu {
 impl MacMenu {
     /// Replaces the menus of the app, in the language of this thread. Call it on the thread of the window.
     pub fn install(layouts: &[String]) -> Result<Self> {
-        let line = PredefinedMenuItem::separator;
-        // The system shows the name of the app instead of this one.
-        let app = Submenu::with_items(
-            "ResourceMon",
-            true,
-            &[
-                &Command::About.item(tr("About ResourceMon"), None),
-                &Command::CheckForUpdates.item(tr("Check for updates"), None),
-                &line(),
-                &Command::Preferences.item(tr("Preferences…"), Some(PREFERENCES)),
-                &line(),
-                &PredefinedMenuItem::services(Some(tr("Services"))),
-                &line(),
-                &PredefinedMenuItem::hide(Some(tr("Hide ResourceMon"))),
-                &PredefinedMenuItem::hide_others(Some(tr("Hide others"))),
-                &PredefinedMenuItem::show_all(Some(tr("Show all"))),
-                &line(),
-                // Not the system's own, which would not let the app ask first.
-                &MenuItem::with_id(
-                    Command::Quit.id(),
-                    tr("Quit ResourceMon"),
-                    true,
-                    "Cmd+Q".parse().ok(),
-                ),
-            ],
-        )?;
-        let file = Submenu::with_items(
-            tr("File"),
-            true,
-            &[
-                &Command::OpenIncident.item(tr("Open incident…"), Some(OPEN)),
-                &Command::Export.item(tr("Export CSV…"), Some(EXPORT)),
-                &line(),
-                // Here too, as in MacMon. The menu of the app has the key, because only one item can.
-                &Command::Preferences.item(tr("Preferences…"), None),
-                &line(),
-                &PredefinedMenuItem::close_window(Some(tr("Close window"))),
-            ],
-        )?;
-        let full = Command::Full.check(tr("Full view"));
-        let compact = Command::Compact.check(tr("Compact view"));
-        let arrange = Command::Arrange.item(tr("Arrange gauges"), None);
-        let on_top = Command::OnTop.check(tr("Keep on top"));
-        let apply = Submenu::new(tr("Apply layout"), true);
-        for (at, name) in layouts.iter().enumerate().take(MAX_LAYOUTS) {
-            // One alone would mark the next letter as a key.
-            let name = name.replace('&', "&&");
-            apply.append(&Command::ApplyLayout(at).item(&name, Some(layouts::shortcut(at))))?;
-        }
-        if !layouts.is_empty() {
-            apply.append(&line())?;
-        }
-        let previous = Command::PreviousLayout.item(tr("Previous layout"), None);
-        apply.append(&previous)?;
-        let history = Command::History.item(tr("History"), Some(HISTORY));
-        let view = Submenu::with_items(
-            tr("View"),
-            true,
-            &[
-                &full,
-                &compact,
-                &line(),
-                &arrange,
-                &on_top,
-                &line(),
-                &Command::SaveLayout.item(tr("Save layout…"), None),
-                &apply,
-                &Command::ManageLayouts.item(tr("Manage layouts…"), None),
-                &Command::ResetLayout.item(tr("Reset layout"), None),
-                &line(),
-                &history,
-            ],
-        )?;
-        let tools = Submenu::with_items(
-            tr("Tools"),
-            true,
-            &[
-                &Command::Hardware.item(tr("Hardware Info"), Some(HARDWARE)),
-                &Command::Tests.item(tr("Performance tests"), None),
-            ],
-        )?;
-        let window = Submenu::with_items(
-            tr("Window"),
-            true,
-            &[
-                &PredefinedMenuItem::minimize(Some(tr("Minimize"))),
-                &PredefinedMenuItem::maximize(Some(tr("Zoom"))),
-            ],
-        )?;
-        let tour = Submenu::new(tr("Guided tour"), true);
-        for (topic, name) in Topic::ALL {
-            tour.append(&Command::Tour(topic).item(tr(name), None))?;
-            if topic == Topic::Basics {
-                tour.append(&line())?;
-            }
-        }
-        let help = Submenu::with_items(
-            tr("Help"),
-            true,
-            &[
-                &tour,
-                &line(),
-                &Command::Guide.item(tr("Guide"), Some(GUIDE)),
-                &Command::Shortcuts.item(tr("Keyboard shortcuts"), None),
-            ],
-        )?;
-        let menus: [&dyn IsMenuItem; 6] = [&app, &file, &view, &tools, &window, &help];
-        let menu = Menu::with_items(&menus)?;
+        let view = View::new(layouts)?;
+        let menus = [
+            app_menu(),
+            file_menu(),
+            Ok(view.menu),
+            tools_menu(),
+            window_menu(),
+            help_menu(),
+        ];
+        let menus: Vec<Submenu> = menus.into_iter().collect::<Result<_>>()?;
+        let items: Vec<&dyn IsMenuItem> = menus.iter().map(|one| one as _).collect();
+        let menu = Menu::with_items(&items)?;
         menu.init_for_nsapp();
         // The system adds the list of windows to one, and a search to the other.
-        window.set_as_windows_menu_for_nsapp();
-        help.set_as_help_menu_for_nsapp();
+        if let [.., window, help] = &*menus {
+            window.set_as_windows_menu_for_nsapp();
+            help.set_as_help_menu_for_nsapp();
+        }
         Ok(Self {
             _menu: menu,
-            full,
-            compact,
-            on_top,
-            previous,
+            full: view.full,
+            compact: view.compact,
+            on_top: view.on_top,
+            previous: view.previous,
         })
     }
 
@@ -243,6 +149,160 @@ impl MacMenu {
             }
         }
     }
+}
+
+fn app_menu() -> Result<Submenu> {
+    let line = PredefinedMenuItem::separator;
+    // The system shows the name of the app instead of this one.
+    Submenu::with_items(
+        "ResourceMon",
+        true,
+        &[
+            &Command::About.item(tr("About ResourceMon"), None),
+            &Command::CheckForUpdates.item(tr("Check for updates"), None),
+            &line(),
+            &Command::Preferences.item(tr("Preferences…"), Some(PREFERENCES)),
+            &line(),
+            &PredefinedMenuItem::services(Some(tr("Services"))),
+            &line(),
+            &PredefinedMenuItem::hide(Some(tr("Hide ResourceMon"))),
+            &PredefinedMenuItem::hide_others(Some(tr("Hide others"))),
+            &PredefinedMenuItem::show_all(Some(tr("Show all"))),
+            &line(),
+            // Not the system's own, which would not let the app ask first.
+            &MenuItem::with_id(
+                Command::Quit.id(),
+                tr("Quit ResourceMon"),
+                true,
+                "Cmd+Q".parse().ok(),
+            ),
+        ],
+    )
+}
+
+fn file_menu() -> Result<Submenu> {
+    let line = PredefinedMenuItem::separator;
+    Submenu::with_items(
+        tr("File"),
+        true,
+        &[
+            &Command::OpenIncident.item(tr("Open incident…"), Some(OPEN)),
+            &Command::Export.item(tr("Export CSV…"), Some(EXPORT)),
+            &line(),
+            // Here too, as in MacMon. The menu of the app has the key, because only one item can.
+            &Command::Preferences.item(tr("Preferences…"), None),
+            &line(),
+            &PredefinedMenuItem::close_window(Some(tr("Close window"))),
+        ],
+    )
+}
+
+/// The menu View, and its items that change later.
+struct View {
+    menu: Submenu,
+    full: CheckMenuItem,
+    compact: CheckMenuItem,
+    on_top: CheckMenuItem,
+    previous: MenuItem,
+}
+
+impl View {
+    fn new(layouts: &[String]) -> Result<Self> {
+        let line = PredefinedMenuItem::separator;
+        let apply = saved_layouts(layouts)?;
+        let full = Command::Full.check(tr("Full view"));
+        let compact = Command::Compact.check(tr("Compact view"));
+        let arrange = Command::Arrange.item(tr("Arrange gauges"), None);
+        let on_top = Command::OnTop.check(tr("Keep on top"));
+        let previous = Command::PreviousLayout.item(tr("Previous layout"), None);
+        apply.append(&previous)?;
+        let history = Command::History.item(tr("History"), Some(HISTORY));
+        let menu = Submenu::with_items(
+            tr("View"),
+            true,
+            &[
+                &full,
+                &compact,
+                &line(),
+                &arrange,
+                &on_top,
+                &line(),
+                &Command::SaveLayout.item(tr("Save layout…"), None),
+                &apply,
+                &Command::ManageLayouts.item(tr("Manage layouts…"), None),
+                &Command::ResetLayout.item(tr("Reset layout"), None),
+                &line(),
+                &history,
+            ],
+        )?;
+        Ok(Self {
+            menu,
+            full,
+            compact,
+            on_top,
+            previous,
+        })
+    }
+}
+
+fn saved_layouts(layouts: &[String]) -> Result<Submenu> {
+    let menu = Submenu::new(tr("Apply layout"), true);
+    for (at, name) in layouts.iter().enumerate().take(MAX_LAYOUTS) {
+        // One alone would mark the next letter as a key.
+        let name = name.replace('&', "&&");
+        menu.append(&Command::ApplyLayout(at).item(&name, Some(layouts::shortcut(at))))?;
+    }
+    if !layouts.is_empty() {
+        menu.append(&PredefinedMenuItem::separator())?;
+    }
+    Ok(menu)
+}
+
+fn tools_menu() -> Result<Submenu> {
+    Submenu::with_items(
+        tr("Tools"),
+        true,
+        &[
+            &Command::Hardware.item(tr("Hardware Info"), Some(HARDWARE)),
+            &Command::Tests.item(tr("Performance tests"), None),
+        ],
+    )
+}
+
+fn window_menu() -> Result<Submenu> {
+    Submenu::with_items(
+        tr("Window"),
+        true,
+        &[
+            &PredefinedMenuItem::minimize(Some(tr("Minimize"))),
+            &PredefinedMenuItem::maximize(Some(tr("Zoom"))),
+        ],
+    )
+}
+
+fn tours() -> Result<Submenu> {
+    let menu = Submenu::new(tr("Guided tour"), true);
+    for (topic, name) in Topic::ALL {
+        menu.append(&Command::Tour(topic).item(tr(name), None))?;
+        if topic == Topic::Basics {
+            menu.append(&PredefinedMenuItem::separator())?;
+        }
+    }
+    Ok(menu)
+}
+
+fn help_menu() -> Result<Submenu> {
+    let line = PredefinedMenuItem::separator;
+    Submenu::with_items(
+        tr("Help"),
+        true,
+        &[
+            &tours()?,
+            &line(),
+            &Command::Guide.item(tr("Guide"), Some(GUIDE)),
+            &Command::Shortcuts.item(tr("Keyboard shortcuts"), None),
+        ],
+    )
 }
 
 #[cfg(test)]

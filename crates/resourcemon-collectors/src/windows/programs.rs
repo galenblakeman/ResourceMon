@@ -27,7 +27,7 @@ use windows::{
             QueryFullProcessImageNameW,
         },
         UI::{
-            Shell::ExtractIconExW,
+            Shell::SHDefExtractIconW,
             WindowsAndMessaging::{
                 EnumWindows, GW_OWNER, GetIconInfo, GetWindow, GetWindowTextLengthW,
                 GetWindowThreadProcessId, HICON, ICONINFO, IsHungAppWindow, IsWindowVisible,
@@ -283,9 +283,12 @@ impl VersionInfo {
 
 fn icon(path: &str) -> Option<Icon> {
     let mut handle = HICON::default();
+    let size = ICON_SIZE as u32;
+    // `ExtractIconExW` gives larger ones where Windows enlarges everything, of which only a part would be read.
     // SAFETY: the path outlives the call, which writes at most one handle.
-    unsafe { ExtractIconExW(&HSTRING::from(path), 0, Some(&mut handle), None, 1) };
-    if handle.is_invalid() {
+    let found =
+        unsafe { SHDefExtractIconW(&HSTRING::from(path), 0, 0, Some(&mut handle), None, size) };
+    if found.is_err() || handle.is_invalid() {
         return None;
     }
     // SAFETY: Windows just made this icon for this function, which owns it.

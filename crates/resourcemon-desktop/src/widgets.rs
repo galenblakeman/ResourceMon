@@ -561,51 +561,7 @@ fn dashboard_control(
             control_finishes::choice(painter, rect, palette, finish, response, selected);
             return;
         }
-        DashboardControls::Studio => {
-            let bevel = palette.control.lerp_to_gamma(palette.text, 0.37);
-            let (top, bottom) = if selected || pressed {
-                (1.5, 0.5)
-            } else {
-                (0.0, 2.5)
-            };
-            let face = Rect::from_min_max(rect.min + vec2(0.0, top), rect.max - vec2(0.0, bottom));
-            painter.rect_filled(rect, 4, bevel);
-            let fill = if selected || pressed {
-                palette.control.lerp_to_gamma(palette.selected, 0.35)
-            } else if response.hovered() {
-                palette.control.lerp_to_gamma(Color32::WHITE, 0.55)
-            } else {
-                palette.control
-            };
-            painter.rect(
-                face,
-                4,
-                fill,
-                Stroke::new(1.0, palette.edge),
-                egui::StrokeKind::Inside,
-            );
-            let inset = face.shrink2(vec2(4.0, 1.5));
-            painter.hline(
-                inset.x_range(),
-                inset.top(),
-                Stroke::new(
-                    1.0,
-                    if selected || pressed {
-                        bevel
-                    } else {
-                        Color32::WHITE
-                    },
-                ),
-            );
-            let lamp = pos2(face.center().x, face.top() + 4.5);
-            if selected {
-                let amber = Color32::from_rgb(255, 176, 56);
-                painter.circle_filled(lamp, 3.2, amber.gamma_multiply(0.38));
-                painter.circle(lamp, 1.8, amber, Stroke::new(0.8, palette.accent));
-            } else {
-                painter.circle_filled(lamp, 1.4, bevel);
-            }
-        }
+        DashboardControls::Studio => studio_control(painter, palette, rect, response, selected),
         DashboardControls::Pulse => {
             painter.rect(
                 rect,
@@ -626,60 +582,10 @@ fn dashboard_control(
             }
         }
         DashboardControls::Vector => {
-            let y = rect.center().y;
-            let left = rect.left();
-            let right = rect.right();
-            let corners = vec![
-                pos2(left, y),
-                pos2(left + 4.0, rect.top()),
-                pos2(right - 6.0, rect.top()),
-                pos2(right, y),
-                pos2(right - 6.0, rect.bottom()),
-                pos2(left + 4.0, rect.bottom()),
-            ];
-            let edge = if response.has_focus() {
-                Stroke::new(1.5, palette.text)
-            } else {
-                Stroke::new(1.0, palette.edge)
-            };
-            painter.add(Shape::convex_polygon(corners, fill, edge));
-            let cap = pictures::hexagon(pos2(right - 8.0, y), vec2(5.4, 4.5));
-            let (fill, edge) = if selected {
-                (palette.accent, palette.text)
-            } else {
-                (palette.card, palette.edge)
-            };
-            painter.add(Shape::convex_polygon(cap, fill, Stroke::new(1.0, edge)));
+            vector_control(painter, palette, rect, response, selected, fill);
             return;
         }
-        DashboardControls::Quantum => {
-            painter.rect(
-                rect,
-                palette.corners(4),
-                fill,
-                Stroke::new(1.0, palette.edge),
-                egui::StrokeKind::Inside,
-            );
-            let center = pos2(rect.left() + 9.0, rect.center().y);
-            let track = rect.shrink2(vec2(0.0, 4.0));
-            painter.vline(center.x, track.y_range(), Stroke::new(1.0, palette.edge));
-            let (fill, edge) = if selected {
-                let beam = center.y..=track.bottom();
-                for (width, color) in chart::glow(1.6, palette.accent) {
-                    painter.vline(center.x, beam.clone(), Stroke::new(width, color));
-                }
-                painter.vline(center.x, beam, Stroke::new(1.6, palette.accent));
-                painter.hline(
-                    center.x - 3.0..=center.x + 3.0,
-                    track.bottom(),
-                    Stroke::new(1.1, palette.accent),
-                );
-                (palette.accent, palette.text)
-            } else {
-                (palette.card, palette.edge)
-            };
-            painter.add(pictures::diamond(center, 3.8, fill, Stroke::new(1.0, edge)));
-        }
+        DashboardControls::Quantum => quantum_control(painter, palette, rect, selected, fill),
         DashboardControls::Orbital | DashboardControls::Helix => {
             painter.rect(
                 rect,
@@ -693,56 +599,11 @@ fn dashboard_control(
                     chart::live_edge(painter, rect.shrink2(vec2(4.0, 3.0)), palette.accent);
                 }
             } else {
-                let center = pos2(rect.left() + 11.0, rect.center().y);
-                let color = if selected {
-                    palette.accent
-                } else {
-                    palette.edge
-                };
-                for tick in 0..=6_u8 {
-                    let angle = (135.0 + 45.0 * f32::from(tick)).to_radians();
-                    let direction = vec2(angle.cos(), angle.sin());
-                    let inner = if tick % 3 == 0 { 4.0 } else { 5.0 };
-                    let ends = [center + inner * direction, center + 7.0 * direction];
-                    if selected {
-                        painter.line_segment(ends, Stroke::new(3.0, color.gamma_multiply(0.27)));
-                    }
-                    painter.line_segment(ends, Stroke::new(1.15, color));
-                }
+                helix_dial(painter, palette, rect, selected);
             }
         }
         DashboardControls::SolarStorm => {
-            if selected || response.hovered() || pressed {
-                painter.rect(
-                    rect,
-                    palette.corners(4),
-                    fill.lerp_to_gamma(palette.control, 0.45),
-                    Stroke::new(1.0, palette.edge),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            if selected {
-                let edge = rect.shrink2(vec2(8.0, 0.0));
-                let y = edge.bottom() - 3.0;
-                let mut mesh = Mesh::default();
-                for (x, color) in [
-                    (edge.left(), Color32::from_rgb(202, 138, 255)),
-                    (edge.center().x, Color32::from_rgb(141, 161, 255)),
-                    (edge.right(), Color32::from_rgb(100, 238, 202)),
-                ] {
-                    mesh.colored_vertex(pos2(x, y - 5.0), Color32::TRANSPARENT);
-                    mesh.colored_vertex(pos2(x, y - 2.0), color);
-                    mesh.colored_vertex(pos2(x, y), color);
-                }
-                // Each pair of color stops spans a soft inner edge and a bright lower edge.
-                for left in [0, 3] {
-                    for top in [left, left + 1] {
-                        mesh.add_triangle(top, top + 1, top + 3);
-                        mesh.add_triangle(top + 1, top + 3, top + 4);
-                    }
-                }
-                painter.add(mesh);
-            }
+            solar_storm_control(painter, palette, rect, response, selected, fill)
         }
         DashboardControls::Corona => {
             let corners = palette.corners(4);
@@ -766,28 +627,7 @@ fn dashboard_control(
                 egui::StrokeKind::Inside,
             );
         }
-        DashboardControls::Candy => {
-            let (fill, edge) = if selected {
-                (palette.selected, palette.accent)
-            } else if pressed || response.hovered() {
-                (palette.hover, palette.weak)
-            } else {
-                (palette.control, palette.edge)
-            };
-            painter.rect(
-                rect,
-                palette.corners(4),
-                fill,
-                Stroke::new(1.0, edge),
-                egui::StrokeKind::Inside,
-            );
-            let well = Rect::from_center_size(rect.right_center() - vec2(8.0, 0.0), vec2(8.0, 5.0));
-            let recess = fill.lerp_to_gamma(palette.text, if selected { 0.45 } else { 0.16 });
-            painter.rect_filled(well, 2.5, recess);
-            if selected {
-                painter.rect_filled(well.shrink(0.9), 2.0, Color32::from_rgb(255, 224, 102));
-            }
-        }
+        DashboardControls::Candy => candy_control(painter, palette, rect, response, selected),
     }
     if response.has_focus() {
         let inset = if palette.dashboard_controls == DashboardControls::Corona {
@@ -808,6 +648,219 @@ fn dashboard_control(
             ),
             egui::StrokeKind::Inside,
         );
+    }
+}
+
+fn studio_control(
+    painter: &egui::Painter,
+    palette: &theme::Palette,
+    rect: Rect,
+    response: &Response,
+    selected: bool,
+) {
+    let pressed = response.is_pointer_button_down_on();
+    let bevel = palette.control.lerp_to_gamma(palette.text, 0.37);
+    let (top, bottom) = if selected || pressed {
+        (1.5, 0.5)
+    } else {
+        (0.0, 2.5)
+    };
+    let face = Rect::from_min_max(rect.min + vec2(0.0, top), rect.max - vec2(0.0, bottom));
+    painter.rect_filled(rect, 4, bevel);
+    let fill = if selected || pressed {
+        palette.control.lerp_to_gamma(palette.selected, 0.35)
+    } else if response.hovered() {
+        palette.control.lerp_to_gamma(Color32::WHITE, 0.55)
+    } else {
+        palette.control
+    };
+    painter.rect(
+        face,
+        4,
+        fill,
+        Stroke::new(1.0, palette.edge),
+        egui::StrokeKind::Inside,
+    );
+    let inset = face.shrink2(vec2(4.0, 1.5));
+    painter.hline(
+        inset.x_range(),
+        inset.top(),
+        Stroke::new(
+            1.0,
+            if selected || pressed {
+                bevel
+            } else {
+                Color32::WHITE
+            },
+        ),
+    );
+    let lamp = pos2(face.center().x, face.top() + 4.5);
+    if selected {
+        let amber = Color32::from_rgb(255, 176, 56);
+        painter.circle_filled(lamp, 3.2, amber.gamma_multiply(0.38));
+        painter.circle(lamp, 1.8, amber, Stroke::new(0.8, palette.accent));
+    } else {
+        painter.circle_filled(lamp, 1.4, bevel);
+    }
+}
+
+fn vector_control(
+    painter: &egui::Painter,
+    palette: &theme::Palette,
+    rect: Rect,
+    response: &Response,
+    selected: bool,
+    fill: Color32,
+) {
+    let y = rect.center().y;
+    let left = rect.left();
+    let right = rect.right();
+    let corners = vec![
+        pos2(left, y),
+        pos2(left + 4.0, rect.top()),
+        pos2(right - 6.0, rect.top()),
+        pos2(right, y),
+        pos2(right - 6.0, rect.bottom()),
+        pos2(left + 4.0, rect.bottom()),
+    ];
+    let edge = if response.has_focus() {
+        Stroke::new(1.5, palette.text)
+    } else {
+        Stroke::new(1.0, palette.edge)
+    };
+    painter.add(Shape::convex_polygon(corners, fill, edge));
+    let cap = pictures::hexagon(pos2(right - 8.0, y), vec2(5.4, 4.5));
+    let (fill, edge) = if selected {
+        (palette.accent, palette.text)
+    } else {
+        (palette.card, palette.edge)
+    };
+    painter.add(Shape::convex_polygon(cap, fill, Stroke::new(1.0, edge)));
+}
+
+fn quantum_control(
+    painter: &egui::Painter,
+    palette: &theme::Palette,
+    rect: Rect,
+    selected: bool,
+    fill: Color32,
+) {
+    painter.rect(
+        rect,
+        palette.corners(4),
+        fill,
+        Stroke::new(1.0, palette.edge),
+        egui::StrokeKind::Inside,
+    );
+    let center = pos2(rect.left() + 9.0, rect.center().y);
+    let track = rect.shrink2(vec2(0.0, 4.0));
+    painter.vline(center.x, track.y_range(), Stroke::new(1.0, palette.edge));
+    let (fill, edge) = if selected {
+        let beam = center.y..=track.bottom();
+        for (width, color) in chart::glow(1.6, palette.accent) {
+            painter.vline(center.x, beam.clone(), Stroke::new(width, color));
+        }
+        painter.vline(center.x, beam, Stroke::new(1.6, palette.accent));
+        painter.hline(
+            center.x - 3.0..=center.x + 3.0,
+            track.bottom(),
+            Stroke::new(1.1, palette.accent),
+        );
+        (palette.accent, palette.text)
+    } else {
+        (palette.card, palette.edge)
+    };
+    painter.add(pictures::diamond(center, 3.8, fill, Stroke::new(1.0, edge)));
+}
+
+fn solar_storm_control(
+    painter: &egui::Painter,
+    palette: &theme::Palette,
+    rect: Rect,
+    response: &Response,
+    selected: bool,
+    fill: Color32,
+) {
+    let pressed = response.is_pointer_button_down_on();
+    if selected || response.hovered() || pressed {
+        painter.rect(
+            rect,
+            palette.corners(4),
+            fill.lerp_to_gamma(palette.control, 0.45),
+            Stroke::new(1.0, palette.edge),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if selected {
+        let edge = rect.shrink2(vec2(8.0, 0.0));
+        let y = edge.bottom() - 3.0;
+        let mut mesh = Mesh::default();
+        for (x, color) in [
+            (edge.left(), Color32::from_rgb(202, 138, 255)),
+            (edge.center().x, Color32::from_rgb(141, 161, 255)),
+            (edge.right(), Color32::from_rgb(100, 238, 202)),
+        ] {
+            mesh.colored_vertex(pos2(x, y - 5.0), Color32::TRANSPARENT);
+            mesh.colored_vertex(pos2(x, y - 2.0), color);
+            mesh.colored_vertex(pos2(x, y), color);
+        }
+        // Each pair of color stops spans a soft inner edge and a bright lower edge.
+        for left in [0, 3] {
+            for top in [left, left + 1] {
+                mesh.add_triangle(top, top + 1, top + 3);
+                mesh.add_triangle(top + 1, top + 3, top + 4);
+            }
+        }
+        painter.add(mesh);
+    }
+}
+
+fn candy_control(
+    painter: &egui::Painter,
+    palette: &theme::Palette,
+    rect: Rect,
+    response: &Response,
+    selected: bool,
+) {
+    let pressed = response.is_pointer_button_down_on();
+    let (fill, edge) = if selected {
+        (palette.selected, palette.accent)
+    } else if pressed || response.hovered() {
+        (palette.hover, palette.weak)
+    } else {
+        (palette.control, palette.edge)
+    };
+    painter.rect(
+        rect,
+        palette.corners(4),
+        fill,
+        Stroke::new(1.0, edge),
+        egui::StrokeKind::Inside,
+    );
+    let well = Rect::from_center_size(rect.right_center() - vec2(8.0, 0.0), vec2(8.0, 5.0));
+    let recess = fill.lerp_to_gamma(palette.text, if selected { 0.45 } else { 0.16 });
+    painter.rect_filled(well, 2.5, recess);
+    if selected {
+        painter.rect_filled(well.shrink(0.9), 2.0, Color32::from_rgb(255, 224, 102));
+    }
+}
+
+fn helix_dial(painter: &egui::Painter, palette: &theme::Palette, rect: Rect, selected: bool) {
+    let center = pos2(rect.left() + 11.0, rect.center().y);
+    let color = if selected {
+        palette.accent
+    } else {
+        palette.edge
+    };
+    for tick in 0..=6_u8 {
+        let angle = (135.0 + 45.0 * f32::from(tick)).to_radians();
+        let direction = vec2(angle.cos(), angle.sin());
+        let inner = if tick % 3 == 0 { 4.0 } else { 5.0 };
+        let ends = [center + inner * direction, center + 7.0 * direction];
+        if selected {
+            painter.line_segment(ends, Stroke::new(3.0, color.gamma_multiply(0.27)));
+        }
+        painter.line_segment(ends, Stroke::new(1.15, color));
     }
 }
 

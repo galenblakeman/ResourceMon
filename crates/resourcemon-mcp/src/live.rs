@@ -117,7 +117,8 @@ where
         work(&mut self.recent.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// Collects for some seconds, and shows every reading to `each`, with its elapsed seconds in the recent history.
+    /// Collects for some seconds, and shows every reading to `each`, with its elapsed seconds in the recent history. The
+    /// one that is there at first is about the time before, so it does not count.
     pub async fn collect(
         &self,
         seconds: u32,
@@ -126,12 +127,11 @@ where
         let mut latest = self.snapshot().await?;
         let elapsed = || self.recent(|recent| recent.history.latest().map_or(0.0, |s| s.elapsed));
         let from = elapsed();
-        each(from, &latest);
         loop {
             let to = elapsed();
             // A little less, because a reading can come early.
             if to - from >= f64::from(seconds) - 0.1 {
-                return Ok((latest, (from, to)));
+                return Ok((latest, (from.next_up(), to)));
             }
             sleep(self.interval / 4).await;
             let snapshot = self.snapshot().await?;
@@ -240,7 +240,8 @@ mod tests {
         let each = |elapsed, _: &Snapshot| seen.push(elapsed);
         let (_, (from, to)) = live.collect(1, each).await.unwrap();
         assert!(from > 2.0, "{from}");
-        assert_eq!((seen[0], seen[seen.len() - 1]), (from, to));
+        assert!(from < seen[0], "what was there at first is from before");
+        assert_eq!(seen[seen.len() - 1], to);
     }
 
     #[tokio::test]

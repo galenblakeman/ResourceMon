@@ -244,6 +244,8 @@ fn add_services(
     processes: &[ProcessSample],
     when: Option<SystemTime>,
 ) {
+    // macOS does not tell it. There the usage has all memory of the processes, which is something else.
+    let private = processes.iter().any(|process| process.private.is_some());
     for group in service_groups(services, processes, false) {
         let host = group.processes.first().map(|at| &processes[*at]);
         for service in &group.services {
@@ -262,7 +264,7 @@ fn add_services(
                 (group.services.len() > 1).to_string(),
                 host.map_or_else(String::new, |host| safe(&host.name)),
                 number(group.usage.cpu),
-                number(group.usage.memory),
+                number(group.usage.memory.filter(|_| private)),
                 number(group.usage.read),
                 number(group.usage.write),
             ]);
@@ -509,6 +511,9 @@ mod tests {
         assert_eq!(rows[1][5], "", "not known is not false");
         assert_eq!((rows[2][7], rows[2][8], rows[2][10]), ("true", "host", "7"));
         assert_eq!((rows[3][7], rows[3][8], rows[3][10]), ("false", "", ""));
+        (host.private, host.usage.memory) = (None, Some(9));
+        let text = services(&all, &[host.clone()], None);
+        assert_eq!(cells(&text)[1][10], "", "all memory is not private memory");
 
         let mut open = Connections {
             ipv4: true,

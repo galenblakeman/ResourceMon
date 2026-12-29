@@ -1,11 +1,12 @@
 //! GPUs, swap and, except on Linux, processes from `sysinfo`, which reads procfs, sysfs and NVML on Linux and the kernel
 //! and IOKit on macOS.
 
+#[cfg(any(target_os = "linux", test))]
+use std::ffi::OsStr;
 #[cfg(not(target_os = "linux"))]
 use std::sync::Arc;
 use std::{
     collections::HashMap,
-    ffi::OsStr,
     path::{Path, PathBuf},
 };
 
@@ -44,11 +45,19 @@ pub struct Platform {
     processor_time: ProcessorTime,
     #[cfg(target_os = "macos")]
     mac: Mac,
-    /// Those of the last pass. `None` for one whose file is hidden.
+    /// Those of the last pass.
     #[cfg(not(target_os = "linux"))]
-    programs: HashMap<ProcessKey, Option<Arc<Program>>>,
+    known: HashMap<ProcessKey, Known>,
     #[cfg(not(target_os = "linux"))]
     first_pass: bool,
+}
+
+#[cfg(not(target_os = "linux"))]
+struct Known {
+    /// `None` if its file is hidden.
+    program: Option<Arc<Program>>,
+    /// Processor time since it started, in milliseconds.
+    used: u64,
 }
 
 /// Not written for these systems.
@@ -181,7 +190,7 @@ impl Platform {
             #[cfg(target_os = "macos")]
             mac: Mac::new(),
             #[cfg(not(target_os = "linux"))]
-            programs: HashMap::new(),
+            known: HashMap::new(),
             #[cfg(not(target_os = "linux"))]
             first_pass: true,
         }
@@ -274,20 +283,19 @@ impl Platform {
                 .with_cpu()
                 .with_memory()
                 .with_disk_usage()
-                .with_exe(UpdateKind::OnlyIfNotSet)
+                .with_exe(UpdateKind::Always)
                 .without_tasks(),
         );
         if updated == 0 {
             return None;
         }
-        let mut before = std::mem::take(&mut self.programs);
+        let mut before = std::mem::take(&mut self.known);
         let processes = system
             .processes()
             .values()
             .map(|process| {
                 // macOS refuses to describe other users' processes, which sysinfo reports as all zero.
                 let readable = !cfg!(target_os = "macos") || process.memory() > 0;
-                let cpu = process.cpu_usage() / self.logical_processors;
                 // Starting a program reads files, so one without any is another user's, whose use is hidden.
                 let files = process.disk_usage();
                 let counted = files.total_read_bytes > 0 || files.total_written_bytes > 0;
@@ -298,26 +306,40 @@ impl Platform {
                     pid: process.pid().as_u32(),
                     started: process.start_time(),
                 };
-                let known = before.remove(&key);
-                // The first reading of a process has no time before it to compare with, and sysinfo gives zero.
-                let compared = known.is_some();
-                let program = known.flatten().or_else(|| {
-                    Some(Arc::new(Program {
-                        path: process.exe()?.to_string_lossy().into(),
-                        ..Default::default()
-                    }))
+                let known = before.remove(&key).filter(|_| readable);
+                // The share that sysinfo gives stays as it was while a process uses nothing.
+                let used = process.accumulated_cpu_time();
+                let cpu = known.as_ref().and_then(|known| {
+                    processor_share([known.used, used], seconds, self.logical_processors)
                 });
-                self.programs.insert(key, program.clone());
+                // A process can go on as another program, and sysinfo keeps the name of the first one.
+                let file = process.exe();
+                let path = file.map(|file| file.to_string_lossy());
+                let program = known
+                    .and_then(|known| known.program)
+                    .filter(|program| Some(&*program.path) == path.as_deref())
+                    .or_else(|| {
+                        Some(Arc::new(Program {
+                            path: path?.into(),
+                            ..Default::default()
+                        }))
+                    });
+                let kept = Known {
+                    program: program.clone(),
+                    used,
+                };
+                self.known.insert(key, kept);
                 ProcessSample {
                     key,
                     program,
                     parent: process.parent().map(|parent| parent.as_u32()),
-                    name: whole_name(process.name(), process.exe())
+                    name: file
+                        .and_then(Path::file_name)
+                        .unwrap_or(process.name())
                         .to_string_lossy()
                         .into(),
                     usage: Usage {
-                        cpu: (readable && compared && cpu.is_finite())
-                            .then(|| cpu.clamp(0.0, 100.0)),
+                        cpu,
                         memory: readable.then(|| process.memory()),
                         read: rate(files.read_bytes),
                         write: rate(files.written_bytes),
@@ -356,7 +378,16 @@ impl Platform {
     }
 }
 
+/// In percent of all processors, from the processor time of a process before and now, in milliseconds.
+#[cfg(any(not(target_os = "linux"), test))]
+fn processor_share([before, now]: [u64; 2], seconds: f64, processors: f32) -> Option<f32> {
+    let used = now.checked_sub(before)? as f64 / 1_000.0;
+    let share = 100.0 * used / (seconds * f64::from(processors));
+    share.is_finite().then(|| share.min(100.0) as f32)
+}
+
 /// The kernel of Linux cuts names after 15 bytes. The file has the rest, unless it is hidden or runs a script.
+#[cfg(any(target_os = "linux", test))]
 pub fn whole_name<'a>(name: &'a OsStr, file: Option<&'a Path>) -> &'a OsStr {
     let start = name.as_encoded_bytes();
     file.and_then(Path::file_name)
@@ -451,6 +482,15 @@ fn sockets_of(process: &Path) -> impl Iterator<Item = u64> + use<> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_that_uses_no_processor_time_has_no_share_of_it() {
+        assert_eq!(processor_share([500, 1_500], 1.0, 4.0), Some(25.0));
+        assert_eq!(processor_share([1_500, 1_500], 1.0, 4.0), Some(0.0));
+        assert_eq!(processor_share([0, 9_000], 1.0, 4.0), Some(100.0));
+        assert_eq!(processor_share([1_500, 500], 1.0, 4.0), None);
+        assert_eq!(processor_share([500, 1_500], 0.0, 4.0), None);
+    }
 
     #[test]
     fn cut_names_are_completed_from_the_file() {

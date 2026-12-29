@@ -324,7 +324,8 @@ mod tests {
         Win32::{
             System::LibraryLoader::GetModuleHandleW,
             UI::WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, SendMessageW, WS_OVERLAPPEDWINDOW,
+                CreateWindowExW, DestroyWindow, MSG, PM_REMOVE, PeekMessageW, SendMessageW,
+                WS_OVERLAPPEDWINDOW,
             },
         },
         core::w,
@@ -420,6 +421,27 @@ mod tests {
         assert_eq!(bar.hot(), Some((TitleButton::Close, true)));
         send(WM_NCMOUSELEAVE, 0, 0, 0);
         assert_eq!(bar.hot(), None);
+
+        // What the window is asked for when a button is let go. Taking the message keeps it from being done.
+        let asked = || {
+            let mut message = MSG::default();
+            let (kind, take) = (WM_SYSCOMMAND, PM_REMOVE);
+            // SAFETY: the window belongs to this thread, and the message outlives the call.
+            let found = unsafe { PeekMessageW(&mut message, Some(window), kind, kind, take) };
+            found.as_bool().then_some(message.wParam.0 as u32)
+        };
+        for (button, command) in [
+            (HTMINBUTTON, SC_MINIMIZE),
+            (HTMAXBUTTON, SC_MAXIMIZE),
+            (HTCLOSE, SC_CLOSE),
+        ] {
+            send(WM_NCLBUTTONDOWN, button as usize, close, 20);
+            send(WM_NCLBUTTONUP, button as usize, close, 20);
+            assert_eq!(asked(), Some(command));
+        }
+        send(WM_NCLBUTTONDOWN, HTCLOSE as usize, close, 20);
+        send(WM_NCLBUTTONUP, HTMINBUTTON as usize, close, 20);
+        assert_eq!(asked(), None, "it was let go over another button");
 
         send(WM_NCRBUTTONDOWN, HTCAPTION as usize, 250, 20);
         assert_eq!(bar.take_right_click(), None);

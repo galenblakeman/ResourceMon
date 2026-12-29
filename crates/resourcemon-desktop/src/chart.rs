@@ -15,6 +15,7 @@ use eframe::egui::{
 use resourcemon_core::{
     App, History, Moment, Protocol, SortKey, SystemSample, Traffic, by_program,
 };
+use resourcemon_monitor::reading::Reading;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -591,7 +592,9 @@ impl<'a> Chart<'a> {
             }
             plot.painter.circle_filled(pos2(x, y), 3.0, color);
             let name = self.devices.name(resource);
-            let text = format!("{name} {}", self.devices.text(resource, last));
+            // The line of the network is at the larger of its two rates.
+            let (value, _) = Reading::Whole(resource).gauge_text(self.devices, last);
+            let text = format!("{name} {value}");
             let color = self.palette.readout.of(resource);
             plot.text(pos2(x + leader, place), Align2::LEFT_CENTER, text, color);
         }
@@ -1206,6 +1209,9 @@ impl<'a> Chart<'a> {
                         return format!("{name} {}", format::temperature(celsius));
                     }
                     let mut text = format!("{name} {}", self.devices.text(*resource, sample));
+                    if *resource == Resource::Network {
+                        text += &format!(" {}", self.devices.detail(*resource, sample));
+                    }
                     if let Some(celsius) = self.focus_temperature(*resource, sample) {
                         text += &format!(", {} {celsius}", tr("Temperature"));
                     }

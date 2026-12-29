@@ -207,6 +207,16 @@ impl View {
             return nearest.map(|sample| sample.elapsed);
         }
         if response.has_focus() {
+            // Or these keys would move the focus away too.
+            let filter = egui::EventFilter {
+                horizontal_arrows: true,
+                ..Default::default()
+            };
+            ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
+            if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Home)) {
+                let first = timeline.columns().iter().flatten().next();
+                return first.map(|sample| sample.elapsed);
+            }
             let direction = ui.input_mut(|input| {
                 i8::from(input.consume_key(egui::Modifiers::NONE, Key::ArrowRight))
                     - i8::from(input.consume_key(egui::Modifiers::NONE, Key::ArrowLeft))
@@ -341,6 +351,34 @@ impl Plot<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How many shapes the picture of the instrument has, all of them inside its place.
+    fn drawn(view: View, area: Rect) -> usize {
+        let ctx = egui::Context::default();
+        let mut palette = Palette::default();
+        // Without colors nothing would count as drawn.
+        (palette.accent, palette.track) = (Color32::WHITE, Color32::GRAY);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            view.preview(ui.painter(), area, &palette);
+        });
+        output.textures_delta.clear();
+        let shapes = output
+            .shapes
+            .iter()
+            .map(|one| one.shape.visual_bounding_rect());
+        let shapes: Vec<Rect> = shapes.filter(|place| place.is_positive()).collect();
+        for place in &shapes {
+            assert!(area.contains_rect(*place), "{place:?} is outside {area:?}");
+        }
+        shapes.len()
+    }
+
+    #[test]
+    fn each_instrument_has_its_own_picture_in_the_gallery() {
+        let area = Rect::from_min_size(pos2(20.0, 30.0), vec2(160.0, 60.0));
+        assert_eq!(drawn(View::Synapse, area), 17, "a hub with eight nodes");
+        assert_eq!(drawn(View::Reactor, area), 10, "four rings between wings");
+    }
 
     #[test]
     fn motion_requires_a_visible_focused_live_view_with_activity() {

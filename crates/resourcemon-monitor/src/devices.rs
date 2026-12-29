@@ -411,7 +411,10 @@ impl Devices {
                     Row::new(tr("Latency"), latency(disk, mac)).help(tr(
                         "The average time of the requests that finished since the last reading",
                     )),
-                    Row::new(tr("Free"), format::bytes(disk.map(|disk| disk.available))),
+                    Row::new(
+                        tr("Free"),
+                        format::bytes(space(disk).map(|disk| disk.available)),
+                    ),
                 ]
             }
             Resource::Network => {
@@ -507,7 +510,10 @@ impl Devices {
                 [
                     (tr("Latency"), latency(disk, false)),
                     (tr("Queue"), text(queue.map(|queue| format!("{queue:.0}")))),
-                    (tr("Free"), format::bytes(disk.map(|disk| disk.available))),
+                    (
+                        tr("Free"),
+                        format::bytes(space(disk).map(|disk| disk.available)),
+                    ),
                 ]
             }
             Resource::Network => {
@@ -729,13 +735,24 @@ fn memory_details(memory: &MemorySample) -> Details {
     details
 }
 
+/// Only one whose size is known. An incident of WinMon can have others.
+fn space(disk: Option<&DiskSample>) -> Option<&DiskSample> {
+    disk.filter(|disk| disk.total > 0)
+}
+
 fn disk_details(disk: &DiskSample) -> Details {
     let mut details = vec![
         (tr("Volume"), disk.name.to_string()),
         (tr("Read"), format::rate(disk.read)),
         (tr("Write"), format::rate(disk.write)),
-        (tr("Free"), format::bytes(Some(disk.available))),
-        (tr("Capacity"), format::bytes(Some(disk.total))),
+        (
+            tr("Free"),
+            format::bytes(space(Some(disk)).map(|disk| disk.available)),
+        ),
+        (
+            tr("Capacity"),
+            format::bytes(space(Some(disk)).map(|disk| disk.total)),
+        ),
     ];
     if let Some(response) = disk.response_ms {
         details.push((tr("Response time"), format!("{response:.1} ms")));

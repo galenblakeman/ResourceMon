@@ -364,7 +364,9 @@ pub fn new_path(folder: &Path) -> Result<PathBuf, String> {
             "There are already {MAX_RECORDINGS} incidents in that folder."
         ));
     }
-    let name = format!("recording-{}", format::stamp(SystemTime::now()));
+    // Another program can begin one in the same second.
+    let (stamp, program) = (format::stamp(SystemTime::now()), std::process::id());
+    let name = format!("recording-{stamp}-{program}");
     let mut names = (1..100).map(|number| match number {
         1 => folder.join(format!("{name}.{EXTENSION}")),
         number => folder.join(format!("{name}-{number}.{EXTENSION}")),
@@ -374,13 +376,19 @@ pub fn new_path(folder: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| "Try again in a second.".into())
 }
 
+/// Without the folder, which can name the user.
+fn exists(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    format!("{name} exists already.")
+}
+
 /// Checks a file that someone chose for a recording.
 pub fn new_file(path: &Path) -> Result<&Path, String> {
     if path.extension().is_none_or(|ending| ending != EXTENSION) {
         return Err(format!("Incident files end with .{EXTENSION}."));
     }
     if path.exists() {
-        return Err(format!("{} exists already.", path.display()));
+        return Err(exists(path));
     }
     if path
         .parent()
@@ -402,7 +410,7 @@ pub fn save(
     events: ReadEvents,
 ) -> Result<Value, String> {
     if path.exists() {
-        return Err(format!("{} exists already.", path.display()));
+        return Err(exists(path));
     }
     let samples: Vec<SystemSample> = history.between(from, to).cloned().collect();
     let (first, last) = samples
@@ -688,6 +696,32 @@ mod tests {
     }
 
     #[test]
+    fn a_capture_that_is_being_written_when_the_watch_stops_is_told() {
+        fn slow(_: Duration, _: Duration) -> Option<resourcemon_core::Events> {
+            std::thread::sleep(Duration::from_millis(300));
+            None
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let mut recent = Recent::new(SECOND);
+        let sources = Sources {
+            events: slow,
+            ..NOTHING
+        };
+        let rule = rule("cpu", Some(80.0), 3, "", &[]).unwrap();
+        let folder = folder.path().to_owned();
+        let settings = Monitoring::default();
+        let watch = Watch::new(folder, &settings, rule, 600 * SECOND, 5, sources).unwrap();
+        recent.start_watch(watch).unwrap();
+        for second in 0..60 {
+            recent.observe(&snapshot(second, if second < 10 { 95.0 } else { 5.0 }));
+        }
+        recent.stop_watch("stopped");
+        let status = recent.watch_status();
+        assert_eq!(status["saved"], 1, "{status}");
+        assert!(status["captures"][0]["file"].is_string(), "{status}");
+    }
+
+    #[test]
     fn recordings_never_replace_a_file() {
         let folder = tempfile::tempdir().unwrap();
         let mut history = History::new(REMEMBERED);
@@ -700,7 +734,8 @@ mod tests {
         let save =
             |range, path: &Path| save(&history, range, cpu, &info, SECOND, path, NOTHING.events);
         assert_eq!(save((1.0, 3.0), &path).unwrap()["observations"], 3);
-        assert!(save((1.0, 3.0), &path).is_err());
+        let error = save((1.0, 3.0), &path).unwrap_err();
+        assert!(error.starts_with("recording-"), "no folder: {error}");
         assert!(save((9.0, 10.0), &folder.path().join("b.rmincident")).is_err());
         assert!(new_file(&path).is_err());
         assert!(new_file(&folder.path().join("b.txt")).is_err());

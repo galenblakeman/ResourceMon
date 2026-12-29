@@ -444,7 +444,8 @@ impl Palette {
         let Some(screen) = self.screen.as_ref().filter(|_| !self.has_picture()) else {
             return;
         };
-        let part = part_of(painter.ctx().content_rect(), area);
+        let window = self.frame.unwrap_or(painter.ctx().content_rect());
+        let part = part_of(window, area);
         painter.image(screen.light.id(), area, part, Color32::WHITE);
         // Whole pixels, or some lines would be thicker than others.
         let pixels = painter.ctx().pixels_per_point();

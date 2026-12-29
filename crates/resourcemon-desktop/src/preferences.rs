@@ -313,6 +313,11 @@ impl Preferences {
             ))
         } else if monitoring.has_a_disk_twice(first) {
             Some((Section::Devices, tr("Choose a different disk for each.")))
+        } else if monitoring.capture && !self.metric.is_probe() && !self.program.trim().is_empty() {
+            Some((
+                Section::Captures,
+                tr("The rule is not added yet. Choose Add, or empty the field."),
+            ))
         } else if self.ask.typing() {
             Some((
                 Section::AskAi,
@@ -448,6 +453,9 @@ impl Preferences {
                             let refused = self.check(sample);
                             self.refused = refused.map(|(_, why)| why.into());
                             if let Some((section, _)) = refused {
+                                if section == Section::Captures {
+                                    self.captures = CaptureTab::of(self.metric);
+                                }
                                 self.go(section);
                             } else if self.save_sign_in() {
                                 let settings = self.draft.clone().sanitized();
@@ -1999,7 +2007,7 @@ fn device(
 }
 
 /// What a theme changes besides colors, which is nothing where the system asks for high contrast.
-fn design_of(ui: &Ui, theme: Theme) -> &'static Design {
+pub fn design_of(ui: &Ui, theme: Theme) -> &'static Design {
     if theme::high_contrast(ui.ctx()) {
         &Design::PLAIN
     } else {
@@ -2209,9 +2217,7 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
 
 /// The style of the gauges, to choose.
 pub fn select_gauges(ui: &mut Ui, settings: &mut Settings) {
-    let own = theme::finish(settings.theme, ui.visuals().dark_mode)
-        .design
-        .gauges;
+    let own = design_of(ui, settings.theme).gauges;
     let default = tf!("{name} (theme default)", name = tr(own.name()));
     let selected = match settings.gauges {
         Gauges::Theme => default.clone(),
@@ -2380,6 +2386,11 @@ pub fn looks_as_theme(settings: &Settings) -> bool {
     settings.custom().is_none()
         && settings.palette == ChartPalette::Theme
         && settings.gauges == Gauges::Theme
+        && (settings.sync_gauges
+            || settings
+                .shown_gauges
+                .iter()
+                .all(|gauge| gauge.style == Gauges::Theme))
         && settings.gauge_side == GaugeSide::Theme
         && !settings.gauges_beside_chart
 }
@@ -2389,6 +2400,7 @@ pub fn look_as_theme(settings: &mut Settings) {
     settings.custom_palette.clear();
     settings.palette = ChartPalette::Theme;
     settings.gauges = Gauges::Theme;
+    settings.sync_gauges = true;
     settings.gauge_side = GaugeSide::Theme;
     settings.gauges_beside_chart = false;
 }
@@ -2431,6 +2443,18 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_that_is_not_added_yet_is_not_dropped() {
+        let settings = Settings::default();
+        let mut preferences = Preferences::new(&settings, None, tray::Status::Off);
+        assert_eq!(preferences.check(None), None);
+        preferences.watch(Metric::ProgramExit, "backup.exe".into());
+        let (section, _) = preferences.check(None).expect("a refusal");
+        assert!(section == Section::Captures);
+        preferences.program.clear();
+        assert_eq!(preferences.check(None), None);
+    }
+
+    #[test]
     fn a_theme_can_take_back_what_was_chosen_apart_from_it() {
         let mut settings = Settings::default();
         assert!(looks_as_theme(&settings));
@@ -2439,6 +2463,12 @@ mod tests {
         assert!(!looks_as_theme(&settings));
         look_as_theme(&mut settings);
         assert_eq!(settings, Settings::default());
+        settings.sync_gauges = false;
+        assert!(looks_as_theme(&settings), "no gauge has its own style");
+        settings.shown_gauges[0].style = Gauges::Orbit;
+        assert!(!looks_as_theme(&settings));
+        look_as_theme(&mut settings);
+        assert!(looks_as_theme(&settings));
     }
 
     #[test]

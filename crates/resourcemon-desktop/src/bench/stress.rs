@@ -20,8 +20,9 @@ use crate::{lang::tr, tf};
 
 /// Steps between two looks at the clock.
 const STEPS: u64 = 16_384;
-/// How long readings may stay away while the computer is loaded.
-const FRESH: Duration = Duration::from_secs(4);
+/// How long readings may stay away while the computer is loaded: four seconds more than the longest interval, which the
+/// user can choose during the test.
+const FRESH: Duration = Duration::from_secs(9);
 
 /// The newest reading, from the window that collects.
 #[derive(Clone, Default)]
@@ -65,8 +66,6 @@ pub struct Setup {
     pub seconds: u32,
     /// Degrees Celsius at which the test ends, for the processor and the graphics adapter.
     pub limits: [Option<f32>; 2],
-    /// Time between two readings.
-    pub interval: Duration,
 }
 
 /// When what counts begins and ends.
@@ -214,7 +213,7 @@ fn supervise<'scope>(
                 };
             });
             limits(setup.limits, [values[2], values[3]])?;
-        } else if now - seen > FRESH + setup.interval {
+        } else if now - seen > FRESH {
             let text = tr("Readings stayed away for too long, so the test ended.");
             return Err(End::Failed(text.into()));
         }
@@ -404,7 +403,6 @@ mod tests {
             work: None,
             seconds,
             limits: [None; 2],
-            interval: Duration::from_secs(1),
         }
     }
 

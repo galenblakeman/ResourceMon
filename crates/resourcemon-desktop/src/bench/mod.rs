@@ -189,7 +189,6 @@ mod tests {
             work: None,
             seconds: 26,
             limits: [None; 2],
-            interval: Duration::from_secs(1),
         };
         let (shared, readings) = (progress.clone(), feed.clone());
         let test = thread::spawn(move || stress::run(&shared, &setup, &readings));

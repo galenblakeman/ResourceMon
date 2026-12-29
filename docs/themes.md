@@ -2,7 +2,7 @@
 
 All 33 themes of ResourceMon, in the groups of "Choose a theme" in the app. Choose a picture to see it full size.
 
-[Light](#light) · [Dark](#dark) · [Glass](#glass) · [Futuristic](#futuristic) · [Space](#space) · [Retro](#retro) · [Instrument dashboards](#instrument-dashboards)
+[Light](#light) · [Dark](#dark) · [Glass](#glass) · [Futuristic](#futuristic) · [Space](#space) · [Retro](#retro) · [Instrument dashboards](#instrument-dashboards) · [Gauge styles](#gauge-styles)
 
 To use one, open Preferences, "Theme and charts" under "Appearance", and choose "Browse…". The theme System is Light or Dark, as your system is.
 The chart palettes and gauges can be combined with every theme.
@@ -179,3 +179,22 @@ The designs draw on data-driven flow, spacecraft consoles, graticules, and conto
 [Territory Studio](https://territorystudio.com/project/prometheus/) · [Cantina Creative](https://cantinacreative.com/series/falcon-winter-soldier) ·
 [NASA Mission Control](https://www.nasa.gov/johnson/history/apollo-mcc-restoration/) · [Tektronix](https://www.tek.com/en/documents/primer/oscilloscope-basics) ·
 [USGS](https://www.usgs.gov/faqs/what-a-topographic-map)
+
+## Gauge styles
+
+Choose **Chronos** or **Prism lens** in **Preferences → Appearance → Gauges**, or from a single gauge's menu. Both follow
+the active theme and work with the existing chart, gauge positions, and details. They advance with each telemetry sample.
+
+[![Chronos gauges with Midnight on Windows](images/gauge-chronos.png)](images/gauge-chronos.png)
+
+**Chronos** uses engraved scales, analog needles, hollow peak markers, and a segmented memory reserve. The outer ticks on
+the CPU dial show recent load, from oldest at lower left to latest at lower right. Separate tracks show network receive and send.
+
+[![Prism lens gauges with Porcelain on Windows](images/gauge-prism-lens.png)](images/gauge-prism-lens.png)
+
+**Prism lens** uses translucent-looking rings, a segmented memory band, and two illuminated throughput tracks. Layers and
+edge highlights use simple geometry. High contrast uses flat instrument marks in the system colors.
+
+[Windows performance measurements](benchmarks/results.md#gauge-styles)
+
+[Back to the top](#themes)

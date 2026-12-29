@@ -110,6 +110,26 @@ With motion active, Synapse and Reactor used an extra 7.73 and 6.26 ms of CPU ti
 GPU engine use increased by about 0.10 percentage points. Both stopped drawing when minimized and continued
 collecting readings. These short runs describe one Windows machine.
 
+## Gauge styles
+
+Version 8.4.0, Windows release build, Ryzen 9 9950X3D and GeForce RTX 5080. Each view ran in a separate 1100 × 640 window
+with the activity panel collapsed, a 1-second collection interval, and the 2-minute chart range. Each pair uses the
+same theme and chart.
+
+After seven seconds of warmup, 12 samples were taken around one second apart. CPU is process time per second of elapsed
+time, working set is the mean, and GPU use is the mean sum of the process's GPU engine counters. Frame counts come from
+application trace events.
+
+| View | CPU ms/s | Working set MiB | GPU engine % | Frames/s |
+| --- | ---: | ---: | ---: | ---: |
+| Midnight | 36.43 | 113.18 | 0.0631 | 1.43 |
+| Midnight with Chronos | 29.42 | 111.88 | 0.0458 | 1.31 |
+| Porcelain | 30.09 | 111.24 | 0.0618 | 1.39 |
+| Porcelain with Prism lens | 26.87 | 110.08 | 0.0379 | 1.31 |
+
+Both styles drew at the ordinary sample-driven rate. Each row is one short run on the same machine, so small differences can
+vary with the workload.
+
 ## Compared with WinMon
 
 ### Version 0.1.0

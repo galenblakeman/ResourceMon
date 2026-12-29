@@ -62,7 +62,6 @@ impl Filter {
                     | Theme::Singularity
                     | Theme::Topograph
                     | Theme::Synapse
-                    | Theme::Gravity
             ),
             Self::Space => matches!(
                 theme,
@@ -75,7 +74,6 @@ impl Filter {
                     | Theme::Orbital
                     | Theme::Singularity
                     | Theme::SolarStorm
-                    | Theme::Gravity
             ),
             Self::Retro => matches!(
                 theme,

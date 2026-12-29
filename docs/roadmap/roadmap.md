@@ -3,6 +3,11 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Chronos and Prism lens · 28 December 2026
+
+Chronos and Prism lens are individual [gauge styles](../themes.md#gauge-styles) that users can combine with their existing
+theme and charts.
+
 ## Gauges with depth · 28 December 2026
 
 Gauges that look like real instruments are shaded now, with light from the upper left as Orbit has it. They are still drawn with

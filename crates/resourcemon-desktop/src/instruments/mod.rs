@@ -1,7 +1,6 @@
 //! Instrument dashboards share the main chart's history, range and review.
 
 mod forge;
-mod gravity;
 mod radial;
 mod reactor;
 mod synapse;
@@ -31,7 +30,6 @@ pub enum View {
     Reactor,
     Forge,
     Topograph,
-    Gravity,
 }
 
 impl View {
@@ -41,7 +39,6 @@ impl View {
             DashboardControls::Finish(Theme::Reactor) => Some(Self::Reactor),
             DashboardControls::Finish(Theme::Forge) => Some(Self::Forge),
             DashboardControls::Finish(Theme::Topograph) => Some(Self::Topograph),
-            DashboardControls::Finish(Theme::Gravity) => Some(Self::Gravity),
             _ => None,
         }
     }
@@ -52,7 +49,6 @@ impl View {
             Self::Reactor => Theme::Reactor.name(),
             Self::Forge => Theme::Forge.name(),
             Self::Topograph => Theme::Topograph.name(),
-            Self::Gravity => tr("Orbital map").into(),
         }
     }
 
@@ -127,7 +123,6 @@ impl View {
                     painter.line_segment([from, from + vec2(0.0, radius * 1.28)], grid);
                 }
             }
-            Self::Gravity => gravity::preview(painter, area, palette),
         }
     }
 
@@ -165,7 +160,7 @@ impl View {
         let active = match self {
             Self::Synapse => frame.active(),
             Self::Reactor => frame.cpu.is_some_and(|cpu| cpu > 0.0),
-            Self::Forge | Self::Topograph | Self::Gravity => false,
+            Self::Forge | Self::Topograph => false,
         };
         let phase = phase(ui, settings.instrument_motion, review.paused(), active);
         // Absolute controls inside the plot must not move the dashboard's layout cursor.
@@ -185,18 +180,6 @@ impl View {
                 &timeline,
                 &mut settings.topograph_flat,
             ),
-            Self::Gravity => HistoryHit::Linear(gravity::draw(
-                panel,
-                &plot,
-                body,
-                &frame,
-                (
-                    &timeline,
-                    review.selected().and_then(|at| timeline.nearest(at)),
-                ),
-                chart.shown,
-                settings,
-            )),
         };
         let target = hit.rect();
         let response = ui.interact(

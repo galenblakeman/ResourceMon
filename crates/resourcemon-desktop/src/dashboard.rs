@@ -752,14 +752,9 @@ impl App {
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| {
                     let seconds = f64::from(settings.chart_minutes) * 60.0;
-                    let kind = if matches!(active, Some(instruments::View::Gravity)) {
-                        ChartKind::Overlay
-                    } else {
-                        settings.chart
-                    };
-                    let traffic = kind != ChartKind::Flow
+                    let traffic = settings.chart != ChartKind::Flow
                         || self.review.has_traffic(&self.readings.history, seconds);
-                    chart_options(ui, settings, &self.devices, &resources, kind, traffic);
+                    chart_options(ui, settings, &self.devices, &resources, traffic);
                 });
             if before != (kind, focus, custom) {
                 if instrument.is_some() {
@@ -1334,12 +1329,14 @@ fn chart_options(
     settings: &mut Settings,
     devices: &Devices,
     resources: &[Resource],
-    kind: ChartKind,
     traffic: bool,
 ) {
     ui.set_min_width(170.0);
     ui.label(RichText::new(tr("Resources")).strong());
-    if matches!(kind, ChartKind::LogicalProcessors | ChartKind::TopProcesses) {
+    if matches!(
+        settings.chart,
+        ChartKind::LogicalProcessors | ChartKind::TopProcesses
+    ) {
         ui.label(tr("This chart does not show separate resources."));
         return;
     }
@@ -1351,7 +1348,7 @@ fn chart_options(
     for resource in resources {
         let mut show = !hidden.contains(resource);
         // At least one stays, and the large one of Focus always does.
-        let large = kind == ChartKind::Focus && *resource == settings.chart_focus;
+        let large = settings.chart == ChartKind::Focus && *resource == settings.chart_focus;
         let changeable = !show || (shown > 1 && !large);
         let check = Check::new(&mut show, devices.name(*resource));
         if ui.add_enabled(changeable, check).changed() {

@@ -391,7 +391,7 @@ const AURORA: Design = Design {
     ..Design::PLAIN
 };
 
-pub static FINISHES: [Finish; 34] = [
+pub static FINISHES: [Finish; 33] = [
     Finish {
         theme: Theme::Light,
         palette: ChartPalette::Classic,
@@ -1646,42 +1646,6 @@ pub static FINISHES: [Finish; 34] = [
             ..Design::PLAIN
         },
     },
-    Finish {
-        theme: Theme::Gravity,
-        palette: ChartPalette::Gravity,
-        light: false,
-        surface: hex(0x101625),
-        raised: hex(0x1C2439),
-        chrome: hex(0x0A0F1C),
-        header: hex(0x161C30),
-        plot: hex(0x080D19),
-        selected: hex(0x3D3866),
-        selected_text: hex(0xF9F5FF),
-        segment: hex(0xCEC2FF),
-        segment_text: hex(0x17152B),
-        text: hex(0xF2F5FF),
-        muted: hex(0xBCC6DB),
-        line: hex(0x303C56),
-        track: hex(0x3A4765),
-        highlight: hex(0x252C44),
-        accent: Some(hex(0xD4C7FF)),
-        layers: Layers::PLAIN,
-        glass: None,
-        design: Design {
-            font: Typeface::Exo,
-            display: Typeface::Saira,
-            corners: Corners::Round,
-            gauges: Gauges::Rings,
-            arrangement: Arrangement::at(GaugeSide::Top),
-            frames: Frames::Cut,
-            alert: Some(Alert {
-                warning: hex(0xFFE986),
-                critical: hex(0xFF84AC),
-                frames: false,
-            }),
-            ..Design::PLAIN
-        },
-    },
 ];
 
 /// Colors in WinMon's order: CPU, memory, disk, network, GPU, second disk, temperature.
@@ -1702,20 +1666,7 @@ const fn same(palette: ChartPalette, name: &'static str, colors: [Color32; 7]) -
     }
 }
 
-pub static PALETTES: [Colors; 40] = [
-    same(
-        ChartPalette::Gravity,
-        mark("GRAVITY"),
-        [
-            hex(0xFFC675),
-            hex(0x78E8F2),
-            hex(0xB6C8EF),
-            hex(0x92C7FF),
-            hex(0xC0A6FF),
-            hex(0xB1ACCF),
-            hex(0xF7A8AB),
-        ],
-    ),
+pub static PALETTES: [Colors; 39] = [
     same(
         ChartPalette::Topograph,
         mark("TOPOGRAPH"),

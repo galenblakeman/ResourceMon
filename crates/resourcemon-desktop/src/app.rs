@@ -6051,7 +6051,6 @@ mod tests {
         let mut harness = harness(vec![full(1.0, Vec::new()), full(2.0, Vec::new())]);
         harness.set_pixels_per_point(2.0);
         for theme in [
-            Theme::Gravity,
             Theme::Synapse,
             Theme::Reactor,
             Theme::Forge,
@@ -6081,35 +6080,6 @@ mod tests {
         harness.get_by_label("Chart type").click();
         harness.run_steps(3);
         harness.get_by_label("TOPOGRAPH").click();
-        harness.run_steps(3);
-        assert!(harness.query_by_label("Instrument history").is_some());
-    }
-
-    #[test]
-    fn gravity_selects_an_orbital_resource_and_can_reopen_its_chart() {
-        let mut harness = harness(vec![full(1.0, vec![]), full(2.0, vec![])]);
-        let ctx = harness.ctx.clone();
-        let app = harness.state_mut();
-        let settings = Settings {
-            theme: Theme::Gravity,
-            activity_collapsed: true,
-            ..app.store.settings.clone()
-        };
-        app.apply(&ctx, settings);
-        harness.run_steps(4);
-        let memory = "Memory  25.0%";
-        harness.get_by_role_and_label(Role::Button, memory).click();
-        harness.run_steps(3);
-        let selected = harness.get_by_role_and_label(Role::Button, memory);
-        assert_eq!(selected.accesskit_node().is_selected(), Some(true));
-        harness.get_by_label("Chart type").click();
-        harness.run_steps(3);
-        harness.get_by_label("Focus: Memory").click();
-        harness.run_steps(3);
-        assert!(harness.query_by_label("Instrument history").is_none());
-        harness.get_by_label("Chart type").click();
-        harness.run_steps(3);
-        harness.get_by_label("Orbital map").click();
         harness.run_steps(3);
         assert!(harness.query_by_label("Instrument history").is_some());
     }

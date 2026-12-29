@@ -14,7 +14,9 @@ param(
     [string[]]$Themes = @('synapse', 'reactor', 'forge', 'topograph', 'quantumcolumns', 'vectorcells', 'pulseribbons', 'eventhorizon', 'orbital', 'airlock', 'helix', 'photon', 'lcars', 'phosphor', 'phosphoramber', 'singularity', 'corona', 'solarstorm', 'polarvector', 'studio84',
         'light', 'dark', 'candy', 'copper', 'crystal', 'evergreen', 'gunmetal', 'midnight', 'porcelain', 'prism', 'sapphire', 'slate', 'wildberry'),
     # Long enough to fill a chart of two minutes.
-    [int]$Warmup = 135
+    [int]$Warmup = 135,
+    [ValidateSet('chronos', 'prism-lens')]
+    [string[]]$GaugeStyles = @()
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
@@ -84,15 +86,21 @@ try {
     # ES_CONTINUOUS and ES_DISPLAY_REQUIRED keep the screen on, and moving the mouse by nothing wakes it.
     [void][Native.Window]::SetThreadExecutionState(2147483650)
     [Native.Window]::mouse_event(1, 0, 0, 0, 0)
-    foreach ($name in $Themes + 'history') {
+    foreach ($name in $Themes + $GaugeStyles + 'history') {
         # Its own folder, because saved history goes beside the settings. The list is closed: it names what runs here.
         $folder = New-Item -ItemType Directory (Join-Path $work $name)
         $env:RESOURCEMON_SETTINGS = Join-Path $folder 'settings.toml'
         # History has a copy of its own that keeps little, so that the peak it finds is from this run and not from what the
         # service recorded. The others keep more, because the chart only offers the ranges that are kept.
-        $theme, $minutes = if ($name -eq 'history') { 'helix', 2 } else { $name, 30 }
+        $theme, $gauges, $minutes = switch ($name) {
+            'history' { 'helix', 'theme', 2 }
+            'chronos' { 'midnight', 'chronos', 30 }
+            'prism-lens' { 'porcelain', 'prism', 30 }
+            default { $name, 'theme', 30 }
+        }
         Set-Content $env:RESOURCEMON_SETTINGS @"
 theme = "$theme"
+gauges = "$gauges"
 language = "en"
 gauge_side = "theme"
 window = [1100.0, 640.0]
@@ -110,7 +118,11 @@ service_offered = "$version"
     foreach ($app in $apps) {
         $windows = [Native.Window]::Of($app.Process.Id)
         if ($windows.Count -ne 1) { throw "$($app.Name) has $($windows.Count) windows instead of one." }
-        if ($app.Name -ne 'history') { Save-Window $windows[0] "theme-$($app.Name)"; continue }
+        if ($app.Name -ne 'history') {
+            $kind = if ($app.Name -in $GaugeStyles) { 'gauge' } else { 'theme' }
+            Save-Window $windows[0] "$kind-$($app.Name)"
+            continue
+        }
         [void][Native.Window]::PostMessage($windows[0], 0x100, 0x76, 0x410001) # WM_KEYDOWN, F7
         [void][Native.Window]::PostMessage($windows[0], 0x101, 0x76, 0xC0410001) # WM_KEYUP
         Start-Sleep 2

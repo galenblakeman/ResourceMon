@@ -12,7 +12,7 @@ use resourcemon_monitor::Resource;
 use crate::{
     chart, dialog,
     finishes::{FINISHES, Finish, Form, Frames, Lines},
-    gauges,
+    gauges, instruments,
     lang::tr,
     settings::{GaugeSide, GaugeWidth, Theme},
     theme::{self, Palette, lettering},
@@ -522,13 +522,17 @@ fn picture(painter: &Painter, area: Rect, finish: &Finish, palette: &Palette) {
     painter.rect_filled(plot, 0, screen.card);
     palette.paint_screen(painter, plot);
     painter.hline(plot.x_range(), plot.bottom(), line);
-    for (index, (resource, [level, _])) in (0_u8..).zip(LEVELS) {
-        lines(painter, plot.shrink(2.0), design.lines, level, index)
-            .into_iter()
-            .for_each(|(points, width, faint)| {
-                let color = screen.chart.of(resource).gamma_multiply(faint);
-                painter.add(Shape::line(points, Stroke::new(width, color)));
-            });
+    if let Some(view) = instruments::View::of(palette) {
+        view.preview(painter, plot.shrink(2.0), screen);
+    } else {
+        for (index, (resource, [level, _])) in (0_u8..).zip(LEVELS) {
+            lines(painter, plot.shrink(2.0), design.lines, level, index)
+                .into_iter()
+                .for_each(|(points, width, faint)| {
+                    let color = screen.chart.of(resource).gamma_multiply(faint);
+                    painter.add(Shape::line(points, Stroke::new(width, color)));
+                });
+        }
     }
 
     for index in 0..3_u8 {

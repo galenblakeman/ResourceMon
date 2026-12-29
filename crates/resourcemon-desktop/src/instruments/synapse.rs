@@ -122,6 +122,11 @@ fn graph(plot: &Plot<'_>, area: Rect, frame: &Frame<'_>, phase: Option<f32>) {
         );
         if let Some(value) = level.filter(|value| *value > 0.0) {
             plot.painter.circle_filled(node, 1.1 + value * 2.3, color);
+            if let Some(time) = phase.filter(|_| value >= 0.20) {
+                let at = (time * (0.45 + value * 0.45) + index as f32 * 0.17).fract();
+                plot.painter
+                    .circle_filled(lead.lerp(node, at), 1.0, colors.cpu);
+            }
         }
     }
     let radius = inner.max(13.0);

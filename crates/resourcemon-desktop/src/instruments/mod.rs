@@ -56,6 +56,76 @@ impl View {
         size.x >= 300.0 && size.y >= 115.0
     }
 
+    /// Draw the geometry of each instrument in the gallery, without preview readings.
+    pub fn preview(self, painter: &Painter, area: Rect, palette: &Palette) {
+        let center = area.center();
+        let radius = area.height() * 0.43;
+        let accent = Stroke::new(0.9, palette.accent);
+        let grid = Stroke::new(0.8, palette.track);
+        match self {
+            Self::Synapse => {
+                painter.circle_stroke(center, radius * 0.30, accent);
+                for index in 0..8 {
+                    let direction = Vec2::angled(std::f32::consts::TAU * index as f32 / 8.0);
+                    let node = center + direction * radius;
+                    painter.line_segment([center + direction * radius * 0.30, node], grid);
+                    painter.circle_filled(node, 1.1, palette.accent);
+                }
+            }
+            Self::Reactor => {
+                for factor in [0.47, 0.66, 0.84, 1.0] {
+                    painter.circle_stroke(
+                        center,
+                        radius * factor,
+                        if factor < 0.8 { accent } else { grid },
+                    );
+                }
+                for sign in [-1.0, 1.0] {
+                    let x = center.x + radius * 1.6 * sign;
+                    for offset in [-0.55, 0.0, 0.55] {
+                        painter.line_segment(
+                            [
+                                pos2(x - radius * 0.5, center.y + offset * radius),
+                                pos2(x + radius * 0.5, center.y + offset * radius),
+                            ],
+                            grid,
+                        );
+                    }
+                }
+            }
+            Self::Forge => {
+                let dial = center - vec2(radius * 1.6, 0.0);
+                painter.circle_stroke(dial, radius * 0.70, accent);
+                let grid_area = Rect::from_center_size(
+                    center + vec2(radius * 0.85, 0.0),
+                    vec2(radius * 2.6, radius * 1.5),
+                );
+                painter.rect_stroke(grid_area, 0, accent, StrokeKind::Inside);
+                for index in 1..5 {
+                    let x = grid_area.left() + grid_area.width() * index as f32 / 5.0;
+                    painter.vline(x, grid_area.y_range(), grid);
+                }
+                painter.hline(grid_area.x_range(), grid_area.center().y, grid);
+            }
+            Self::Topograph => {
+                let left = center - vec2(radius * 2.4, 0.0);
+                for row in 0..5 {
+                    let a = left + vec2(0.0, (row as f32 - 2.0) * radius * 0.32);
+                    let b = a + vec2(radius * 4.8, -radius * 0.50);
+                    painter.line_segment([a, b], accent);
+                }
+                for column in 0..9 {
+                    let from = left
+                        + vec2(
+                            column as f32 * radius * 0.60,
+                            -radius * (0.64 + column as f32 / 16.0),
+                        );
+                    painter.line_segment([from, from + vec2(0.0, radius * 1.28)], grid);
+                }
+            }
+        }
+    }
+
     pub fn show(
         self,
         ui: &mut Ui,
@@ -117,7 +187,7 @@ impl View {
             ui.scope_id().with("instrument timeline"),
             Sense::click(),
         );
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr("Chart")));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr("Instrument history")));
         if review.take_focus() {
             response.request_focus();
         }
@@ -134,12 +204,32 @@ impl View {
             .and_then(|point| hit.position(point))
             .map(|fraction| playback[0] + f64::from(fraction) * (playback[1] - playback[0]));
         let nearest = cursor.and_then(|at| timeline.nearest(at));
-        if let Some(sample) =
-            nearest.or_else(|| review.selected().and_then(|at| timeline.nearest(at)))
-        {
+        let selected = review.selected().and_then(|at| timeline.nearest(at));
+        if let Some(sample) = nearest.or(selected) {
             let fraction = timeline.position(sample.elapsed);
             hit.mark(&plot, fraction);
-            response.clone().on_hover_ui(|ui| {
+        }
+        if let Some(sample) = selected {
+            let reading = Frame::new(chart.devices, sample);
+            if area.width() >= 410.0 {
+                let cpu = format::percent(reading.cpu.map(|value| value as f32));
+                let gpu = format::percent(reading.gpu.map(|value| value as f32));
+                let time = sample.time.map(format::time).unwrap_or_default();
+                let levels = format!("{time}  {} {cpu}  {} {gpu}", tr("CPU"), tr("GPU"));
+                plot.text(
+                    area.right_top(),
+                    Align2::RIGHT_TOP,
+                    levels,
+                    11.0,
+                    palette.text,
+                );
+            }
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_description(reading.summary())
+            });
+        }
+        response.clone().on_hover_ui(|ui| {
+            if let Some(sample) = nearest {
                 if let Some(time) = sample.time {
                     ui.strong(format::time(time));
                 }
@@ -159,8 +249,12 @@ impl View {
                         }
                     });
                 }
-            });
-        }
+                ui.separator();
+            }
+            ui.label(tr(
+                "Click a sample to review it. Use Left and Right to step through history.",
+            ));
+        });
         if response.clicked() && cursor.is_some() {
             return nearest.map(|sample| sample.elapsed);
         }

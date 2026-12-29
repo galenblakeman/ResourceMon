@@ -1300,6 +1300,30 @@ mod tests {
         assert!(Theme::ALL.iter().all(|theme| names.contains(&theme.name())));
     }
 
+    #[test]
+    fn instrument_themes_and_their_display_preferences_survive_a_restart() {
+        for theme in [
+            Theme::Synapse,
+            Theme::Reactor,
+            Theme::Forge,
+            Theme::Topograph,
+        ] {
+            let (_folder, path) = folder();
+            let mut store = Store::open(Some(path.clone()));
+            store.settings.theme = theme;
+            store.settings.instrument_view = false;
+            store.settings.instrument_motion = false;
+            store.settings.topograph_flat = true;
+            store.save();
+            drop(store);
+            let settings = Store::open(Some(path)).settings.clone();
+            assert_eq!(settings.theme, theme);
+            assert!(!settings.instrument_view);
+            assert!(!settings.instrument_motion);
+            assert!(settings.topograph_flat);
+        }
+    }
+
     fn folder() -> (tempfile::TempDir, PathBuf) {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("nested").join("settings.toml");

@@ -248,7 +248,8 @@ fn bank<const N: usize>(plot: &Plot<'_>, area: Rect, meters: [Meter<'_>; N]) {
             painter,
             palette: plot.palette,
         };
-        if cell.height() >= 45.0 && cell.width() >= 135.0 {
+        let large = cell.height() >= 58.0 && cell.width() >= 135.0;
+        if large {
             cell_plot.text(
                 label + vec2(3.0, 3.0),
                 Align2::LEFT_TOP,
@@ -279,11 +280,17 @@ fn bank<const N: usize>(plot: &Plot<'_>, area: Rect, meters: [Meter<'_>; N]) {
         }
         if let Some(scale) = meter.scale.filter(|_| cell.height() >= 36.0) {
             let y = cell.bottom() - 7.0;
-            let stride = (cell.width() - 18.0) / 24.0;
-            for index in 0..24 {
+            let count = if large { 24 } else { 12 };
+            let width = if large {
+                cell.width() - 18.0
+            } else {
+                cell.width() * 0.34
+            };
+            let stride = width / count as f32;
+            for index in 0..count {
                 let x = cell.left() + 9.0 + index as f32 * stride;
                 let height = if index % 6 == 0 { 3.0 } else { 1.8 };
-                let color = if scale * 24.0 > index as f32 {
+                let color = if scale * count as f32 > index as f32 {
                     meter.color
                 } else {
                     plot.palette.track

@@ -1528,7 +1528,7 @@ pub static FINISHES: [Finish; 33] = [
             font: Typeface::Exo,
             display: Typeface::Oxanium,
             corners: Corners::Round,
-            gauges: Gauges::Orbit,
+            gauges: Gauges::Rings,
             frames: Frames::Wrapped,
             alert: Some(Alert {
                 warning: hex(0xFFD47E),

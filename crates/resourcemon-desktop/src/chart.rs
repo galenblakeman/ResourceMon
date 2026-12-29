@@ -69,11 +69,13 @@ pub enum ChartKind {
     TopProcesses,
     Flow,
     Temperature,
+    LoadDial,
+    SystemMap,
 }
 
 impl ChartKind {
     /// Each with its name and what it is for.
-    pub const ALL: [(Self, &str, &str); 8] = [
+    pub const ALL: [(Self, &str, &str); 10] = [
         (
             Self::Overlay,
             mark("Overlay"),
@@ -117,6 +119,16 @@ impl ChartKind {
             Self::Temperature,
             mark("Temperature"),
             mark("Compare the temperatures that this computer reports."),
+        ),
+        (
+            Self::LoadDial,
+            mark("Load dial"),
+            mark("See processor and GPU load around a dial, with temperature and power beside it."),
+        ),
+        (
+            Self::SystemMap,
+            mark("System map"),
+            mark("See the machine as a network. Stronger connections mean more activity."),
         ),
     ];
 
@@ -1179,7 +1191,7 @@ impl<'a> Chart<'a> {
             .collect()
     }
 
-    fn describe(&self, response: &Response, review: &Review) {
+    pub fn describe(&self, response: &Response, review: &Review) {
         response.widget_info(|| {
             let sample = match review.selected {
                 Some(at) => self.history.nearest(at),

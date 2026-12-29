@@ -99,8 +99,10 @@ try {
             'double-bar' { 'light', 'double-bar', 30 }
             default { $name, 'theme', 30 }
         }
+        $chart = switch ($theme) { 'reactor' { 'load-dial' } 'synapse' { 'system-map' } default { 'overlay' } }
         Set-Content $env:RESOURCEMON_SETTINGS @"
 theme = "$theme"
+chart = "$chart"
 gauges = "$gauges"
 language = "en"
 gauge_side = "theme"

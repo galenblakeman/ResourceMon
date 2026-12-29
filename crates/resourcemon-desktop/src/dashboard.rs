@@ -691,35 +691,25 @@ impl App {
         let ask_key = ui.ctx().format_shortcut(&ASK);
         let settings = &mut self.store.settings;
         let resources: Vec<Resource> = self.devices.shown().collect();
-        let instrument = instruments::View::of(&palette);
         header(ui, |ui| {
             ui.label(RichText::new(tr("Chart")).font(theme::semibold(15.0)));
-            let active = instrument.filter(|_| settings.instrument_view);
-            let before = (settings.chart, settings.chart_focus, active.is_some());
-            let (mut kind, mut focus, mut custom) = before;
+            let before = (settings.chart, settings.chart_focus);
+            let (mut kind, mut focus) = before;
             let focus_on = |resource| tf!("Focus: {name}", name = self.devices.name(resource));
-            let selected = active
-                .map(|view| view.name())
-                .unwrap_or_else(|| match settings.chart {
-                    ChartKind::Focus => focus_on(settings.chart_focus),
-                    other => tr(other.name()).into(),
-                });
+            let selected = match settings.chart {
+                ChartKind::Focus => focus_on(settings.chart_focus),
+                other => tr(other.name()).into(),
+            };
             let list = egui::ComboBox::from_id_salt("chart type")
                 .selected_text(selected)
                 .width(150.0)
-                .height(400.0);
+                .height(430.0);
             let list = as_block(ui, |ui| {
                 list.show_ui(ui, |ui| {
-                    // A list is never higher than 400 points, and all charts should show.
+                    // All charts should show without scrolling.
                     ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.spacing_mut().button_padding.y = 3.0;
-                    ui.spacing_mut().interact_size.y = 26.0;
-                    if let Some(view) = instrument {
-                        if ui.selectable_label(custom, view.name()).clicked() {
-                            custom = true;
-                        }
-                        ui.separator();
-                    }
+                    ui.spacing_mut().button_padding.y = 1.0;
+                    ui.spacing_mut().interact_size.y = 24.0;
                     let mut focus_help = "";
                     for (one, name, help) in ChartKind::ALL {
                         if one == ChartKind::Focus {
@@ -727,19 +717,19 @@ impl App {
                             continue;
                         }
                         if ui
-                            .selectable_label(!custom && kind == one, tr(name))
+                            .selectable_label(kind == one, tr(name))
                             .on_hover_text(tr(help))
                             .clicked()
                         {
-                            (kind, custom) = (one, false);
+                            kind = one;
                         }
                     }
                     ui.separator();
                     for resource in &resources {
-                        let chosen = !custom && kind == ChartKind::Focus && focus == *resource;
+                        let chosen = kind == ChartKind::Focus && focus == *resource;
                         let button = ui.selectable_label(chosen, focus_on(*resource));
                         if button.on_hover_text(focus_help).clicked() {
-                            (kind, focus, custom) = (ChartKind::Focus, *resource, false);
+                            (kind, focus) = (ChartKind::Focus, *resource);
                         }
                     }
                 })
@@ -756,10 +746,7 @@ impl App {
                         || self.review.has_traffic(&self.readings.history, seconds);
                     chart_options(ui, settings, &self.devices, &resources, traffic);
                 });
-            if before != (kind, focus, custom) {
-                if instrument.is_some() {
-                    settings.instrument_view = custom;
-                }
+            if before != (kind, focus) {
                 settings.show_chart(kind, focus);
                 settings.chart_collapsed = false;
             }
@@ -833,11 +820,19 @@ impl App {
             .into_iter()
             .filter(|resource| !settings.chart_hidden.contains(resource))
             .collect();
+        let size = vec2(ui.available_width(), height);
+        let instrument = instruments::View::of(settings.chart);
+        let fits = instrument.filter(|_| instruments::View::fits(size));
         let chart = Chart {
             history: &self.readings.history,
             devices: &self.devices,
             palette: &palette,
-            kind: settings.chart,
+            // One that needs more room than there is.
+            kind: if instrument.is_some() && fits.is_none() {
+                ChartKind::Overlay
+            } else {
+                settings.chart
+            },
             shown: &shown,
             focus: settings.chart_focus,
             sort: self.process_page.sort(),
@@ -845,11 +840,8 @@ impl App {
             marks: &marks,
             titles: &self.activity.titles,
         };
-        let size = vec2(ui.available_width(), height);
         let area = Rect::from_min_size(ui.cursor().min, size);
-        let instrument =
-            instrument.filter(|_| settings.instrument_view && instruments::View::fits(size));
-        let chosen = if let Some(view) = instrument {
+        let chosen = if let Some(view) = fits {
             view.show(ui, size, &chart, settings, &mut self.review)
         } else {
             chart.show(ui, size, &mut self.review)
@@ -857,7 +849,7 @@ impl App {
         let until = self.review.until().unwrap_or(0.0);
         let selected = self.review.selected();
         let selected = selected.and_then(|at| self.readings.history.nearest(at));
-        if let Some(sample) = selected.filter(|_| instrument.is_none()) {
+        if let Some(sample) = selected.filter(|_| fits.is_none()) {
             let moment = self.activity.moments.nearest(sample.elapsed);
             toggled |= chart::card(
                 ui,
@@ -1335,7 +1327,10 @@ fn chart_options(
     ui.label(RichText::new(tr("Resources")).strong());
     if matches!(
         settings.chart,
-        ChartKind::LogicalProcessors | ChartKind::TopProcesses
+        ChartKind::LogicalProcessors
+            | ChartKind::TopProcesses
+            | ChartKind::LoadDial
+            | ChartKind::SystemMap
     ) {
         ui.label(tr("This chart does not show separate resources."));
         return;

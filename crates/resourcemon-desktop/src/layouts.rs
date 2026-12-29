@@ -52,7 +52,9 @@ pub struct SavedLayout {
     chart_focus: Resource,
     chart_hidden: Vec<Resource>,
     chart_minutes: u32,
-    instrument_view: bool,
+    /// As in [`Settings`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instrument_view: Option<bool>,
     chart_share: f32,
     chart_collapsed: bool,
     activity_collapsed: bool,
@@ -81,7 +83,7 @@ impl SavedLayout {
             chart_focus: settings.chart_focus,
             chart_hidden: settings.chart_hidden.clone(),
             chart_minutes: settings.chart_minutes,
-            instrument_view: settings.instrument_view,
+            instrument_view: None,
             chart_share: settings.chart_share,
             chart_collapsed: settings.chart_collapsed,
             activity_collapsed: settings.activity_collapsed,
@@ -98,10 +100,11 @@ impl SavedLayout {
         settings.compact_width = self.compact_width;
         settings.on_top = self.on_top;
         // First, so that the chart that was there keeps its own choices.
-        settings.show_chart(self.chart, self.chart_focus);
+        let own = settings.theme.chart();
+        let own = own.filter(|_| self.instrument_view == Some(true));
+        settings.show_chart(own.unwrap_or(self.chart), self.chart_focus);
         settings.chart_hidden.clone_from(&self.chart_hidden);
         settings.chart_minutes = self.chart_minutes;
-        settings.instrument_view = self.instrument_view;
         settings.chart_share = self.chart_share;
         settings.chart_collapsed = self.chart_collapsed;
         settings.activity_collapsed = self.activity_collapsed;

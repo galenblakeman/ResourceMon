@@ -8,16 +8,16 @@ mod telemetry;
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align2, Color32, FontId, Key, Painter, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui,
-    Vec2, WidgetInfo, pos2, vec2,
+    self, Align2, Color32, FontId, Key, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
+    pos2, vec2,
 };
 use resourcemon_core::SystemSample;
 
 use crate::{
-    chart::{Chart, Review},
+    chart::{Chart, ChartKind, Review},
     format,
     lang::tr,
-    settings::{Settings, Theme},
+    settings::Settings,
     theme::{DashboardControls, Palette},
 };
 use telemetry::{Frame, Timeline};
@@ -29,19 +29,20 @@ pub enum View {
 }
 
 impl View {
-    pub fn of(palette: &Palette) -> Option<Self> {
-        match palette.dashboard_controls {
-            DashboardControls::Finish(Theme::Synapse) => Some(Self::Synapse),
-            DashboardControls::Finish(Theme::Reactor) => Some(Self::Reactor),
+    pub fn of(kind: ChartKind) -> Option<Self> {
+        match kind {
+            ChartKind::SystemMap => Some(Self::Synapse),
+            ChartKind::LoadDial => Some(Self::Reactor),
             _ => None,
         }
     }
 
-    pub fn name(self) -> String {
-        match self {
-            Self::Synapse => Theme::Synapse.name(),
-            Self::Reactor => Theme::Reactor.name(),
-        }
+    /// The one that a theme begins with.
+    pub fn of_theme(palette: &Palette) -> Option<Self> {
+        let DashboardControls::Finish(theme) = palette.dashboard_controls else {
+            return None;
+        };
+        theme.chart().and_then(Self::of)
     }
 
     /// Buckets of the timeline. The charts of Reactor are wide enough to choose a sample every second.
@@ -117,7 +118,7 @@ impl View {
         if !ui.is_rect_visible(rect) {
             return None;
         }
-        let palette = chart.palette;
+        let palette = chart.palette.chart_surface();
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0, palette.card);
         let area = rect.shrink2(vec2(12.0, 8.0));
@@ -162,7 +163,7 @@ impl View {
             ui.scope_id().with("instrument timeline"),
             Sense::click(),
         );
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr("Instrument history")));
+        chart.describe(&response, review);
         if review.take_focus() {
             response.request_focus();
         }
@@ -305,8 +306,13 @@ struct Plot<'a> {
 
 impl Plot<'_> {
     fn panel(&self, area: Rect, radius: u8) {
-        self.painter
-            .rect_filled(area, radius, self.palette.background);
+        // The screen of Studio 84 has another color than its window.
+        let fill = if self.palette.instrument_grid {
+            self.palette.card
+        } else {
+            self.palette.background
+        };
+        self.painter.rect_filled(area, radius, fill);
         self.painter.rect_stroke(
             area,
             radius,

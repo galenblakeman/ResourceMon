@@ -1418,7 +1418,6 @@ impl App {
             pinned_services: before.pinned_services.clone(),
             pinned_connections: before.pinned_connections.clone(),
             chart: before.chart,
-            instrument_view: before.instrument_view,
             chart_hidden: before.chart_hidden.clone(),
             chart_focus: before.chart_focus,
             chart_minutes: before.chart_minutes,
@@ -1443,6 +1442,7 @@ impl App {
         }
         .sanitized();
         after.add_disks(&before.monitoring);
+        after.follow_theme(before.theme);
         let other_picture = after.picture != before.picture;
         if after.language != before.language || after.fahrenheit != before.fahrenheit {
             after.speak();
@@ -1833,7 +1833,9 @@ mod tests {
             let mut readings: Vec<_> = readings.collect();
             let newest = readings.pop().unwrap();
             let mut harness = harness(readings);
-            harness.state_mut().store.settings.chart = chart;
+            let settings = &mut harness.state_mut().store.settings;
+            // The marker of an instrument moves by itself.
+            (settings.chart, settings.instrument_motion) = (chart, false);
             harness.run();
             let (notify, notified) = mpsc::channel();
             let sampler = Sampler::start(
@@ -2926,6 +2928,9 @@ mod tests {
                     harness.state_mut().store.settings.activity_collapsed = size[1] < 860.0;
                     harness.set_size(size.into());
                     harness.run();
+                    // An instrument needs some height.
+                    let low = crate::instruments::View::of(kind).is_some() && size[1] < 480.0;
+                    let name = if low { "Overlay" } else { name };
                     harness.get_by_label_contains(&format!("Chart of the last 2 min: {name}"));
                 }
             }
@@ -6270,7 +6275,7 @@ mod tests {
             for size in [vec2(600.0, 480.0), vec2(1100.0, 640.0)] {
                 harness.set_size(size);
                 harness.run_steps(3);
-                let history = harness.get_by_label("Instrument history").rect();
+                let history = harness.get_by_label_contains("Chart of the last").rect();
                 let pause = harness.get_by_label("Pause view").rect();
                 assert!(pause.top() >= history.bottom(), "{theme:?} at {size:?}");
             }
@@ -6280,12 +6285,25 @@ mod tests {
         harness.get_by_label("Focus: Memory").click();
         harness.run_steps(3);
         assert_eq!(harness.state().store.settings.chart, ChartKind::Focus);
-        assert!(harness.query_by_label("Instrument history").is_none());
+        assert!(
+            harness
+                .query_by_label_contains("2 min: Load dial")
+                .is_none()
+        );
         harness.get_by_label("Chart type").click();
         harness.run_steps(3);
-        harness.get_by_label("Reactor").click();
+        let ends = ["Overlay", "Focus: GPU"].map(|name| harness.get_by_label(name).rect());
+        assert!(
+            ends[1].bottom() - ends[0].top() < 380.0,
+            "the list scrolls: {ends:?}"
+        );
+        harness.get_by_label("Load dial").click();
         harness.run_steps(3);
-        assert!(harness.query_by_label("Instrument history").is_some());
+        assert!(
+            harness
+                .query_by_label_contains("2 min: Load dial")
+                .is_some()
+        );
     }
 
     #[test]
@@ -6309,7 +6327,7 @@ mod tests {
             }
             harness.set_size(vec2(1100.0, 640.0));
             harness.run_steps(3);
-            let area = harness.get_by_label("Instrument history").rect();
+            let area = harness.get_by_label_contains("Chart of the last").rect();
             // On the scale of Reactor's dial, and half way in both.
             let pos = area.center() - vec2(0.0, 0.3 * area.height());
             harness.input_mut().events.push(Event::PointerMoved(pos));
@@ -6336,7 +6354,9 @@ mod tests {
             // In the middle, and beside the ribbon of Synapse.
             let places = if theme == Theme::Synapse { 2 } else { 1 };
             assert_eq!(shown(&cpu), places, "{theme:?}: {cpu}");
-            assert_eq!(shown(&theme.name()), 1, "{theme:?}");
+            let chart = harness.state().store.settings.chart;
+            assert_eq!(Some(chart), theme.chart());
+            assert_eq!(shown(chart.name()), 1, "only in the list of charts");
         }
     }
 
@@ -6372,7 +6392,7 @@ mod tests {
             };
             assert_eq!(shown(&harness, "CPU temperature"), sensors);
             assert_eq!(shown(&harness, "CPU power"), sensors);
-            let area = harness.get_by_label("Instrument history").rect();
+            let area = harness.get_by_label_contains("Chart of the last").rect();
             let pos = area.left_center() + vec2(10.0, -20.0);
             harness.input_mut().events.push(Event::PointerMoved(pos));
             harness.run_steps(2);

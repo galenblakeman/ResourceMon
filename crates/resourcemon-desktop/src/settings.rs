@@ -168,6 +168,15 @@ impl Theme {
         })
     }
 
+    /// The chart that choosing the theme also chooses. It is there for all other themes too.
+    pub fn chart(self) -> Option<ChartKind> {
+        match self {
+            Self::Synapse => Some(ChartKind::SystemMap),
+            Self::Reactor => Some(ChartKind::LoadDial),
+            _ => None,
+        }
+    }
+
     pub fn name(self) -> String {
         match self {
             Self::Lcars => "LCARS".into(),
@@ -681,7 +690,9 @@ pub struct Settings {
     pub pinned_connections: Vec<String>,
     pub chart: ChartKind,
     /// Whether instrument themes open their own view in the chart panel.
-    pub instrument_view: bool,
+    /// Files from before the views of Synapse and Reactor were charts for all themes tell here whether they show.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instrument_view: Option<bool>,
     pub instrument_motion: bool,
     /// Resources left out of the chart.
     pub chart_hidden: Vec<Resource>,
@@ -754,7 +765,7 @@ impl Default for Settings {
             pinned_services: Vec::new(),
             pinned_connections: Vec::new(),
             chart: ChartKind::Overlay,
-            instrument_view: true,
+            instrument_view: None,
             instrument_motion: true,
             chart_hidden: Vec::new(),
             chart_focus: Resource::Cpu,
@@ -938,7 +949,7 @@ impl Settings {
         let next = views
             .iter()
             .position(|view| (view.kind, view.focus) == after);
-        let next = next.map(|at| views.swap_remove(at));
+        let next = next.map(|at| views.remove(at));
         views.retain(|view| (view.kind, view.focus) != before);
         views.push(ChartView {
             kind: before.0,
@@ -953,6 +964,24 @@ impl Settings {
         self.chart_hidden.retain(|one| after.1 != Some(*one));
         if self.chart_minutes > self.monitoring.history_minutes {
             self.chart_minutes = Self::first_look(kind, focus).1;
+        }
+    }
+
+    /// Shows the chart that belongs to the theme, if it was another one `before`. When a theme with a chart of its own
+    /// goes, the last one that belongs to none returns.
+    pub fn follow_theme(&mut self, before: Theme) {
+        if self.theme == before {
+            return;
+        }
+        if let Some(own) = self.theme.chart() {
+            self.show_chart(own, self.chart_focus);
+        } else if before.chart() == Some(self.chart) {
+            let own = |kind| Theme::ALL.iter().any(|theme| theme.chart() == Some(kind));
+            let mut views = self.chart_views.iter().rev();
+            if let Some(view) = views.find(|view| !own(view.kind)) {
+                let (kind, focus) = (view.kind, view.focus);
+                self.show_chart(kind, focus.unwrap_or(self.chart_focus));
+            }
         }
     }
 
@@ -1010,6 +1039,13 @@ impl Settings {
             .retain(|view| HISTORY_MINUTES.contains(&view.minutes));
         self.chart_views
             .truncate(ChartKind::ALL.len() + Resource::ALL.len());
+        if self.instrument_view.take() == Some(true)
+            && let Some(own) = self.theme.chart()
+        {
+            let minutes = self.chart_minutes;
+            self.show_chart(own, self.chart_focus);
+            self.chart_minutes = minutes;
+        }
         let mut seen = Vec::new();
         self.shown_gauges.retain(|gauge| {
             let new = Reading::find(&gauge.reading).filter(|one| !seen.contains(one));
@@ -1433,19 +1469,59 @@ mod tests {
     }
 
     #[test]
-    fn instrument_themes_and_their_display_preferences_survive_a_restart() {
-        for theme in [Theme::Synapse, Theme::Reactor] {
+    fn a_theme_with_a_chart_of_its_own_brings_it_and_takes_it_away() {
+        let mut settings = Settings::default().sanitized();
+        settings.show_chart(ChartKind::Heatmap, Resource::Cpu);
+        let choose = |settings: &mut Settings, theme| {
+            let before = std::mem::replace(&mut settings.theme, theme);
+            settings.follow_theme(before);
+            settings.chart
+        };
+        assert_eq!(choose(&mut settings, Theme::Reactor), ChartKind::LoadDial);
+        assert_eq!(choose(&mut settings, Theme::Synapse), ChartKind::SystemMap);
+        assert_eq!(choose(&mut settings, Theme::Dark), ChartKind::Heatmap);
+        // One chosen by hand stays, with the theme or without it.
+        choose(&mut settings, Theme::Reactor);
+        settings.show_chart(ChartKind::Overlay, Resource::Cpu);
+        assert_eq!(choose(&mut settings, Theme::Reactor), ChartKind::Overlay);
+        assert_eq!(choose(&mut settings, Theme::Light), ChartKind::Overlay);
+        settings.show_chart(ChartKind::LoadDial, Resource::Cpu);
+        assert_eq!(choose(&mut settings, Theme::Slate), ChartKind::LoadDial);
+    }
+
+    #[test]
+    fn views_from_before_they_were_charts_still_show() {
+        for (theme, shown, chart) in [
+            ("reactor", true, ChartKind::LoadDial),
+            ("synapse", true, ChartKind::SystemMap),
+            ("reactor", false, ChartKind::Heatmap),
+            ("dark", true, ChartKind::Heatmap),
+        ] {
             let (_folder, path) = folder();
+            let old = format!(
+                "theme = \"{theme}\"\nchart = \"heatmap\"\nchart_minutes = 10\nhistory_minutes = 30\n\
+                 instrument_view = {shown}\ninstrument_motion = false\n"
+            );
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, old).unwrap();
             let mut store = Store::open(Some(path.clone()));
-            store.settings.theme = theme;
-            store.settings.instrument_view = false;
-            store.settings.instrument_motion = false;
+            let settings = &mut store.settings;
+            assert_eq!(
+                (settings.chart, settings.chart_minutes),
+                (chart, 10),
+                "{theme}"
+            );
+            assert!(!settings.instrument_motion);
+            // It only happens once.
+            settings.show_chart(ChartKind::Overlay, Resource::Cpu);
             store.save();
             drop(store);
-            let settings = Store::open(Some(path)).settings.clone();
-            assert_eq!(settings.theme, theme);
-            assert!(!settings.instrument_view);
-            assert!(!settings.instrument_motion);
+            assert!(
+                !fs::read_to_string(&path)
+                    .unwrap()
+                    .contains("instrument_view")
+            );
+            assert_eq!(Store::open(Some(path)).settings.chart, ChartKind::Overlay);
         }
     }
 

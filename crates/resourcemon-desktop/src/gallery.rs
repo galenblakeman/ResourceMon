@@ -484,7 +484,7 @@ fn picture(painter: &Painter, area: Rect, finish: &Finish, palette: &Palette) {
     painter.rect_filled(plot, 0, screen.card);
     palette.paint_screen(painter, plot);
     painter.hline(plot.x_range(), plot.bottom(), line);
-    if let Some(view) = instruments::View::of(palette) {
+    if let Some(view) = instruments::View::of_theme(palette) {
         view.preview(painter, plot.shrink(2.0), screen);
     } else {
         for (index, (resource, [level, _])) in (0_u8..).zip(LEVELS) {

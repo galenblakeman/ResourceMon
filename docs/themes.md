@@ -35,7 +35,7 @@ it is green. **Midnight** has a pair of curved scales on each gauge: the reading
 
 ## Futuristic
 
-Also in this group are the instrument dashboards [Synapse](#synapse) and [Reactor](#reactor).
+Also in this group are the instrument dashboards [Synapse](#system-map-the-chart-of-synapse) and [Reactor](#load-dial-the-chart-of-reactor).
 
 | | |
 | --- | --- |
@@ -83,26 +83,28 @@ their green or amber. **Copper** has the same needles in sunken dials on brushed
 
 ## Instrument dashboards
 
-Synapse and Reactor each provide a view in the **Chart** menu. Choose any standard chart from the same menu.
+Load dial and System map are in the **Chart** menu of every theme, and take the colors of the theme. Choosing the Reactor or
+Synapse theme also chooses its chart, and the last standard chart returns with another theme. Choose any other chart from the
+same menu.
 The time range and Pause view controls also work in the instrument views. Hover for a sample, click to hold that time, or
 Tab to the history region and use Left and Right to move between samples. The view then shows the readings of that time,
 and the gauges stay live.
 These views use the disk, network adapter, and GPU chosen under **Monitored devices**. A dash indicates a missing reading.
 
 The instrument views are available on Windows, macOS, and Linux, with the same sensor availability as the standard
-gauges. They use egui shapes and reuse the existing history. Synapse draws up to 40 time buckets and can miss short peaks
-on long time ranges, while the charts of Reactor keep them. The standard charts remain available for more detailed
+gauges. They use egui shapes and reuse the existing history. System map draws up to 40 time buckets and can miss short peaks
+on long time ranges, while Load dial keeps them. The standard charts remain available for more detailed
 history and for layouts with very little room. Screen readers can reach the history controls. The standard charts
 provide a fuller textual description for some readings.
 
 The native screenshots were checked at 1100 × 640 and 600 × 480 on Windows. See the
 [CPU, GPU, and memory measurements](benchmarks/results.md#instrument-dashboards).
 
-### Synapse
+### System map, the chart of Synapse
 
 [![Synapse on Windows](images/theme-synapse.png)](images/theme-synapse.png)
 
-Synapse maps the machine as a network. Up to 64 logical processors orbit the CPU. Node size and connection strength
+System map shows the machine as a network. Up to 64 logical processors orbit the CPU. Node size and connection strength
 follow utilization. A GPU cluster sits opposite eight memory segments, each representing one eighth of memory capacity.
 The two paths for each device show read and write or receive and send. Their strength increases logarithmically with
 throughput. They use the first monitored disk and the selected network adapter.
@@ -111,7 +113,7 @@ CPU, memory, and GPU history appear as separate ribbons.
 Active connections request animation frames every 125 ms while the window is focused and the history is live. Use
 **Animate instruments** under **Preferences → Appearance → Theme and charts** to disable motion.
 
-### Reactor
+### Load dial, the chart of Reactor
 
 [![Reactor on Windows](images/theme-reactor.png)](images/theme-reactor.png)
 

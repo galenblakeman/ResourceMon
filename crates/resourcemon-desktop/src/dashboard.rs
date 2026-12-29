@@ -36,8 +36,8 @@ use crate::{
     tour::{self, Place},
     widgets::{
         Check, Draw, activity_tab, announced, as_block, block, button_width, chart_range, chosen,
-        collapse, dialog_open, icon_button, magnifier, named_list, pause_button, picture_button,
-        search_button,
+        collapse, dialog_open, icon_button, magnifier, menu_key, named_list, pause_button,
+        picture_button, search_button,
     },
 };
 use crate::{lang::tr, tf};
@@ -399,8 +399,7 @@ impl App {
                 let painter = column.painter();
                 painter.rect_stroke(area.shrink(1.0), palette.corners(4), line, inside);
                 let asked = column.input_mut(|input| {
-                    input.consume_key(Modifiers::NONE, Key::Enter)
-                        || input.consume_key(Modifiers::SHIFT, Key::F10)
+                    input.consume_key(Modifiers::NONE, Key::Enter) || menu_key(input)
                 });
                 if asked {
                     // The arrows then begin at the first item of the menu.
@@ -1232,10 +1231,10 @@ impl App {
                     settings.actions_hidden = *hidden;
                 }
                 match event {
-                    Some(Event::ShowInProcesses(name)) => {
+                    Some(Event::ShowInProcesses(name, host)) => {
                         settings.activity = Tab::Processes;
                         self.search.clear();
-                        page.look_for(&name);
+                        page.look_for(&name, host, processes);
                     }
                     Some(Event::ShowAll) => settings.process_top = 0,
                     Some(Event::PopOut(name, host)) => {

@@ -972,7 +972,7 @@ impl App {
             Some(Asked::Processes(name)) => {
                 self.go(ui.ctx(), guide::Place::List(Tab::Processes));
                 self.search.clear();
-                self.process_page.look_for(&name);
+                self.process_page.look_for(&name, None, &[]);
                 // It would hide them.
                 self.ask.open = beside;
             }
@@ -2449,6 +2449,57 @@ mod tests {
         harness.run_steps(4);
         assert!(harness.state().store.settings.shown_gauges[1].new_row);
         assert!(!egui::Popup::is_any_open(&harness.ctx));
+    }
+
+    #[test]
+    fn keys_open_the_menu_of_a_row() {
+        let rows = vec![process(1, "alpha", 5.0), process(2, "beta", 4.0)];
+        let mut harness = harness(vec![full(0.0, rows)]);
+        harness.run_steps(3);
+        let menu = |harness: &mut Harness<'_, App>, modifiers, key| {
+            harness.key_press_modifiers(modifiers, key);
+            harness.run_steps(4);
+            egui::Popup::is_any_open(&harness.ctx)
+        };
+        assert!(!menu(&mut harness, Modifiers::SHIFT, Key::F10), "no row");
+        harness.get_by_label("beta").click();
+        harness.run_steps(3);
+        for (modifiers, key) in [(Modifiers::SHIFT, Key::F10), (Modifiers::NONE, Key::Menu)] {
+            assert!(menu(&mut harness, modifiers, key), "{key:?}");
+            let row = harness.get_by_label("beta · PID 2").rect();
+            let last = harness.get_by_label("End process tree…").rect();
+            // There is no room below it.
+            assert!((row.top() - last.bottom()).abs() < 20.0, "{row} {last}");
+            // The first arrow is at the first item, and the selection stays.
+            harness.key_press(Key::ArrowDown);
+            harness.run_steps(4);
+            let items = harness.get_all_by_label("Properties");
+            assert!(items.last().unwrap().is_focused());
+            harness.key_press(Key::Escape);
+            harness.run_steps(4);
+            assert!(!egui::Popup::is_any_open(&harness.ctx));
+        }
+        let selected = harness.state().process_page.selected_program();
+        assert_eq!(selected.map(|name| &**name), Some("beta"));
+
+        // Tab leads to the parts of rows, also of one that is not selected.
+        let row = harness.get_by_label("alpha · PID 1");
+        row.focus();
+        harness.run_steps(2);
+        assert!(menu(&mut harness, Modifiers::SHIFT, Key::F10));
+        let selected = harness.state().process_page.selected_program();
+        assert_eq!(selected.map(|name| &**name), Some("alpha"));
+        harness.get_by_label("End process…");
+
+        // In another list too.
+        harness.key_press(Key::Escape);
+        harness.run_steps(4);
+        harness.get_by_label("Usage").click();
+        harness.run_steps(4);
+        harness.get_by_label("alpha").click();
+        harness.run_steps(3);
+        assert!(menu(&mut harness, Modifiers::SHIFT, Key::F10));
+        harness.get_by_label("Show in Processes");
     }
 
     #[test]
@@ -3956,11 +4007,11 @@ mod tests {
         harness.run();
         harness.get_by_label("Close").click();
         harness.run();
-        assert!(harness.query_by_label("End process").is_none(), "in More");
+        assert!(harness.query_by_label("End process…").is_none(), "in More");
         let ask = |harness: &mut Harness<'static, App>| {
             harness.get_by_label("More").click();
             harness.run();
-            harness.get_by_label("End process").click();
+            harness.get_by_label("End process…").click();
             harness.run();
         };
         ask(&mut harness);
@@ -5174,7 +5225,7 @@ mod tests {
         harness.run();
         harness.get_by_label("More").click();
         harness.run();
-        harness.get_by_label("Add auto capture rule").click();
+        harness.get_by_label("Add auto capture rule…").click();
         // Scrolling there takes a moment.
         harness.run_steps(30);
         let preferences = harness.state().preferences.as_ref().unwrap();

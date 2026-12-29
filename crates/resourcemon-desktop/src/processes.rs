@@ -29,8 +29,9 @@ use crate::{
     theme, tour,
     widgets::{
         Check, Icons, Ranked, actions_bar, actions_strip, actions_switch, choose, common_actions,
-        default_button, dialog_open, filters, heading_notes, nothing_matches, pick,
-        pinned_background, pinned_note, row_item, row_lines, sort_heading,
+        default_button, dialog_open, filters, focus_asks_for_menu, heading_notes, menu_key,
+        nothing_matches, pick, pinned_background, pinned_note, row_item, row_lines, row_menu,
+        sort_heading,
     },
 };
 use crate::{
@@ -39,6 +40,8 @@ use crate::{
 };
 
 const ROW: f32 = 36.0;
+/// Why the folder of a program cannot be opened.
+pub const NO_LOCATION: &str = mark("The location of its file is not known.");
 /// Samples kept for the small charts.
 const RECENT: usize = 60;
 /// Readings of a second jump, so the list shows their mean over this many seconds, as WinMon does.
@@ -89,6 +92,15 @@ enum Selected {
 }
 
 impl Selected {
+    /// The process `host` while it runs, or else all of the program.
+    fn of(name: &Arc<str>, host: Option<ProcessKey>, processes: &[ProcessSample]) -> Self {
+        let host = host.and_then(|key| processes.iter().find(|process| process.key == key));
+        host.map_or_else(
+            || Self::Program(name.clone()),
+            |host| Self::Process(Box::new(host.clone())),
+        )
+    }
+
     fn is(&self, process: &ProcessSample, view: View) -> bool {
         match self {
             Self::Process(selected) => view != View::Grouped && selected.key == process.key,
@@ -150,6 +162,8 @@ pub struct ProcessPage {
     reveal: bool,
     /// Whether that needs more rows than the list may have.
     pub needs_all: bool,
+    /// Whether a key asked for the menu of the selected row, until that is drawn.
+    menu_asked: bool,
     query: ProcessQuery,
     /// `None` after the list or query changes, so that they are worked out only when shown.
     rows: Option<Rows>,
@@ -345,12 +359,7 @@ impl ProcessPage {
         host: Option<ProcessKey>,
         processes: &[ProcessSample],
     ) {
-        let host = host.and_then(|key| processes.iter().find(|process| process.key == key));
-        let target = host.map_or_else(
-            || Selected::Program(name.clone()),
-            |host| Selected::Process(Box::new(host.clone())),
-        );
-        self.pop_out(ctx, &target, processes);
+        self.pop_out(ctx, &Selected::of(name, host, processes), processes);
     }
 
     pub fn ask_about(&mut self, about: &str) {
@@ -432,13 +441,18 @@ impl ProcessPage {
         self.selected.as_ref().map(Selected::name)
     }
 
-    /// Selects a program, with all its processes together, and brings it into view.
-    pub fn look_for(&mut self, name: &str) {
+    /// Selects one process, or a program with all its processes together, and brings it into view.
+    pub fn look_for(&mut self, name: &str, host: Option<ProcessKey>, processes: &[ProcessSample]) {
+        let target = Selected::of(&name.into(), host, processes);
         self.reveal = true;
-        self.query.view = View::Grouped;
+        self.query.view = match target {
+            // In the tree, a closed branch could hide it.
+            Selected::Process(_) => View::Individual,
+            Selected::Program(_) => View::Grouped,
+        };
         self.query.pinned_only = false;
         self.query.windowed_only = false;
-        self.selected = Some(Selected::Program(name.into()));
+        self.selected = Some(target);
         self.invalidate();
     }
 
@@ -638,6 +652,10 @@ impl ProcessPage {
             let mut rows = rows.iter();
             rows.position(|row| selected.is(&processes[row.members[0]], view))
         });
+        self.menu_asked = current.is_some() && (self.menu_asked || ui.input_mut(menu_key));
+        if self.menu_asked {
+            return (current, None);
+        }
         if pressed(Key::Enter) && current.is_some() {
             self.act(ui, Action::Properties, processes);
             return (None, None);
@@ -889,13 +907,15 @@ impl ProcessPage {
                     if ranked.is_pinned(at) {
                         pinned_area |= response.rect;
                     }
-                    if response.clicked() || response.secondary_clicked() {
+                    let asked = selected && std::mem::take(&mut self.menu_asked)
+                        || focus_asks_for_menu(&response);
+                    if response.clicked() || response.secondary_clicked() || asked {
                         self.select(row, processes);
                     }
                     if response.double_clicked() {
                         *action = Some(Action::Properties);
                     }
-                    response.context_menu(|ui| {
+                    row_menu(&response, asked, |ui| {
                         if let Some(selected) = &self.selected
                             && let Some(chosen) = self.menu(ui, selected, processes)
                         {
@@ -1025,38 +1045,54 @@ impl ProcessPage {
         let members = members(selected, processes);
         let first = face(members.iter().copied());
         let mut action = None;
-        let mut item = |ui: &mut Ui, enabled: bool, name: &str, chosen: Action| {
-            if ui.add_enabled(enabled, Button::new(name)).clicked() {
+        // With why it cannot be chosen now, if so.
+        let mut item = |ui: &mut Ui, reason: Option<&str>, name: &str, chosen: Action| {
+            let button = ui.add_enabled(reason.is_none(), Button::new(name));
+            if button.clicked() {
                 action = Some(chosen);
                 ui.close();
             }
+            if let Some(reason) = reason {
+                button.on_disabled_hover_text(reason);
+            }
         };
-        item(ui, true, tr("Properties"), Action::Properties);
-        item(ui, true, tr("Copy details"), Action::Copy);
+        item(ui, None, tr("Properties"), Action::Properties);
+        item(ui, None, tr("Copy details"), Action::Copy);
+        let ended = first.is_none().then(|| tr("It is no longer running."));
         let located = first.is_some_and(|process| process.program.is_some());
-        item(ui, located, tr("Open file location"), Action::OpenLocation);
-        item(ui, first.is_some(), tr("Pop-out monitor"), Action::PopOut);
-        for ((tab, name), there) in [
-            (Tab::Connections, tr("Show in Connections")),
-            (Tab::Usage, tr("Show in Usage")),
+        let unknown = (!located).then(|| tr(NO_LOCATION));
+        let reason = ended.or(unknown);
+        item(ui, reason, tr("Open file location"), Action::OpenLocation);
+        item(ui, ended, tr("Pop-out monitor"), Action::PopOut);
+        for ((tab, name, reason), there) in [
+            (
+                Tab::Connections,
+                tr("Show in Connections"),
+                tr("No connections of it are known."),
+            ),
+            (
+                Tab::Usage,
+                tr("Show in Usage"),
+                tr("There are no usage readings of it yet."),
+            ),
         ]
         .into_iter()
         .zip(self.elsewhere)
         {
             if Tab::available().any(|(one, _)| one == tab) {
-                item(ui, there, name, Action::ShowIn(tab));
+                item(ui, (!there).then_some(reason), name, Action::ShowIn(tab));
             }
         }
         if self.can_ask {
-            item(ui, true, tr("Ask AI…"), Action::Ask);
+            item(ui, None, tr("Ask AI…"), Action::Ask);
         }
-        item(ui, true, tr("Add auto capture rule"), Action::Watch);
+        item(ui, None, tr("Add auto capture rule…"), Action::Watch);
         let pin = if self.query.pinned.contains(selected.name()) {
             tr("Unpin")
         } else {
             tr("Pin")
         };
-        item(ui, true, pin, Action::Pin);
+        item(ui, None, pin, Action::Pin);
         let mut chosen = None;
         ui.separator();
         match selected {
@@ -1066,10 +1102,17 @@ impl ProcessPage {
                         ui.menu_button(tr("Control"), |ui| self.controls.menu(ui, process.key));
                     chosen = menu.inner.flatten().map(Action::Control);
                 }
-                item(ui, first.is_some(), tr("End process"), Action::End);
-                item(ui, first.is_some(), tr("End process tree"), Action::EndTree);
+                item(ui, ended, tr("End process…"), Action::End);
+                item(ui, ended, tr("End process tree…"), Action::EndTree);
             }
-            Selected::Program(_) => item(ui, first.is_some(), tr("End group"), Action::End),
+            Selected::Program(_) => {
+                let name = if members.len() > 1 {
+                    tr("End group…")
+                } else {
+                    tr("End process…")
+                };
+                item(ui, ended, name, Action::End);
+            }
         }
         action.or(chosen)
     }
@@ -1774,6 +1817,62 @@ mod tests {
         harness.run();
         assert!(harness.query_by_label("Unpin gone.exe").is_none());
         assert_eq!(harness.state().pinned(), ["a.exe"]);
+    }
+
+    #[test]
+    fn another_list_leads_to_the_one_process_that_it_is_about() {
+        let all = [named(1, "host.exe", None), named(2, "host.exe", None)];
+        let mut page = ProcessPage::default();
+        page.look_for("host.exe", Some(all[1].key), &all);
+        assert_eq!(page.selected_key(), Some(all[1].key));
+        assert!(page.query.view == View::Individual);
+        // It ended, or the item is about the whole program.
+        for (host, left) in [(Some(all[1].key), &all[..1]), (None, &all[..])] {
+            page.look_for("host.exe", host, left);
+            assert_eq!(page.selected_key(), None);
+            assert!(page.query.view == View::Grouped);
+            assert_eq!(
+                page.selected_program().map(|name| &**name),
+                Some("host.exe")
+            );
+        }
+    }
+
+    #[test]
+    fn the_menu_ends_a_group_only_where_there_is_one() {
+        use egui_kittest::{
+            Harness,
+            kittest::{NodeT, Queryable},
+        };
+        let list = [
+            named(1, "a.exe", None),
+            named(2, "a.exe", None),
+            named(3, "b.exe", None),
+        ];
+        for (name, end, enabled) in [
+            ("a.exe", "End group…", true),
+            ("b.exe", "End process…", true),
+            ("gone.exe", "End process…", false),
+        ] {
+            let page = ProcessPage::default();
+            let selected = Selected::Program(name.into());
+            let mut harness = Harness::new_ui(|ui| {
+                page.menu(ui, &selected, &list);
+            });
+            harness.run();
+            let end = harness.get_by_label(end);
+            assert_eq!(end.accesskit_node().is_disabled(), !enabled, "{name}");
+            let location = harness.get_by_label("Open file location");
+            assert!(location.accesskit_node().is_disabled(), "not known");
+            location.hover();
+            harness.run_steps(20);
+            let reason = if enabled {
+                "The location of its file is not known."
+            } else {
+                "It is no longer running."
+            };
+            harness.get_by_label(reason);
+        }
     }
 
     #[test]

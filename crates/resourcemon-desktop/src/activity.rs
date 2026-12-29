@@ -27,15 +27,15 @@ use crate::{
     background::Task,
     chart::Titles,
     dialog, format, pictures,
-    processes::{Recent, branch, on_selection, open_location, pin, small_chart},
+    processes::{NO_LOCATION, Recent, branch, on_selection, open_location, pin, small_chart},
     resources::Resource,
     settings::ListChoices,
     theme,
     widgets::{
         Check, Icons, Ranked, actions_bar, actions_strip, actions_switch, common_actions,
-        default_button, dialog_open, drawn_button, filters, heading_notes, lines_below,
-        nothing_matches, pick, pinned_background, pinned_note, row_item, row_lines, select,
-        sort_heading,
+        default_button, dialog_open, drawn_button, filters, focus_asks_for_menu, heading_notes,
+        lines_below, menu_key, nothing_matches, pick, pinned_background, pinned_note, row_item,
+        row_lines, row_menu, select, sort_heading,
     },
 };
 use crate::{
@@ -1338,7 +1338,8 @@ pub struct Item {
 
 /// What the page cannot do itself.
 pub enum Event {
-    ShowInProcesses(Arc<str>),
+    /// With the one process that it is about, if there is one.
+    ShowInProcesses(Arc<str>, Option<ProcessKey>),
     /// The wanted item is not among as many rows as the list may have.
     ShowAll,
     Service(Service, ServiceAction),
@@ -1407,6 +1408,8 @@ pub struct ListPage {
     /// The item to select and bring into view once it is there.
     wanted: Option<String>,
     actions_hidden: bool,
+    /// Whether a key asked for the menu of the selected row, until that is drawn.
+    menu_asked: bool,
     /// The rest of the row of filters, for the counts.
     room: Option<Rect>,
     /// Whether this is about a past moment.
@@ -1436,6 +1439,7 @@ impl ListPage {
             busy: None,
             wanted: None,
             actions_hidden: false,
+            menu_asked: false,
             room: None,
             recorded: false,
             can_ask: false,
@@ -1615,6 +1619,10 @@ impl ListPage {
         let (up, down) = (pressed(Key::ArrowUp), pressed(Key::ArrowDown));
         let key = self.selected.as_ref().map(|selected| &selected.key);
         let current = shown.iter().position(|item| Some(&item.key) == key);
+        self.menu_asked = current.is_some() && (self.menu_asked || ui.input_mut(menu_key));
+        if self.menu_asked {
+            return current;
+        }
         if pressed(Key::Enter) && current.is_some() {
             self.properties = true;
             return None;
@@ -1829,11 +1837,13 @@ impl ListPage {
                     if ranked.is_pinned(at) {
                         pinned_area |= response.rect;
                     }
-                    if response.clicked() || response.secondary_clicked() {
+                    let asked = is_selected && std::mem::take(&mut self.menu_asked)
+                        || focus_asks_for_menu(&response);
+                    if response.clicked() || response.secondary_clicked() || asked {
                         self.selected = Some(item.clone());
                     }
                     self.properties |= response.double_clicked();
-                    response.context_menu(|ui| {
+                    row_menu(&response, asked, |ui| {
                         if let Some(selected) = self.selected.clone() {
                             event = self.menu(ui, &selected, true).or(event.take());
                         }
@@ -1870,7 +1880,7 @@ impl ListPage {
         };
         if let Some((metric, name)) = watched
             && captures::is_measured(metric)
-            && ui.button(tr("Add auto capture rule")).clicked()
+            && ui.button(tr("Add auto capture rule…")).clicked()
         {
             event = Some(Event::Watch(metric, name));
             ui.close();
@@ -1926,8 +1936,12 @@ impl ListPage {
                 ui.close();
             }
         }
-        if let Some(program) = &item.program
-            && ui.button(tr("Open file location")).clicked()
+        let location = egui::Button::new(tr("Open file location"));
+        if ui
+            .add_enabled(item.program.is_some(), location)
+            .on_disabled_hover_text(tr(NO_LOCATION))
+            .clicked()
+            && let Some(program) = &item.program
         {
             open_location(&program.path);
             ui.close();
@@ -1939,7 +1953,7 @@ impl ListPage {
         if let Some(name) = &item.process
             && ui.button(tr("Show in Processes")).clicked()
         {
-            event = Some(Event::ShowInProcesses(name.clone()));
+            event = Some(Event::ShowInProcesses(name.clone(), item.host));
             ui.close();
         }
         if let Some(name) = item.process.as_ref().filter(|_| !self.recorded) {
@@ -3114,12 +3128,12 @@ mod tests {
         assert_eq!(stop.is_none(), JOBS);
         // Only Windows tells when a service stops.
         if captures::is_measured(Metric::ServiceStop) {
-            harness.get_by_label("Add auto capture rule").click();
+            harness.get_by_label("Add auto capture rule…").click();
             harness.run();
             let event = harness.state_mut().1.take();
             assert!(matches!(event, Some(Event::Watch(Metric::ServiceStop, name)) if name == "b"));
         } else {
-            assert!(harness.query_by_label("Add auto capture rule").is_none());
+            assert!(harness.query_by_label("Add auto capture rule…").is_none());
             harness.key_press(Key::Escape);
             harness.run();
         }
@@ -3583,19 +3597,23 @@ mod tests {
             harness.state_mut().2.take()
         };
         let event = click(&mut harness, "Show in Processes");
-        assert!(matches!(event, Some(Event::ShowInProcesses(name)) if &*name == "a.exe"));
+        assert!(
+            matches!(event, Some(Event::ShowInProcesses(name, Some(host)))
+            if &*name == "a.exe" && host.pid == 1)
+        );
         let event = click(&mut harness, "Pop-out monitor");
         assert!(matches!(event, Some(Event::PopOut(_, Some(host))) if host.pid == 1));
         let event = click(&mut harness, "Ask AI…");
         assert!(matches!(event, Some(Event::Ask(about)) if about == "A program"));
-        let event = click(&mut harness, "Add auto capture rule");
+        let event = click(&mut harness, "Add auto capture rule…");
         assert!(matches!(event, Some(Event::Watch(Metric::ProgramExit, name)) if name == "a.exe"));
         assert!(click(&mut harness, "Pin").is_none());
         harness.get_by_label("Unpin");
         assert!(!harness.state().0.properties);
         click(&mut harness, "Properties");
         assert!(harness.state().0.properties);
-        assert!(harness.query_by_label("Open file location").is_none());
+        let location = harness.get_by_label("Open file location");
+        assert!(location.accesskit_node().is_disabled(), "not known");
         assert!(harness.query_by_label("Copy traffic history").is_none());
         harness.state_mut().0.traffic = Some(false);
         harness.run();
@@ -3627,18 +3645,18 @@ mod tests {
         let disabled = stop.is_none_or(|stop| stop.accesskit_node().is_disabled());
         assert!(disabled, "that was in the past");
         if captures::is_measured(Metric::ServiceStop) {
-            let event = click(&mut harness, "Add auto capture rule");
+            let event = click(&mut harness, "Add auto capture rule…");
             assert!(
                 matches!(event, Some(Event::Watch(Metric::ServiceStop, name)) if name == "one")
             );
         } else {
-            assert!(harness.query_by_label("Add auto capture rule").is_none());
+            assert!(harness.query_by_label("Add auto capture rule…").is_none());
         }
         harness.state_mut().1.services.push(service("two"));
         harness.run();
         let two = harness.query_by_label_contains("The two");
         assert_eq!(two.is_none(), JOBS);
-        assert!(harness.query_by_label("Add auto capture rule").is_none());
+        assert!(harness.query_by_label("Add auto capture rule…").is_none());
     }
 
     #[test]

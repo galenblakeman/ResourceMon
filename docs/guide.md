@@ -183,7 +183,8 @@ Find busy programs, and keep important ones in sight.
 1. Choose a resource under "Sort by" or a column, search by name or PID, or choose "Grouped" or "Tree".
 2. Choose the pin before a name to keep it at the top, above the line "Ranked by". A pinned program that is not
    running stays there too. Pinned rows do not count toward the number of rows. "Pinned only" leaves out the others.
-3. Choose a row for what you can do with it. A double click or Enter opens its Properties.
+3. Choose a row for what you can do with it. A double click or Enter opens its Properties. A right click or Shift+F10
+   opens its menu.
 
 One search serves all lists, and stays when you change the tab. Sorting, filters, pins and the view are remembered. Point at
 the title of a column to read what its numbers mean. "Apps only" leaves out programs that had no window.
@@ -205,7 +206,7 @@ Choose a process, then More, Control. This works on Windows, and lasts until the
 - "Choose processors" limits a program to some logical processors.
 - "Save its memory to a file" is for finding faults with a debugger. The file can contain passwords and documents.
 
-"End process", under More, ends a program at once. Work that is not saved is lost.
+"End process…", under More, asks first and then ends a program at once. Work that is not saved is lost.
 
 ### Services and jobs
 
@@ -284,7 +285,7 @@ Save an incident file, or get an alert, while you are away.
 
 Under "Apps, services and probes" you can also watch one program. On Windows you can watch one service too, and one of
 the addresses under "Monitored devices", whose answers are counted instead of seconds. "Alerts" only tell you: when a
-drive runs low on space, a program ends or a service stops. "Add auto capture rule" in the menu of a program or service
+drive runs low on space, a program ends or a service stops. "Add auto capture rule…" in the menu of a program or service
 starts a rule about it.
 
 A service that shares its process with others can only be watched for stopping, and limits for the network need the background

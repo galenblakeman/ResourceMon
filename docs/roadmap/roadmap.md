@@ -3,6 +3,16 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Menus of rows · 29 December 2026
+
+- "Show in Processes" selects the one process that a row is about, such as the `svchost.exe` of a service. Before, it selected all
+  processes of that name. Without such a process, or once it has ended, it still selects the program.
+- Shift+F10 or the menu key opens the menu of the selected row, or of the row that has the focus. The menu key works on gauges too.
+- What asks first or opens an editor ends in "…". "End group…" is only for a program with several processes.
+- Items that cannot be chosen in the menu of a process say why. "Open file location" is in the menu of every row.
+
+Nobody who speaks the other languages has read the new texts.
+
 ## Gauges apart from the chart · 29 December 2026
 
 - With gauges at a side, every theme has a gap of 8 points and a line between them and the chart. Before, only LCARS and the nine themes

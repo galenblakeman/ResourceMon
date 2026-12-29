@@ -3,8 +3,9 @@
 use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 
 use eframe::egui::{
-    self, Align, Align2, Button, Color32, ColorImage, ComboBox, Frame, Label, Layout, Mesh, Rect,
-    Response, RichText, Role, Sense, Shadow, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo,
+    self, Align, Align2, Button, Color32, ColorImage, ComboBox, Frame, InputState, Key,
+    KeyboardShortcut, Label, Layout, Mesh, Modifiers, Popup, Rect, Response, RichText, Role, Sense,
+    SetOpenCommand, Shadow, Shape, Stroke, TextureHandle, Ui, Vec2, WidgetInfo, WidgetRect,
     accesskit::Action, pos2, vec2,
 };
 use egui_extras::TableRow;
@@ -23,6 +24,9 @@ use crate::{lang::tr, pictures, tf};
 mod control_finishes;
 
 const MAX_ICONS: usize = 512;
+
+/// Opens what a right click opens. Some keyboards have a key of their own for that.
+pub const MENU: KeyboardShortcut = KeyboardShortcut::new(Modifiers::SHIFT, Key::F10);
 
 /// Whether a window beside the main one is to close. On a Mac, Command+W means that too, and nothing else handles it.
 pub fn told_to_close(input: &egui::InputState) -> bool {
@@ -1122,17 +1126,7 @@ pub fn row_item<'a>(
             .collect();
         node.set_description(readings.join(", "));
     });
-    let Some(focused) = row.ctx.memory(|memory| memory.focused()) else {
-        return;
-    };
-    // Asking for its response instead would take the focus from a field that is not drawn yet.
-    let cell = row
-        .ctx
-        .viewport(|viewport| viewport.this_pass.widgets.get(focused).copied());
-    if let Some(cell) = cell
-        && cell.layer_id == row.layer_id
-        && row.rect.contains_rect(cell.rect)
-    {
+    if let Some(cell) = focused_cell(row) {
         let palette = theme::palette_of(&row.ctx, row.ctx.global_style().visuals.dark_mode);
         let color = if selected == Some(true) {
             palette.selected_text
@@ -1147,6 +1141,48 @@ pub fn row_item<'a>(
             egui::StrokeKind::Inside,
         );
     }
+}
+
+/// The part of a row that has the focus.
+fn focused_cell(row: &Response) -> Option<WidgetRect> {
+    let focused = row.ctx.memory(|memory| memory.focused())?;
+    // Asking for its response instead would take the focus from a field that is not drawn yet.
+    let cell = row
+        .ctx
+        .viewport(|viewport| viewport.this_pass.widgets.get(focused).copied());
+    cell.filter(|cell| cell.layer_id == row.layer_id && row.rect.contains_rect(cell.rect))
+}
+
+/// Whether a key asks for a menu.
+pub fn menu_key(input: &mut InputState) -> bool {
+    input.consume_shortcut(&MENU) || input.consume_key(Modifiers::NONE, Key::Menu)
+}
+
+/// Whether a key asks for the menu of the row that has the focus.
+pub fn focus_asks_for_menu(row: &Response) -> bool {
+    let Some(cell) = focused_cell(row) else {
+        return false;
+    };
+    let asked = row.ctx.input_mut(menu_key);
+    if asked {
+        // The arrows then begin at the first item of the menu.
+        row.ctx.memory_mut(|memory| memory.surrender_focus(cell.id));
+    }
+    asked
+}
+
+/// The menu of a right click on a row. With `asked`, a key opens it, below the row.
+pub fn row_menu(row: &Response, asked: bool, contents: impl FnOnce(&mut Ui)) {
+    let id = Popup::default_response_id(row);
+    let mut menu = Popup::context_menu(row);
+    if asked {
+        menu = menu.open_memory(SetOpenCommand::Bool(true));
+    }
+    // Only a click leaves a position.
+    if !row.secondary_clicked() && Popup::position_of_id(&row.ctx, id).is_none() {
+        menu = menu.anchor(row);
+    }
+    menu.show(contents);
 }
 
 /// Draws a line below each row of a table, given the area where it scrolls and the lower edge of each row.

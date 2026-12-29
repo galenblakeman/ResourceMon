@@ -12,7 +12,9 @@ use crate::{
 
 pub(super) fn label_insets(finish: Theme) -> [f32; 2] {
     match finish {
-        Theme::Airlock | Theme::Dark | Theme::PolarVector => [0.0, 12.0],
+        Theme::Airlock | Theme::PolarVector => [0.0, 12.0],
+        // Round ends need more room.
+        Theme::Dark => [5.0, 12.0],
         Theme::Phosphor => [12.0, 0.0],
         Theme::EventHorizon => [8.0, 8.0],
         _ => [0.0, 0.0],
@@ -25,24 +27,17 @@ fn color(r: u8, g: u8, b: u8) -> Color32 {
 
 fn selected_face(finish: Theme, palette: &Palette) -> Color32 {
     match finish {
-        Theme::Copper => color(52, 33, 25),
+        Theme::Copper => color(198, 143, 110),
         Theme::Dark => palette.segment,
-        Theme::Evergreen => color(237, 190, 109),
         Theme::Lcars => color(25, 17, 32),
-        Theme::PhosphorAmber => color(45, 25, 7),
         Theme::Photon => color(12, 42, 49),
-        Theme::Porcelain => color(100, 63, 110),
         Theme::Wildberry => color(125, 42, 89),
         _ => palette.selected,
     }
 }
 
 pub(super) fn selected_ink(finish: Theme, palette: &Palette) -> Color32 {
-    if finish == Theme::PhosphorAmber {
-        palette.accent
-    } else {
-        theme::on(selected_face(finish, palette))
-    }
+    theme::on(selected_face(finish, palette))
 }
 
 fn resting_face(finish: Theme, palette: &Palette) -> Color32 {
@@ -51,13 +46,12 @@ fn resting_face(finish: Theme, palette: &Palette) -> Color32 {
             .design
             .blocks
             .map_or(palette.control, |[face, ..]| face),
-        Theme::Copper => color(198, 143, 110),
         _ => palette.control,
     }
 }
 
 pub(super) fn resting_ink(finish: Theme, palette: &Palette) -> Color32 {
-    if matches!(finish, Theme::Lcars | Theme::Copper) {
+    if finish == Theme::Lcars {
         theme::on(resting_face(finish, palette))
     } else {
         palette.text
@@ -68,7 +62,6 @@ fn corners(finish: Theme, palette: &Palette) -> CornerRadius {
     match finish {
         Theme::Airlock => theme::cut(5),
         Theme::Crystal | Theme::Prism => theme::cut(4),
-        Theme::Dark | Theme::Gunmetal | Theme::Slate => CornerRadius::same(3),
         _ => palette.corners(4),
     }
 }
@@ -85,7 +78,7 @@ pub(super) fn choice(
     let fill = if selected {
         selected_face(finish, palette)
     } else if response.hovered() || response.is_pointer_button_down_on() {
-        if matches!(finish, Theme::Lcars | Theme::Copper) {
+        if finish == Theme::Lcars {
             rest.lerp_to_gamma(Color32::WHITE, 0.15)
         } else {
             palette.hover
@@ -106,8 +99,6 @@ pub(super) fn choice(
             Theme::Wildberry => color(70, 28, 57),
             _ => palette.edge,
         }
-    } else if finish == Theme::Copper {
-        color(120, 77, 57)
     } else {
         palette.edge
     };
@@ -151,7 +142,7 @@ fn selection_mark(painter: &Painter, rect: Rect, finish: Theme, palette: &Palett
         }
         Theme::Copper | Theme::Gunmetal => {
             let shine = if finish == Theme::Copper {
-                color(247, 192, 141)
+                color(52, 33, 25)
             } else {
                 color(188, 218, 233)
             };
@@ -183,7 +174,7 @@ fn selection_mark(painter: &Painter, rect: Rect, finish: Theme, palette: &Palett
             }
         }
         Theme::Evergreen => {
-            painter.hline(ends, y, Stroke::new(1.2, color(119, 83, 35)));
+            painter.hline(ends, y, Stroke::new(1.2, accent));
         }
         Theme::Lcars => {
             painter.hline(ends, y, Stroke::new(2.0, accent));
@@ -218,7 +209,7 @@ fn selection_mark(painter: &Painter, rect: Rect, finish: Theme, palette: &Palett
                 painter.hline(
                     middle - 6.0..=middle + 6.0,
                     y - offset,
-                    Stroke::new(0.85, accent),
+                    Stroke::new(0.85, color(45, 25, 7)),
                 );
             }
         }

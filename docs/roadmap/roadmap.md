@@ -3,6 +3,18 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Quieter zones and buttons in the colors of their theme · 28 December 2026
+
+- Bowl shows where warning and critical load begin too, on a thin line outside, as Needle does. Of the styles without zones,
+  those that draw a history and most round ones are left.
+- Geiger dims the zones that the value has not reached, which looked lit. Segmented bar and Segmented arc mix them with the
+  color of an empty segment, and that color is darker in Crystal, Gunmetal and Slate, where the zones were hard to see.
+- High contrast has no zones, as it has no colors for them.
+- The selected button is filled with amber in Phosphor Amber, copper in Copper, green in Evergreen and blue in Porcelain. Dark,
+  Gunmetal and Slate give tabs and time ranges the corners of their other buttons.
+
+The pictures of [themes](../themes.md) and the README are new, and show the controls and gauges of the sections below too.
+
 ## Dashboard controls in every theme · 28 December 2026
 
 The remaining themes repeat details from their gauges and charts in their time ranges and activity tabs. Light, Dark,
@@ -48,8 +60,6 @@ or shaders, and nothing moves between two readings.
 - Cockpit shows where warning and critical load begin.
 - In the four with text beside them, the drawing is half as wide as the tile, up to 80 points, and the details are in two rows.
 
-Not done: new pictures for [themes](../themes.md) and the README.
-
 ## Checking and choosing gauges · 28 December 2026
 
 Gauge peaks now use the same reading as the instrument. A whole network gauge leads with the busier direction, and Mirror
@@ -69,8 +79,7 @@ shows the peak.
   average, and the current value. WinMon does not have it. No theme begins with it.
 - Tape keeps a detail that fits in one row, away from its pointer.
 
-Not done: zones for Bowl, which most plain themes have, and for the styles that draw a history. Nobody who speaks the other
-languages has read the new paragraph of the guide.
+Not done: zones for the styles that draw a history. Nobody who speaks the other languages has read the new paragraph of the guide.
 
 ## Themes after a review · 28 December 2026
 
@@ -82,8 +91,6 @@ languages has read the new paragraph of the guide.
 - "Choose a theme" offers "With its chart palette and gauges" to whoever chose those apart from the theme. From Preferences
   its button says "Choose", because the theme is only used after "Save". The Glass group is hidden where there is no glass.
 - The lists of themes show each theme's background and accent beside its name.
-
-Not done: new pictures for [themes](../themes.md) and the README, which still show the old colors.
 
 ## Gauges beside the chart only · 28 December 2026
 

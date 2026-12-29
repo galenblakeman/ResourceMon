@@ -216,9 +216,7 @@ pub fn show(
     let color = alert.unwrap_or(gauge.color);
     // Of a number beside a drawing that already has the color.
     let ink = alert.unwrap_or(palette.text);
-    let limits = value.zip(gauge.strain).map(|(value, strain)| {
-        [Alert::WARNING, Alert::CRITICAL].map(|limit| ((value - strain + limit) / top) as f32)
-    });
+    let limits = limits(&palette.design, value.zip(gauge.strain), top);
     let marks = Marks {
         painter: ui.painter().clone(),
         fill: color,
@@ -704,14 +702,6 @@ impl Face<'_> {
         // The hub hangs below the center.
         let arc = Arc::new(self.row(20.0, 57.0), 6.0, 1.0);
         self.marks.arc(&arc, false);
-        let edge = Arc {
-            center: arc.center,
-            radius: arc.radius + Vec2::splat(arc.thickness / 2.0 + 1.5),
-            thickness: 1.5,
-        };
-        for ([from, to], color) in self.marks.zones() {
-            self.marks.painter.add(edge.line(from, to, color));
-        }
         if let Some(value) = self.marks.value {
             let ends = [arc.center, arc.at(value, -arc.thickness / 2.0 - 1.0)];
             self.marks
@@ -1478,6 +1468,12 @@ impl Marks {
         zones.last().map(|(_, color)| color)
     }
 
+    /// The color of a part of the scale that the value has not reached.
+    fn unlit(&self, level: f32) -> Color32 {
+        let quiet = |zone| self.track.lerp_to_gamma(zone, QUIET);
+        self.zone(level).map_or(self.track, quiet)
+    }
+
     /// The zones in a level bar, below what the value fills.
     fn bar_zones(&self, bar: Rect) {
         for ([from, to], color) in self.zones() {
@@ -1900,6 +1896,15 @@ impl Marks {
             }
         } else {
             self.painter.add(arc.line(0.0, 1.0, self.track));
+            // Outside, so that a zone does not look like a part of the value.
+            let edge = Arc {
+                radius: arc.radius + Vec2::splat(arc.thickness / 2.0 + 1.5),
+                thickness: 1.5,
+                ..*arc
+            };
+            for ([from, to], color) in self.zones() {
+                self.painter.add(edge.line(from, to, color));
+            }
             if let Some(value) = self.value.filter(|value| *value > 0.0) {
                 self.painter.add(arc.line(0.0, value, self.fill));
             }
@@ -2124,11 +2129,7 @@ impl Marks {
             let level = f32::from(tick) / 20.0;
             let long = if tick % 5 == 0 { 9.0 } else { 5.0 };
             let lit = self.value.is_some_and(|value| level <= value);
-            let color = if lit {
-                self.fill
-            } else {
-                self.zone(level).unwrap_or(self.track)
-            };
+            let color = if lit { self.fill } else { self.unlit(level) };
             let ends = [arc.at(level, 0.0), arc.at(level, -long)];
             self.painter
                 .line_segment(ends, Stroke::new(arc.thickness, color));
@@ -2612,11 +2613,10 @@ impl Marks {
         let lit = lit_segments(self.value, count);
         (0..count).map(move |index| {
             let middle = (f32::from(index) + 0.5) / f32::from(count);
-            let zone = || self.zone(middle).map(|zone| zone.gamma_multiply(QUIET));
             let color = if index < lit {
                 self.fill
             } else {
-                zone().unwrap_or(self.track)
+                self.unlit(middle)
             };
             (index, color)
         })
@@ -2797,6 +2797,13 @@ impl Marks {
                 .circle_filled(pos2(area.right() - 2.5, y - 1.0), 2.3, self.fill);
         }
     }
+}
+
+/// Where warning and critical load begin on a scale up to `top`. High contrast has no colors for them.
+fn limits(design: &Design, reading: Option<(f64, f64)>, top: f64) -> Option<[f32; 2]> {
+    design.alert?;
+    let (value, strain) = reading?;
+    Some([Alert::WARNING, Alert::CRITICAL].map(|limit| ((value - strain + limit) / top) as f32))
 }
 
 /// The lowest, the average and the highest of some values.
@@ -3052,11 +3059,26 @@ mod tests {
             colors,
             [None, Some(warning), Some(critical), Some(critical)]
         );
+        // What is not reached differs from the rest of the scale and from what is lit.
+        assert_eq!(usual.unlit(0.5), usual.track);
+        for (level, zone) in [(0.9, warning), (1.0, critical)] {
+            assert!(![usual.track, zone].contains(&usual.unlit(level)));
+        }
         // A scale that ends within the first zone, one that ends before it, and a reading without limits.
         let ends = marks(Some([0.9, 1.1]));
         assert_eq!(ends.zones().collect::<Vec<_>>(), [([0.9, 1.0], warning)]);
         assert_eq!(marks(Some([17.0, 19.0])).zones().count(), 0);
         assert_eq!(marks(None).zones().count(), 0);
+    }
+
+    #[test]
+    fn high_contrast_has_no_zones() {
+        let reading = Some((40.0, 40.0));
+        assert_eq!(
+            limits(&crate::finishes::DARK.design, reading, 100.0),
+            Some([0.85, 0.95])
+        );
+        assert_eq!(limits(&Design::PLAIN, reading, 100.0), None);
     }
 
     #[test]

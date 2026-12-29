@@ -391,7 +391,7 @@ const AURORA: Design = Design {
     ..Design::PLAIN
 };
 
-pub static FINISHES: [Finish; 32] = [
+pub static FINISHES: [Finish; 33] = [
     Finish {
         theme: Theme::Light,
         palette: ChartPalette::Classic,
@@ -1610,6 +1610,42 @@ pub static FINISHES: [Finish; 32] = [
             ..Design::PLAIN
         },
     },
+    Finish {
+        theme: Theme::Topograph,
+        palette: ChartPalette::Topograph,
+        light: false,
+        surface: hex(0x0D1924),
+        raised: hex(0x172A33),
+        chrome: hex(0x0A141C),
+        header: hex(0x142732),
+        plot: hex(0x07121D),
+        selected: hex(0x213B48),
+        selected_text: hex(0xF4F5F5),
+        segment: hex(0x75EFEB),
+        segment_text: hex(0x101818),
+        text: hex(0xF1F4F5),
+        muted: hex(0xAABDC6),
+        line: hex(0x294453),
+        track: hex(0x39525E),
+        highlight: hex(0x172A33),
+        accent: Some(hex(0x75EFEB)),
+        layers: Layers::PLAIN,
+        glass: None,
+        design: Design {
+            font: Typeface::Exo,
+            display: Typeface::Saira,
+            corners: Corners::Cut,
+            gauges: Gauges::Vector,
+            arrangement: Arrangement::at(GaugeSide::Top),
+            frames: Frames::Cut,
+            alert: Some(Alert {
+                warning: hex(0xFFF045),
+                critical: hex(0xF36D92),
+                frames: false,
+            }),
+            ..Design::PLAIN
+        },
+    },
 ];
 
 /// Colors in WinMon's order: CPU, memory, disk, network, GPU, second disk, temperature.
@@ -1630,7 +1666,20 @@ const fn same(palette: ChartPalette, name: &'static str, colors: [Color32; 7]) -
     }
 }
 
-pub static PALETTES: [Colors; 38] = [
+pub static PALETTES: [Colors; 39] = [
+    same(
+        ChartPalette::Topograph,
+        mark("TOPOGRAPH"),
+        [
+            hex(0x64EDF2),
+            hex(0x7DEDB8),
+            hex(0xE4BC75),
+            hex(0x77D6BA),
+            hex(0xD99EE0),
+            hex(0xABA8E1),
+            hex(0xF68BAD),
+        ],
+    ),
     same(
         ChartPalette::Forge,
         mark("FORGE"),

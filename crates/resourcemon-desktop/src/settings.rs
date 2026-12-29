@@ -78,10 +78,11 @@ pub enum Theme {
     Synapse,
     Reactor,
     Forge,
+    Topograph,
 }
 
 impl Theme {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::System,
         Self::Light,
         Self::Dark,
@@ -115,6 +116,7 @@ impl Theme {
         Self::Synapse,
         Self::Reactor,
         Self::Forge,
+        Self::Topograph,
     ];
 
     /// In the order of a list: the plain ones, then the others by their names in the language of the window.
@@ -139,6 +141,7 @@ impl Theme {
             Self::Synapse => tr("SYNAPSE").into(),
             Self::Reactor => tr("REACTOR").into(),
             Self::Forge => tr("FORGE").into(),
+            Self::Topograph => tr("TOPOGRAPH").into(),
             theme => tr(&format!("{theme:?}")).into(),
         }
     }
@@ -191,10 +194,11 @@ pub enum ChartPalette {
     Synapse,
     Reactor,
     Forge,
+    Topograph,
 }
 
 impl ChartPalette {
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::Theme,
         Self::Classic,
         Self::Ocean,
@@ -234,6 +238,7 @@ impl ChartPalette {
         Self::Synapse,
         Self::Reactor,
         Self::Forge,
+        Self::Topograph,
     ];
 }
 
@@ -603,6 +608,7 @@ pub struct Settings {
     /// Whether instrument themes open their own view in the chart panel.
     pub instrument_view: bool,
     pub instrument_motion: bool,
+    pub topograph_flat: bool,
     /// Resources left out of the chart.
     pub chart_hidden: Vec<Resource>,
     /// The large one of the Focus chart.
@@ -674,6 +680,7 @@ impl Default for Settings {
             chart: ChartKind::Overlay,
             instrument_view: true,
             instrument_motion: true,
+            topograph_flat: false,
             chart_hidden: Vec::new(),
             chart_focus: Resource::Cpu,
             chart_minutes: 2,

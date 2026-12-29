@@ -5,6 +5,7 @@ mod radial;
 mod reactor;
 mod synapse;
 mod telemetry;
+mod topograph;
 
 use std::time::Duration;
 
@@ -28,6 +29,7 @@ pub enum View {
     Synapse,
     Reactor,
     Forge,
+    Topograph,
 }
 
 impl View {
@@ -36,6 +38,7 @@ impl View {
             DashboardControls::Finish(Theme::Synapse) => Some(Self::Synapse),
             DashboardControls::Finish(Theme::Reactor) => Some(Self::Reactor),
             DashboardControls::Finish(Theme::Forge) => Some(Self::Forge),
+            DashboardControls::Finish(Theme::Topograph) => Some(Self::Topograph),
             _ => None,
         }
     }
@@ -45,6 +48,7 @@ impl View {
             Self::Synapse => Theme::Synapse.name(),
             Self::Reactor => Theme::Reactor.name(),
             Self::Forge => Theme::Forge.name(),
+            Self::Topograph => Theme::Topograph.name(),
         }
     }
 
@@ -86,7 +90,7 @@ impl View {
         let active = match self {
             Self::Synapse => frame.active(),
             Self::Reactor => frame.cpu.is_some_and(|cpu| cpu > 0.0),
-            Self::Forge => false,
+            Self::Forge | Self::Topograph => false,
         };
         let phase = phase(ui, settings.instrument_motion, review.paused(), active);
         // Absolute controls inside the plot must not move the dashboard's layout cursor.
@@ -98,6 +102,14 @@ impl View {
             }
             Self::Reactor => reactor::draw(&plot, body, &frame, &timeline, phase),
             Self::Forge => forge::draw(&plot, body, &frame, &timeline),
+            Self::Topograph => topograph::draw(
+                panel,
+                &plot,
+                body,
+                &frame,
+                &timeline,
+                &mut settings.topograph_flat,
+            ),
         };
         let target = hit.rect();
         let response = ui.interact(
@@ -133,6 +145,20 @@ impl View {
                 }
                 let reading = Frame::new(chart.devices, sample);
                 ui.label(reading.summary());
+                if let HistoryHit::Landscape { first, rows, .. } = hit {
+                    ui.separator();
+                    ui.strong(tr("Logical processors"));
+                    ui.columns(2, |lanes| {
+                        for (index, core) in (first..first + rows).enumerate() {
+                            let reading = telemetry::core(sample, core).map(|value| value * 100.0);
+                            lanes[index % 2].label(format!(
+                                "{}  {}",
+                                core + 1,
+                                format::percent(reading)
+                            ));
+                        }
+                    });
+                }
             });
         }
         if response.clicked() && cursor.is_some() {
@@ -154,6 +180,11 @@ impl View {
 
 enum HistoryHit {
     Linear(Rect),
+    Landscape {
+        area: Rect,
+        first: usize,
+        rows: usize,
+    },
     Dial {
         area: Rect,
         center: Pos2,
@@ -164,20 +195,22 @@ enum HistoryHit {
 impl HistoryHit {
     fn rect(&self) -> Rect {
         match *self {
-            Self::Linear(area) | Self::Dial { area, .. } => area,
+            Self::Linear(area) | Self::Dial { area, .. } | Self::Landscape { area, .. } => area,
         }
     }
 
     fn position(&self, point: Pos2) -> Option<f32> {
         match *self {
-            Self::Linear(area) => Some(((point.x - area.left()) / area.width()).clamp(0.0, 1.0)),
+            Self::Linear(area) | Self::Landscape { area, .. } => {
+                Some(((point.x - area.left()) / area.width()).clamp(0.0, 1.0))
+            }
             Self::Dial { center, radius, .. } => radial::position(center, radius, point),
         }
     }
 
     fn mark(&self, plot: &Plot<'_>, at: f32) {
         let ends = match *self {
-            Self::Linear(area) => {
+            Self::Linear(area) | Self::Landscape { area, .. } => {
                 let x = area.left() + area.width() * at;
                 [pos2(x, area.top()), pos2(x, area.bottom())]
             }

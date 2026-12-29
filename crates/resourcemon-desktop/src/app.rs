@@ -1394,6 +1394,8 @@ impl App {
             pinned_services: before.pinned_services.clone(),
             pinned_connections: before.pinned_connections.clone(),
             chart: before.chart,
+            instrument_view: before.instrument_view,
+            topograph_flat: before.topograph_flat,
             chart_hidden: before.chart_hidden.clone(),
             chart_focus: before.chart_focus,
             chart_minutes: before.chart_minutes,

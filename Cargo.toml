@@ -32,6 +32,13 @@ lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
 
+# For trying changes: optimized, but builds again in seconds. Ship and measure with `release`.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
 # Makes all windows readable for screen readers, not just the first. See docs/adr/0013-patched-eframe.md.
 [patch.crates-io]
 eframe = { path = "third-party/eframe" }

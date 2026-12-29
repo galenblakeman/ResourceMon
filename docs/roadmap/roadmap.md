@@ -12,6 +12,14 @@ WinMon does not have this.
 - Looked at on Windows only, in English and in Dark. The menu of a Mac has the same items, but nobody has tried it there.
 - Nobody who speaks the other languages has read the new texts.
 
+## Double bar · 29 December 2026
+
+Double bar is a [gauge style](../themes.md#gauge-styles) with two bars that belong together, such as receive and send or usage
+and temperature, each with its peak. Readings without a partner have their average instead. The network gauge
+of Chronos has the same bars: its own had no scale and no peak, and little traffic could not be seen.
+
+Synapse and Reactor no longer repeat their name above the chart, and show the readings of the moment that one clicks.
+
 ## Chronos and Prism lens · 28 December 2026
 
 Chronos and Prism lens are individual [gauge styles](../themes.md#gauge-styles) that users can combine with their existing
@@ -435,8 +443,9 @@ names at the ends of the lines. The lines of the screen are a whole number of pi
 "Browse…" beside the theme in Preferences opens a window with a picture of every theme (`gallery.rs`). The pictures are drawn from
 the themes themselves, with made-up readings and each theme's own gauge, palette and font. A click shows that window alone in the
 colors of the theme. In high contrast it keeps the colors of the system, which was not looked at.
-Since 27 December 2026 its tabs Futuristic, Space and Retro show themes by their style, beside Light, Dark and Glass. A theme can be
-in several. The lists are in `Filter::shows`, and a test fails if a theme with a design of its own is in none of the three.
+Since 27 December 2026 it has tabs that show themes by their style, beside Light, Dark and Glass. Since 29 December 2026 the
+styles are Classic, Futuristic, Space and Retro, and each theme is in one of them, because most of Space was in Futuristic too and
+twelve themes were in none. `Filter::style` has the lists, and a theme without a style does not compile. System is only in "All".
 
 On the same day WinMon's named themes got designs too, but for Copper, which only got an accent of its own. Light and
 Dark got round buttons with a tint. See

@@ -6276,6 +6276,58 @@ mod tests {
     }
 
     #[test]
+    fn an_instrument_view_shows_the_moment_that_is_clicked_and_no_title() {
+        for theme in [Theme::Synapse, Theme::Reactor] {
+            let at = |elapsed: u32| {
+                let mut snapshot = full(elapsed.into(), Vec::new());
+                snapshot.system.cpu.total = Some(10.0 + elapsed as f32 / 2.0);
+                snapshot
+            };
+            let mut harness = harness(vec![at(0)]);
+            let ctx = harness.ctx.clone();
+            let app = harness.state_mut();
+            let mut settings = app.store.settings.clone();
+            (settings.theme, settings.activity_collapsed) = (theme, true);
+            settings.instrument_motion = false;
+            app.apply(&ctx, settings);
+            for elapsed in 1..120 {
+                let history = &mut app.readings.history;
+                history.push(at(elapsed).system, Duration::from_secs(1));
+            }
+            harness.set_size(vec2(1100.0, 640.0));
+            harness.run_steps(3);
+            let area = harness.get_by_label("Instrument history").rect();
+            // On the scale of Reactor's dial, and half way in both.
+            let pos = area.center() - vec2(0.0, 0.38 * area.height());
+            harness.input_mut().events.push(Event::PointerMoved(pos));
+            harness.run_steps(2);
+            for pressed in [true, false] {
+                harness.input_mut().events.push(Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+                harness.run_steps(2);
+            }
+            let chosen = harness.state().review.selected().expect("a moment");
+            assert!((40.0..80.0).contains(&chosen), "{theme:?}: {chosen}");
+            let shown = |wanted: &str| {
+                let shapes = harness.output().shapes.iter();
+                let texts = shapes.filter(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == wanted)
+                });
+                texts.count()
+            };
+            let cpu = crate::format::percent(Some(10.0 + chosen as f32 / 2.0));
+            // In the middle, and beside the ribbon of Synapse.
+            let places = if theme == Theme::Synapse { 2 } else { 1 };
+            assert_eq!(shown(&cpu), places, "{theme:?}: {cpu}");
+            assert_eq!(shown(&theme.name()), 1, "{theme:?}");
+        }
+    }
+
+    #[test]
     fn the_buttons_above_the_chart_open_what_they_name() {
         let press = |harness: &mut Harness<'static, App>, name: &str| {
             let chart = harness.get_by_label("Chart type").rect();

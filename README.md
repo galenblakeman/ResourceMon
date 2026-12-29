@@ -39,7 +39,7 @@ under Help show you around, and on Windows they can read themselves aloud.
 ## Make it yours
 
 Sixteen themes have a design of their own, with their own font, gauges and way to draw the chart. Another 13 go from plain Light and
-Dark to Candy and Midnight. Choose up to 12 gauges and drag them into your order. Their 32 styles and the 35 chart palettes work
+Dark to Candy and Midnight. Choose up to 12 gauges and drag them into your order. Their 35 styles and the 35 chart palettes work
 in every theme. Many of the styles mark where almost full begins.
 
 | | |
@@ -165,8 +165,10 @@ Install [Rust](https://rustup.rs) 1.95 or later. Windows also needs the Visual S
 workload, and macOS the Xcode command line tools.
 
 ```sh
-cargo run --release -p resourcemon-desktop
+cargo run --bin resourcemon-desktop --profile fast
 ```
+
+The `fast` profile builds again in seconds after a change.
 
 `cargo build --release` puts the programs in `target/release`: `resourcemon-desktop` is the app, `resourcemon` the
 command line, `resourcemon-mcp` the server for AI agents, and `resourcemon-service` the background service for Windows.

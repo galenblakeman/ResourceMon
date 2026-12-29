@@ -14,7 +14,7 @@ use eframe::egui::{
     vec2,
 };
 use resourcemon_core::{History, SystemSample};
-use resourcemon_monitor::reading::Reading;
+use resourcemon_monitor::{measures::Part, reading::Reading};
 
 use crate::{
     chart,
@@ -102,6 +102,7 @@ fn stretches(style: Gauges) -> bool {
     matches!(
         style,
         Gauges::BottomBar
+            | Gauges::DoubleBar
             | Gauges::SegmentedBar
             | Gauges::HistoryLine
             | Gauges::HistoryBars
@@ -295,7 +296,10 @@ pub fn show(
         face.history_line(below.with_min_y(below.top() + DIAL_GAP), 1.0);
     }
 
-    if value.is_none() && style != Gauges::Mirror {
+    // A disk can tell what it reads and writes without how busy it is.
+    let directions = style == Gauges::Mirror
+        || (style == Gauges::DoubleBar && face.rates(sample).iter().any(Option::is_some));
+    if value.is_none() && !directions {
         face.header_with_peak(ui);
         let text = RichText::new(tr("Unavailable")).size(12.0).weak();
         put(ui, face.row(23.0, 48.0), left(), text);
@@ -316,6 +320,14 @@ fn left() -> Layout {
 
 fn centered() -> Layout {
     Layout::centered_and_justified(eframe::egui::Direction::LeftToRight)
+}
+
+/// One of the two of a double bar.
+struct Bar {
+    name: &'static str,
+    reading: Reading,
+    value: Option<f64>,
+    peak: Option<f64>,
 }
 
 /// One gauge in its tile, with what every style draws from.
@@ -575,6 +587,7 @@ impl Face<'_> {
             }
             Gauges::Tape => self.tape(ui),
             Gauges::Mirror => self.mirror(ui),
+            Gauges::DoubleBar => self.double_bar(ui),
         }
     }
 
@@ -766,6 +779,9 @@ impl Face<'_> {
     }
 
     fn precision_meter(&self, ui: &mut Ui) {
+        if self.reading == Reading::Whole(Resource::Network) {
+            return self.double_bar(ui);
+        }
         self.header_with_peak(ui);
         let plain = theme::high_contrast(ui.ctx());
         match self.reading {
@@ -776,7 +792,6 @@ impl Face<'_> {
                 self.marks.capacity_meter(bar, plain);
                 self.precision_detail(ui, self.row(72.0, 98.0));
             }
-            Reading::Whole(Resource::Network) => self.precision_rates(ui, plain),
             _ => {
                 let tight = self.tight();
                 let radius = (self.tile.width() * 0.22).min(if tight { 16.0 } else { 32.0 });
@@ -813,43 +828,145 @@ impl Face<'_> {
         }
     }
 
-    fn precision_rates(&self, ui: &mut Ui, plain: bool) {
-        let rates = self
-            .reading
-            .directions(self.devices, self.sample)
-            .unwrap_or_default();
-        for (index, (name, rate)) in [tr("Receive"), tr("Send")]
-            .into_iter()
-            .zip(rates)
-            .enumerate()
-        {
-            let rate = rate.filter(|value| value.is_finite() && *value >= 0.0);
-            let y = 19.0 + index as f32 * 38.0;
-            let rate_text = format::rate(rate);
-            let track = if self.tight() {
-                put(
-                    ui,
-                    self.row(y, y + 13.0),
-                    left(),
-                    RichText::new(name).size(10.0),
-                );
-                put(
-                    ui,
-                    self.row(y + 13.0, y + 29.0),
-                    left(),
-                    RichText::new(rate_text).size(12.0),
-                );
-                self.row(y + 29.0, y + 34.0)
-            } else {
-                let text = RichText::new(format!("{name} {rate_text}")).size(11.0);
-                put(ui, self.row(y, y + 19.0), left(), text);
-                self.row(y + 22.0, y + 30.0)
-            };
-            self.marks.precision_track(
-                track.shrink2(vec2(1.0, 0.0)),
-                rate.map(|value| self.level(value)),
-                plain,
+    /// What a disk or the network does in each direction.
+    fn rates(&self, sample: &SystemSample) -> [Option<f64>; 2] {
+        let rates = self.reading.directions(self.devices, sample);
+        rates
+            .unwrap_or_default()
+            .map(|rate| rate.filter(|rate| rate.is_finite() && *rate >= 0.0))
+    }
+
+    fn directions(&self) -> [&'static str; 2] {
+        if self.reading.resource() == Resource::Network {
+            [tr("Receive"), tr("Send")]
+        } else {
+            [tr("Read"), tr("Write")]
+        }
+    }
+
+    /// A small text at the right of the name, where there is room.
+    fn beside_name(&self, ui: &mut Ui, title: Rect, text: &str) {
+        if title.right() + text_width(ui, text, 10.0) + 6.0 <= self.top_row().right() {
+            put(
+                ui,
+                self.top_row().with_min_x(title.right() + 6.0),
+                Layout::right_to_left(Align::Center),
+                RichText::new(text).size(10.0).weak(),
             );
+        }
+    }
+
+    /// The readings that a double bar compares, with their names.
+    fn pair(&self) -> Option<[(&'static str, Reading); 2]> {
+        let Reading::Whole(resource) = self.reading else {
+            return None;
+        };
+        let of = |part| {
+            Reading::all().find(|reading| reading.resource() == resource && reading.part() == part)
+        };
+        let whole = Some(self.reading);
+        let [(one, first), (two, second)] = match resource {
+            Resource::Cpu => [
+                (tr("Usage"), whole),
+                (tr("Temperature"), of(Part::Temperature)),
+            ],
+            Resource::Memory => [(tr("Used"), whole), (tr("Committed"), of(Part::Committed))],
+            Resource::Gpu => [(tr("Usage"), whole), (tr("Memory"), of(Part::Memory))],
+            Resource::Network => [
+                (tr("Receive"), of(Part::Receive)),
+                (tr("Send"), of(Part::Send)),
+            ],
+            Resource::Disk(_) => [(tr("Read"), of(Part::Read)), (tr("Write"), of(Part::Write))],
+        };
+        Some([(one, first?), (two, second?)])
+    }
+
+    /// Two bars that belong together: both directions of a disk or the network, two readings of another device, or a
+    /// reading and its average. Those with the same unit have the same scale.
+    fn double_bar(&self, ui: &mut Ui) {
+        let now = self.history.latest().map_or(0.0, |sample| sample.elapsed);
+        let read = |reading: Reading, sample| {
+            let value = reading.value(self.devices, sample);
+            value.filter(|value| value.is_finite())
+        };
+        let recent = |reading| {
+            let samples = self.history.between(now - self.seconds, now);
+            spread(samples.filter_map(|sample| read(reading, sample)))
+        };
+        let bar = |(name, reading)| Bar {
+            name,
+            reading,
+            value: read(reading, self.sample),
+            peak: recent(reading).map(|[_, _, high]| high),
+        };
+        let pair = self.pair().map(|pair| pair.map(bar));
+        // Not every computer tells a second reading. A direction that is missing is worth telling.
+        let known = |[_, second]: &[Bar; 2]| {
+            second.value.or(second.peak).is_some()
+                || self.reading.directions(self.devices, self.sample).is_some()
+        };
+        let pair = pair.filter(known).unwrap_or_else(|| {
+            let average = Bar {
+                name: tr("Average"),
+                reading: self.reading,
+                value: recent(self.reading).map(|[_, average, _]| average),
+                peak: None,
+            };
+            [bar((tr("Now"), self.reading)), average]
+        });
+
+        let units = pair.each_ref().map(|bar| bar.reading.unit(self.devices));
+        let highest = |unit| {
+            let same = pair.iter().zip(units).filter(|(_, other)| *other == unit);
+            let values = same.flat_map(|(bar, _)| [bar.value, bar.peak]);
+            values.flatten().fold(0.0, f64::max)
+        };
+        let tops = units.map(|unit| unit.axis_top(highest(unit)));
+        let title = self.header(ui, 0.0);
+        // The scale of a share is clear.
+        if matches!(units[0], Unit::Percent | Unit::Share) {
+            self.beside_name(ui, title, &self.gauge.detail);
+        } else {
+            self.beside_name(ui, title, &units[0].scale(tops[0]));
+        }
+
+        // By the widest value, so that the rows do not change from one reading to the next.
+        let row = |(bar, unit): (&Bar, Unit)| {
+            text_width(ui, bar.name, 11.0) + text_width(ui, widest(unit), 12.0) + 6.0
+        };
+        let two_rows = pair
+            .iter()
+            .zip(units)
+            .any(|bar| row(bar) > self.tile.width());
+        for (side, bar) in pair.into_iter().enumerate() {
+            let (unit, top) = (units[side], tops[side]);
+            let y = 18.0 + side as f32 * 38.0;
+            let text = bar
+                .value
+                .map_or(format::MISSING.into(), |value| unit.text(value));
+            let text = RichText::new(text).size(12.0);
+            let place = if two_rows {
+                let name = RichText::new(bar.name).size(10.0);
+                put(ui, self.row(y, y + 12.0), left(), name);
+                put(ui, self.row(y + 11.0, y + 25.0), left(), text);
+                self.row(y + 26.0, y + 31.0)
+            } else {
+                let line = self.row(y, y + 16.0);
+                put(ui, line, left(), RichText::new(bar.name).size(11.0));
+                put(ui, line, Layout::right_to_left(Align::Center), text);
+                self.row(y + 18.0, y + 26.0)
+            };
+            let strain = bar.reading.strain(self.devices, self.sample);
+            let current = read(bar.reading, self.sample);
+            let level = |value: f64| (value / top).clamp(0.0, 1.0) as f32;
+            let marks = Marks {
+                fill: self.palette.alert(strain).unwrap_or(self.gauge.color),
+                value: bar.value.map(level),
+                peak: bar.peak.map(level),
+                limits: limits(&self.palette.design, current.zip(strain), top),
+                ..self.marks.clone()
+            };
+            marks.thin_bar(place);
         }
     }
 
@@ -1071,41 +1188,18 @@ impl Face<'_> {
     /// Both directions of a disk or the network, one above and one below the middle.
     fn mirror(&self, ui: &mut Ui) {
         let title = self.header(ui, 0.0);
-        let rates = self
-            .reading
-            .directions(self.devices, self.sample)
-            .unwrap_or_default();
-        let directions = if self.reading.resource() == Resource::Network {
-            [tr("Receive"), tr("Send")]
-        } else {
-            [tr("Read"), tr("Write")]
-        };
+        let rates = self.rates(self.sample);
+        let directions = self.directions();
         let sides = [0, 1].map(|side| {
-            let metric = move |sample: &SystemSample| {
-                let value = self.reading.directions(self.devices, sample)?[side];
-                value.filter(|value| value.is_finite())
-            };
+            let metric = move |sample: &SystemSample| self.rates(sample)[side];
             let count = intervals(self.tile.width(), self.seconds, self.interval);
             bars(self.history, self.seconds, &metric, count)
         });
         let scale = self
             .marks
             .mirror(self.row(38.0, self.height - 18.0), &sides, rates);
-        let scale = Unit::Rate.scale(scale);
-        let scale_width = ui
-            .painter()
-            .layout_no_wrap(scale.clone(), FontId::proportional(10.0), self.palette.weak)
-            .size()
-            .x;
-        if title.right() + scale_width + 6.0 <= self.top_row().right()
-            && (rates.iter().any(Option::is_some) || sides.iter().any(|(_, peak)| peak.is_some()))
-        {
-            put(
-                ui,
-                self.top_row().with_min_x(title.right() + 6.0),
-                Layout::right_to_left(Align::Center),
-                RichText::new(scale).size(10.0).weak(),
-            );
+        if rates.iter().any(Option::is_some) || sides.iter().any(|(_, peak)| peak.is_some()) {
+            self.beside_name(ui, title, &Unit::Rate.scale(scale));
         }
         for (side, line) in [
             self.row(19.0, 37.0),
@@ -1179,6 +1273,14 @@ fn put(
     let builder = UiBuilder::new().max_rect(place).layout(layout);
     let label = Label::new(text).truncate();
     ui.scope_builder(builder, |ui| ui.add(label).rect).inner
+}
+
+fn text_width(ui: &Ui, text: &str, size: f32) -> f32 {
+    let font = FontId::proportional(size);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    galley.size().x
 }
 
 /// Text in the first size, or smaller down to the second where it would be wider than `width`.
@@ -1624,6 +1726,7 @@ pub fn small(
 }
 
 /// What is common to the drawings. Levels are parts of the full scale, or `None` without a reading.
+#[derive(Clone)]
 struct Marks {
     painter: Painter,
     fill: Color32,
@@ -1811,16 +1914,26 @@ impl Marks {
         }
     }
 
-    fn precision_track(&self, track: Rect, level: Option<f32>, plain: bool) {
-        self.painter.rect_filled(track, 1, self.track);
-        if let Some(level) = level.filter(|part| *part > 0.0) {
-            let filled = track.with_max_x(track.left() + track.width() * level);
-            self.painter.rect_filled(filled, 1, self.fill);
-            if !plain {
-                let edge = self.fill.lerp_to_gamma(self.mark, 0.35);
+    /// The level, with the peak below. An outline alone means that nothing is known.
+    fn thin_bar(&self, bar: Rect) {
+        if let Some(level) = self.value {
+            self.painter.rect_filled(bar, 2.5, self.track);
+            self.bar_zones(bar);
+            if level > 0.0 {
+                // The other bar can have so much more that nothing would be left to see.
+                let width = (bar.width() * level).max(2.0);
                 self.painter
-                    .hline(filled.x_range(), filled.top(), Stroke::new(0.8, edge));
+                    .rect_filled(bar.with_max_x(bar.left() + width), 2.5, self.fill);
             }
+        } else {
+            let line = Stroke::new(1.0, self.track);
+            self.painter
+                .rect_stroke(bar, 2.5, line, eframe::egui::StrokeKind::Inside);
+        }
+        if let Some(peak) = self.peak {
+            let x = bar.left() + bar.width() * peak;
+            let x = x.clamp(bar.left() + 4.0, bar.right() - 4.0);
+            self.peak_at(pos2(x, bar.bottom() + 4.5));
         }
     }
 
@@ -3748,6 +3861,146 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_double_bar_tells_both_directions_and_what_is_missing_in_every_width() {
+        let mut history = half_a_minute(Some(42.0));
+        let mut sample = history.latest().unwrap().clone();
+        sample.elapsed = 30.0;
+        sample.networks[0].receive = Some(1.5e3);
+        sample.networks[0].transmit = None;
+        // Read and write are known, but not how busy the disk is.
+        sample.disks = vec![resourcemon_core::DiskSample {
+            id: "C:".into(),
+            read: Some(3e6),
+            write: Some(0.0),
+            ..Default::default()
+        }];
+        history.push(sample, Duration::from_secs(1));
+        let mut harness = drawing(Shown {
+            history,
+            gauge: (Reading::Whole(Resource::Network), Gauges::DoubleBar),
+            width: 160.0,
+            room: 0.0,
+        });
+        let network = ["Receive\n1.5 KB/s\n", "Send\n–\n", "0–50 MB/s"];
+        let disk = ["Read\n3.0 MB/s\n", "Write\n0 B/s\n", "0–5 MB/s"];
+        for (resource, expected) in [(Resource::Network, network), (Resource::Disk(0), disk)] {
+            for width in [90.0, 129.0, 131.0, 160.0, 450.0] {
+                let shown = harness.state_mut();
+                shown.gauge.0 = Reading::Whole(resource);
+                shown.width = width;
+                harness.run_steps(1);
+                let mut found = String::new();
+                for shape in &harness.output().shapes {
+                    texts(&shape.shape, &mut found);
+                }
+                let place = format!("{resource:?}, {width}: {found}");
+                assert!(!found.contains("cut: "), "{place}");
+                // The scale gives way to the name.
+                let expected = &expected[..if width < 160.0 { 2 } else { 3 }];
+                for text in expected {
+                    assert!(found.contains(text), "{text} in {place}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_double_bar_has_a_pair_for_every_reading() {
+        let mut harness = drawing(Shown {
+            history: half_a_minute(Some(42.0)),
+            gauge: (Reading::Whole(Resource::Cpu), Gauges::DoubleBar),
+            width: 160.0,
+            room: 0.0,
+        });
+        let found = |harness: &mut egui_kittest::Harness<'_, Shown>, reading, width| {
+            let shown = harness.state_mut();
+            (shown.gauge.0, shown.width) = (reading, width);
+            harness.run_steps(1);
+            let mut found = String::new();
+            for shape in &harness.output().shapes {
+                texts(&shape.shape, &mut found);
+            }
+            found
+        };
+        let cpu = Reading::Whole(Resource::Cpu);
+        // Nobody tells the temperature. The average is that of 0, 2, 4 and so on to 56, and 42.
+        let text = found(&mut harness, cpu, 160.0);
+        assert!(text.contains("Now\n42.0%\nAverage\n28.5%\n"), "{text}");
+
+        let mut sample = harness.state().history.latest().unwrap().clone();
+        sample.elapsed = 30.0;
+        sample.cpu.temperature = Some(81.0);
+        sample.cpu.power = Some(65.0);
+        sample.memory.committed = Some(90 << 30);
+        sample.memory.commit_limit = Some(180 << 30);
+        sample.gpus = vec![resourcemon_core::GpuSample {
+            usage: Some(9.0),
+            memory_used: Some(6 << 30),
+            memory_total: Some(24 << 30),
+            ..Default::default()
+        }];
+        let history = &mut harness.state_mut().history;
+        history.push(sample, Duration::from_secs(1));
+        let find = |key| Reading::find(key).unwrap();
+        for (reading, expected) in [
+            (cpu, "Usage\n42.0%\nTemperature\n81 °C\n"),
+            (find("memory"), "Used\n75.0%\nCommitted\n50.0%\n"),
+            (find("gpu"), "Usage\n9.0%\nMemory\n25.0%\n"),
+            (find("cpu_power_watts"), "Now\n65 W\nAverage\n65 W\n"),
+        ] {
+            for width in [90.0, 129.0, 131.0, 160.0, 450.0] {
+                let text = found(&mut harness, reading, width);
+                assert!(text.contains(expected), "{width}: {text}");
+                assert!(!text.contains("cut: "), "{width}: {text}");
+            }
+        }
+        // Also those that no device here tells.
+        for reading in Reading::all() {
+            assert!(!found(&mut harness, reading, 160.0).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_thin_bar_tells_little_from_nothing_and_from_unknown() {
+        let filled = |level| {
+            let ctx = eframe::egui::Context::default();
+            let layer = LayerId::background();
+            let marks = Marks {
+                painter: Painter::new(ctx.clone(), layer, Rect::EVERYTHING),
+                fill: Color32::BLUE,
+                track: Color32::GRAY,
+                mark: Color32::WHITE,
+                behind: Color32::BLACK,
+                accent: Color32::BLUE,
+                warning: Color32::YELLOW,
+                critical: Color32::RED,
+                aurora: [Color32::BLUE; 2],
+                reflection: Reflection::None,
+                value: level,
+                peak: None,
+                limits: None,
+                seconds: 0.0,
+            };
+            marks.thin_bar(Rect::from_min_size(Pos2::ZERO, vec2(100.0, 8.0)));
+            ctx.graphics(|all| {
+                let shapes = all.get(layer).unwrap().all_entries();
+                let widths = shapes.filter_map(|shape| match &shape.shape {
+                    Shape::Rect(rect) if rect.fill != Color32::TRANSPARENT => {
+                        Some((rect.fill, rect.rect.width()))
+                    }
+                    _ => None,
+                });
+                widths.collect::<Vec<_>>()
+            })
+        };
+        let track = (Color32::GRAY, 100.0);
+        assert_eq!(filled(Some(0.5)), [track, (Color32::BLUE, 50.0)]);
+        assert_eq!(filled(Some(0.001)), [track, (Color32::BLUE, 2.0)]);
+        assert_eq!(filled(Some(0.0)), [track]);
+        assert_eq!(filled(None), []);
     }
 
     #[test]

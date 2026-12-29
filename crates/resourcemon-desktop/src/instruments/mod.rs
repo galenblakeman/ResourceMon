@@ -18,7 +18,7 @@ use crate::{
     format,
     lang::tr,
     settings::{Settings, Theme},
-    theme::{self, DashboardControls, Palette},
+    theme::{DashboardControls, Palette},
 };
 use telemetry::{Frame, Timeline};
 
@@ -105,16 +105,10 @@ impl View {
         painter.rect_filled(rect, 0, palette.card);
         let area = rect.shrink2(vec2(12.0, 8.0));
         let plot = Plot { painter, palette };
-        let title = theme::lettering(palette.design.display, 16.0);
-        plot.painter.text(
-            area.left_top(),
-            Align2::LEFT_TOP,
-            self.name(),
-            title,
-            palette.text,
-        );
         let empty = SystemSample::default();
-        let sample = chart.history.latest().unwrap_or(&empty);
+        // The whole view shows the moment under review, or else the latest one.
+        let selected = review.selected().and_then(|at| chart.history.nearest(at));
+        let sample = selected.or(chart.history.latest()).unwrap_or(&empty);
         let interval = settings.monitoring.interval().as_secs_f64();
         let timeline = Timeline::new(chart.history, review.until(), chart.seconds, interval);
         let frame = Frame::new(chart.devices, sample);
@@ -124,14 +118,11 @@ impl View {
             Self::Reactor => frame.cpu.is_some_and(|cpu| cpu > 0.0),
         };
         let phase = phase(ui, settings.instrument_motion, review.paused(), active);
-        // Absolute controls inside the plot must not move the dashboard's layout cursor.
-        let panel = &mut ui.new_child(egui::UiBuilder::new().max_rect(rect));
-        let body = area.with_min_y(area.top() + 24.0);
         let hit = match self {
             Self::Synapse => {
-                HistoryHit::Linear(synapse::draw(panel, &plot, body, &frame, &timeline, phase))
+                HistoryHit::Linear(synapse::draw(&plot, area, &frame, &timeline, phase))
             }
-            Self::Reactor => reactor::draw(&plot, body, &frame, &timeline, phase),
+            Self::Reactor => reactor::draw(&plot, area, &frame, &timeline, phase),
         };
         let target = hit.rect();
         let response = ui.interact(
@@ -156,29 +147,14 @@ impl View {
             .and_then(|point| hit.position(point))
             .map(|fraction| playback[0] + f64::from(fraction) * (playback[1] - playback[0]));
         let nearest = cursor.and_then(|at| timeline.nearest(at));
-        let selected = review.selected().and_then(|at| timeline.nearest(at));
-        if let Some(sample) = nearest.or(selected) {
+        let held = review.selected().and_then(|at| timeline.nearest(at));
+        if let Some(sample) = nearest.or(held) {
             let fraction = timeline.position(sample.elapsed);
             hit.mark(&plot, fraction);
         }
-        if let Some(sample) = selected {
-            let reading = Frame::new(chart.devices, sample);
-            if area.width() >= 410.0 {
-                let cpu = format::percent(reading.cpu.map(|value| value as f32));
-                let gpu = format::percent(reading.gpu.map(|value| value as f32));
-                let time = sample.time.map(format::time).unwrap_or_default();
-                let levels = format!("{time}  {} {cpu}  {} {gpu}", tr("CPU"), tr("GPU"));
-                plot.text(
-                    area.right_top(),
-                    Align2::RIGHT_TOP,
-                    levels,
-                    11.0,
-                    palette.text,
-                );
-            }
-            ui.ctx().accesskit_node_builder(response.id, |node| {
-                node.set_description(reading.summary())
-            });
+        if selected.is_some() {
+            ui.ctx()
+                .accesskit_node_builder(response.id, |node| node.set_description(frame.summary()));
         }
         response.clone().on_hover_ui(|ui| {
             if let Some(sample) = nearest {

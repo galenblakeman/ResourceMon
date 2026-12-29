@@ -237,6 +237,7 @@ pub enum Gauges {
     HistoryLine,
     HistoryBars,
     HistoryBackdrop,
+    Range,
     Orbit,
     Rings,
     Trail,
@@ -265,7 +266,7 @@ pub enum Gauges {
 
 impl Gauges {
     /// Without [`Self::Theme`], which has no name of its own.
-    pub const ALL: [(Self, &str); 31] = [
+    pub const ALL: [(Self, &str); 32] = [
         (Self::Bowl, mark("Bowl")),
         (Self::Needle, mark("Needle")),
         (Self::SegmentedArc, mark("Segmented arc")),
@@ -275,6 +276,7 @@ impl Gauges {
         (Self::HistoryLine, mark("History line")),
         (Self::HistoryBars, mark("History bars")),
         (Self::HistoryBackdrop, mark("History backdrop")),
+        (Self::Range, mark("Range")),
         (Self::Orbit, mark("Orbit")),
         (Self::Rings, mark("Rings")),
         (Self::Trail, mark("Light trail")),
@@ -322,6 +324,7 @@ impl Gauges {
                 Self::HistoryLine,
                 Self::HistoryBars,
                 Self::HistoryBackdrop,
+                Self::Range,
                 Self::Trail,
                 Self::Rings,
             ],
@@ -1140,6 +1143,16 @@ mod tests {
                 .unwrap()
                 .contains("theme = \"light\"")
         );
+    }
+
+    #[test]
+    fn every_gauge_style_can_be_chosen_once() {
+        let groups = Gauges::GROUPS.iter().flat_map(|(_, styles)| *styles);
+        let grouped: Vec<_> = groups.collect();
+        assert_eq!(grouped.len(), Gauges::ALL.len());
+        for (style, name) in Gauges::ALL {
+            assert!(grouped.contains(&&style), "{name}");
+        }
     }
 
     #[test]

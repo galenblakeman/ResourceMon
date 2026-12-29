@@ -33,6 +33,8 @@ pub const RINGS: f32 = 116.0;
 /// The blocks in a column.
 const BLOCKS: u8 = 14;
 const SEGMENTS: u16 = 10;
+/// How strong the color of a zone is that the value has not reached.
+const QUIET: f32 = 0.45;
 /// Room above full scale for the peak mark of a history.
 const HISTORY_TOP: f32 = 3.0;
 /// The cells of a honeycomb, in rows of four.
@@ -101,6 +103,7 @@ fn stretches(style: Gauges) -> bool {
             | Gauges::HistoryLine
             | Gauges::HistoryBars
             | Gauges::HistoryBackdrop
+            | Gauges::Range
             | Gauges::Trail
             | Gauges::Mirror
             | Gauges::Reactor
@@ -114,6 +117,7 @@ pub fn height(style: Gauges) -> f32 {
     if matches!(
         style,
         Gauges::Rings
+            | Gauges::Range
             | Gauges::Vector
             | Gauges::Vu
             | Gauges::Reactor
@@ -503,6 +507,7 @@ impl Face<'_> {
                     .bar(self.row(85.0, 93.0), style == Gauges::SegmentedBar);
             }
             Gauges::HistoryLine | Gauges::HistoryBars => self.plot(ui, style),
+            Gauges::Range => self.range(ui),
             Gauges::HistoryBackdrop => {
                 let metric = |sample: &SystemSample| self.gauge.value(sample);
                 // Up to the dividers beside the tile. The text is drawn over it.
@@ -699,6 +704,14 @@ impl Face<'_> {
         // The hub hangs below the center.
         let arc = Arc::new(self.row(20.0, 57.0), 6.0, 1.0);
         self.marks.arc(&arc, false);
+        let edge = Arc {
+            center: arc.center,
+            radius: arc.radius + Vec2::splat(arc.thickness / 2.0 + 1.5),
+            thickness: 1.5,
+        };
+        for ([from, to], color) in self.marks.zones() {
+            self.marks.painter.add(edge.line(from, to, color));
+        }
         if let Some(value) = self.marks.value {
             let ends = [arc.center, arc.at(value, -arc.thickness / 2.0 - 1.0)];
             self.marks
@@ -773,6 +786,34 @@ impl Face<'_> {
                 .dashes([pos2(area.left(), middle), pos2(area.right(), middle)]);
             self.marks
                 .history_line(area, self.history, &metric, self.top, 1.0);
+        }
+    }
+
+    /// How far the reading went in the time of the peak, and where it usually was.
+    fn range(&self, ui: &mut Ui) {
+        self.header_with_peak(ui);
+        self.labels(ui, 0.0, self.color);
+        let now = self.history.latest().map_or(0.0, |sample| sample.elapsed);
+        let samples = self.history.between(now - self.seconds, now);
+        let values = samples.filter_map(|sample| self.gauge.value(sample));
+        let Some([low, average, high]) = spread(values) else {
+            return;
+        };
+        let levels = [low, average].map(|value| self.level(value));
+        self.marks.range(self.row(93.0, 101.0), levels);
+
+        let small = |text: String| RichText::new(text).size(10.0).weak();
+        let line = self.row(106.0, 116.0);
+        let text = |value| self.gauge.unit.text(value);
+        let usual = format!("{} {}", tr("Average"), text(average));
+        let place = put(ui, line, left(), small(usual));
+        let ends = format!("{}–{}", format::short(text(low)), format::short(text(high)));
+        let font = FontId::proportional(10.0);
+        let galley = ui
+            .painter()
+            .layout_no_wrap(ends.clone(), font, Color32::PLACEHOLDER);
+        if place.right() + galley.size().x + 8.0 <= line.right() {
+            put(ui, line, Layout::right_to_left(Align::Center), small(ends));
         }
     }
 
@@ -885,7 +926,11 @@ impl Face<'_> {
         };
         let text = self.number(ui, self.tile.width(), size, self.ink);
         put(ui, self.row(18.0, 41.0), centered(), text);
-        self.detail_lines(ui, self.row(43.0, 65.0), centered());
+        if self.detail_width(ui, 12.0) <= self.tile.width() {
+            put(ui, self.row(47.0, 63.0), centered(), self.detail(12.0));
+        } else {
+            self.detail_lines(ui, self.row(43.0, 65.0), centered());
+        }
         // A rate counts in the unit of its full scale, as its text would change the unit on the way.
         let scale = self.gauge.unit.text(self.top);
         let whole = leading(&scale);
@@ -1415,6 +1460,36 @@ struct Marks {
 }
 
 impl Marks {
+    /// The parts of the scale where warning and critical load are, with their colors.
+    fn zones(&self) -> impl Iterator<Item = ([f32; 2], Color32)> {
+        let colors = [self.warning, self.critical];
+        let parts = self
+            .limits
+            .map(|[warning, critical]| [[warning, critical], [critical, 1.0]]);
+        let parts = parts.into_iter().flatten().zip(colors);
+        parts
+            .filter(|([from, to], _)| *from < 1.0 && *to > 0.0)
+            .map(|([from, to], color)| ([from.max(0.0), to.min(1.0)], color))
+    }
+
+    /// The color of the zone that a level is in.
+    fn zone(&self, level: f32) -> Option<Color32> {
+        let zones = self.zones().filter(|([from, _], _)| level >= *from);
+        zones.last().map(|(_, color)| color)
+    }
+
+    /// The zones in a level bar, below what the value fills.
+    fn bar_zones(&self, bar: Rect) {
+        for ([from, to], color) in self.zones() {
+            let at = |level: f32| bar.left() + bar.width() * level;
+            let part = Rect::from_x_y_ranges(at(from)..=at(to), bar.y_range());
+            // Cut out of the whole bar, so that its end stays round.
+            self.painter
+                .with_clip_rect(part.intersect(self.painter.clip_rect()))
+                .rect_filled(bar, 2.5, color.gamma_multiply(QUIET));
+        }
+    }
+
     /// A containment column with a glowing beam, a solid locator and a hollow peak marker beside it.
     fn quantum_column(&self, area: Rect, label: Option<&str>) {
         let area = area.shrink2(vec2(4.0, 2.0));
@@ -1442,25 +1517,15 @@ impl Marks {
         };
         let track = area.shrink2(vec2(0.0, 6.0));
         let at = |level: f32| track.bottom() - track.height() * level;
-        if let Some([warning, critical]) = self.limits {
-            for (from, to, color) in [
-                (warning, critical, self.warning),
-                (critical, 1.0, self.critical),
-            ] {
-                if from >= 1.0 || to <= 0.0 {
-                    continue;
-                }
-                let band = Rect::from_x_y_ranges(
-                    area.shrink2(vec2(3.0, 0.0)).x_range(),
-                    at(to.min(1.0))..=at(from.max(0.0)),
-                );
-                let painter = painter.with_clip_rect(band);
-                painter.rect_filled(band, 0.0, color.gamma_multiply(0.11));
-                for i in 0..12 {
-                    let x = band.left() - 7.0 + i as f32 * (band.width() + 7.0) / 11.0;
-                    let line = [pos2(x, band.bottom()), pos2(x + 7.0, band.top())];
-                    painter.line_segment(line, Stroke::new(0.8, color.gamma_multiply(0.62)));
-                }
+        for ([from, to], color) in self.zones() {
+            let band =
+                Rect::from_x_y_ranges(area.shrink2(vec2(3.0, 0.0)).x_range(), at(to)..=at(from));
+            let painter = painter.with_clip_rect(band);
+            painter.rect_filled(band, 0.0, color.gamma_multiply(0.11));
+            for i in 0..12 {
+                let x = band.left() - 7.0 + i as f32 * (band.width() + 7.0) / 11.0;
+                let line = [pos2(x, band.bottom()), pos2(x + 7.0, band.top())];
+                painter.line_segment(line, Stroke::new(0.8, color.gamma_multiply(0.62)));
             }
         }
         for tick in 0..=10_u8 {
@@ -1584,11 +1649,7 @@ impl Marks {
         }
         for (index, center) in centers.into_iter().enumerate() {
             let level = (index as f32 + 0.5) / count as f32;
-            let track = match self.limits {
-                Some([_, critical]) if level >= critical => self.critical,
-                Some([warning, _]) if level >= warning => self.warning,
-                _ => self.track,
-            };
+            let track = self.zone(level).unwrap_or(self.track);
             let locator = Some(index) == current;
             let active = current.is_some_and(|current| index < current)
                 || locator && self.value.is_some_and(|value| value > 0.0);
@@ -1877,16 +1938,8 @@ impl Marks {
             let ends = [0.0, end].map(|out| around(center, 34.5 * scale + out, at));
             painter.line_segment(ends, Stroke::new(1.0, self.track));
         }
-        if let Some([warning, critical]) = self.limits {
-            for (from, to, color) in [
-                (warning, critical, self.warning),
-                (critical, 1.0, self.critical),
-            ] {
-                if from < 1.0 && to > 0.0 {
-                    let [from, to] = [from.max(0.0), to.min(1.0)];
-                    painter.add(arc(33.5 * scale, from, to, 2.0, color.gamma_multiply(0.75)));
-                }
-            }
+        for ([from, to], color) in self.zones() {
+            painter.add(arc(33.5 * scale, from, to, 2.0, color.gamma_multiply(0.75)));
         }
         for (point, strength, size) in orbit_trail(center, 23.0 * scale, recent) {
             painter.circle_filled(point, size, self.fill.gamma_multiply(strength));
@@ -2071,7 +2124,11 @@ impl Marks {
             let level = f32::from(tick) / 20.0;
             let long = if tick % 5 == 0 { 9.0 } else { 5.0 };
             let lit = self.value.is_some_and(|value| level <= value);
-            let color = if lit { self.fill } else { self.track };
+            let color = if lit {
+                self.fill
+            } else {
+                self.zone(level).unwrap_or(self.track)
+            };
             let ends = [arc.at(level, 0.0), arc.at(level, -long)];
             self.painter
                 .line_segment(ends, Stroke::new(arc.thickness, color));
@@ -2308,17 +2365,11 @@ impl Marks {
                 let index = f32::from(part);
                 let ends = between((index + 0.16) / count, (index + 0.84) / count);
                 let middle = (index + 0.5) / count;
-                let zone = self.limits.and_then(|[warning, critical]| {
-                    if middle >= critical {
-                        Some(self.critical)
-                    } else {
-                        (middle >= warning).then_some(self.warning)
-                    }
-                });
+                let zone = self.zone(middle);
                 let color = match (part < lit, side < 0.0) {
                     (true, true) => zone.unwrap_or(self.fill),
                     (true, false) => self.fill.gamma_multiply(0.6),
-                    (false, true) => zone.map_or(self.track, |zone| zone.gamma_multiply(0.45)),
+                    (false, true) => zone.map_or(self.track, |zone| zone.gamma_multiply(QUIET)),
                     (false, false) => self.track,
                 };
                 scale(0.0, ends, wide, color);
@@ -2357,6 +2408,9 @@ impl Marks {
             let y = at(f32::from(tick) / 4.0);
             let line = Stroke::new(1.0, self.track);
             painter.hline(top.x + 9.0..=top.x + 9.0 + long, y, line);
+        }
+        for ([from, to], color) in self.zones() {
+            painter.vline(top.x + 7.0, at(to)..=at(from), Stroke::new(1.5, color));
         }
         if let Some(value) = self.value {
             painter.rect_filled(column(at(value), bulb.y, 6.0), 3, self.fill);
@@ -2461,8 +2515,15 @@ impl Marks {
         let inside = area.x_range();
         let start = at(0.0).max(inside.min);
         let end = at(1.0).min(inside.max);
-        self.painter.hline(start..=middle, y, line(4.0, self.fill));
         self.painter.hline(middle..=end, y, line(4.0, self.track));
+        for ([from, to], color) in self.zones() {
+            let [from, to] = [at(from).max(middle), at(to).min(inside.max)];
+            if from < to {
+                let color = color.gamma_multiply(QUIET);
+                self.painter.hline(from..=to, y, line(4.0, color));
+            }
+        }
+        self.painter.hline(start..=middle, y, line(4.0, self.fill));
         for tick in 0..=50_u8 {
             let x = at(f32::from(tick) / 50.0);
             if !inside.contains(x) {
@@ -2549,8 +2610,16 @@ impl Marks {
 
     fn segments(&self, count: u16) -> impl Iterator<Item = (u16, Color32)> {
         let lit = lit_segments(self.value, count);
-        let (fill, track) = (self.fill, self.track);
-        (0..count).map(move |index| (index, if index < lit { fill } else { track }))
+        (0..count).map(move |index| {
+            let middle = (f32::from(index) + 0.5) / f32::from(count);
+            let zone = || self.zone(middle).map(|zone| zone.gamma_multiply(QUIET));
+            let color = if index < lit {
+                self.fill
+            } else {
+                zone().unwrap_or(self.track)
+            };
+            (index, color)
+        })
     }
 
     /// A hollow marker, offset from the current mark when the two share a level.
@@ -2564,6 +2633,11 @@ impl Marks {
             .rect(rail, 0, empty, border, eframe::egui::StrokeKind::Inside);
         let inner = rail.shrink2(vec2(1.0, 2.0));
         let at = |level: f32| inner.bottom() - inner.height() * level;
+        for ([from, to], color) in self.zones() {
+            let part = Rect::from_x_y_ranges(inner.x_range(), at(to)..=at(from));
+            self.painter
+                .rect_filled(part, 0, color.gamma_multiply(QUIET));
+        }
         if let Some(value) = self.value {
             self.painter
                 .rect_filled(inner.with_min_y(at(value)), 0, self.fill);
@@ -2588,6 +2662,7 @@ impl Marks {
         } else {
             let bar = area.shrink2(vec2(0.0, 1.5));
             self.painter.rect_filled(bar, 2.5, self.track);
+            self.bar_zones(bar);
             if let Some(value) = self.value.filter(|value| *value > 0.0) {
                 let width = (bar.width() * value).max(bar.height());
                 self.painter
@@ -2599,6 +2674,28 @@ impl Marks {
                 (area.left() + area.width() * peak).clamp(area.left() + 1.0, area.right() - 1.0);
             self.peak_at(pos2(x, area.top() - 2.0));
         }
+    }
+
+    /// A band from the lowest level to the peak, a tick below it at the average, and the current level across it.
+    fn range(&self, area: Rect, [low, average]: [f32; 2]) {
+        let bar = area.shrink2(vec2(0.0, 1.5));
+        // The marks at both ends stay inside.
+        let at = |level: f32| bar.left() + 2.5 + (bar.width() - 5.0) * level;
+        let painter = &self.painter;
+        painter.rect_filled(bar, 2.5, self.track);
+        self.bar_zones(bar);
+        let high = self.peak.unwrap_or(low);
+        let band = Rect::from_x_y_ranges(at(low) - 2.5..=at(high) + 2.5, bar.y_range());
+        painter.rect_filled(band, 2.5, self.track.lerp_to_gamma(self.fill, 0.55));
+        // Longer than the current level, which often covers the rest.
+        let tick = bar.center().y..=area.bottom() + 4.5;
+        painter.vline(at(average), tick, Stroke::new(1.5, self.mark));
+        if let Some(value) = self.value {
+            let now = Rect::from_center_size(pos2(at(value), bar.center().y), vec2(5.0, 11.0));
+            let edge = Stroke::new(1.0, self.behind);
+            painter.rect(now, 2.5, self.fill, edge, eframe::egui::StrokeKind::Outside);
+        }
+        self.peak_at(pos2(at(high), area.top() - 5.0));
     }
 
     fn dashes(&self, ends: [Pos2; 2]) {
@@ -2702,6 +2799,17 @@ impl Marks {
     }
 }
 
+/// The lowest, the average and the highest of some values.
+fn spread(values: impl Iterator<Item = f64>) -> Option<[f64; 3]> {
+    let (mut low, mut high, mut sum, mut count) = (f64::MAX, f64::MIN, 0.0, 0_u32);
+    for value in values {
+        (low, high) = (low.min(value), high.max(value));
+        sum += value;
+        count += 1;
+    }
+    (count > 0).then(|| [low, sum / f64::from(count), high])
+}
+
 /// How many of `count` segments are lit. A low value lights one, so that only nothing looks like nothing.
 fn lit_segments(value: Option<f32>, count: u16) -> u16 {
     let value = value.unwrap_or(0.0);
@@ -2763,6 +2871,8 @@ fn bars(
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use eframe::egui::LayerId;
 
     use super::*;
 
@@ -2910,6 +3020,46 @@ mod tests {
     }
 
     #[test]
+    fn a_range_has_the_lowest_the_average_and_the_highest() {
+        assert_eq!(spread([4.0, 1.0, 7.0].into_iter()), Some([1.0, 4.0, 7.0]));
+        assert_eq!(spread([3.0].into_iter()), Some([3.0; 3]));
+        assert_eq!(spread(std::iter::empty()), None);
+    }
+
+    #[test]
+    fn zones_stay_on_the_scale() {
+        let [warning, critical] = [Color32::YELLOW, Color32::RED];
+        let marks = |limits| Marks {
+            painter: Painter::new(Default::default(), LayerId::background(), Rect::ZERO),
+            fill: Color32::BLUE,
+            track: Color32::GRAY,
+            mark: Color32::WHITE,
+            behind: Color32::BLACK,
+            accent: Color32::BLUE,
+            warning,
+            critical,
+            aurora: [Color32::BLUE; 2],
+            value: Some(0.5),
+            peak: None,
+            limits,
+            seconds: 0.0,
+        };
+        let usual = marks(Some([0.85, 0.95]));
+        let zones: Vec<_> = usual.zones().collect();
+        assert_eq!(zones, [([0.85, 0.95], warning), ([0.95, 1.0], critical)]);
+        let colors = [0.84, 0.85, 0.95, 1.0].map(|level| usual.zone(level));
+        assert_eq!(
+            colors,
+            [None, Some(warning), Some(critical), Some(critical)]
+        );
+        // A scale that ends within the first zone, one that ends before it, and a reading without limits.
+        let ends = marks(Some([0.9, 1.1]));
+        assert_eq!(ends.zones().collect::<Vec<_>>(), [([0.9, 1.0], warning)]);
+        assert_eq!(marks(Some([17.0, 19.0])).zones().count(), 0);
+        assert_eq!(marks(None).zones().count(), 0);
+    }
+
+    #[test]
     fn only_nothing_lights_no_segment() {
         for (value, lit) in [
             (None, 0),
@@ -3048,8 +3198,8 @@ mod tests {
             }
             assert!(found.contains("128.0 GiB"), "{name}: {found}");
             assert!(!found.contains("cut: "), "{name}: {found}");
-            // The current value and the peak are the same here.
-            assert_eq!(found.matches("75.0%").count(), 2, "{name}: {found}");
+            // The current value and the peak are the same here. Range also has the average.
+            assert!(found.matches("75.0%").count() >= 2, "{name}: {found}");
         }
     }
 }

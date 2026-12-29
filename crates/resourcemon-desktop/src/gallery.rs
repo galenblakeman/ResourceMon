@@ -32,56 +32,63 @@ enum Filter {
     Light,
     Dark,
     Glass,
+    Classic,
     Futuristic,
     Space,
     Retro,
 }
 
 impl Filter {
-    /// System is both light and dark, and it is how to go back.
+    /// System is both light and dark, so it is in no group.
     fn shows(self, theme: Theme) -> bool {
         let finish = theme::finish(theme, true);
         match self {
-            _ if theme == Theme::System => true,
             Self::All => true,
+            _ if theme == Theme::System => false,
             Self::Light => finish.light,
             Self::Dark => !finish.light,
             Self::Glass => finish.glass.is_some(),
-            Self::Futuristic => matches!(
-                theme,
-                Theme::EventHorizon
-                    | Theme::QuantumColumns
-                    | Theme::VectorCells
-                    | Theme::PulseRibbons
-                    | Theme::PolarVector
-                    | Theme::Airlock
-                    | Theme::Helix
-                    | Theme::Lcars
-                    | Theme::Orbital
-                    | Theme::Photon
-                    | Theme::Singularity
-                    | Theme::Synapse
-            ),
-            Self::Space => matches!(
-                theme,
-                Theme::EventHorizon
-                    | Theme::QuantumColumns
-                    | Theme::VectorCells
-                    | Theme::PulseRibbons
-                    | Theme::Reactor
-                    | Theme::Corona
-                    | Theme::Orbital
-                    | Theme::Singularity
-                    | Theme::SolarStorm
-            ),
-            Self::Retro => matches!(
-                theme,
-                Theme::Studio84
-                    | Theme::Copper
-                    | Theme::Lcars
-                    | Theme::Phosphor
-                    | Theme::PhosphorAmber
-            ),
+            Self::Classic | Self::Futuristic | Self::Space | Self::Retro => {
+                self == Self::style(theme)
+            }
+        }
+    }
+
+    /// The one group for how a theme looks, besides whether it is light, dark or glass.
+    fn style(theme: Theme) -> Self {
+        match theme {
+            Theme::System => Self::All,
+            Theme::Light
+            | Theme::Dark
+            | Theme::Candy
+            | Theme::Crystal
+            | Theme::Evergreen
+            | Theme::Gunmetal
+            | Theme::Midnight
+            | Theme::Porcelain
+            | Theme::Prism
+            | Theme::Sapphire
+            | Theme::Slate
+            | Theme::Wildberry => Self::Classic,
+            Theme::Airlock
+            | Theme::Helix
+            | Theme::Photon
+            | Theme::PolarVector
+            | Theme::PulseRibbons
+            | Theme::QuantumColumns
+            | Theme::Reactor
+            | Theme::Synapse
+            | Theme::VectorCells => Self::Futuristic,
+            Theme::Corona
+            | Theme::EventHorizon
+            | Theme::Orbital
+            | Theme::Singularity
+            | Theme::SolarStorm => Self::Space,
+            Theme::Copper
+            | Theme::Lcars
+            | Theme::Phosphor
+            | Theme::PhosphorAmber
+            | Theme::Studio84 => Self::Retro,
         }
     }
 }
@@ -297,6 +304,7 @@ impl Gallery {
                         (Filter::Light, tr("Light")),
                         (Filter::Dark, tr("Dark")),
                         (Filter::Glass, tr("Glass")),
+                        (Filter::Classic, tr("Classic")),
                         (Filter::Futuristic, tr("Futuristic")),
                         (Filter::Space, tr("Space")),
                         (Filter::Retro, tr("Retro")),
@@ -591,28 +599,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_filter_shows_system_and_what_it_says() {
+    fn each_filter_shows_what_it_says_and_only_all_shows_system() {
         let shown = |filter: Filter| Theme::ALL.into_iter().filter(move |one| filter.shows(*one));
         assert_eq!(shown(Filter::All).count(), Theme::ALL.len());
         let parted = shown(Filter::Light).count() + shown(Filter::Dark).count();
-        // System is in both.
-        assert_eq!(parted, Theme::ALL.len() + 1);
+        assert_eq!(parted, Theme::ALL.len() - 1);
         let glass: Vec<Theme> = shown(Filter::Glass).collect();
-        let expected = [
-            Theme::System,
-            Theme::Crystal,
-            Theme::Prism,
-            Theme::Sapphire,
-            Theme::Slate,
-        ];
+        let expected = [Theme::Crystal, Theme::Prism, Theme::Sapphire, Theme::Slate];
         assert_eq!(glass, expected);
-        // Each theme with a design of its own is in one of these.
-        let own = Theme::ALL
-            .into_iter()
-            .skip_while(|one| *one != Theme::Orbital);
-        for theme in own {
-            let styles = [Filter::Futuristic, Filter::Space, Filter::Retro];
-            assert!(styles.iter().any(|one| one.shows(theme)), "{theme:?}");
+        let styles = [
+            Filter::Classic,
+            Filter::Futuristic,
+            Filter::Space,
+            Filter::Retro,
+        ];
+        for theme in Theme::ALL {
+            let homes = styles.iter().filter(|one| one.shows(theme)).count();
+            assert_eq!(homes, usize::from(theme != Theme::System), "{theme:?}");
         }
     }
 }

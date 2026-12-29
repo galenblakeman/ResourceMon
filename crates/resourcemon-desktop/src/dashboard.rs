@@ -2341,7 +2341,7 @@ mod tests {
         for (theme, shape) in [
             (Theme::Orbital, GaugeSide::Left),
             (Theme::Helix, GaugeSide::Left),
-            (Theme::Phosphor, GaugeSide::Top),
+            (Theme::Phosphor, GaugeSide::Left),
             (Theme::Dark, GaugeSide::Top),
         ] {
             assert_eq!(side(&settings, theme), shape, "{theme:?}");

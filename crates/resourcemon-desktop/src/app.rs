@@ -3642,7 +3642,7 @@ mod tests {
         // A theme does the same for those who chose no position.
         for (gauge_side, theme, column) in [
             (GaugeSide::Right, Theme::System, true),
-            (GaugeSide::Theme, Theme::Phosphor, false),
+            (GaugeSide::Theme, Theme::Dark, false),
             (GaugeSide::Theme, Theme::Helix, true),
         ] {
             let ctx = harness.ctx.clone();

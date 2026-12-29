@@ -344,7 +344,7 @@ const PHOSPHOR: Design = Design {
     display: Typeface::ShareTech,
     corners: Corners::Square,
     gauges: Gauges::Geiger,
-    side: GaugeSide::Bottom,
+    side: GaugeSide::Right,
     lines: Lines {
         guides: Guides::Dots,
         ends: Ends::Names,

@@ -13,7 +13,8 @@ lines keep their colors.
 The gauge style Chronos is gone. Its dials were too fine for their size and suited no theme. No release had it. Copper has Geiger again,
 still at both sides, and settings that name Chronos get Geiger.
 
-Later that day Copper got Segmented arc instead, still at both sides. Both of Phosphor keep Geiger.
+Later that day Copper got Segmented arc instead, still at both sides. Both of Phosphor keep Geiger. They have their gauges at the
+right now instead of the bottom.
 
 ## One size for each gauge · 29 December 2026
 

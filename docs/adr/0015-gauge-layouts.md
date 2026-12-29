@@ -87,7 +87,7 @@ works in every theme. High contrast has the plain one.
 | Pulse Ribbons | Both sides | Its ribbons of recent readings frame the chart |
 | Quantum Columns | Left | Its containment beams stand beside each other in one bank, as high as the window |
 | Helix | Right | Its rings are the highest style. In a column they cost the chart no height |
-| Phosphor, Phosphor Amber | Bottom | The status line of a terminal |
+| Phosphor, Phosphor Amber | Right | A column of instruments beside the screen of a terminal. Changed on 29 December 2026: before, they were at the bottom, as its status line |
 | LCARS | Top | Its bands turn between the gauges and the chart |
 | All others | Top | As now |
 

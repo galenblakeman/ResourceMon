@@ -104,6 +104,8 @@ struct Groups {
 impl Groups {
     fn new(placed: &Arranged, cells: &[Rect], sides: [Rect; 2]) -> Self {
         let stacked = placed.side.is_beside() && placed.rows.iter().all(|row| row.len() == 1);
+        let order = placed.order().into_iter();
+        let cells: Vec<Rect> = order.filter_map(|at| cells.get(at).copied()).collect();
         if stacked {
             let (left, right) = cells.split_at(placed.left);
             let both = placed.side == GaugeSide::Both;
@@ -119,7 +121,7 @@ impl Groups {
             };
         }
         let whole = cells.iter().fold(Rect::NOTHING, |all, cell| all | *cell);
-        let mut rest = cells;
+        let mut rest = &cells[..];
         let mut groups = Vec::new();
         for row in &placed.rows {
             let (row, others) = rest.split_at(row.len());
@@ -257,7 +259,9 @@ impl Board<'_> {
     /// The settings after a gauge was dropped. `None` if that changes nothing or there is no room for it.
     fn dropped(&self, from: usize, to: Target) -> Option<Settings> {
         let drawn = self.settings.drawn(self.devices).into_iter();
-        let mut drawn = drawn.map(|(_, gauge)| gauge);
+        let all: Vec<ShownGauge> = drawn.map(|(_, gauge)| gauge).collect();
+        let order = self.placed.order();
+        let mut drawn = order.iter().map(|at| all[*at].clone());
         let beside = self.placed.side.is_beside();
         let both = self.placed.side == GaugeSide::Both;
         let groups: Vec<Vec<ShownGauge>> = if both {
@@ -270,7 +274,19 @@ impl Board<'_> {
             rows.map(|row| drawn.by_ref().take(row.len()).collect())
                 .collect()
         };
-        let mut next = moved(groups.clone(), from, to);
+        let mut next = groups.clone();
+        if let Some(from) = order.iter().position(|at| *at == from) {
+            next = moved(next, from, to);
+        } else {
+            // From its row above the chart to the others.
+            let width = GaugeWidth::Normal;
+            next.push(vec![ShownGauge {
+                width,
+                ..all[from].clone()
+            }]);
+            next = moved(next, order.len(), to);
+            next.pop();
+        }
         if !both {
             next.retain(|group| !group.is_empty());
         }
@@ -292,9 +308,14 @@ impl Board<'_> {
             }
         }
         let lengths: Vec<usize> = next.iter().map(Vec::len).collect();
-        settings.put_gauges(self.devices, next.into_iter().flatten().collect());
-        // Half of them are at the left until a gauge changes the side.
-        if both && (lengths[0] != self.placed.left || settings.gauges_left.is_some()) {
+        let mut next: Vec<ShownGauge> = next.into_iter().flatten().collect();
+        for at in self.placed.across.iter().filter(|at| **at != from) {
+            next.insert((*at).min(next.len()), all[*at].clone());
+        }
+        settings.put_gauges(self.devices, next);
+        // Half of the height is at the left until a gauge changes the side.
+        let left = |settings: &Settings| self.arrange(settings).left;
+        if both && (settings.gauges_left.is_some() || left(&settings) != lengths[0]) {
             settings.set_left(self.devices, lengths[0]);
         }
         if own {
@@ -302,7 +323,9 @@ impl Board<'_> {
         }
         let fits = |placed: Arranged| {
             let rows = placed.rows.iter().map(Vec::len);
-            placed.side == self.placed.side && (!own || rows.eq(lengths))
+            placed.side == self.placed.side
+                && (!both || placed.left == lengths[0])
+                && (!own || rows.eq(lengths))
         };
         fits(self.arrange(&settings)).then_some(settings)
     }

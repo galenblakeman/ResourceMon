@@ -13,6 +13,18 @@ lines keep their colors.
 The gauge style Chronos is gone. Its dials were too fine for their size and suited no theme. No release had it. Copper has Geiger again,
 still at both sides, and settings that name Chronos get Geiger.
 
+## One size for each gauge · 29 December 2026
+
+The menu of a gauge has "Size" with Normal, Large and "A row of its own" in every position, instead of a width at the top and a height
+beside the chart. See [ADR 0015](../adr/0015-gauge-layouts.md).
+
+- Beside the chart, a gauge with a row of its own is above all others, as wide as the window. Dragging it to a side undoes that.
+- Without room for all sizes, the chart grows first, and then the gauges shrink one by one. Before, all sizes were dropped without a word.
+- Both sides are about as high, and each fills its height. Rows at the top are about as long as each other.
+- A new row begins only by dragging, with "Arrange gauges".
+
+Nobody who speaks the other languages has read the new texts.
+
 ## Gauges that are easier to read · 29 December 2026
 
 After a review of all themes and gauges:

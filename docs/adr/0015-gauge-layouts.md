@@ -17,26 +17,31 @@ and gauges are.
 | --- | --- | --- |
 | Position of the gauges | Theme default, Top, Bottom, Left, Right, Both sides | `gauge_side` |
 | Beside the chart only | on or off, for Left, Right and Both sides | `gauges_beside_chart` |
-| Width of a gauge | Normal, Twice as wide, A row of its own | `width` of a gauge |
-| Begins a new row | on or off | `new_row` of a gauge |
+| Size of a gauge | Normal, Large, A row of its own | `width` of a gauge |
+| Begins a new row | by dragging with "Arrange gauges" | `new_row` of a gauge |
+
+Changed on 29 December 2026: before, the size was a width at the top and a height beside the chart, where no gauge could have a row of its
+own, and all sizes were dropped if one did not fit. Now one size means the same everywhere and shrinks step by step.
 
 There is no free canvas. Gauges keep an order, and rows are filled from it, so nothing can overlap or be lost outside the window.
 
 ### Rules for a strip, at the top or at the bottom
 
 1. Without a width or a row of the user, everything is as it is now, to the pixel. `gauges_in_row` stays for that.
-2. Otherwise a gauge counts as one unit, or as two if it is double. A row is full at the number of gauges that fit beside each
-   other today, and the gauges in it share its whole width by their units.
-3. If the rows, with their details if those are open, leave less than 200 points for the rest of the window, they are automatic
-   until it is higher. The settings stay. In the compact view, the height of the screen counts instead of that of the window.
+2. Otherwise a gauge counts as one unit, or as two if it is large. A row is full at the number of gauges that fit beside each
+   other today, and the gauges in it share its whole width by their units. The rows are about as long as each other.
+3. If the rows, with their details if those are open, leave less than 200 points for the rest of the window, the last large gauge
+   becomes normal, then the one before it, and after them those with a row of their own. If that is not enough, the rows are automatic.
+   The settings stay, and the sizes return in a higher window. The menu of such a gauge and Preferences tell it. In the compact view, the height of the screen counts instead of that of the window.
 4. At the bottom, the handle for the details is above the gauges and opens upward.
 
 ### Rules for a column, at the left, at the right or at both sides
 
-1. It is 172 points wide, which leaves room for every style in every kind of frame. A gauge that is twice as wide at the top
-   is twice as high there: it has two of the places that share the height, with its history below its drawing, or a higher
-   history if that is its drawing. In two columns it has both instead, as one with a row of its own has. A new row counts
-   for nothing there. Where the window is too low for these sizes, all gauges have the same until it is higher.
+1. It is 172 points wide, which leaves room for every style in every kind of frame. A large gauge is twice as high
+   there: it has two of the places that share the height, with its history below its drawing, or a higher history if that is its
+   drawing. In two columns at one side it has both instead. A gauge with a row of its own is above the columns, the chart and the
+   lists, as wide as the window, and has no details there either. A new row counts for nothing. Where the window is too low
+   for these sizes, they shrink one by one as in a strip.
 2. The gauges share the height, up to 270 points each. The drawings keep their height of 98 or 116 points. With 48 points more,
    a gauge has its history below its drawing. Turbine and the styles that draw a history grow instead. If one of them is only
    text, each has up to 140 points. Changed on 29 December 2026: before, only Turbine had more than 140 points, and a part of
@@ -46,14 +51,15 @@ There is no free canvas. Gauges keep an order, and rows are filled from it, so n
 4. The chart and the lists keep at least 600 points, the least width of the window today. Where that or the height is not enough,
    also because Ask AI is open, the gauges are at the top until there is room.
 5. The details have no place in a column. The hint of each gauge has some of them. For all of them, choose Top or Bottom.
-6. With Both sides, each side has one column. The first half of the gauges is at the left, in their order, and the others are at the
-   right. The left has one more if their number is odd. So the window needs 944 points, or 1,084 with the blocks of LCARS. Both
-   sides divide the height by the larger number, so that all gauges have the same size.
+6. With Both sides, each side has one column. The first gauges are at the left, in their order, and the others are at the
+   right, so that both sides are about as high; a large gauge counts as two. The left has one more if that is the same. So the
+   window needs 944 points, or 1,084 with the blocks of LCARS. Each side fills its height, so with an odd number the gauges at
+   the right are higher.
 7. `gauges_left` in the settings sets another number at the left. It counts places in the whole list, so that a gauge whose device is
-   not there now does not shift it. It is set by dragging a gauge to the other side, or in Preferences, where "Half of them" removes it.
+   not there now does not shift it. Preferences shows it without gauges that have a row of their own. It is set by dragging a gauge to the other side, or in Preferences, where "Half of them" removes it.
 8. With "Beside the chart only", the column ends with the chart, and the lists have the whole width below. The gauges take the number
    of columns that fits the height of the chart. If none does, the chart is as high as the lowest arrangement needs, and the
-   handle between the chart and the lists stops there. The lists keep their 200 points. Where that is not enough, or the chart
+   handle between the chart and the lists stops there. That comes before a size shrinks. The lists keep their 200 points. Where that is not enough, or the chart
    is closed, the gauges are at the top. The blocks of LCARS for the lists are then at the edge of the window. No theme suggests
    this, and the compact view has nothing below its gauges, so it counts for nothing there.
 

@@ -2296,11 +2296,12 @@ mod tests {
             let half = if compact { 492.0 } else { 592.0 };
             assert_eq!([disk.x - memory.x, gpu.x - network.x], [half; 2]);
         }
-        // Too low for three rows and the lists.
+        // Too low for three rows and the lists, so CPU gives up its own.
         harness.state_mut().store.settings.compact = false;
         harness.set_size(Vec2::new(1_200.0, 480.0));
         harness.run();
-        assert_eq!(place(&harness, "CPU").y, place(&harness, "GPU").y);
+        let [cpu, disk, gpu] = ["CPU", "Disk (C:)", "GPU"].map(|name| place(&harness, name));
+        assert!(cpu.y == disk.y && gpu.y > cpu.y);
     }
 
     #[test]
@@ -2427,15 +2428,9 @@ mod tests {
         assert_eq!(styles(&harness), expected);
 
         right_click(&mut harness, cpu);
-        choose(&mut harness, &["Width", "A row of its own"]);
+        choose(&mut harness, &["Size", "A row of its own"]);
         let cells = &harness.state().gauge_cells;
         assert!(cells[1].top() >= cells[0].bottom());
-
-        let disk = cells[2].center();
-        right_click(&mut harness, disk);
-        choose(&mut harness, &["Begin a new row"]);
-        assert!(harness.state().store.settings.shown_gauges[2].new_row);
-        harness.state_mut().store.settings.shown_gauges[2].new_row = false;
 
         right_click(&mut harness, cpu);
         choose(&mut harness, &["Remove"]);
@@ -2472,12 +2467,89 @@ mod tests {
         harness.key_press(Key::ArrowDown);
         harness.run_steps(4);
         assert!(harness.get_by_label("Style").is_focused());
-        harness.get_by_label("Begin a new row").focus();
+        harness.get_by_label("Remove").focus();
         harness.run_steps(2);
         harness.key_press(Key::Space);
         harness.run_steps(4);
-        assert!(harness.state().store.settings.shown_gauges[1].new_row);
+        assert_eq!(drawn(&harness), ["cpu", "disk", "network", "gpu"]);
         assert!(!egui::Popup::is_any_open(&harness.ctx));
+    }
+
+    #[test]
+    fn a_gauge_gets_a_row_of_its_own_above_the_chart_and_returns_to_a_side() {
+        for only in [false, true] {
+            let mut harness = harness(vec![full(0.0, vec![])]);
+            harness.set_size(vec2(1_200.0, 1_000.0));
+            let settings = &mut harness.state_mut().store.settings;
+            settings.gauge_side = GaugeSide::Both;
+            settings.gauges_beside_chart = only;
+            harness.run_steps(3);
+            let cells = |harness: &Harness<'_, App>| harness.state().gauge_cells.clone();
+            let memory = cells(&harness)[1].center();
+            right_click(&mut harness, memory);
+            choose(&mut harness, &["Size", "A row of its own"]);
+            harness.run_steps(3);
+            let now = cells(&harness);
+            assert_eq!(now.len(), 5);
+            assert!(now[1].width() > 1_100.0);
+            let below = now.iter().enumerate().filter(|(at, _)| *at != 1);
+            assert!(below.clone().all(|(_, cell)| cell.top() >= now[1].bottom()));
+            // Two are at each side, as high as each other.
+            assert!(
+                below
+                    .clone()
+                    .all(|(_, cell)| cell.height() == now[0].height())
+            );
+            assert!(now[2].right() < 600.0 && now[3].left() > 600.0);
+
+            // Its menu is still its own.
+            right_click(&mut harness, now[1].center());
+            assert!(harness.query_all_by_label("Memory").count() > 1);
+            harness.key_press(Key::Escape);
+            harness.run_steps(4);
+
+            let ctx = harness.ctx.clone();
+            harness.state_mut().start_arranging(&ctx);
+            harness.run_steps(3);
+            let to = now[4].center_bottom() - vec2(0.0, 10.0);
+            drag(&mut harness, now[1].center(), to);
+            harness.drop_at(to);
+            harness.run_steps(3);
+            let settings = &harness.state().store.settings;
+            assert!(
+                settings
+                    .shown_gauges
+                    .iter()
+                    .all(|one| one.width == GaugeWidth::Normal)
+            );
+            assert_eq!(drawn(&harness), ["cpu", "disk", "network", "gpu", "memory"]);
+            assert_eq!(settings.at_left(&harness.state().devices), Some(2));
+        }
+    }
+
+    #[test]
+    fn the_menu_of_a_gauge_tells_that_there_is_no_room_for_its_size() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        let settings = &mut harness.state_mut().store.settings;
+        settings.gauge_side = GaugeSide::Both;
+        settings.gauges_beside_chart = false;
+        settings.shown_gauges[0].width = GaugeWidth::Double;
+        settings.shown_gauges[1].width = GaugeWidth::Double;
+        settings.shown_gauges[2].width = GaugeWidth::Double;
+        for (high, told) in [(1_200.0, false), (430.0, true)] {
+            harness.set_size(vec2(1_200.0, high));
+            harness.run_steps(3);
+            let last = harness.state().gauge_cells[2].center();
+            right_click(&mut harness, last);
+            choose(&mut harness, &["Size"]);
+            let note = harness.query_by_label(crate::quick::TOO_LARGE);
+            assert_eq!(note.is_some(), told, "{high}");
+            // It breaks into lines instead of making the menu wide.
+            assert!(note.is_none_or(|note| note.rect().width() <= 220.0));
+            harness.key_press(Key::Escape);
+            harness.key_press(Key::Escape);
+            harness.run_steps(4);
+        }
     }
 
     #[test]
@@ -2545,7 +2617,7 @@ mod tests {
         assert!(wider(&harness));
         let first = harness.state().gauge_cells[0].center();
         right_click(&mut harness, first);
-        choose(&mut harness, &["Width", "Normal width"]);
+        choose(&mut harness, &["Size", "Normal size"]);
         assert!(!wider(&harness));
     }
 
@@ -2879,7 +2951,7 @@ mod tests {
         assert_eq!(before, ["cpu", "memory", "disk", "network", "gpu"]);
         let left = |harness: &Harness<'_, App>| {
             let app = harness.state();
-            app.store.settings.at_left(&app.devices)
+            app.store.settings.at_left(&app.devices).unwrap()
         };
         let cell = |harness: &Harness<'_, App>, at: usize| harness.state().gauge_cells[at].center();
 

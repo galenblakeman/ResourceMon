@@ -75,10 +75,11 @@ be up to 12, such as the temperature of the CPU, the memory of the GPU or the po
 
 Drag a gauge in that list by its dots or its name to move it, or use its arrows. Escape during a drag puts it back.
 
-A right click on a gauge sets how wide it is, up to a row of its own, and begins a new row with it. Beside the chart, a
-gauge can be twice as high instead, with its history below it. With the keyboard, move to the gauge with Tab and press
-Enter or Shift+F10. The picture above the list in Preferences shows the rows. Where a window has no room for them, the
-gauges arrange themselves until it is larger.
+A right click on a gauge sets its size. "Large" is twice as wide at the top and at the bottom, and twice as high beside
+the chart, with its history below it. "A row of its own" gives it the whole width, also above gauges beside the chart.
+With the keyboard, move to the gauge with Tab and press Enter or Shift+F10. The picture above the list in Preferences
+shows the result. Where there is not enough room, the chart gets higher first, if the gauges are only beside it. Then
+large gauges become normal one after the other, from the last one on, until the window is larger.
 
 "Position of the gauges" puts them at the top, at the bottom, or beside the chart: at the left, at the right, or at
 both sides, with the first half of them at the left. Some themes have a place of their own for them, which "theme
@@ -115,7 +116,7 @@ at the average, and a mark for now. Bars, needles and other gauges with a scale 
 the two colors that they change to.
 
 Right-click the chart or the bar with the tabs of the lists to change the theme, the style of all gauges and their
-position, or to arrange them. A right click on a gauge changes only that gauge: its style, its width and its place, or
+position, or to arrange them. A right click on a gauge changes only that gauge: its style, its size and its place, or
 removes it. "Add a gauge" there, or in the menu of a right click on free room beside the gauges, adds another one after
 the last. All of this applies at once. If "Sync gauges" is on, a style for one gauge turns it off, and the others keep
 their look. "Use this style for all gauges" turns it on again with the style of that gauge. In the compact view, the menu

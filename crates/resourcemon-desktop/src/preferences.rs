@@ -2026,12 +2026,12 @@ fn select_side(ui: &mut Ui, settings: &mut Settings) {
 /// How many of the gauges are at the left with gauges at both sides, to choose.
 fn select_left(ui: &mut Ui, settings: &mut Settings, devices: &Devices) {
     let half = tr("Half of them");
-    let now = settings.gauges_left.map(|_| settings.at_left(devices));
+    let now = settings.at_left(devices);
     let selected = now.map_or(half.into(), |count| count.to_string());
     let mut chosen = now;
     select(ui, tr("Gauges at the left"), selected, |ui| {
         ui.selectable_value(&mut chosen, None, half);
-        for count in 0..=settings.drawn(devices).len() {
+        for count in 0..=settings.sided(devices).count() {
             ui.selectable_value(&mut chosen, Some(count), count.to_string());
         }
     });
@@ -2067,7 +2067,8 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
     let placed = arrange(draft, devices, design, room);
     let high = arrange(draft, devices, design, vec2(room.x, f32::INFINITY));
     let drawn = draft.drawn(devices);
-    let mut names = drawn.iter().map(|(reading, _)| reading.name(devices));
+    let name = |at: usize| drawn[at].0.name(devices);
+    let mut names = placed.order().into_iter().map(name);
     let rows = placed.rows.iter();
     let named: Vec<Vec<String>> = rows
         .map(|row| names.by_ref().take(row.len()).collect())
@@ -2080,12 +2081,16 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
     // The compact view has nothing but gauges.
     let others = !draft.compact;
     let count = if beside {
-        placed.highest() + usize::from(placed.of_chart.is_some())
+        // Without gauges beside it, the chart still has a place.
+        placed.across.len() + placed.highest().max(1) + usize::from(placed.of_chart.is_some())
     } else {
         placed.rows.len() + usize::from(others)
     };
     let size = vec2(ui.available_width(), tall * count as f32);
     let (mut area, response) = ui.allocate_exact_size(size, Sense::hover());
+    let (across, below) =
+        area.split_top_bottom_at_y(area.top() + tall * placed.across.len() as f32);
+    area = below;
     let lists = placed.of_chart.map(|_| {
         let (chart, lists) = area.split_top_bottom_at_y(area.bottom() - tall);
         area = chart;
@@ -2103,6 +2108,12 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
         } else {
             rows
         }
+    };
+    let spoken = if placed.across.is_empty() {
+        spoken
+    } else {
+        let names: Vec<String> = placed.across.iter().map(|at| name(*at)).collect();
+        format!("{}: {}. {spoken}", tr("At the top"), names.join("; "))
     };
     response.widget_info(|| WidgetInfo::labeled(Role::Image, true, &spoken));
     let columns = placed.columns() as f32;
@@ -2150,9 +2161,20 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
     if let Some(lists) = lists {
         tile(lists, tr("Lists"), Color32::TRANSPARENT, palette.weak);
     }
+    for (row, at) in placed.across.iter().enumerate() {
+        let top = across.top() + tall * row as f32;
+        let place = across.with_min_y(top).with_max_y(top + tall);
+        tile(place, &name(*at), palette.control, palette.text);
+    }
     for (gauges, rows) in gauges.into_iter().zip(sides) {
         let mut top = gauges.top();
         let places = placed.places[rows.clone()].iter();
+        // Each side has the whole height.
+        let tall = if beside {
+            gauges.height() / places.clone().sum::<usize>().max(1) as f32
+        } else {
+            tall
+        };
         let rows = placed.rows[rows.clone()].iter().zip(&named[rows]);
         for ((parts, names), places) in rows.zip(places) {
             let tall = tall * *places as f32;
@@ -2179,13 +2201,9 @@ fn picture_of_gauges(ui: &mut Ui, draft: &Settings, devices: &Devices) {
             tr("There is no room beside the chart now. Until there is, the gauges are at the top."),
         );
     }
-    if placed.side == high.side && placed.rows != high.rows && !beside {
-        note(
-            ui,
-            tr(
-                "There is no room for these rows now. Until there is, the gauges arrange themselves.",
-            ),
-        );
+    let fewer = placed.side == high.side && placed.rows != high.rows && !beside;
+    if fewer || !placed.shrunk.is_empty() {
+        note(ui, tr(quick::TOO_LARGE));
     }
 }
 

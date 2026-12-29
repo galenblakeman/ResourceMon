@@ -527,28 +527,23 @@ impl GaugeSide {
     }
 }
 
-/// How much of a row a gauge takes.
+/// The size of a gauge.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GaugeWidth {
     #[default]
     Normal,
+    /// Twice as wide in a row, and twice as high beside the chart.
     Double,
-    /// A row without others.
+    /// A row without others. With gauges beside the chart, it is above all of that.
     Row,
 }
 
 impl GaugeWidth {
     pub const ALL: [(Self, &str); 3] = [
-        (Self::Normal, mark("Normal width")),
-        (Self::Double, mark("Twice as wide")),
+        (Self::Normal, mark("Normal size")),
+        (Self::Double, mark("Large")),
         (Self::Row, mark("A row of its own")),
-    ];
-
-    /// The sizes where the gauges are above each other beside the chart. A row of its own is nothing else there.
-    pub const TALL: [(Self, &str); 2] = [
-        (Self::Normal, mark("Normal height")),
-        (Self::Double, mark("Twice as high")),
     ];
 }
 
@@ -837,19 +832,30 @@ impl Settings {
         drawn.map(|(at, _)| at).collect()
     }
 
-    /// How many of the drawn gauges are at the left with gauges at both sides.
-    pub fn at_left(&self, devices: &Devices) -> usize {
-        let places = self.places(devices);
-        match self.gauges_left.filter(|_| !places.is_empty()) {
-            Some(end) => places.into_iter().filter(|at| *at < end).count(),
-            None => self.drawn(devices).len().div_ceil(2),
-        }
+    /// Which of the drawn gauges are at the left with gauges at both sides, if the user chose that.
+    pub fn on_left(&self, devices: &Devices) -> Option<Vec<bool>> {
+        let end = self.gauges_left?;
+        let places = self.places(devices).into_iter();
+        let left: Vec<bool> = places.map(|at| at < end).collect();
+        (!left.is_empty()).then_some(left)
+    }
+
+    /// The places of the drawn gauges that have no row of their own, so that they are at a side.
+    pub fn sided(&self, devices: &Devices) -> impl Iterator<Item = usize> {
+        let places = self.places(devices).into_iter();
+        places.filter(|at| self.shown_gauges[*at].width != GaugeWidth::Row)
+    }
+
+    /// How many gauges the user chose to have at the left. Those with a row of their own do not count.
+    pub fn at_left(&self, devices: &Devices) -> Option<usize> {
+        let end = self.gauges_left?;
+        Some(self.sided(devices).filter(|at| *at < end).count())
     }
 
     /// Changes how many that is.
     pub fn set_left(&mut self, devices: &Devices, count: usize) {
-        let places = self.places(devices);
-        let last = count.checked_sub(1).and_then(|last| places.get(last));
+        let last = count.checked_sub(1);
+        let last = last.and_then(|last| self.sided(devices).nth(last));
         self.gauges_left = Some(last.map_or(0, |last| last + 1));
     }
 

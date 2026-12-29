@@ -15,7 +15,7 @@ use crate::{
     fields::by_device,
     finishes::Design,
     gallery::{Gallery, Outcome},
-    lang::tr,
+    lang::{mark, tr},
     preferences::{choose_theme, example, look_as_theme, looks_as_theme, show_styles},
     settings::{GaugeSide, GaugeWidth, Gauges, MAX_GAUGES, Settings},
     styles::Styles,
@@ -48,6 +48,10 @@ pub struct Quick {
     styles: Option<(Styles, History)>,
 }
 
+/// Why a gauge is smaller than chosen.
+pub const TOO_LARGE: &str =
+    mark("There is not enough room now. Some gauges are smaller until the window is larger.");
+
 /// The menu while it is drawn.
 struct Menu {
     design: Design,
@@ -55,9 +59,10 @@ struct Menu {
     narrow: bool,
     /// Whether gauges can have different sizes.
     widths: bool,
-    /// Whether they are beside the chart, and above each other there, so that a size is a height.
+    /// Whether they are beside the chart.
     beside: bool,
-    tall: bool,
+    /// Which of the drawn ones are smaller than chosen, for lack of room.
+    shrunk: Vec<usize>,
     browse: Option<Browse>,
 }
 
@@ -113,13 +118,17 @@ impl App {
         }
         let design = theme::palette(ui).design;
         let narrow = self.is_column(ui);
-        let placed = arrange(&before, &self.devices, &design, area.size());
+        let placed = if before.compact {
+            self.compact_arrangement(ui)
+        } else {
+            arrange(&before, &self.devices, &design, area.size())
+        };
         let mut menu = Menu {
             design,
             narrow,
             widths: !narrow && !placed.quantum_bank,
             beside: placed.side.is_beside(),
-            tall: placed.stacked(),
+            shrunk: placed.shrunk,
             browse: None,
         };
         let mut after = before.clone();
@@ -310,12 +319,7 @@ impl App {
             }
         });
         if menu.widths {
-            let (title, sizes) = if menu.tall {
-                (tr("Height"), &GaugeWidth::TALL[..])
-            } else {
-                (tr("Width"), &GaugeWidth::ALL[..])
-            };
-            list(ui, narrow, title, |ui| {
+            list(ui, narrow, tr("Size"), |ui| {
                 // Beside the chart, a theme gives no gauge a size.
                 let by_theme = place == 0
                     && !menu.beside
@@ -326,13 +330,13 @@ impl App {
                 } else {
                     settings.shown_gauges[at].width
                 };
-                let now = match now {
-                    GaugeWidth::Row if menu.tall => GaugeWidth::Normal,
-                    now => now,
-                };
                 let mut width = now;
-                for (one, name) in sizes {
-                    choice(ui, &mut width, *one, tr(name));
+                for (one, name) in GaugeWidth::ALL {
+                    choice(ui, &mut width, one, tr(name));
+                }
+                if menu.shrunk.contains(&place) {
+                    ui.set_max_width(220.0);
+                    ui.weak(tr(TOO_LARGE));
                 }
                 if width != now {
                     settings.shown_gauges[at].width = width;
@@ -343,16 +347,6 @@ impl App {
             });
         }
         list(ui, narrow, tr("Details"), |ui| details(ui, settings));
-        // The first one always begins a row, and beside the chart there are no rows to begin.
-        if menu.widths && place > 0 && !menu.beside {
-            let new_row = &mut settings.shown_gauges[at].new_row;
-            if ui.add(Check::new(new_row, tr("Begin a new row"))).clicked() {
-                if !settings.compact {
-                    settle(settings, &self.devices, design);
-                }
-                ui.close();
-            }
-        }
         ui.separator();
         let remove = Button::new(tr("Remove"));
         // Without any, all would return.

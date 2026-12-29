@@ -90,10 +90,10 @@ and the gauges stay live.
 These views use the disk, network adapter, and GPU chosen under **Monitored devices**. A dash indicates a missing reading.
 
 The instrument views are available on Windows, macOS, and Linux, with the same sensor availability as the standard
-gauges. They use egui shapes and reuse the existing history. Each instrument view draws up to 40 time buckets and can
-miss short peaks on long time ranges. The standard charts remain available for more detailed history and for layouts
-with very little room. Screen readers can reach the history controls. The standard charts provide a fuller textual
-description for some readings.
+gauges. They use egui shapes and reuse the existing history. Synapse draws up to 40 time buckets and can miss short peaks
+on long time ranges, while the charts of Reactor keep them. The standard charts remain available for more detailed
+history and for layouts with very little room. Screen readers can reach the history controls. The standard charts
+provide a fuller textual description for some readings.
 
 The native screenshots were checked at 1100 × 640 and 600 × 480 on Windows. See the
 [CPU, GPU, and memory measurements](benchmarks/results.md#instrument-dashboards).
@@ -115,14 +115,20 @@ Active connections request animation frames every 125 ms while the window is foc
 
 [![Reactor on Windows](images/theme-reactor.png)](images/theme-reactor.png)
 
-The amber inner ring shows CPU utilization and the cyan ring nearest it shows GPU utilization. Two bands of radial
-ticks show the same resources over time, from earliest at the lower left to latest at the lower right. The side banks
-show temperatures, memory, power, and both directions of disk and network throughput.
+The dial shows load over time, clockwise from the earliest reading at the lower left to the latest at the lower right. Its
+wide outer band is CPU utilization and the thin inner one is GPU utilization. Bars have the warning or critical color
+where the load reached it, a dot is zero, and a missing reading leaves a gap. The ring in the middle shows CPU utilization
+now.
+
+The charts beside the dial show the temperature and power of the processor at the left and of the graphics card at the
+right, with the same time from left to right. A moment that you hover over or click is marked in all of them. Sensors
+that the computer does not have are left out. A low window has one chart on each side, and a narrow one only the dial.
 
 The core labels warnings and critical readings with the affected resource. It uses the same utilization and temperature
-thresholds as the standard gauges. Temperature bars use a 0–100 °C reference scale. Power uses watts where the sensor
-reports them and a percentage for GPU power where only its share of the limit is reported. The CPU ring has a moving
-marker while the dashboard is focused and live. **Animate instruments** also controls this marker.
+thresholds as the standard gauges. Temperature charts use a 0–100 °C scale. Power uses watts where the sensor
+reports them, on a scale that follows the highest reading in view, and a percentage for GPU power where only its share of
+the limit is reported. The CPU ring has a moving marker while the dashboard is focused and live. **Animate instruments**
+also controls this marker.
 
 ### Visual references
 

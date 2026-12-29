@@ -108,6 +108,9 @@ With motion active, Synapse and Reactor used an extra 7.73 and 6.26 ms of CPU ti
 GPU engine use increased by about 0.10 percentage points. Both stopped drawing when minimized and continued
 collecting readings. These short runs describe one Windows machine.
 
+Reactor got larger history charts after these runs. The builds before and after that change ran together for 35 seconds,
+without focus and so without motion, and used 30–33 and 31–34 ms/s of CPU time, with Orbital at 34 in both.
+
 ## Gauge styles
 
 Version 8.4.0, Windows release build, Ryzen 9 9950X3D and GeForce RTX 5080. Each view ran in a separate 1100 × 640 window

@@ -44,6 +44,23 @@ impl View {
         }
     }
 
+    /// Buckets of the timeline. The charts of Reactor are wide enough to choose a sample every second.
+    fn columns(self) -> usize {
+        match self {
+            Self::Synapse => 40,
+            Self::Reactor => 120,
+        }
+    }
+
+    /// The readings of a moment as text.
+    fn describe(self, frame: &Frame<'_>, palette: &Palette) -> String {
+        let mut text = frame.summary();
+        if matches!(self, Self::Reactor) {
+            text += &reactor::describe(palette, frame);
+        }
+        text
+    }
+
     pub fn fits(size: Vec2) -> bool {
         size.x >= 300.0 && size.y >= 115.0
     }
@@ -110,7 +127,13 @@ impl View {
         let selected = review.selected().and_then(|at| chart.history.nearest(at));
         let sample = selected.or(chart.history.latest()).unwrap_or(&empty);
         let interval = settings.monitoring.interval().as_secs_f64();
-        let timeline = Timeline::new(chart.history, review.until(), chart.seconds, interval);
+        let timeline = Timeline::new(
+            chart.history,
+            review.until(),
+            chart.seconds,
+            interval,
+            self.columns(),
+        );
         let frame = Frame::new(chart.devices, sample);
         let playback = timeline.range();
         let active = match self {
@@ -122,7 +145,16 @@ impl View {
             Self::Synapse => {
                 HistoryHit::Linear(synapse::draw(&plot, area, &frame, &timeline, phase))
             }
-            Self::Reactor => reactor::draw(&plot, area, &frame, &timeline, phase),
+            Self::Reactor => {
+                let clock = |at| chart.clock(at).unwrap_or_default();
+                let end = if review.paused() {
+                    clock(playback[1])
+                } else {
+                    tr("Now").into()
+                };
+                let ends = [clock(playback[0]), end];
+                reactor::draw(&plot, area, &frame, &timeline, chart.history, phase, ends)
+            }
         };
         let target = hit.rect();
         let response = ui.interact(
@@ -153,8 +185,9 @@ impl View {
             hit.mark(&plot, fraction);
         }
         if selected.is_some() {
+            let described = self.describe(&frame, palette);
             ui.ctx()
-                .accesskit_node_builder(response.id, |node| node.set_description(frame.summary()));
+                .accesskit_node_builder(response.id, |node| node.set_description(described));
         }
         response.clone().on_hover_ui(|ui| {
             if let Some(sample) = nearest {
@@ -162,7 +195,7 @@ impl View {
                     ui.strong(format::time(time));
                 }
                 let reading = Frame::new(chart.devices, sample);
-                ui.label(reading.summary());
+                ui.label(self.describe(&reading, palette));
                 ui.separator();
             }
             ui.label(tr(
@@ -192,6 +225,8 @@ enum HistoryHit {
         area: Rect,
         center: Pos2,
         radius: f32,
+        /// The charts beside it, with the same time from left to right.
+        lanes: Vec<Rect>,
     },
 }
 
@@ -203,24 +238,44 @@ impl HistoryHit {
     }
 
     fn position(&self, point: Pos2) -> Option<f32> {
-        match *self {
-            Self::Linear(area) => Some(((point.x - area.left()) / area.width()).clamp(0.0, 1.0)),
-            Self::Dial { center, radius, .. } => radial::position(center, radius, point),
+        let along = |area: &Rect| ((point.x - area.left()) / area.width()).clamp(0.0, 1.0);
+        match self {
+            Self::Linear(area) => Some(along(area)),
+            Self::Dial {
+                center,
+                radius,
+                lanes,
+                ..
+            } => {
+                let lane = lanes.iter().find(|lane| lane.contains(point));
+                lane.map(along)
+                    .or_else(|| radial::position(*center, *radius, point))
+            }
         }
     }
 
     fn mark(&self, plot: &Plot<'_>, at: f32) {
-        let ends = match *self {
-            Self::Linear(area) => {
-                let x = area.left() + area.width() * at;
-                [pos2(x, area.top()), pos2(x, area.bottom())]
-            }
-            Self::Dial { center, radius, .. } => [
-                radial::point(center, radius * 0.70, at),
-                radial::point(center, radius * 1.01, at),
-            ],
+        let across = |area: &Rect| {
+            let x = area.left() + area.width() * at;
+            plot.line(
+                [pos2(x, area.top()), pos2(x, area.bottom())],
+                1.0,
+                plot.palette.text,
+            );
         };
-        plot.line(ends, 1.0, plot.palette.text);
+        match self {
+            Self::Linear(area) => across(area),
+            Self::Dial {
+                center,
+                radius,
+                lanes,
+                ..
+            } => {
+                lanes.iter().for_each(across);
+                let ends = [0.50, 1.01].map(|part| radial::point(*center, radius * part, at));
+                plot.line(ends, 1.0, plot.palette.text);
+            }
+        }
     }
 }
 
@@ -260,9 +315,16 @@ impl Plot<'_> {
         );
     }
 
-    fn text(&self, at: Pos2, align: Align2, value: impl ToString, size: f32, color: Color32) {
+    fn text(
+        &self,
+        at: Pos2,
+        align: Align2,
+        value: impl ToString,
+        size: f32,
+        color: Color32,
+    ) -> Rect {
         self.painter
-            .text(at, align, value, FontId::monospace(size), color);
+            .text(at, align, value, FontId::monospace(size), color)
     }
 
     fn line(&self, points: [Pos2; 2], width: f32, color: Color32) {

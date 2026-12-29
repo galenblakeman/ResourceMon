@@ -6175,6 +6175,8 @@ mod tests {
         for theme in [
             Theme::Dark,
             Theme::Orbital,
+            Theme::Synapse,
+            Theme::Reactor,
             Theme::Airlock,
             Theme::Helix,
             Theme::Photon,
@@ -6298,7 +6300,7 @@ mod tests {
             harness.run_steps(3);
             let area = harness.get_by_label("Instrument history").rect();
             // On the scale of Reactor's dial, and half way in both.
-            let pos = area.center() - vec2(0.0, 0.38 * area.height());
+            let pos = area.center() - vec2(0.0, 0.3 * area.height());
             harness.input_mut().events.push(Event::PointerMoved(pos));
             harness.run_steps(2);
             for pressed in [true, false] {
@@ -6324,6 +6326,56 @@ mod tests {
             let places = if theme == Theme::Synapse { 2 } else { 1 };
             assert_eq!(shown(&cpu), places, "{theme:?}: {cpu}");
             assert_eq!(shown(&theme.name()), 1, "{theme:?}");
+        }
+    }
+
+    #[test]
+    fn the_sensors_beside_reactor_choose_a_moment_too_and_leave_with_their_readings() {
+        for sensors in [true, false] {
+            let at = |elapsed: u32| {
+                let mut snapshot = full(elapsed.into(), Vec::new());
+                if !sensors {
+                    let cpu = &mut snapshot.system.cpu;
+                    (cpu.temperature, cpu.power) = (None, None);
+                }
+                snapshot
+            };
+            let mut harness = harness(vec![at(0)]);
+            let ctx = harness.ctx.clone();
+            let app = harness.state_mut();
+            app.store.settings.activity_collapsed = true;
+            let mut settings = app.store.settings.clone();
+            settings.theme = Theme::Reactor;
+            settings.instrument_motion = false;
+            app.apply(&ctx, settings);
+            for elapsed in 1..=120 {
+                let history = &mut app.readings.history;
+                history.push(at(elapsed).system, Duration::from_secs(1));
+            }
+            harness.set_size(vec2(1100.0, 640.0));
+            harness.run_steps(3);
+            let shown = |harness: &Harness<'static, App>, wanted: &str| {
+                harness.output().shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == wanted)
+                })
+            };
+            assert_eq!(shown(&harness, "CPU temperature"), sensors);
+            assert_eq!(shown(&harness, "CPU power"), sensors);
+            let area = harness.get_by_label("Instrument history").rect();
+            let pos = area.left_center() + vec2(10.0, -20.0);
+            harness.input_mut().events.push(Event::PointerMoved(pos));
+            harness.run_steps(2);
+            for pressed in [true, false] {
+                harness.input_mut().events.push(Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+                harness.run_steps(2);
+            }
+            let chosen = harness.state().review.selected();
+            assert_eq!(chosen.is_some_and(|at| at < 5.0), sensors, "{chosen:?}");
         }
     }
 

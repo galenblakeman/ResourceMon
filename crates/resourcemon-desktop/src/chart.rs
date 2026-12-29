@@ -1913,7 +1913,7 @@ fn ticks([least, most]: [f64; 2], step: f64, height: f64) -> Vec<f64> {
 }
 
 /// The top of an axis for stacked programs. Close steps keep the chart filled, and each has four short labels.
-fn scale(peak: f64) -> f64 {
+pub fn scale(peak: f64) -> f64 {
     if peak <= 0.0 || !peak.is_finite() {
         return 1.0;
     }

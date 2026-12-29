@@ -3,7 +3,7 @@ use std::f32::consts::{FRAC_PI_4, TAU};
 use eframe::egui::{Pos2, vec2};
 
 const START: f32 = 3.0 * FRAC_PI_4;
-const SWEEP: f32 = 6.0 * FRAC_PI_4;
+pub(super) const SWEEP: f32 = 6.0 * FRAC_PI_4;
 
 pub(super) fn point(center: Pos2, radius: f32, fraction: f32) -> Pos2 {
     let (sin, cos) = (START + SWEEP * fraction).sin_cos();
@@ -12,7 +12,7 @@ pub(super) fn point(center: Pos2, radius: f32, fraction: f32) -> Pos2 {
 
 pub(super) fn position(center: Pos2, radius: f32, point: Pos2) -> Option<f32> {
     let delta = point - center;
-    if !(radius * 0.67..=radius * 1.10).contains(&delta.length()) {
+    if !(radius * 0.48..=radius * 1.05).contains(&delta.length()) {
         return None;
     }
     // Small tolerance keeps the inverse of the first tick on the scale.

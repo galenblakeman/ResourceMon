@@ -3,6 +3,12 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Charts in Reactor · 29 December 2026
+
+[Reactor](../themes.md#reactor) has charts now. The history of its dial was a few pixels high, and most of its cards repeated
+the gauges. Its dial shows CPU and GPU load over time in two bands, with the history of temperature and power beside it. Drawing
+it with an hour of history takes 1.0 ms a frame, no more than the standard charts of most themes.
+
 ## Saved layouts · 29 December 2026
 
 View has "Save layout…", "Apply layout", "Manage layouts…" and "Reset layout", as Visual Studio has them for its windows. Ctrl+1 to

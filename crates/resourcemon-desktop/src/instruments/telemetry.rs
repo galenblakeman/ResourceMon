@@ -6,8 +6,6 @@ use resourcemon_monitor::{
     reading::Reading,
 };
 
-pub const COLUMNS: usize = 40;
-
 pub fn nonnegative(value: Option<f64>) -> Option<f64> {
     value.filter(|value| value.is_finite() && *value >= 0.0)
 }
@@ -84,13 +82,18 @@ impl<'a> Frame<'a> {
 /// While a new session warms up, use the occupied part of the selected range.
 pub struct Timeline<'a> {
     bounds: [f64; 2],
-    samples: [Option<&'a SystemSample>; COLUMNS],
-    count: usize,
+    samples: Vec<Option<&'a SystemSample>>,
     gap: f64,
 }
 
 impl<'a> Timeline<'a> {
-    pub fn new(history: &'a History, until: Option<f64>, span: f64, interval: f64) -> Self {
+    pub fn new(
+        history: &'a History,
+        until: Option<f64>,
+        span: f64,
+        interval: f64,
+        columns: usize,
+    ) -> Self {
         let end = until
             .or_else(|| history.latest().map(|sample| sample.elapsed))
             .unwrap_or(0.0);
@@ -100,10 +103,10 @@ impl<'a> Timeline<'a> {
             .next()
             .map_or(start, |sample| sample.elapsed);
         let start = first.max(start).min(end - interval);
-        let count = (((end - start) / interval).ceil() as usize).clamp(1, COLUMNS);
+        let count = (((end - start) / interval).ceil() as usize).clamp(1, columns);
         let step = (end - start) / count as f64;
-        let mut samples = [None; COLUMNS];
-        for (index, column) in samples[..count].iter_mut().enumerate() {
+        let mut samples = vec![None; count];
+        for (index, column) in samples.iter_mut().enumerate() {
             let from = start + step * index as f64;
             let to = if index + 1 == count {
                 end
@@ -118,7 +121,6 @@ impl<'a> Timeline<'a> {
         Self {
             bounds: [start, end],
             samples,
-            count,
             gap: 2.5 * interval.max(step),
         }
     }
@@ -128,7 +130,7 @@ impl<'a> Timeline<'a> {
     }
 
     pub fn columns(&self) -> &[Option<&'a SystemSample>] {
-        &self.samples[..self.count]
+        &self.samples
     }
 
     pub fn position(&self, elapsed: f64) -> f32 {
@@ -186,8 +188,8 @@ mod tests {
                 Duration::from_secs(1),
             );
         }
-        let timeline = Timeline::new(&history, None, 120.0, 1.0);
-        assert_eq!(timeline.columns().len(), COLUMNS);
+        let timeline = Timeline::new(&history, None, 120.0, 1.0, 40);
+        assert_eq!(timeline.columns().len(), 40);
         assert!(timeline.columns().iter().any(Option::is_none));
         assert!(timeline.nearest(50.0).is_none());
         assert_eq!(timeline.position(60.0), 0.5);

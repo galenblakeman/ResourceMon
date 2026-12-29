@@ -556,7 +556,7 @@ mod tests {
     #[test]
     fn a_watch_ends_after_its_time() {
         let mut recent = Recent::new(SECOND);
-        let rule = rule("not-responding", None, 3, "", &[]).unwrap();
+        let rule = rule("cpu", Some(80.0), 3, "", &[]).unwrap();
         let settings = Monitoring::default();
         let watch = Watch::new("nowhere".into(), &settings, rule, 5 * SECOND, 1, NOTHING).unwrap();
         recent.start_watch(watch).unwrap();
@@ -579,7 +579,7 @@ mod tests {
         assert!(!watch(&settings, "third-disk-space"));
         settings.third_disk = "F:\\".into();
         assert!(watch(&settings, "third-disk-space"));
-        assert!(!watch(&settings, "fourth-disk"));
+        assert!(!watch(&settings, "fourth-disk-space"));
     }
 
     #[test]

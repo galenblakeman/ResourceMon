@@ -741,7 +741,6 @@ mod tests {
     fn a_file_that_cannot_be_opened_is_not_named() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("history.db");
-        std::fs::create_dir(&path).unwrap();
         let error = Database::open_to_read(&path).err().unwrap();
         assert_eq!(error, "the file cannot be opened");
     }

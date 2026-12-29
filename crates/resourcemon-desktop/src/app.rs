@@ -2167,6 +2167,43 @@ mod tests {
     }
 
     #[test]
+    fn both_sides_have_a_history_below_their_gauges_or_neither_has() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        for finish in &crate::finishes::FINISHES {
+            let design = &finish.design;
+            // Pulse Ribbon always fills its tile.
+            if design.side != GaugeSide::Both || design.gauges == Gauges::PulseRibbon {
+                continue;
+            }
+            // Three at the left and two at the right, which have more room each.
+            for only in [true, false] {
+                harness.set_size(Vec2::new(1_000.0, 860.0));
+                let settings = &mut harness.state_mut().store.settings;
+                (settings.theme, settings.gauge_side) = (finish.theme, GaugeSide::Theme);
+                settings.gauges_beside_chart = only;
+                let settings = settings.clone();
+                theme::select(&harness.ctx, &settings, &Surroundings::default());
+                harness.run();
+                let cells = harness.state().gauge_cells.clone();
+                assert!(cells[3].left() > cells[0].right(), "{:?}", finish.theme);
+                assert_eq!(cells[3].height() > cells[0].height() + 1.0, only);
+                // The same drawing is in the middle of each tile.
+                let [left, right] =
+                    [("CPU", cells[0]), ("Network", cells[3])].map(|(name, cell)| {
+                        let names = harness.query_all_by_label(name).map(|one| one.rect());
+                        let names = names.filter(|name| cell.contains_rect(*name));
+                        cell.center().y - names.map(|name| name.top()).fold(f32::INFINITY, f32::min)
+                    });
+                assert!(
+                    (left - right).abs() < 1.5,
+                    "{:?} {only}: {left} {right}",
+                    finish.theme
+                );
+            }
+        }
+    }
+
+    #[test]
     fn gauges_fill_the_height_beside_the_chart_and_only_turbines_grow_with_it() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.set_size(Vec2::new(1_280.0, 860.0));

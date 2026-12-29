@@ -168,6 +168,17 @@ pub fn height_in(style: Gauges, room: f32) -> f32 {
     }
 }
 
+/// The same with gauges at both sides, where those of the other side can have only `least`. A history or a larger drawing
+/// shows only if both sides have room for it. Pulse Ribbon always takes all.
+pub fn height_beside(style: Gauges, room: f32, least: f32) -> f32 {
+    let lowest = height_in(style, least);
+    if style == Gauges::PulseRibbon || lowest > height(style) {
+        height_in(style, room)
+    } else {
+        lowest
+    }
+}
+
 /// The height of a style in a tile that has `room`, without a history below it.
 fn height_alone(style: Gauges, room: f32) -> f32 {
     if style == Gauges::PulseRibbon {
@@ -3549,6 +3560,12 @@ mod tests {
             let less = room - 2.0;
             let own = style == Gauges::PulseRibbon;
             assert!(own || height_in(style, less) == height(style), "{style:?}");
+            // The side with more room waits for the other one.
+            assert!(
+                own || height_beside(style, room, less) == height(style),
+                "{style:?}"
+            );
+            assert_eq!(height_beside(style, 270.0, room), height_in(style, 270.0));
         }
     }
 

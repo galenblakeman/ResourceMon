@@ -379,7 +379,7 @@ impl App {
         } else {
             gauge_margin(frames)
         };
-        let room = panel.map_or(0.0, |panel| panel.height() - 2.0 * margin.y);
+        let room = panel.map_or(0.0, |_| place.height() - 2.0 * margin.y);
         let layout = Layout::top_down_justified(Align::LEFT);
         let column = &mut ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
         column.set_width(place.width());
@@ -547,27 +547,29 @@ impl App {
         } else {
             TALLEST
         };
-        let tall = if placed.quantum_bank && placed.of_chart.is_some() {
-            area.height()
+        // The height of a place here, and at the side that has more of them.
+        let [tall, least] = if placed.quantum_bank && placed.of_chart.is_some() {
+            [area.height(); 2]
         } else if placed.quantum_bank {
-            area.height() - HEADER - FOOTER
+            [area.height() - HEADER - FOOTER; 2]
         } else {
             let places: usize = placed.places[rows.clone()].iter().sum();
-            (area.height() / places as f32).min(tallest)
+            [places, placed.highest()].map(|places| (area.height() / places as f32).min(tallest))
         };
         let mut order = order.into_iter().skip(before);
         let mut top = area.top();
         let place = tall;
         for (row, places) in placed.rows[rows.clone()].iter().zip(&placed.places[rows]) {
             // A large gauge has two places.
-            let tall = place * *places as f32;
+            let [tall, least] = [place, least].map(|place| place * *places as f32);
             let mut left = area.left();
             for (index, (part, at)) in row.iter().zip(order.by_ref()).enumerate() {
                 let gauge = shown[at];
                 let wide = area.width() * part;
                 let cell = Rect::from_min_size(pos2(left, top), vec2(wide, tall));
                 let style = gauge.1.or(palette.design.gauges);
-                let high = gauges::height_in(style, tall - 2.0 * margin.y) + 2.0 * margin.y;
+                let [room, least] = [tall, least].map(|tall| tall - 2.0 * margin.y);
+                let high = gauges::height_beside(style, room, least) + 2.0 * margin.y;
                 let middle = Rect::from_center_size(cell.center(), vec2(wide, high));
                 self.gauge(ui, middle, gauge, Some(cell));
                 self.gauge_cells[at] = cell;
@@ -1594,7 +1596,8 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
         let count = drawn.len();
         let chart_only = settings.gauges_beside_chart && !settings.compact;
         let tall = if chart_only {
-            beside_chart(room.y, settings)[0]
+            // The chart grows for them, as it does for other gauges.
+            beside_chart(room.y, settings)[1]
         } else {
             room.y
         };
@@ -2097,6 +2100,21 @@ mod tests {
 
         let narrow = enough - vec2(1.0, 0.0);
         assert!(!arrange(&settings, &devices, design, narrow).quantum_bank);
+
+        // Beside the chart only, the chart grows for the bank, wherever its handle was.
+        settings.gauges_beside_chart = true;
+        for share in [0.1, 1.0 / 2.25, 0.9] {
+            settings.chart_share = share;
+            for high in [420.0 + SPLITTER + LEAST[1], 824.0] {
+                let placed = arrange(&settings, &devices, design, vec2(enough.x, high));
+                assert!(placed.quantum_bank, "{share} {high}");
+                let [chart, lists] = split(high, &settings, placed.of_chart.unwrap());
+                assert!(chart >= 420.0 && lists >= LEAST[1], "{share} {high}");
+            }
+        }
+        let low = vec2(enough.x, 419.0 + SPLITTER + LEAST[1]);
+        assert!(!arrange(&settings, &devices, design, low).quantum_bank);
+        settings.gauges_beside_chart = false;
         settings.gauge_side = GaugeSide::Left;
         assert!(!arrange(&settings, &devices, design, enough).quantum_bank);
         settings.gauge_side = GaugeSide::Theme;

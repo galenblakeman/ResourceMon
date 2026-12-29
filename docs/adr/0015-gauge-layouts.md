@@ -49,7 +49,8 @@ There is no free canvas. Gauges keep an order, and rows are filled from it, so n
 2. The gauges share the height, up to 270 points each. The drawings keep their height of 98 or 116 points. With 48 points more,
    a gauge has its history below its drawing. Turbine and the styles that draw a history grow instead. If one of them is only
    text, each has up to 140 points. Changed on 29 December 2026: before, only Turbine had more than 140 points, and a part of
-   the column stayed empty in most themes.
+   the column stayed empty in most themes. With Both sides, a history or a larger drawing shows only if both sides have room
+   for it, so that they look alike. The panels still fill their side. Pulse Ribbon always fills its panel.
 3. If they are too many for one column at the left or at the right, there are two. All 12 fit in a window of the usual size, but not beside the blocks
    of LCARS, which need 1,084 points.
 4. The chart and the lists keep at least 600 points, the least width of the window today. Where that or the height is not enough,
@@ -66,6 +67,9 @@ There is no free canvas. Gauges keep an order, and rows are filled from it, so n
    handle between the chart and the lists stops there. That comes before a size shrinks. The lists keep their 200 points. Where that is not enough, or the chart
    is closed, the gauges are at the top. The blocks of LCARS for the lists are then at the edge of the window. No theme suggests
    this, and the compact view has nothing below its gauges, so it counts for nothing there.
+9. Quantum Columns has a layout of its own: one bank of 3 to 6 columns at the left, each 80 points wide, from a height of 420
+   points on. With "Beside the chart only", the chart grows to that height. The bank shows only while Position is "Theme
+   default", all gauges have the style of the theme, and none has a size or a new row of its own. "At the left" gives the usual columns.
 
 ### What a theme adds
 
@@ -80,6 +84,8 @@ works in every theme. High contrast has the plain one.
 | Studio 84 | Both sides | Its analog meters frame the chart |
 | Copper | Both sides | Its segmented arcs are instruments on a panel of brushed metal |
 | Sapphire | Both sides | Its glass rings are high, and cost the chart no height there |
+| Pulse Ribbons | Both sides | Its ribbons of recent readings frame the chart |
+| Quantum Columns | Left | Its containment beams stand beside each other in one bank, as high as the window |
 | Helix | Right | Its rings are the highest style. In a column they cost the chart no height |
 | Phosphor, Phosphor Amber | Bottom | The status line of a terminal |
 | LCARS | Top | Its bands turn between the gauges and the chart |

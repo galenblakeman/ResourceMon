@@ -2414,6 +2414,7 @@ pub fn looks_as_theme(settings: &Settings) -> bool {
                 .iter()
                 .all(|gauge| gauge.style == Gauges::Theme))
         && settings.gauge_side == GaugeSide::Theme
+        && settings.gauges_left.is_none()
         && !settings.gauges_beside_chart
 }
 
@@ -2424,6 +2425,7 @@ pub fn look_as_theme(settings: &mut Settings) {
     settings.gauges = Gauges::Theme;
     settings.sync_gauges = true;
     settings.gauge_side = GaugeSide::Theme;
+    settings.gauges_left = None;
     settings.gauges_beside_chart = false;
 }
 
@@ -2529,6 +2531,10 @@ mod tests {
         assert!(looks_as_theme(&settings));
         settings.palette = ChartPalette::Neon;
         settings.gauge_side = GaugeSide::Left;
+        assert!(!looks_as_theme(&settings));
+        look_as_theme(&mut settings);
+        assert_eq!(settings, Settings::default());
+        settings.gauges_left = Some(1);
         assert!(!looks_as_theme(&settings));
         look_as_theme(&mut settings);
         assert_eq!(settings, Settings::default());

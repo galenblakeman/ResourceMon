@@ -26,6 +26,8 @@ beside the chart. See [ADR 0015](../adr/0015-gauge-layouts.md).
 - A new row begins only by dragging, with "Arrange gauges".
 - Full-width gauges can be reordered above the side columns. Large gauges span both columns when they need two, including when every gauge
   is large. Themes remember sizes for readings outside the active layout, and switching themes keeps unsaved size edits in Preferences.
+- With "Beside the chart only", Quantum Columns keeps its bank, for which the chart grows. With gauges at both sides, either both have
+  histories or neither has. Taking back the look of a theme also takes back how many gauges are at the left.
 
 Nobody who speaks the other languages has read the new texts.
 

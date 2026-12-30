@@ -1,5 +1,5 @@
-//! The log beside the dashboard, like the end of a file that grows: a line of averages every ten seconds, and what
-//! happened between them. It is only in memory, because History keeps the readings.
+//! The log beside the dashboard, like the end of a file that grows: lines of averages, and what happened between
+//! them. It is only in memory, because History keeps the readings.
 
 use std::{
     collections::VecDeque,
@@ -20,24 +20,24 @@ use crate::{
     lang::tr,
     pictures,
     resources::{Devices, Resource, Unit},
+    settings::{Entry, LogOptions},
     tf, theme,
     widgets::{Check, Draw, button_width, icon_button, picture_button},
 };
 
 /// More than two hours of averages.
 const MOST: usize = 1_000;
-/// Seconds between two lines of averages.
-const EVERY: f64 = 10.0;
-/// Seconds that something must last to be told, so that a short peak or a lost answer is not.
-const HOLD: f64 = 5.0;
-/// The percentage that is high, and the one below which that is over. Between them nothing changes, so that a reading
-/// around one limit does not fill the log.
-const HIGH: f64 = 90.0;
-const OVER: f64 = 85.0;
+/// How far below its limit a reading is normal again, so that one around the limit does not fill the log.
+pub const BELOW: f64 = 5.0;
 const ROW: f32 = 20.0;
-/// Characters that a new line gets in a second, and how often it is drawn meanwhile.
-const SPEED: f64 = 60.0;
+/// How often a line is drawn while it is typed.
 const FRAME: Duration = Duration::from_millis(33);
+/// The same while it only fades, and for how many seconds the row of an event and new text do.
+const FADE: Duration = Duration::from_millis(66);
+const FLASH: f64 = 1.0;
+const AFTERGLOW: f64 = 1.5;
+/// How often in a second a sign changes that is not decoded yet.
+const CHANGES: f64 = 15.0;
 /// Lines that wait to be typed. Those before them are there at once, so that the log does not fall behind.
 const BEHIND: u64 = 3;
 const RESOURCES: usize = Resource::ALL.len();
@@ -73,7 +73,7 @@ impl Line {
     }
 }
 
-/// Whether something holds. It changes only once the opposite lasted for [`HOLD`].
+/// Whether something holds. It changes only once the opposite lasted for some seconds.
 #[derive(Default)]
 struct Turn {
     on: bool,
@@ -89,13 +89,13 @@ enum Change {
 }
 
 impl Turn {
-    fn see(&mut self, now: f64, on: bool) -> Option<Change> {
+    fn see(&mut self, now: f64, on: bool, hold: f64) -> Option<Change> {
         if on == self.on {
             self.since = None;
             return None;
         }
         let since = *self.since.get_or_insert(now);
-        if now - since < HOLD {
+        if now - since < hold {
             return None;
         }
         (self.on, self.since) = (on, None);
@@ -136,8 +136,8 @@ pub struct Log {
     states: [State; RESOURCES],
     /// Whether each address does not answer.
     silent: Vec<(String, Turn)>,
-    /// When the next line of averages is due.
-    due: Option<f64>,
+    /// Since when the next line of averages counts.
+    since: Option<f64>,
     /// How many captures there were.
     captured: u64,
     /// The numbers of captures that are not saved yet.
@@ -149,6 +149,8 @@ pub struct Log {
     /// How many lines are typed out, since the start, and when the next one began.
     typed: u64,
     began: Option<f64>,
+    /// The lines that fade, and since when.
+    fresh: Vec<(u64, f64)>,
     /// Whether to go to the end.
     pub follow: bool,
     /// The moment of the line below the pointer.
@@ -189,24 +191,26 @@ impl Log {
         answers: &[(String, ProbeOutcome)],
         captures: &Captures,
         settings: &Monitoring,
+        options: &LogOptions,
     ) {
         let shown: Vec<Resource> = devices.shown().collect();
         for (place, resource) in Resource::ALL.into_iter().enumerate() {
             if shown.contains(&resource) {
-                self.look_at(place, resource, sample, devices);
+                self.look_at(place, resource, sample, devices, options);
             }
         }
-        self.hear(sample, answers, settings);
-        self.look_for_captures(sample, captures);
-        let due = *self.due.get_or_insert(sample.elapsed + EVERY);
-        if sample.elapsed >= due {
+        if options.addresses {
+            self.hear(sample, answers, settings, options.hold.into());
+        } else {
+            self.silent.clear();
+        }
+        self.look_for_captures(sample, captures, options.rules);
+        let (now, every) = (sample.elapsed, f64::from(options.every));
+        let since = *self.since.get_or_insert(now);
+        if now - since >= every {
             // After a sleep, many lines would be due.
-            let next = due + EVERY;
-            self.due = Some(if next > sample.elapsed {
-                next
-            } else {
-                sample.elapsed + EVERY
-            });
+            let next = since + every;
+            self.since = Some(if now - next < every { next } else { now });
             let averages = self.states.each_mut().map(|state| {
                 let (sum, count) = (std::mem::take(&mut state.sum), state.count);
                 state.count = 0;
@@ -222,7 +226,9 @@ impl Log {
         resource: Resource,
         sample: &SystemSample,
         devices: &Devices,
+        options: &LogOptions,
     ) {
+        let hold = f64::from(options.hold);
         let (now, name) = (sample.elapsed, devices.name(resource));
         let state = &mut self.states[place];
         if state.name != name {
@@ -236,19 +242,28 @@ impl Log {
         if !state.known {
             return;
         }
-        let missing = state.missing.see(now, value.is_none());
+        let missing = if options.missing {
+            state.missing.see(now, value.is_none(), hold)
+        } else {
+            state.missing = Turn::default();
+            None
+        };
+        let limit = options.limit(resource);
+        if limit.is_none() {
+            state.high = Turn::default();
+        }
         let mut high = None;
         if let Some(value) = value {
             state.sum += value;
             state.count += 1;
-            if devices.unit(resource) == Unit::Percent {
-                let is_high = value >= if state.high.on { OVER } else { HIGH };
+            if let Some(limit) = limit {
+                let is_high = value >= if state.high.on { limit - BELOW } else { limit };
                 if is_high {
                     state.highest = state.highest.max(value);
                 } else if !state.high.on {
                     state.highest = 0.0;
                 }
-                high = state.high.see(now, is_high);
+                high = state.high.see(now, is_high, hold);
             }
         }
         let highest = state.highest;
@@ -267,7 +282,7 @@ impl Log {
         }
         match high {
             Some(Change::Began) => {
-                let limit = HIGH;
+                let limit = limit.unwrap_or_default();
                 let mut text = tf!("{name} above {limit}%", name, limit);
                 if let Some(programs) = busiest(resource, sample) {
                     text = format!("{text}: {programs}");
@@ -292,6 +307,7 @@ impl Log {
         sample: &SystemSample,
         answers: &[(String, ProbeOutcome)],
         settings: &Monitoring,
+        hold: f64,
     ) {
         self.silent
             .retain(|(address, _)| settings.probe_targets.contains(address));
@@ -302,18 +318,18 @@ impl Log {
                 self.silent.len() - 1
             });
             let silent = !matches!(outcome, ProbeOutcome::Reply(_));
-            let (picture, text): (Draw, _) = match self.silent[place].1.see(sample.elapsed, silent)
-            {
-                Some(Change::Began) => {
-                    (pictures::cancel, tf!("{address} does not answer", address))
-                }
-                Some(Change::Ended(seconds)) => {
-                    let time = format::length(seconds);
-                    let text = tf!("{address} answers again after {time}", address, time);
-                    (pictures::down, text)
-                }
-                None => continue,
-            };
+            let (picture, text): (Draw, _) =
+                match self.silent[place].1.see(sample.elapsed, silent, hold) {
+                    Some(Change::Began) => {
+                        (pictures::cancel, tf!("{address} does not answer", address))
+                    }
+                    Some(Change::Ended(seconds)) => {
+                        let time = format::length(seconds);
+                        let text = tf!("{address} answers again after {time}", address, time);
+                        (pictures::down, text)
+                    }
+                    None => continue,
+                };
             let tone = if silent {
                 Tone::Warning
             } else {
@@ -323,9 +339,13 @@ impl Log {
         }
     }
 
-    fn look_for_captures(&mut self, sample: &SystemSample, captures: &Captures) {
+    fn look_for_captures(&mut self, sample: &SystemSample, captures: &Captures, tell: bool) {
         let new = captures.count().saturating_sub(self.captured);
         self.captured = captures.count();
+        if !tell {
+            self.waiting.clear();
+            return;
+        }
         let new = usize::try_from(new).unwrap_or(usize::MAX);
         // The newest is the first.
         let new: Vec<_> = captures.notes.iter().take(new).collect();
@@ -369,8 +389,7 @@ impl Log {
         }
     }
 
-    /// With `moving`, new lines are typed like those of a teletype.
-    pub fn show(&mut self, ui: &mut Ui, devices: &Devices, moving: bool) -> Option<Asked> {
+    pub fn show(&mut self, ui: &mut Ui, devices: &Devices, options: &LogOptions) -> Option<Asked> {
         let palette = theme::palette(ui);
         let mut asked = None;
         self.pointed = None;
@@ -396,16 +415,21 @@ impl Log {
         CentralPanel::default()
             .frame(Frame::new().fill(palette.card).inner_margin(6))
             .show(ui, |ui| {
-                if let Some(chosen) = self.show_lines(ui, devices, moving) {
+                if let Some(chosen) = self.show_lines(ui, devices, options) {
                     asked = Some(chosen);
                 }
             });
         asked
     }
 
-    fn show_lines(&mut self, ui: &mut Ui, devices: &Devices, moving: bool) -> Option<Asked> {
+    fn show_lines(
+        &mut self,
+        ui: &mut Ui,
+        devices: &Devices,
+        options: &LogOptions,
+    ) -> Option<Asked> {
         let palette = theme::palette(ui);
-        let columns = Columns::new(ui, devices);
+        let columns = Columns::new(ui, devices, options);
         if !self.events_only {
             columns.headings(ui);
         }
@@ -416,24 +440,32 @@ impl Log {
             .collect();
         if lines.is_empty() {
             let text = if self.events_only {
-                tr("Nothing has happened yet.")
+                tr("Nothing has happened yet.").into()
             } else {
-                tr("The first line comes after ten seconds.")
+                let time = format::length(options.every.into());
+                tf!("The first line comes after {time}.", time)
             };
             ui.label(RichText::new(text).color(palette.weak));
             return None;
         }
         let now = ui.input(|input| input.time);
-        // What is there when the log opens is not new.
-        self.typed = if moving && !self.follow {
-            self.typed.max(self.added[0].saturating_sub(BEHIND))
-        } else {
-            self.added[0]
-        };
+        let last = self.added[0];
+        if self.follow {
+            // What is there when the log opens is not new.
+            self.typed = last;
+            self.fresh.clear();
+        }
+        self.typed = self.typed.max(last.saturating_sub(BEHIND));
+        if options.entry == Entry::AtOnce {
+            self.fresh
+                .extend((self.typed + 1..=last).map(|number| (number, now)));
+            self.typed = last;
+        }
+        self.fresh.retain(|(_, since)| now - since < AFTERGLOW);
         let typing = lines.iter().position(|(number, _)| *number > self.typed);
         let letters = if let Some(place) = typing {
             lines.truncate(place + 1);
-            ((now - *self.began.get_or_insert(now)) * SPEED) as usize
+            ((now - *self.began.get_or_insert(now)) * options.pace.speed()) as usize
         } else {
             (self.typed, self.began) = (self.added[0], None);
             0
@@ -452,9 +484,25 @@ impl Log {
         let shown = area.show_rows(ui, ROW, lines.len(), |ui, rows| {
             for (number, line) in &lines[rows] {
                 let new = *number > self.typed;
-                let mut letters = if new { letters } else { usize::MAX };
-                let response = columns.line(ui, line, &mut letters);
-                if new && letters > 0 {
+                let fresh = self.fresh.iter().find(|(other, _)| other == number);
+                // How much is left of what fades. It begins once the line is complete.
+                let left = |seconds: f64| match fresh {
+                    _ if new => 1.0,
+                    Some((_, since)) => (1.0 - (now - since) / seconds).max(0.0) as f32,
+                    None => 0.0,
+                };
+                let mut ink = Ink {
+                    letters: if new { letters } else { usize::MAX },
+                    changes: (options.entry == Entry::Decoded).then_some((now * CHANGES) as u64),
+                    flash: if options.flash { left(FLASH) } else { 0.0 },
+                    bright: if options.afterglow {
+                        left(AFTERGLOW)
+                    } else {
+                        0.0
+                    },
+                };
+                let response = columns.line(ui, line, &mut ink);
+                if new && ink.letters > 0 {
                     typed = Some(*number);
                 }
                 if response.hovered() || response.has_focus() {
@@ -474,9 +522,12 @@ impl Log {
         self.pointed = pointed;
         if let Some(number) = typed {
             (self.typed, self.began) = (number, None);
+            self.fresh.push((number, now));
         }
         if typing.is_some() {
             ui.ctx().request_repaint_after(FRAME);
+        } else if !self.fresh.is_empty() && (options.flash || options.afterglow) {
+            ui.ctx().request_repaint_after(FADE);
         }
         let view = shown.inner_rect;
         let hidden = shown.content_size.y - view.height();
@@ -485,6 +536,7 @@ impl Log {
         } else {
             // Nobody sees them being typed.
             (self.typed, self.began) = (self.added[0], None);
+            self.fresh.clear();
         }
         let which = usize::from(self.events_only);
         let new = self.added[which] - self.seen[which];
@@ -523,17 +575,56 @@ fn busiest(resource: Resource, sample: &SystemSample) -> Option<String> {
     (!named.is_empty()).then(|| named.join(", "))
 }
 
+/// How much of a line is written, and how.
+struct Ink {
+    /// Characters that are left to write.
+    letters: usize,
+    /// How often the signs changed that stand for the other characters, if there are any.
+    changes: Option<u64>,
+    /// From 0 to 1, how much the row of an event lights up, and how bright the text is.
+    flash: f32,
+    bright: f32,
+}
+
+impl Ink {
+    /// What there is of a text now, and whether the block that types is behind it.
+    fn take(&mut self, text: &str, place: f32) -> (String, bool) {
+        let count = text.chars().count();
+        let known = self.letters.min(count);
+        self.letters -= known;
+        if known == count {
+            return (text.into(), false);
+        }
+        let Some(changes) = self.changes else {
+            return (text.chars().take(known).collect(), known > 0);
+        };
+        // Other columns have other signs.
+        let seed = (changes << 32) + (u64::from(place as u16) << 16);
+        let sign = |(at, letter): (usize, char)| {
+            if at < known || !letter.is_alphanumeric() {
+                return letter;
+            }
+            let mixed = (seed + at as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40;
+            char::from(SIGNS[mixed as usize % SIGNS.len()])
+        };
+        (text.chars().enumerate().map(sign).collect(), false)
+    }
+}
+
+const SIGNS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ0123456789";
+
 /// The resources that have room beside each other, and where their columns end.
 struct Columns {
     font: FontId,
     /// The color of the block that types.
     block: Color32,
+    options: LogOptions,
     time: f32,
     resources: Vec<(usize, Resource, String, Unit, f32)>,
 }
 
 impl Columns {
-    fn new(ui: &Ui, devices: &Devices) -> Self {
+    fn new(ui: &Ui, devices: &Devices, options: &LogOptions) -> Self {
         let font = FontId::proportional(12.0);
         let width = |text: &str| {
             let text = ui
@@ -577,6 +668,7 @@ impl Columns {
         Self {
             font,
             block: theme::palette(ui).accent,
+            options: *options,
             time,
             resources,
         }
@@ -613,7 +705,7 @@ impl Columns {
         painter.hline(row.x_range(), row.bottom() - 1.0, line);
     }
 
-    /// Writes as much of a text as there are letters left, and the block that types behind the last one.
+    /// Writes as much of a text as there are letters left.
     fn write(
         &self,
         painter: &Painter,
@@ -621,22 +713,20 @@ impl Columns {
         align: Align2,
         text: &str,
         color: Color32,
-        letters: &mut usize,
+        ink: &mut Ink,
     ) {
         let lay = |text: String| painter.layout_no_wrap(text, self.font.clone(), color);
-        // It begins where the whole text does.
-        let whole = lay(text.to_owned());
-        let place = align.anchor_size(at, whole.size());
-        let count = text.chars().count();
-        if *letters >= count {
-            painter.galley(place.min, whole, color);
-        } else if *letters > 0 {
-            let part = lay(text.chars().take(*letters).collect());
-            let end = place.min.x + part.size().x;
-            painter.galley(place.min, part, color);
+        // It begins where the whole text does, and other signs can be wider.
+        let place = align.anchor_size(at, lay(text.into()).size());
+        let (part, typing) = ink.take(text, at.x);
+        let part = lay(part);
+        let end = place.min.x + part.size().x;
+        painter
+            .with_clip_rect(place.expand(1.0).intersect(painter.clip_rect()))
+            .galley(place.min, part, color);
+        if typing {
             self.draw_block(painter, pos2(end, at.y));
         }
-        *letters = letters.saturating_sub(count);
     }
 
     fn draw_block(&self, painter: &Painter, end: Pos2) {
@@ -644,8 +734,8 @@ impl Columns {
         painter.rect_filled(block, 0, self.block);
     }
 
-    /// Draws a line with so many of its letters. Some are left if that is all of it.
-    fn line(&self, ui: &mut Ui, line: &Line, letters: &mut usize) -> egui::Response {
+    /// Draws a line. Some letters are left if that is all of it.
+    fn line(&self, ui: &mut Ui, line: &Line, ink: &mut Ink) -> egui::Response {
         let palette = theme::palette(ui);
         // Tab would stop at every line of averages, which the arrow keys of the chart reach too.
         let sense = if line.is_event() {
@@ -665,8 +755,21 @@ impl Columns {
             painter.rect_stroke(row, 0, line, egui::StrokeKind::Inside);
         }
         let middle = row.center().y;
+        let bright = ink.bright;
+        let lit = |color: Color32| color.lerp_to_gamma(palette.accent_text, bright);
+        let tone = match &line.kind {
+            Kind::Status(_) => None,
+            Kind::Event { tone, .. } => Some(match tone {
+                Tone::Of(resource) => palette.readout.of(*resource),
+                Tone::Warning => palette.warning,
+                Tone::Accent => palette.accent_text,
+            }),
+        };
+        if let Some(color) = tone {
+            painter.rect_filled(row, 0, color.gamma_multiply(0.35 * ink.flash));
+        }
         let mut write = |x: f32, align: Align2, text: &str, color: Color32| {
-            self.write(&painter, pos2(x, middle), align, text, color, letters);
+            self.write(&painter, pos2(x, middle), align, text, lit(color), ink);
         };
         let time = line.time.map_or(format::MISSING.into(), format::time);
         write(row.left() + 5.0, Align2::LEFT_CENTER, &time, palette.weak);
@@ -679,7 +782,8 @@ impl Columns {
                         Unit::Percent => format!("{value:.0}%"),
                         unit => format::short(unit.text(value)),
                     });
-                    let high = *unit == Unit::Percent && value.is_some_and(|value| value >= HIGH);
+                    let limit = self.options.limit(*resource);
+                    let high = limit.is_some_and(|limit| value.is_some_and(|value| value >= limit));
                     let color = if high {
                         palette.readout.of(*resource)
                     } else {
@@ -690,38 +794,27 @@ impl Columns {
                 }
                 response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &said));
             }
-            Kind::Event {
-                picture,
-                tone,
-                text,
-                ..
-            } => {
-                let color = match tone {
-                    Tone::Of(resource) => palette.readout.of(*resource),
-                    Tone::Warning => palette.warning,
-                    Tone::Accent => palette.accent_text,
-                };
+            Kind::Event { picture, text, .. } => {
+                let color = tone.unwrap_or(palette.text);
                 let edge = Rect::from_min_size(row.min, vec2(2.0, ROW));
                 painter.rect_filled(edge, 0, color);
                 let left = row.left() + self.time + 2.0;
-                if *letters > 0 {
+                if ink.letters > 0 || ink.changes.is_some() {
                     picture(&painter, pos2(left + 6.0, middle), color);
                 }
                 let left = left + 18.0;
                 let room = row.right() - left - 4.0;
-                let count = text.chars().count();
-                let part: String = text.chars().take(*letters).collect();
+                let (part, typing) = ink.take(text, left);
                 let written = egui::WidgetText::from(RichText::new(part).font(self.font.clone()));
                 let truncate = Some(egui::TextWrapMode::Truncate);
                 let written = written.into_galley(ui, truncate, room, self.font.clone());
                 let at = pos2(left, middle - written.size().y / 2.0);
                 let elided = written.elided;
                 let end = at.x + written.size().x;
-                painter.galley(at, written, palette.text);
-                if (1..count).contains(letters) {
+                painter.galley(at, written, lit(palette.text));
+                if typing {
                     self.draw_block(&painter, pos2(end, middle));
                 }
-                *letters = letters.saturating_sub(count);
                 response.widget_info(|| {
                     WidgetInfo::labeled(Role::Button, true, format!("{time} {text}"))
                 });
@@ -744,6 +837,7 @@ mod tests {
         log: Log,
         captures: Captures,
         settings: Monitoring,
+        options: LogOptions,
         second: u32,
     }
 
@@ -753,6 +847,7 @@ mod tests {
                 log: Log::default(),
                 captures: Captures::default(),
                 settings: Monitoring::default(),
+                options: LogOptions::default(),
                 second: 0,
             }
         }
@@ -780,8 +875,14 @@ mod tests {
                     &devices,
                     &self.settings,
                 );
-                self.log
-                    .observe(&sample, &devices, &answers, &self.captures, &self.settings);
+                self.log.observe(
+                    &sample,
+                    &devices,
+                    &answers,
+                    &self.captures,
+                    &self.settings,
+                    &self.options,
+                );
             }
         }
 
@@ -882,33 +983,137 @@ mod tests {
     }
 
     #[test]
+    fn what_is_not_decoded_yet_keeps_its_shape() {
+        let ink = |letters, changes| Ink {
+            letters,
+            changes: Some(changes),
+            flash: 0.0,
+            bright: 0.0,
+        };
+        let mut some = ink(4, 7);
+        let (text, typing) = some.take("10:29:16", 5.0);
+        assert!(text.starts_with("10:2") && text != "10:29:16" && !typing);
+        assert_eq!((text.len(), &text[5..6]), (8, ":"));
+        assert_eq!(some.letters, 0);
+        assert_ne!(ink(4, 8).take("10:29:16", 5.0).0, text, "it changes");
+        assert_eq!(ink(8, 7).take("10:29:16", 5.0).0, "10:29:16");
+        // A block stands behind what is typed, but not before it begins or once it is complete.
+        let typed = |letters| {
+            let mut ink = ink(letters, 0);
+            ink.changes = None;
+            ink.take("43%", 5.0)
+        };
+        assert_eq!(typed(0), (String::new(), false));
+        assert_eq!(typed(2), ("43".into(), true));
+        assert_eq!(typed(3), ("43%".into(), false));
+    }
+
+    #[test]
+    fn new_lines_fade_and_then_rest() {
+        for entry in [Entry::AtOnce, Entry::Typed, Entry::Decoded] {
+            let mut test = Test::new();
+            test.options.entry = entry;
+            test.see(21, Some(95.0), None);
+            test.log.follow = true;
+            let mut harness = drawn(test);
+            harness.step();
+            assert!(harness.state().log.fresh.is_empty(), "nothing is new");
+            harness.state_mut().see(10, Some(95.0), None);
+            harness.run_steps(15);
+            assert_eq!(harness.state().log.fresh.len(), 1, "{entry:?}");
+            harness.run_steps(20);
+            assert!(harness.state().log.fresh.is_empty(), "{entry:?}");
+        }
+    }
+
+    #[test]
+    fn it_tells_what_was_chosen() {
+        let mut test = Test::new();
+        test.options.every = 30;
+        test.options.hold = 2;
+        test.options.cpu.percent = 50;
+        test.see(31, Some(49.0), None);
+        assert_eq!(test.log.lines.len(), 1, "one line of averages");
+        test.see(3, Some(50.0), None);
+        test.see(9, Some(46.0), None);
+        assert_eq!(
+            test.events(),
+            ["CPU above 50%: rustc.exe 60.0%, cl.exe 21.0%"]
+        );
+        // What is turned off is not said to be normal again.
+        test.options.cpu.on = false;
+        test.see(5, Some(99.0), None);
+        test.options.missing = false;
+        test.see(5, None, None);
+        test.options.addresses = false;
+        test.settings.probe_targets = vec!["a.example".into()];
+        test.see(5, None, Some(ProbeOutcome::Timeout));
+        assert_eq!(test.events().len(), 1);
+        // What still holds is told once it is on again.
+        test.options.missing = true;
+        test.see(4, None, None);
+        assert_eq!(test.events()[1..], ["CPU has no reading"]);
+        // A shorter time does not wait for the end of a longer one.
+        test.options.every = 300;
+        test.see(60, Some(10.0), None);
+        test.options.every = 5;
+        let before = test.log.added;
+        test.see(1, Some(10.0), None);
+        assert_eq!(test.log.added[0], before[0] + 1);
+    }
+
+    #[test]
+    fn rules_can_be_left_out() {
+        let mut test = Test::new();
+        test.options.rules = false;
+        test.settings.capture = true;
+        test.settings.rules = vec![Rule {
+            on: true,
+            ..Rule::new(Metric::Cpu, 50.0, 2)
+        }];
+        let folder = std::path::Path::new("none");
+        test.captures = Captures::new(Some(folder), &test.settings);
+        test.see(20, Some(60.0), None);
+        assert!(test.captures.count() > 0);
+        assert!(test.events().is_empty() && test.log.waiting.is_empty());
+    }
+
+    #[test]
     fn old_lines_make_room() {
         let mut test = Test::new();
         test.see(10 * (MOST as u32 + 5), Some(10.0), None);
         assert_eq!(test.log.lines.len(), MOST);
     }
 
+    /// The log in a window. Each step takes a tenth of a second.
+    fn drawn(test: Test) -> egui_kittest::Harness<'static, Test> {
+        let devices = Devices::default();
+        let mut themed = false;
+        egui_kittest::Harness::builder()
+            .with_size(vec2(400.0, 300.0))
+            .with_step_dt(0.1)
+            .build_ui_state(
+                move |ui, test: &mut Test| {
+                    if !std::mem::replace(&mut themed, true) {
+                        theme::install_fonts(ui.ctx());
+                        return;
+                    }
+                    test.log.show(ui, &devices, &test.options);
+                },
+                test,
+            )
+    }
+
     #[test]
     fn a_new_line_is_typed_and_old_ones_are_there_at_once() {
         for moving in [true, false] {
             let mut test = Test::new();
+            if !moving {
+                test.options.entry = Entry::AtOnce;
+            }
             test.see(31, Some(20.0), None);
             test.log.follow = true;
-            let devices = Devices::default();
-            let mut themed = false;
-            let mut harness = egui_kittest::Harness::builder()
-                .with_size(vec2(400.0, 300.0))
-                .with_step_dt(0.1)
-                .build_ui_state(
-                    move |ui, test: &mut Test| {
-                        if !std::mem::replace(&mut themed, true) {
-                            theme::install_fonts(ui.ctx());
-                            return;
-                        }
-                        test.log.show(ui, &devices, moving);
-                    },
-                    test,
-                );
+            let mut harness = drawn(test);
             harness.step();
             assert_eq!(harness.state().log.typed, 3);
             harness.state_mut().see(10, Some(20.0), None);

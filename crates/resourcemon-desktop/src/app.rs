@@ -599,7 +599,8 @@ impl App {
                 devices,
                 &settings.monitoring,
             ));
-            log.observe(&system, devices, &answers, captures, monitoring);
+            let options = &settings.log_options;
+            log.observe(&system, devices, &answers, captures, monitoring, options);
             readings.history.push(system, interval);
             readings.processes = snapshot.processes;
         });
@@ -1039,7 +1040,7 @@ impl App {
             return;
         }
         let shown = side_panel(room, settings.ask.width).show(ui, |ui| {
-            self.log.show(ui, &self.devices, settings.instrument_motion)
+            self.log.show(ui, &self.devices, &settings.log_options)
         });
         settings.ask.width = shown.response.rect.width();
         self.review.pointed = self.log.pointed;
@@ -7187,7 +7188,15 @@ mod tests {
             ..
         } = harness.state_mut();
         for sample in readings.history.samples() {
-            log.observe(sample, devices, &[], captures, &store.settings.monitoring);
+            let settings = &store.settings;
+            log.observe(
+                sample,
+                devices,
+                &[],
+                captures,
+                &settings.monitoring,
+                &settings.log_options,
+            );
         }
         harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::L);
         harness.run_steps(4);
@@ -7215,6 +7224,34 @@ mod tests {
         harness.run_steps(3);
         assert!(!harness.state().store.settings.log);
         assert!(harness.query_by_label("Log: Close").is_none());
+    }
+
+    #[test]
+    fn preferences_change_what_the_log_tells_once_they_are_saved() {
+        let mut harness = logged();
+        let options = |harness: &Harness<'static, App>| harness.state().store.settings.log_options;
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+        harness.run_steps(3);
+        let preferences = harness.state_mut().preferences.as_mut().unwrap();
+        preferences.go(Section::Log);
+        harness.run_steps(3);
+        harness
+            .get_by_role_and_label(Role::CheckBox, "Missing readings")
+            .click();
+        harness.get_by_label("Limit of Memory");
+        harness.run_steps(3);
+        assert!(options(&harness).missing);
+        harness.key_press(Key::Enter);
+        harness.run_steps(3);
+        assert!(!options(&harness).missing);
+        assert!(harness.state().store.settings.log, "it stays open");
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+        harness.run_steps(3);
+        harness.get_by_label("Reset to defaults").click_accesskit();
+        harness.run_steps(3);
+        harness.key_press(Key::Enter);
+        harness.run_steps(3);
+        assert_eq!(options(&harness), Default::default());
     }
 
     #[test]
@@ -7262,9 +7299,16 @@ mod tests {
             let state = harness.state_mut();
             for at in from..from + 1_000 {
                 let sample = full(at.into(), Vec::new()).system;
-                let settings = &state.store.settings.monitoring;
+                let settings = &state.store.settings;
                 let (log, devices) = (&mut state.log, &state.devices);
-                log.observe(&sample, devices, &[], &state.captures, settings);
+                log.observe(
+                    &sample,
+                    devices,
+                    &[],
+                    &state.captures,
+                    &settings.monitoring,
+                    &settings.log_options,
+                );
             }
             harness.run_steps(4);
         };

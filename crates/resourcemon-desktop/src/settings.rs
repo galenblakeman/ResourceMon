@@ -650,6 +650,147 @@ pub struct ChartView {
     pub minutes: u32,
 }
 
+/// How new lines of the log appear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Entry {
+    AtOnce,
+    /// One character after the other, like those of a teletype.
+    Typed,
+    /// Signs that change until each one settles.
+    Decoded,
+}
+
+impl Entry {
+    pub const ALL: [(Self, &str); 3] = [
+        (Self::AtOnce, mark("At once")),
+        (Self::Typed, mark("Typed")),
+        (Self::Decoded, mark("Decoded")),
+    ];
+}
+
+/// How fast they do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Pace {
+    Slow,
+    Normal,
+    Fast,
+}
+
+impl Pace {
+    pub const ALL: [(Self, &str); 3] = [
+        (Self::Slow, mark("Slow")),
+        (Self::Normal, mark("Normal")),
+        (Self::Fast, mark("Fast")),
+    ];
+
+    /// Characters in a second.
+    pub fn speed(self) -> f64 {
+        match self {
+            Self::Slow => 30.0,
+            Self::Normal => 60.0,
+            Self::Fast => 120.0,
+        }
+    }
+}
+
+/// From which percentage on a reading is high. It is kept while it is off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LogLimit {
+    pub on: bool,
+    pub percent: u32,
+}
+
+impl Default for LogLimit {
+    fn default() -> Self {
+        Self {
+            on: true,
+            percent: 90,
+        }
+    }
+}
+
+/// What the log tells, and how.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LogOptions {
+    /// Seconds between two lines of averages.
+    pub every: u32,
+    /// Seconds that something must last to be told, so that a short peak or a lost answer is not.
+    pub hold: u32,
+    pub entry: Entry,
+    pub pace: Pace,
+    /// Whether the row of a new event lights up.
+    pub flash: bool,
+    /// Whether new text begins bright and dims.
+    pub afterglow: bool,
+    pub missing: bool,
+    pub addresses: bool,
+    /// What the rules noticed, and their captures.
+    pub rules: bool,
+    pub cpu: LogLimit,
+    pub memory: LogLimit,
+    pub disks: LogLimit,
+    pub gpu: LogLimit,
+}
+
+impl Default for LogOptions {
+    fn default() -> Self {
+        Self {
+            every: 10,
+            hold: 5,
+            entry: Entry::Typed,
+            pace: Pace::Normal,
+            flash: true,
+            afterglow: true,
+            missing: true,
+            addresses: true,
+            rules: true,
+            cpu: LogLimit::default(),
+            memory: LogLimit::default(),
+            disks: LogLimit::default(),
+            gpu: LogLimit::default(),
+        }
+    }
+}
+
+impl LogOptions {
+    pub const EVERY: [u32; 5] = [5, 10, 30, 60, 300];
+    pub const HOLD: std::ops::RangeInclusive<u32> = 1..=300;
+    /// A reading is normal again some points below its limit, which must not be below zero.
+    pub const PERCENT: std::ops::RangeInclusive<u32> = 10..=99;
+
+    /// The percentage that is high for a resource, if the log tells that.
+    pub fn limit(&self, resource: Resource) -> Option<f64> {
+        let limit = match resource {
+            Resource::Cpu => self.cpu,
+            Resource::Memory => self.memory,
+            Resource::Disk(_) => self.disks,
+            Resource::Gpu => self.gpu,
+            Resource::Network => return None,
+        };
+        limit.on.then_some(limit.percent.into())
+    }
+
+    fn sanitize(&mut self) {
+        if !Self::EVERY.contains(&self.every) {
+            self.every = Self::default().every;
+        }
+        self.hold = self.hold.clamp(*Self::HOLD.start(), *Self::HOLD.end());
+        for limit in [
+            &mut self.cpu,
+            &mut self.memory,
+            &mut self.disks,
+            &mut self.gpu,
+        ] {
+            let (least, most) = (*Self::PERCENT.start(), *Self::PERCENT.end());
+            limit.percent = limit.percent.clamp(least, most);
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -734,6 +875,7 @@ pub struct Settings {
     pub ask: Ask,
     /// Whether the log is beside the dashboard while Ask AI is not.
     pub log: bool,
+    pub log_options: LogOptions,
     pub palettes: Vec<CustomPalette>,
     pub lists: ListChoices,
     /// The charts that are not shown now. `chart_hidden` and `chart_minutes` belong to the one that is.
@@ -794,6 +936,7 @@ impl Default for Settings {
             monitoring: Monitoring::default(),
             ask: Ask::default(),
             log: false,
+            log_options: LogOptions::default(),
             palettes: Vec::new(),
             lists: ListChoices::default(),
             chart_views: Vec::new(),
@@ -1158,6 +1301,7 @@ impl Settings {
             pinned.truncate(MAX_PINNED);
         }
         layouts::sanitize(&mut self.layouts);
+        self.log_options.sanitize();
         self.palettes.truncate(MAX_PALETTES);
         if self.custom().is_none() {
             self.custom_palette.clear();
@@ -1446,6 +1590,22 @@ mod tests {
                 .unwrap()
                 .contains("theme = \"light\"")
         );
+    }
+
+    #[test]
+    fn options_of_the_log_have_limits_and_are_kept() {
+        let text = "[log_options]\nevery = 7\nhold = 0\n[log_options.cpu]\npercent = 0\n\
+            [log_options.gpu]\non = false\npercent = 70\n";
+        let settings = toml::from_str::<Settings>(text).unwrap().sanitized();
+        let options = settings.log_options;
+        assert_eq!((options.every, options.hold), (10, 1));
+        assert_eq!(options.limit(Resource::Cpu), Some(10.0));
+        assert_eq!(options.limit(Resource::Memory), Some(90.0));
+        assert_eq!(options.limit(Resource::Gpu), None);
+        assert_eq!(options.limit(Resource::Network), None);
+        let again: Settings = toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(again.log_options, options);
+        assert_eq!(again.log_options.gpu.percent, 70);
     }
 
     #[test]

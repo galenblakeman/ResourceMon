@@ -766,8 +766,9 @@ as on most boards of Gigabyte, are not read. See [ADR 0008](../adr/0008-backgrou
 
 "Log" above the chart opens a panel in the place of Ask AI, which covers it while it is open. It has the averages of ten
 seconds and what happened between them. The [mockup](../design/log-panel.html) also has the two places that were not
-chosen. It keeps 1,000 lines in memory and saves nothing, because History has the readings. New lines are typed out like those of a
-teletype, unless "Animate instruments" is off.
+chosen. It keeps 1,000 lines in memory and saves nothing, because History has the readings. "Log" in Preferences
+has its pace, its limits, what it tells, and how new lines appear: at once, typed or decoded, with a flash for events
+and an afterglow.
 
 Left out on purpose:
 

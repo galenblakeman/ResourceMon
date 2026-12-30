@@ -336,6 +336,13 @@ pub fn menu(painter: &Painter, center: Pos2, color: Color32) {
     }
 }
 
+/// Lines of different lengths.
+pub fn log(painter: &Painter, center: Pos2, color: Color32) {
+    for (y, end) in [(3.0, 14.0), (6.3, 9.0), (9.7, 12.0), (13.0, 7.0)] {
+        lines(painter, center, color, &[&[(2.0, y), (end, y)]]);
+    }
+}
+
 /// Three sliders.
 pub fn general(painter: &Painter, center: Pos2, color: Color32) {
     for (y, knob) in [(4.0, 10.0), (8.0, 5.0), (12.0, 11.0)] {

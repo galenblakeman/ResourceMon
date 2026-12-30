@@ -212,6 +212,7 @@ fn work(stop: &Stop) -> Result<(), String> {
         storage.keep(Kept {
             trends: options.trend_days,
             usage: options.usage_days,
+            ..Default::default()
         });
         Record::new(storage)
     });

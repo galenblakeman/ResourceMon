@@ -9,7 +9,7 @@ use std::{
 use eframe::egui::Context;
 use resourcemon_core::{History, ProbeOutcome, ProcessSample, SystemInfo, SystemSample};
 use resourcemon_monitor::{probe::Prober, recorder::Recorder};
-use resourcemon_storage::{Growing, Recording, Storage};
+use resourcemon_storage::{Growing, Logged, Recording, Storage};
 
 use crate::{
     resources::Devices,
@@ -28,6 +28,8 @@ pub struct Keeper {
     finding: Option<Receiver<Growing>>,
     prober: Option<Prober>,
     restored: Option<Receiver<Recording>>,
+    /// The events of earlier runs, and when this one started.
+    logged: Option<(Receiver<Vec<Logged>>, SystemTime)>,
     /// From when until when the last minute before the start is still missing.
     unsettled: Option<[SystemTime; 2]>,
 }
@@ -63,8 +65,15 @@ impl Keeper {
             .as_ref()
             .zip(since)
             .map(|(storage, since)| storage.restore(since, now));
+        let days = Duration::from_secs(u64::from(settings.keep_event_days) * 86_400);
+        let logged = storage
+            .as_ref()
+            .filter(|_| settings.keep_events)
+            .zip(now.checked_sub(days))
+            .map(|(storage, since)| (storage.events(since), now));
         Self {
             restored,
+            logged,
             unsettled: since
                 .filter(|_| beside().is_some_and(|folder| folder.exists()))
                 .map(|since| [since, now]),
@@ -101,6 +110,19 @@ impl Keeper {
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => self.restored = None,
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    /// The events of earlier runs once they are read, and when this one started.
+    pub fn logged(&mut self) -> Option<(Vec<Logged>, SystemTime)> {
+        let (events, started) = self.logged.take()?;
+        match events.try_recv() {
+            Ok(events) => Some((events, started)),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.logged = Some((events, started));
+                None
+            }
         }
     }
 
@@ -175,6 +197,9 @@ impl Keeper {
         }
         if before.keep_history && !after.keep_history {
             recorder.stop_samples();
+        }
+        if before.keep_events && !after.keep_events {
+            recorder.stop_events();
         }
         if before.probed() != after.probed() {
             if let Some(prober) = &mut self.prober {

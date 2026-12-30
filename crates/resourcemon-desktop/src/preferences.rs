@@ -37,12 +37,13 @@ use crate::{
     format,
     gallery::{Gallery, Outcome},
     layouts::SavedLayout,
+    log,
     palettes::{self, Colors, CustomPalette, MAX_PALETTES},
     picture, pictures, quick,
     resources::{Devices, Resource},
     settings::{
-        self, ChartPalette, GaugeSide, Gauges, MAX_GAUGES, Monitoring, NO_DISK, Settings,
-        ShownGauge, StartView, Theme,
+        self, ChartPalette, Entry, GaugeSide, Gauges, LogOptions, MAX_GAUGES, Monitoring, NO_DISK,
+        Pace, Settings, ShownGauge, StartView, Theme,
     },
     styles::{Example, Styles},
     theme::{self, Palette},
@@ -70,6 +71,7 @@ pub enum Section {
     Appearance,
     Devices,
     History,
+    Log,
     #[cfg(windows)]
     Service,
     Captures,
@@ -120,6 +122,7 @@ impl Section {
         (Self::Appearance, mark("Appearance"), pictures::appearance),
         (Self::Devices, mark("Monitored devices"), pictures::devices),
         (Self::History, mark("History"), pictures::clock),
+        (Self::Log, mark("Log"), pictures::log),
         #[cfg(windows)]
         (Self::Service, mark("Background service"), pictures::service),
         (
@@ -591,6 +594,7 @@ impl Preferences {
             Section::Appearance => self.appearance(ui, sample),
             Section::Devices => self.devices(ui, sample),
             Section::History => self.history(ui),
+            Section::Log => self.log(ui),
             Section::Captures => self.captures(ui, sample),
             Section::AskAi => self.ask.show(ui, &mut self.draft.ask),
             Section::Agents => self.agents.show(ui),
@@ -1563,12 +1567,36 @@ impl Preferences {
             } else {
                 0
             },
+            ..Default::default()
         };
         fields::size(ui, self.size, usual);
         if let Some(notice) = &self.notice {
             ui.add_space(12.0);
             announced(&ui.label(RichText::new(notice).color(theme::palette(ui).critical)));
         }
+    }
+
+    fn log(&mut self, ui: &mut Ui) {
+        log_options(ui, &mut self.draft.log_options);
+        ui.add_space(8.0);
+        let note = tr(
+            "With the names of programs and addresses. Turning this off deletes what was saved.",
+        );
+        let events = Kinds {
+            events: true,
+            ..Kinds::default()
+        };
+        self.kept(
+            ui,
+            [tr("Keep events across restarts"), note],
+            |monitoring| &mut monitoring.keep_events,
+            Some((
+                tr("Keep events for"),
+                |monitoring| &mut monitoring.keep_event_days,
+                &USAGE_DAYS,
+            )),
+            (events, tr("log events")),
+        );
     }
 
     /// Whether something is saved, with the button that deletes it at once, after a question.
@@ -1835,6 +1863,124 @@ impl Preferences {
                 });
             }
         });
+    }
+}
+
+/// A drop-down list of all there is of something.
+fn one_of<T: Copy + PartialEq>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &'static str)]) {
+    let selected = all.iter().find(|(one, _)| one == value);
+    let selected = selected.map_or("", |(_, name)| tr(name));
+    select(ui, name, selected.into(), |ui| {
+        for (one, name) in all {
+            ui.selectable_value(value, *one, tr(name));
+        }
+    });
+}
+
+/// What the log beside the dashboard tells, and how. All of it shows without scrolling, so some notes wait for the pointer.
+fn log_options(ui: &mut Ui, options: &mut LogOptions) {
+    let name = tr("A line of averages every");
+    choice(ui, name, "", |ui| {
+        let text = |seconds: u32| format::length(seconds.into());
+        select(ui, name, text(options.every), |ui| {
+            for seconds in LogOptions::EVERY {
+                ui.selectable_value(&mut options.every, seconds, text(seconds));
+            }
+        });
+    });
+    heading(ui, tr("High readings"));
+    ui.columns(2, |sides| {
+        for (at, (name, limit)) in [
+            (tr("CPU"), &mut options.cpu),
+            (tr("Memory"), &mut options.memory),
+            (tr("Disks"), &mut options.disks),
+            (tr("GPU"), &mut options.gpu),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            sides[at / 2].horizontal(|ui| {
+                let half = ui.available_width() / 2.0;
+                let start = ui.cursor().left();
+                ui.add(Check::new(&mut limit.on, name));
+                ui.add_space((start + half - ui.cursor().left()).max(0.0));
+                let percent = DragValue::new(&mut limit.percent)
+                    .range(LogOptions::PERCENT)
+                    .prefix(tr("above "))
+                    .suffix("%");
+                ui.add_enabled(limit.on, percent)
+                    .accessible_name(tf!("Limit of {name}", name));
+            });
+        }
+    });
+    let below = log::BELOW;
+    let text = tf!(
+        "The log names the busiest programs then, if they are known, and says when the reading is {below} points below its limit again.",
+        below
+    );
+    note(ui, &text);
+    heading(ui, tr("Other events"));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 20.0;
+        ui.add(Check::new(&mut options.missing, tr("Missing readings")));
+        ui.add(Check::new(
+            &mut options.addresses,
+            tr("Addresses that do not answer"),
+        ))
+        .on_hover_text(tr(
+            "Those of “Record network latency” under “Monitored devices”.",
+        ));
+        ui.add(Check::new(
+            &mut options.rules,
+            tr("Rules and their captures"),
+        ))
+        .on_hover_text(tr(
+            "Those under “Automatic captures”, with their own limits and times.",
+        ));
+    });
+    let name = tr("Must last");
+    let about = tr(
+        "For high and missing readings and for addresses. With a shorter time, short peaks are told too.",
+    );
+    choice(ui, name, about, |ui| {
+        let hold = DragValue::new(&mut options.hold)
+            .range(LogOptions::HOLD)
+            .suffix(" s");
+        ui.add(hold).accessible_name(name);
+    });
+    heading(ui, tr("Effects"));
+    let name = tr("New lines appear");
+    let about = if options.entry == Entry::Decoded {
+        tr("Decoded lines cannot be read until their signs settle.")
+    } else {
+        ""
+    };
+    choice(ui, name, about, |ui| {
+        let half = vec2(
+            (ui.available_width() - ui.spacing().item_spacing.x) / 2.0,
+            32.0,
+        );
+        ui.allocate_ui(half, |ui| {
+            ui.add_enabled_ui(options.entry != Entry::AtOnce, |ui| {
+                one_of(ui, tr("Speed"), &mut options.pace, &Pace::ALL);
+            });
+        });
+        one_of(ui, name, &mut options.entry, &Entry::ALL);
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 20.0;
+        ui.add(Check::new(&mut options.flash, tr("Event flash")))
+            .on_hover_text(tr(
+                "The row of a new event lights up in its color for a second.",
+            ));
+        ui.add(Check::new(&mut options.afterglow, tr("Phosphor afterglow")))
+            .on_hover_text(tr("New text begins bright and dims, as on an old screen."));
+    });
+    ui.add_space(8.0);
+    let reset = Button::new(tr("Reset to defaults"));
+    let changed = *options != LogOptions::default();
+    if tinted(ui, |ui| ui.add_enabled(changed, reset)).clicked() {
+        *options = LogOptions::default();
     }
 }
 
@@ -2589,6 +2735,33 @@ mod tests {
         let room = SIZE.x - 216.0 - 48.0;
         wide.retain(|(.., width)| *width > room);
         assert!(wide.is_empty(), "{room}: {wide:?}");
+    }
+
+    #[test]
+    fn the_options_of_the_log_show_without_scrolling_in_every_language() {
+        let ctx = Context::default();
+        let run = |draw: &mut dyn FnMut(&mut Ui)| {
+            let mut output = ctx.run_ui(Default::default(), draw);
+            output.textures_delta.clear();
+        };
+        run(&mut |ui| theme::install_fonts(ui.ctx()));
+        // The title of the page is above them, and the buttons of the window are below.
+        let room = vec2(SIZE.x - 216.0 - 48.0, SIZE.y - 170.0);
+        let mut settings = Settings::default();
+        settings.log_options.entry = Entry::Decoded;
+        let mut window = Preferences::new(&settings, None, tray::Status::Off);
+        for (id, _) in lang::LANGUAGES {
+            lang::choose(id);
+            let mut size = Vec2::ZERO;
+            for _ in 0..3 {
+                run(&mut |ui| {
+                    ui.set_max_width(room.x);
+                    let shown = ui.push_id(id, |ui| window.log(ui));
+                    size = shown.response.rect.size();
+                });
+            }
+            assert!(size.x <= room.x + 0.5 && size.y <= room.y, "{id}: {size}");
+        }
     }
 
     #[test]

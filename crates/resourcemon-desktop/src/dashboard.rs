@@ -19,7 +19,7 @@ use resourcemon_monitor::reading::Reading;
 
 use crate::{
     activity::{Around, Event, Recorded, Tab},
-    app::{ASK, App, PAUSE, SEARCH},
+    app::{ASK, App, LOG, PAUSE, SEARCH},
     captures::{Captures, Outcome},
     chart::{self, Chart, ChartKind},
     finishes::{Design, Frames},
@@ -734,6 +734,9 @@ impl App {
         let (mut open_history, mut picked) = (false, None);
         let (mut ask, asking) = (false, self.can_ask() && self.ask.open);
         let ask_key = ui.ctx().format_shortcut(&ASK);
+        let (mut log, log_fits) = (false, self.log_fits);
+        let log_open = self.store.settings.log && log_fits && !asking;
+        let log_key = ui.ctx().format_shortcut(&LOG);
         let settings = &mut self.store.settings;
         let resources: Vec<Resource> = self.devices.shown().collect();
         header(ui, |ui| {
@@ -798,7 +801,7 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let labels = [tr("Show chart"), tr("Hide chart")];
                 collapse(ui, labels, &mut settings.chart_collapsed, true);
-                let names = [tr("Ask AI"), tr("Auto captures"), tr("History")];
+                let names = [tr("Ask AI"), tr("Log"), tr("Auto captures"), tr("History")];
                 // The drawings, the chevron and what is between the buttons.
                 let ask_on = settings.ask.on;
                 let room = names
@@ -815,8 +818,18 @@ impl App {
                     ui.ctx().accesskit_node_builder(button.id, open);
                     ask = button.on_hover_text(ask_key).clicked();
                 }
+                ui.add_enabled_ui(log_fits, |ui| {
+                    let button =
+                        picture_button(ui, names[1], pictures::log, [short, false, log_open]);
+                    let open = |node: &mut egui::accesskit::Node| node.set_expanded(log_open);
+                    ui.ctx().accesskit_node_builder(button.id, open);
+                    log = button
+                        .on_hover_text(log_key)
+                        .on_disabled_hover_text(tr("The window is too narrow for the log."))
+                        .clicked();
+                });
                 picked = captures_menu(ui, &self.captures, settings.monitoring.capture, short);
-                let history = picture_button(ui, names[2], pictures::clock, [short, false, false])
+                let history = picture_button(ui, names[3], pictures::clock, [short, false, false])
                     .on_hover_text(tr("Look through the recording and longer trends"));
                 tour::place(ui.ctx(), Place::History, history.rect);
                 open_history = history.clicked();
@@ -827,6 +840,9 @@ impl App {
         }
         if ask {
             self.toggle_ask();
+        }
+        if log {
+            self.toggle_log();
         }
         match picked {
             Some(Picked::Incident(path)) => self.open_incident(ui.ctx(), path),

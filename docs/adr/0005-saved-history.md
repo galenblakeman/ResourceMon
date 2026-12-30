@@ -67,3 +67,11 @@ have their own times, because each has its own file.
 A clock that is far ahead when the program starts would make all saved rows look old. Until the clock can be trusted,
 their age is counted from the newest saved minute, if that is earlier than now. Detailed recordings are few and
 still follow the clock.
+
+## Addition, 30 December 2026: events of the log
+
+Version 7 adds the table `events`: what the log beside the dashboard told, such as a high reading with the busiest programs, or
+an address that did not answer. It is off at first, because it names programs and addresses, and turning it off deletes it. Events are
+kept for 7, 14 or 35 days and are at most 5,000, which is also what the log holds, so that all of them can be seen. The text is
+saved as it was shown, so it stays in the language of that time. An incident has only its file name, because the folder can name the
+user. The averages of the log are not saved, because the trends have them.

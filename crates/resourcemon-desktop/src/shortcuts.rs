@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 
 use crate::{
-    app::{ASK, EXPORT, GUIDE, HARDWARE, HISTORY, OPEN, PAUSE, PREFERENCES, SEARCH},
+    app::{ASK, EXPORT, GUIDE, HARDWARE, HISTORY, LOG, OPEN, PAUSE, PREFERENCES, SEARCH},
     dashboard::{NEXT_LIST, PREVIOUS_LIST},
     dialog, history,
     lang::tr,
@@ -73,6 +73,7 @@ fn list(ui: &mut Ui, global: &str) {
                 (tr("Open incident…"), key(OPEN)),
                 (tr("Show what the computer is built from"), key(HARDWARE)),
                 (tr("Open or close Ask AI"), key(ASK)),
+                (tr("Open or close the log"), key(LOG)),
                 (
                     tr("Apply one of the saved layouts"),
                     format!(

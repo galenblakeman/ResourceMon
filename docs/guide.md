@@ -175,6 +175,13 @@ After you choose a moment, the lists show that moment: services and connections 
 long as the chart is. History keeps only the busiest programs of each moment, so usage adds up the rest as "Other
 programs".
 
+"Log" above the chart, or Ctrl+Shift+L, opens a log beside it, in the place of Ask AI while that is closed. It has a
+line of averages every ten seconds, and what happened between them: a reading above 90% and what was busy then, a rule
+that noticed something, a reading that is missing, or an address that does not answer. "Events only" leaves out the
+averages. Scroll up to stay at older lines. Choose a line to see its moment in the chart or, if it is too old for
+that, in History. Choose its pace, its limits, what it tells and how new lines appear in Preferences, under "Log". The
+log begins again with the app. "Keep events across restarts" saves its events for up to 35 days, but not its averages.
+
 ### History
 
 View, History shows more than the chart.
@@ -336,6 +343,8 @@ Everything stays on this computer, in the folder of the settings.
 - One-minute averages for 7 days. They name no programs.
 - What each program used, by the hour, for 35 days, and the lowest memory of running processes for 7 days.
 - Detailed readings and incident files, only if you turn them on.
+- Events of the log for up to 35 days, only if you turn that on under "Log" in Preferences, where you can also clear them.
+  They name programs and addresses.
 - Whether addresses answer, only if you turn on "Record network latency" under "Monitored devices" in Preferences. It
   begins with 8.8.8.8, a public name server of Google, if you have entered no address. Nothing is asked before you save.
 

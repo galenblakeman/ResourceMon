@@ -39,6 +39,7 @@ use crate::{
     history::{self, HistoryWindow},
     keeper::Keeper,
     layouts::Layouts,
+    log::{self, Log},
     picture, pictures,
     preferences::{Closed, Preferences, Section},
     processes::ProcessPage,
@@ -69,6 +70,8 @@ pub const HARDWARE: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::I);
 pub const ASK: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::A);
+pub const LOG: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::L);
 pub const SEARCH: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
 pub const PAUSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F8);
 
@@ -128,6 +131,9 @@ pub struct App {
     hardware: Option<HardwareWindow>,
     tests: Option<TestsWindow>,
     pub ask: AskPanel,
+    pub log: Log,
+    /// Whether there is room for the log beside the dashboard.
+    pub log_fits: bool,
     guide: Guide,
     /// Whether the window about memory growth is open.
     growth: bool,
@@ -226,6 +232,8 @@ impl App {
             hardware: None,
             tests: None,
             ask: AskPanel::new(store.path().filter(|_| !store.is_taken())),
+            log: Log::default(),
+            log_fits: true,
             guide: Guide::default(),
             growth: false,
             tour: None,
@@ -562,7 +570,7 @@ impl App {
         let interval = settings.monitoring.interval();
         let (readings, process_page) = (&mut self.readings, &mut self.process_page);
         let (keeper, captures) = (&mut self.keeper, &mut self.captures);
-        let activity = &mut self.activity;
+        let (activity, log) = (&mut self.activity, &mut self.log);
         activity.hold = self.review.paused();
         let devices = &mut self.devices;
         let mut received = false;
@@ -583,6 +591,7 @@ impl App {
             activity.growing =
                 report::still_running(&keeper.growing, processes.unwrap_or_default()).len();
             activity.observe(ctx, &system, processes, info, interval);
+            let answers = captures.answers.clone();
             announced.extend(captures.observe(
                 &system,
                 processes,
@@ -590,11 +599,19 @@ impl App {
                 devices,
                 &settings.monitoring,
             ));
+            let options = &settings.log_options;
+            log.observe(&system, devices, &answers, captures, monitoring, options);
             readings.history.push(system, interval);
             readings.processes = snapshot.processes;
         });
         keeper.restore(&mut readings.history, interval);
+        if let Some((events, started)) = keeper.logged() {
+            log.restore(events, started, captures.folder.as_deref());
+        }
         if received {
+            if let Some(storage) = keeper.storage() {
+                storage.save_events(log.unsaved());
+            }
             keeper.save(
                 &readings.history,
                 &readings.info,
@@ -687,6 +704,7 @@ impl App {
             self.menus(ui);
         }
         if self.show_ask(ui) {
+            self.show_log(ui);
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(palette.background))
                 .show(ui, |ui| {
@@ -826,6 +844,9 @@ impl App {
         if ui.input_mut(|input| input.consume_shortcut(&ASK)) && !self.store.settings.compact {
             self.toggle_ask();
         }
+        if ui.input_mut(|input| input.consume_shortcut(&LOG)) && !self.store.settings.compact {
+            self.toggle_log();
+        }
         let export = ui.input_mut(|input| input.consume_shortcut(&EXPORT));
         if export && !self.store.settings.compact {
             self.open_export();
@@ -929,6 +950,13 @@ impl App {
         raise(ctx, "preferences");
     }
 
+    /// Opens or closes the log. Where Ask AI covers it, it comes back instead.
+    pub fn toggle_log(&mut self) {
+        let covered = self.can_ask() && self.ask.open;
+        self.store.settings.log = covered || !self.store.settings.log;
+        self.ask.open = false;
+    }
+
     pub fn can_ask(&self) -> bool {
         self.store.settings.ask.on && !self.store.settings.compact
     }
@@ -980,14 +1008,10 @@ impl App {
         let before = ask.clone();
         let room = ui.available_width() - settings::MIN_WINDOW[0];
         let beside = room >= ask::MIN_WIDTH;
-        let panel = Panel::right("ask").frame(Frame::new());
         let panel = if beside {
-            let most = room.min(ask::MAX_WIDTH);
-            panel
-                .resizable(true)
-                .default_size(ask.width)
-                .size_range(ask::MIN_WIDTH..=most)
+            side_panel(room, ask.width)
         } else {
+            let panel = Panel::right("ask").frame(Frame::new());
             panel.resizable(false).exact_size(ui.available_width())
         };
         let around = ask::Around {
@@ -1054,6 +1078,46 @@ impl App {
             None => {}
         }
         beside
+    }
+
+    /// Shows the log in the place of Ask AI, while that is closed.
+    fn show_log(&mut self, ui: &mut Ui) {
+        let covered = self.can_ask() && self.ask.open;
+        let room = ui.available_width() - settings::MIN_WINDOW[0];
+        self.log_fits = covered || room >= ask::MIN_WIDTH;
+        self.review.pointed = None;
+        let settings = &mut self.store.settings;
+        if !settings.log || settings.compact || covered || !self.log_fits {
+            // It comes back at its end.
+            self.log.follow = true;
+            return;
+        }
+        let shown = side_panel(room, settings.ask.width).show(ui, |ui| {
+            self.log.show(ui, &self.devices, &settings.log_options)
+        });
+        settings.ask.width = shown.response.rect.width();
+        self.review.pointed = self.log.pointed;
+        match shown.inner {
+            Some(log::Asked::Close) => settings.log = false,
+            Some(log::Asked::Incident(path)) => self.open_incident(ui.ctx(), path),
+            Some(log::Asked::Moment(at, time)) => self.look_at(ui.ctx(), at, time),
+            None => {}
+        }
+    }
+
+    /// Selects a moment in the chart, or in History if the chart no longer reaches it.
+    fn look_at(&mut self, ctx: &egui::Context, at: f64, time: Option<std::time::SystemTime>) {
+        let seconds = f64::from(self.store.settings.chart_minutes) * 60.0;
+        let latest = self.readings.latest().map_or(0.0, |sample| sample.elapsed);
+        let shows = |to: f64| (to - seconds..=to).contains(&at);
+        if self.review.until().is_some_and(shows) {
+            self.review.select(at);
+        } else if shows(latest) {
+            self.review.pause(&mut self.readings.history, seconds);
+            self.review.select(at);
+        } else if let Some(time) = time {
+            self.show_moment(ctx, resourcemon_core::milliseconds(time), 0);
+        }
     }
 
     fn menu_lists(
@@ -1471,6 +1535,9 @@ impl App {
             if clear.usage {
                 self.keeper.growing.clear();
             }
+            if clear.events {
+                self.log.forget_events();
+            }
         }
         let Some(closed) = closed else {
             return;
@@ -1520,6 +1587,7 @@ impl App {
             actions_hidden: before.actions_hidden,
             trend_days: before.trend_days,
             chart_share: before.chart_share,
+            log: before.log,
             chart_collapsed: before.chart_collapsed,
             activity_collapsed: before.activity_collapsed,
             activity: before.activity,
@@ -1686,6 +1754,15 @@ impl eframe::App for App {
             .close(history, info, &self.store.settings.monitoring);
         self.store.save();
     }
+}
+
+/// The place of Ask AI and of the log, which so have the same width.
+fn side_panel(room: f32, width: f32) -> Panel {
+    Panel::right("ask")
+        .frame(Frame::new())
+        .resizable(true)
+        .default_size(width)
+        .size_range(ask::MIN_WIDTH..=room.min(ask::MAX_WIDTH))
 }
 
 #[cfg(test)]
@@ -7151,6 +7228,162 @@ mod tests {
         incident.get_by_label_contains("(saved)").click();
         incident.run_steps(3);
         assert!(incident.state().history.is_some());
+    }
+
+    /// Two minutes of readings, which the log hears of too.
+    fn logged() -> Harness<'static, App> {
+        let mut harness = harness(vec![full(0.0, Vec::new())]);
+        harness.run_steps(3);
+        fill(&mut harness);
+        let App {
+            readings,
+            log,
+            devices,
+            captures,
+            store,
+            ..
+        } = harness.state_mut();
+        for sample in readings.history.samples() {
+            let settings = &store.settings;
+            log.observe(
+                sample,
+                devices,
+                &[],
+                captures,
+                &settings.monitoring,
+                &settings.log_options,
+            );
+        }
+        harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::L);
+        harness.run_steps(4);
+        harness
+    }
+
+    #[test]
+    fn the_log_has_the_place_of_ask_ai_while_that_is_closed() {
+        let mut harness = logged();
+        harness.state_mut().store.settings.ask.on = true;
+        harness.run_steps(3);
+        harness.get_by_label("Log: Close");
+        let width = |harness: &Harness<'static, App>| harness.state().store.settings.ask.width;
+        let before = width(&harness);
+        harness.state_mut().toggle_ask();
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Log: Close").is_none());
+        assert_eq!(width(&harness), before);
+        // It is still on, and its button brings it back.
+        assert!(harness.state().store.settings.log);
+        harness.get_by_label("Log").click();
+        harness.run_steps(4);
+        assert!(!harness.state().ask.open);
+        harness.get_by_label("Log: Close").click();
+        harness.run_steps(3);
+        assert!(!harness.state().store.settings.log);
+        assert!(harness.query_by_label("Log: Close").is_none());
+    }
+
+    #[test]
+    fn preferences_change_what_the_log_tells_once_they_are_saved() {
+        let mut harness = logged();
+        let options = |harness: &Harness<'static, App>| harness.state().store.settings.log_options;
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+        harness.run_steps(3);
+        let preferences = harness.state_mut().preferences.as_mut().unwrap();
+        preferences.go(Section::Log);
+        harness.run_steps(3);
+        harness
+            .get_by_role_and_label(Role::CheckBox, "Missing readings")
+            .click();
+        harness.get_by_label("Limit of Memory");
+        harness.run_steps(3);
+        assert!(options(&harness).missing);
+        harness.key_press(Key::Enter);
+        harness.run_steps(3);
+        assert!(!options(&harness).missing);
+        assert!(harness.state().store.settings.log, "it stays open");
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+        harness.run_steps(3);
+        harness.get_by_label("Reset to defaults").click_accesskit();
+        harness.run_steps(3);
+        harness.key_press(Key::Enter);
+        harness.run_steps(3);
+        assert_eq!(options(&harness), Default::default());
+    }
+
+    #[test]
+    fn a_narrow_window_has_no_log_and_says_so() {
+        let mut harness = logged();
+        harness.set_size(vec2(800.0, 700.0));
+        harness.run_steps(4);
+        assert!(harness.query_by_label("Log: Close").is_none());
+        let button = harness.get_by_label("Log");
+        assert!(button.accesskit_node().is_disabled());
+        assert!(harness.state().store.settings.log, "it waits for room");
+    }
+
+    #[test]
+    fn a_line_of_the_log_shows_its_moment_in_the_chart() {
+        let mut harness = logged();
+        let lines = |harness: &Harness<'static, App>| {
+            let lines = harness.query_all_by_label_contains(", CPU ");
+            lines.map(|line| line.rect()).collect::<Vec<_>>()
+        };
+        let all = lines(&harness);
+        assert!(all.len() > 8, "{}", all.len());
+        harness.hover_at(all[4].center());
+        harness.run_steps(3);
+        let pointed = harness.state().review.pointed.unwrap();
+        assert!(!harness.state().review.paused());
+        harness.drag_at(all[4].center());
+        harness.drop_at(all[4].center());
+        harness.run_steps(3);
+        assert!(harness.state().review.paused());
+        assert_eq!(harness.state().review.selected(), Some(pointed));
+
+        // Older than the chart.
+        let ctx = harness.ctx.clone();
+        let time = Some(SystemTime::now() - Duration::from_secs(4_000));
+        harness.state_mut().look_at(&ctx, -4_000.0, time);
+        harness.run_steps(3);
+        assert!(harness.state().history.is_some());
+    }
+
+    #[test]
+    fn the_log_stays_where_someone_reads_until_they_ask_for_its_end() {
+        let mut harness = logged();
+        let add = |harness: &mut Harness<'static, App>, from: u32| {
+            let state = harness.state_mut();
+            for at in from..from + 1_000 {
+                let sample = full(at.into(), Vec::new()).system;
+                let settings = &state.store.settings;
+                let (log, devices) = (&mut state.log, &state.devices);
+                log.observe(
+                    &sample,
+                    devices,
+                    &[],
+                    &state.captures,
+                    &settings.monitoring,
+                    &settings.log_options,
+                );
+            }
+            harness.run_steps(4);
+        };
+        add(&mut harness, 200);
+        assert!(harness.query_by_label_contains(" new").is_none());
+        let close = harness.get_by_label("Log: Close").rect();
+        harness.hover_at(close.center() + vec2(-100.0, 200.0));
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, 600.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        harness.run_steps(30);
+        add(&mut harness, 1_200);
+        harness.get_by_label("100 new").click();
+        harness.run_steps(4);
+        assert!(harness.query_by_label_contains(" new").is_none());
     }
 
     #[test]

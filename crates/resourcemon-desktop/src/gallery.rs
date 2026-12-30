@@ -409,6 +409,7 @@ fn picture(painter: &Painter, area: Rect, finish: &Finish, palette: &Palette) {
             strip.with_min_x(left).with_max_x(left + third)
         })
     };
+    let whole = rest;
     let stacked = |rest: Rect| [0.02, 0.34, 0.66].map(|from| part(rest, from, from + 0.32));
     let (cells, from, high) = match design.side {
         GaugeSide::Left | GaugeSide::Right => {
@@ -428,10 +429,17 @@ fn picture(painter: &Painter, area: Rect, finish: &Finish, palette: &Palette) {
         }
         GaugeSide::Both => {
             let wide = third * 0.8;
-            let [first, second, _] = stacked(rest.with_max_x(rest.left() + wide));
-            let [other, ..] = stacked(rest.with_min_x(rest.right() - wide));
+            // They end with the chart, which the lists are below.
+            let beside = part(rest, 0.0, 0.58);
+            let left = beside.with_max_x(rest.left() + wide);
+            let right = beside.with_min_x(rest.right() - wide);
             rest = rest.shrink2(vec2(wide, 0.0));
-            ([first, second, other], 0.0, 1.0)
+            let cells = [
+                part(left, 0.02, 0.5),
+                part(left, 0.5, 0.98),
+                part(right, 0.02, 0.5),
+            ];
+            (cells, 0.0, 1.0)
         }
         GaugeSide::Bottom => (thirds(part(rest, 0.65, 0.99)), 0.0, 0.62),
         _ => (thirds(part(rest, 0.02, 0.36)), 0.38, 0.62),
@@ -486,9 +494,14 @@ fn picture(painter: &Painter, area: Rect, finish: &Finish, palette: &Palette) {
         }
     }
 
+    let lists = if design.beside_chart_only() {
+        whole
+    } else {
+        rest
+    };
     for index in 0..3_u8 {
         let from = 0.76 + 0.08 * f32::from(index);
-        let row = part(rest, from, from + 0.075);
+        let row = part(lists, from, from + 0.075);
         let (text, weak) = if index == 0 {
             painter.rect_filled(row, 0, palette.selected);
             (palette.selected_text, palette.selected_text)

@@ -18,6 +18,7 @@ use crate::{
     activity::Tab,
     ask::Ask,
     chart::ChartKind,
+    finishes::Design,
     layouts::{self, SavedLayout},
     palettes::{CustomPalette, MAX_PALETTES},
     picture::is_stored,
@@ -665,8 +666,9 @@ pub struct Settings {
     pub gauge_side: GaugeSide,
     /// How many of `shown_gauges` are at the left with gauges at both sides. If it is not set, half of those that are drawn.
     pub gauges_left: Option<usize>,
-    /// Whether those at the sides end with the chart, so that the lists below have the whole width.
-    pub gauges_beside_chart: bool,
+    /// Whether those at the sides end with the chart, so that the lists below have the whole width. If it is not set, as
+    /// in the theme. See [`Settings::beside_chart_only`].
+    pub gauges_beside_chart: Option<bool>,
     pub window: [f32; 2],
     /// The corner of the window in pixels of the desktop. Only on Windows.
     pub position: Option<[i32; 2]>,
@@ -752,7 +754,7 @@ impl Default for Settings {
             sync_gauges: true,
             gauge_side: GaugeSide::Theme,
             gauges_left: None,
-            gauges_beside_chart: false,
+            gauges_beside_chart: None,
             window: [1_000.0, 860.0],
             position: None,
             compact: false,
@@ -979,13 +981,25 @@ impl Settings {
         }
     }
 
+    /// Whether gauges at the sides end with the chart: what the user chose, or else what the theme has.
+    pub fn beside_chart_only(&self, design: &Design) -> bool {
+        let own = design.beside_chart_only();
+        self.gauges_beside_chart.unwrap_or(own)
+    }
+
+    /// Follows the theme again where that is the same.
+    pub fn set_beside_chart_only(&mut self, design: &Design, only: bool) {
+        let own = design.beside_chart_only();
+        self.gauges_beside_chart = (only != own).then_some(only);
+    }
+
     /// Gives all gauges the style, the size and the place of the theme. Which there are and their order stay.
     pub fn reset_gauges(&mut self) {
         self.gauges = Gauges::Theme;
         self.sync_gauges = true;
         self.gauge_side = GaugeSide::Theme;
         self.gauges_left = None;
-        self.gauges_beside_chart = false;
+        self.gauges_beside_chart = None;
         for gauge in &mut self.shown_gauges {
             gauge.style = Gauges::Theme;
             gauge.width = GaugeWidth::Normal;
@@ -1480,21 +1494,41 @@ mod tests {
     }
 
     #[test]
+    fn gauges_end_with_the_chart_in_themes_with_both_sides_unless_the_user_chose() {
+        let design = |theme| &crate::theme::finish(theme, true).design;
+        let (copper, helix) = (design(Theme::Copper), design(Theme::Helix));
+        let mut settings = Settings::default();
+        assert!(settings.beside_chart_only(copper) && !settings.beside_chart_only(helix));
+        // Off in one theme is off in all of them, until it is taken back.
+        settings.set_beside_chart_only(copper, false);
+        assert!(!settings.beside_chart_only(copper) && !settings.beside_chart_only(helix));
+        settings.set_beside_chart_only(copper, true);
+        assert_eq!(settings, Settings::default());
+        // Files from before the themes had a default keep what is in them.
+        for only in [true, false] {
+            let old = format!("gauges_beside_chart = {only}\n");
+            let old: Settings = toml::from_str(&old).unwrap();
+            assert_eq!(old.beside_chart_only(copper), only);
+            assert_eq!(old.beside_chart_only(helix), only);
+        }
+    }
+
+    #[test]
     fn an_update_leaves_the_gauges_at_the_top_and_new_settings_follow_the_theme() {
         let old: Settings = toml::from_str("theme = \"orbital\"\n").unwrap();
         assert_eq!(old.gauge_side, GaugeSide::Top);
-        assert!(!old.gauges_beside_chart);
+        assert_eq!(old.gauges_beside_chart, None);
         assert_eq!(Settings::default().gauge_side, GaugeSide::Theme);
         for side in [GaugeSide::Theme, GaugeSide::Right, GaugeSide::Both] {
             let settings = Settings {
                 gauge_side: side,
-                gauges_beside_chart: true,
+                gauges_beside_chart: Some(false),
                 ..Default::default()
             };
             let text = toml::to_string(&settings).unwrap();
             let read: Settings = toml::from_str(&text).unwrap();
             assert_eq!(read.gauge_side, side);
-            assert!(read.gauges_beside_chart);
+            assert_eq!(read.gauges_beside_chart, Some(false));
         }
     }
 

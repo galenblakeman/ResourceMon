@@ -1594,7 +1594,7 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
     let window = Rect::from_min_size(egui::Pos2::ZERO, room);
     if side.is_beside() {
         let count = drawn.len();
-        let chart_only = settings.gauges_beside_chart && !settings.compact;
+        let chart_only = settings.beside_chart_only(design) && !settings.compact;
         let tall = if chart_only {
             // The chart grows for them, as it does for other gauges.
             beside_chart(room.y, settings)[1]
@@ -1717,7 +1717,7 @@ fn beside(
     if !across.is_empty() && height < SPLITTER + LEAST[1] {
         return None;
     }
-    let chart_only = settings.gauges_beside_chart;
+    let chart_only = settings.beside_chart_only(design);
     // The height that there is, and the most that the chart can give.
     let [tall, most_tall] = if chart_only {
         beside_chart(height, settings)
@@ -2102,7 +2102,7 @@ mod tests {
         assert!(!arrange(&settings, &devices, design, narrow).quantum_bank);
 
         // Beside the chart only, the chart grows for the bank, wherever its handle was.
-        settings.gauges_beside_chart = true;
+        settings.gauges_beside_chart = Some(true);
         for share in [0.1, 1.0 / 2.25, 0.9] {
             settings.chart_share = share;
             for high in [420.0 + SPLITTER + LEAST[1], 824.0] {
@@ -2114,7 +2114,7 @@ mod tests {
         }
         let low = vec2(enough.x, 419.0 + SPLITTER + LEAST[1]);
         assert!(!arrange(&settings, &devices, design, low).quantum_bank);
-        settings.gauges_beside_chart = false;
+        settings.gauges_beside_chart = None;
         settings.gauge_side = GaugeSide::Left;
         assert!(!arrange(&settings, &devices, design, enough).quantum_bank);
         settings.gauge_side = GaugeSide::Theme;
@@ -2158,7 +2158,7 @@ mod tests {
         let devices = Devices::default();
         let mut settings = Settings {
             gauge_side: GaugeSide::Right,
-            gauges_beside_chart: true,
+            gauges_beside_chart: Some(true),
             ..Default::default()
         };
         let at = |settings: &Settings, high| {
@@ -2226,7 +2226,7 @@ mod tests {
         let devices = Devices::default();
         let mut settings = Settings {
             gauge_side: GaugeSide::Both,
-            gauges_beside_chart: true,
+            gauges_beside_chart: Some(true),
             chart_share: 0.3,
             ..Default::default()
         };

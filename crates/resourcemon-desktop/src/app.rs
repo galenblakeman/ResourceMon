@@ -2130,7 +2130,7 @@ mod tests {
                 let theme = finish.theme;
                 let settings = &mut harness.state_mut().store.settings;
                 (settings.theme, settings.gauge_side) = (theme, side);
-                settings.gauges_beside_chart = false;
+                settings.gauges_beside_chart = Some(false);
                 let mut chosen = settings.clone();
                 theme::select(&harness.ctx, &chosen, &Surroundings::default());
                 harness.run();
@@ -2141,7 +2141,7 @@ mod tests {
                     (tab, hide)
                 };
                 let before = lists(&harness);
-                chosen.gauges_beside_chart = true;
+                chosen.gauges_beside_chart = Some(true);
                 harness.state_mut().store.settings = chosen;
                 harness.run();
                 let (tab, hide) = lists(&harness);
@@ -2180,7 +2180,7 @@ mod tests {
                 harness.set_size(Vec2::new(1_000.0, 860.0));
                 let settings = &mut harness.state_mut().store.settings;
                 (settings.theme, settings.gauge_side) = (finish.theme, GaugeSide::Theme);
-                settings.gauges_beside_chart = only;
+                settings.gauges_beside_chart = Some(only);
                 let settings = settings.clone();
                 theme::select(&harness.ctx, &settings, &Surroundings::default());
                 harness.run();
@@ -2209,6 +2209,7 @@ mod tests {
         harness.set_size(Vec2::new(1_280.0, 860.0));
         let settings = &mut harness.state_mut().store.settings;
         (settings.theme, settings.gauge_side) = (Theme::Airlock, GaugeSide::Theme);
+        settings.gauges_beside_chart = Some(false);
         let settings = settings.clone();
         theme::select(&harness.ctx, &settings, &Surroundings::default());
         harness.run();
@@ -2307,7 +2308,7 @@ mod tests {
         harness.run();
         let settings = &harness.state().store.settings;
         assert_eq!(settings.gauge_side, GaugeSide::Both);
-        assert!(settings.gauges_beside_chart);
+        assert_eq!(settings.gauges_beside_chart, Some(true));
     }
 
     #[test]
@@ -2322,7 +2323,7 @@ mod tests {
         settings.gauges = Gauges::Bowl;
         settings.gauge_side = GaugeSide::Both;
         settings.gauges_left = Some(1);
-        settings.gauges_beside_chart = true;
+        settings.gauges_beside_chart = Some(true);
         settings.shown_gauges.swap(0, 1);
         settings.shown_gauges[0].style = Gauges::Tape;
         settings.shown_gauges[1].width = GaugeWidth::Double;
@@ -2572,7 +2573,7 @@ mod tests {
             harness.set_size(vec2(1_200.0, 1_000.0));
             let settings = &mut harness.state_mut().store.settings;
             settings.gauge_side = GaugeSide::Both;
-            settings.gauges_beside_chart = only;
+            settings.gauges_beside_chart = Some(only);
             harness.run_steps(3);
             let cells = |harness: &Harness<'_, App>| harness.state().gauge_cells.clone();
             let memory = cells(&harness)[1].center();
@@ -2622,7 +2623,7 @@ mod tests {
         let mut harness = harness(vec![full(0.0, vec![])]);
         let settings = &mut harness.state_mut().store.settings;
         settings.gauge_side = GaugeSide::Both;
-        settings.gauges_beside_chart = false;
+        settings.gauges_beside_chart = Some(false);
         settings.shown_gauges[0].width = GaugeWidth::Double;
         settings.shown_gauges[1].width = GaugeWidth::Double;
         settings.shown_gauges[2].width = GaugeWidth::Double;
@@ -2702,7 +2703,7 @@ mod tests {
             settings.sync_gauges = false;
             settings.gauge_side = GaugeSide::Both;
             settings.gauges_left = Some(1);
-            settings.gauges_beside_chart = true;
+            settings.gauges_beside_chart = Some(true);
             settings.shown_gauges[0].style = Gauges::Tape;
             settings.shown_gauges[1].width = GaugeWidth::Double;
             settings.shown_gauges[2].new_row = true;
@@ -2800,7 +2801,8 @@ mod tests {
         choose(&mut harness, &["Position", "At the right"]);
         right_click(&mut harness, chart);
         choose(&mut harness, &["Position", "Beside the chart only"]);
-        assert!(harness.state().store.settings.gauges_beside_chart);
+        let only = harness.state().store.settings.gauges_beside_chart;
+        assert_eq!(only, Some(true));
         right_click(&mut harness, chart);
         choose(&mut harness, &["Position", "At the bottom"]);
         let side = harness.state().store.settings.gauge_side;

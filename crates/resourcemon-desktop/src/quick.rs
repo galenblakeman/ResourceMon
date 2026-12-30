@@ -515,10 +515,11 @@ fn all_gauges(
         }
         if side.or(design.side).is_beside() {
             ui.separator();
-            let only = &mut settings.gauges_beside_chart;
-            let only = ui.add(Check::new(only, tr("Beside the chart only")));
+            let mut only = settings.beside_chart_only(design);
+            let check = ui.add(Check::new(&mut only, tr("Beside the chart only")));
             let about = tr("The lists below the chart then have the whole width.");
-            if only.on_hover_text(about).clicked() {
+            if check.on_hover_text(about).clicked() {
+                settings.set_beside_chart_only(design, only);
                 ui.close();
             }
         }

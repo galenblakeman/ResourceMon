@@ -80,6 +80,11 @@ impl Alert {
 }
 
 impl Design {
+    /// Whether the gauges end with the chart, as long as the user has not chosen that. The lists have the whole width then.
+    pub fn beside_chart_only(&self) -> bool {
+        self.side == GaugeSide::Both
+    }
+
     /// That of WinMon.
     pub const PLAIN: Self = Self {
         font: Typeface::System,

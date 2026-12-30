@@ -3,6 +3,11 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Lists with the whole width in themes with both sides · 30 December 2026
+
+Airlock, Copper, Orbital, Polar Vector, Pulse Ribbons, Sapphire and Studio 84 have "Beside the chart only" on by default now, and
+their pictures show it. Settings and layouts that were saved with it on or off keep that. "Reset to defaults" follows the theme.
+
 ## D-Bus dependency fixes · 30 December 2026
 
 The Linux desktop app now uses zbus 5.19.2 and zvariant 5.15.2, which fix

@@ -1238,16 +1238,20 @@ impl Preferences {
         choice(ui, tr("Position of the gauges"), "", |ui| {
             select_side(ui, &mut self.draft);
         });
-        let side = design_of(ui, self.draft.theme).side;
+        let design = design_of(ui, self.draft.theme);
+        let side = design.side;
         if self.draft.gauge_side.or(side) == GaugeSide::Both {
             choice(ui, tr("Gauges at the left"), "", |ui| {
                 select_left(ui, &mut self.draft, &devices);
             });
         }
         if self.draft.gauge_side.or(side).is_beside() {
-            let only = &mut self.draft.gauges_beside_chart;
+            let mut only = self.draft.beside_chart_only(design);
             let about = tr("The lists below the chart then have the whole width.");
-            toggle(ui, tr("Beside the chart only"), about, only);
+            toggle(ui, tr("Beside the chart only"), about, &mut only);
+            if only != self.draft.beside_chart_only(design) {
+                self.draft.set_beside_chart_only(design, only);
+            }
         }
         picture_of_gauges(ui, &self.draft, &devices);
         if self.draft.gauge_side.or(side).is_beside() && !fits_as_column(ui, &self.draft, &devices)
@@ -2415,7 +2419,7 @@ pub fn looks_as_theme(settings: &Settings) -> bool {
                 .all(|gauge| gauge.style == Gauges::Theme))
         && settings.gauge_side == GaugeSide::Theme
         && settings.gauges_left.is_none()
-        && !settings.gauges_beside_chart
+        && settings.gauges_beside_chart.is_none()
 }
 
 /// Gives up what the user chose apart from the theme, so that it looks like its picture.
@@ -2426,7 +2430,7 @@ pub fn look_as_theme(settings: &mut Settings) {
     settings.sync_gauges = true;
     settings.gauge_side = GaugeSide::Theme;
     settings.gauges_left = None;
-    settings.gauges_beside_chart = false;
+    settings.gauges_beside_chart = None;
 }
 
 /// Separates tabs from their page, in the themes whose tabs do not have a line of their own.

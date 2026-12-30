@@ -16,7 +16,7 @@ and gauges are.
 | Setting | Values | Key |
 | --- | --- | --- |
 | Position of the gauges | Theme default, Top, Bottom, Left, Right, Both sides | `gauge_side` |
-| Beside the chart only | on or off, for Left, Right and Both sides | `gauges_beside_chart` |
+| Beside the chart only | on or off, for Left, Right and Both sides. Without a choice, as in the theme | `gauges_beside_chart` |
 | Size of a gauge | Normal, Large, A row of its own | `width` of a gauge |
 | Begins a new row | by dragging with "Arrange gauges" | `new_row` of a gauge |
 
@@ -65,8 +65,8 @@ There is no free canvas. Gauges keep an order, and rows are filled from it, so n
 8. With "Beside the chart only", the column ends with the chart, and the lists have the whole width below. The gauges take the number
    of columns that fits the height of the chart. If none does, the chart is as high as the lowest arrangement needs, and the
    handle between the chart and the lists stops there. That comes before a size shrinks. The lists keep their 200 points. Where that is not enough, or the chart
-   is closed, the gauges are at the top. The blocks of LCARS for the lists are then at the edge of the window. No theme suggests
-   this, and the compact view has nothing below its gauges, so it counts for nothing there.
+   is closed, the gauges are at the top. The blocks of LCARS for the lists are then at the edge of the window. Themes with Both sides
+   begin with this, and the compact view has nothing below its gauges, so it counts for nothing there.
 9. Quantum Columns has a layout of its own: one bank of 3 to 6 columns at the left, each 80 points wide, from a height of 420
    points on. With "Beside the chart only", the chart grows to that height. The bank shows only while Position is "Theme
    default", all gauges have the style of the theme, and none has a size or a new row of its own. "At the left" gives the usual columns.
@@ -94,7 +94,10 @@ works in every theme. High contrast has the plain one.
 - Changed on 29 December 2026: no theme gives a gauge a size. Before, the first gauge was twice as wide in Event Horizon, Photon and
   Vector Cells, and a little wider in Quantum Columns. It looked like a mistake beside themes with equal gauges.
 - The setting names what it stands for, such as "Left (theme default)", as the gauge style does.
-- **An update moves nothing.** Settings without `gauge_side` are read as Top. New settings begin with "Theme default".
+- Changed on 30 December 2026: the themes with Both sides have "Beside the chart only" on, until the user turns it off. That is then off
+  in every theme. Turning it back on, or "Reset to defaults", follows the theme again.
+- **An update moves nothing.** Settings without `gauge_side` are read as Top. New settings begin with "Theme default". An on or off of
+  `gauges_beside_chart` that is in the settings counts as the choice of the user.
 
 Frames follow the side:
 

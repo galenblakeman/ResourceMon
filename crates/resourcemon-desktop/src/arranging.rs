@@ -28,7 +28,7 @@ pub struct Layout {
     gauges: Vec<ShownGauge>,
     left: Option<usize>,
     side: GaugeSide,
-    beside_chart: bool,
+    beside_chart: Option<bool>,
 }
 
 impl Default for Layout {

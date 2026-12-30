@@ -3,6 +3,13 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## D-Bus dependency fixes · 30 December 2026
+
+The Linux desktop app now uses zbus 5.19.2 and zvariant 5.15.2, which fix
+[RUSTSEC-2026-0740](https://github.com/RustSec/advisory-db/blob/main/crates/zbus/RUSTSEC-2026-0740.md) and
+[RUSTSEC-2026-0741](https://github.com/RustSec/advisory-db/blob/main/crates/zvariant/RUSTSEC-2026-0741.md).
+The zbus update also fixes RUSTSEC-2026-0724, so its exception is gone.
+
 ## A brown chart in Studio 84 · 29 December 2026
 
 The chart of Studio 84 has a dark brown background and a bronze grid. The green ones clashed with its cream and tan window. The

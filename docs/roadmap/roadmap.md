@@ -762,6 +762,17 @@ The background service also reads the temperatures and fans of boards with a Nuv
 ASRock. This was only tried on a simulated chip, so it needs someone with such a board before a release names it. Chips of ITE,
 as on most boards of Gigabyte, are not read. See [ADR 0008](../adr/0008-background-service.md).
 
+## Log beside the dashboard · 30 December 2026
+
+"Log" above the chart opens a panel in the place of Ask AI, which covers it while it is open. It has the averages of ten
+seconds and what happened between them. The [mockup](../design/log-panel.html) also has the two places that were not
+chosen. It keeps 1,000 lines in memory and saves nothing, because History has the readings.
+
+Left out on purpose:
+
+- Processes that started or ended. A build would fill it, and History lists them for each moment.
+- Crashes and apps that stopped responding. The app reads Windows events only when asked, so this needs a regular look.
+
 ## Instrument dashboards
 
 Synapse and Reactor add a network of live devices and radial reactor instruments to the Chart menu. Both share the

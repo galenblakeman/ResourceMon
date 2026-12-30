@@ -175,6 +175,12 @@ After you choose a moment, the lists show that moment: services and connections 
 long as the chart is. History keeps only the busiest programs of each moment, so usage adds up the rest as "Other
 programs".
 
+"Log" above the chart, or Ctrl+Shift+L, opens a log beside it, in the place of Ask AI while that is closed. It has a
+line of averages every ten seconds, and what happened between them: a reading above 90% and what was busy then, a rule
+that noticed something, a reading that is missing, or an address that does not answer. "Events only" leaves out the
+averages. Scroll up to stay at older lines. Choose a line to see its moment in the chart or, if it is too old for
+that, in History. The log is not saved and begins again with the app.
+
 ### History
 
 View, History shows more than the chart.

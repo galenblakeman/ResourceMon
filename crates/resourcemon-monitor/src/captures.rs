@@ -53,7 +53,7 @@ pub enum Outcome {
 }
 
 pub struct Note {
-    number: u64,
+    pub number: u64,
     pub text: String,
     pub time: Option<SystemTime>,
     pub elapsed: f64,

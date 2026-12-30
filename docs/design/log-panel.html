@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log panel, a mockup</title>
+<!-- A is what log.rs in resourcemon-desktop does, without the line about an app that stopped responding. The readings and events are made up, and the clock runs five times too fast. -->
+<style>
+  @font-face { font-family: ShareTech; src: url(../../crates/resourcemon-desktop/assets/fonts/ShareTechMono-Regular.ttf); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e4e8ec; color: #1d2730; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  main { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 100vh; }
+  aside { background: #fff; border-right: 1px solid #c6cfd8; padding: 20px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 14px; margin: 18px 0 6px; }
+  p { margin: 0 0 8px; color: #4b5a68; }
+  .set { display: flex; flex-wrap: wrap; gap: 4px; }
+  .set button { font: inherit; color: inherit; background: #f1f4f7; border: 1px solid #c6cfd8; border-radius: 4px; padding: 3px 9px; min-height: 28px; cursor: pointer; }
+  .set button:hover { background: #e2e8ee; }
+  .set button[aria-pressed=true] { background: #1469b5; border-color: #1469b5; color: #fff; }
+  :focus-visible { outline: 2px solid var(--accent, #1469b5); outline-offset: 1px; }
+  section { padding: 20px; min-width: 0; }
+  #note { min-height: 42px; margin: 0 0 10px; color: #1d2730; max-width: 90ch; }
+
+  /* The window of the app */
+  #app { height: 760px; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 13px/1.35 var(--font); box-shadow: 0 6px 24px #0004; overflow: hidden; }
+  #app button { font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--line); border-radius: var(--round); height: 28px; padding: 0 11px; cursor: pointer; white-space: nowrap; }
+  #app button[aria-pressed=true] { background: var(--text); color: var(--bg); }
+  #app button.icon { width: 28px; padding: 0; display: grid; place-items: center; }
+  .title { height: 34px; background: var(--chrome); display: flex; align-items: center; gap: 12px; padding: 0 12px; flex: none; }
+  .title b { font-weight: 600; } .weak { color: var(--weak); }
+  .body { flex: 1; display: flex; min-height: 0; }
+  .dash { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .gauges { display: grid; grid-template-columns: repeat(6, 1fr); background: var(--raised); border-bottom: 1px solid var(--line); flex: none; }
+  .gauges div { padding: 7px 9px 9px; border-right: 1px solid var(--line); overflow: hidden; white-space: nowrap; }
+  .gauges strong { display: block; font-size: 19px; font-weight: 400; }
+  .gauges i { display: block; height: 4px; background: var(--track); margin-top: 5px; } .gauges i u { display: block; height: 4px; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--head); flex: none; }
+  .row .end { margin-left: auto; display: flex; gap: 6px; }
+  .row b { font-weight: 600; font-size: 15px; }
+  canvas { flex: 1; min-height: 0; width: 100%; display: block; }
+  table { width: 100%; border-collapse: collapse; } td, th { text-align: right; padding: 4px 10px; font-weight: 400; border-top: 1px solid var(--line); }
+  td:first-child, th:first-child { text-align: left; } th { color: var(--weak); }
+
+  .side { flex: none; width: 360px; border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--raised); }
+  .ask, .log { display: flex; flex-direction: column; min-height: 0; flex: 1; position: relative; }
+  .stacked .log { flex: 0 0 240px; border-top: 1px solid var(--line); }
+  .chat { flex: 1; overflow: auto; padding: 10px; } .chat div { border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; margin-bottom: 10px; background: var(--bg); }
+  .question { margin: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; color: var(--weak); }
+
+  /* The log */
+  .names, .line.cells { display: grid; grid-template-columns: 64px repeat(var(--n), minmax(0, 1fr)); }
+  .names { padding: 4px 10px; border-bottom: 1px solid var(--line); flex: none; font-size: 12px; }
+  .names span, .cells span { text-align: right; } .names span:first-child, .cells span:first-child { text-align: left; }
+  .lines { flex: 1; overflow-y: auto; padding: 4px 0; scrollbar-color: var(--edge) transparent; scrollbar-width: thin; }
+  .line { padding: 2px 10px; color: var(--weak); font-variant-numeric: tabular-nums; cursor: pointer; border-left: 3px solid transparent; padding-left: 7px; }
+  .line:hover, .line.picked { background: var(--hover); }
+  .line b { font-weight: 600; }
+  .line.told { display: grid; grid-template-columns: 64px 16px minmax(0, 1fr); color: var(--text); padding-top: 3px; padding-bottom: 3px; border-left-color: var(--mark); }
+  .line.told svg { margin-top: 3px; }
+  .line.told time { color: var(--weak); }
+  .line.text { display: grid; grid-template-columns: 64px minmax(0, 1fr); }
+  .newer { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); background: var(--text) !important; color: var(--bg) !important; }
+  .strip { flex: none; border-top: 1px solid var(--line); background: var(--head); display: flex; align-items: center; gap: 8px; padding: 3px 8px 3px 0; min-height: 36px; }
+  .strip .line { flex: 1; min-width: 0; } .strip .line.told { grid-template-columns: 64px 16px minmax(0, 1fr); }
+  .drawer { flex: none; height: 200px; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--raised); position: relative; }
+  .empty { padding: 14px; color: var(--weak); }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } section { order: -1; padding: 10px; } }
+</style>
+<main>
+  <aside>
+    <h1>Log panel</h1>
+    <p>A mockup with made-up readings. A line that stands for 10 seconds comes every 2 seconds here.</p>
+    <h2>Where the log is</h2><div class="set" id="place"></div>
+    <h2>Ask AI</h2><div class="set" id="ask"></div>
+    <h2>Status lines</h2><div class="set" id="style"></div>
+    <h2>Shown lines</h2><div class="set" id="only"></div>
+    <h2>Theme</h2><div class="set" id="theme"></div>
+    <h2>Window</h2><div class="set" id="width"></div>
+    <h2>Clock</h2><div class="set" id="clock"></div>
+  </aside>
+  <section><p id="note" role="status"></p><div id="fit"><div id="app"></div></div></section>
+</main>
+<script>
+const THEMES = {
+  dark: { name: 'Dark', bg: '#15191E', raised: '#20262D', chrome: '#30343B', head: '#252A31', text: '#EDF2F6', weak: '#B3BDC8', line: '#35404B', edge: '#5B6976', hover: '#2E3741', track: '#35404B', accent: '#73FF35', warn: '#FFB454', bad: '#FF7B72', font: '"Segoe UI", system-ui, sans-serif', round: '14px', colors: ['#73FF35', '#6B9FFF', '#FF773D', '#FFD044', '#C083E8', '#00F0C8'] },
+  porcelain: { name: 'Porcelain', bg: '#F5F2EB', raised: '#FFFEFA', chrome: '#E8E2D8', head: '#EEE9E0', text: '#242B31', weak: '#59636A', line: '#CCC5B9', edge: '#8F887C', hover: '#ECE7DC', track: '#D5D0C7', accent: '#365F85', warn: '#8A5200', bad: '#B3261E', font: '"Segoe UI", system-ui, sans-serif', round: '4px', colors: ['#006C96', '#6745A5', '#9E4810', '#776600', '#A02E62', '#08765C'] },
+  phosphor: { name: 'Phosphor', bg: '#031008', raised: '#06200F', chrome: '#031008', head: '#031008', text: '#B6FFC4', weak: '#38C265', line: '#125C2B', edge: '#27B553', hover: '#0B3319', track: '#125C2B', accent: '#3DFF74', warn: '#E8FFB0', bad: '#FFFFFF', font: 'ShareTech, Consolas, monospace', round: '0', colors: ['#B6FFC4', '#3DFF74', '#7DDC93', '#38C265', '#5FC27A', '#D8FFB0'] },
+};
+const NAMES = ['CPU', 'Memory', 'Disk (C:)', 'Disk (D:)', 'Network', 'GPU'];
+const SHORT = ['CPU', 'Mem', 'C:', 'D:', 'Net ↓', 'GPU'];
+const STEP = 2, PER_LINE = 5, SHOWN = 300, MOST = 1000;
+// What the app has to say, by the step in a loop of 150 steps. The color is a resource, or a kind of news.
+const TOLD = {
+  12: ['probe', 'warn', '1.1.1.1 did not answer'], 16: ['over', 4, '1.1.1.1 answers again after 8 s'],
+  52: ['high', 0, 'CPU above 90%: cl.exe 21%, rustc.exe 18%'], 57: ['rule', 'warn', 'Rule: CPU above 90% for 10 s'],
+  64: ['over', 0, 'CPU below 90% again after 24 s, highest 98%'], 65: ['saved', 'accent', 'Auto capture saved. Open'],
+  95: ['none', 'warn', 'GPU has no reading'], 105: ['over', 5, 'GPU has readings again after 20 s'],
+  124: ['bad', 'bad', 'Slow.exe stopped responding'],
+};
+
+let seed = 7;
+const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const state = { place: 'side', ask: 'closed', style: 'columns', only: 'all', theme: 'dark', width: 1240, clock: 'runs' };
+const samples = [], lines = [];
+let step = 0, open = false, follow = true, unseen = 0, picked = null, atTop = 0;
+const begin = new Date(2026, 11, 30, 19, 45, 0).getTime();
+const clock = at => new Date(begin + at * STEP * 1000).toTimeString().slice(0, 8);
+
+/// One reading each 2 seconds, a line of status for each fifth.
+function advance() {
+  const at = step++, loop = at % 150, build = loop >= 50 && loop < 64, copy = loop >= 80 && loop < 90;
+  const near = (middle, spread) => Math.max(0, middle + (random() - .5) * spread);
+  samples.push({ at, values: [
+    build ? near(94, 8) : near(9, 9), build ? near(81, 1) : near(78, .8), copy ? near(62, 20) : near(2, 4), copy ? near(48, 20) : near(.4, .8),
+    random() < .06 ? near(420, 300) : near(48, 40), loop >= 95 && loop < 105 ? null : near(3, 3)] });
+  if (samples.length > SHOWN) samples.shift();
+  const said = TOLD[loop];
+  if (said) lines.push({ at, said });
+  if (at % PER_LINE === PER_LINE - 1) {
+    const last = samples.slice(-PER_LINE);
+    // The average since the line before. Without a reading it stays unknown.
+    lines.push({ at, values: NAMES.map((_, i) => { const known = last.map(one => one.values[i]).filter(value => value !== null); return known.length ? known.reduce((a, b) => a + b) / known.length : null; }) });
+  }
+  while (lines.length > MOST) lines.shift();
+}
+for (let i = 0; i < 290; i++) advance();
+console.assert(lines.some(line => line.values && line.values[5] === null), 'a missing reading is unknown, not zero');
+
+const rate = value => value >= 1000 ? (value / 1000).toFixed(1) + ' M' : Math.round(value) + ' K';
+const show = (value, i, long) => value === null ? '–' : i === 4 ? (long ? `↓${Math.round(value)} KB/s` : rate(value)) : `${Math.round(value)}%`;
+const color = which => typeof which === 'number' ? THEMES[state.theme].colors[which] : `var(--${which})`;
+const SHAPES = {
+  high: '<path d="M1 8 L5 2 L9 8Z" fill="currentColor"/>', rule: '<path d="M1 2 H9 L5 9Z" fill="none" stroke="currentColor" stroke-width="1.5"/>',
+  over: '<path d="M1 5 L4 8 L9 2" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  saved: '<rect x="1.5" y="1.5" width="7" height="7" fill="currentColor"/>', none: '<circle cx="5" cy="5" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5"/>',
+  probe: '<circle cx="5" cy="5" r="3.5" fill="currentColor"/>', bad: '<path d="M2 2 L8 8 M8 2 L2 8" stroke="currentColor" stroke-width="2"/>',
+};
+/// Columns are those of the shown gauges, as many as fit.
+const columns = width => Math.min(6, Math.floor((width - 84) / 44));
+
+function lineOf(line, wide) {
+  const pick = `data-at="${line.at}" class="line${picked === line.at ? ' picked' : ''}`;
+  if (line.said) {
+    const [shape, which, text] = line.said;
+    return `<div ${pick} told" style="--mark:${color(which)}"><time>${clock(line.at)}</time><svg width="10" height="10" aria-hidden="true" style="color:${color(which)}">${SHAPES[shape]}</svg><span>${text.replace(/Open$/, '<u>Open</u>')}</span></div>`;
+  }
+  const value = (one, i, long) => one !== null && i !== 4 && one >= 90 ? `<b style="color:${color(i)}">${show(one, i, long)}</b>` : show(one, i, long);
+  if (state.style === 'columns' && !wide) {
+    const n = columns(360);
+    return `<div ${pick} cells" style="--n:${n}"><span>${clock(line.at)}</span>${line.values.slice(0, n).map((one, i) => `<span>${value(one, i)}</span>`).join('')}</div>`;
+  }
+  return `<div ${pick} text"><span>${clock(line.at)}</span><span>${line.values.map((one, i) => `${i === 4 ? '' : SHORT[i] + ' '}${value(one, i, true)}`).join(' · ')}</span></div>`;
+}
+const chosen = () => state.only === 'all' ? lines : lines.filter(line => line.said);
+
+function logOf(wide) {
+  const some = chosen().slice(-250);
+  const names = state.style === 'columns' && !wide && state.only === 'all'
+    ? `<div class="names" style="--n:${columns(360)}"><span class="weak">Time</span>${SHORT.slice(0, columns(360)).map((name, i) => `<span style="color:${color(i)}">${name}</span>`).join('')}</div>` : '';
+  return `${names}<div class="lines" tabindex="0" role="log" aria-live="off" aria-label="Log">${some.map(line => lineOf(line, wide)).join('') || '<div class="empty">Nothing has happened yet.</div>'}</div>
+    ${unseen && !follow ? `<button class="newer" data-do="newest">${unseen} new</button>` : ''}`;
+}
+const cross = '<svg width="10" height="10" aria-hidden="true"><path d="M1 1 L9 9 M9 1 L1 9" stroke="currentColor" stroke-width="1.5"/></svg>';
+const filter = () => `<button data-do="only" aria-pressed="${state.only === 'events'}">Events only</button>`;
+const logPanel = () => `<div class="log"><div class="row"><b>Log</b><div class="end">${filter()}<button class="icon" data-do="log" aria-label="Close log">${cross}</button></div></div>${logOf(false)}</div>`;
+const askPanel = () => `<div class="ask"><div class="row"><b>Ask AI</b><div class="end"><button>History</button><button>New chat</button><button class="icon" data-do="ask" aria-label="Close Ask AI">${cross}</button></div></div>
+  <div class="chat"><div><span class="weak">You</span><br>What was busy in the last 5 minutes?</div><div><span class="weak">Example answer</span><br>Mostly the processor, because of a build. It reached 98%, and the busiest programs then were cl.exe and rustc.exe.<br><br>A build uses all the processors it gets, so this is normal while it runs.</div></div><div class="question">Ask a question</div></div>`;
+
+/// Where everything goes. The dashboard keeps 600 points and a panel needs 280, as for Ask AI today.
+function rules() {
+  const asking = state.ask === 'open', room = state.width - 600 >= 280;
+  const log = { side: open && !asking && room, stacked: open && room, strip: open }[state.place];
+  return { asking, room, log };
+}
+function note() {
+  const { asking, room } = rules();
+  if (!open) return 'The log is closed. The Log button beside Ask AI opens it.';
+  if (state.place === 'strip') return 'One line at the bottom, whatever is beside it. The arrow opens a drawer with the lines before. It takes height from the chart and the list.';
+  if (!room) return 'The window has no room for a panel beside 600 points of dashboard, so the log waits. Ask AI takes the whole window here, as it does today.';
+  if (state.place === 'stacked') return asking ? 'Both show, with a border between them that can be dragged. The answer loses a third of its height.' : 'Without Ask AI, the log has the whole panel.';
+  return asking ? 'Ask AI covers the log, which goes on collecting. Closing Ask AI brings it back, at its newest line.' : 'The log uses the place of Ask AI while that is closed. Scroll up to stop following. Point at a line to see its moment in the chart.';
+}
+
+let drawer = false;
+function draw() {
+  const theme = THEMES[state.theme], app = document.getElementById('app'), { asking, room, log } = rules();
+  for (const key of ['bg', 'raised', 'chrome', 'head', 'text', 'weak', 'line', 'edge', 'hover', 'track', 'accent', 'warn', 'bad', 'font', 'round']) app.style.setProperty('--' + key, theme[key]);
+  app.style.width = state.width + 'px';
+  const now = samples.at(-1).values, both = state.place === 'stacked' && asking && log;
+  const side = (asking && room ? askPanel() : '') + (log && state.place !== 'strip' ? logPanel() : '');
+  const old = app.querySelector('.lines');
+  if (old) atTop = old.scrollTop;
+  const focused = document.activeElement?.dataset?.do;
+  const strip = log && state.place === 'strip';
+  app.innerHTML = `<div class="title"><b>ResourceMon</b><span>File</span><span>View</span><span>Tools</span><span>Help</span></div>
+    <div class="body">${asking && !room ? `<div class="side" style="width:100%;border:0">${askPanel()}</div>` : `<div class="dash">
+      <div class="gauges">${NAMES.map((name, i) => `<div><span style="color:${color(i)}">${name}</span><strong>${show(now[i], i, true)}</strong><i><u style="width:${i === 4 ? now[i] / 6 : now[i] ?? 0}%;background:${color(i)}"></u></i></div>`).join('')}</div>
+      <div class="row"><b>Chart</b><button>Overlay</button><div class="end"><button>History</button><button data-do="log" aria-pressed="${open && !(asking && state.place === 'side')}">Log</button><button data-do="ask" aria-pressed="${asking}">Ask AI</button></div></div>
+      <canvas aria-label="Chart of the last 10 minutes"></canvas>
+      <div class="row"><button aria-pressed="true">Processes</button><button>Services</button><button>Connections</button></div>
+      <table><tr><th>Name</th><th>CPU</th><th>Memory</th><th>Disk</th></tr><tr><td>chrome.exe</td><td>2.1%</td><td>1.8 GiB</td><td>12 KB/s</td></tr><tr><td>Code.exe</td><td>1.4%</td><td>964 MiB</td><td>0 KB/s</td></tr><tr><td>explorer.exe</td><td>0.3%</td><td>210 MiB</td><td>0 KB/s</td></tr></table>
+      ${strip && drawer ? `<div class="drawer">${logOf(true)}</div>` : ''}
+      ${strip ? `<div class="strip">${chosen().length ? lineOf(chosen().at(-1), true) : ''}${filter()}<button class="icon" data-do="drawer" aria-expanded="${drawer}" aria-label="${drawer ? 'Hide earlier lines' : 'Show earlier lines'}"><svg width="12" height="8" aria-hidden="true"><path d="${drawer ? 'M1 1 L6 6 L11 1' : 'M1 7 L6 2 L11 7'}" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button></div>` : ''}
+    </div>${side ? `<div class="side${both ? ' stacked' : ''}">${side}</div>` : ''}`}</div>`;
+  if (focused) app.querySelector(`[data-do="${focused}"]`)?.focus();
+  const list = app.querySelector('.lines');
+  if (list) {
+    list.scrollTop = follow ? list.scrollHeight : atTop;
+    list.onscroll = () => {
+      const before = follow;
+      follow = list.scrollTop + list.clientHeight >= list.scrollHeight - 6;
+      atTop = list.scrollTop;
+      if (follow && !before) { unseen = 0; app.querySelector('.newer')?.remove(); }
+    };
+  }
+  chart();
+  document.getElementById('note').textContent = note();
+  const fit = Math.min(1, document.getElementById('fit').clientWidth / state.width);
+  app.style.zoom = fit;
+  // The size is only final here, and lines may wrap differently.
+  if (list && follow) requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; });
+}
+
+function chart() {
+  const canvas = document.querySelector('#app canvas');
+  if (!canvas) return;
+  const theme = THEMES[state.theme], w = canvas.clientWidth, h = canvas.clientHeight, dense = devicePixelRatio || 1;
+  canvas.width = w * dense; canvas.height = h * dense;
+  const pen = canvas.getContext('2d');
+  pen.scale(dense, dense);
+  pen.font = '11px "Segoe UI", sans-serif';
+  const left = 40, right = w - 10, top = 12, bottom = h - 22, newest = samples.at(-1).at;
+  const x = at => right - (newest - at) / (SHOWN - 1) * (right - left), y = value => bottom - value / 100 * (bottom - top);
+  for (const level of [0, 25, 50, 75, 100]) {
+    pen.strokeStyle = theme.line; pen.beginPath(); pen.moveTo(left, y(level)); pen.lineTo(right, y(level)); pen.stroke();
+    pen.fillStyle = theme.weak; pen.textAlign = 'right'; pen.fillText(level + '%', left - 6, y(level) + 4);
+  }
+  pen.textAlign = 'left'; pen.fillText('10 min ago', left, h - 6);
+  NAMES.forEach((_, i) => {
+    pen.strokeStyle = theme.colors[i]; pen.lineWidth = i ? 1.2 : 1.8; pen.beginPath();
+    let gap = true;
+    for (const one of samples) {
+      if (one.values[i] === null) { gap = true; continue; }
+      const point = [x(one.at), y(Math.min(100, i === 4 ? one.values[i] / 6 : one.values[i]))];
+      gap ? pen.moveTo(...point) : pen.lineTo(...point);
+      gap = false;
+    }
+    pen.stroke();
+  });
+  if (picked !== null && x(picked) >= left) {
+    pen.strokeStyle = theme.text; pen.lineWidth = 1; pen.setLineDash([4, 3]); pen.beginPath(); pen.moveTo(x(picked), top); pen.lineTo(x(picked), bottom); pen.stroke();
+    const late = x(picked) > w - 80;
+    pen.fillStyle = theme.text; pen.textAlign = late ? 'right' : 'left'; pen.fillText(clock(picked), x(picked) + (late ? -5 : 5), top + 10);
+  }
+}
+
+const CHOICES = {
+  place: { side: 'A. Place of Ask AI', stacked: 'B. Below Ask AI', strip: 'C. Strip at the bottom' },
+  ask: { closed: 'Closed', open: 'Open' }, style: { columns: 'Columns', text: 'Sentences' }, only: { all: 'All', events: 'Events only' },
+  theme: Object.fromEntries(Object.entries(THEMES).map(([key, theme]) => [key, theme.name])),
+  width: { 1240: 'Wide', 960: 'Usual', 760: 'Narrow' }, clock: { runs: 'Runs', stands: 'Stopped' },
+};
+function controls() {
+  for (const [key, all] of Object.entries(CHOICES)) {
+    const set = document.getElementById(key);
+    set.innerHTML = Object.entries(all).map(([value, name]) => `<button data-value="${value}" aria-pressed="${String(state[key]) === value}">${name}</button>`).join('');
+    set.onclick = event => {
+      const value = event.target.dataset.value;
+      if (!value) return;
+      state[key] = key === 'width' ? Number(value) : value;
+      if (key === 'place') { open = true; drawer = true; }
+      if (key === 'only' || key === 'style' || key === 'place') follow = true;
+      controls(); draw();
+      set.querySelector(`[data-value="${value}"]`).focus();
+    };
+  }
+}
+const app = document.getElementById('app');
+app.onclick = event => {
+  const what = event.target.closest('[data-do]')?.dataset.do;
+  if (!what) return;
+  if (what === 'ask') state.ask = state.ask === 'open' ? 'closed' : 'open';
+  // While Ask AI covers it, the button means: show me the log.
+  if (what === 'log') { if (state.place === 'side' && state.ask === 'open') { state.ask = 'closed'; open = true; } else open = !open; }
+  if (what === 'only') state.only = state.only === 'all' ? 'events' : 'all';
+  if (what === 'drawer') drawer = !drawer;
+  if (what !== 'drawer') { follow = true; unseen = 0; }
+  controls(); draw();
+};
+app.onmouseover = event => {
+  const line = event.target.closest('.line'), at = line ? Number(line.dataset.at) : null;
+  if (at === picked) return;
+  picked = at;
+  app.querySelectorAll('.picked').forEach(one => one.classList.remove('picked'));
+  line?.classList.add('picked');
+  chart();
+};
+app.onmouseleave = () => { picked = null; draw(); };
+
+// For pictures and links: #place=strip&ask=open&theme=phosphor
+for (const [key, value] of new URLSearchParams(location.hash.slice(1))) if (CHOICES[key]?.[value]) state[key] = key === 'width' ? Number(value) : value;
+open = true; drawer = true;
+controls(); draw();
+addEventListener('resize', draw);
+setInterval(() => {
+  if (state.clock !== 'runs') return;
+  const before = chosen().at(-1);
+  advance();
+  if (chosen().at(-1) !== before && !follow) unseen++;
+  // Replacing the lines each time would end a click, so only when there is a new one.
+  if (chosen().at(-1) !== before) draw(); else chart();
+}, STEP * 200);
+</script>

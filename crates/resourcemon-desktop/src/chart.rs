@@ -151,6 +151,8 @@ pub struct Review {
     places: [Option<Arc<str>>; flow::MOST],
     /// Whether the chart should take the keyboard focus.
     focus: bool,
+    /// A moment that is pointed at beside the chart.
+    pub pointed: Option<f64>,
 }
 
 impl Review {
@@ -384,6 +386,12 @@ impl<'a> Chart<'a> {
         plot.flags(&drawn, self.marks);
         if let Some(sample) = review.selected.and_then(|at| self.history.nearest(at)) {
             plot.mark(&drawn, sample, true);
+        }
+        let pointed = review
+            .pointed
+            .filter(|at| (plot.from..=plot.to).contains(at));
+        if let Some(sample) = pointed.and_then(|at| self.history.nearest(at)) {
+            plot.mark(&drawn, sample, false);
         }
         let slots = review.slots.clone();
         if review.take_focus() {

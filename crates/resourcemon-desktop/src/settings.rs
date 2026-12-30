@@ -732,6 +732,8 @@ pub struct Settings {
     #[serde(flatten)]
     pub monitoring: Monitoring,
     pub ask: Ask,
+    /// Whether the log is beside the dashboard while Ask AI is not.
+    pub log: bool,
     pub palettes: Vec<CustomPalette>,
     pub lists: ListChoices,
     /// The charts that are not shown now. `chart_hidden` and `chart_minutes` belong to the one that is.
@@ -791,6 +793,7 @@ impl Default for Settings {
             custom_palette: String::new(),
             monitoring: Monitoring::default(),
             ask: Ask::default(),
+            log: false,
             palettes: Vec::new(),
             lists: ListChoices::default(),
             chart_views: Vec::new(),

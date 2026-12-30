@@ -1397,6 +1397,7 @@
   "that moment": "тот момент",
   "the answer cannot be read.": "ответ невозможно прочитать.",
   "the answer ended early. Try again.": "ответ преждевременно прервался. Повторите попытку.",
+  "The chat is too long for this model. Start a new one, or ask for less.": "Чат слишком длинный для этой модели. Начните новый или запросите меньше.",
   "the connection broke: {error}": "соединение прервано: {error}",
   "the file is too large": "файл слишком большой",
   "the trends could not be read": "не удалось прочитать тренды",

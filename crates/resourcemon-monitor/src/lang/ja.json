@@ -1397,6 +1397,7 @@
   "that moment": "その時点",
   "the answer cannot be read.": "回答を読み取れません。",
   "the answer ended early. Try again.": "回答が途中で終了しました。もう一度お試しください。",
+  "The chat is too long for this model. Start a new one, or ask for less.": "会話がこのモデルには長すぎます。新しい会話を始めるか、範囲を絞って質問してください。",
   "the connection broke: {error}": "接続が切断されました: {error}",
   "the file is too large": "ファイルが大きすぎます",
   "the trends could not be read": "傾向を読み取れませんでした",

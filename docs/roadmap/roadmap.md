@@ -439,7 +439,10 @@ Decided by the owner on 24 December 2026:
   confirmed it with a real provider; which of the seven was not noted.
   Copy, Retry, charts and buttons to History and Processes came on 26 December 2026, checked in tests and drawn images only.
   Recording from the panel and changing a suggested rule came later that day, and were tried in the real app with a stand-in for a
-  local model. How well a real local model chooses among its 14 tools was not tried.
+  local model. On 29 December 2026 `gemma4:12b` in Ollama answered 10 of 10 questions with real readings, on a card with 16 GB
+  and with Ollama's own settings. It chose fitting tools, but gave the use of a whole day as that of one hour. Before
+  that day's changes it answered none of four; see [ADR 0009](../adr/0009-ask-ai.md). Other models and the other local
+  programs were not tried.
 - **Hardware tests** ran on one PC: the processor and graphics adapter stayed at 100%, and the app still got a reading every
   second. Results were not compared with WinMon's side by side. On an M2 Pro and on a laptop with Linux the processor, memory,
   drive and network tests ran; the one for graphics is for Windows only.

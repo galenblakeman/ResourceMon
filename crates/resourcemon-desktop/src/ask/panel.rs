@@ -298,17 +298,19 @@ impl AskPanel {
         let data = around.ask.data();
         let same = (provider, connection.clone(), data != Data::Off);
         let now = SystemTime::now();
+        // The other half is for what this question reads.
+        let room = provider.room() / 2;
         let mut messages = match self.sent.take() {
             Some((before, messages))
-                if before == same && json!(messages).to_string().len() < MAX_SENT =>
+                if before == same && json!(messages).to_string().len() < room.min(MAX_SENT) =>
             {
                 messages
             }
-            _ => self.chat.retold(),
+            _ => self.chat.retold(room),
         };
         // Not in the instructions, which must stay as they are.
-        let (local, universal) = (format::date_and_time(now), format::utc(now));
-        let text = format!("[Local time {local}, universal time {universal}]\n\n{question}");
+        let local = format::with_offset(&format::utc(now)).unwrap_or_default();
+        let text = format!("[Local time {local}]\n\n{question}");
         messages.push(json!({ "role": "user", "content": text }));
         if self.chat.turns.is_empty() && self.before.is_none() {
             self.chat = Chat::new();

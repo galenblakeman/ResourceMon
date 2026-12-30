@@ -19,8 +19,8 @@ MCP server whose tools have limits, checks and privacy rules.
   an incident, and only after the user agrees to that recording. It gets the name of the file, not its readings.
 - **Keys** are in the system's store for passwords (`keyring`), never in settings, logs or chats. The key of a local program
   belongs to its address. Local addresses must be `127.0.0.1` or `[::1]`, and redirections are not followed.
-- **Plain requests, not an SDK.** All providers but Claude share the form of chat completions. One small reader with firm limits
-  serves both forms with the HTTP client that the network test already uses. The `anthropic` crate would add a second one.
+- **Plain requests, not an SDK.** All providers but Claude share the form of chat completions, into which Ollama's own is
+  turned. One small reader with firm limits serves both forms with the HTTP client that the network test already uses. The `anthropic` crate would add a second one.
 - **A conversation only grows.** Claude checks that nothing before its thinking changed. So instructions, tools and earlier messages
   stay as sent, and the local time is part of each question. When that is impossible, such as after a stopped answer or
   another provider, the chat goes on from its plain questions and answers.
@@ -37,3 +37,10 @@ MCP server whose tools have limits, checks and privacy rules.
   another model automatically; the panel says so.
 - On Linux, keys need a running Secret Service, such as GNOME Keyring or KWallet.
 - Local models get 14 tools instead of all, because their context is short.
+- Since 29 December 2026 Ollama is asked through its own chat API, for a context of 16,384 tokens. By itself it takes 4,096 on
+  a graphics card with less than about 24 GB, and through chat completions a program cannot change that. The instructions
+  and tools need 3,300 tokens, and one list of processes 3,600. So Ollama dropped the question without an error, and none
+  of four questions was answered. Its messages are turned into the form of chat completions and back, so the rest of the
+  app knows one form. Ollama loads a model again when another program uses it with another context.
+- Since the same day the model gets and gives times as local ones with their offset, such as `2026-01-31T08:30:00-06:00`. A
+  local model that had to convert them was often wrong by hours. The MCP server itself still returns universal time.

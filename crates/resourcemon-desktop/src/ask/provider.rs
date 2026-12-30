@@ -1,5 +1,6 @@
-//! The services and local programs that Ask AI talks to, and the two forms in which they do: the Messages API of Claude,
-//! and chat completions, which all others share.
+//! The services and local programs that Ask AI talks to, and the forms in which they do: the Messages API of Claude, and
+//! chat completions for all others. Ollama's own form is turned into those, because only there can a program choose how
+//! much of a chat the model reads.
 
 use std::{
     collections::BTreeMap,
@@ -30,6 +31,8 @@ const MAX_STREAM: u64 = 8 << 20;
 const MAX_TEXT: usize = 64 << 10;
 const MAX_CALLS: usize = 32;
 const MAX_MODELS: usize = 512;
+/// Tokens that a model in Ollama reads. By itself it takes 4096 on most computers, which the first reading overflows.
+const CONTEXT: u32 = 16_384;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -71,6 +74,15 @@ impl Provider {
             Self::Jan => "Jan",
             Self::Unsloth => "Unsloth Desktop",
             Self::LlamaCpp => "llama.cpp",
+        }
+    }
+
+    /// Bytes of a chat that fit beside the instructions and the tools, with room for an answer. Readings have about two
+    /// bytes for each token.
+    pub fn room(self) -> usize {
+        match self {
+            Self::Ollama => 24 << 10,
+            _ => usize::MAX,
         }
     }
 
@@ -239,7 +251,8 @@ impl Client {
             } else {
                 http::local(LIMIT)
             },
-            without_usage: false,
+            // Ollama always tells it.
+            without_usage: provider == Provider::Ollama,
             without_tools: false,
         }
     }
@@ -316,6 +329,9 @@ impl Client {
         let reason = reason["message"].as_str().or(reason.as_str());
         let reason: String = reason.unwrap_or_default().chars().take(300).collect();
         let problem = match status {
+            400 if !self.provider.is_cloud() && reason.contains("context size") => {
+                tr("The chat is too long for this model. Start a new one, or ask for less.").into()
+            }
             401 | 403 => tf!("{name} did not accept the API key.", name),
             404 => tf!("{name} does not know this model or address.", name),
             429 => tf!("{name} allows no more requests now. Try again later.", name),
@@ -330,7 +346,9 @@ impl Client {
     }
 
     fn body(&self, frame: &Frame<'_>, messages: &[Value], may_call: bool) -> Value {
-        let tools = if self.without_tools { &[] } else { frame.tools };
+        // Ollama has no other way to forbid calls.
+        let none = self.without_tools || (self.provider == Provider::Ollama && !may_call);
+        let tools = if none { &[] } else { frame.tools };
         let mut body = json!({ "model": self.model, "stream": true });
         if self.provider == Provider::Claude {
             body["max_tokens"] = json!(MAX_TOKENS);
@@ -341,6 +359,13 @@ impl Client {
         } else {
             let system = json!({ "role": "system", "content": frame.system });
             body["messages"] = std::iter::once(&system).chain(messages).cloned().collect();
+            if self.provider == Provider::Ollama {
+                body["messages"] = to_ollama(&body["messages"]);
+                body["options"] = json!({ "num_ctx": CONTEXT });
+                // Otherwise it silently drops the oldest part of a long chat, even the question.
+                body["truncate"] = json!(false);
+                body["shift"] = json!(false);
+            }
             if !self.without_usage {
                 body["stream_options"] = json!({ "include_usage": true });
             }
@@ -380,11 +405,12 @@ impl Client {
         stop: &AtomicBool,
         on_text: &mut dyn FnMut(&str),
     ) -> Result<Reply, String> {
-        let path = match self.provider {
-            Provider::Claude => "messages",
-            _ => "chat/completions",
+        let address = &self.address;
+        let address = match self.provider {
+            Provider::Claude => format!("{address}/messages"),
+            Provider::Ollama => format!("{}/api/chat", address.trim_end_matches("/v1")),
+            _ => format!("{address}/chat/completions"),
         };
-        let address = format!("{}/{path}", self.address);
         let response = loop {
             let mut request = self.agent.post(&address);
             for (name, value) in self.headers() {
@@ -414,7 +440,7 @@ impl Client {
             }
         };
         let stream = response.into_body().into_reader();
-        read(self.provider == Provider::Claude, stream, stop, on_text)
+        read(self.provider, stream, stop, on_text)
             .map_err(|problem| format!("{}: {problem}", self.provider.name()))
     }
 }
@@ -436,8 +462,50 @@ struct Parts {
 const EARLY: &str = mark("the answer ended early. Try again.");
 const INVALID: &str = mark("the answer cannot be read.");
 
+/// Messages in the form of chat completions, as Ollama wants them.
+fn to_ollama(messages: &Value) -> Value {
+    let mut messages = messages.clone();
+    let mut names = BTreeMap::new();
+    for message in messages.as_array_mut().into_iter().flatten() {
+        for call in message["tool_calls"].as_array_mut().into_iter().flatten() {
+            let arguments = call["function"]["arguments"].as_str().unwrap_or("{}");
+            call["function"]["arguments"] = serde_json::from_str(arguments).unwrap_or(json!({}));
+            names.insert(call["id"].to_string(), call["function"]["name"].clone());
+        }
+        if let Some(name) = names.get(&message["tool_call_id"].to_string()) {
+            message["tool_name"] = name.clone();
+        }
+    }
+    messages
+}
+
+/// A part of Ollama's answer in the form of chat completions.
+fn from_ollama(event: &Value) -> Value {
+    let message = &event["message"];
+    let calls = message["tool_calls"].as_array().into_iter().flatten();
+    let calls = calls.map(|call| {
+        let (name, arguments) = (&call["function"]["name"], &call["function"]["arguments"]);
+        // Older versions send no id. Each call comes whole.
+        let id = call["id"].as_str().filter(|id| !id.is_empty());
+        let arguments = (!arguments.is_null()).then(|| arguments.to_string());
+        json!({ "id": id.or(name.as_str()), "function": { "name": name, "arguments": arguments } })
+    });
+    let calls: Vec<Value> = calls.collect();
+    let reason = (event["done"] == true).then(|| event["done_reason"].as_str().unwrap_or("stop"));
+    json!({
+        "choices": [{
+            "delta": { "content": message["content"], "tool_calls": calls },
+            "finish_reason": reason,
+        }],
+        "usage": {
+            "prompt_tokens": event["prompt_eval_count"],
+            "completion_tokens": event["eval_count"],
+        },
+    })
+}
+
 fn read(
-    claude: bool,
+    provider: Provider,
     stream: impl Read,
     stop: &AtomicBool,
     on_text: &mut dyn FnMut(&str),
@@ -454,7 +522,13 @@ fn read(
         if read.map_err(|error| tf!("the connection broke: {error}", error))? == 0 {
             break;
         }
-        let Some(data) = line.trim_ascii().strip_prefix(b"data:") else {
+        // Ollama sends plain lines of JSON.
+        let data = line.trim_ascii();
+        let data = match provider {
+            Provider::Ollama => Some(data).filter(|data| !data.is_empty()),
+            _ => data.strip_prefix(b"data:"),
+        };
+        let Some(data) = data else {
             continue;
         };
         if data.trim_ascii() == b"[DONE]" {
@@ -474,10 +548,13 @@ fn read(
             let reason: String = reason.unwrap_or(tr("an error")).chars().take(300).collect();
             return Err(reason);
         }
-        let text = if claude {
-            parts.claude(&event)?
-        } else {
-            parts.completion(&event)?
+        let event = match provider {
+            Provider::Ollama => from_ollama(&event),
+            _ => event,
+        };
+        let text = match provider {
+            Provider::Claude => parts.claude(&event)?,
+            _ => parts.completion(&event)?,
         };
         if let Some(text) = text.filter(|text| !text.is_empty()) {
             on_text(text);
@@ -488,10 +565,9 @@ fn read(
             }
         }
     }
-    if claude {
-        parts.claude_reply()
-    } else {
-        parts.completion_reply()
+    match provider {
+        Provider::Claude => parts.claude_reply(),
+        _ => parts.completion_reply(),
     }
 }
 
@@ -700,10 +776,10 @@ pub mod tests {
         lines.collect()
     }
 
-    fn reply(claude: bool, text: &str) -> Result<(Reply, String), String> {
+    fn reply(provider: Provider, text: &str) -> Result<(Reply, String), String> {
         let mut shown = String::new();
         let stop = AtomicBool::new(false);
-        let reply = read(claude, text.as_bytes(), &stop, &mut |text| shown += text)?;
+        let reply = read(provider, text.as_bytes(), &stop, &mut |text| shown += text)?;
         Ok((reply, shown))
     }
 
@@ -799,7 +875,8 @@ pub mod tests {
 
     #[test]
     fn a_turn_of_claude_goes_back_as_it_came() {
-        let (reply, shown) = reply(true, &claude_call("look", r#"{"limit": 3}"#)).unwrap();
+        let (reply, shown) =
+            reply(Provider::Claude, &claude_call("look", r#"{"limit": 3}"#)).unwrap();
         assert_eq!(shown, "Let me look.");
         assert_eq!(reply.end, End::Calls);
         assert_eq!(
@@ -821,17 +898,28 @@ pub mod tests {
     #[test]
     fn unfinished_and_failed_answers_are_told_apart() {
         let whole = claude_text("Hi", "end_turn");
-        assert_eq!(reply(true, &whole).unwrap().0.end, End::Answered);
+        assert_eq!(
+            reply(Provider::Claude, &whole).unwrap().0.end,
+            End::Answered
+        );
         let half = &whole[..whole.find("message_stop").unwrap() - 40];
-        assert!(reply(true, half).unwrap_err().contains("early"));
+        assert!(reply(Provider::Claude, half).unwrap_err().contains("early"));
         for (reason, end) in [("max_tokens", End::Cut), ("refusal", End::Refused)] {
-            assert_eq!(reply(true, &claude_text("", reason)).unwrap().0.end, end);
+            assert_eq!(
+                reply(Provider::Claude, &claude_text("", reason))
+                    .unwrap()
+                    .0
+                    .end,
+                end
+            );
         }
         let error = stream(&[json!({ "type": "error", "error": { "message": "Overloaded" } })]);
-        assert_eq!(reply(true, &error).unwrap_err(), "Overloaded");
-        let (broken, _) = reply(true, &claude_call("look", "{nonsense")).unwrap();
+        assert_eq!(reply(Provider::Claude, &error).unwrap_err(), "Overloaded");
+        let (broken, _) = reply(Provider::Claude, &claude_call("look", "{nonsense")).unwrap();
         assert_eq!(broken.calls[0].arguments, None);
-        assert!(reply(true, "data: {").is_err());
+        assert!(reply(Provider::Claude, "data: {").is_err());
+        let half = "{\"message\":{\"content\":\"H\"},\"done\":false}\n{\"mess";
+        assert!(reply(Provider::Ollama, half).unwrap_err().contains("early"));
     }
 
     #[test]
@@ -850,7 +938,7 @@ pub mod tests {
             json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] }),
             json!({ "choices": [], "usage": { "prompt_tokens": 4, "completion_tokens": 2 } }),
         ]);
-        let (reply, shown) = reply(false, &format!("{events}data: [DONE]\n")).unwrap();
+        let (reply, shown) = reply(Provider::Jan, &format!("{events}data: [DONE]\n")).unwrap();
         assert_eq!((shown.as_str(), reply.end), ("One moment", End::Calls));
         assert_eq!(reply.calls.len(), 2);
         assert_eq!(reply.calls[0].arguments, Some(json!({ "p": 1 })));
@@ -864,6 +952,80 @@ pub mod tests {
                 input: 4,
                 output: 2
             })
+        );
+    }
+
+    #[test]
+    fn ollama_reads_a_long_chat_and_never_cuts_it_silently() {
+        let lines = |events: &[Value]| events.iter().map(|event| format!("{event}\n")).collect();
+        let call = |name: &str, arguments: Value| json!({ "function": { "index": 0, "name": name, "arguments": arguments } });
+        let calls = [
+            call("look", json!({ "limit": 3 })),
+            call("look_back", json!({})),
+        ];
+        let reads: String = lines(&[
+            json!({ "message": { "content": "", "thinking": "Hm" }, "done": false }),
+            json!({ "message": { "content": "One moment" }, "done": false }),
+            json!({ "message": { "content": "", "tool_calls": calls }, "done": false }),
+            json!({ "message": { "content": "" }, "done": true, "done_reason": "stop", "prompt_eval_count": 4, "eval_count": 2 }),
+        ]);
+        let says: String = lines(&[
+            json!({ "message": { "content": "Hi" }, "done": true, "done_reason": "stop" }),
+        ]);
+        let long = r#"{"error":"request (3016 tokens) exceeds the available context size (2048 tokens), try increasing it"}"#;
+        let (address, serving) = serve(vec![(200, reads), (200, says), (400, long.into())]);
+        let mut client = client(Provider::Ollama, address, None);
+        let tools = [Tool {
+            name: "look".into(),
+            description: "Looks.".into(),
+            schema: json!({ "type": "object" }),
+        }];
+        let frame = Frame {
+            system: "Be brief.",
+            tools: &tools,
+        };
+        let mut messages = vec![json!({ "role": "user", "content": "Hello" })];
+        let stop = AtomicBool::new(false);
+        let mut ask = |messages: &[Value], may_call| {
+            client.ask(&frame, messages, may_call, &stop, &mut |_| {})
+        };
+        let reply = ask(&messages, true).unwrap();
+        assert_eq!(reply.end, End::Calls);
+        let tokens = Tokens {
+            input: 4,
+            output: 2,
+        };
+        assert_eq!(reply.tokens, Some(tokens));
+        assert_eq!(reply.message["content"], "One moment");
+        assert_eq!(reply.calls.len(), 2);
+        assert_eq!(reply.calls[0].arguments, Some(json!({ "limit": 3 })));
+        let done = reply
+            .calls
+            .iter()
+            .map(|call| (call.id.clone(), Ok("7".into())));
+        let done: Vec<_> = done.collect();
+        messages.push(reply.message);
+        messages.extend(results(Provider::Ollama, &done));
+        assert_eq!(ask(&messages, false).unwrap().message["content"], "Hi");
+        let problem = ask(&messages, true).unwrap_err();
+        assert!(problem.starts_with("The chat is too long"), "{problem}");
+        let requests = serving.join().unwrap();
+        assert!(requests[0].0.starts_with("post /api/chat "));
+        let (first, second) = (&requests[0].1, &requests[1].1);
+        assert_eq!(first["options"]["num_ctx"], CONTEXT);
+        assert_eq!(
+            (&first["truncate"], &first["shift"]),
+            (&json!(false), &json!(false))
+        );
+        assert!(first.get("tools").is_some() && second.get("tools").is_none());
+        let sent = &second["messages"];
+        assert_eq!(
+            sent[2]["tool_calls"][0]["function"]["arguments"],
+            json!({ "limit": 3 })
+        );
+        assert_eq!(
+            (&sent[3]["tool_name"], &sent[4]["tool_name"]),
+            (&json!("look"), &json!("look_back"))
         );
     }
 
@@ -909,7 +1071,7 @@ pub mod tests {
             (200, answer.into()),
             refusal("the context is too small"),
         ]);
-        let mut client = client(Provider::Ollama, address, None);
+        let mut client = client(Provider::LlamaCpp, address, None);
         let tools = [Tool {
             name: "look".into(),
             description: "Looks.".into(),

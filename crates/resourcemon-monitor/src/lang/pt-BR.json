@@ -1397,6 +1397,7 @@
   "that moment": "aquele momento",
   "the answer cannot be read.": "não é possível ler a resposta.",
   "the answer ended early. Try again.": "a resposta terminou antes da hora. Tente novamente.",
+  "The chat is too long for this model. Start a new one, or ask for less.": "A conversa é longa demais para este modelo. Comece uma nova ou peça menos.",
   "the connection broke: {error}": "a conexão foi interrompida: {error}",
   "the file is too large": "o arquivo é muito grande",
   "the trends could not be read": "não foi possível ler as tendências",

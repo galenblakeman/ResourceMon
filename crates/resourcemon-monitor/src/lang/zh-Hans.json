@@ -1397,6 +1397,7 @@
   "that moment": "该时刻",
   "the answer cannot be read.": "无法读取回答。",
   "the answer ended early. Try again.": "回答提前结束。请重试。",
+  "The chat is too long for this model. Start a new one, or ask for less.": "对话对此模型来说太长。请开始新的对话，或缩小提问范围。",
   "the connection broke: {error}": "连接中断：{error}",
   "the file is too large": "文件过大",
   "the trends could not be read": "无法读取趋势",

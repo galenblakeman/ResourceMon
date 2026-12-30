@@ -62,6 +62,12 @@ pub fn utc(time: SystemTime) -> String {
     Timestamp::try_from(time).map_or_else(|_| String::new(), |time| format!("{time:.3}"))
 }
 
+/// The same moment in local time and with its offset, if this is a universal time.
+pub fn with_offset(utc: &str) -> Option<String> {
+    let time = utc.strip_suffix('Z').and_then(|_| from_utc(utc).ok())?;
+    Some(local(time, "%Y-%m-%dT%H:%M:%S%:z"))
+}
+
 /// A time as other programs write it, such as `2026-01-31T08:30:00Z`.
 pub fn from_utc(text: &str) -> Result<SystemTime, String> {
     let time = text.trim().parse::<Timestamp>();

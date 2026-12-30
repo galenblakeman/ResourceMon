@@ -1397,6 +1397,7 @@
   "that moment": "해당 시점",
   "the answer cannot be read.": "답변을 읽을 수 없습니다.",
   "the answer ended early. Try again.": "답변이 일찍 끝났습니다. 다시 시도하세요.",
+  "The chat is too long for this model. Start a new one, or ask for less.": "대화가 이 모델에는 너무 깁니다. 새 대화를 시작하거나 더 적은 내용을 요청하세요.",
   "the connection broke: {error}": "연결이 끊어졌습니다: {error}",
   "the file is too large": "파일이 너무 큽니다",
   "the trends could not be read": "추세를 읽을 수 없습니다",

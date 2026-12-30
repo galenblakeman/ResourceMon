@@ -20,6 +20,8 @@ const PATIENCE: Duration = Duration::from_secs(90);
 const LOOK: Duration = Duration::from_millis(200);
 /// More is slow to send, costly, and too much for many models.
 const MAX_RESULT: usize = 48 << 10;
+pub const TOO_MUCH: &str =
+    "That is too much for one answer. Ask for fewer with limit, filter or a shorter time.";
 /// Small models get lost among all of them, and their context is short.
 const FEW: [&str; 14] = [
     "get_system_snapshot",
@@ -171,10 +173,7 @@ impl Tools {
         let params = json!({ "name": name, "arguments": arguments });
         let text = said(&self.request("tools/call", params)?)?;
         if text.len() > MAX_RESULT {
-            return Err(
-                "That is too much for one answer. Ask for fewer with limit, filter or a shorter time."
-                    .into(),
-            );
+            return Err(TOO_MUCH.into());
         }
         Ok(text)
     }

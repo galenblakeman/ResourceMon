@@ -76,7 +76,7 @@ impl Chat {
     }
 
     /// The answered questions as plain messages, which every provider understands. The newest, if there are many.
-    pub fn retold(&self) -> Vec<Value> {
+    pub fn retold(&self, room: usize) -> Vec<Value> {
         let mut messages = Vec::new();
         let mut length = 0;
         for turn in self.turns.iter().rev() {
@@ -84,7 +84,7 @@ impl Chat {
                 continue;
             }
             length += turn.question.len() + turn.answer.len();
-            if length > MAX_RETOLD {
+            if length > room.min(MAX_RETOLD) {
                 break;
             }
             messages.push(json!({ "role": "assistant", "content": turn.answer }));
@@ -408,11 +408,13 @@ mod tests {
 
     #[test]
     fn retelling_leaves_out_what_was_not_answered() {
-        let retold = chat(1, &["A", "", "B"]).retold();
+        let retold = chat(1, &["A", "", "B"]).retold(usize::MAX);
         let roles: Vec<_> = retold.iter().map(|message| &message["role"]).collect();
         assert_eq!(roles, ["user", "assistant", "user", "assistant"]);
         assert_eq!(retold[3]["content"], "B");
         let long = "x".repeat(MAX_RETOLD / 2);
-        assert_eq!(chat(1, &[&long, &long, &long]).retold().len(), 2);
+        let long = chat(1, &[&long, &long, &long]);
+        assert_eq!(long.retold(usize::MAX).len(), 2);
+        assert_eq!(long.retold(100).len(), 0);
     }
 }

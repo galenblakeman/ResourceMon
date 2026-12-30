@@ -187,6 +187,8 @@ fn memory(sample: &SystemSample) -> Value {
         "total_bytes": memory.total,
         "used_bytes": memory.used,
         "available_bytes": memory.available,
+        "total_gib": number(Some(memory.total as f64 / 1_073_741_824.0)),
+        "available_gib": number(Some(memory.available as f64 / 1_073_741_824.0)),
         "used_percent": number(memory.used_percent()),
         "swap_total_bytes": memory.swap_total,
         "swap_used_bytes": memory.swap_used,
@@ -214,6 +216,7 @@ fn disk(disk: &DiskSample) -> Value {
         "active_percent": number(disk.active),
         "read_bytes_per_second": number(disk.read),
         "write_bytes_per_second": number(disk.write),
+        "combined_bytes_per_second": number(disk.read.zip(disk.write).map(|(read, write)| read + write)),
         "response_milliseconds": number(disk.response_ms),
         "queue_length": number(disk.queue),
         "temperature_celsius": number(disk.temperature),
@@ -797,6 +800,108 @@ pub fn peak_at(history: &History, devices: &Devices, measure: usize) -> Option<f
     peak(history.samples(), devices, measure).map(|(sample, _)| sample.elapsed)
 }
 
+/// One retained sample. Group totals and individual CPU readings have different scopes.
+pub fn observation(sample: &SystemSample, measure: usize) -> Value {
+    let leaders = sample.apps.cpu_processes.as_deref().map(|processes| {
+        processes
+            .iter()
+            .map(|process| {
+                json!({
+                    "name": name(&process.name),
+                    "pid": process.key.pid,
+                    "start_token": process.key.started.to_string(),
+                    "cpu_percent": number(Some(process.percent)),
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+    let mut programs: Vec<_> = sample
+        .apps
+        .top
+        .iter()
+        .filter_map(|app| Some((app, app.value(SortKey::Cpu)?)))
+        .collect();
+    programs.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let programs = programs
+        .into_iter()
+        .take(5)
+        .map(|(app, cpu)| {
+            json!({
+                "name": name(&app.name),
+                "process_count": app.processes,
+                "cpu_percent_combined": number(Some(cpu)),
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "metric": MEASURES[measure].0,
+        "at_utc": utc(sample.time),
+        "cpu_percent": number(sample.cpu.total),
+        "memory_used_percent": number(sample.memory.used_percent()),
+        "disks": sample.disks.iter().map(disk).collect::<Vec<_>>(),
+        "networks": sample.networks.iter().map(network).collect::<Vec<_>>(),
+        "gpus": sample.gpus.iter().map(gpu).collect::<Vec<_>>(),
+        "cpu_process_leaders": leaders,
+        "cpu_program_groups": programs,
+        "note": "A bounded list of the busiest measured processes and executable groups. Absence from either list does not prove absence from the computer.",
+    })
+}
+
+/// Exact statistics with a bounded chart covering the same range.
+pub fn history_overview(
+    history: &History,
+    devices: &Devices,
+    measure: usize,
+    (from, to): (f64, f64),
+) -> Value {
+    let mut value = self::history(
+        history,
+        devices,
+        measure,
+        (from, to),
+        Page {
+            limit: 0,
+            offset: 0,
+            top: 0,
+        },
+        "",
+    );
+    if let Some(object) = value.as_object_mut() {
+        object.remove("next_offset");
+    }
+    let read = |sample: &SystemSample| measures::value(devices, sample, measure);
+    value["peak_sample"] = peak(history.between(from, to), devices, measure)
+        .map_or(Value::Null, |(sample, _)| observation(sample, measure));
+    let runs = history.runs(from, to, (to - from) / 45.0, read);
+    let points = runs.iter().enumerate().flat_map(|(run, points)| {
+        points
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, [elapsed, value])| {
+                (*elapsed >= from && *elapsed <= to).then_some((
+                    run > 0 && index == 0,
+                    *elapsed,
+                    *value,
+                ))
+            })
+    });
+    // Frequent gaps can defeat thinning. Keep the range endpoints by striding across the runs.
+    let count = points.clone().count();
+    let step = count.div_ceil(119).max(1);
+    value["points"] = points
+        .enumerate()
+        .filter(|(index, _)| index % step == 0 || index + 1 == count)
+        .map(|(_, (after_gap, elapsed, value))| {
+            json!({
+                "timestamp_utc": utc(history.nearest(elapsed).and_then(|sample| sample.time)),
+                "value": number(Some(value)),
+                "after_gap": after_gap || step > 1,
+            })
+        })
+        .collect();
+    value
+}
+
 /// How many programs that match are told for each sample, unless more are asked for.
 const FOLLOWED: usize = 3;
 
@@ -872,6 +977,7 @@ pub fn history(
         "metric": metric,
         "label": measures::name(devices, resource, part),
         "programs_ranked_by": ranked_by(key),
+        "program_scope": "Executable groups. Started and ended are process events, not measurements of their CPU usage.",
         "first_utc": utc(samples().next().and_then(|sample| sample.time)),
         "last_utc": utc(samples().last().and_then(|sample| sample.time)),
         "average": number(Some(average)),

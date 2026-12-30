@@ -952,6 +952,30 @@ impl App {
             return true;
         }
         let path = self.store.path().map(Path::to_owned);
+        let processes = self.readings.processes.as_deref().unwrap_or_default();
+        let selection = if self.store.settings.activity == Tab::Processes {
+            let name = self.process_page.selected_program();
+            match self.process_page.selected_key() {
+                Some(key) => serde_json::json!({
+                    "kind": "process",
+                    "name": name,
+                    "pid": key.pid,
+                    "start_token": key.started.to_string(),
+                    "running": self.readings.processes.as_ref()
+                        .map(|processes| processes.iter().any(|process| process.key == key)),
+                }),
+                None => name.map_or(
+                    serde_json::Value::Null,
+                    |name| serde_json::json!({ "kind": "program_group", "name": name }),
+                ),
+            }
+        } else {
+            serde_json::Value::Null
+        };
+        let desktop = serde_json::json!({
+            "resourcemon_desktop_pid": std::process::id(),
+            "selection": selection,
+        });
         let ask = &mut self.store.settings.ask;
         let before = ask.clone();
         let room = ui.available_width() - settings::MIN_WINDOW[0];
@@ -970,7 +994,8 @@ impl App {
             settings: path.as_deref(),
             history: &self.readings.history,
             devices: &self.devices,
-            processes: self.readings.processes.as_deref().unwrap_or_default(),
+            processes,
+            desktop,
             monitoring: &self.store.settings.monitoring,
             ask,
         };
@@ -998,6 +1023,28 @@ impl App {
                 self.process_page.look_for(&name, None, &[]);
                 // It would hide them.
                 self.ask.open = beside;
+            }
+            Some(Asked::Process(key)) => {
+                let process = self
+                    .readings
+                    .processes
+                    .as_deref()
+                    .unwrap_or_default()
+                    .iter()
+                    .find(|process| process.key == key)
+                    .cloned();
+                if let Some(process) = process {
+                    self.go(ui.ctx(), guide::Place::List(Tab::Processes));
+                    if !resourcemon_core::matches_name_or_pid(
+                        &process,
+                        &self.search.trim().to_lowercase(),
+                    ) {
+                        self.search.clear();
+                        self.process_page.set_filter("");
+                    }
+                    self.process_page.reveal_process(&process);
+                    self.ask.open = beside;
+                }
             }
             Some(Asked::Incident(file)) => {
                 if let Some(folder) = self.captures.folder.clone() {

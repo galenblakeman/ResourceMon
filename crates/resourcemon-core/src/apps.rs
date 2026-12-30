@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::{ProcessSample, SortKey, Usage};
+use crate::{ProcessKey, ProcessSample, SortKey, Usage};
 
 /// How many programs a sample keeps for each reading. The rest are added up.
 const KEPT: usize = 8;
@@ -38,6 +38,16 @@ pub struct App {
 pub struct Apps {
     pub top: Box<[App]>,
     pub rest: Option<App>,
+    /// Individual CPU readings, independent of the grouped totals. Older samples have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_processes: Option<Box<[CpuProcess]>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CpuProcess {
+    pub name: Arc<str>,
+    pub key: ProcessKey,
+    pub percent: f32,
 }
 
 /// JSON has no "not a number", so unavailable readings are null there.
@@ -154,9 +164,34 @@ impl Apps {
                 rest.1 += members.len();
             }
         }
+        let mut cpu = Vec::with_capacity(KEPT + 1);
+        let mut has_cpu = false;
+        for process in processes {
+            let Some(percent) = process.usage.cpu.filter(|percent| percent.is_finite()) else {
+                continue;
+            };
+            has_cpu = true;
+            if percent > 0.0 {
+                let index = cpu.partition_point(|(_, before)| *before >= percent);
+                if index < KEPT {
+                    cpu.insert(index, (process, percent));
+                    cpu.truncate(KEPT);
+                }
+            }
+        }
+        let cpu_processes = has_cpu.then(|| {
+            cpu.into_iter()
+                .map(|(process, percent)| CpuProcess {
+                    name: process.name.clone(),
+                    key: process.key,
+                    percent,
+                })
+                .collect()
+        });
         Self {
             top: top.into(),
             rest: (rest.1 > 0).then(|| app(&rest.0, "".into(), rest.1)),
+            cpu_processes,
         }
     }
 }

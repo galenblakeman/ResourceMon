@@ -39,7 +39,9 @@ pub use model::{
 };
 pub use moments::{Moment, Moments};
 pub use probe::{MAX_TARGETS, ProbeOutcome, ProbeReading, Probes, is_target};
-pub use processes::{ProcessQuery, Row, Rows, SortKey, View, arrange, descendants};
+pub use processes::{
+    ProcessQuery, Row, Rows, SortKey, View, arrange, descendants, matches_name_or_pid,
+};
 pub use rates::RateTable;
 pub use reliability::{Event, EventKind, Events, Failure, LogState, Recurring};
 pub use rules::{Fired, MAX_PROGRAMS, Metric, Reading, Rule, Rules};

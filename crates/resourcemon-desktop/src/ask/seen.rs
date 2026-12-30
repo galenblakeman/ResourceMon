@@ -7,14 +7,14 @@ use eframe::egui::{
     Align, Align2, FontId, Label, Layout, Rect, RichText, Role, ScrollArea, Sense, Stroke,
     TextStyle, Ui, WidgetInfo, pos2, vec2,
 };
-use resourcemon_core::milliseconds;
+use resourcemon_core::{ProcessKey, milliseconds};
 use resourcemon_monitor::{
     format,
     measures::{self, MEASURES, time},
 };
 use serde_json::Value;
 
-use super::talk::Reading;
+use super::talk::{DESKTOP_CONTEXT, Reading};
 use crate::{
     lang::tr,
     resources::{Devices, Resource},
@@ -65,16 +65,22 @@ pub struct Seen {
     pub moment: Option<(i64, usize)>,
     /// Programs that the answer names, in its order.
     pub programs: Vec<String>,
+    /// The requested Processes action, with the lifetime verified again when used.
+    pub process: Option<(String, ProcessKey)>,
 }
 
 impl Seen {
     pub fn of(readings: &[Reading], answer: &str) -> Self {
         let mut charts: Vec<Chart> = Vec::new();
         let (mut moments, mut names) = (Vec::new(), BTreeSet::new());
+        let mut process = None;
         for reading in readings {
             let Ok(value) = serde_json::from_str::<Value>(&reading.result) else {
                 continue;
             };
+            if reading.tool == DESKTOP_CONTEXT && value["show_in_processes"] == true {
+                process = exact_process(&value["selection"]);
+            }
             // A summary has several measures.
             let one = std::slice::from_ref(&value);
             for part in value["metrics"].as_array().map_or(one, |all| all) {
@@ -129,8 +135,19 @@ impl Seen {
                 .into_iter()
                 .max_by_key(|(at, _)| answer.contains(&format::hour(time(*at)))),
             programs: named.into_iter().map(|(_, name)| name).collect(),
+            process,
         }
     }
+}
+
+fn exact_process(value: &Value) -> Option<(String, ProcessKey)> {
+    Some((
+        value["name"].as_str()?.into(),
+        ProcessKey {
+            pid: value["pid"].as_u64()?.try_into().ok()?,
+            started: value["start_token"].as_str()?.parse().ok()?,
+        },
+    ))
 }
 
 fn at(value: &Value) -> Option<i64> {

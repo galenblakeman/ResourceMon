@@ -52,6 +52,15 @@ pub fn answer(hardware: &Hardware, info: &SystemInfo, sample: &SystemSample) -> 
         });
         modules.collect::<Vec<_>>()
     });
+    let installed_bytes = hardware
+        .modules
+        .as_ref()
+        .filter(|modules| !modules.is_empty())
+        .and_then(|modules| {
+            modules
+                .iter()
+                .try_fold(0_u64, |total, module| total.checked_add(module.bytes?))
+        });
     let drives = hardware.drives.as_ref().map(|drives| {
         let drives = drives.iter().map(|drive| {
             let letters = drive.letters.iter().map(|letter| format!("{letter}:"));
@@ -96,6 +105,7 @@ pub fn answer(hardware: &Hardware, info: &SystemInfo, sample: &SystemSample) -> 
         "processors": processors,
         "motherboards": boards,
         "memory": {
+            "installed_bytes": installed_bytes,
             "usable_bytes": sample.memory.total,
             "slots": hardware.memory_slots,
             "modules": modules,

@@ -359,6 +359,11 @@ fn matches(process: &ProcessSample, query: &ProcessQuery, filter: &str) -> bool 
     if query.pinned_only && !query.pinned.contains(&process.name) {
         return false;
     }
+    matches_name_or_pid(process, filter)
+}
+
+/// Whether a process matches a trimmed, lowercase name or PID search.
+pub fn matches_name_or_pid(process: &ProcessSample, filter: &str) -> bool {
     filter.is_empty()
         || process.name.to_lowercase().contains(filter)
         || process.title().to_lowercase().contains(filter)

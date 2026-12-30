@@ -9,8 +9,10 @@ MCP server whose tools have limits, checks and privacy rules.
 
 ## Decision
 
-- **One set of tools.** The app runs the MCP server inside itself while a question is answered, and speaks MCP with it over
-  memory. The model gets the tools that only read, and one that records an incident, which first asks the user each time. What an agent may not see, Ask AI cannot see either.
+- **One set of readings.** The app runs the MCP server inside itself while a question is answered, and speaks MCP with it over
+  memory. The model gets read-only tools and one that records an incident, which first asks the user each time. A desktop-only
+  read can include the monitor's PID and the process selection captured at submission. Its Processes button checks both the PID
+  and the start token against the live list before selecting a row. This read follows the same sharing choices as telemetry.
 - **Off by default.** The user chooses among Claude, OpenAI, and five local programs: Ollama, LM Studio, Jan, Unsloth
   Desktop and llama.cpp.
 - **Readings are shown before they leave the computer.** With an online provider the user reviews each batch, unless they
@@ -47,3 +49,6 @@ MCP server whose tools have limits, checks and privacy rules.
   touched: the panel says what to do.
 - Since 29 December 2026 the model gets and gives times as local ones with their offset, such as `2026-01-31T08:30:00-06:00`. A
   local model that had to convert them was often wrong by hours. The MCP server itself still returns universal time.
+- Exact history reads retain millisecond precision. Each new sample can keep up to eight individual CPU leaders by executable
+  name, PID, start token and CPU percentage, alongside the existing executable totals. Earlier recordings report individual
+  measurements as unavailable. The recent-history tools can cover up to fifteen minutes of samples.

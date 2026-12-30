@@ -9,7 +9,7 @@ use eframe::egui::{
     self, Align, Button, Color32, Frame, Key, KeyboardShortcut, Label, Layout, Modifiers, Panel,
     RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, vec2,
 };
-use resourcemon_core::{History, ProcessSample, Rule, milliseconds};
+use resourcemon_core::{History, ProcessKey, ProcessSample, Rule, milliseconds};
 use resourcemon_monitor::{Monitoring, dates, format, measures};
 use serde_json::{Value, json};
 
@@ -44,7 +44,7 @@ const MAX_QUESTION: usize = 4_000;
 const MAX_SENT: usize = 400_000;
 const SEND: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::Enter);
 /// As far back as the tools look into the readings of the last minutes.
-const EARLIER: f64 = 300.0;
+const EARLIER: f64 = resourcemon_monitor::recent::REMEMBERED.as_secs() as f64;
 
 const SUGGESTIONS: [&str; 4] = [
     mark("Why is my computer slow right now?"),
@@ -60,6 +60,7 @@ pub enum Asked {
     /// A moment in milliseconds since 1970, and what was measured.
     History(i64, usize),
     Processes(String),
+    Process(ProcessKey),
     /// The file name of a recording.
     Incident(String),
 }
@@ -78,6 +79,8 @@ pub struct Around<'a> {
     pub devices: &'a Devices,
     /// Those that run now.
     pub processes: &'a [ProcessSample],
+    /// Selection in the currently visible tab, captured before the question is sent.
+    pub desktop: Value,
     /// With the rules that there are.
     pub monitoring: &'a Monitoring,
 }
@@ -333,6 +336,7 @@ impl AskPanel {
             messages,
             settings: around.settings.map(Into::into),
             earlier: earlier.cloned().collect(),
+            desktop: around.desktop.clone(),
         };
         self.talk = Some((same, Talk::start(ui.ctx(), question)));
     }
@@ -893,6 +897,14 @@ fn places(ui: &mut Ui, turn: &Turn, processes: &[ProcessSample]) -> Option<Asked
     if let Some(file) = incident {
         button(ui, tr("Open incident").into(), Asked::Incident(file.into()));
     }
+    if let Some((name, key)) = &seen.process {
+        if processes.iter().any(|process| process.key == *key) {
+            let name = format!("{name} ({})", key.pid);
+            let text = tf!("Show {name} in Processes", name);
+            button(ui, text, Asked::Process(*key));
+        }
+        return asked;
+    }
     let runs = |name: &&String| processes.iter().any(|process| *process.name == ***name);
     if let Some(name) = seen.programs.iter().find(runs) {
         let text = tf!("Show {name} in Processes", name);
@@ -992,6 +1004,7 @@ mod tests {
                             name: "busy.exe".into(),
                             ..Default::default()
                         }],
+                        desktop: Value::Null,
                         monitoring: &state.monitoring,
                     };
                     state.asked = state.panel.show(ui, around).or(state.asked.take());

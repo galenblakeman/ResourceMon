@@ -11,8 +11,8 @@ use std::{
 
 use live::{INTERVAL, Live};
 use resourcemon_core::{
-    Collector, Connections, Events, MAX_HISTORY_SAMPLES, ProcessKey, ProcessQuery, SortKey,
-    SystemSample, milliseconds,
+    Collector, Connections, Events, History, MAX_HISTORY_SAMPLES, ProcessKey, ProcessQuery,
+    SortKey, SystemSample, milliseconds,
 };
 use resourcemon_monitor::{
     Devices, Monitoring, captures,
@@ -322,8 +322,10 @@ struct SamplePerformance {
 struct PerformanceHistory {
     /// As in get_detailed_history. Default cpu
     metric: Option<String>,
-    /// How far back, 1 to 300, default 120
+    /// How far back, 1 to 900 seconds, default 120. Use the whole requested interval, even if some data is unavailable.
     seconds: Option<u32>,
+    /// True for a bounded chart across the entire interval and the exact peak sample. Default false (a page of raw points).
+    overview: Option<bool>,
     /// Where to go on, from next_offset
     offset: Option<usize>,
     /// 1 to 120 samples, default 120
@@ -333,6 +335,28 @@ struct PerformanceHistory {
     /// Only programs with this in their name, at least 3 for each sample. A sample keeps the eight busiest for each
     /// resource, so a program that is missing in it was not idle for sure
     program: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "schemars")]
+#[serde(deny_unknown_fields)]
+struct HistorySample {
+    /// The exact timestamp including milliseconds and UTC offset, as returned by a history tool.
+    at_utc: String,
+    /// What to highlight in History, as in get_detailed_history. Default cpu.
+    metric: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "schemars")]
+#[serde(deny_unknown_fields)]
+struct CompareRecent {
+    /// Seconds per interval, 1 to 450. The two intervals do not overlap.
+    seconds: u32,
+    /// End of the later interval. Default now.
+    end_utc: Option<String>,
+    /// As in get_detailed_history. Default cpu.
+    metric: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -754,15 +778,22 @@ where
         };
         let program = filter(asked.program.clone())?;
         let settings = self.monitoring();
+        let now = SystemTime::now();
         let value = self.live.recent(|recent| {
             let latest = recent.history.latest()?;
-            let now = latest.elapsed
-                + latest
-                    .time
-                    .map_or(0.0, |time| seconds_since(SystemTime::now(), time));
-            let range = (now - f64::from(seconds), f64::INFINITY);
+            let last = latest.elapsed + latest.time.map_or(0.0, |time| seconds_since(now, time));
+            let range = (last - f64::from(seconds), last);
             let devices = Devices::new(&settings, latest);
-            let value = report::history(&recent.history, &devices, measure, range, page, &program);
+            let mut value = if asked.overview == Some(true) && program.is_empty() {
+                report::history_overview(&recent.history, &devices, measure, range)
+            } else {
+                report::history(&recent.history, &devices, measure, range, page, &program)
+            };
+            value["requested_from_utc"] = json!(
+                now.checked_sub(Duration::from_secs(seconds.into()))
+                    .map(format::utc)
+            );
+            value["requested_to_utc"] = json!(format::utc(now));
             (value["observations"] != 0).then_some(value)
         });
         value.map(report::now).ok_or_else(|| {
@@ -770,6 +801,83 @@ where
              30 seconds after them. For earlier times use get_detailed_history or get_resource_trends."
                 .into()
         })
+    }
+
+    fn exact_history_sample(&self, asked: &HistorySample) -> Result<Value, String> {
+        let measure = measures::find(asked.metric.as_deref().unwrap_or("cpu"))?;
+        let at = format::from_utc(&asked.at_utc)?;
+        let now = SystemTime::now();
+        let find = |history: &History| {
+            history
+                .samples()
+                .find(|sample| {
+                    sample
+                        .time
+                        .is_some_and(|time| milliseconds(time) == milliseconds(at))
+                })
+                .map(|sample| report::observation(sample, measure))
+        };
+        if let Some(value) = self.live.recent(|recent| find(&recent.history)) {
+            return Ok(value);
+        }
+        if now
+            .duration_since(at)
+            .is_ok_and(|age| age <= Duration::from_secs(3600))
+            && let Ok((history, _)) = self.saved().and_then(|saved| saved.detail(at, now))
+            && let Some(value) = find(&history)
+        {
+            return Ok(value);
+        }
+        Ok(json!({
+            "requested_utc": format::utc(at),
+            "sample": null,
+            "note": "No exact observation was retained at that timestamp.",
+        }))
+    }
+
+    fn compare_recent(&self, asked: &CompareRecent) -> Result<Value, String> {
+        let measure = measures::find(asked.metric.as_deref().unwrap_or("cpu"))?;
+        let max = REMEMBERED.as_secs() as u32 / 2;
+        let seconds = within("seconds", Some(asked.seconds), 300, 1..=max)?;
+        let now = SystemTime::now();
+        let end = time_or(asked.end_utc.as_deref(), now)?;
+        let width = Duration::from_secs(seconds.into());
+        let split = end.checked_sub(width).ok_or("Invalid range.")?;
+        let start = split.checked_sub(width).ok_or("Invalid range.")?;
+        let settings = self.monitoring();
+        Ok(self.live.recent(|recent| {
+            let none = SystemSample::default();
+            let latest = recent.history.latest().unwrap_or(&none);
+            let devices = Devices::new(&settings, latest);
+            let relative = |time| latest.elapsed + latest.time.map_or(0.0, |last| seconds_since(time, last));
+            let interval = |from, to: SystemTime| {
+                let range = (relative(from), relative(to - Duration::from_millis(1)));
+                let page = Page { limit: 0, offset: 0, top: 0 };
+                let value = report::history(&recent.history, &devices, measure, range, page, "");
+                json!({
+                    "from_utc": format::utc(from),
+                    "to_utc_exclusive": format::utc(to),
+                    "first_sample_utc": value["first_utc"],
+                    "last_sample_utc": value["last_utc"],
+                    "average": value["average"],
+                    "peak": value["peak"],
+                    "peak_utc": value["peak_utc"],
+                    "observations": value["observations"],
+                })
+            };
+            let earlier = interval(start, split);
+            let later = interval(split, end);
+            let change = |key| Some(later[key].as_f64()? - earlier[key].as_f64()?);
+            json!({
+                "metric": MEASURES[measure].0,
+                "seconds_per_interval": seconds,
+                "earlier": earlier,
+                "later": later,
+                "later_minus_earlier_average": change("average"),
+                "later_minus_earlier_peak": change("peak"),
+                "note": "The average is over retained samples only. First and last sample times describe the available coverage.",
+            })
+        }))
     }
 
     async fn record(&self, asked: RecordIncident) -> Result<Value, String> {
@@ -1216,6 +1324,19 @@ where
         reply(self.recent_history(&asked.0))
     }
 
+    /// Gets one exact history observation, including simultaneous memory, named disks, network, GPU and CPU process
+    /// leaders when retained. Also makes this exact sample available to open in the desktop History view.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn get_history_sample(&self, asked: Parameters<HistorySample>) -> CallToolResult {
+        reply(self.exact_history_sample(&asked.0))
+    }
+
+    /// Compares two adjacent, non-overlapping recent windows, with the same metric and statistic for each.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn compare_recent_performance(&self, asked: Parameters<CompareRecent>) -> CallToolResult {
+        reply(self.compare_recent(&asked.0))
+    }
+
     /// The first tool for a computer that is slow, freezes or crashes. Tells which resources are at their limit now, or
     /// were at a time or in an incident, with the programs that used them most. For a past time also what the logs of
     /// Windows say about it, and for freeze and crash which apps failed and what else happened around the last time. Also
@@ -1487,6 +1608,85 @@ mod tests {
         next: u64,
     }
 
+    #[test]
+    fn investigation_keeps_the_exact_peak_and_disjoint_windows() {
+        let live = Live::new(|| Fake(0));
+        let end = SystemTime::now() - Duration::from_secs(5);
+        let end = measures::time(milliseconds(end));
+        let split = end - Duration::from_secs(300);
+        let peak_time = split - Duration::from_millis(217);
+        let live_process = |pid, percent| ProcessSample {
+            key: ProcessKey { pid, started: 123 },
+            name: "compiler".into(),
+            usage: resourcemon_core::Usage {
+                cpu: Some(percent),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut peak = SystemSample {
+            elapsed: 299.783,
+            time: Some(peak_time),
+            apps: resourcemon_core::Apps::new(&[live_process(7, 41.0), live_process(11, 39.0)]),
+            ..Default::default()
+        };
+        peak.cpu.total = Some(100.0);
+        let mut boundary = SystemSample {
+            elapsed: 300.0,
+            time: Some(split),
+            ..Default::default()
+        };
+        boundary.cpu.total = Some(10.0);
+        live.recent(|recent| {
+            recent.history.push(peak, INTERVAL);
+            recent.history.push(boundary, INTERVAL);
+        });
+        let server = Server::new(live, None, None);
+        let overview = server
+            .recent_history(&PerformanceHistory {
+                seconds: Some(600),
+                overview: Some(true),
+                metric: None,
+                offset: None,
+                limit: None,
+                top: None,
+                program: None,
+            })
+            .unwrap();
+        let at = format::utc(peak_time);
+        assert_eq!(overview["peak_utc"], at);
+        assert_eq!(overview["peak_sample"]["cpu_percent"], 100.0);
+        assert_eq!(overview["peak_sample"]["cpu_process_leaders"][0]["pid"], 7);
+        assert_eq!(
+            overview["peak_sample"]["cpu_program_groups"][0]["cpu_percent_combined"],
+            80.0
+        );
+        let sample = server
+            .exact_history_sample(&HistorySample {
+                at_utc: at,
+                metric: None,
+            })
+            .unwrap();
+        assert_eq!(overview["peak_sample"], sample);
+        let missing = server
+            .exact_history_sample(&HistorySample {
+                at_utc: format::utc(peak_time + Duration::from_millis(1)),
+                metric: None,
+            })
+            .unwrap();
+        assert!(missing.get("sample").unwrap().is_null());
+        let comparison = server
+            .compare_recent(&CompareRecent {
+                seconds: 300,
+                end_utc: Some(format::utc(end)),
+                metric: None,
+            })
+            .unwrap();
+        assert_eq!(comparison["earlier"]["observations"], 1);
+        assert_eq!(comparison["later"]["observations"], 1);
+        assert_eq!(comparison["later_minus_earlier_average"], -90.0);
+    }
+
     impl Client {
         async fn new(folder: &Path) -> Self {
             let (near, far) = tokio::io::duplex(1 << 20);
@@ -1562,7 +1762,7 @@ mod tests {
         let mut client = Client::new(folder.path()).await;
         let answer = client.ask("tools/list", json!({})).await;
         let tools = answer["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 31);
+        assert_eq!(tools.len(), 33);
         let writing = [
             "record_incident",
             "start_incident_watch",
@@ -1713,7 +1913,10 @@ mod tests {
                 "list_incident_bundles",
                 json!({ "folder": "\\\\server\\share" }),
             ),
-            ("get_performance_history", json!({ "seconds": 301 })),
+            (
+                "get_performance_history",
+                json!({ "seconds": REMEMBERED.as_secs() + 1 }),
+            ),
             ("sample_performance", json!({ "duration_seconds": 0 })),
             (
                 "sample_performance",

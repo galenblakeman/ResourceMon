@@ -473,12 +473,21 @@ impl ProcessPage {
         }
     }
 
-    #[cfg(test)]
     pub fn selected_key(&self) -> Option<ProcessKey> {
         match &self.selected {
             Some(Selected::Process(process)) => Some(process.key),
             _ => None,
         }
+    }
+
+    /// Selects the verified lifetime and keeps filters that still show it.
+    pub fn reveal_process(&mut self, process: &ProcessSample) {
+        self.query.view = View::Individual;
+        self.query.windowed_only &= process.windowed == Some(true);
+        self.query.pinned_only &= self.query.pinned.contains(&process.name);
+        self.selected = Some(Selected::Process(Box::new(process.clone())));
+        self.reveal = true;
+        self.invalidate();
     }
 
     pub fn show(&mut self, ui: &mut Ui, processes: Option<&[ProcessSample]>) {

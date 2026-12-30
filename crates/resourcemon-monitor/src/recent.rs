@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// The longest time that is remembered, and so the longest recording.
-pub const REMEMBERED: Duration = Duration::from_secs(300);
+pub const REMEMBERED: Duration = Duration::from_secs(900);
 /// Recordings in one folder. Someone should look at them before there are more.
 const MAX_RECORDINGS: usize = 1_000;
 

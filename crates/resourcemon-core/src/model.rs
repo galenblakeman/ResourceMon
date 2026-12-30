@@ -278,7 +278,7 @@ pub struct GpuSample {
 }
 
 /// Identifies one process lifetime. The start token stops a reused PID inheriting an earlier process's state.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ProcessKey {
     pub pid: u32,
     /// Opaque; units depend on the platform.

@@ -458,6 +458,11 @@ Decided by the owner on 24 December 2026:
   failed at 2 of 3, and llama.cpp filled the card and took 90 seconds for one. Unsloth Desktop chose 76,288 tokens for
   `Qwen3.5-9B` and answered all 14, but called a disk 30% full that was at 76%, so readings of disks now have that
   percentage. Jan was not tried.
+- The [Ask AI live regression checklist](../ASK-AI-LIVE-REGRESSION.md) covers 20 prompts in one conversation, including
+  follow-ups about the same CPU peak and checks for the charts and desktop actions. On 30 December 2026, a live
+  OpenAI `gpt-5.4-mini` run improved from 4 to 16 passes after adding exact observations, a longer recent-history
+  window, and verified desktop selection. The remaining failures were two memory-unit errors and two follow-ups
+  that chose the wrong observation.
 - **Hardware tests** ran on one PC: the processor and graphics adapter stayed at 100%, and the app still got a reading every
   second. Results were not compared with WinMon's side by side. On an M2 Pro and on a laptop with Linux the processor, memory,
   drive and network tests ran; the one for graphics is for Windows only.

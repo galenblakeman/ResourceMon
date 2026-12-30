@@ -688,9 +688,9 @@ impl Pace {
     /// Characters in a second.
     pub fn speed(self) -> f64 {
         match self {
-            Self::Slow => 30.0,
-            Self::Normal => 60.0,
-            Self::Fast => 120.0,
+            Self::Slow => 10.0,
+            Self::Normal => 30.0,
+            Self::Fast => 60.0,
         }
     }
 }

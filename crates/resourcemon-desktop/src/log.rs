@@ -1189,6 +1189,7 @@ mod tests {
         for entry in [Entry::AtOnce, Entry::Typed, Entry::Decoded] {
             let mut test = Test::new();
             test.options.entry = entry;
+            test.options.pace = crate::settings::Pace::Normal;
             test.see(21, Some(95.0), None);
             test.log.follow = true;
             let mut harness = drawn(test);
@@ -1355,6 +1356,7 @@ mod tests {
     fn a_new_line_is_typed_and_old_ones_are_there_at_once() {
         for moving in [true, false] {
             let mut test = Test::new();
+            test.options.pace = crate::settings::Pace::Normal;
             if !moving {
                 test.options.entry = Entry::AtOnce;
             }

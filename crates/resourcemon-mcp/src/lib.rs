@@ -1548,13 +1548,13 @@ where
     }
 }
 
-/// Answers one client until its input ends. `settings` is the settings file of the app, and `earlier` are readings of
-/// the last minutes, if there are any.
+/// Answers one client until its input ends. `settings` is the settings file of the app, `beside` the folder with the
+/// history of the background service, and `earlier` are readings of the last minutes, if there are any.
 pub async fn serve<C, F>(
     input: impl AsyncRead + Send + Unpin + 'static,
     output: impl AsyncWrite + Send + Unpin + 'static,
     create: F,
-    settings: Option<PathBuf>,
+    (settings, beside): (Option<PathBuf>, Option<PathBuf>),
     earlier: Vec<SystemSample>,
 ) -> Result<(), String>
 where
@@ -1567,7 +1567,7 @@ where
             recent.history.push(sample, INTERVAL);
         }
     });
-    let server = Server::new(live, settings, resourcemon_storage::background());
+    let server = Server::new(live, settings, beside);
     let transport = AsyncRwTransport::new(input, output).with_max_line_length(MAX_REQUEST);
     let service = server.serve(transport).await;
     let ended = service.map_err(|error| error.to_string())?.waiting().await;

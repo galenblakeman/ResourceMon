@@ -118,7 +118,8 @@ impl Tools {
         let (near, far) = tokio::io::duplex(64 << 10);
         let (input, output) = tokio::io::split(far);
         runtime.spawn(async move {
-            let served = resourcemon_mcp::serve(input, output, create, settings, earlier).await;
+            let places = (settings, crate::keeper::beside());
+            let served = resourcemon_mcp::serve(input, output, create, places, earlier).await;
             if let Err(error) = served {
                 tracing::warn!("Ask AI readings ended: {error}");
             }

@@ -8,6 +8,7 @@ use std::{
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
+    time::SystemTime,
 };
 
 use eframe::egui::Context;
@@ -241,6 +242,16 @@ impl Talk {
             allow,
             stop,
         }
+    }
+
+    /// Asks a real model about scripted readings.
+    #[cfg(test)]
+    pub fn about<C: Collector + 'static>(
+        client: Client,
+        create: impl Fn() -> C + Clone + Send + Sync + 'static,
+        question: Question,
+    ) -> Self {
+        Self::with(|| {}, move |thread| thread.answer(client, create, question))
     }
 
     /// One that says this and then ends.
@@ -607,6 +618,18 @@ fn completion(end: End, wrote: bool) -> Completion {
         End::Answered if wrote => Completion::Answered,
         End::Answered => Completion::Empty,
     }
+}
+
+/// A question as the model gets it, with what a local model may have lost of the chat. The time is not in the instructions,
+/// which must stay as they are.
+pub(super) fn asked(question: &str, now: SystemTime, known: Option<&Evidence>) -> Value {
+    let local = format::with_offset(&format::utc(now)).unwrap_or_default();
+    let known = known.and_then(Evidence::local_summary);
+    let known = known.map_or_else(String::new, |known| {
+        let known = local_times(&known);
+        format!("\n[Earlier measurement evidence: {known}]")
+    });
+    json!({ "role": "user", "content": format!("[Local time {local}]{known}\n\n{question}") })
 }
 
 /// Small models convert times wrongly, so they get them in local time.

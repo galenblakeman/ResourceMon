@@ -5885,6 +5885,46 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_brings_the_style_of_all_gauges() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        let look = |app: &App| (app.store.settings.gauges, app.store.settings.sync_gauges);
+        let (synced, own) = ((Gauges::Bowl, true), (Gauges::Needle, false));
+        let layouts = [synced, own].map(|(gauges, sync_gauges)| {
+            let settings = Settings {
+                gauges,
+                sync_gauges,
+                ..Default::default()
+            };
+            crate::layouts::SavedLayout::of(format!("{gauges:?}"), &settings)
+        });
+        // One from before layouts had the style.
+        let old = toml::from_str("name = \"Old\"").unwrap();
+        app.store.settings.layouts = layouts.into_iter().chain([old]).collect();
+        let text = toml::to_string(&app.store.settings).unwrap();
+        app.store.settings = toml::from_str(&text).unwrap();
+
+        app.open_preferences();
+        app.apply_saved(&ctx, 0);
+        assert_eq!(look(app), synced);
+        app.apply_saved(&ctx, 1);
+        assert_eq!(look(app), own);
+        app.apply_saved(&ctx, 2);
+        assert_eq!(look(app), own);
+        app.reset_layout(&ctx);
+        assert_eq!(look(app), (Gauges::Theme, true));
+        app.previous_layout(&ctx);
+        assert_eq!(look(app), own);
+        // Preferences that were open all the time do not take it back.
+        harness.run();
+        harness.get_by_label("Save").click();
+        harness.run();
+        assert_eq!(look(harness.state()), own);
+    }
+
+    #[test]
     fn a_layout_changes_the_view_from_the_menu() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.run();

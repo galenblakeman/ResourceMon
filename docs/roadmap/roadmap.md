@@ -108,6 +108,7 @@ View has "Save layout…", "Apply layout", "Manage layouts…" and "Reset layout
 Ctrl+9 apply the saved ones, and "Previous layout" goes back. [ADR 0016](../adr/0016-saved-layouts.md) says what a layout has.
 WinMon does not have this.
 
+- Since 30 December a layout also has the style of all gauges and "Sync gauges". Before, only the styles of single gauges were saved.
 - Looked at on Windows only, in English and in Dark. The menu of a Mac has the same items, but nobody has tried it there.
 - Nobody who speaks the other languages has read the new texts.
 

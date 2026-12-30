@@ -19,7 +19,7 @@ use crate::{
     pictures,
     preferences::choose_theme,
     resources::Resource,
-    settings::{Settings, Theme},
+    settings::{Gauges, Settings, Theme},
     tf, theme,
     widgets::{Draw, announced, chosen, drawn_button, expander, icon_button, told_to_close},
 };
@@ -44,6 +44,11 @@ pub const MAX_LAYOUTS: usize = KEYS.len();
 pub struct SavedLayout {
     pub name: String,
     pub gauges: Layout,
+    /// The style of all gauges, and whether they share it. Layouts from before they had these leave both as they are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gauge_style: Option<Gauges>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sync_gauges: Option<bool>,
     gauge_details: bool,
     window: [f32; 2],
     compact: bool,
@@ -68,7 +73,9 @@ pub struct SavedLayout {
 
 impl Default for SavedLayout {
     fn default() -> Self {
-        Self::of(String::new(), &Settings::default())
+        let mut layout = Self::of(String::new(), &Settings::default());
+        (layout.gauge_style, layout.sync_gauges) = (None, None);
+        layout
     }
 }
 
@@ -77,6 +84,8 @@ impl SavedLayout {
         Self {
             name,
             gauges: Layout::of(settings),
+            gauge_style: Some(settings.gauges),
+            sync_gauges: Some(settings.sync_gauges),
             gauge_details: settings.gauge_details,
             // Whole points, because a scaled screen gives a slightly different size back.
             window: settings.window.map(f32::round),
@@ -97,6 +106,7 @@ impl SavedLayout {
         }
     }
 
+    /// All but the theme and the style of all gauges, which Preferences has to follow.
     fn put(&self, settings: &mut Settings) {
         self.gauges.put(settings);
         settings.gauge_details = self.gauge_details;
@@ -309,14 +319,16 @@ impl App {
         self.end_tour();
         self.arranging = None;
         let mut before = SavedLayout::of(self.layouts.last.clone(), &self.store.settings);
+        let mut after = self.store.settings.clone();
         // First, as a theme can bring a chart, but that of the layout counts.
         if let Some(theme) = layout.theme {
             before.theme = Some(self.store.settings.theme);
-            let mut after = self.store.settings.clone();
             choose_theme(&mut after, theme, ctx.global_style().visuals.dark_mode);
-            if after != self.store.settings {
-                self.change_look(ctx, after);
-            }
+        }
+        after.gauges = layout.gauge_style.unwrap_or(after.gauges);
+        after.sync_gauges = layout.sync_gauges.unwrap_or(after.sync_gauges);
+        if after != self.store.settings {
+            self.change_look(ctx, after);
         }
         self.put_layout(&layout.gauges);
         let settings = &mut self.store.settings;

@@ -13,10 +13,11 @@ Apply, Manage and Reset Window Layout.
 The View menu has "Save layout…", "Apply layout", "Manage layouts…" and "Reset layout". `layouts.rs` has all of it.
 
 - **A layout is where things are and what is shown**: the gauges, the view, the size of the window, "Keep on top", the chart with
-  its resources and time, what is closed, and the open list. The gauges keep the styles of their own that they had. The order
+  its resources and time, what is closed, and the open list. The gauges keep the style that all of them had, "Sync gauges" and
+  the styles of their own. Layouts saved before 30 December 2026 lack the first two and leave them as they are. The order
   and filters of lists, the devices and all that is measured are not in it, so a layout never changes what the app records.
 - **The theme is in it only with "Include the theme"**, which is off at first. Most layouts are about places, but one for games can
-  want another look. The chart of the layout counts, not the one that the theme brings. A chart palette or gauge style that was
+  want another look. The chart of the layout counts, not the one that the theme brings. A chart palette that was
   chosen apart from the theme stays, as with any change of theme.
 - **It has no place for the window.** On another set of screens the window would be out of sight. A size larger than the screen is
   made smaller.

@@ -741,8 +741,8 @@ impl Default for LogOptions {
         Self {
             every: 10,
             hold: 5,
-            entry: Entry::Typed,
-            pace: Pace::Normal,
+            entry: Entry::Decoded,
+            pace: Pace::Slow,
             flash: true,
             afterglow: true,
             missing: true,

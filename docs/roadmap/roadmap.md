@@ -488,6 +488,14 @@ Decided by the owner on 24 December 2026:
   failed 1. The only model reply correctly reported missing old history and made an unsupported 90-day retention claim.
   The separate 302-case evaluation passed 38–40 of 100 development read choices and 30 of 66 held-out read choices.
   Direct routing handled three distinct benchmark cases. All three also passed before the change.
+  Local models now see tools suited to the current question. ResourceMon checks tool arguments before reading and
+  uses exact minute windows for longer trends. When a model stops without a usable reply, the turn keeps the recorded
+  values, any chart and the History or Processes actions that the readings support. The turn distinguishes an empty
+  reply, a provider or parsing error, rejected tool calls and unavailable readings.
+  A fresh live run with the same GGUF passed 19 prompts and failed prompt 15. The model again said the reading was
+  unavailable and added an unsupported 90-day retention claim.
+  In the 302-case evaluation, correct read choices rose to 57–59 of 100 on development and 42 of 66 on held-out.
+  Development answers based on supplied readings scored 60–64 of 71, and the held-out score stayed at 31 of 35.
 - **Hardware tests** ran on one PC: the processor and graphics adapter stayed at 100%, and the app still got a reading every
   second. Results were not compared with WinMon's side by side. On an M2 Pro and on a laptop with Linux the processor, memory,
   drive and network tests ran; the one for graphics is for Windows only.

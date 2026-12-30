@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ureq::{Body, http::Response};
 
-use super::{Connection, tools::Tool};
+use super::{Connection, diagnostics::Completion, tools::Tool};
 use crate::http;
 use crate::{
     lang::{mark, tr},
@@ -234,6 +234,28 @@ pub struct Reply {
     pub calls: Vec<Call>,
     pub tokens: Option<Tokens>,
     pub end: End,
+}
+
+#[derive(Debug)]
+pub(super) struct AskError {
+    pub completion: Completion,
+    pub message: String,
+}
+
+impl AskError {
+    fn provider(message: impl Into<String>) -> Self {
+        Self {
+            completion: Completion::ProviderError,
+            message: message.into(),
+        }
+    }
+
+    fn parser(message: impl Into<String>) -> Self {
+        Self {
+            completion: Completion::ParserError,
+            message: message.into(),
+        }
+    }
 }
 
 impl Client {
@@ -481,14 +503,14 @@ impl Client {
     }
 
     /// Sends the conversation, and shows the text of the answer to `on_text` as it comes.
-    pub fn ask(
+    pub(super) fn ask(
         &mut self,
         frame: &Frame<'_>,
         messages: &[Value],
         may_call: bool,
         stop: &AtomicBool,
         on_text: &mut dyn FnMut(&str),
-    ) -> Result<Reply, String> {
+    ) -> Result<Reply, AskError> {
         let address = &self.address;
         let address = match self.provider {
             Provider::Claude => format!("{address}/messages"),
@@ -520,12 +542,14 @@ impl Client {
                 {
                     self.without_tools = true;
                 }
-                checked => break checked?,
+                checked => break checked.map_err(AskError::provider)?,
             }
         };
         let stream = response.into_body().into_reader();
-        read(self.provider, stream, stop, on_text)
-            .map_err(|problem| format!("{}: {problem}", self.provider.name()))
+        read(self.provider, stream, stop, on_text).map_err(|mut problem| {
+            problem.message = format!("{}: {}", self.provider.name(), problem.message);
+            problem
+        })
     }
 }
 
@@ -604,7 +628,7 @@ fn read(
     stream: impl Read,
     stop: &AtomicBool,
     on_text: &mut dyn FnMut(&str),
-) -> Result<Reply, String> {
+) -> Result<Reply, AskError> {
     let mut stream = BufReader::new(stream.take(MAX_STREAM));
     let mut parts = Parts::default();
     let mut line = Vec::new();
@@ -612,9 +636,11 @@ fn read(
         line.clear();
         let read = stream.by_ref().take(MAX_LINE).read_until(b'\n', &mut line);
         if stop.load(Ordering::Relaxed) {
-            return Err("stopped.".into());
+            return Err(AskError::provider("stopped."));
         }
-        if read.map_err(|error| tf!("the connection broke: {error}", error))? == 0 {
+        if read.map_err(|error| AskError::provider(tf!("the connection broke: {error}", error)))?
+            == 0
+        {
             break;
         }
         // Ollama sends plain lines of JSON.
@@ -632,29 +658,30 @@ fn read(
         }
         let event: Value = serde_json::from_slice(data).map_err(|_| {
             // Half a line is all that came.
-            if line.ends_with(b"\n") {
+            AskError::parser(if line.ends_with(b"\n") {
                 INVALID
             } else {
                 EARLY
-            }
+            })
         })?;
         if let Some(error) = event.get("error").filter(|error| !error.is_null()) {
             let reason = error["message"].as_str().or(error.as_str());
             let reason: String = reason.unwrap_or(tr("an error")).chars().take(300).collect();
             // LM Studio says it only here.
-            return Err(match is_too_long(provider, &reason) {
+            return Err(AskError::provider(match is_too_long(provider, &reason) {
                 true => tr(TOO_LONG).into(),
                 false => reason,
-            });
+            }));
         }
         let event = match provider {
             Provider::Ollama => from_ollama(&event),
             _ => event,
         };
         let text = match provider {
-            Provider::Claude => parts.claude(&event)?,
-            _ => parts.completion(&event)?,
-        };
+            Provider::Claude => parts.claude(&event),
+            _ => parts.completion(&event),
+        }
+        .map_err(AskError::parser)?;
         if let Some(text) = text.filter(|text| !text.is_empty()) {
             on_text(text);
             parts.text += text;
@@ -668,6 +695,7 @@ fn read(
         Provider::Claude => parts.claude_reply(),
         _ => parts.completion_reply(),
     }
+    .map_err(AskError::parser)
 }
 
 impl Parts {
@@ -878,7 +906,8 @@ pub mod tests {
     fn reply(provider: Provider, text: &str) -> Result<(Reply, String), String> {
         let mut shown = String::new();
         let stop = AtomicBool::new(false);
-        let reply = read(provider, text.as_bytes(), &stop, &mut |text| shown += text)?;
+        let reply = read(provider, text.as_bytes(), &stop, &mut |text| shown += text)
+            .map_err(|error| error.message)?;
         Ok((reply, shown))
     }
 
@@ -1177,7 +1206,7 @@ pub mod tests {
         messages.push(reply.message);
         messages.extend(results(Provider::Ollama, &done));
         assert_eq!(ask(&messages, false).unwrap().message["content"], "Hi");
-        let problem = ask(&messages, true).unwrap_err();
+        let problem = ask(&messages, true).unwrap_err().message;
         assert!(problem.starts_with("The chat is too long"), "{problem}");
         let requests = serving.join().unwrap();
         assert!(requests[0].0.starts_with("post /api/chat "));
@@ -1260,7 +1289,7 @@ pub mod tests {
         assert!(client.without_tools);
         client.without_tools = false;
         let problem = client.ask(&frame, &messages, true, &stop, &mut |_| {});
-        assert!(problem.is_err_and(|problem| problem.contains("too small")));
+        assert!(problem.is_err_and(|problem| problem.message.contains("too small")));
         assert!(!client.without_tools, "the model may have tools");
         let requests = serving.join().unwrap();
         let has = |index: usize, field: &str| requests[index].1.get(field).is_some();

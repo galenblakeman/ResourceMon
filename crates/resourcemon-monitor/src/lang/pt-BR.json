@@ -1567,5 +1567,13 @@
   "Only the busiest measured processes were retained.": "Apenas os processos medidos mais ativos foram preservados.",
   "Change in average CPU": "Variação do uso médio da CPU",
   "Averages use retained samples only.": "As médias usam apenas as amostras preservadas.",
-  "Which two measurements should I compare?": "Quais duas medições devo comparar?"
+  "Which two measurements should I compare?": "Quais duas medições devo comparar?",
+  "The model provider could not complete the request.": "O provedor do modelo não conseguiu concluir a solicitação.",
+  "The model returned a reply ResourceMon could not read.": "O modelo retornou uma resposta que o ResourceMon não conseguiu ler.",
+  "Readings collected for this question": "Medições coletadas para esta pergunta",
+  "Newest detailed sample": "Amostra detalhada mais recente",
+  "First recorded trend": "Primeira tendência registrada",
+  "Last recorded trend": "Última tendência registrada",
+  "Rejected tool calls: {count}": "Chamadas de ferramenta rejeitadas: {count}",
+  "Unavailable readings: {count}": "Medições indisponíveis: {count}"
 }

@@ -1,6 +1,6 @@
 //! Deterministic reads and replies for explicit questions the desktop can answer from its own data.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use resourcemon_monitor::format;
 use serde_json::{Value, json};
@@ -173,8 +173,8 @@ impl Request {
                 if seconds <= 900 {
                     return Some(Self::Peak(seconds));
                 }
-                if seconds % 3600 == 0 && seconds <= 4 * 3600 {
-                    return Some(Self::Trend(seconds / 3600));
+                if seconds % 60 == 0 && seconds <= 240 * 60 {
+                    return Some(Self::Trend(seconds / 60));
                 }
             }
         }
@@ -260,10 +260,10 @@ impl Request {
                 }),
             )],
             Self::AtPeak(_) => vec![(INVESTIGATION_PEAK, json!({}))],
-            Self::Trend(hours) => vec![(
+            Self::Trend(minutes) => vec![(
                 TRENDS,
                 json!({
-                    "hours": hours, "metric": "cpu", "limit": hours * 60
+                    "minutes": minutes, "metric": "cpu", "limit": minutes
                 }),
             )],
             Self::Windows(seconds) => {
@@ -336,23 +336,81 @@ impl Request {
             Self::Selection { show, .. } => selection(get(DESKTOP_CONTEXT), *show),
             Self::Peak(_) => peak(get(HISTORY)),
             Self::AtPeak(request) => at_peak(request, get(INVESTIGATION_PEAK)),
-            Self::Trend(_) => {
-                let trend = get(TRENDS);
-                [
-                    range(&trend["from_utc"], &trend["to_utc"]),
-                    row(tr("Average"), &number(&trend["average"], "%")),
-                    row(tr("Peak utilization"), &number(&trend["peak"], "%")),
-                    row(tr("Coverage"), &number(&trend["coverage_percent"], "%")),
-                ]
-                .join("\n")
-            }
+            Self::Trend(_) => trend(get(TRENDS)),
             Self::Windows(_) => windows(get(COMPARE)),
             Self::Change => change(get(PREVIOUS_MEASUREMENT), snapshot),
         }
     }
 }
 
-fn duration(words: &str) -> Option<u32> {
+/// Present a bounded set of collected readings without making any new claims about them.
+pub(super) fn recorded_reply(readings: &[Reading]) -> String {
+    if readings.is_empty() {
+        return String::new();
+    }
+    let mut names = BTreeSet::new();
+    let mut sections = vec![tr("Readings collected for this question").to_owned()];
+    for reading in readings
+        .iter()
+        .rev()
+        .filter(|read| names.insert(&read.tool))
+        .take(4)
+    {
+        let Ok(value) = serde_json::from_str::<Value>(&reading.result) else {
+            continue;
+        };
+        let section = match reading.tool.as_str() {
+            SNAPSHOT => health(&value),
+            HARDWARE => [
+                stamp(&value["timestamp_utc"]),
+                row(
+                    tr("Installed memory"),
+                    &number(&value["memory"]["installed_gib"], " GiB"),
+                ),
+            ]
+            .join("\n"),
+            DESKTOP_CONTEXT => selection(&value, value["show_in_processes"] == true),
+            HISTORY if value["peak_sample"].is_object() => peak(&value),
+            TRENDS => trend(&value),
+            "get_resource_trend_summary" => list(&value["metrics"])
+                .take(4)
+                .map(trend)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            "get_history_sample" | INVESTIGATION_PEAK => at_peak(&AtPeak::Sample, &value),
+            COMPARE => windows(&value),
+            "get_recorder_status" => [
+                stamp(&value["timestamp_utc"]),
+                row(
+                    tr("Newest detailed sample"),
+                    &time(&value["newest_detail_utc"]),
+                ),
+                row(tr("First recorded trend"), &time(&value["first_trend_utc"])),
+                row(tr("Last recorded trend"), &time(&value["last_trend_utc"])),
+            ]
+            .join("\n"),
+            _ if value["timestamp_utc"].is_string() => stamp(&value["timestamp_utc"]),
+            _ => continue,
+        };
+        sections.push(section);
+    }
+    sections.join("\n\n")
+}
+
+fn trend(value: &Value) -> String {
+    let metric = value["metric"].as_str();
+    let percent = metric.is_some_and(|label| label.ends_with("_percent"));
+    let unit = if percent { "%" } else { "" };
+    [
+        range(&value["from_utc"], &value["to_utc"]),
+        row(tr("Average"), &number(&value["average"], unit)),
+        row(tr("Peak utilization"), &number(&value["peak"], unit)),
+        row(tr("Coverage"), &number(&value["coverage_percent"], "%")),
+    ]
+    .join("\n")
+}
+
+pub(super) fn duration(words: &str) -> Option<u32> {
     let mut words = words.split_whitespace();
     let first = words.next()?;
     let (amount, unit) = match first {

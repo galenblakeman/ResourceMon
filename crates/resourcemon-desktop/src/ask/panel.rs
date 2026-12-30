@@ -199,12 +199,9 @@ impl AskPanel {
         self.review = None;
         self.record = None;
         self.sent = None;
-        if self
-            .chat
-            .turns
-            .last()
-            .is_some_and(|turn| turn.answer.is_empty() && turn.incident.is_none())
-        {
+        if self.chat.turns.last().is_some_and(|turn| {
+            turn.answer.is_empty() && turn.incident.is_none() && turn.readings.is_empty()
+        }) {
             // Nothing to keep, so the question can be asked again.
             let turn = self.chat.turns.pop();
             if let Some(before) = self.before.take() {
@@ -217,6 +214,11 @@ impl AskPanel {
             self.problem = Some(note.into());
         } else if let Some(turn) = self.chat.turns.last_mut() {
             turn.note = note.into();
+            if turn.answer.trim().is_empty() && !turn.readings.is_empty() {
+                turn.answer = super::direct::recorded_reply(&turn.readings);
+                turn.local = true;
+            }
+            turn.seen = Seen::of(&turn.readings, &turn.answer);
             self.before = None;
             self.keep();
         }
@@ -261,11 +263,13 @@ impl AskPanel {
                     used(turn, readings, tokens, requests);
                 }
                 Event::Failed(problem) => self.finish(&problem),
+                Event::Problem(problem) => self.problem = Some(problem),
                 Event::Done(answer) => {
                     self.talk = None;
                     self.reads = None;
                     self.before = None;
                     turn.note = answer.note.unwrap_or_default().into();
+                    turn.diagnostics = answer.diagnostics;
                     if answer.local {
                         turn.by = "ResourceMon".into();
                     }
@@ -273,8 +277,12 @@ impl AskPanel {
                     if answer.note == Some(REFUSED) {
                         turn.answer.clear();
                     }
+                    if turn.answer.trim().is_empty() && !answer.readings.is_empty() {
+                        turn.answer = super::direct::recorded_reply(&answer.readings);
+                        turn.local = true;
+                    }
                     turn.seen = Seen::of(&answer.readings, &turn.answer);
-                    if (answer.messages.is_some() || answer.local) && same.2 {
+                    if !answer.readings.is_empty() && same.2 {
                         let (_, evidence) = self
                             .evidence
                             .get_or_insert_with(|| (same.clone(), Evidence::default()));
@@ -375,7 +383,7 @@ impl AskPanel {
         }
         self.chat.turns.push(Turn {
             asked: milliseconds(now),
-            question,
+            question: question.clone(),
             by: format!("{} · {}", provider.name(), connection.model),
             ..Default::default()
         });
@@ -393,6 +401,7 @@ impl AskPanel {
             earlier: earlier.cloned().collect(),
             desktop: around.desktop.clone(),
             evidence,
+            prompt: question,
             direct,
         };
         self.talk = Some((same, Talk::start(ui.ctx(), question)));
@@ -880,6 +889,18 @@ fn show_turn(ui: &mut Ui, turn: &Turn, around: &Around<'_>, again: bool) -> Opti
                 pressed = Some(Pressed::Retry);
             }
         }
+        if turn.diagnostics.rejected > 0 {
+            ui.weak(tf!(
+                "Rejected tool calls: {count}",
+                count = turn.diagnostics.rejected
+            ));
+        }
+        if turn.diagnostics.unavailable > 0 {
+            ui.weak(tf!(
+                "Unavailable readings: {count}",
+                count = turn.diagnostics.unavailable
+            ));
+        }
         for (index, chart) in turn.seen.charts.iter().enumerate() {
             ui.push_id(("chart", index), |ui| seen::show(ui, chart, around.devices));
         }
@@ -1280,6 +1301,7 @@ mod tests {
                 requests: 2,
                 note,
                 local: false,
+                diagnostics: Default::default(),
             }))
         };
         let text = |text: &str| Event::Text(text.into());
@@ -1300,7 +1322,11 @@ mod tests {
 
         let panel = asking(vec![text("Half"), answer(Some(REFUSED))]);
         let turn = &panel.chat.turns[0];
-        assert_eq!((&*turn.answer, &*turn.note), ("", REFUSED));
+        assert_eq!(
+            (&*turn.answer, &*turn.note),
+            ("Readings collected for this question", REFUSED)
+        );
+        assert!(turn.local);
 
         // It ended without a last word.
         let panel = asking(vec![text("Half"), Event::Review(vec![reading()])]);
@@ -1314,6 +1340,54 @@ mod tests {
         let panel = asking(vec![Event::Failed("No connection.".into())]);
         assert!(panel.chat.turns.is_empty());
         assert_eq!(panel.problem.as_deref(), Some("No connection."));
+    }
+
+    #[test]
+    fn an_empty_reply_keeps_the_peak_chart_and_history_action() {
+        use super::super::diagnostics::{Completion, Diagnostics};
+
+        let at = "2026-12-30T20:32:00Z";
+        let reading = Reading {
+            tool: "get_performance_history".into(),
+            arguments: "{}".into(),
+            result: json!({
+                "metric":"cpu_percent", "peak_utc":at, "observations":2,
+                "peak_sample": { "metric":"cpu_percent", "at_utc":at, "cpu_percent":90 },
+                "points":[{"timestamp_utc":"2026-12-30T20:31:59Z","value":8},
+                          {"timestamp_utc":at,"value":90}]
+            })
+            .to_string(),
+        };
+        let answer = Answer {
+            messages: None,
+            readings: vec![reading],
+            tokens: Tokens::default(),
+            requests: 2,
+            note: Completion::Empty.note(),
+            local: false,
+            diagnostics: Diagnostics {
+                completion: Completion::Empty,
+                rejected: 1,
+                unavailable: 0,
+            },
+        };
+        let mut panel = AskPanel::default();
+        panel.chat.turns.push(Turn {
+            answer: String::new(),
+            ..turn("llama.cpp · test")
+        });
+        panel.talk = Some((
+            (Provider::LlamaCpp, Connection::default(), true),
+            Talk::scripted(vec![Event::Done(Box::new(answer))]),
+        ));
+        panel.receive();
+        let turn = &panel.chat.turns[0];
+        assert!(turn.answer.contains("90%"));
+        assert_eq!(turn.diagnostics.completion, Completion::Empty);
+        assert_eq!(turn.diagnostics.rejected, 1);
+        assert_eq!(turn.seen.charts.len(), 1);
+        assert!(turn.seen.moment.is_some() && turn.local);
+        assert!(panel.evidence.is_some());
     }
 
     #[test]
@@ -1499,6 +1573,7 @@ mod tests {
             requests: 1,
             note: None,
             local: false,
+            diagnostics: Default::default(),
         }));
         again(panel, vec![Event::Text("Whole".into()), done]);
         let [turn] = &*panel.chat.turns else {

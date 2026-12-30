@@ -1567,5 +1567,13 @@
   "Only the busiest measured processes were retained.": "Сохранены только самые активные из измеренных процессов.",
   "Change in average CPU": "Изменение средней загрузки процессора",
   "Averages use retained samples only.": "Средние значения учитывают только сохранённые отсчёты.",
-  "Which two measurements should I compare?": "Какие два измерения сравнить?"
+  "Which two measurements should I compare?": "Какие два измерения сравнить?",
+  "The model provider could not complete the request.": "Поставщик модели не смог завершить запрос.",
+  "The model returned a reply ResourceMon could not read.": "ResourceMon не смог прочитать ответ модели.",
+  "Readings collected for this question": "Показания, собранные для этого вопроса",
+  "Newest detailed sample": "Последний подробный отсчёт",
+  "First recorded trend": "Первый записанный тренд",
+  "Last recorded trend": "Последний записанный тренд",
+  "Rejected tool calls: {count}": "Отклонённые вызовы инструментов: {count}",
+  "Unavailable readings: {count}": "Недоступные показания: {count}"
 }

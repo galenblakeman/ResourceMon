@@ -12,7 +12,7 @@ use resourcemon_core::milliseconds;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{provider::Tokens, seen::Seen, talk::Reading};
+use super::{diagnostics::Diagnostics, provider::Tokens, seen::Seen, talk::Reading};
 use crate::settings::replace;
 use crate::{
     lang::{self, tr},
@@ -42,6 +42,8 @@ pub struct Turn {
     pub local: bool,
     pub tokens: Tokens,
     pub requests: u32,
+    #[serde(skip_serializing_if = "Diagnostics::is_empty")]
+    pub diagnostics: Diagnostics,
     /// The names of what was read.
     pub read: Vec<String>,
     /// The file name of an incident that was recorded for it.

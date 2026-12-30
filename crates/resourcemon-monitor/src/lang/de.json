@@ -1567,5 +1567,13 @@
   "Only the busiest measured processes were retained.": "Es wurden nur die ausgelastetsten gemessenen Prozesse gespeichert.",
   "Change in average CPU": "Änderung der durchschnittlichen CPU-Auslastung",
   "Averages use retained samples only.": "Durchschnitte basieren nur auf gespeicherten Messwerten.",
-  "Which two measurements should I compare?": "Welche zwei Messungen soll ich vergleichen?"
+  "Which two measurements should I compare?": "Welche zwei Messungen soll ich vergleichen?",
+  "The model provider could not complete the request.": "Der Modellanbieter konnte die Anfrage nicht abschließen.",
+  "The model returned a reply ResourceMon could not read.": "Das Modell hat eine Antwort gesendet, die ResourceMon nicht lesen konnte.",
+  "Readings collected for this question": "Erfasste Messwerte für diese Frage",
+  "Newest detailed sample": "Neuester detaillierter Messwert",
+  "First recorded trend": "Erster aufgezeichneter Trend",
+  "Last recorded trend": "Letzter aufgezeichneter Trend",
+  "Rejected tool calls: {count}": "Abgelehnte Werkzeugaufrufe: {count}",
+  "Unavailable readings: {count}": "Nicht verfügbare Messwerte: {count}"
 }

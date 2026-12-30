@@ -239,9 +239,11 @@ struct CompareAroundMoment {
 struct ResourceTrends {
     /// As in get_detailed_history
     metric: String,
-    /// 1 to 168, default 24
+    /// 1 to 10080 minutes, default 1440. Use minutes or hours.
+    minutes: Option<i64>,
+    /// 1 to 168 hours. Use hours or minutes.
     hours: Option<i64>,
-    /// The end of those hours. Default: now
+    /// The end of the requested range. Default: now
     end_utc: Option<String>,
     /// 1 to 240 minutes, default 120
     limit: Option<usize>,
@@ -255,9 +257,11 @@ struct ResourceTrends {
 struct TrendSummary {
     /// 1 to 36 different metrics, as in get_detailed_history
     metrics: Vec<String>,
-    /// 1 to 168, default 24
+    /// 1 to 10080 minutes, default 1440. Use minutes or hours.
+    minutes: Option<i64>,
+    /// 1 to 168 hours. Use hours or minutes.
     hours: Option<i64>,
-    /// The end of those hours. Default: now
+    /// The end of the requested range. Default: now
     end_utc: Option<String>,
 }
 
@@ -265,9 +269,11 @@ struct TrendSummary {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct NetworkReliability {
-    /// 1 to 168, default 24
+    /// 1 to 10080 minutes, default 1440. Use minutes or hours.
+    minutes: Option<i64>,
+    /// 1 to 168 hours. Use hours or minutes.
     hours: Option<i64>,
-    /// The end of those hours. Default: now
+    /// The end of the requested range. Default: now
     end_utc: Option<String>,
 }
 
@@ -517,11 +523,20 @@ fn recording(path: &Path) -> Result<Recording, String> {
     captures::open(path).map_err(|error| format!("The incident could not be opened: {error}."))
 }
 
-/// The first and the last minute of some hours, the last one not included.
-fn hours(hours: Option<i64>, end: Option<&str>) -> Result<(i64, i64), String> {
-    let hours = within("hours", hours, 24, 1..=i64::from(KEPT_DAYS) * 24)?;
+/// A range of minute buckets, with an exclusive upper bound.
+fn trend_window(
+    minutes: Option<i64>,
+    hours: Option<i64>,
+    end: Option<&str>,
+) -> Result<(i64, i64), String> {
+    let max_hours = i64::from(KEPT_DAYS) * 24;
+    let width = match (minutes, hours) {
+        (Some(_), Some(_)) => return Err("Use minutes or hours, not both.".into()),
+        (Some(minutes), None) => within("minutes", Some(minutes), 1440, 1..=max_hours * 60)?,
+        (None, hours) => within("hours", hours, 24, 1..=max_hours)? * 60,
+    };
     let end = milliseconds(time_or(end, SystemTime::now())?).div_euclid(60_000) + 1;
-    Ok((end - hours * 60, end))
+    Ok((end - width, end))
 }
 
 /// Tells what went wrong in a way that the agent sees.
@@ -1140,7 +1155,7 @@ where
 
     fn trends(&self, asked: &ResourceTrends) -> Result<Value, String> {
         let measure = measures::find(&asked.metric)?;
-        let (from, to) = hours(asked.hours, asked.end_utc.as_deref())?;
+        let (from, to) = trend_window(asked.minutes, asked.hours, asked.end_utc.as_deref())?;
         let limit = within("limit", asked.limit, 120, 1..=240)?;
         let before = asked
             .before_utc
@@ -1156,7 +1171,7 @@ where
     fn summary(&self, asked: &TrendSummary) -> Result<Value, String> {
         let count = Some(asked.metrics.len());
         within("The number of metrics", count, 1, 1..=MEASURES.len())?;
-        let range = hours(asked.hours, asked.end_utc.as_deref())?;
+        let range = trend_window(asked.minutes, asked.hours, asked.end_utc.as_deref())?;
         let reader = self.saved()?.reader()?;
         let metrics = asked.metrics.iter().map(|metric| {
             let measure = measures::find(metric)?;
@@ -1168,7 +1183,7 @@ where
     }
 
     fn network_reliability(&self, asked: &NetworkReliability) -> Result<Value, String> {
-        let range = hours(asked.hours, asked.end_utc.as_deref())?;
+        let range = trend_window(asked.minutes, asked.hours, asked.end_utc.as_deref())?;
         let saved = self.saved()?;
         let answers = saved.reader()?.probes(range.0, range.1)?;
         Ok(report::network_reliability(
@@ -1568,6 +1583,21 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
     use super::*;
+
+    #[test]
+    fn minute_trends_keep_the_requested_window() {
+        let end = Some("2026-12-30T20:30:00Z");
+        for minutes in [20, 45, 90] {
+            let (first, last) = trend_window(Some(minutes), None, end).unwrap();
+            assert_eq!(last - first, minutes);
+        }
+        assert_eq!(
+            trend_window(Some(60), None, end),
+            trend_window(None, Some(1), end)
+        );
+        assert!(trend_window(Some(20), Some(1), end).is_err());
+        assert!(trend_window(Some(0), None, end).is_err());
+    }
 
     /// Counts its passes, and is always busy.
     struct Fake(u32);

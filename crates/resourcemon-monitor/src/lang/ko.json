@@ -1567,5 +1567,13 @@
   "Only the busiest measured processes were retained.": "측정한 프로세스 중 사용량이 가장 높은 것만 보관되었습니다.",
   "Change in average CPU": "평균 CPU 사용량 변화",
   "Averages use retained samples only.": "평균은 보관된 샘플만 사용합니다.",
-  "Which two measurements should I compare?": "어떤 두 측정값을 비교할까요?"
+  "Which two measurements should I compare?": "어떤 두 측정값을 비교할까요?",
+  "The model provider could not complete the request.": "모델 제공자가 요청을 완료하지 못했습니다.",
+  "The model returned a reply ResourceMon could not read.": "ResourceMon이 모델 응답을 읽지 못했습니다.",
+  "Readings collected for this question": "이 질문을 위해 수집한 측정값",
+  "Newest detailed sample": "가장 최근 상세 샘플",
+  "First recorded trend": "첫 번째로 기록된 추세",
+  "Last recorded trend": "마지막으로 기록된 추세",
+  "Rejected tool calls: {count}": "거부된 도구 호출: {count}",
+  "Unavailable readings: {count}": "사용할 수 없는 측정값: {count}"
 }

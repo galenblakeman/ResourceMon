@@ -1567,5 +1567,13 @@
   "Only the busiest measured processes were retained.": "仅保留了测得负载最高的进程。",
   "Change in average CPU": "平均 CPU 使用率变化",
   "Averages use retained samples only.": "平均值仅使用保留的样本。",
-  "Which two measurements should I compare?": "要比较哪两次测量？"
+  "Which two measurements should I compare?": "要比较哪两次测量？",
+  "The model provider could not complete the request.": "模型提供方无法完成请求。",
+  "The model returned a reply ResourceMon could not read.": "ResourceMon 无法读取模型返回的回复。",
+  "Readings collected for this question": "为此问题收集的测量数据",
+  "Newest detailed sample": "最新详细样本",
+  "First recorded trend": "最早记录的趋势",
+  "Last recorded trend": "最新记录的趋势",
+  "Rejected tool calls: {count}": "被拒绝的工具调用：{count}",
+  "Unavailable readings: {count}": "不可用的测量数据：{count}"
 }

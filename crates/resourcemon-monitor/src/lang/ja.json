@@ -1567,5 +1567,13 @@
   "Only the busiest measured processes were retained.": "測定したプロセスのうち最も負荷の高いものだけが保持されています。",
   "Change in average CPU": "平均CPU使用率の変化",
   "Averages use retained samples only.": "平均値には保持されたサンプルのみを使用します。",
-  "Which two measurements should I compare?": "どの2つの測定値を比較しますか？"
+  "Which two measurements should I compare?": "どの2つの測定値を比較しますか？",
+  "The model provider could not complete the request.": "モデルの提供元がリクエストを完了できませんでした。",
+  "The model returned a reply ResourceMon could not read.": "モデルの応答をResourceMonで読み取れませんでした。",
+  "Readings collected for this question": "この質問のために取得した測定値",
+  "Newest detailed sample": "最新の詳細サンプル",
+  "First recorded trend": "最初に記録された傾向",
+  "Last recorded trend": "最後に記録された傾向",
+  "Rejected tool calls: {count}": "拒否されたツール呼び出し: {count}",
+  "Unavailable readings: {count}": "取得できない測定値: {count}"
 }

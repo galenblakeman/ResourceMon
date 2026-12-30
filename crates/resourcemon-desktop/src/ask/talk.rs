@@ -139,6 +139,7 @@ impl Talk {
                     ));
                 }
                 let client = Client::new(provider, connection, key)?;
+                client.prepare()?;
                 let create =
                     || SystemCollector::new().expect("this operating system is not supported");
                 thread.answer(client, create, question)

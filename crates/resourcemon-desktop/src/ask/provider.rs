@@ -31,8 +31,11 @@ const MAX_STREAM: u64 = 8 << 20;
 const MAX_TEXT: usize = 64 << 10;
 const MAX_CALLS: usize = 32;
 const MAX_MODELS: usize = 512;
-/// Tokens that a model in Ollama reads. By itself it takes 4096 on most computers, which the first reading overflows.
-const CONTEXT: u32 = 16_384;
+/// Tokens that a model in Ollama or LM Studio reads. By themselves they take 4096 on most computers, which the first
+/// reading overflows.
+const CONTEXT: u64 = 16_384;
+/// With less, the instructions, the tools and one reading do not fit.
+const LEAST_CONTEXT: u64 = 8_192;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -298,6 +301,46 @@ impl Client {
         Ok(names)
     }
 
+    /// Has LM Studio load the model with enough context, if it is not loaded yet. One that is loaded with too little is
+    /// the user's to change. Whatever else is wrong shows when the question is sent.
+    pub fn prepare(&self) -> Result<(), String> {
+        if self.provider != Provider::LmStudio {
+            return Ok(());
+        }
+        let address = format!("{}/api/v1/models", self.address.trim_end_matches("/v1"));
+        let request = self.agent.get(&address).config();
+        let request = request.timeout_connect(Some(CONNECT));
+        let request = request.timeout_global(Some(2 * CONNECT)).build();
+        let Ok(mut response) = request.call() else {
+            return Ok(());
+        };
+        let body = response.body_mut().with_config().limit(MAX_LINE);
+        let list: Value = body.read_json().unwrap_or_default();
+        let models = || list["models"].as_array().into_iter().flatten();
+        let loaded = |model: &Value| model["loaded_instances"].as_array().cloned();
+        let mut instances = models().filter_map(loaded).flatten();
+        if let Some(instance) = instances.find(|instance| instance["id"] == *self.model) {
+            return match instance["config"]["context_length"].as_u64() {
+                Some(context) if context < LEAST_CONTEXT => Err(tf!(
+                    "LM Studio loaded this model with a context of only {context} tokens. Eject it there and ask again. ResourceMon then loads it with enough.",
+                    context
+                )),
+                _ => Ok(()),
+            };
+        }
+        let model = models().find(|model| model["key"] == *self.model);
+        let Some(model) = model.filter(|model| loaded(model).is_some_and(|all| all.is_empty()))
+        else {
+            return Ok(());
+        };
+        let most = model["max_context_length"].as_u64().unwrap_or(CONTEXT);
+        let request = self.agent.post(format!("{address}/load")).config();
+        let request = request.http_status_as_error(false);
+        let request = request.timeout_connect(Some(CONNECT)).build();
+        let wanted = json!({ "model": self.model, "context_length": CONTEXT.min(most) });
+        self.checked(request.send_json(wanted)).map(|_| ())
+    }
+
     fn unexpected(&self) -> String {
         tf!(
             "{name} sent an answer that cannot be read.",
@@ -313,6 +356,11 @@ impl Client {
         let name = self.provider.name();
         let mut response = response.map_err(|error| match self.provider.is_cloud() {
             true => tf!("{name} cannot be reached: {error}", name, error),
+            false if matches!(self.provider, Provider::LmStudio | Provider::Jan) => tf!(
+                "{name} does not answer at {address}. Open it and turn on its local server.",
+                name,
+                address = self.address
+            ),
             false => tf!(
                 "{name} does not answer at {address}. Is it running?",
                 name,
@@ -329,9 +377,7 @@ impl Client {
         let reason = reason["message"].as_str().or(reason.as_str());
         let reason: String = reason.unwrap_or_default().chars().take(300).collect();
         let problem = match status {
-            400 if !self.provider.is_cloud() && reason.contains("context size") => {
-                tr("The chat is too long for this model. Start a new one, or ask for less.").into()
-            }
+            400 if is_too_long(self.provider, &reason) => tr(TOO_LONG).into(),
             401 | 403 => tf!("{name} did not accept the API key.", name),
             404 => tf!("{name} does not know this model or address.", name),
             429 => tf!("{name} allows no more requests now. Try again later.", name),
@@ -459,8 +505,15 @@ struct Parts {
     finished: bool,
 }
 
+const TOO_LONG: &str =
+    mark("The chat is too long for this model. Start a new one, or ask for less.");
 const EARLY: &str = mark("the answer ended early. Try again.");
 const INVALID: &str = mark("the answer cannot be read.");
+
+/// In the words of llama.cpp, which most local programs run.
+fn is_too_long(provider: Provider, reason: &str) -> bool {
+    !provider.is_cloud() && reason.contains("context size")
+}
 
 /// Messages in the form of chat completions, as Ollama wants them.
 fn to_ollama(messages: &Value) -> Value {
@@ -546,7 +599,11 @@ fn read(
         if let Some(error) = event.get("error").filter(|error| !error.is_null()) {
             let reason = error["message"].as_str().or(error.as_str());
             let reason: String = reason.unwrap_or(tr("an error")).chars().take(300).collect();
-            return Err(reason);
+            // LM Studio says it only here.
+            return Err(match is_too_long(provider, &reason) {
+                true => tr(TOO_LONG).into(),
+                false => reason,
+            });
         }
         let event = match provider {
             Provider::Ollama => from_ollama(&event),
@@ -953,6 +1010,40 @@ pub mod tests {
                 output: 2
             })
         );
+    }
+
+    #[test]
+    fn lm_studio_loads_a_model_with_enough_context() {
+        let model = |instances: Value| {
+            let model =
+                json!({ "key": "m", "max_context_length": 262_144, "loaded_instances": instances });
+            (200, json!({ "models": [model] }).to_string())
+        };
+        let loaded = |context: u32| json!([{ "id": "m", "config": { "context_length": context } }]);
+        let prepare = |answers| {
+            let (address, serving) = serve(answers);
+            let result = client(Provider::LmStudio, address, None).prepare();
+            (result, serving.join().unwrap())
+        };
+        let (result, requests) = prepare(vec![model(json!([])), (200, "{}".into())]);
+        assert_eq!(result, Ok(()));
+        assert!(requests[0].0.starts_with("get /api/v1/models "));
+        assert!(requests[1].0.starts_with("post /api/v1/models/load "));
+        assert_eq!(
+            requests[1].1,
+            json!({ "model": "m", "context_length": CONTEXT })
+        );
+        // What the user loaded stays.
+        assert_eq!(prepare(vec![model(loaded(8_192))]).0, Ok(()));
+        let problem = prepare(vec![model(loaded(4_096))]).0.unwrap_err();
+        assert!(problem.contains("only 4096 tokens"), "{problem}");
+        // Older versions do not know the list.
+        assert_eq!(prepare(vec![(404, "{}".into())]).0, Ok(()));
+
+        let long = "Engine protocol predict request returned 400: request (5000 tokens) exceeds the available context size (4096 tokens)";
+        let long = stream(&[json!({ "error": { "message": long } })]);
+        let problem = reply(Provider::LmStudio, &long).unwrap_err();
+        assert!(problem.starts_with("The chat is too long"), "{problem}");
     }
 
     #[test]

@@ -210,6 +210,7 @@ fn disk(disk: &DiskSample) -> Value {
         "name": name(&disk.name),
         "total_bytes": disk.total,
         "available_bytes": disk.available,
+        "used_percent": number(disk.used_percent()),
         "active_percent": number(disk.active),
         "read_bytes_per_second": number(disk.read),
         "write_bytes_per_second": number(disk.write),
@@ -1582,6 +1583,8 @@ mod tests {
         let mut sample = sample(0, None);
         sample.disks.push(DiskSample::default());
         sample.disks.push(DiskSample {
+            total: 100,
+            available: 24,
             users: Some([].into()),
             ..Default::default()
         });
@@ -1591,6 +1594,8 @@ mod tests {
         assert_eq!(value["memory"], Value::Null);
         assert_eq!(value["disks"][0]["read_bytes_per_second"], Value::Null);
         assert_eq!(value["disks"][0]["programs"], Value::Null);
+        assert_eq!(value["disks"][0]["used_percent"], Value::Null);
+        assert_eq!(value["disks"][1]["used_percent"], 76.0);
         assert_eq!(value["disks"][1]["programs"], json!([]));
         assert_eq!(value["timestamp_utc"], "1970-01-01T00:00:00.000Z");
         let cpu = section(value, "cpu");

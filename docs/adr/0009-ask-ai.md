@@ -42,5 +42,8 @@ MCP server whose tools have limits, checks and privacy rules.
   and tools need 3,300 tokens, and one list of processes 3,600. So Ollama dropped the question without an error, and none
   of four questions was answered. Its messages are turned into the form of chat completions and back, so the rest of the
   app knows one form. Ollama loads a model again when another program uses it with another context.
-- Since the same day the model gets and gives times as local ones with their offset, such as `2026-01-31T08:30:00-06:00`. A
+- Since 30 December 2026 a model that LM Studio has not loaded yet is loaded with that context too, through its own API. By
+  itself it also takes 4,096, and chat completions cannot change that. One that the user loaded with less than 8,192 is not
+  touched: the panel says what to do.
+- Since 29 December 2026 the model gets and gives times as local ones with their offset, such as `2026-01-31T08:30:00-06:00`. A
   local model that had to convert them was often wrong by hours. The MCP server itself still returns universal time.

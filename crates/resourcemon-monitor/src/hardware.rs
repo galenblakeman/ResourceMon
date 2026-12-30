@@ -87,6 +87,7 @@ pub fn answer(hardware: &Hardware, info: &SystemInfo, sample: &SystemSample) -> 
             "mount": report::name(&disk.id),
             "total_bytes": disk.total,
             "available_bytes": disk.available,
+            "used_percent": report::number(disk.used_percent()),
         })
     });
     report::now(json!({

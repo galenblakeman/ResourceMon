@@ -379,8 +379,10 @@ under "Ask AI", where you choose who answers:
 - Claude or OpenAI, with an API key from their site. They bill each question to that key.
 - Ollama, LM Studio, Jan, Unsloth Desktop or llama.cpp, which run on this computer. Nothing leaves it.
 
-Give a model in LM Studio, Jan, Unsloth Desktop or llama.cpp a context of at least 16,000 tokens in the settings of that
-program. With less, it can lose your question or stop early. For Ollama, ResourceMon asks for that itself.
+A model needs a context of at least 16,000 tokens. With less, it can lose your question or stop early. ResourceMon asks for
+that itself in Ollama, and in LM Studio if the model is not loaded there yet. In Jan and Unsloth Desktop, look in the
+settings of the program. Start llama.cpp with `-c 16384`: by itself it can take so much that the graphics card is full and
+answers take minutes. In LM Studio and Jan, also turn on the local server.
 
 Open the panel with Ctrl+Shift+A, "Ask AI" at the top, the menu of a process, or a chosen moment in History. With an online
 provider you see the readings and allow them before they are sent. The list below the question changes that: "Send

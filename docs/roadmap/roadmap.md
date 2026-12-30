@@ -442,8 +442,11 @@ Decided by the owner on 24 December 2026:
   Recording from the panel and changing a suggested rule came later that day, and were tried in the real app with a stand-in for a
   local model. On 29 December 2026 `gemma4:12b` in Ollama answered 10 of 10 questions with real readings, on a card with 16 GB
   and with Ollama's own settings. It chose fitting tools, but gave the use of a whole day as that of one hour. Before
-  that day's changes it answered none of four; see [ADR 0009](../adr/0009-ask-ai.md). Other models and the other local
-  programs were not tried.
+  that day's changes it answered none of four; see [ADR 0009](../adr/0009-ask-ai.md). On 30 December 2026
+  the same model answered 8 of 8 questions in LM Studio and in llama.cpp with 16,384 tokens. With their own settings LM Studio
+  failed at 2 of 3, and llama.cpp filled the card and took 90 seconds for one. Unsloth Desktop chose 76,288 tokens for
+  `Qwen3.5-9B` and answered all 14, but called a disk 30% full that was at 76%, so readings of disks now have that
+  percentage. Jan was not tried.
 - **Hardware tests** ran on one PC: the processor and graphics adapter stayed at 100%, and the app still got a reading every
   second. Results were not compared with WinMon's side by side. On an M2 Pro and on a laptop with Linux the processor, memory,
   drive and network tests ran; the one for graphics is for Windows only.

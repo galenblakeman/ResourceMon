@@ -1,42 +1,34 @@
 # ResourceMon
 
-**See what is slowing your computer down, now or a few minutes ago.** A small, fast system monitor for Windows, macOS and
-Linux, written in Rust.
+**Task Manager with history.** ResourceMon is a free, open-source system monitor for Windows, macOS and Linux. If your
+computer slows down and recovers before you can check, click back to that moment to see which processes were busy.
 
 **[Download](https://github.com/galenblakeman/ResourceMon/releases/latest)** · [Install](#install) ·
 [Guide](docs/guide.md) · [Command line](#command-line) · [AI agents](#ai-agents)
 
-![ResourceMon in the theme Helix: six gauges beside a chart of the last two minutes, with a spike of the processor](docs/images/theme-helix.png)
+![The History window at a peak of the processor, with rustc.exe as the program that rose most](docs/images/history.png)
 
 ## Why ResourceMon
 
-- **Everything in one window.** CPU, memory, GPU, disks and network live, above searchable lists of processes, services,
-  connections, usage and startup apps.
-- **Look back at a spike.** Choose a moment in the chart to see which programs were busy then, or let History find the peak,
-  compare it with the time around it, and name the processes that started and ended.
-- **Private.** Your readings stay on your computer, unless you choose to share them. See [Privacy](#privacy).
-- **No administrator rights.** The system asks for them only for things like installing the optional background service or
-  restarting a service of Windows.
-- **Quick to open.** The window was there in 0.34 seconds, [measured](docs/benchmarks/results.md) with version 8.0.0 on a fast
-  desktop PC.
-- **Made for scripts and AI agents too.** A [command line](#command-line) with JSON, and an [MCP server](#ai-agents) with 31 tools.
+- **See what's running now.** Watch CPU, memory, GPU, disks and network together. Search, group and pin processes, or check
+  services, connections and startup apps. A chart shows which programs are using each resource.
+- **Look back at a spike.** Find a peak, compare readings before and after it, and see which processes started or stopped.
+  Review up to seven days of system trends and 35 days of per-app usage.
+- **Catch a problem while you're away.** Set alerts or save incidents automatically, for example when CPU usage stays high.
+  The optional Windows service can keep recording while the app is closed and track disk and network activity by program.
+- **Keep the readings you care about in view.** Monitor up to four disks, save dashboard layouts, switch to a compact view,
+  or open a small window that follows one process.
+- **Investigate, export or script it.** Check hardware, run performance tests and export readings to CSV. On Windows, review
+  crashes and system events or find processes whose memory keeps growing. Monitor from the terminal or get JSON for scripts
+  with the [command line](#command-line). [Ask AI](#ask-what-was-busy) and [MCP](#ai-agents) are optional.
 
-![The History window at a peak of the processor, with rustc.exe as the program that rose most](docs/images/history.png)
-
-### Ask what was busy
-
-![Ask AI beside the chart, with the question what was busy in the last five minutes, an answer that names two compilers, and charts of the processor and the memory](docs/images/ask-ai.png)
-
-Ask in your own words. The optional [Ask AI](docs/guide.md#ask-ai) panel answers from your readings, shows the charts behind its
-answer, and leads to the moment or the program. Claude, OpenAI or a model on your own computer answers, and it is off until
-you choose one. The readings in this picture are real, and the answer is an example.
-[Try it](docs/guide.md#try-it-ask-what-was-busy) in four steps.
-
-There is more: a chart that leads from each resource to the programs that use it, up to four disks, a compact view, small
-windows that follow one program, automatic captures and alerts, CSV export, and tests that measure your hardware. Guided tours
-under Help show you around, and on Windows they can read themselves aloud.
+Monitoring history stays on your computer. You can choose how long to keep it and whether to save detailed history across
+restarts. Everyday monitoring runs without administrator rights. Guided tours are under Help and can read themselves aloud
+on Windows.
 
 ## Make it yours
+
+![ResourceMon in the theme Helix: six gauges beside a chart of the last two minutes, with a spike of the processor](docs/images/theme-helix.png)
 
 Eighteen themes have a design of their own, with their own font, gauges and way to draw the chart. Another 13 go from plain Light and
 Dark to Candy and Midnight. Choose up to 12 gauges and drag them into your order. Their 34 styles and the 37 chart palettes work
@@ -119,6 +111,15 @@ resourcemon export --kind trends --duration 7d --output trends.csv
 `resourcemon help` lists everything. `--json` prints JSON for other programs. Trends and history come from what the app
 saved, so it must have run. The exit code is 0, 1 after a failure and 2 for wrong arguments.
 
+## Ask what was busy
+
+![Ask AI beside the chart, with the question what was busy in the last five minutes, an answer that names two compilers, and charts of the processor and the memory](docs/images/ask-ai.png)
+
+Ask in your own words. The optional [Ask AI](docs/guide.md#ask-ai) panel answers from your readings, shows the charts behind its
+answer, and leads to the moment or the program. Claude, OpenAI or a model on your own computer answers, and it is off until
+you choose one. The readings in this picture are real, and the answer is an example.
+[Try it](docs/guide.md#try-it-ask-what-was-busy) in four steps.
+
 ## AI agents
 
 Let Claude Code, Codex or another MCP client find out why your computer is slow. Add ResourceMon to the first two in Preferences,
@@ -158,6 +159,8 @@ The [privacy policy](docs/PRIVACY.md) lists what is saved, for how long, and how
 Version 8.5.0. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
 Windows 11 x64, on a Mac with an Apple processor and on Ubuntu under X11; see
 [platforms](docs/architecture/metrics.md#platforms). The pictures above are from Windows 11.
+
+In version 8.0.0, the window opened in 0.34 seconds on a fast desktop PC. [Benchmark results](docs/benchmarks/results.md)
 
 The window and its guide are in 10 languages; nine of them were translated by a model and not checked by speakers.
 

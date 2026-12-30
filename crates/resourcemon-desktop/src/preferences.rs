@@ -594,7 +594,7 @@ impl Preferences {
             Section::Appearance => self.appearance(ui, sample),
             Section::Devices => self.devices(ui, sample),
             Section::History => self.history(ui),
-            Section::Log => log_options(ui, &mut self.draft.log_options),
+            Section::Log => self.log(ui),
             Section::Captures => self.captures(ui, sample),
             Section::AskAi => self.ask.show(ui, &mut self.draft.ask),
             Section::Agents => self.agents.show(ui),
@@ -1567,12 +1567,36 @@ impl Preferences {
             } else {
                 0
             },
+            ..Default::default()
         };
         fields::size(ui, self.size, usual);
         if let Some(notice) = &self.notice {
             ui.add_space(12.0);
             announced(&ui.label(RichText::new(notice).color(theme::palette(ui).critical)));
         }
+    }
+
+    fn log(&mut self, ui: &mut Ui) {
+        log_options(ui, &mut self.draft.log_options);
+        ui.add_space(8.0);
+        let note = tr(
+            "With the names of programs and addresses. Turning this off deletes what was saved.",
+        );
+        let events = Kinds {
+            events: true,
+            ..Kinds::default()
+        };
+        self.kept(
+            ui,
+            [tr("Keep events across restarts"), note],
+            |monitoring| &mut monitoring.keep_events,
+            Some((
+                tr("Keep events for"),
+                |monitoring| &mut monitoring.keep_event_days,
+                &USAGE_DAYS,
+            )),
+            (events, tr("log events")),
+        );
     }
 
     /// Whether something is saved, with the button that deletes it at once, after a question.
@@ -2723,17 +2747,16 @@ mod tests {
         run(&mut |ui| theme::install_fonts(ui.ctx()));
         // The title of the page is above them, and the buttons of the window are below.
         let room = vec2(SIZE.x - 216.0 - 48.0, SIZE.y - 170.0);
-        let mut options = LogOptions {
-            entry: Entry::Decoded,
-            ..Default::default()
-        };
+        let mut settings = Settings::default();
+        settings.log_options.entry = Entry::Decoded;
+        let mut window = Preferences::new(&settings, None, tray::Status::Off);
         for (id, _) in lang::LANGUAGES {
             lang::choose(id);
             let mut size = Vec2::ZERO;
             for _ in 0..3 {
                 run(&mut |ui| {
                     ui.set_max_width(room.x);
-                    let shown = ui.push_id(id, |ui| log_options(ui, &mut options));
+                    let shown = ui.push_id(id, |ui| window.log(ui));
                     size = shown.response.rect.size();
                 });
             }

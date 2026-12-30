@@ -65,6 +65,14 @@ impl Recorder {
         self.saved = None;
     }
 
+    /// Deletes all events of the log, because they are not to be kept any more.
+    pub fn stop_events(&mut self) {
+        self.storage.clear(Kinds {
+            events: true,
+            ..Default::default()
+        });
+    }
+
     /// Takes one new sample into the averages of its minute.
     pub fn observe(&mut self, sample: &SystemSample, devices: &Devices, interval: Duration) {
         self.average(sample, interval, measures::readings(devices, sample));

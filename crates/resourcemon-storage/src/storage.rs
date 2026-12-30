@@ -18,7 +18,7 @@ use resourcemon_core::{
 
 use crate::{
     Header, Recording,
-    database::{Bounds, Database, Kinds},
+    database::{Bounds, Database, Kinds, Logged},
     merge,
     recording::Names,
 };
@@ -32,6 +32,8 @@ pub const USAGE_DAYS: u32 = resourcemon_core::USAGE_DAYS[resourcemon_core::USAGE
 pub struct Kept {
     pub trends: u32,
     pub usage: u32,
+    /// Events of the log.
+    pub events: u32,
 }
 
 impl Default for Kept {
@@ -39,6 +41,7 @@ impl Default for Kept {
         Self {
             trends: KEPT_DAYS,
             usage: USAGE_DAYS,
+            events: USAGE_DAYS,
         }
     }
 }
@@ -85,6 +88,8 @@ enum Work {
     Usage(i64, UsageTotals),
     Probes(Vec<Probes>),
     Lows(i64, HourlyLows),
+    Events(Vec<Logged>),
+    ReadEvents(i64, SyncSender<Vec<Logged>>),
     Restore {
         since: SystemTime,
         started: SystemTime,
@@ -239,6 +244,20 @@ impl Storage {
         receiver
     }
 
+    /// Adds events of the log. Those older than [`Kept::events`] are deleted, and so are the oldest of too many.
+    pub fn save_events(&self, events: Vec<Logged>) {
+        if !events.is_empty() {
+            self.send(Work::Events(events));
+        }
+    }
+
+    /// The events of the log since a time, as [`Storage::trends`].
+    pub fn events(&self, since: SystemTime) -> Receiver<Vec<Logged>> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(Work::ReadEvents(milliseconds(since), reply));
+        receiver
+    }
+
     /// Deletes everything of a kind.
     pub fn clear(&self, kinds: Kinds) {
         self.send(Work::Clear(kinds));
@@ -362,7 +381,10 @@ fn run(
         if let Work::Keep(now) = work {
             let before = std::mem::replace(&mut kept, now);
             // Nothing is too old then.
-            if now.trends >= before.trends && now.usage >= before.usage {
+            if now.trends >= before.trends
+                && now.usage >= before.usage
+                && now.events >= before.events
+            {
                 wake();
                 continue;
             }
@@ -462,7 +484,14 @@ fn perform(
         let minutes = |days| today - i64::from(days) * 24 * 60;
         let hours = today / 60 - i64::from(kept.usage) * 24;
         let others = minutes(KEPT_DAYS);
-        database.clean(future, oldest, [minutes(kept.trends), others], hours)
+        let events = minutes(kept.events) * 60_000;
+        database.clean(
+            future,
+            oldest,
+            [minutes(kept.trends), others],
+            hours,
+            events,
+        )
     };
     // `and` cleans after a failed save too. A full database would otherwise stay full.
     match work {
@@ -521,6 +550,14 @@ fn perform(
             .save_lows(hour, &lows)
             .and(clean(database))
             .map_err(text),
+        Work::Events(events) => database
+            .save_events(&events)
+            .and(clean(database))
+            .map_err(text),
+        Work::ReadEvents(since, reply) => {
+            let _ = reply.try_send(database.events(since).map_err(text)?);
+            Ok(())
+        }
         Work::ReadGrowing(reply) => {
             let service = merge::beside(beside);
             let both = [Some(&*database), service.as_ref()];
@@ -718,6 +755,45 @@ mod tests {
         assert_eq!(count(), 2);
         assert_eq!(size(&folder.path().join("nothing")), None);
         assert!(kept.usual_size() < Kept::default().usual_size());
+    }
+
+    #[test]
+    fn events_are_kept_for_their_days_and_not_too_many() {
+        let folder = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let event = |days: u64, text: &str| Logged {
+            time: milliseconds(now - Duration::from_secs(days * 86_400)),
+            sign: "up".into(),
+            tone: "cpu".into(),
+            text: text.into(),
+            file: Some("a.rmincident".into()),
+        };
+        let storage = Storage::open(folder.path(), None, || {});
+        storage.save_events(vec![event(40, "old"), event(10, "a"), event(1, "b")]);
+        drop(storage);
+        let storage = Storage::open(folder.path(), None, || {});
+        let read = || {
+            let events = storage.events(SystemTime::UNIX_EPOCH);
+            events.recv_timeout(SOON).unwrap()
+        };
+        // A new clock is not trusted yet, but the newest one of before is.
+        storage.save_events(vec![event(0, "c")]);
+        assert_eq!(read(), [event(10, "a"), event(1, "b"), event(0, "c")]);
+        storage.keep(Kept {
+            events: 7,
+            ..Default::default()
+        });
+        assert_eq!(read(), [event(1, "b"), event(0, "c")]);
+        storage.save_events(vec![event(0, "many"); crate::MAX_LOGGED]);
+        let left = read();
+        assert_eq!(left.len(), crate::MAX_LOGGED);
+        assert!(left.iter().all(|one| one.text == "many"));
+        storage.clear(Kinds {
+            events: true,
+            ..Default::default()
+        });
+        assert!(read().is_empty());
+        assert_eq!(storage.problem(), None);
     }
 
     #[test]

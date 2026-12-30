@@ -32,6 +32,9 @@ pub struct Monitoring {
     /// Whether it is kept what each program used, and for how many days: one of [`USAGE_DAYS`].
     pub keep_usage: bool,
     pub keep_usage_days: u32,
+    /// Whether events of the log are kept, and for how many days: one of [`USAGE_DAYS`].
+    pub keep_events: bool,
+    pub keep_event_days: u32,
     /// Whether the addresses in `probe_targets` are asked in turn if they answer.
     pub probe: bool,
     pub probe_targets: Vec<String>,
@@ -67,6 +70,8 @@ impl Default for Monitoring {
             keep_trend_days: Kept::default().trends,
             keep_usage: true,
             keep_usage_days: Kept::default().usage,
+            keep_events: false,
+            keep_event_days: Kept::default().events,
             probe: false,
             probe_targets: Vec::new(),
             capture: false,
@@ -168,6 +173,7 @@ impl Monitoring {
         Kept {
             trends: self.keep_trend_days,
             usage: self.keep_usage_days,
+            events: self.keep_event_days,
         }
     }
 
@@ -202,6 +208,9 @@ impl Monitoring {
         }
         if !USAGE_DAYS.contains(&self.keep_usage_days) {
             self.keep_usage_days = defaults.keep_usage_days;
+        }
+        if !USAGE_DAYS.contains(&self.keep_event_days) {
+            self.keep_event_days = defaults.keep_event_days;
         }
         let mut targets: Vec<String> = Vec::new();
         for target in &self.probe_targets {

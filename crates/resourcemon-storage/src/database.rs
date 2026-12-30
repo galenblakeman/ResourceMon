@@ -10,7 +10,7 @@ use resourcemon_core::{Growth, HourlyLows, Probes, ProcessKey, Trend, UsageTotal
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, params};
 
 /// What each version added. A file gets the steps that it does not have yet.
-const STEPS: [&str; 6] = [
+const STEPS: [&str; 7] = [
     "CREATE TABLE recordings (
         id INTEGER PRIMARY KEY,
         last INTEGER NOT NULL,
@@ -69,6 +69,15 @@ const STEPS: [&str; 6] = [
     // What a program used can be unknown, which is not zero.
     "ALTER TABLE usage ALTER COLUMN cpu DROP NOT NULL;
     ALTER TABLE usage ALTER COLUMN io DROP NOT NULL;",
+    // Events of the log, as they were shown.
+    "CREATE TABLE events (
+        id INTEGER PRIMARY KEY,
+        time INTEGER NOT NULL,
+        sign TEXT NOT NULL,
+        tone TEXT NOT NULL,
+        text TEXT NOT NULL,
+        file TEXT
+    );",
 ];
 const VERSION: usize = STEPS.len();
 /// The file never grows beyond this many pages of 4 KiB, which is 256 MiB.
@@ -77,6 +86,8 @@ const MAX_PAGES: u32 = 65_536;
 pub const MAX_TRENDS: u32 = 7 * 24 * 60;
 /// Minutes of addresses that one query returns, enough for the three addresses and a change of them.
 const MAX_PROBES: u32 = 4 * MAX_TRENDS;
+/// Events that are kept, the newest ones, and that the log holds.
+pub const MAX_LOGGED: usize = 5_000;
 /// Programs that one query returns.
 const MAX_USED: u32 = 10_000;
 
@@ -110,12 +121,26 @@ pub struct Bounds {
     pub minutes: Option<(i64, i64)>,
 }
 
+/// An event of the log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Logged {
+    /// In milliseconds since 1970.
+    pub time: i64,
+    /// The names of its sign and its color.
+    pub sign: String,
+    pub tone: String,
+    pub text: String,
+    /// The name of its incident, without the folder, which can name the user.
+    pub file: Option<String>,
+}
+
 /// What to delete.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Kinds {
     pub recordings: bool,
     pub trends: bool,
     pub usage: bool,
+    pub events: bool,
 }
 
 /// Why a database cannot be used.
@@ -185,7 +210,8 @@ impl Database {
             return Err(Unusable::Damaged);
         }
         let newest = "SELECT max(minute) FROM (SELECT max(minute) AS minute FROM trends UNION ALL
-            SELECT max(minute) FROM probes UNION ALL SELECT max(hour) * 60 FROM usage)";
+            SELECT max(minute) FROM probes UNION ALL SELECT max(hour) * 60 FROM usage
+            UNION ALL SELECT max(time) / 60000 FROM events)";
         let newest = connection.query_row(newest, [], |row| row.get(0))?;
         Ok(Self {
             connection,
@@ -485,6 +511,39 @@ impl Database {
         Ok(minutes)
     }
 
+    /// Adds events of the log, all or none.
+    pub fn save_events(&mut self, events: &[Logged]) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO events (time, sign, tone, text, file) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for one in events {
+                insert.execute(params![one.time, one.sign, one.tone, one.text, one.file])?;
+            }
+        }
+        transaction.commit()
+    }
+
+    /// The events since a time, in the order they were saved. The oldest are left out if there are too many.
+    pub fn events(&self, since: i64) -> Result<Vec<Logged>> {
+        let mut query = self.connection.prepare(
+            "SELECT time, sign, tone, text, file FROM events WHERE time >= ?1 ORDER BY id DESC LIMIT ?2",
+        )?;
+        let rows = query.query_map(params![since, MAX_LOGGED as i64], |row| {
+            Ok(Logged {
+                time: row.get(0)?,
+                sign: row.get(1)?,
+                tone: row.get(2)?,
+                text: row.get(3)?,
+                file: row.get(4)?,
+            })
+        })?;
+        let mut events = rows.collect::<Result<Vec<_>>>()?;
+        events.reverse();
+        Ok(events)
+    }
+
     /// Adds the least memory of processes within an hour, and forgets all processes that are not among them, all or
     /// nothing.
     pub fn save_lows(&mut self, hour: i64, lows: &HourlyLows) -> Result<()> {
@@ -541,7 +600,7 @@ impl Database {
     }
 
     /// Deletes recordings that ended before `recordings`, minutes of trends before the first of `minutes`, those of
-    /// addresses and the least memory before the second one, and hours before `usage`. Those from
+    /// addresses and the least memory before the second one, hours before `usage`, and events before `events`. Those from
     /// a future that a wrong clock made up go too, which is more than a day after `now`.
     pub fn clean(
         &self,
@@ -549,6 +608,7 @@ impl Database {
         recordings: i64,
         [trends, others]: [i64; 2],
         usage: i64,
+        events: i64,
     ) -> Result<()> {
         let day = 24 * 60;
         let sql = "DELETE FROM recordings WHERE last < ?1 OR last > ?2";
@@ -567,6 +627,11 @@ impl Database {
             self.connection
                 .execute(&sql, [usage, now / 3_600_000 + 24])?;
         }
+        let sql = "DELETE FROM events WHERE time < ?1 OR time > ?2
+            OR id <= (SELECT max(id) FROM events) - ?3";
+        let most = MAX_LOGGED as i64;
+        self.connection
+            .execute(sql, [events, now + day * 60_000, most])?;
         Ok(())
     }
 
@@ -579,6 +644,7 @@ impl Database {
             (kinds.usage, "hours"),
             (kinds.usage, "usage"),
             (kinds.usage, "lows"),
+            (kinds.events, "events"),
         ];
         for (_, table) in tables.iter().filter(|(chosen, _)| *chosen) {
             self.connection
@@ -712,7 +778,7 @@ mod tests {
         database
             .save_trends(&minutes.map(|minute| trend(minute, "", 1.0, 1.0)))
             .unwrap();
-        database.clean(now, now - 5, [999_999; 2], 0).unwrap();
+        database.clean(now, now - 5, [999_999; 2], 0, 0).unwrap();
         assert_eq!(recordings(&database, 0).len(), 2);
         let left = database.trends("cpu", 0).unwrap();
         assert_eq!(
@@ -803,7 +869,7 @@ mod tests {
         }
         assert_eq!(database.usage(101, 101).unwrap(), UsageTotals::default());
 
-        database.clean(101 * 3_600_000, 0, [0; 2], 101).unwrap();
+        database.clean(101 * 3_600_000, 0, [0; 2], 101, 0).unwrap();
         assert_eq!(database.usage(0, 200).unwrap().busy, 27.0);
         let usage = Kinds {
             usage: true,
@@ -857,7 +923,7 @@ mod tests {
         assert_eq!((minutes[0].replies, minutes[0].timeouts), (1, 2));
         assert_eq!((minutes[0].total, minutes[0].slowest), (9.0, Some(9.0)));
         assert_eq!(minutes[1].slowest, None);
-        database.clean(3 * 60_000, 0, [2; 2], 0).unwrap();
+        database.clean(3 * 60_000, 0, [2; 2], 0, 0).unwrap();
         assert_eq!(database.probes(0, 9).unwrap().len(), 1);
         let trends = Kinds {
             trends: true,
@@ -903,7 +969,9 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(hours(&database), 20);
-        database.clean(19 * 3_600_000, 0, [15 * 60; 2], 0).unwrap();
+        database
+            .clean(19 * 3_600_000, 0, [15 * 60; 2], 0, 0)
+            .unwrap();
         assert_eq!(hours(&database), 5);
         let usage = Kinds {
             usage: true,

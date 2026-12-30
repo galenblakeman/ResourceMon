@@ -766,7 +766,9 @@ as on most boards of Gigabyte, are not read. See [ADR 0008](../adr/0008-backgrou
 
 "Log" above the chart opens a panel in the place of Ask AI, which covers it while it is open. It has the averages of ten
 seconds and what happened between them. The [mockup](../design/log-panel.html) also has the two places that were not
-chosen. It keeps 1,000 lines in memory and saves nothing, because History has the readings. "Log" in Preferences
+chosen. It keeps 1,000 lines of averages and 5,000 events in memory, so events stay longer. The averages are not
+saved, because History has the readings. "Keep events across restarts" saves the events, see
+[ADR 0005](../adr/0005-saved-history.md). "Log" in Preferences
 has its pace, its limits, what it tells, and how new lines appear: at once, typed or decoded, with a flash for events
 and an afterglow.
 

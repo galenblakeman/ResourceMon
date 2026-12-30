@@ -3,7 +3,7 @@
 
 use std::{
     collections::VecDeque,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
@@ -11,8 +11,13 @@ use eframe::egui::{
     self, Align, Align2, CentralPanel, Color32, CursorIcon, FontId, Frame, Layout, Painter, Panel,
     Pos2, Rect, RichText, Role, ScrollArea, Sense, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
-use resourcemon_core::{ProbeOutcome, SystemSample};
-use resourcemon_monitor::Monitoring;
+use resourcemon_core::{ProbeOutcome, SystemSample, milliseconds};
+use resourcemon_monitor::{
+    Monitoring,
+    dates::{self, Date},
+    measures,
+};
+use resourcemon_storage::{Logged, MAX_LOGGED};
 
 use crate::{
     captures::{Captures, Outcome},
@@ -25,7 +30,7 @@ use crate::{
     widgets::{Check, Draw, button_width, icon_button, picture_button},
 };
 
-/// More than two hours of averages.
+/// Lines of averages, which cover more than two hours at first. Events have room of their own, so that they stay longer.
 const MOST: usize = 1_000;
 /// How far below its limit a reading is normal again, so that one around the limit does not fill the log.
 pub const BELOW: f64 = 5.0;
@@ -42,19 +47,60 @@ const CHANGES: f64 = 15.0;
 const BEHIND: u64 = 3;
 const RESOURCES: usize = Resource::ALL.len();
 
+/// What stands before an event.
+#[derive(Clone, Copy, PartialEq)]
+enum Sign {
+    Up,
+    Down,
+    Cancel,
+    Capture,
+    Save,
+}
+
+impl Sign {
+    /// With the names that saved events have.
+    const ALL: [(Self, &str, Draw); 5] = [
+        (Self::Up, "up", pictures::up),
+        (Self::Down, "down", pictures::down),
+        (Self::Cancel, "cancel", pictures::cancel),
+        (Self::Capture, "capture", pictures::capture),
+        (Self::Save, "save", pictures::save),
+    ];
+}
+
 /// Whose color an event has.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Tone {
     Of(Resource),
     Warning,
     Accent,
 }
 
+impl Tone {
+    /// The name that a saved event has.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Of(resource) => resource.key(),
+            Self::Warning => "warning",
+            Self::Accent => "accent",
+        }
+    }
+
+    fn find(key: &str) -> Self {
+        let resource = Resource::ALL.into_iter().find(|one| one.key() == key);
+        match resource {
+            Some(resource) => Self::Of(resource),
+            None if key == "warning" => Self::Warning,
+            None => Self::Accent,
+        }
+    }
+}
+
 enum Kind {
     /// The averages since the last such line, in the order of [`Resource::ALL`].
     Status([Option<f64>; RESOURCES]),
     Event {
-        picture: Draw,
+        sign: Sign,
         tone: Tone,
         text: String,
         incident: Option<PathBuf>,
@@ -64,10 +110,51 @@ enum Kind {
 struct Line {
     elapsed: f64,
     time: Option<SystemTime>,
+    /// The local day.
+    day: Option<Date>,
     kind: Kind,
 }
 
+/// What a row of the list shows.
+enum Row<'a> {
+    /// The day of the lines below it.
+    Day(SystemTime),
+    /// With its number since the start.
+    Line(u64, &'a Line),
+}
+
 impl Line {
+    fn new(elapsed: f64, time: Option<SystemTime>, kind: Kind) -> Self {
+        Self {
+            elapsed,
+            time,
+            day: time.and_then(dates::day),
+            kind,
+        }
+    }
+
+    /// As it is saved. Without a time nobody could tell later when it was.
+    fn logged(&self) -> Option<Logged> {
+        let Kind::Event {
+            sign,
+            tone,
+            text,
+            incident,
+        } = &self.kind
+        else {
+            return None;
+        };
+        let sign = Sign::ALL.iter().find(|(one, ..)| one == sign)?.1;
+        let file = incident.as_deref().and_then(Path::file_name);
+        Some(Logged {
+            time: milliseconds(self.time?),
+            sign: sign.into(),
+            tone: tone.key().into(),
+            text: text.clone(),
+            file: file.map(|name| name.to_string_lossy().into()),
+        })
+    }
+
     fn is_event(&self) -> bool {
         matches!(self.kind, Kind::Event { .. })
     }
@@ -133,6 +220,11 @@ pub enum Asked {
 #[derive(Default)]
 pub struct Log {
     lines: VecDeque<Line>,
+    /// How many of them are events.
+    events: usize,
+    /// Events to save, if they are kept.
+    unsaved: Vec<Logged>,
+    keep: bool,
     states: [State; RESOURCES],
     /// Whether each address does not answer.
     silent: Vec<(String, Turn)>,
@@ -159,23 +251,80 @@ pub struct Log {
 
 impl Log {
     fn add(&mut self, elapsed: f64, time: Option<SystemTime>, kind: Kind) {
-        let line = Line {
-            elapsed,
-            time,
-            kind,
-        };
+        let line = Line::new(elapsed, time, kind);
+        let is_event = line.is_event();
         self.added[0] += 1;
-        self.added[1] += u64::from(line.is_event());
+        self.added[1] += u64::from(is_event);
+        let (count, most) = if is_event {
+            (self.events, MAX_LOGGED)
+        } else {
+            (self.lines.len() - self.events, MOST)
+        };
         // shortcut: a view that is scrolled up moves by a line once this is full; keep its place if someone reads that long.
-        if self.lines.len() == MOST {
-            self.lines.pop_front();
+        if count >= most {
+            // The numbers of the lines after it count from the end, so they stay.
+            let oldest = self.lines.iter().position(|one| one.is_event() == is_event);
+            oldest.and_then(|oldest| self.lines.remove(oldest));
+        } else {
+            self.events += usize::from(is_event);
+        }
+        if self.keep {
+            self.unsaved.extend(line.logged());
         }
         self.lines.push_back(line);
     }
 
-    fn tell(&mut self, sample: &SystemSample, picture: Draw, tone: Tone, text: String) {
+    /// The events since the last time, to save them.
+    pub fn unsaved(&mut self) -> Vec<Logged> {
+        std::mem::take(&mut self.unsaved)
+    }
+
+    /// Puts the events of earlier runs before all others. Incidents are in `folder`.
+    pub fn restore(&mut self, events: Vec<Logged>, started: SystemTime, folder: Option<&Path>) {
+        let room = MAX_LOGGED.saturating_sub(self.events);
+        let first = events.len().saturating_sub(room);
+        let count = events.len() - first;
+        for one in events.into_iter().skip(first).rev() {
+            let elapsed = (one.time - milliseconds(started)) as f64 / 1_000.0;
+            let sign = Sign::ALL.iter().find(|(_, key, _)| *key == one.sign);
+            let file = one
+                .file
+                .as_deref()
+                .and_then(|file| Path::new(file).file_name());
+            let kind = Kind::Event {
+                sign: sign.map_or(Sign::Capture, |(sign, ..)| *sign),
+                tone: Tone::find(&one.tone),
+                text: one.text,
+                incident: folder.zip(file).map(|(folder, file)| folder.join(file)),
+            };
+            let time = Some(measures::time(one.time));
+            self.lines.push_front(Line::new(elapsed, time, kind));
+        }
+        self.events += count;
+        // Nobody missed them.
+        let more = count as u64;
+        for number in self.added.iter_mut().chain(&mut self.seen) {
+            *number += more;
+        }
+        self.typed += more;
+        for (number, _) in &mut self.fresh {
+            *number += more;
+        }
+    }
+
+    /// Drops all events, because the user deleted them.
+    pub fn forget_events(&mut self) {
+        self.lines.retain(|line| !line.is_event());
+        self.events = 0;
+        self.unsaved.clear();
+        self.fresh.clear();
+        (self.typed, self.began) = (self.added[0], None);
+        self.seen = self.added;
+    }
+
+    fn tell(&mut self, sample: &SystemSample, sign: Sign, tone: Tone, text: String) {
         let kind = Kind::Event {
-            picture,
+            sign,
             tone,
             text,
             incident: None,
@@ -193,6 +342,7 @@ impl Log {
         settings: &Monitoring,
         options: &LogOptions,
     ) {
+        self.keep = settings.keep_events;
         let shown: Vec<Resource> = devices.shown().collect();
         for (place, resource) in Resource::ALL.into_iter().enumerate() {
             if shown.contains(&resource) {
@@ -271,12 +421,12 @@ impl Log {
         match missing {
             Some(Change::Began) => {
                 let text = tf!("{name} has no reading", name);
-                self.tell(sample, pictures::cancel, Tone::Warning, text);
+                self.tell(sample, Sign::Cancel, Tone::Warning, text);
             }
             Some(Change::Ended(seconds)) => {
                 let time = format::length(seconds);
                 let text = tf!("{name} has readings again after {time}", name, time);
-                self.tell(sample, pictures::down, tone, text);
+                self.tell(sample, Sign::Down, tone, text);
             }
             None => {}
         }
@@ -287,7 +437,7 @@ impl Log {
                 if let Some(programs) = busiest(resource, sample) {
                     text = format!("{text}: {programs}");
                 }
-                self.tell(sample, pictures::up, tone, text);
+                self.tell(sample, Sign::Up, tone, text);
             }
             Some(Change::Ended(seconds)) => {
                 let text = tf!(
@@ -296,7 +446,7 @@ impl Log {
                     time = format::length(seconds),
                     value = format::short(Unit::Percent.text(highest)),
                 );
-                self.tell(sample, pictures::down, tone, text);
+                self.tell(sample, Sign::Down, tone, text);
             }
             None => {}
         }
@@ -318,24 +468,21 @@ impl Log {
                 self.silent.len() - 1
             });
             let silent = !matches!(outcome, ProbeOutcome::Reply(_));
-            let (picture, text): (Draw, _) =
-                match self.silent[place].1.see(sample.elapsed, silent, hold) {
-                    Some(Change::Began) => {
-                        (pictures::cancel, tf!("{address} does not answer", address))
-                    }
-                    Some(Change::Ended(seconds)) => {
-                        let time = format::length(seconds);
-                        let text = tf!("{address} answers again after {time}", address, time);
-                        (pictures::down, text)
-                    }
-                    None => continue,
-                };
+            let (sign, text) = match self.silent[place].1.see(sample.elapsed, silent, hold) {
+                Some(Change::Began) => (Sign::Cancel, tf!("{address} does not answer", address)),
+                Some(Change::Ended(seconds)) => {
+                    let time = format::length(seconds);
+                    let text = tf!("{address} answers again after {time}", address, time);
+                    (Sign::Down, text)
+                }
+                None => continue,
+            };
             let tone = if silent {
                 Tone::Warning
             } else {
                 Tone::Of(Resource::Network)
             };
-            self.tell(sample, picture, tone, text);
+            self.tell(sample, sign, tone, text);
         }
     }
 
@@ -351,7 +498,7 @@ impl Log {
         let new: Vec<_> = captures.notes.iter().take(new).collect();
         for note in new.into_iter().rev() {
             let kind = Kind::Event {
-                picture: pictures::capture,
+                sign: Sign::Capture,
                 tone: Tone::Warning,
                 text: note.text.clone(),
                 incident: None,
@@ -376,11 +523,7 @@ impl Log {
             };
             let failed = incident.is_none();
             let kind = Kind::Event {
-                picture: if failed {
-                    pictures::cancel
-                } else {
-                    pictures::save
-                },
+                sign: if failed { Sign::Cancel } else { Sign::Save },
                 tone: if failed { Tone::Warning } else { Tone::Accent },
                 text,
                 incident: incident.cloned(),
@@ -434,10 +577,19 @@ impl Log {
             columns.headings(ui);
         }
         let first = self.added[0] - self.lines.len() as u64;
-        let mut lines: Vec<(u64, &Line)> = (first + 1..)
-            .zip(&self.lines)
-            .filter(|(_, line)| !self.events_only || line.is_event())
-            .collect();
+        let mut lines = Vec::with_capacity(self.lines.len() + 1);
+        // A day stands above its lines, except above those of today if there is nothing older.
+        let mut day = Some(dates::today());
+        for (number, line) in (first + 1..).zip(&self.lines) {
+            if self.events_only && !line.is_event() {
+                continue;
+            }
+            if let Some(time) = line.time.filter(|_| line.day.is_some() && line.day != day) {
+                day = line.day;
+                lines.push(Row::Day(time));
+            }
+            lines.push(Row::Line(number, line));
+        }
         if lines.is_empty() {
             let text = if self.events_only {
                 tr("Nothing has happened yet.").into()
@@ -462,7 +614,9 @@ impl Log {
             self.typed = last;
         }
         self.fresh.retain(|(_, since)| now - since < AFTERGLOW);
-        let typing = lines.iter().position(|(number, _)| *number > self.typed);
+        let typed = self.typed;
+        let is_new = |row: &Row<'_>| matches!(row, Row::Line(number, _) if *number > typed);
+        let typing = lines.iter().position(is_new);
         let letters = if let Some(place) = typing {
             lines.truncate(place + 1);
             ((now - *self.began.get_or_insert(now)) * options.pace.speed()) as usize
@@ -482,7 +636,14 @@ impl Log {
         }
         let (mut chosen, mut pointed) = (None, None);
         let shown = area.show_rows(ui, ROW, lines.len(), |ui, rows| {
-            for (number, line) in &lines[rows] {
+            for row in &lines[rows] {
+                let (number, line) = match row {
+                    Row::Line(number, line) => (number, line),
+                    Row::Day(time) => {
+                        columns.day(ui, *time);
+                        continue;
+                    }
+                };
                 let new = *number > self.typed;
                 let fresh = self.fresh.iter().find(|(other, _)| other == number);
                 // How much is left of what fades. It begins once the line is complete.
@@ -734,6 +895,18 @@ impl Columns {
         painter.rect_filled(block, 0, self.block);
     }
 
+    fn day(&self, ui: &mut Ui, time: SystemTime) {
+        let palette = theme::palette(ui);
+        let size = vec2(ui.available_width(), ROW);
+        let layout = Layout::left_to_right(Align::Center);
+        ui.allocate_ui_with_layout(size, layout, |ui| {
+            ui.set_min_size(size);
+            ui.add_space(5.0);
+            let text = RichText::new(format::day(time)).font(self.font.clone());
+            ui.label(text.color(palette.accent_text));
+        });
+    }
+
     /// Draws a line. Some letters are left if that is all of it.
     fn line(&self, ui: &mut Ui, line: &Line, ink: &mut Ink) -> egui::Response {
         let palette = theme::palette(ui);
@@ -794,13 +967,16 @@ impl Columns {
                 }
                 response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &said));
             }
-            Kind::Event { picture, text, .. } => {
+            Kind::Event { sign, text, .. } => {
                 let color = tone.unwrap_or(palette.text);
                 let edge = Rect::from_min_size(row.min, vec2(2.0, ROW));
                 painter.rect_filled(edge, 0, color);
                 let left = row.left() + self.time + 2.0;
                 if ink.letters > 0 || ink.changes.is_some() {
-                    picture(&painter, pos2(left + 6.0, middle), color);
+                    let picture = Sign::ALL.iter().find(|(one, ..)| one == sign);
+                    if let Some((.., draw)) = picture {
+                        draw(&painter, pos2(left + 6.0, middle), color);
+                    }
                 }
                 let left = left + 18.0;
                 let room = row.right() - left - 4.0;
@@ -1076,6 +1252,77 @@ mod tests {
         test.see(20, Some(60.0), None);
         assert!(test.captures.count() > 0);
         assert!(test.events().is_empty() && test.log.waiting.is_empty());
+    }
+
+    #[test]
+    fn events_outlast_the_averages() {
+        let mut test = Test::new();
+        test.see(10, Some(99.0), None);
+        test.see(10 * (MOST as u32 + 50), Some(10.0), None);
+        assert_eq!(test.events().len(), 2);
+        assert_eq!(test.log.lines.len(), MOST + 2);
+        assert!(test.log.lines[0].is_event() && test.log.lines[1].is_event());
+        let sample = SystemSample::default();
+        for _ in 0..MAX_LOGGED {
+            test.log.tell(&sample, Sign::Up, Tone::Accent, "new".into());
+        }
+        assert_eq!(test.events().len(), MAX_LOGGED);
+        assert!(test.events().iter().all(|text| *text == "new"));
+        assert_eq!(test.log.events, MAX_LOGGED);
+        assert_eq!(test.log.lines.len(), MOST + MAX_LOGGED);
+    }
+
+    #[test]
+    fn events_come_back_before_the_new_ones() {
+        let mut test = Test::new();
+        test.see(10, Some(99.0), None);
+        assert!(test.log.unsaved().is_empty(), "it is off at first");
+        test.settings.keep_events = true;
+        test.see(10, Some(10.0), None);
+        let mut saved = test.log.unsaved();
+        assert_eq!(saved.len(), 1);
+        assert_eq!((&*saved[0].sign, &*saved[0].tone), ("down", "cpu"));
+        assert!(test.log.unsaved().is_empty());
+        saved.push(Logged {
+            sign: "save".into(),
+            tone: "accent".into(),
+            // Only its name counts.
+            file: Some("../b/a.rmincident".into()),
+            ..saved[0].clone()
+        });
+        let started = measures::time(saved[0].time + 60_000);
+        let mut next = Test::new();
+        next.log.typed = 0;
+        next.see(10, Some(99.0), None);
+        let new = next.log.added[0] - next.log.seen[0];
+        next.log
+            .restore(saved, started, Some(Path::new("captures")));
+        assert_eq!(
+            next.log.added[0] - next.log.seen[0],
+            new,
+            "they are not new"
+        );
+        assert_eq!(next.events().len(), 3);
+        assert_eq!(next.log.events, 3);
+        assert_eq!(next.log.lines[0].elapsed, -60.0);
+        let Kind::Event { incident, tone, .. } = &next.log.lines[1].kind else {
+            panic!("an event");
+        };
+        assert_eq!(
+            incident.as_deref(),
+            Some(&*Path::new("captures").join("a.rmincident"))
+        );
+        assert_eq!(*tone, Tone::Accent);
+        // They are from another day, which has its name above them.
+        next.log.follow = true;
+        let mut harness = drawn(next);
+        harness.step();
+        use egui_kittest::kittest::Queryable;
+        harness.get_by_label(&format::day(SystemTime::UNIX_EPOCH));
+        harness.state_mut().log.forget_events();
+        harness.step();
+        assert!(harness.state().events().is_empty());
+        assert_eq!(harness.state().log.typed, harness.state().log.added[0]);
     }
 
     #[test]

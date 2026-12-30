@@ -605,7 +605,13 @@ impl App {
             readings.processes = snapshot.processes;
         });
         keeper.restore(&mut readings.history, interval);
+        if let Some((events, started)) = keeper.logged() {
+            log.restore(events, started, captures.folder.as_deref());
+        }
         if received {
+            if let Some(storage) = keeper.storage() {
+                storage.save_events(log.unsaved());
+            }
             keeper.save(
                 &readings.history,
                 &readings.info,
@@ -1481,6 +1487,9 @@ impl App {
             storage.clear(clear);
             if clear.usage {
                 self.keeper.growing.clear();
+            }
+            if clear.events {
+                self.log.forget_events();
             }
         }
         let Some(closed) = closed else {

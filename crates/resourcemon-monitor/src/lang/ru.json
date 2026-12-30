@@ -79,7 +79,7 @@
   "Also list the scheduled tasks that Windows runs for itself at sign-in or startup.": "Показывать также запланированные задачи, которые Windows запускает для себя при входе или старте системы.",
   "Also list what macOS starts for itself.": "Показывать также то, что macOS запускает для себя.",
   "Always on top": "Поверх всех окон",
-  "Animate active instruments while the dashboard is focused.": "Анимирует активные приборы, пока панель находится в фокусе.",
+  "Animate active instruments while the dashboard is focused, and type out new lines of the log.": "Анимирует активные приборы, пока панель находится в фокусе, и печатает новые строки журнала по буквам.",
   "Animate instruments": "Анимировать приборы",
   "Capture not saved: {error}": "Запись не сохранена: {error}",
   "Capture saved. Click to open it.": "Запись сохранена. Щёлкните, чтобы открыть.",

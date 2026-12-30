@@ -79,7 +79,7 @@
   "Also list the scheduled tasks that Windows runs for itself at sign-in or startup.": "同时列出 Windows 在登录或启动时自行运行的计划任务。",
   "Also list what macOS starts for itself.": "同时列出 macOS 为自身启动的项目。",
   "Always on top": "始终置顶",
-  "Animate active instruments while the dashboard is focused.": "仪表板处于焦点时为活动仪表播放动画。",
+  "Animate active instruments while the dashboard is focused, and type out new lines of the log.": "仪表板处于焦点时为活动仪表播放动画，并逐字显示日志的新行。",
   "Animate instruments": "启用仪表动画",
   "Capture not saved: {error}": "捕获未保存：{error}",
   "Capture saved. Click to open it.": "捕获已保存。点击打开。",

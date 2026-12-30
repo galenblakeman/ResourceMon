@@ -179,7 +179,8 @@ programs".
 line of averages every ten seconds, and what happened between them: a reading above 90% and what was busy then, a rule
 that noticed something, a reading that is missing, or an address that does not answer. "Events only" leaves out the
 averages. Scroll up to stay at older lines. Choose a line to see its moment in the chart or, if it is too old for
-that, in History. The log is not saved and begins again with the app.
+that, in History. The log is not saved and begins again with the app. New lines are typed out unless "Animate
+instruments" in Preferences is off.
 
 ### History
 

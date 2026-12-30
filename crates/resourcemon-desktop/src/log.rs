@@ -1,11 +1,15 @@
 //! The log beside the dashboard, like the end of a file that grows: a line of averages every ten seconds, and what
 //! happened between them. It is only in memory, because History keeps the readings.
 
-use std::{collections::VecDeque, path::PathBuf, time::SystemTime};
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    time::{Duration, SystemTime},
+};
 
 use eframe::egui::{
-    self, Align, Align2, CentralPanel, Color32, CursorIcon, FontId, Frame, Layout, Panel, Rect,
-    RichText, Role, ScrollArea, Sense, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    self, Align, Align2, CentralPanel, Color32, CursorIcon, FontId, Frame, Layout, Painter, Panel,
+    Pos2, Rect, RichText, Role, ScrollArea, Sense, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use resourcemon_core::{ProbeOutcome, SystemSample};
 use resourcemon_monitor::Monitoring;
@@ -31,6 +35,11 @@ const HOLD: f64 = 5.0;
 const HIGH: f64 = 90.0;
 const OVER: f64 = 85.0;
 const ROW: f32 = 20.0;
+/// Characters that a new line gets in a second, and how often it is drawn meanwhile.
+const SPEED: f64 = 60.0;
+const FRAME: Duration = Duration::from_millis(33);
+/// Lines that wait to be typed. Those before them are there at once, so that the log does not fall behind.
+const BEHIND: u64 = 3;
 const RESOURCES: usize = Resource::ALL.len();
 
 /// Whose color an event has.
@@ -137,6 +146,9 @@ pub struct Log {
     /// Lines and events since the start, and how many of them were there when the end was last in view.
     added: [u64; 2],
     seen: [u64; 2],
+    /// How many lines are typed out, since the start, and when the next one began.
+    typed: u64,
+    began: Option<f64>,
     /// Whether to go to the end.
     pub follow: bool,
     /// The moment of the line below the pointer.
@@ -357,7 +369,8 @@ impl Log {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, devices: &Devices) -> Option<Asked> {
+    /// With `moving`, new lines are typed like those of a teletype.
+    pub fn show(&mut self, ui: &mut Ui, devices: &Devices, moving: bool) -> Option<Asked> {
         let palette = theme::palette(ui);
         let mut asked = None;
         self.pointed = None;
@@ -383,23 +396,23 @@ impl Log {
         CentralPanel::default()
             .frame(Frame::new().fill(palette.card).inner_margin(6))
             .show(ui, |ui| {
-                if let Some(chosen) = self.show_lines(ui, devices) {
+                if let Some(chosen) = self.show_lines(ui, devices, moving) {
                     asked = Some(chosen);
                 }
             });
         asked
     }
 
-    fn show_lines(&mut self, ui: &mut Ui, devices: &Devices) -> Option<Asked> {
+    fn show_lines(&mut self, ui: &mut Ui, devices: &Devices, moving: bool) -> Option<Asked> {
         let palette = theme::palette(ui);
         let columns = Columns::new(ui, devices);
         if !self.events_only {
             columns.headings(ui);
         }
-        let lines: Vec<&Line> = self
-            .lines
-            .iter()
-            .filter(|line| !self.events_only || line.is_event())
+        let first = self.added[0] - self.lines.len() as u64;
+        let mut lines: Vec<(u64, &Line)> = (first + 1..)
+            .zip(&self.lines)
+            .filter(|(_, line)| !self.events_only || line.is_event())
             .collect();
         if lines.is_empty() {
             let text = if self.events_only {
@@ -410,6 +423,22 @@ impl Log {
             ui.label(RichText::new(text).color(palette.weak));
             return None;
         }
+        let now = ui.input(|input| input.time);
+        // What is there when the log opens is not new.
+        self.typed = if moving && !self.follow {
+            self.typed.max(self.added[0].saturating_sub(BEHIND))
+        } else {
+            self.added[0]
+        };
+        let typing = lines.iter().position(|(number, _)| *number > self.typed);
+        let letters = if let Some(place) = typing {
+            lines.truncate(place + 1);
+            ((now - *self.began.get_or_insert(now)) * SPEED) as usize
+        } else {
+            (self.typed, self.began) = (self.added[0], None);
+            0
+        };
+        let mut typed = None;
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut area = ScrollArea::vertical()
             .id_salt("log")
@@ -421,8 +450,13 @@ impl Log {
         }
         let (mut chosen, mut pointed) = (None, None);
         let shown = area.show_rows(ui, ROW, lines.len(), |ui, rows| {
-            for line in &lines[rows] {
-                let response = columns.line(ui, line);
+            for (number, line) in &lines[rows] {
+                let new = *number > self.typed;
+                let mut letters = if new { letters } else { usize::MAX };
+                let response = columns.line(ui, line, &mut letters);
+                if new && letters > 0 {
+                    typed = Some(*number);
+                }
                 if response.hovered() || response.has_focus() {
                     pointed = Some(line.elapsed);
                 }
@@ -438,10 +472,19 @@ impl Log {
             }
         });
         self.pointed = pointed;
+        if let Some(number) = typed {
+            (self.typed, self.began) = (number, None);
+        }
+        if typing.is_some() {
+            ui.ctx().request_repaint_after(FRAME);
+        }
         let view = shown.inner_rect;
         let hidden = shown.content_size.y - view.height();
         if shown.state.clamped_offset().y >= hidden - 1.0 {
             self.seen = self.added;
+        } else {
+            // Nobody sees them being typed.
+            (self.typed, self.began) = (self.added[0], None);
         }
         let which = usize::from(self.events_only);
         let new = self.added[which] - self.seen[which];
@@ -483,6 +526,8 @@ fn busiest(resource: Resource, sample: &SystemSample) -> Option<String> {
 /// The resources that have room beside each other, and where their columns end.
 struct Columns {
     font: FontId,
+    /// The color of the block that types.
+    block: Color32,
     time: f32,
     resources: Vec<(usize, Resource, String, Unit, f32)>,
 }
@@ -531,6 +576,7 @@ impl Columns {
         }
         Self {
             font,
+            block: theme::palette(ui).accent,
             time,
             resources,
         }
@@ -567,7 +613,39 @@ impl Columns {
         painter.hline(row.x_range(), row.bottom() - 1.0, line);
     }
 
-    fn line(&self, ui: &mut Ui, line: &Line) -> egui::Response {
+    /// Writes as much of a text as there are letters left, and the block that types behind the last one.
+    fn write(
+        &self,
+        painter: &Painter,
+        at: Pos2,
+        align: Align2,
+        text: &str,
+        color: Color32,
+        letters: &mut usize,
+    ) {
+        let lay = |text: String| painter.layout_no_wrap(text, self.font.clone(), color);
+        // It begins where the whole text does.
+        let whole = lay(text.to_owned());
+        let place = align.anchor_size(at, whole.size());
+        let count = text.chars().count();
+        if *letters >= count {
+            painter.galley(place.min, whole, color);
+        } else if *letters > 0 {
+            let part = lay(text.chars().take(*letters).collect());
+            let end = place.min.x + part.size().x;
+            painter.galley(place.min, part, color);
+            self.draw_block(painter, pos2(end, at.y));
+        }
+        *letters = letters.saturating_sub(count);
+    }
+
+    fn draw_block(&self, painter: &Painter, end: Pos2) {
+        let block = Rect::from_center_size(end + vec2(4.0, 0.0), vec2(6.0, 12.0));
+        painter.rect_filled(block, 0, self.block);
+    }
+
+    /// Draws a line with so many of its letters. Some are left if that is all of it.
+    fn line(&self, ui: &mut Ui, line: &Line, letters: &mut usize) -> egui::Response {
         let palette = theme::palette(ui);
         // Tab would stop at every line of averages, which the arrow keys of the chart reach too.
         let sense = if line.is_event() {
@@ -587,8 +665,8 @@ impl Columns {
             painter.rect_stroke(row, 0, line, egui::StrokeKind::Inside);
         }
         let middle = row.center().y;
-        let write = |x: f32, align: Align2, text: &str, color: Color32| {
-            painter.text(pos2(x, middle), align, text, self.font.clone(), color);
+        let mut write = |x: f32, align: Align2, text: &str, color: Color32| {
+            self.write(&painter, pos2(x, middle), align, text, color, letters);
         };
         let time = line.time.map_or(format::MISSING.into(), format::time);
         write(row.left() + 5.0, Align2::LEFT_CENTER, &time, palette.weak);
@@ -626,15 +704,24 @@ impl Columns {
                 let edge = Rect::from_min_size(row.min, vec2(2.0, ROW));
                 painter.rect_filled(edge, 0, color);
                 let left = row.left() + self.time + 2.0;
-                picture(&painter, pos2(left + 6.0, middle), color);
+                if *letters > 0 {
+                    picture(&painter, pos2(left + 6.0, middle), color);
+                }
                 let left = left + 18.0;
                 let room = row.right() - left - 4.0;
-                let written = egui::WidgetText::from(RichText::new(text).font(self.font.clone()));
+                let count = text.chars().count();
+                let part: String = text.chars().take(*letters).collect();
+                let written = egui::WidgetText::from(RichText::new(part).font(self.font.clone()));
                 let truncate = Some(egui::TextWrapMode::Truncate);
                 let written = written.into_galley(ui, truncate, room, self.font.clone());
                 let at = pos2(left, middle - written.size().y / 2.0);
                 let elided = written.elided;
+                let end = at.x + written.size().x;
                 painter.galley(at, written, palette.text);
+                if (1..count).contains(letters) {
+                    self.draw_block(&painter, pos2(end, middle));
+                }
+                *letters = letters.saturating_sub(count);
                 response.widget_info(|| {
                     WidgetInfo::labeled(Role::Button, true, format!("{time} {text}"))
                 });
@@ -649,8 +736,6 @@ impl Columns {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use resourcemon_core::{App, Apps, Metric, ProcessSample, Rule, SystemInfo};
 
     use super::*;
@@ -801,6 +886,55 @@ mod tests {
         let mut test = Test::new();
         test.see(10 * (MOST as u32 + 5), Some(10.0), None);
         assert_eq!(test.log.lines.len(), MOST);
+    }
+
+    #[test]
+    fn a_new_line_is_typed_and_old_ones_are_there_at_once() {
+        for moving in [true, false] {
+            let mut test = Test::new();
+            test.see(31, Some(20.0), None);
+            test.log.follow = true;
+            let devices = Devices::default();
+            let mut themed = false;
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(vec2(400.0, 300.0))
+                .with_step_dt(0.1)
+                .build_ui_state(
+                    move |ui, test: &mut Test| {
+                        if !std::mem::replace(&mut themed, true) {
+                            theme::install_fonts(ui.ctx());
+                            return;
+                        }
+                        test.log.show(ui, &devices, moving);
+                    },
+                    test,
+                );
+            harness.step();
+            assert_eq!(harness.state().log.typed, 3);
+            harness.state_mut().see(10, Some(20.0), None);
+            harness.step();
+            harness.step();
+            let typed = |harness: &egui_kittest::Harness<'_, Test>| harness.state().log.typed;
+            assert_eq!(typed(&harness), if moving { 3 } else { 4 });
+            // Screen readers have all of it.
+            use egui_kittest::kittest::Queryable;
+            harness.get_by_label_contains("00:40, CPU 20%");
+            harness.run_steps(15);
+            assert_eq!(typed(&harness), 4);
+            // Many at once do not keep it busy for long.
+            harness.state_mut().see(200, Some(20.0), None);
+            harness.step();
+            assert!(typed(&harness) >= 21);
+            harness.run_steps(50);
+            assert_eq!(typed(&harness), 24);
+            // The list is longer than its room by now, and goes on following its end.
+            harness.state_mut().see(10, Some(20.0), None);
+            harness.run_steps(3);
+            assert_eq!(typed(&harness), if moving { 24 } else { 25 });
+            harness.run_steps(15);
+            assert_eq!(typed(&harness), 25);
+            assert_eq!(harness.state().log.seen, harness.state().log.added);
+        }
     }
 
     #[test]

@@ -79,7 +79,7 @@
   "Also list the scheduled tasks that Windows runs for itself at sign-in or startup.": "サインイン時または起動時に Windows 自体が実行するスケジュール タスクも表示します。",
   "Also list what macOS starts for itself.": "macOS 自身のために開始されるものも表示します。",
   "Always on top": "常に手前に表示",
-  "Animate active instruments while the dashboard is focused.": "ダッシュボードにフォーカスがある間、動作中の計器をアニメーション表示します。",
+  "Animate active instruments while the dashboard is focused, and type out new lines of the log.": "ダッシュボードにフォーカスがある間、動作中の計器をアニメーション表示し、ログの新しい行を 1 文字ずつ表示します。",
   "Animate instruments": "計器をアニメーション表示",
   "Capture not saved: {error}": "キャプチャを保存できませんでした: {error}",
   "Capture saved. Click to open it.": "キャプチャを保存しました。クリックして開きます。",

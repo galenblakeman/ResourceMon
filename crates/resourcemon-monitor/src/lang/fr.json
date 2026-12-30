@@ -79,7 +79,7 @@
   "Also list the scheduled tasks that Windows runs for itself at sign-in or startup.": "Afficher aussi les tâches planifiées que Windows exécute pour son propre compte à la connexion ou au démarrage.",
   "Also list what macOS starts for itself.": "Lister aussi ce que macOS démarre pour lui-même.",
   "Always on top": "Toujours au premier plan",
-  "Animate active instruments while the dashboard is focused.": "Anime les instruments actifs lorsque le tableau de bord a le focus.",
+  "Animate active instruments while the dashboard is focused, and type out new lines of the log.": "Anime les instruments actifs lorsque le tableau de bord a le focus et tape les nouvelles lignes du journal lettre par lettre.",
   "Animate instruments": "Animer les instruments",
   "Capture not saved: {error}": "Capture non enregistrée : {error}",
   "Capture saved. Click to open it.": "Capture enregistrée. Cliquez pour l’ouvrir.",

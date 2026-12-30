@@ -1038,8 +1038,9 @@ impl App {
             self.log.follow = true;
             return;
         }
-        let shown =
-            side_panel(room, settings.ask.width).show(ui, |ui| self.log.show(ui, &self.devices));
+        let shown = side_panel(room, settings.ask.width).show(ui, |ui| {
+            self.log.show(ui, &self.devices, settings.instrument_motion)
+        });
         settings.ask.width = shown.response.rect.width();
         self.review.pointed = self.log.pointed;
         match shown.inner {

@@ -816,7 +816,9 @@ impl Preferences {
                 toggle(
                     ui,
                     tr("Animate instruments"),
-                    tr("Animate active instruments while the dashboard is focused."),
+                    tr(
+                        "Animate active instruments while the dashboard is focused, and type out new lines of the log.",
+                    ),
                     &mut self.draft.instrument_motion,
                 );
                 let note = tr(

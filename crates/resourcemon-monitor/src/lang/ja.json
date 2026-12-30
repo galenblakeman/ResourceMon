@@ -1550,5 +1550,22 @@
   "{title} chart": "{title} のグラフ",
   "{title} could not be changed: {reason}.": "{title} を変更できませんでした: {reason}。",
   "{usable} usable{slots}": "{usable} 使用可能{slots}",
-  "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.": "このメニューの「キャプチャする内容を選択…」でルールを開きます。各ルールには、しきい値と、それを超え続ける時間があります。"
+  "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.": "このメニューの「キャプチャする内容を選択…」でルールを開きます。各ルールには、しきい値と、それを超え続ける時間があります。",
+  "Installed memory": "搭載メモリ",
+  "Memory in use": "使用中のメモリ",
+  "Coverage": "記録範囲",
+  "Active time": "アクティブ時間",
+  "Memory pressure": "メモリ圧力",
+  "No individual process is selected.": "個別のプロセスが選択されていません。",
+  "Recorded samples": "記録済みサンプル",
+  "No exact peak was retained in this conversation.": "この会話には正確なピークが保持されていません。",
+  "{name} was not found among the retained CPU leaders.": "保持されたCPU使用率上位のプロセスに{name}は見つかりませんでした。",
+  "The recorded readings do not establish the cause.": "記録された測定値からは原因を特定できません。",
+  "Observed facts": "観測された事実",
+  "Hypotheses": "仮説",
+  "Unavailable information": "取得できない情報",
+  "Only the busiest measured processes were retained.": "測定したプロセスのうち最も負荷の高いものだけが保持されています。",
+  "Change in average CPU": "平均CPU使用率の変化",
+  "Averages use retained samples only.": "平均値には保持されたサンプルのみを使用します。",
+  "Which two measurements should I compare?": "どの2つの測定値を比較しますか？"
 }

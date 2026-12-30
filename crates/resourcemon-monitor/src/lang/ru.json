@@ -1550,5 +1550,22 @@
   "{title} chart": "График «{title}»",
   "{title} could not be changed: {reason}.": "Не удалось изменить {title}: {reason}.",
   "{usable} usable{slots}": "доступно {usable}{slots}",
-  "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.": "«Выбрать, что записывать…» в этом меню открывает правила. У каждого есть порог и время, в течение которого он должен быть превышен."
+  "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.": "«Выбрать, что записывать…» в этом меню открывает правила. У каждого есть порог и время, в течение которого он должен быть превышен.",
+  "Installed memory": "Установленная память",
+  "Memory in use": "Используемая память",
+  "Coverage": "Охват",
+  "Active time": "Время активности",
+  "Memory pressure": "Нагрузка на память",
+  "No individual process is selected.": "Отдельный процесс не выбран.",
+  "Recorded samples": "Записанные отсчёты",
+  "No exact peak was retained in this conversation.": "Точный пик не сохранён в этой беседе.",
+  "{name} was not found among the retained CPU leaders.": "{name} не найден среди сохранённых процессов с наибольшей загрузкой процессора.",
+  "The recorded readings do not establish the cause.": "Записанные измерения не позволяют установить причину.",
+  "Observed facts": "Наблюдаемые факты",
+  "Hypotheses": "Гипотезы",
+  "Unavailable information": "Недоступная информация",
+  "Only the busiest measured processes were retained.": "Сохранены только самые активные из измеренных процессов.",
+  "Change in average CPU": "Изменение средней загрузки процессора",
+  "Averages use retained samples only.": "Средние значения учитывают только сохранённые отсчёты.",
+  "Which two measurements should I compare?": "Какие два измерения сравнить?"
 }

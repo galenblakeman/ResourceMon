@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use super::{
     Ask, Connection, Data, Provider,
     chats::{self, Chat, MAX_TURNS, Saving, Turn},
+    evidence::Evidence,
     provider::Tokens,
     seen::{self, Seen},
     suggestions,
@@ -42,6 +43,8 @@ pub const MAX_WIDTH: f32 = 900.0;
 const MAX_QUESTION: usize = 4_000;
 /// A longer conversation goes on from its plain text, without the readings.
 const MAX_SENT: usize = 400_000;
+/// Earlier local turns are summarized as questions and answers without their raw tool exchanges.
+const LOCAL_TRANSCRIPT: usize = 4_800;
 const SEND: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::Enter);
 /// As far back as the tools look into the readings of the last minutes.
 const EARLIER: f64 = resourcemon_monitor::recent::REMEMBERED.as_secs() as f64;
@@ -97,6 +100,8 @@ pub struct AskPanel {
     chat: Chat,
     /// The conversation in the form of the provider.
     sent: Option<(Same, Vec<Value>)>,
+    /// Compact readings from completed turns for this provider and connection.
+    evidence: Option<(Same, Evidence)>,
     talk: Option<(Same, Talk)>,
     /// The answer that a new one is to replace. It comes back if there is none.
     before: Option<Turn>,
@@ -166,6 +171,7 @@ impl AskPanel {
             chats::load_readings(path, &mut self.chat);
         }
         self.sent = None;
+        self.evidence = None;
         self.rule = None;
         self.problem = problem;
         self.asking = false;
@@ -260,12 +266,25 @@ impl AskPanel {
                     self.reads = None;
                     self.before = None;
                     turn.note = answer.note.unwrap_or_default().into();
+                    if answer.local {
+                        turn.by = "ResourceMon".into();
+                    }
+                    turn.local = answer.local;
                     if answer.note == Some(REFUSED) {
                         turn.answer.clear();
                     }
                     turn.seen = Seen::of(&answer.readings, &turn.answer);
+                    if (answer.messages.is_some() || answer.local) && same.2 {
+                        let (_, evidence) = self
+                            .evidence
+                            .get_or_insert_with(|| (same.clone(), Evidence::default()));
+                        evidence.observe(&answer.readings);
+                    }
                     used(turn, answer.readings, answer.tokens, answer.requests);
-                    self.sent = answer.messages.map(|messages| (same, messages));
+                    self.sent = answer
+                        .messages
+                        .filter(|_| same.0.is_cloud())
+                        .map(|messages| (same, messages));
                     self.keep();
                 }
             }
@@ -299,21 +318,57 @@ impl AskPanel {
         let connection = around.ask.connection();
         let provider = around.ask.provider;
         let data = around.ask.data();
+        let direct = (data != Data::Off)
+            .then(|| super::direct::Request::from_text(&question))
+            .flatten()
+            .filter(|request| {
+                !request.uses_earlier_selection()
+                    || self.chat.turns.last().is_some_and(|turn| {
+                        turn.local
+                            && super::direct::Request::from_text(&turn.question)
+                                .is_some_and(|prior| prior.asks_for_selection())
+                    })
+            });
         let same = (provider, connection.clone(), data != Data::Off);
+        let evidence = if let Some((before, evidence)) = &self.evidence
+            && before == &same
+        {
+            evidence.clone()
+        } else {
+            self.evidence = None;
+            Evidence::default()
+        };
         let now = SystemTime::now();
         // The other half is for what this question reads.
-        let room = provider.room() / 2;
+        let room = if provider.is_cloud() {
+            provider.room() / 2
+        } else {
+            LOCAL_TRANSCRIPT
+        };
         let mut messages = match self.sent.take() {
             Some((before, messages))
-                if before == same && json!(messages).to_string().len() < room.min(MAX_SENT) =>
+                if provider.is_cloud()
+                    && before == same
+                    && json!(messages).to_string().len() < room.min(MAX_SENT) =>
             {
                 messages
             }
-            _ => self.chat.retold(room),
+            _ => self.chat.retold(room, data == Data::Auto),
         };
         // Not in the instructions, which must stay as they are.
         let local = format::with_offset(&format::utc(now)).unwrap_or_default();
-        let text = format!("[Local time {local}]\n\n{question}");
+        let text = match (!provider.is_cloud() && data != Data::Off)
+            .then(|| evidence.local_summary())
+            .flatten()
+        {
+            Some(summary) => {
+                let summary = super::talk::local_times(&summary);
+                format!(
+                    "[Local time {local}]\n[Earlier measurement evidence: {summary}]\n\n{question}"
+                )
+            }
+            None => format!("[Local time {local}]\n\n{question}"),
+        };
         messages.push(json!({ "role": "user", "content": text }));
         if self.chat.turns.is_empty() && self.before.is_none() {
             self.chat = Chat::new();
@@ -337,6 +392,8 @@ impl AskPanel {
             settings: around.settings.map(Into::into),
             earlier: earlier.cloned().collect(),
             desktop: around.desktop.clone(),
+            evidence,
+            direct,
         };
         self.talk = Some((same, Talk::start(ui.ctx(), question)));
     }
@@ -1222,6 +1279,7 @@ mod tests {
                 tokens: Tokens::default(),
                 requests: 2,
                 note,
+                local: false,
             }))
         };
         let text = |text: &str| Event::Text(text.into());
@@ -1440,6 +1498,7 @@ mod tests {
             tokens: Tokens::default(),
             requests: 1,
             note: None,
+            local: false,
         }));
         again(panel, vec![Event::Text("Whole".into()), done]);
         let [turn] = &*panel.chat.turns else {

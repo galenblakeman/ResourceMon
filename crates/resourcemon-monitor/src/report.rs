@@ -88,6 +88,10 @@ pub(crate) fn number(value: Option<impl Into<f64>>) -> Value {
     })
 }
 
+pub(crate) fn gibibytes(bytes: Option<u64>) -> Value {
+    number(bytes.map(|bytes| bytes as f64 / 1_073_741_824.0))
+}
+
 pub(crate) fn name(text: &str) -> String {
     text.chars().take(MAX_NAME).collect()
 }
@@ -187,8 +191,9 @@ fn memory(sample: &SystemSample) -> Value {
         "total_bytes": memory.total,
         "used_bytes": memory.used,
         "available_bytes": memory.available,
-        "total_gib": number(Some(memory.total as f64 / 1_073_741_824.0)),
-        "available_gib": number(Some(memory.available as f64 / 1_073_741_824.0)),
+        "total_gib": gibibytes(Some(memory.total)),
+        "used_gib": gibibytes(Some(memory.used)),
+        "available_gib": gibibytes(Some(memory.available)),
         "used_percent": number(memory.used_percent()),
         "swap_total_bytes": memory.swap_total,
         "swap_used_bytes": memory.swap_used,
@@ -1708,6 +1713,18 @@ mod tests {
         assert_eq!(cpu["schema_version"], SCHEMA);
         assert!(cpu["cpu"].is_object() && cpu["disks"].is_null());
         assert_eq!(number(Some(f64::NAN)), Value::Null);
+    }
+
+    #[test]
+    fn snapshot_memory_has_direct_gib_values() {
+        let mut sample = sample(0, None);
+        sample.memory.total = 134_813_700_096;
+        sample.memory.used = 61_577_371_648;
+        sample.memory.available = sample.memory.total - sample.memory.used;
+        let report = snapshot(&SystemInfo::default(), &sample, &Devices::default());
+        assert_eq!(report["memory"]["total_gib"], 125.555);
+        assert_eq!(report["memory"]["used_gib"], 57.348);
+        assert_eq!(report["memory"]["available_gib"], 68.207);
     }
 
     fn started(pid: u32, parent: Option<u32>, started: u64) -> ProcessSample {

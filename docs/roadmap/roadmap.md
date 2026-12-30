@@ -468,7 +468,26 @@ Decided by the owner on 24 December 2026:
   follow-ups about the same CPU peak and checks for the charts and desktop actions. On 30 December 2026, a live
   OpenAI `gpt-5.4-mini` run improved from 4 to 16 passes after adding exact observations, a longer recent-history
   window, and verified desktop selection. The remaining failures were two memory-unit errors and two follow-ups
-  that chose the wrong observation.
+  that chose the wrong observation. A second run passed all 20 after supplying GiB values directly and retaining
+  the original peak and the latest structured measurement for follow-ups.
+  The same checklist with `gemma-4-12b-it` in LM Studio at 12,288 tokens produced 6 passes, 13 failures, and 1 cutoff.
+  The desktop selection and Processes action worked. The local tool set exposed hourly summaries but lacked exact
+  history and trend series, and the model lost the peak reference in later turns.
+  After adding the history tools and bounding local conversation context, Gemma passed 12 prompts, failed 8, and
+  completed every turn. It drew both CPU charts and opened the original sample in History. A separate run of
+  `resourcemon-4b-v2-Q4_K_M.gguf` at the same context passed 6, failed 6, and returned no answer to 8.
+  At 16,384 tokens the same GGUF passed 6, failed 4, and returned no answer to 10. The ten-minute chart and
+  Processes action passed, while the selection and exact-peak follow-ups returned empty replies.
+  A portable WinMon 7.1.0 run with the same GGUF and context passed 4, failed 7, and was blocked on 9. WinMon
+  answered the current CPU and selected-process questions and opened the exact peak in History despite its reply
+  claiming the sample was unavailable. ResourceMon had more passes overall, including the exact PID and Processes action.
+  Rerunning WinMon with the same GGUF in Unsloth Desktop at its defaults gave 5 passes, 6 failures, and 9 blocked.
+  The Processes and exact-peak History actions passed, and the 90-day missing-data question returned no usable answer.
+  ResourceMon now answers explicit readings, selection, and exact-peak follow-ups directly. It builds JSON, comparisons,
+  and native actions from the same structured readings. The trained GGUF live run with llama.cpp passed 19 prompts and
+  failed 1. The only model reply correctly reported missing old history and made an unsupported 90-day retention claim.
+  The separate 302-case evaluation passed 38–40 of 100 development read choices and 30 of 66 held-out read choices.
+  Direct routing handled three distinct benchmark cases. All three also passed before the change.
 - **Hardware tests** ran on one PC: the processor and graphics adapter stayed at 100%, and the app still got a reading every
   second. Results were not compared with WinMon's side by side. On an M2 Pro and on a laptop with Linux the processor, memory,
   drive and network tests ran; the one for graphics is for Windows only.

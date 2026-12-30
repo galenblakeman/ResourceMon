@@ -23,7 +23,7 @@ const MAX_RESULT: usize = 48 << 10;
 pub const TOO_MUCH: &str =
     "That is too much for one answer. Ask for fewer with limit, filter or a shorter time.";
 /// Small models get lost among all of them, and their context is short.
-const FEW: [&str; 14] = [
+const FEW: [&str; 18] = [
     "get_system_snapshot",
     "list_processes",
     "get_process_details",
@@ -33,12 +33,63 @@ const FEW: [&str; 14] = [
     "list_crashes",
     "get_startup_apps",
     "get_resource_trend_summary",
+    "get_resource_trends",
+    "get_performance_history",
+    "get_history_sample",
+    "compare_recent_performance",
     "diagnose_system",
     "list_services",
     "get_network_connections",
     "list_incident_bundles",
     "read_incident_bundle",
 ];
+
+/// Charts are drawn from the full retained reading. Local models need its coverage and measured
+/// extrema, without spending their answer budget on a second copy of the whole chart.
+pub(super) fn local_reading(tool: &str, result: String) -> String {
+    let Ok(mut value) = serde_json::from_str::<Value>(&result) else {
+        return result;
+    };
+    match tool {
+        "get_performance_history" if value["peak_sample"].is_object() => chart_summary(&mut value),
+        "get_resource_trends"
+            if value["points"]
+                .as_array()
+                .is_some_and(|points| points.len() > 30) =>
+        {
+            chart_summary(&mut value);
+        }
+        "get_system_snapshot" => {
+            let mut unavailable = Vec::new();
+            if value["memory"]["pressure_percent"].is_null()
+                && value["memory"]["pressure_level"].is_null()
+            {
+                unavailable.push("memory pressure".into());
+            }
+            for disk in value["disks"].as_array().into_iter().flatten() {
+                if let Some(name) = disk["name"].as_str() {
+                    if disk["health"].is_null() {
+                        unavailable.push(format!("{name} health"));
+                    }
+                    if disk["active_percent"].is_null() {
+                        unavailable.push(format!("{name} activity"));
+                    }
+                }
+            }
+            value["unavailable_health_readings"] = json!(unavailable);
+        }
+        _ => return result,
+    }
+    value.to_string()
+}
+
+fn chart_summary(value: &mut Value) {
+    if let Some(object) = value.as_object_mut()
+        && let Some(Value::Array(points)) = object.remove("points")
+    {
+        object.insert("native_chart_points".into(), json!(points.len()));
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tool {
@@ -297,5 +348,21 @@ pub mod tests {
     fn local_models_get_few_tools() {
         let tools = Tools::start(busy, None, Vec::new(), true).unwrap();
         assert_eq!(tools.list.len(), FEW.len());
+    }
+
+    #[test]
+    fn local_chart_result_keeps_the_original_peak_summary() {
+        let full = json!({
+            "peak": 95.0,
+            "peak_sample": { "at_utc": "2026-12-30T10:29:03.165-06:00" },
+            "points": [{"value": 10.0}, {"value": 95.0}],
+        });
+        let result: Value =
+            serde_json::from_str(&local_reading("get_performance_history", full.to_string()))
+                .unwrap();
+        assert_eq!(result["native_chart_points"], 2);
+        assert_eq!(result["peak_sample"], full["peak_sample"]);
+        assert_eq!(result["peak"], 95.0);
+        assert!(result.get("points").is_none());
     }
 }

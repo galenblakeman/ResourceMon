@@ -36,6 +36,8 @@ const MAX_MODELS: usize = 512;
 const CONTEXT: u64 = 16_384;
 /// With less, the instructions, the tools and one reading do not fit.
 const LEAST_CONTEXT: u64 = 8_192;
+/// Keep this much of the loaded context available for generation, including model reasoning.
+const LOCAL_OUTPUT: u64 = 3_072;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -193,6 +195,7 @@ pub struct Client {
     /// What a local server refused, so that it is not sent again.
     without_usage: bool,
     pub without_tools: bool,
+    context: Option<u64>,
 }
 
 /// What is the same in every request of a chat, and has to be: Claude checks that nothing before its thinking changed.
@@ -257,6 +260,7 @@ impl Client {
             // Ollama always tells it.
             without_usage: provider == Provider::Ollama,
             without_tools: false,
+            context: (provider == Provider::LmStudio).then_some(LEAST_CONTEXT),
         }
     }
 
@@ -303,7 +307,7 @@ impl Client {
 
     /// Has LM Studio load the model with enough context, if it is not loaded yet. One that is loaded with too little is
     /// the user's to change. Whatever else is wrong shows when the question is sent.
-    pub fn prepare(&self) -> Result<(), String> {
+    pub fn prepare(&mut self) -> Result<(), String> {
         if self.provider != Provider::LmStudio {
             return Ok(());
         }
@@ -325,7 +329,11 @@ impl Client {
                     "LM Studio loaded this model with a context of only {context} tokens. Eject it there and ask again. ResourceMon then loads it with enough.",
                     context
                 )),
-                _ => Ok(()),
+                Some(context) => {
+                    self.context = Some(context);
+                    Ok(())
+                }
+                None => Ok(()),
             };
         }
         let model = models().find(|model| model["key"] == *self.model);
@@ -337,8 +345,11 @@ impl Client {
         let request = self.agent.post(format!("{address}/load")).config();
         let request = request.http_status_as_error(false);
         let request = request.timeout_connect(Some(CONNECT)).build();
-        let wanted = json!({ "model": self.model, "context_length": CONTEXT.min(most) });
-        self.checked(request.send_json(wanted)).map(|_| ())
+        let context = CONTEXT.min(most);
+        let wanted = json!({ "model": self.model, "context_length": context });
+        self.checked(request.send_json(wanted))?;
+        self.context = Some(context);
+        Ok(())
     }
 
     fn unexpected(&self) -> String {
@@ -418,6 +429,9 @@ impl Client {
             if self.provider == Provider::OpenAi {
                 body["store"] = json!(false);
             }
+            if let Some(context) = self.context {
+                body["max_tokens"] = json!(output_budget(context));
+            }
         }
         if tools.is_empty() {
             return body;
@@ -442,6 +456,30 @@ impl Client {
         body
     }
 
+    /// Drop only complete past turns. The latest question and its entire tool exchange stay together.
+    fn request_body(&self, frame: &Frame<'_>, mut messages: &[Value], may_call: bool) -> Value {
+        let Some(context) = self.context else {
+            return self.body(frame, messages, may_call);
+        };
+        let room = context
+            .saturating_sub(output_budget(context))
+            .saturating_mul(3) as usize;
+        loop {
+            let body = self.body(frame, messages, may_call);
+            if body.to_string().len() <= room {
+                return body;
+            }
+            let Some(next) = messages
+                .iter()
+                .skip(1)
+                .position(|message| message["role"] == "user")
+            else {
+                return body;
+            };
+            messages = &messages[next + 1..];
+        }
+    }
+
     /// Sends the conversation, and shows the text of the answer to `on_text` as it comes.
     pub fn ask(
         &mut self,
@@ -464,7 +502,7 @@ impl Client {
             }
             let request = request.config().http_status_as_error(false);
             let request = request.timeout_connect(Some(CONNECT)).build();
-            let sent = request.send_json(self.body(frame, messages, may_call));
+            let sent = request.send_json(self.request_body(frame, messages, may_call));
             let refused = sent.as_ref().is_ok_and(|response| response.status() == 400);
             let refused = refused && !self.provider.is_cloud();
             // Older local servers do not know usage, and some local models no tools.
@@ -489,6 +527,10 @@ impl Client {
         read(self.provider, stream, stop, on_text)
             .map_err(|problem| format!("{}: {problem}", self.provider.name()))
     }
+}
+
+fn output_budget(context: u64) -> u64 {
+    LOCAL_OUTPUT.min(context / 3)
 }
 
 /// Puts the parts of a reply together.
@@ -1022,11 +1064,13 @@ pub mod tests {
         let loaded = |context: u32| json!([{ "id": "m", "config": { "context_length": context } }]);
         let prepare = |answers| {
             let (address, serving) = serve(answers);
-            let result = client(Provider::LmStudio, address, None).prepare();
-            (result, serving.join().unwrap())
+            let mut connection = client(Provider::LmStudio, address, None);
+            let result = connection.prepare();
+            (result, serving.join().unwrap(), connection.context)
         };
-        let (result, requests) = prepare(vec![model(json!([])), (200, "{}".into())]);
+        let (result, requests, context) = prepare(vec![model(json!([])), (200, "{}".into())]);
         assert_eq!(result, Ok(()));
+        assert_eq!(context, Some(CONTEXT));
         assert!(requests[0].0.starts_with("get /api/v1/models "));
         assert!(requests[1].0.starts_with("post /api/v1/models/load "));
         assert_eq!(
@@ -1034,7 +1078,10 @@ pub mod tests {
             json!({ "model": "m", "context_length": CONTEXT })
         );
         // What the user loaded stays.
-        assert_eq!(prepare(vec![model(loaded(8_192))]).0, Ok(()));
+        let (result, requests, context) = prepare(vec![model(loaded(12_288))]);
+        assert_eq!(result, Ok(()));
+        assert_eq!(requests.len(), 1);
+        assert_eq!(context, Some(12_288));
         let problem = prepare(vec![model(loaded(4_096))]).0.unwrap_err();
         assert!(problem.contains("only 4096 tokens"), "{problem}");
         // Older versions do not know the list.
@@ -1044,6 +1091,38 @@ pub mod tests {
         let long = stream(&[json!({ "error": { "message": long } })]);
         let problem = reply(Provider::LmStudio, &long).unwrap_err();
         assert!(problem.starts_with("The chat is too long"), "{problem}");
+    }
+
+    #[test]
+    fn lm_studio_keeps_the_latest_question_and_its_tool_exchange() {
+        let mut connection = client(Provider::LmStudio, "http://127.0.0.1:1234/v1".into(), None);
+        connection.context = Some(12_288);
+        let old = "previous answer ".repeat(2_000);
+        let newest =
+            json!({ "role": "user", "content": "What changed since the previous measurement?" });
+        let call = json!({ "role": "assistant", "tool_calls": [{"id":"t","type":"function",
+            "function":{"name":"get_previous_measurement","arguments":"{}"}}] });
+        let result = json!({ "role": "tool", "tool_call_id": "t", "content": "The measured change was 4%." });
+        let frame = Frame {
+            system: "Use the current question.",
+            tools: &[],
+        };
+        let request = connection.request_body(
+            &frame,
+            &[
+                json!({ "role": "user", "content": "Previous question" }),
+                json!({ "role": "assistant", "content": old }),
+                newest.clone(),
+                call.clone(),
+                result.clone(),
+            ],
+            true,
+        );
+        assert_eq!(request["max_tokens"], LOCAL_OUTPUT);
+        assert_eq!(
+            request["messages"].as_array().unwrap()[1..],
+            [newest, call, result]
+        );
     }
 
     #[test]

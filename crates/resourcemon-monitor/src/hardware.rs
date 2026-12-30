@@ -106,7 +106,9 @@ pub fn answer(hardware: &Hardware, info: &SystemInfo, sample: &SystemSample) -> 
         "motherboards": boards,
         "memory": {
             "installed_bytes": installed_bytes,
+            "installed_gib": report::gibibytes(installed_bytes),
             "usable_bytes": sample.memory.total,
+            "usable_gib": report::gibibytes((sample.memory.total > 0).then_some(sample.memory.total)),
             "slots": hardware.memory_slots,
             "modules": modules,
         },
@@ -294,7 +296,7 @@ mod tests {
         };
         let sample = SystemSample {
             memory: MemorySample {
-                total: 1 << 35,
+                total: 31 << 30,
                 ..Default::default()
             },
             ..Default::default()
@@ -302,6 +304,8 @@ mod tests {
         let answer = answer(&hardware, &SystemInfo::default(), &sample);
         assert_eq!(answer["motherboards"], Value::Null);
         assert_eq!(answer["drives"][0]["health"], Value::Null);
+        assert_eq!(answer["memory"]["installed_gib"], 32.0);
+        assert_eq!(answer["memory"]["usable_gib"], 31.0);
         let sections = sections(&answer);
         let find = |title| {
             sections
@@ -311,7 +315,7 @@ mod tests {
         };
         assert_eq!(find("Motherboard").summary, "not available on this system");
         assert_eq!(find("Graphics").summary, "none found");
-        assert_eq!(find("Memory").summary, "32.0 GiB usable, 2 of 4 slots used");
+        assert_eq!(find("Memory").summary, "31.0 GiB usable, 2 of 4 slots used");
         assert_eq!(find("Memory").lines[0].1, "16.0 GiB, DDR5");
         assert!(as_text(&sections).contains("  ABC: 16.0 GiB, DDR5\n"));
     }

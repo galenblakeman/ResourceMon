@@ -1550,5 +1550,22 @@
   "{title} chart": "Wykres: {title}",
   "{title} could not be changed: {reason}.": "Nie można zmienić: {title}: {reason}.",
   "{usable} usable{slots}": "Do użycia: {usable}{slots}",
-  "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.": "„Wybierz, co jest przechwytywane…” w tym menu otwiera reguły. Każda ma limit oraz czas, przez jaki musi być przekroczony."
+  "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.": "„Wybierz, co jest przechwytywane…” w tym menu otwiera reguły. Każda ma limit oraz czas, przez jaki musi być przekroczony.",
+  "Installed memory": "Zainstalowana pamięć",
+  "Memory in use": "Używana pamięć",
+  "Coverage": "Pokrycie",
+  "Active time": "Czas aktywności",
+  "Memory pressure": "Presja pamięci",
+  "No individual process is selected.": "Nie wybrano pojedynczego procesu.",
+  "Recorded samples": "Zarejestrowane próbki",
+  "No exact peak was retained in this conversation.": "W tej rozmowie nie zapisano dokładnego szczytu.",
+  "{name} was not found among the retained CPU leaders.": "{name} nie ma na zapisanej liście procesów o najwyższym użyciu CPU.",
+  "The recorded readings do not establish the cause.": "Zarejestrowane pomiary nie pozwalają ustalić przyczyny.",
+  "Observed facts": "Zaobserwowane fakty",
+  "Hypotheses": "Hipotezy",
+  "Unavailable information": "Niedostępne informacje",
+  "Only the busiest measured processes were retained.": "Zachowano tylko najaktywniejsze spośród zmierzonych procesów.",
+  "Change in average CPU": "Zmiana średniego użycia CPU",
+  "Averages use retained samples only.": "Średnie obejmują tylko zachowane próbki.",
+  "Which two measurements should I compare?": "Które dwa pomiary mam porównać?"
 }

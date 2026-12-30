@@ -1550,5 +1550,22 @@
   "{title} chart": "Diagramm: {title}",
   "{title} could not be changed: {reason}.": "{title} konnte nicht geändert werden: {reason}.",
   "{usable} usable{slots}": "{usable} nutzbar{slots}",
-  "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.": "„Auswählen, was aufgezeichnet wird…“ in diesem Menü öffnet die Regeln. Jede hat einen Grenzwert und eine Dauer, für die er überschritten sein muss."
+  "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.": "„Auswählen, was aufgezeichnet wird…“ in diesem Menü öffnet die Regeln. Jede hat einen Grenzwert und eine Dauer, für die er überschritten sein muss.",
+  "Installed memory": "Installierter Arbeitsspeicher",
+  "Memory in use": "Belegter Arbeitsspeicher",
+  "Coverage": "Abdeckung",
+  "Active time": "Aktive Zeit",
+  "Memory pressure": "Speicherdruck",
+  "No individual process is selected.": "Es ist kein einzelner Prozess ausgewählt.",
+  "Recorded samples": "Aufgezeichnete Messwerte",
+  "No exact peak was retained in this conversation.": "In diesem Gespräch wurde kein genauer Spitzenwert gespeichert.",
+  "{name} was not found among the retained CPU leaders.": "{name} ist nicht unter den gespeicherten Prozessen mit der höchsten CPU-Auslastung.",
+  "The recorded readings do not establish the cause.": "Die aufgezeichneten Messwerte belegen keine Ursache.",
+  "Observed facts": "Beobachtete Fakten",
+  "Hypotheses": "Hypothesen",
+  "Unavailable information": "Nicht verfügbare Informationen",
+  "Only the busiest measured processes were retained.": "Es wurden nur die ausgelastetsten gemessenen Prozesse gespeichert.",
+  "Change in average CPU": "Änderung der durchschnittlichen CPU-Auslastung",
+  "Averages use retained samples only.": "Durchschnitte basieren nur auf gespeicherten Messwerten.",
+  "Which two measurements should I compare?": "Welche zwei Messungen soll ich vergleichen?"
 }

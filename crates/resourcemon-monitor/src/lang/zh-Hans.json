@@ -1550,5 +1550,22 @@
   "{title} chart": "{title}图表",
   "{title} could not be changed: {reason}.": "无法更改 {title}：{reason}。",
   "{usable} usable{slots}": "{usable} 可用{slots}",
-  "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.": "此菜单中的“选择要捕获的内容…”可打开规则。每条规则都有一个限值，以及必须超出该限值的时长。"
+  "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.": "此菜单中的“选择要捕获的内容…”可打开规则。每条规则都有一个限值，以及必须超出该限值的时长。",
+  "Installed memory": "已安装内存",
+  "Memory in use": "在用内存",
+  "Coverage": "覆盖率",
+  "Active time": "活动时间",
+  "Memory pressure": "内存压力",
+  "No individual process is selected.": "未选中单个进程。",
+  "Recorded samples": "已记录样本",
+  "No exact peak was retained in this conversation.": "此对话未保留精确的峰值。",
+  "{name} was not found among the retained CPU leaders.": "保留的 CPU 使用率最高的进程中未找到 {name}。",
+  "The recorded readings do not establish the cause.": "已记录的测量数据无法确定原因。",
+  "Observed facts": "观察到的事实",
+  "Hypotheses": "假设",
+  "Unavailable information": "不可用的信息",
+  "Only the busiest measured processes were retained.": "仅保留了测得负载最高的进程。",
+  "Change in average CPU": "平均 CPU 使用率变化",
+  "Averages use retained samples only.": "平均值仅使用保留的样本。",
+  "Which two measurements should I compare?": "要比较哪两次测量？"
 }

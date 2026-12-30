@@ -2,6 +2,8 @@
 //! the tools of the MCP server, so it gets the same readings, limits and privacy as other agents. See ADR 0009.
 
 mod chats;
+mod direct;
+mod evidence;
 mod keys;
 mod page;
 mod panel;

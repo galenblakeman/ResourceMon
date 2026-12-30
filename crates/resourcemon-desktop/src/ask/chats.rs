@@ -38,6 +38,8 @@ pub struct Turn {
     pub note: String,
     /// The provider and the model.
     pub by: String,
+    #[serde(skip_serializing_if = "is_false")]
+    pub local: bool,
     pub tokens: Tokens,
     pub requests: u32,
     /// The names of what was read.
@@ -76,11 +78,11 @@ impl Chat {
     }
 
     /// The answered questions as plain messages, which every provider understands. The newest, if there are many.
-    pub fn retold(&self, room: usize) -> Vec<Value> {
+    pub fn retold(&self, room: usize, include_local: bool) -> Vec<Value> {
         let mut messages = Vec::new();
         let mut length = 0;
         for turn in self.turns.iter().rev() {
-            if turn.answer.is_empty() {
+            if turn.answer.is_empty() || (turn.local && !include_local) {
                 continue;
             }
             length += turn.question.len() + turn.answer.len();
@@ -93,6 +95,10 @@ impl Chat {
         messages.reverse();
         messages
     }
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Puts a chat first, and forgets the oldest when there are too many.
@@ -408,13 +414,21 @@ mod tests {
 
     #[test]
     fn retelling_leaves_out_what_was_not_answered() {
-        let retold = chat(1, &["A", "", "B"]).retold(usize::MAX);
+        let retold = chat(1, &["A", "", "B"]).retold(usize::MAX, false);
         let roles: Vec<_> = retold.iter().map(|message| &message["role"]).collect();
         assert_eq!(roles, ["user", "assistant", "user", "assistant"]);
         assert_eq!(retold[3]["content"], "B");
         let long = "x".repeat(MAX_RETOLD / 2);
         let long = chat(1, &[&long, &long, &long]);
-        assert_eq!(long.retold(usize::MAX).len(), 2);
-        assert_eq!(long.retold(100).len(), 0);
+        assert_eq!(long.retold(usize::MAX, false).len(), 2);
+        assert_eq!(long.retold(100, false).len(), 0);
+
+        let mut local = chat(1, &["model answer", "local telemetry"]);
+        local.turns[1].local = true;
+        assert_eq!(local.retold(usize::MAX, false).len(), 2);
+        assert_eq!(
+            local.retold(usize::MAX, true)[3]["content"],
+            "local telemetry"
+        );
     }
 }

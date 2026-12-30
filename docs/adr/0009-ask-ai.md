@@ -38,7 +38,9 @@ MCP server whose tools have limits, checks and privacy rules.
 - Claude Opus 5.6, the first choice, needs an organization that allows 30 days of retention. A declined question is not sent to
   another model automatically; the panel says so.
 - On Linux, keys need a running Secret Service, such as GNOME Keyring or KWallet.
-- Local models get 14 tools instead of all, because their context is short.
+- Local models get a bounded set of read-only tools, including recent history, exact observations, trend charts and
+  adjacent-interval comparisons. The app keeps full chart readings and sends the summary to models when it can draw
+  a chart without sending every point.
 - Since 29 December 2026 Ollama is asked through its own chat API, for a context of 16,384 tokens. By itself it takes 4,096 on
   a graphics card with less than about 24 GB, and through chat completions a program cannot change that. The instructions
   and tools need 3,300 tokens, and one list of processes 3,600. So Ollama dropped the question without an error, and none
@@ -46,9 +48,15 @@ MCP server whose tools have limits, checks and privacy rules.
   app knows one form. Ollama loads a model again when another program uses it with another context.
 - Since 30 December 2026 a model that LM Studio has not loaded yet is loaded with that context too, through its own API. By
   itself it also takes 4,096, and chat completions cannot change that. One that the user loaded with less than 8,192 is not
-  touched: the panel says what to do.
+  touched: the panel says what to do. With a loaded model, its existing context controls how much old text can be sent
+  and how much room is left for generation. Local requests use recent plain turns and a compact reminder of the
+  investigation peak and previous observation.
 - Since 29 December 2026 the model gets and gives times as local ones with their offset, such as `2026-01-31T08:30:00-06:00`. A
   local model that had to convert them was often wrong by hours. The MCP server itself still returns universal time.
 - Exact history reads retain millisecond precision. Each new sample can keep up to eight individual CPU leaders by executable
   name, PID, start token and CPU percentage, alongside the existing executable totals. Earlier recordings report individual
   measurements as unavailable. The recent-history tools can cover up to fifteen minutes of samples.
+- In an active chat, a recent peak lookup retains its exact observation for follow-ups. Trend charts and interval comparisons
+  can show other peaks while keeping the investigation's target. Ask AI can also retrieve the latest structured measurement
+  to compare matching scopes. These reads use the same sharing choices as fresh readings and reset when the chat or provider
+  connection changes.

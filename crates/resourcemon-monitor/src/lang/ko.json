@@ -1550,5 +1550,22 @@
   "{title} chart": "{title} 차트",
   "{title} could not be changed: {reason}.": "{title}을(를) 변경하지 못했습니다: {reason}.",
   "{usable} usable{slots}": "{usable} 사용 가능{slots}",
-  "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.": "이 메뉴의 “캡처할 항목 선택…”에서 규칙을 엽니다. 각 규칙에는 한도와 한도를 넘어야 하는 시간이 있습니다."
+  "“Choose what is captured…” in this menu opens the rules. Each has a limit, and how long it must be exceeded.": "이 메뉴의 “캡처할 항목 선택…”에서 규칙을 엽니다. 각 규칙에는 한도와 한도를 넘어야 하는 시간이 있습니다.",
+  "Installed memory": "설치된 메모리",
+  "Memory in use": "사용 중인 메모리",
+  "Coverage": "기록 범위",
+  "Active time": "활성 시간",
+  "Memory pressure": "메모리 압력",
+  "No individual process is selected.": "개별 프로세스가 선택되지 않았습니다.",
+  "Recorded samples": "기록된 샘플",
+  "No exact peak was retained in this conversation.": "이 대화에 정확한 최고점이 보관되지 않았습니다.",
+  "{name} was not found among the retained CPU leaders.": "보관된 CPU 사용량 상위 프로세스에 {name}이(가) 없습니다.",
+  "The recorded readings do not establish the cause.": "기록된 측정값만으로는 원인을 알 수 없습니다.",
+  "Observed facts": "관측된 사실",
+  "Hypotheses": "가설",
+  "Unavailable information": "사용할 수 없는 정보",
+  "Only the busiest measured processes were retained.": "측정한 프로세스 중 사용량이 가장 높은 것만 보관되었습니다.",
+  "Change in average CPU": "평균 CPU 사용량 변화",
+  "Averages use retained samples only.": "평균은 보관된 샘플만 사용합니다.",
+  "Which two measurements should I compare?": "어떤 두 측정값을 비교할까요?"
 }

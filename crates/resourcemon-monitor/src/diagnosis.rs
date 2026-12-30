@@ -117,8 +117,13 @@ fn finding(metric: Metric, devices: &Devices, average: f64, most: f64) -> Option
     }))
 }
 
-/// The programs that used most on average.
+/// The programs that used most on average, with a unit of their own: under paging they are ranked by memory.
 fn programs(samples: &[&SystemSample], key: SortKey) -> Value {
+    let unit = match key {
+        SortKey::Memory => "bytes of memory",
+        SortKey::Io => "bytes/s read and written",
+        _ => "%",
+    };
     let mut sums: HashMap<&Arc<str>, f64> = HashMap::new();
     for app in samples.iter().flat_map(|sample| &sample.apps.top) {
         if let Some(value) = app.value(key) {
@@ -129,7 +134,8 @@ fn programs(samples: &[&SystemSample], key: SortKey) -> Value {
     sums.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
     let programs = sums.into_iter().take(PROGRAMS);
     let programs = programs.map(|(program, sum)| {
-        json!({ "name": name(program), "average": number(Some(sum / samples.len() as f64)) })
+        let average = number(Some(sum / samples.len() as f64));
+        json!({ "name": name(program), "average": average, "unit": unit })
     });
     programs.collect()
 }
@@ -598,9 +604,24 @@ mod tests {
             (&json!("cpu"), &json!("at limit"))
         );
         assert_eq!(first["programs"][0]["name"], "busy");
+        assert_eq!(first["programs"][0]["unit"], "%");
         assert_eq!(answer["findings"][1]["program"], "busy");
         let unavailable = answer["unavailable"].as_array().unwrap();
         assert!(unavailable.contains(&json!("gpu")), "missing is not normal");
+    }
+
+    #[test]
+    fn programs_under_paging_have_the_unit_of_memory() {
+        let mut large = process("large", 0.0);
+        large.usage.memory = Some(1 << 30);
+        let sample = SystemSample {
+            apps: Apps::new(&[large]),
+            ..Default::default()
+        };
+        let programs = programs(&[&sample], SortKey::Memory);
+        let expected =
+            json!([{ "name": "large", "average": 1_073_741_824.0, "unit": "bytes of memory" }]);
+        assert_eq!(programs, expected);
     }
 
     #[test]

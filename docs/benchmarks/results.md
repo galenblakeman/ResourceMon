@@ -68,6 +68,27 @@ Runs longer than ten minutes have not been made.
   compiles them and keeps about 50 MB until the program ends. Three fresh copies of the program each used 128–129 MB on
   the first start and 74–76 MB on the next three.
 
+### Threads that come and go
+
+Measured on 30 December 2026 with NVIDIA driver 610.88. Its OpenGL library, `nvoglv64.dll`, reserves memory whenever a thread
+starts in the program, and does not give all of it back when the thread ends.
+
+| What ran | Growth of the driver's memory |
+| --- | --- |
+| Version 8.5.0 in use, 21:00 to 07:00 | 157 MB an hour in total, up to 2.1 GB |
+| Before, default settings, 45 minutes | 55 MB an hour |
+| Before, minimized, 10 minutes | 62 MB an hour |
+| After, minimized, 10 minutes | 3 MB an hour |
+| Before, window shown, 5 minutes | 64 MB an hour, and 196 MB with the list of connections open |
+| After, window shown, 5 minutes | 10 MB an hour, and 9 MB with that list open |
+| 200 more empty threads within a minute | 14 MB |
+| The sampling alone, without a window, 9 minutes | none: 13 to 14 MB in total |
+
+It did not depend on drawing, vertical sync, the theme or the length of history. So work that returns must keep its thread, as
+`Task` in `background.rs` does. An open list would explain why the installed copy grew faster than most test copies, but what it showed that night is not
+known. The first minutes after a start add a little by themselves, so the shorter runs show more growth. The new version has not
+run for hours yet. The list of startup apps still starts a thread every 30 seconds while it is shown, because of COM.
+
 ### What was changed because of measurements
 
 - Interfaces are read natively: about 14 ms less in each pass. See

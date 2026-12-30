@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        mpsc::{self, SyncSender},
     },
     time::{Duration, Instant},
 };
@@ -48,11 +48,12 @@ pub struct Drive {
     pub health: Option<DiskHealth>,
 }
 
-/// Asked on a thread of its own, because a drive can take long to answer.
+/// Asked on a thread of its own, because a drive can take long to answer. The same one each time, because NVIDIA's OpenGL
+/// driver loses memory with threads that come and go.
 #[derive(Default)]
 pub struct Drives {
     found: Arc<Mutex<HashMap<String, Drive>>>,
-    asking: Arc<AtomicBool>,
+    ask: Option<SyncSender<()>>,
     asked: Option<Instant>,
 }
 
@@ -60,19 +61,28 @@ impl Drives {
     /// The last answers by volume, such as `C:`.
     pub fn read(&mut self) -> HashMap<String, Drive> {
         let due = self.asked.is_none_or(|asked| asked.elapsed() >= INTERVAL);
-        if due && !self.asking.swap(true, Ordering::AcqRel) {
+        if due {
             self.asked = Some(Instant::now());
-            let (found, asking) = (self.found.clone(), self.asking.clone());
-            std::thread::spawn(move || {
-                let drives = volumes().filter_map(|volume| Some((volume.clone(), ask(&volume)?)));
-                let drives = drives.collect();
-                *found.lock().unwrap_or_else(PoisonError::into_inner) = drives;
-                asking.store(false, Ordering::Release);
-            });
+            let ask = self.ask.get_or_insert_with(|| start(self.found.clone()));
+            // A full queue means that a drive has not answered yet.
+            let _ = ask.try_send(());
         }
         let found = self.found.lock().unwrap_or_else(PoisonError::into_inner);
         found.clone()
     }
+}
+
+/// Ends when what it returns is dropped.
+fn start(found: Arc<Mutex<HashMap<String, Drive>>>) -> SyncSender<()> {
+    let (sender, asked) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        for () in asked {
+            let drives = volumes().filter_map(|volume| Some((volume.clone(), ask(&volume)?)));
+            let drives = drives.collect();
+            *found.lock().unwrap_or_else(PoisonError::into_inner) = drives;
+        }
+    });
+    sender
 }
 
 fn volumes() -> impl Iterator<Item = String> {

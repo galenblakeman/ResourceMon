@@ -3,6 +3,12 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Memory that grew by the hour with NVIDIA · 30 December 2026
+
+Version 8.5.0 used 2.1 GB after 14.5 hours on a computer with an NVIDIA card: 157 MB more each hour of the night. NVIDIA's OpenGL
+driver keeps memory for threads that start and end, and the app started one for each list of services and connections and for the
+temperatures of drives. These now keep their thread. See the [measurements](../benchmarks/results.md#threads-that-come-and-go).
+
 ## LM Studio, Jan and Unsloth under AI agents · 30 December 2026
 
 "AI agents" in Preferences, `resourcemon mcp` and the installer for Windows add the MCP server to LM Studio and Jan too. For Unsloth, which

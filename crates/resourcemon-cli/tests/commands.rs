@@ -325,6 +325,9 @@ fn an_agent_with_another_server_keeps_it() {
             .args(arguments)
             .env("CLAUDE_CONFIG_DIR", folder.path())
             .env("CODEX_HOME", folder.path())
+            .env("HOME", folder.path())
+            .env("USERPROFILE", folder.path())
+            .env("JAN_DATA_ROOT", folder.path())
             .output()
             .unwrap();
         let [text, error] =
@@ -348,7 +351,7 @@ fn an_agent_with_another_server_keeps_it() {
     assert!(
         run(&["mcp", "add", "emacs"])
             .2
-            .contains("claude-code or codex")
+            .contains("claude-code, codex, lm-studio or jan")
     );
 }
 

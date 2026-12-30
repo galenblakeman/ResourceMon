@@ -122,15 +122,15 @@ you choose one. The readings in this picture are real, and the answer is an exam
 
 ## AI agents
 
-Let Claude Code, Codex or another MCP client find out why your computer is slow. Add ResourceMon to the first two in Preferences,
-under "AI agents", in the installer for Windows, or with:
+Let Claude Code, Codex, LM Studio, Jan or another MCP client find out why your computer is slow. Add ResourceMon to these four in
+Preferences, under "AI agents", in the installer for Windows, or with:
 
 ```sh
-resourcemon mcp add      # to Claude Code and Codex, if they are there; or name one: claude-code, codex
+resourcemon mcp add      # to those that are there; or name one: claude-code, codex, lm-studio, jan
 resourcemon mcp remove
 ```
 
-Other clients take this, with the real path from the table under [Install](#install). They start `resourcemon-mcp` themselves and talk to it over standard input and output:
+Other clients, such as Unsloth, take this, with the real path from the table under [Install](#install). "Copy setup" on the same page copies it. They start `resourcemon-mcp` themselves and talk to it over standard input and output:
 
 ```json
 { "mcpServers": { "resourcemon": { "command": "/path/to/resourcemon-mcp" } } }
@@ -187,7 +187,7 @@ folder: `%APPDATA%`, `~/Library/Application Support` or `~/.config`. Set `RESOUR
 
 ## Documentation
 
-- [Guide](docs/guide.md), also under Help in the app in 10 languages, with the setup for Claude Code and Codex
+- [Guide](docs/guide.md), also under Help in the app in 10 languages, with the setup for AI agents
 - [Architecture](docs/architecture/overview.md) and [decisions](docs/adr)
 - [What each reading means, and platform limits](docs/architecture/metrics.md)
 - [Review of the earlier programs, and feature comparison](docs/architecture/discovery.md)

@@ -91,10 +91,11 @@ The MCP server runs only when an AI client on your computer starts it, and it se
 passes its answers to its AI model, which may be online. They can contain the names of running programs, and the addresses
 of connections if the agent asks for them. They never contain command lines, user names or the paths of programs.
 
-To show whether Claude Code and Codex use the server, ResourceMon reads their settings files on your computer when you open
-Preferences, "AI agents", or run `resourcemon mcp`. The installer and the uninstaller for Windows do that too, the first only if
+To show whether Claude Code, Codex, LM Studio and Jan use the server, ResourceMon reads their settings files on your computer
+when you open Preferences, "AI agents", or run `resourcemon mcp`. The installer and the uninstaller for Windows do that too, the first only if
 you choose it there. Those files can hold details of your account. ResourceMon only looks for its own entry in them, and saves
-and sends nothing from them.
+and sends nothing from them. When you add or remove the server, it changes the file of LM Studio or Jan itself, and nothing but
+its own entry in it.
 
 ## Delete what was saved
 

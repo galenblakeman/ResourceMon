@@ -56,6 +56,16 @@ The owner wants parity with WinMon's app, command line and MCP server. The three
 - The uninstaller for Windows removes our entry, because the agent would otherwise look for a server that is gone. A silent update
   does not add it again.
 
+## Addition, 30 December 2026: LM Studio, Jan and Unsloth
+
+- LM Studio and Jan have no command that adds a server, so ResourceMon changes their files: `mcp.json`, which LM Studio's guide
+  tells people to edit, and Jan's `mcp_config.json`. Both hold the common `mcpServers`. Only our entry changes, the file is
+  replaced in one step, and one that cannot be understood stays as it is.
+- An open Jan keeps its servers in memory and would write them over ours, so the page asks to restart it.
+- Unsloth keeps its servers in a database of its own, with commands encrypted, and lets no other program add one. The page copies
+  the setup, which its own window takes when it is pasted. It cannot tell whether that was done, and the uninstaller cannot undo it.
+- Ollama does not use MCP servers by itself.
+
 ## Consequences
 
 - Detailed history is only there if the app runs and "Keep history across restarts" is on. Without it, both say so.

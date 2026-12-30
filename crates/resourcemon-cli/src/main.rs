@@ -137,7 +137,7 @@ enum Command {
         #[command(subcommand)]
         change: Option<Background>,
     },
-    /// Whether Claude Code and Codex use the MCP server, which lets them read what ResourceMon knows
+    /// Whether Claude Code, Codex, LM Studio and Jan use the MCP server, which lets them read what ResourceMon knows
     Mcp {
         #[command(subcommand)]
         change: Option<Mcp>,
@@ -980,13 +980,15 @@ fn agent(name: &str) -> Result<Agent, String> {
     let found = Agent::ALL
         .into_iter()
         .find(|agent| agent_id(*agent) == name);
-    found.ok_or_else(|| "it is claude-code or codex".into())
+    found.ok_or_else(|| "it is claude-code, codex, lm-studio or jan".into())
 }
 
 fn agent_id(agent: Agent) -> &'static str {
     match agent {
         Agent::ClaudeCode => "claude-code",
         Agent::Codex => "codex",
+        Agent::LmStudio => "lm-studio",
+        Agent::Jan => "jan",
     }
 }
 
@@ -1000,7 +1002,7 @@ fn mcp(change: Option<Mcp>) -> Result<Value, String> {
             let there = there.filter(|agent| agent.look().program.is_some());
             let added: Vec<_> = there.map(|agent| (agent, agent.add())).collect();
             if added.is_empty() {
-                return Err("Neither Claude Code nor Codex was found.".into());
+                return Err("None of Claude Code, Codex, LM Studio and Jan was found.".into());
             }
             added
         }

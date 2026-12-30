@@ -3,6 +3,12 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## LM Studio, Jan and Unsloth under AI agents · 30 December 2026
+
+"AI agents" in Preferences, `resourcemon mcp` and the installer for Windows add the MCP server to LM Studio and Jan too. For Unsloth, which
+lets no other program add one, the page copies the setup. Each app has one row now, with its button on the right. See
+[ADR 0007](../adr/0007-command-line-and-mcp-server.md).
+
 ## Lists with the whole width in themes with both sides · 30 December 2026
 
 Airlock, Copper, Orbital, Polar Vector, Pulse Ribbons, Sapphire and Studio 84 have "Beside the chart only" on by default now, and

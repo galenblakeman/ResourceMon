@@ -12,6 +12,7 @@ Use History to see which programs were busy during a recent spike.
 2. Look at the programs below the chart, and at the processes that started and ended then. Choose a different moment in the
    chart to see what changed.
 3. "Compare periods" shows what changed around the moment, and "Windows events" lists what Windows wrote down then.
+4. For an earlier day, open "Longer trends". Choose one of the "Kept moments", or a minute to see its busiest programs.
 
 ### See which app is using resources
 
@@ -462,6 +463,9 @@ then. It needs detailed history that was saved. `resourcemon incident` with a fi
 
 `resourcemon diagnose --at` with a past time looks at that time, and tells how much of it was recorded. With too few readings
 it says that the evidence is insufficient, not that all was normal.
+
+For example, `resourcemon diagnose --at 2026-01-31T08:30:00Z` looks at 08:30 in universal time. `resourcemon recorder` lists the
+newest kept moments, in the time of this computer.
 
 The installer for Windows offers to let you run `resourcemon` in any folder, and the Debian package always does. On a Mac it is
 inside the app: `/Applications/ResourceMon.app/Contents/MacOS/resourcemon`.

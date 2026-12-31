@@ -15,6 +15,9 @@ Free and open source, for Windows, macOS and Linux. No account, no analytics.
 2. Read the programs below the chart. Here, the processor went from 29% to 82%, and `rustc.exe` rose most.
 3. Look at what started just before.
 
+Was it yesterday? Open **Longer trends** there. It lists the spikes and freezes that were kept, and names the busiest programs of
+each minute.
+
 ![The History window at a peak of the processor, with rustc.exe as the program that rose most](docs/images/history.png)
 
 ## What it does
@@ -92,6 +95,8 @@ resourcemon trends --metric cpu --duration 7d
 ```sh
 resourcemon status
 resourcemon diagnose --symptom crash   # what the logs of Windows say about failed apps
+resourcemon recorder           # what is saved, and the newest spikes and freezes that were kept
+resourcemon diagnose --at 2026-01-31T08:30:00Z   # what was busy then, in universal time
 resourcemon hardware
 resourcemon reliability --days 30
 resourcemon connections
@@ -163,7 +168,7 @@ Choose among 31 themes and 34 gauge styles, and save your own layouts. [Browse t
 
 ## Status
 
-Version 8.6.0. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
+Version 8.7.0. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
 Windows 11 x64, on a Mac with an Apple processor and on Ubuntu under X11; see
 [platforms](docs/architecture/metrics.md#platforms). The picture above is from Windows 11.
 

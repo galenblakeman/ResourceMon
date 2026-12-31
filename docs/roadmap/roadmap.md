@@ -916,7 +916,7 @@ See [Instrument dashboards](../themes.md#instrument-dashboards).
 
 ## Distribution
 
-8.0.0, 8.1.0, 8.3.0 and 8.3.1 are on GitHub, signed and with the notices of the dependencies and fonts.
+All versions since 8.0.0, except 8.2.0, are on GitHub, signed and with the notices of the dependencies and fonts.
 
 | Channel | Needs |
 | --- | --- |

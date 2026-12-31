@@ -96,9 +96,9 @@ to begin a new row, and drag the edge between two gauges to change their widths.
 gives back what was there before. In Preferences, "Gauges at the left" sets the number too.
 
 To keep how the window is set up, choose "Save layout…" in the View menu and give it a name. A layout has the gauges
-with their own styles, the chart, the open list, the view, "Keep on top" and the size of the window, but not the place
-of the window. The theme is part of it only with "Include the theme". With the name of a saved one, "Replace" puts the
-new one in its place.
+with their own styles, the chart, the log, the open list, the view, "Keep on top" and the size of the window, but not
+the place of the window. The theme is part of it only with "Include the theme". With the name of a saved one, "Replace"
+puts the new one in its place.
 
 "Apply layout" in the same menu shows a saved one again, and so do Ctrl+1 to Ctrl+9. "Previous layout" there goes back
 to what was before, until the app closes. "Manage layouts…" renames, sorts and removes them, and their order sets the
@@ -175,12 +175,16 @@ After you choose a moment, the lists show that moment: services and connections 
 long as the chart is. History keeps only the busiest programs of each moment, so usage adds up the rest as "Other
 programs".
 
-"Log" above the chart, or Ctrl+Shift+L, opens a log beside it, in the place of Ask AI while that is closed. It has a
-line of averages every ten seconds, and what happened between them: a reading above 90% and what was busy then, a rule
-that noticed something, a reading that is missing, or an address that does not answer. "Events only" leaves out the
-averages. Scroll up to stay at older lines. Choose a line to see its moment in the chart or, if it is too old for
-that, in History. Choose its pace, its limits, what it tells and how new lines appear in Preferences, under "Log". The
-log begins again with the app. "Keep events across restarts" saves its events for up to 35 days, but not its averages.
+"Log" above the chart, or Ctrl+Shift+L, opens a log at the right. It has a line of averages every ten seconds, and what
+happened between them: a reading above 90% and what was busy then, a rule that noticed something, a reading that is
+missing, or an address that does not answer. "Events only" leaves out the averages. Scroll up to stay at older lines.
+Choose a line to see its moment in the chart or, if it is too old for that, in History. Choose its pace, its limits,
+what it tells and how new lines appear in Preferences, under "Log". The log begins again with the app. "Keep events
+across restarts" saves its events for up to 35 days, but not its averages.
+
+Three buttons at the top of the log set how high it is: as high as the gauges, as the chart, or as the window. Drag its
+left edge to change its width. A height that has no room is gray, and the next higher one shows instead. While Ask AI is
+open, a log as high as the window is below it.
 
 ### History
 

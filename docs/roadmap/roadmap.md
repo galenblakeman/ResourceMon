@@ -806,9 +806,11 @@ as on most boards of Gigabyte, are not read. See [ADR 0008](../adr/0008-backgrou
 
 ## Log beside the dashboard · 30 December 2026
 
-"Log" above the chart opens a panel in the place of Ask AI, which covers it while it is open. It has the averages of ten
-seconds and what happened between them. The [mockup](../design/log-panel.html) also has the two places that were not
-chosen. It keeps 1,000 lines of averages and 5,000 events in memory, so events stay longer. The averages are not
+"Log" above the chart opens a log at the right. It has the averages of ten seconds and what happened between them.
+Three buttons at its top make it as high as the gauges, the chart or the window, and its left edge sets the width. Without
+room for a height it has the next higher one, and in a window under 880 points there is no log. As high as the window, it is
+below Ask AI while that is open. The [mockup of the places](../design/log-places.html) compares them, and the
+[first mockup](../design/log-panel.html) has two that were not chosen. It keeps 1,000 lines of averages and 5,000 events in memory, so events stay longer. The averages are not
 saved, because History has the readings. "Keep events across restarts" saves the events, see
 [ADR 0005](../adr/0005-saved-history.md). "Log" in Preferences
 has its pace, its limits, what it tells, and how new lines appear: at once, typed or decoded, with a flash for events

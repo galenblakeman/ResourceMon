@@ -8,8 +8,9 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Align2, CentralPanel, Color32, CursorIcon, FontId, Frame, Layout, Painter, Panel,
-    Pos2, Rect, RichText, Role, ScrollArea, Sense, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    self, Align, Align2, CentralPanel, Color32, CursorIcon, FontId, Frame, Layout, Margin, Painter,
+    Panel, Pos2, Rect, RichText, Role, ScrollArea, Sense, Stroke, Ui, UiBuilder, WidgetInfo, pos2,
+    vec2,
 };
 use resourcemon_core::{ProbeOutcome, SystemSample, milliseconds};
 use resourcemon_monitor::{
@@ -25,7 +26,7 @@ use crate::{
     lang::tr,
     pictures,
     resources::{Devices, Resource, Unit},
-    settings::{Entry, LogOptions},
+    settings::{Entry, LogHeight, LogOptions},
     tf, theme,
     widgets::{Check, Draw, button_width, icon_button, picture_button},
 };
@@ -209,9 +210,24 @@ struct State {
     count: u32,
 }
 
+/// Where the log is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    /// The height that there is room for, which the user may have chosen differently.
+    pub height: LogHeight,
+    /// The width beside the gauges or the chart, and the most that it can have there.
+    pub width: f32,
+    pub widest: f32,
+    /// What it takes from the width of a strip of gauges.
+    pub of_strip: f32,
+    /// Which heights there is room for, in the order of [`LogHeight::ALL`].
+    pub fits: [bool; 3],
+}
+
 /// What was asked for in the panel.
 pub enum Asked {
     Close,
+    Height(LogHeight),
     /// To show this moment, by its elapsed seconds and its time.
     Moment(f64, Option<SystemTime>),
     Incident(PathBuf),
@@ -532,15 +548,31 @@ impl Log {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, devices: &Devices, options: &LogOptions) -> Option<Asked> {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        devices: &Devices,
+        options: &LogOptions,
+        place: &Place,
+    ) -> Option<Asked> {
         let palette = theme::palette(ui);
         let mut asked = None;
         self.pointed = None;
+        // Beside the gauges there is hardly any height, so the names of the columns are in the row of the buttons.
+        let slim = place.height == LogHeight::Gauges;
+        let mut columns = None;
+        let margin = if slim {
+            Margin::symmetric(6, 1)
+        } else {
+            Margin::same(8)
+        };
         Panel::top("log-head")
-            .frame(Frame::new().fill(palette.header).inner_margin(8))
+            .frame(Frame::new().fill(palette.header).inner_margin(margin))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(tr("Log")).font(theme::semibold(15.0)));
+                    if !slim {
+                        ui.label(RichText::new(tr("Log")).font(theme::semibold(15.0)));
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let close = icon_button(ui, tr("Close"), pictures::cancel);
                         // The window has buttons with the same name.
@@ -550,15 +582,62 @@ impl Log {
                         if close.clicked() {
                             asked = Some(Asked::Close);
                         }
-                        let check = Check::new(&mut self.events_only, tr("Events only"));
-                        self.follow |= ui.add(check).changed();
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let heights = LogHeight::ALL.into_iter().zip(HEIGHTS).zip(place.fits);
+                        for (((height, name), draw), fits) in heights.rev() {
+                            let now = height == place.height;
+                            let button = |ui: &mut Ui| {
+                                picture_button(ui, tr(name), draw, [true, false, now])
+                            };
+                            let button = ui.add_enabled_ui(fits, button).inner;
+                            toggled(ui, &button, now);
+                            let none = tr("There is no room for this here.");
+                            let button = button.on_hover_text(tr(name));
+                            if button.on_disabled_hover_text(none).clicked() {
+                                asked = Some(Asked::Height(height));
+                            }
+                        }
+                        let name = tr("Events only");
+                        if slim || ui.available_width() < button_width(ui, name) {
+                            let on = [true, false, self.events_only];
+                            let button = picture_button(ui, name, pictures::events, on);
+                            toggled(ui, &button, self.events_only);
+                            if button.on_hover_text(name).clicked() {
+                                self.events_only ^= true;
+                                self.follow = true;
+                            }
+                        } else {
+                            let check = Check::new(&mut self.events_only, name);
+                            self.follow |= ui.add(check).changed();
+                        }
+                        if slim {
+                            let names = Layout::left_to_right(Align::Center);
+                            ui.with_layout(names, |ui| {
+                                let shown = Columns::new(ui, devices, options);
+                                if !self.events_only {
+                                    shown.headings(ui);
+                                }
+                                columns = Some(shown);
+                            });
+                        }
                     });
                 });
             });
         CentralPanel::default()
-            .frame(Frame::new().fill(palette.card).inner_margin(6))
+            .frame(Frame::new().fill(palette.card).inner_margin(if slim {
+                Margin::symmetric(6, 1)
+            } else {
+                Margin::same(6)
+            }))
             .show(ui, |ui| {
-                if let Some(chosen) = self.show_lines(ui, devices, options) {
+                let columns = columns.unwrap_or_else(|| {
+                    let columns = Columns::new(ui, devices, options);
+                    if !self.events_only {
+                        columns.headings(ui);
+                    }
+                    columns
+                });
+                if let Some(chosen) = self.show_lines(ui, &columns, options) {
                     asked = Some(chosen);
                 }
             });
@@ -568,14 +647,10 @@ impl Log {
     fn show_lines(
         &mut self,
         ui: &mut Ui,
-        devices: &Devices,
+        columns: &Columns,
         options: &LogOptions,
     ) -> Option<Asked> {
         let palette = theme::palette(ui);
-        let columns = Columns::new(ui, devices, options);
-        if !self.events_only {
-            columns.headings(ui);
-        }
         let first = self.added[0] - self.lines.len() as u64;
         let mut lines = Vec::with_capacity(self.lines.len() + 1);
         // A day stands above its lines, except above those of today if there is nothing older.
@@ -715,6 +790,19 @@ impl Log {
         }
         chosen
     }
+}
+
+/// The drawings of [`LogHeight::ALL`].
+const HEIGHTS: [Draw; 3] = [
+    pictures::log_beside_gauges,
+    pictures::log_beside_chart,
+    pictures::log_beside_all,
+];
+
+/// Tells screen readers whether a button is on.
+fn toggled(ui: &Ui, button: &egui::Response, on: bool) {
+    let set = |node: &mut egui::accesskit::Node| node.set_toggled(on.into());
+    ui.ctx().accesskit_node_builder(button.id, set);
 }
 
 /// The two programs that use most of it. What programs read and write is not known for each disk.
@@ -1336,6 +1424,13 @@ mod tests {
     /// The log in a window. Each step takes a tenth of a second.
     fn drawn(test: Test) -> egui_kittest::Harness<'static, Test> {
         let devices = Devices::default();
+        let place = Place {
+            height: LogHeight::Window,
+            width: 0.0,
+            widest: 0.0,
+            of_strip: 0.0,
+            fits: [true; 3],
+        };
         let mut themed = false;
         egui_kittest::Harness::builder()
             .with_size(vec2(400.0, 300.0))
@@ -1346,7 +1441,7 @@ mod tests {
                         theme::install_fonts(ui.ctx());
                         return;
                     }
-                    test.log.show(ui, &devices, &test.options);
+                    test.log.show(ui, &devices, &test.options, &place);
                 },
                 test,
             )

@@ -19,7 +19,7 @@ use crate::{
     pictures,
     preferences::choose_theme,
     resources::Resource,
-    settings::{Gauges, Settings, Theme},
+    settings::{Gauges, LogHeight, Settings, Theme},
     tf, theme,
     widgets::{Draw, announced, chosen, drawn_button, expander, icon_button, told_to_close},
 };
@@ -66,6 +66,13 @@ pub struct SavedLayout {
     activity_collapsed: bool,
     activity: Tab,
     actions_hidden: bool,
+    /// Whether the log is open, how high and how wide. Layouts from before they had these leave it as it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log_height: Option<LogHeight>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log_width: Option<f32>,
     /// Only where the user asked for it. Others leave the theme as it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     theme: Option<Theme>,
@@ -75,6 +82,7 @@ impl Default for SavedLayout {
     fn default() -> Self {
         let mut layout = Self::of(String::new(), &Settings::default());
         (layout.gauge_style, layout.sync_gauges) = (None, None);
+        (layout.log, layout.log_height, layout.log_width) = (None, None, None);
         layout
     }
 }
@@ -102,6 +110,10 @@ impl SavedLayout {
             activity_collapsed: settings.activity_collapsed,
             activity: settings.activity,
             actions_hidden: settings.actions_hidden,
+            log: Some(settings.log),
+            log_height: Some(settings.log_height),
+            // As the size of the window.
+            log_width: Some(settings.log_width.round()),
             theme: None,
         }
     }
@@ -125,6 +137,9 @@ impl SavedLayout {
         settings.activity_collapsed = self.activity_collapsed;
         settings.activity = self.activity;
         settings.actions_hidden = self.actions_hidden;
+        settings.log = self.log.unwrap_or(settings.log);
+        settings.log_height = self.log_height.unwrap_or(settings.log_height);
+        settings.log_width = self.log_width.unwrap_or(settings.log_width);
     }
 
     /// What Reset brings back: new settings, with gauges for all disks that were chosen.
@@ -522,7 +537,7 @@ fn manage(ui: &mut Ui, layouts: &mut Vec<SavedLayout>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{GaugeSide, GaugeWidth};
+    use crate::settings::{GaugeSide, GaugeWidth, LogHeight};
 
     #[test]
     fn a_layout_without_a_gauge_keeps_its_size_in_another_theme() {
@@ -566,6 +581,9 @@ mod tests {
             chart_minutes: 10,
             activity: Tab::Usage,
             chart_share: 0.25,
+            log: true,
+            log_height: LogHeight::Gauges,
+            log_width: 500.0,
             ..Default::default()
         };
         let layout = SavedLayout::of("Games".into(), &settings);
@@ -595,6 +613,14 @@ mod tests {
     fn a_layout_with_missing_keys_opens_and_unusable_ones_are_left_out() {
         let old: Settings = toml::from_str("[[layouts]]\nname = \"Work\"\n").unwrap();
         assert_eq!(old.layouts, [named("Work")]);
+        // One from before the log was in it leaves that as it is.
+        let mut open = Settings {
+            log: true,
+            log_height: LogHeight::Window,
+            ..Default::default()
+        };
+        old.layouts[0].put(&mut open);
+        assert_eq!((open.log, open.log_height), (true, LogHeight::Window));
         let mut layouts = vec![named(" Work "), named("\n"), named("work")];
         layouts.extend((0..MAX_LAYOUTS).map(|at| named(&format!("{at}"))));
         sanitize(&mut layouts);

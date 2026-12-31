@@ -45,7 +45,7 @@ use crate::{
     processes::ProcessPage,
     quick::Quick,
     resources::Devices,
-    settings::{self, Settings, Store, Theme},
+    settings::{self, LogHeight, Settings, Store, Theme},
     shortcuts,
     theme::{self, Surroundings},
     title::{self, Title},
@@ -134,6 +134,8 @@ pub struct App {
     pub log: Log,
     /// Whether there is room for the log beside the dashboard.
     pub log_fits: bool,
+    /// Where it is in this frame, if it shows.
+    pub log_place: Option<log::Place>,
     guide: Guide,
     /// Whether the window about memory growth is open.
     growth: bool,
@@ -234,6 +236,7 @@ impl App {
             ask: AskPanel::new(store.path().filter(|_| !store.is_taken())),
             log: Log::default(),
             log_fits: true,
+            log_place: None,
             guide: Guide::default(),
             growth: false,
             tour: None,
@@ -703,6 +706,7 @@ impl App {
             // For the keys.
             self.menus(ui);
         }
+        self.place_log(ui);
         if self.show_ask(ui) {
             self.show_log(ui);
             egui::CentralPanel::default()
@@ -950,11 +954,11 @@ impl App {
         raise(ctx, "preferences");
     }
 
-    /// Opens or closes the log. Where Ask AI covers it, it comes back instead.
+    /// Opens or closes the log. Where Ask AI has the whole window, it gives way.
     pub fn toggle_log(&mut self) {
-        let covered = self.can_ask() && self.ask.open;
+        let covered = self.can_ask() && self.ask.open && !self.log_fits;
         self.store.settings.log = covered || !self.store.settings.log;
-        self.ask.open = false;
+        self.ask.open &= !covered;
     }
 
     pub fn can_ask(&self) -> bool {
@@ -1023,12 +1027,33 @@ impl App {
             monitoring: &self.store.settings.monitoring,
             ask,
         };
-        let shown = panel.show(ui, |ui| self.ask.show(ui, around));
+        // As high as the window, the log shares the panel.
+        let below = self.log_place;
+        let below = below.filter(|log| beside && log.height == LogHeight::Window);
+        let options = self.store.settings.log_options;
+        let mut told = None;
+        let shown = panel.show(ui, |ui| {
+            if let Some(place) = below {
+                let high = ui.available_height();
+                Panel::bottom("log below")
+                    .frame(Frame::new())
+                    .resizable(true)
+                    .default_size(high * 0.42)
+                    .size_range(140.0..=(high - 240.0).max(140.0))
+                    .show(ui, |ui| {
+                        told = self.log.show(ui, &self.devices, &options, &place);
+                    });
+            }
+            self.ask.show(ui, around)
+        });
         if beside {
             self.store.settings.ask.width = shown.response.rect.width();
         }
         if self.store.settings.ask.data != before.data {
             self.store.save();
+        }
+        if below.is_some() {
+            self.log_asked(ui.ctx(), told);
         }
         match shown.inner {
             Some(Asked::Preferences) => self.open_preferences().show_ask(),
@@ -1080,27 +1105,85 @@ impl App {
         beside
     }
 
-    /// Shows the log in the place of Ask AI, while that is closed.
-    fn show_log(&mut self, ui: &mut Ui) {
-        let covered = self.can_ask() && self.ask.open;
-        let room = ui.available_width() - settings::MIN_WINDOW[0];
-        self.log_fits = covered || room >= ask::MIN_WIDTH;
-        self.review.pointed = None;
-        let settings = &mut self.store.settings;
-        if !settings.log || settings.compact || covered || !self.log_fits {
+    /// Finds where the log is in this frame: as high as the user wants it or, without room for that, the next higher.
+    fn place_log(&mut self, ui: &Ui) {
+        let mut whole = ui.available_size();
+        let room = whole.x - settings::MIN_WINDOW[0];
+        self.log_fits = room >= ask::MIN_WIDTH;
+        let settings = &self.store.settings;
+        if !settings.log || settings.compact || !self.log_fits {
+            self.log_place = None;
+            self.review.pointed = None;
             // It comes back at its end.
             self.log.follow = true;
             return;
         }
+        if self.can_ask() && self.ask.open {
+            let most = room.min(ask::MAX_WIDTH);
+            whole.x -= settings.ask.width.clamp(ask::MIN_WIDTH, most);
+        }
+        let beside = [LogHeight::Gauges, LogHeight::Chart];
+        let beside = beside.map(|height| self.log_beside(ui, whole, height));
+        let settings = &self.store.settings;
+        let first = match settings.log_height {
+            LogHeight::Gauges => 0,
+            LogHeight::Chart => 1,
+            LogHeight::Window => 2,
+        };
+        let mut place = log::Place {
+            height: LogHeight::Window,
+            width: 0.0,
+            widest: 0.0,
+            of_strip: 0.0,
+            fits: [beside[0].is_some(), beside[1].is_some(), true],
+        };
+        let mut heights = LogHeight::ALL.into_iter().zip(beside).skip(first);
+        if let Some(((height, _), Some((widest, strip)))) = heights.find(|(_, room)| room.is_some())
+        {
+            let width = settings.log_width.clamp(ask::MIN_WIDTH, widest);
+            let of_strip = if strip { width } else { 0.0 };
+            place = log::Place {
+                height,
+                width,
+                widest,
+                of_strip,
+                ..place
+            };
+        }
+        // Its lines begin at the end in another place.
+        self.log.follow |= self.log_place.map(|log| log.height) != Some(place.height);
+        self.log_place = Some(place);
+    }
+
+    /// Shows a log that is as high as the window, unless it is below Ask AI.
+    fn show_log(&mut self, ui: &mut Ui) {
+        let asking = self.can_ask() && self.ask.open;
+        let place = self.log_place.filter(|log| log.height == LogHeight::Window);
+        let Some(place) = place.filter(|_| !asking) else {
+            return;
+        };
+        let room = ui.available_width() - settings::MIN_WINDOW[0];
+        let settings = &mut self.store.settings;
         let shown = side_panel(room, settings.ask.width).show(ui, |ui| {
-            self.log.show(ui, &self.devices, &settings.log_options)
+            self.log
+                .show(ui, &self.devices, &settings.log_options, &place)
         });
         settings.ask.width = shown.response.rect.width();
-        self.review.pointed = self.log.pointed;
-        match shown.inner {
-            Some(log::Asked::Close) => settings.log = false,
-            Some(log::Asked::Incident(path)) => self.open_incident(ui.ctx(), path),
-            Some(log::Asked::Moment(at, time)) => self.look_at(ui.ctx(), at, time),
+        self.log_asked(ui.ctx(), shown.inner);
+    }
+
+    /// Does what was asked for in the log that was just drawn.
+    pub fn log_asked(&mut self, ctx: &egui::Context, asked: Option<log::Asked>) {
+        if self.review.pointed != self.log.pointed {
+            self.review.pointed = self.log.pointed;
+            // The chart may have been drawn before.
+            ctx.request_repaint();
+        }
+        match asked {
+            Some(log::Asked::Close) => self.store.settings.log = false,
+            Some(log::Asked::Height(height)) => self.store.settings.log_height = height,
+            Some(log::Asked::Incident(path)) => self.open_incident(ctx, path),
+            Some(log::Asked::Moment(at, time)) => self.look_at(ctx, at, time),
             None => {}
         }
     }
@@ -1588,6 +1671,8 @@ impl App {
             trend_days: before.trend_days,
             chart_share: before.chart_share,
             log: before.log,
+            log_height: before.log_height,
+            log_width: before.log_width,
             chart_collapsed: before.chart_collapsed,
             activity_collapsed: before.activity_collapsed,
             activity: before.activity,
@@ -7259,27 +7344,179 @@ mod tests {
         harness
     }
 
+    const EDGE: &str = "Resize the log";
+
     #[test]
-    fn the_log_has_the_place_of_ask_ai_while_that_is_closed() {
+    fn each_height_of_the_log_ends_where_its_name_says() {
         let mut harness = logged();
-        harness.state_mut().store.settings.ask.on = true;
-        harness.run_steps(3);
-        harness.get_by_label("Log: Close");
-        let width = |harness: &Harness<'static, App>| harness.state().store.settings.ask.width;
-        let before = width(&harness);
-        harness.state_mut().toggle_ask();
-        harness.run_steps(3);
-        assert!(harness.query_by_label("Log: Close").is_none());
-        assert_eq!(width(&harness), before);
-        // It is still on, and its button brings it back.
-        assert!(harness.state().store.settings.log);
-        harness.get_by_label("Log").click();
+        let edge = |harness: &Harness<'static, App>| harness.get_by_label(EDGE).rect();
+        let top = |harness: &Harness<'static, App>, name| harness.get_by_label(name).rect().top();
+        let splitter = "Resize the chart and the activity panel";
+        // The tests have a margin around the window.
+        let right = harness.ctx.content_rect().right() - 8.0;
+        // At first, it is beside the gauges and the chart.
+        let end = edge(&harness).bottom() - top(&harness, splitter);
+        assert!(end.abs() < 0.1, "{end}");
+        assert!(edge(&harness).top() < top(&harness, "Chart type") - 90.0);
+        assert!((right - edge(&harness).center().x - 400.0).abs() < 1.0);
+
+        harness.get_by_label("As high as the gauges").click();
         harness.run_steps(4);
-        assert!(!harness.state().ask.open);
+        let log = edge(&harness);
+        assert!(log.bottom() < top(&harness, "Chart type"), "{log:?}");
+        assert!(log.height() > 90.0, "{log:?}");
+        // The chart has the whole width again.
+        let hide = harness.get_by_label("Hide chart").rect();
+        assert!(right - hide.right() < 20.0, "{hide:?}");
+        assert!(harness.query_all_by_label_contains(", CPU ").count() >= 3);
+
+        harness.get_by_label("As high as the window").click();
+        harness.run_steps(4);
+        assert!(harness.query_by_label(EDGE).is_none());
         harness.get_by_label("Log: Close").click();
         harness.run_steps(3);
         assert!(!harness.state().store.settings.log);
         assert!(harness.query_by_label("Log: Close").is_none());
+    }
+
+    #[test]
+    fn the_edge_of_the_log_sets_its_width_as_far_as_the_gauges_have_room() {
+        let mut harness = logged();
+        let width = |harness: &Harness<'static, App>| harness.state().store.settings.log_width;
+        harness.get_by_label(EDGE).focus();
+        harness.run_steps(2);
+        harness.key_press(Key::ArrowRight);
+        harness.run_steps(3);
+        assert_eq!(width(&harness), 390.0);
+        let edge = harness.get_by_label(EDGE).rect().center();
+        harness.drag_at(edge);
+        harness.run_steps(2);
+        harness.hover_at(edge - vec2(900.0, 0.0));
+        harness.run_steps(2);
+        harness.drop_at(edge - vec2(900.0, 0.0));
+        harness.run_steps(3);
+        // The window has 1,084 points without the margin of the tests, and the gauges keep 600.
+        assert_eq!(width(&harness), 484.0);
+        // A narrower window takes from it only as long as it is narrow.
+        harness.set_size(vec2(1_000.0, 900.0));
+        harness.run_steps(4);
+        assert_eq!(harness.state().log_place.unwrap().width, 384.0);
+        assert_eq!(width(&harness), 484.0);
+    }
+
+    #[test]
+    fn a_log_without_room_for_its_height_has_the_next_higher() {
+        let mut harness = logged();
+        harness.set_size(vec2(1_400.0, 900.0));
+        let height = |harness: &Harness<'static, App>| harness.state().log_place.unwrap().height;
+        let settings = &mut harness.state_mut().store.settings;
+        settings.log_height = LogHeight::Gauges;
+        settings.gauge_side = GaugeSide::Left;
+        harness.run_steps(4);
+        assert_eq!(height(&harness), LogHeight::Chart);
+        let button = harness.get_by_label("As high as the gauges");
+        assert!(button.accesskit_node().is_disabled());
+        // Beside a closed chart there is no height either.
+        harness.state_mut().store.settings.chart_collapsed = true;
+        harness.run_steps(4);
+        assert_eq!(height(&harness), LogHeight::Window);
+        let settings = &mut harness.state_mut().store.settings;
+        assert_eq!(settings.log_height, LogHeight::Gauges, "it stays chosen");
+        settings.gauge_side = GaugeSide::Top;
+        harness.run_steps(4);
+        assert_eq!(height(&harness), LogHeight::Gauges);
+    }
+
+    #[test]
+    fn the_log_and_ask_ai_show_together() {
+        let mut harness = logged();
+        harness.set_size(vec2(1_600.0, 900.0));
+        harness.state_mut().store.settings.ask.on = true;
+        harness.state_mut().toggle_ask();
+        harness.run_steps(4);
+        let close = |harness: &Harness<'static, App>, name: &str| {
+            harness.get_by_label(&format!("{name}: Close")).rect()
+        };
+        assert!(close(&harness, "Log").right() < close(&harness, "Ask AI").left());
+        harness.get_by_label("As high as the window").click();
+        harness.run_steps(4);
+        let [log, ask] = ["Log", "Ask AI"].map(|name| close(&harness, name));
+        assert!(log.top() > ask.bottom() + 200.0, "{log:?} {ask:?}");
+        assert_eq!(log.right(), ask.right());
+        // Without room for both beside the dashboard, the log is also there.
+        harness.state_mut().store.settings.log_height = LogHeight::Gauges;
+        harness.set_size(vec2(1_100.0, 900.0));
+        harness.run_steps(4);
+        let place = harness.state().log_place.unwrap();
+        assert_eq!(place.height, LogHeight::Window);
+        assert!(close(&harness, "Log").top() > close(&harness, "Ask AI").bottom());
+
+        // Where Ask AI has the whole window, the keys of the log bring the dashboard back.
+        harness.set_size(vec2(800.0, 900.0));
+        harness.run_steps(4);
+        assert!(harness.query_by_label("Chart type").is_none());
+        harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::L);
+        harness.run_steps(4);
+        harness.get_by_label("Chart type");
+        assert!(harness.state().store.settings.log);
+    }
+
+    #[test]
+    fn the_log_leaves_room_in_every_kind_of_theme_with_the_gauges_at_every_side() {
+        use GaugeSide::{Both, Bottom, Left, Right, Top};
+        let mut harness = logged();
+        let ctx = harness.ctx.clone();
+        // One for each kind of frames, and the bank of columns.
+        for theme in [
+            Theme::Dark,
+            Theme::Orbital,
+            Theme::Helix,
+            Theme::Lcars,
+            Theme::Studio84,
+            Theme::QuantumColumns,
+        ] {
+            let mut settings = harness.state().store.settings.clone();
+            settings.change_theme(theme);
+            harness.state_mut().change_look(&ctx, settings);
+            for side in [GaugeSide::Theme, Top, Bottom, Left, Right, Both] {
+                for (height, _) in LogHeight::ALL {
+                    for size in [vec2(900.0, 560.0), vec2(1_260.0, 860.0)] {
+                        let settings = &mut harness.state_mut().store.settings;
+                        settings.gauge_side = side;
+                        settings.log_height = height;
+                        harness.set_size(size);
+                        harness.run_steps(4);
+                        let about = format!("{theme:?} {side:?} {height:?} {size}");
+                        let place = harness.state().log_place.expect(&about);
+                        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                        let close = harness.get_by_label("Log: Close").rect();
+                        assert!(window.contains_rect(close), "{about}: {close:?}");
+                        // Its buttons and those of the chart are not above each other.
+                        let chart = harness.query_by_label("Hide chart");
+                        let chart = chart.or_else(|| harness.query_by_label("Show chart"));
+                        let chart = chart.expect(&about).rect();
+                        let kinds = harness.get_by_label("Chart options").rect();
+                        assert!(kinds.right() < chart.left(), "{about}: {kinds:?} {chart:?}");
+                        if place.height == LogHeight::Window {
+                            continue;
+                        }
+                        let edge = harness.get_by_label(EDGE).rect();
+                        assert!(edge.height() > 90.0, "{about}: {edge:?}");
+                        assert!(window.expand(4.0).contains_rect(edge), "{about}: {edge:?}");
+                        let gauges = &harness.state().gauge_cells;
+                        let left = edge.center().x;
+                        let log = edge.with_min_x(left).with_max_x(left + place.width);
+                        for gauge in gauges {
+                            let over = gauge.shrink(1.0).intersects(log);
+                            assert!(!over, "{about}: {gauge:?} {log:?}");
+                        }
+                        if place.height == LogHeight::Chart {
+                            assert!(chart.right() < edge.center().x, "{about}: {chart:?}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

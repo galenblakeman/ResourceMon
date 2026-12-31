@@ -164,10 +164,23 @@ fn unsourced_after(answer: &str, words: &str, earlier: &[&str], readings: &[Valu
             let Ok(one) = &stated[index] else {
                 return false;
             };
-            let before: Vec<&Stated> = (0..index).rev().filter_map(sourced).collect();
+            // In 1 hour, 9 minutes and 27 seconds, the 27 belongs to all of it.
+            let mut whole = one.clone();
+            let mut start = index;
+            while let Some(Ok(more)) = start.checked_sub(1).map(|before| &stated[before])
+                && [one.kind, more.kind] == [Kind::Seconds; 2]
+                && more.part == one.part
+                && more.scales[0] > stated[start].as_ref().map_or(0.0, |next| next.scales[0])
+            {
+                whole.value += more.value * more.scales[0] / one.scales[0];
+                start -= 1;
+            }
+            let before: Vec<&Stated> = (0..start).rev().filter_map(sourced).collect();
             let after: Vec<&Stated> = (index + 1..stated.len()).filter_map(sourced).collect();
+            let one = &whole;
             !known[index]
-                && (facts.explains(one, &before, &after)
+                && ((start < index && facts.has(one))
+                    || facts.explains(one, &before, &after)
                     || facts.follows(one, &earlier, &before, &after)
                     || facts.paces(one, &earlier, &before, &after))
         });
@@ -597,7 +610,12 @@ impl Stated {
         }
         let word = rest.trim_start();
         let hour = ["uhr", "時", "时", "点", "h", "pm", "am", "p.m", "a.m"];
-        let (kind, scales) = unit(word).unwrap_or((Kind::Any, vec![1.0]));
+        // Such as 300 CPU seconds.
+        let of_cpu = ["cpu ", "cpu-", "processor "];
+        let of_cpu = of_cpu.iter().find_map(|cpu| word.strip_prefix(cpu));
+        let (kind, scales) = unit(word)
+            .or_else(|| unit(of_cpu?).filter(|(kind, _)| *kind == Kind::Seconds))
+            .unwrap_or((Kind::Any, vec![1.0]));
         Some(Self {
             text: text.into(),
             value,
@@ -671,10 +689,13 @@ impl Stated {
 /// Whether a number is how long some bytes take at so many for each second, minute, hour or day.
 fn is_duration(one: &Stated, other: &Stated, times: f64) -> bool {
     let kind = Kind::Seconds;
+    // GB can mean GiB or not.
     let is = |unit: &f64| {
-        one.is(Fact {
-            value: times * unit,
-            kind,
+        [1.0, 1e9 / GIB].iter().any(|size| {
+            one.is(Fact {
+                value: times * unit * size,
+                kind,
+            })
         })
     };
     one.kind == kind && other.kind == Kind::Bytes && (is(&1.0) || UNITS.iter().any(is))
@@ -1041,6 +1062,8 @@ mod tests {
         let lost = ["33 answers timed out.", "Out of 1,428."];
         let disk = ["There are 96.0 GiB free.", "It is written to at 12 MB/s."];
         let read = ["D: is read at 84 MB/s."];
+        let load = ["The download is 2.4 MB/s."];
+        let busy = ["atlas.exe used 7,200 CPU seconds in the last 24 hours."];
         let day = ["chat.exe received 1.162 GiB in the last 24 hours."];
         for (right, earlier) in [
             ("It is 25 °C cooler now.", &hot[..]),
@@ -1052,6 +1075,11 @@ mod tests {
             ("That is 4.69 GiB per minute.", &read),
             ("That is 0.048 GiB per hour.", &day),
             ("At 5 GiB a day it lasts 19.2 days.", &disk[..1]),
+            ("That is 300.0 CPU seconds per hour.", &busy),
+            (
+                "At 2.4 MB/s, 10 GB take 1 hour, 9 minutes, and 27 seconds.",
+                &load,
+            ),
         ] {
             assert_eq!(ask(right, earlier), [""; 0], "{right}");
         }
@@ -1069,6 +1097,12 @@ mod tests {
             ("That is 4.92 GiB per minute.", &read, "4.92"),
             ("That is 0.068 GiB per hour.", &day, "0.068"),
             ("Full in 151 days.", &disk, "151"),
+            ("That is 340.0 CPU seconds per hour.", &busy, "340.0"),
+            (
+                "At 2.4 MB/s, 10 GB take 1 hour, 9 minutes, and 47 seconds.",
+                &load,
+                "47",
+            ),
         ] {
             assert_eq!(ask(wrong, earlier), [number], "{wrong}");
         }

@@ -27,7 +27,7 @@ using both side by side as complete on 2026-12-27. The other windows were not co
 | Charts, gauges, themes and palettes | done | adapted | n/a | A, D | |
 | Compact view, tray, shortcut, pop-out monitors | done | n/a | n/a | A | |
 | Menus in the title bar | done | n/a | n/a | F | Windows. On Linux a preference, on at first and tried in Xfce on X11, where every second drag was ignored. That is corrected, but not tried again. A Mac keeps its own title, with the version in it, and has the menus at the top of the screen as MacMon does |
-| Detailed history, across restarts | done | done | done | B | MCP `get_detailed_history` |
+| Detailed history, across restarts | done | done | done | B | MCP `get_detailed_history`. The programs of spikes for up to 7 days: [ADR 0017](../adr/0017-programs-of-spikes.md) |
 | Longer trends | done | done | done | B | MCP `get_resource_trends`, `get_resource_trend_summary` |
 | State of the recording | done | done | done | B | MCP `get_recorder_status` |
 | Compare periods around a moment | done | done | done | B | CLI `moment`. MCP `compare_around_moment` |

@@ -1582,5 +1582,12 @@
   "Rejected tool calls: {count}": "Odrzucone wywołania narzędzi: {count}",
   "Unavailable readings: {count}": "Niedostępne pomiary: {count}",
   "Corrected by the model, because no reading explained: {numbers}": "Poprawione przez model, bo nie wynika z żadnego pomiaru: {numbers}",
-  "Could not be checked against the readings: {numbers}": "Nie udało się sprawdzić z pomiarami: {numbers}"
+  "Could not be checked against the readings: {numbers}": "Nie udało się sprawdzić z pomiarami: {numbers}",
+  "When the processor, the memory, a disk or the GPU is at its limit for three seconds, the 20 seconds before the peak and the 15 after it was noticed are saved on this computer, with the names of the busiest programs. A click on that minute in Longer trends then still shows them, also after a restart. The newest 1,000 are kept, and none for longer than the days chosen here. Turning this off deletes what was saved.": "Gdy procesor, pamięć, dysk lub GPU jest przez trzy sekundy na granicy możliwości, na tym komputerze zapisywane jest 20 sekund przed szczytem i 15 po jego zauważeniu, wraz z nazwami najbardziej obciążających programów. Kliknięcie tej minuty w Dłuższych trendach nadal je pokazuje, także po ponownym uruchomieniu. Zachowywanych jest 1000 najnowszych, żaden dłużej niż przez wybraną tu liczbę dni. Wyłączenie usuwa zapisane dane.",
+  "The programs of that minute were not kept. Saved incidents may have it. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "Programy z tej minuty nie zostały zachowane. Mogą ją zawierać zapisane incydenty. Aby zachować je przy kolejnych szczytach, włącz „Zachowuj programy szczytów” w Ustawieniach, Historia.",
+  "Kept spike": "Zachowany szczyt",
+  "Keep programs of spikes": "Zachowuj programy szczytów",
+  "Keep programs of spikes for": "Zachowuj programy szczytów przez",
+  "kept spikes": "zachowane szczyty",
+  "Worked out from the readings: {results}": "Obliczono na podstawie pomiarów: {results}"
 }

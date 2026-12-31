@@ -1582,5 +1582,12 @@
   "Rejected tool calls: {count}": "Llamadas a herramientas rechazadas: {count}",
   "Unavailable readings: {count}": "Mediciones no disponibles: {count}",
   "Corrected by the model, because no reading explained: {numbers}": "Corregido por el modelo, porque ninguna medición lo explica: {numbers}",
-  "Could not be checked against the readings: {numbers}": "No se pudo comprobar con las mediciones: {numbers}"
+  "Could not be checked against the readings: {numbers}": "No se pudo comprobar con las mediciones: {numbers}",
+  "When the processor, the memory, a disk or the GPU is at its limit for three seconds, the 20 seconds before the peak and the 15 after it was noticed are saved on this computer, with the names of the busiest programs. A click on that minute in Longer trends then still shows them, also after a restart. The newest 1,000 are kept, and none for longer than the days chosen here. Turning this off deletes what was saved.": "Cuando el procesador, la memoria, un disco o la GPU está al límite durante tres segundos, se guardan en este equipo los 20 segundos anteriores al pico y los 15 posteriores a su detección, con los nombres de los programas más activos. Al hacer clic en ese minuto en Tendencias más largas se siguen mostrando, también después de un reinicio. Se conservan los 1000 más recientes, y ninguno más tiempo que los días elegidos aquí. Al desactivarlo se elimina lo guardado.",
+  "The programs of that minute were not kept. Saved incidents may have it. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "Los programas de ese minuto no se conservaron. Puede que esté en los incidentes guardados. Para picos posteriores, active «Conservar los programas de los picos» en Ajustes, Historial.",
+  "Kept spike": "Pico conservado",
+  "Keep programs of spikes": "Conservar los programas de los picos",
+  "Keep programs of spikes for": "Conservar los programas de los picos durante",
+  "kept spikes": "picos conservados",
+  "Worked out from the readings: {results}": "Calculado a partir de las mediciones: {results}"
 }

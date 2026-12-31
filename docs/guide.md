@@ -195,13 +195,19 @@ View, History shows more than the chart.
   only between two readings is missing.
 - "Windows events" lists the crashes, errors, updates and shutdowns that Windows wrote down in that time, and marks them in
   the chart. Ctrl+Left and Ctrl+Right go from mark to mark.
-- "Longer trends" has one-minute averages of seven days.
+- "Longer trends" has one-minute averages of seven days. Choose a minute to see its programs, if they are still in memory or
+  were kept.
 - "Disk use by program" tells which programs used a disk, with the background service. Choose the disk and a moment first.
   Only what reached the disk counts. Windows often keeps what a program writes in memory and writes it later, and that
   counts for "System".
 
 Detailed readings are lost when the app closes, unless you turn on "Keep history across restarts" in Preferences. They
 name the programs that ran, so they are off at first.
+
+"Keep programs of spikes" in Preferences, under History, saves the seconds around each time that the processor, the memory, a
+disk or the GPU is at its limit, with the names of the busiest programs. A spike of yesterday then still shows them, also after
+a restart. It is off at first and keeps the newest 1,000 for 1, 3 or 7 days. It saves only while the app or `resourcemon watch
+--record` runs, and nothing that lasted less than three seconds.
 
 ### Processes and pins
 
@@ -349,6 +355,7 @@ Everything stays on this computer, in the folder of the settings.
 - One-minute averages for 7 days. They name no programs.
 - What each program used, by the hour, for 35 days, and the lowest memory of running processes for 7 days.
 - Detailed readings and incident files, only if you turn them on.
+- Spikes with the names of the busiest programs, for up to 7 days, only if you turn that on.
 - Events of the log for up to 35 days, only if you turn that on under "Log" in Preferences, where you can also clear them.
   They name programs and addresses.
 - Whether addresses answer, only if you turn on "Record network latency" under "Monitored devices" in Preferences. It
@@ -415,10 +422,11 @@ Ask for totals, changes and shares too, for example:
 - "How far is the processor below its peak of the last hour?"
 - "What percentage of the memory in use belongs to chrome?"
 
-A model on this computer can calculate wrongly, so ResourceMon compares the numbers in its answer with the readings.
-If a number has no source there, the model gets one chance to correct its answer. A line below the answer names the
-numbers that were corrected, and those that could not be checked. The latter can still be right. Answers of Claude and
-OpenAI are not checked.
+A model can calculate wrongly, so ResourceMon compares the numbers in its answer with the readings. It also looks whether a
+number belongs to the program, device, resource and time that the answer gives it, and whether a peak is told as the present
+value. A model on this computer gets one chance to correct its answer. Claude and OpenAI are not asked again, because that would
+send and cost more. Lines below the answer name the numbers that were corrected, those that could not be checked, and what
+the readings give instead. A number that could not be checked can still be right, and one without a note can be wrong.
 
 The model changes nothing by itself. Ask it to record, and once you agree it saves an incident of up to five minutes, which a button
 below the answer opens. Ask it to watch for something, and it can suggest a capture rule. You can change its limit and
@@ -436,6 +444,9 @@ program stays in the list when it is not running.
 
 `resourcemon moment --metric cpu` tells what changed around the peak of the last hour, and which processes started and ended
 then. It needs detailed history that was saved. `resourcemon incident` with a file tells the same about a saved incident.
+
+`resourcemon diagnose --at` with a past time looks at that time, and tells how much of it was recorded. With too few readings
+it says that the evidence is insufficient, not that all was normal.
 
 The installer for Windows offers to let you run `resourcemon` in any folder, and the Debian package always does. On a Mac it is
 inside the app: `/Applications/ResourceMon.app/Contents/MacOS/resourcemon`.

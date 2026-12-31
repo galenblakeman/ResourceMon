@@ -2532,4 +2532,32 @@ mod tests {
         assert_eq!(points.len(), 31);
         assert!(points.iter().any(|point| point["value"] == 99.0));
     }
+
+    #[tokio::test]
+    async fn an_unrecorded_minute_is_not_called_normal() {
+        let folder = tempfile::tempdir().unwrap();
+        let minute = milliseconds(SystemTime::now()) / 60_000 - 30;
+        let storage = resourcemon_storage::Storage::open(folder.path(), None, || {});
+        let trend = resourcemon_core::Trend {
+            minute: minute + 1,
+            device: "".into(),
+            average: 3.0,
+            least: 2.0,
+            most: 4.0,
+            peak: 0,
+            seconds: 4.0,
+        };
+        storage.save_trends(vec![("cpu_percent", trend)]);
+        drop(storage);
+        let mut client = Client::new(folder.path()).await;
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(minute as u64 * 60 + 20);
+        let asked = json!({ "at_utc": format::utc(at) });
+        let found = client.call("diagnose_system", asked).await.unwrap();
+        assert_eq!(found["normal"], json!([]), "{found}");
+        assert_eq!(found["evidence"], "insufficient");
+        assert_eq!(found["requested_utc"], format::utc(at));
+        let cpu = &found["insufficient_evidence"][0];
+        assert_eq!(cpu["observed_seconds"], 4.0);
+        assert_eq!(cpu["requested_time"]["observed_seconds"], 0.0);
+    }
 }

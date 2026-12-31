@@ -1582,5 +1582,12 @@
   "Rejected tool calls: {count}": "Отклонённые вызовы инструментов: {count}",
   "Unavailable readings: {count}": "Недоступные показания: {count}",
   "Corrected by the model, because no reading explained: {numbers}": "Исправлено моделью, так как не следует из показаний: {numbers}",
-  "Could not be checked against the readings: {numbers}": "Не удалось сверить с показаниями: {numbers}"
+  "Could not be checked against the readings: {numbers}": "Не удалось сверить с показаниями: {numbers}",
+  "When the processor, the memory, a disk or the GPU is at its limit for three seconds, the 20 seconds before the peak and the 15 after it was noticed are saved on this computer, with the names of the busiest programs. A click on that minute in Longer trends then still shows them, also after a restart. The newest 1,000 are kept, and none for longer than the days chosen here. Turning this off deletes what was saved.": "Когда процессор, память, диск или GPU три секунды работает на пределе, на этом компьютере сохраняются 20 секунд до пика и 15 секунд после его обнаружения вместе с названиями самых активных программ. Щелчок по этой минуте в длительных трендах по-прежнему показывает их, в том числе после перезапуска. Хранятся 1000 последних пиков, и ни один не дольше выбранного здесь числа дней. При отключении сохранённое удаляется.",
+  "The programs of that minute were not kept. Saved incidents may have it. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "Программы этой минуты не были сохранены. Возможно, она есть в сохранённых инцидентах. Для следующих пиков включите «Хранить программы пиков» в разделе «Настройки», «История».",
+  "Kept spike": "Сохранённый пик",
+  "Keep programs of spikes": "Хранить программы пиков",
+  "Keep programs of spikes for": "Хранить программы пиков в течение",
+  "kept spikes": "сохранённые пики",
+  "Worked out from the readings: {results}": "Вычислено по показаниям: {results}"
 }

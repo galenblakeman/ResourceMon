@@ -531,3 +531,84 @@ fn an_interrupted_capture_keeps_its_incident() {
     let captures = fs::read_dir(folder.path().join("captures")).unwrap();
     assert_eq!(captures.count(), 1, "{rest:?}");
 }
+
+#[test]
+fn an_unrecorded_minute_is_not_called_normal() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let minute = milliseconds(SystemTime::now()) / 60_000 - 30;
+    let storage = Storage::open(folder, None, || {});
+    let trend = Trend {
+        minute: minute + 1,
+        device: "".into(),
+        average: 3.0,
+        least: 2.0,
+        most: 4.0,
+        peak: 0,
+        seconds: 4.0,
+    };
+    storage.save_trends(vec![("cpu_percent", trend)]);
+    drop(storage);
+    let at = SystemTime::UNIX_EPOCH + Duration::from_secs(minute as u64 * 60 + 20);
+    let at = resourcemon_monitor::format::utc(at);
+    let asked = ["diagnose", "--at", &at];
+    let answer = json(folder, &asked);
+    assert_eq!(answer["evidence"], "insufficient");
+    assert_eq!(answer["normal"].as_array().unwrap().len(), 0, "{answer}");
+    let cpu = &answer["insufficient_evidence"][0];
+    assert_eq!(cpu["observed_seconds"], 4.0);
+    assert_eq!(cpu["requested_time"]["observed_seconds"], 0.0);
+    let told = text(folder, &asked);
+    assert!(told.contains("Too little evidence: CPU"), "{told}");
+    assert!(!told.contains("Normal") && !told.contains("Nothing that was measured"));
+}
+
+/// The fixture of the review of 8.6.0: five programs of the background went from 1% to 2%, and one without readings
+/// before the peak used 80%.
+#[test]
+fn a_program_that_was_not_there_before_is_among_the_first() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("settings.toml"), "keep_history = true").unwrap();
+    let now = SystemTime::now();
+    let process = |name: String, cpu: f32| {
+        let mut process = resourcemon_core::ProcessSample {
+            name: name.as_str().into(),
+            ..Default::default()
+        };
+        process.usage.cpu = Some(cpu);
+        process
+    };
+    let samples = (0..120).rev().map(|ago| {
+        let during = (56..=64).contains(&ago);
+        let cpu = if ago == 60 { 91.0 } else { 90.0 };
+        let mut sample = sample(ago, now, if during { cpu } else { 5.0 });
+        let small = if during { 2.0 } else { 1.0 };
+        let mut processes: Vec<_> = (0..5)
+            .map(|at| process(format!("background{at}.exe"), small))
+            .collect();
+        if during {
+            processes.push(process("renderer.exe".into(), 80.0));
+        }
+        sample.apps = resourcemon_core::Apps::new(&processes);
+        sample
+    });
+    let header = Header {
+        interval_ms: 1_000,
+        ..Default::default()
+    };
+    let storage = Storage::open(folder.path(), None, || {});
+    storage.record(header, samples.collect());
+    drop(storage);
+    let answer = json(folder.path(), &["moment"]);
+    let programs = answer["programs"].as_array().unwrap();
+    assert_eq!(programs.len(), 5);
+    assert_eq!(programs[0]["name"], "renderer.exe", "{answer}");
+    assert!(programs[0]["before"]["average"].is_null(), "{answer}");
+    assert!(programs[0]["change"].is_null(), "{answer}");
+    let told = text(folder.path(), &["moment"]);
+    let row = told.lines().find(|line| line.contains("renderer.exe"));
+    assert!(
+        row.unwrap().contains("80.0%") && row.unwrap().contains('–'),
+        "{told}"
+    );
+}

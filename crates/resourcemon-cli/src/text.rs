@@ -1185,10 +1185,23 @@ pub fn diagnosis(answer: &Value) -> String {
             None => format::MISSING,
         }
     );
+    if answer["requested_utc"].is_string() {
+        text = format!("Asked about {}.\n{text}", local(&answer["requested_utc"]));
+    }
     let findings: Vec<&Value> = items(&answer["findings"]).collect();
     if findings.is_empty() {
-        text += "Nothing that was measured was near its limit.\n";
+        text += match answer["evidence"].as_str() {
+            Some("insufficient") => {
+                "There are too few readings to tell whether anything was near its limit.\n"
+            }
+            Some("partial") => "Nothing that was observed enough was near its limit.\n",
+            _ => "Nothing that was measured was near its limit.\n",
+        };
     }
+    let observed = |of: &Value| {
+        let share = of["coverage_percent"].as_f64()?;
+        Some(format!("{share:.0}% observed"))
+    };
     for finding in findings {
         text += &sentence(&finding["label"]);
         if finding["average"].is_number() {
@@ -1200,26 +1213,62 @@ pub fn diagnosis(answer: &Value) -> String {
                 amount(finding, "limit")
             );
         }
+        if let Some(observed) = observed(finding) {
+            text += &format!(", {observed}");
+        }
         text.push('\n');
+        if finding["evidence"] == "insufficient" {
+            let requested = observed(&finding["requested_time"]);
+            text += &format!(
+                "    Mostly from nearby readings. Of the requested time itself: {}\n",
+                requested.unwrap_or(format::MISSING.into())
+            );
+        }
         let programs: Vec<String> = items(&finding["programs"])
             .map(|program| name(&program["name"]))
             .collect();
         if !programs.is_empty() {
             text += &format!("    Used most by {}\n", programs.join(", "));
+            if finding["programs_scope"].is_string() {
+                text += &format!("    Counted: {}\n", whole(&finding["programs_scope"]));
+            }
         }
     }
     let list = |key: &str| {
-        let label = |value: &Value| value["label"].as_str().or(value.as_str()).map(clean);
+        let label = |value: &Value| {
+            let label = value["label"].as_str().or(value.as_str()).map(clean)?;
+            let requested = &value["requested_time"];
+            let observed = observed(if requested.is_object() {
+                requested
+            } else {
+                value
+            });
+            Some(observed.map_or(label.clone(), |observed| format!("{label} ({observed})")))
+        };
         items(&answer[key])
             .filter_map(label)
             .collect::<Vec<_>>()
             .join(", ")
     };
-    for (title, key) in [("Normal", "normal"), ("Not available", "unavailable")] {
+    for (title, key) in [
+        ("Normal", "normal"),
+        ("Too little evidence", "insufficient_evidence"),
+        ("Not available", "unavailable"),
+    ] {
         let list = list(key);
         if !list.is_empty() {
             text += &format!("\n{title}: {list}");
         }
+    }
+    if answer["evidence_note"].is_string() {
+        text += &format!("\n{}", whole(&answer["evidence_note"]));
+    }
+    let nearby: Vec<String> = items(&answer["spikes_nearby_utc"]).map(local).collect();
+    if !nearby.is_empty() {
+        text += &format!(
+            "\nThe programs of peaks nearby are kept. Ask about {}",
+            nearby.join(", ")
+        );
     }
     for target in items(&answer["network_answers"]) {
         let [replies, missing] =
@@ -1326,6 +1375,7 @@ pub fn recorder(answer: &Value) -> String {
         ("Newest reading", local(&answer["newest_detail_utc"])),
         ("One-minute trends", on("saves_trends")),
         ("Usage by program", on("saves_usage")),
+        ("Programs of spikes", on("saves_spikes")),
         ("First minute", local(&answer["first_trend_utc"])),
         ("Last minute", local(&answer["last_trend_utc"])),
     ])
@@ -1446,6 +1496,39 @@ mod tests {
         let nothing = diagnosis(&json!({ "source": "incident" }));
         assert!(nothing.contains("from incident") && nothing.contains("Nothing that was measured"));
         assert!(!nothing.contains("Normal:") && !nothing.contains("Address"));
+
+        let nearby = json!({ "observed_seconds": 0.0, "coverage_percent": 0.0 });
+        let little = diagnosis(&json!({
+            "source": "one-minute trends",
+            "requested_utc": "2026-01-01T00:00:00Z",
+            "evidence": "insufficient",
+            "evidence_note": "Too few.",
+            "insufficient_evidence": [{ "label": "CPU", "requested_time": nearby }],
+        }));
+        for part in [
+            "Asked about",
+            "too few readings",
+            "Too little evidence: CPU (0% observed)",
+            "\nToo few.",
+        ] {
+            assert!(little.contains(part), "no {part:?} in {little}");
+        }
+        assert!(!little.contains("Normal") && !little.contains("Nothing that was"));
+        let disk = diagnosis(&json!({
+            "source": "incident",
+            "findings": [{
+                "label": "Disk (D:)", "level": "at limit", "average": 99.0, "coverage_percent": 40.0,
+                "programs": [{ "name": "a.exe" }], "programs_scope": "all files",
+                "evidence": "insufficient", "requested_time": nearby,
+            }],
+        }));
+        for part in [
+            ", 40% observed\n",
+            "itself: 0% observed\n",
+            "Counted: all files\n",
+        ] {
+            assert!(disk.contains(part), "no {part:?} in {disk}");
+        }
 
         let failed = failures(&json!({
             "unexpected_shutdowns": { "count": 0 },

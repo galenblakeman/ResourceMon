@@ -1582,5 +1582,12 @@
   "Rejected tool calls: {count}": "Chamadas de ferramenta rejeitadas: {count}",
   "Unavailable readings: {count}": "Medições indisponíveis: {count}",
   "Corrected by the model, because no reading explained: {numbers}": "Corrigido pelo modelo, porque nenhuma medição explica: {numbers}",
-  "Could not be checked against the readings: {numbers}": "Não foi possível conferir com as medições: {numbers}"
+  "Could not be checked against the readings: {numbers}": "Não foi possível conferir com as medições: {numbers}",
+  "When the processor, the memory, a disk or the GPU is at its limit for three seconds, the 20 seconds before the peak and the 15 after it was noticed are saved on this computer, with the names of the busiest programs. A click on that minute in Longer trends then still shows them, also after a restart. The newest 1,000 are kept, and none for longer than the days chosen here. Turning this off deletes what was saved.": "Quando o processador, a memória, um disco ou a GPU fica no limite por três segundos, os 20 segundos antes do pico e os 15 depois de ele ser notado são salvos neste computador, com os nomes dos programas mais ocupados. Um clique nesse minuto em Tendências mais longas continua a mostrá-los, também depois de reiniciar. Os 1.000 mais recentes são mantidos, e nenhum por mais tempo que os dias escolhidos aqui. Desativar isto exclui o que foi salvo.",
+  "The programs of that minute were not kept. Saved incidents may have it. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "Os programas desse minuto não foram mantidos. Os incidentes salvos podem contê-lo. Para picos futuros, ative “Manter programas dos picos” em Preferências, Histórico.",
+  "Kept spike": "Pico mantido",
+  "Keep programs of spikes": "Manter programas dos picos",
+  "Keep programs of spikes for": "Manter programas dos picos por",
+  "kept spikes": "picos mantidos",
+  "Worked out from the readings: {results}": "Calculado a partir das medições: {results}"
 }

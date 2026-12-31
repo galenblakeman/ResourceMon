@@ -25,7 +25,7 @@ use super::{
     evidence::Evidence,
     keys,
     local::{self, Local},
-    numbers,
+    numbers::{self, Checked},
     provider::{Call, Client, End, Frame, NeedsKey, Reply, Tokens, results},
     tools::{TOO_MUCH, Tool, Tools},
 };
@@ -492,7 +492,7 @@ impl Thread {
                     && answer.requests == 1
                     && reply.end == End::Answered
                 {
-                    let wrong = numbers::unsourced_in(&said, &messages);
+                    let wrong = numbers::check(&said, &messages).wrong;
                     if !wrong.is_empty() {
                         let at = messages.len();
                         messages.push(reply.message);
@@ -514,7 +514,12 @@ impl Thread {
                 });
                 if reply.end == End::Answered && wrote {
                     messages.push(reply.message);
-                    if local.is_some() && !answer.readings.is_empty() {
+                    if local.is_none() && tools.is_some() {
+                        // An online model is not asked again, because that would send and cost more.
+                        let checked = numbers::check(&said, &messages[..messages.len() - 1]);
+                        answer.diagnostics.unchecked = checked.wrong;
+                        answer.diagnostics.results = checked.results;
+                    } else if local.is_some() && !answer.readings.is_empty() {
                         self.check_numbers(&mut client, &frame, &mut messages, &said, &mut answer);
                     }
                     answer.messages = Some(messages);
@@ -581,26 +586,28 @@ impl Thread {
         messages.remove(at);
         let word = said.trim_matches(|c: char| !c.is_alphabetic());
         let is_general = answer.readings.is_empty() && word.eq_ignore_ascii_case(GENERAL);
-        let mut wrong = numbers::unsourced_in(&first, &messages);
+        let mut wrong = numbers::check(&first, &messages);
         if is_general {
-            wrong.clear();
+            wrong = Checked::default();
         }
-        let left = numbers::unsourced_in(&said, &messages);
+        let left = numbers::check(&said, &messages);
         match reply {
             Some(reply)
                 if reply.end == End::Answered
                     && !said.trim().is_empty()
-                    && left.len() < wrong.len() =>
+                    && left.wrong.len() < wrong.wrong.len() =>
             {
                 messages.push(reply.message);
                 self.tell(Event::Corrected(said));
-                answer.diagnostics.corrected = wrong;
-                answer.diagnostics.unchecked = left;
+                answer.diagnostics.corrected = wrong.wrong;
+                answer.diagnostics.unchecked = left.wrong;
+                answer.diagnostics.results = left.results;
             }
             _ => {
                 messages.truncate(at);
                 messages.push(first_message);
-                answer.diagnostics.unchecked = wrong;
+                answer.diagnostics.unchecked = wrong.wrong;
+                answer.diagnostics.results = wrong.results;
             }
         }
         answer.messages = Some(messages);
@@ -617,12 +624,21 @@ impl Thread {
         answer: &mut Answer,
     ) {
         let asked = messages.len() - 1;
-        let mut wrong = numbers::unsourced_in(said, &messages[..asked]);
+        let Checked {
+            mut wrong,
+            mut results,
+        } = numbers::check(said, &messages[..asked]);
         if wrong.is_empty() {
             return;
         }
+        let right = if results.is_empty() {
+            String::new()
+        } else {
+            format!(" The readings give: {}.", results.join("; "))
+        };
         let request = format!(
-            "[Check: these numbers of your answer are in no reading and do not follow from them: {}. Calculate them again from \
+            "[Check: these numbers of your answer are in no reading and do not follow from them: {}. Or they are there for another \
+             program, device, resource or time, or are a peak and no present value.{right} Calculate them again from \
              the readings and name the amounts that you used, or leave them out. Write the whole answer again in the same language, without mentioning this check.]",
             wrong.join(", ")
         );
@@ -637,15 +653,17 @@ impl Thread {
                 answer.tokens.input += tokens.input;
                 answer.tokens.output += tokens.output;
             }
-            let left = numbers::unsourced_in(&again, &messages[..asked]);
+            let left = numbers::check(&again, &messages[..asked]);
             let is_answer = reply.end == End::Answered && !again.trim().is_empty();
-            if is_answer && left.len() < wrong.len() {
+            if is_answer && left.wrong.len() < wrong.len() {
                 messages[asked] = reply.message;
                 self.tell(Event::Corrected(again));
-                answer.diagnostics.corrected = std::mem::replace(&mut wrong, left);
+                answer.diagnostics.corrected = std::mem::replace(&mut wrong, left.wrong);
+                results = left.results;
             }
         }
         answer.diagnostics.unchecked = wrong;
+        answer.diagnostics.results = results;
     }
 
     /// Does what the model asked for, and keeps what was read, which may have `room` bytes in all.
@@ -1156,6 +1174,22 @@ mod tests {
             assert_eq!(kept.last().unwrap()["content"], made_up);
             assert!(!json!(kept).to_string().contains("[Check"));
         }
+    }
+
+    #[test]
+    fn an_online_model_is_checked_but_not_asked_again() {
+        let answers = vec![call(), claude_text("It uses 987.6 GiB.", "end_turn")];
+        let (events, requests) = ask(Data::Auto, answers, |_| true);
+        let answer = done(&events);
+        assert_eq!(answer.diagnostics.unchecked, ["987.6"]);
+        assert_eq!((corrected(&events), requests.len()), (None, 2));
+        // Nor what it says without looking.
+        let answers = vec![claude_text("It uses 987.6 GiB.", "end_turn")];
+        let (events, _) = ask(Data::Auto, answers, |_| true);
+        assert_eq!(done(&events).diagnostics.unchecked, ["987.6"]);
+        let answers = vec![call(), claude_text("Yes, busy.exe.", "end_turn")];
+        let (events, _) = ask(Data::Auto, answers, |_| true);
+        assert!(done(&events).diagnostics.is_empty());
     }
 
     #[test]

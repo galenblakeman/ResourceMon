@@ -10,7 +10,7 @@ use resourcemon_core::{Growth, HourlyLows, Probes, ProcessKey, Trend, UsageTotal
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, params};
 
 /// What each version added. A file gets the steps that it does not have yet.
-const STEPS: [&str; 7] = [
+const STEPS: [&str; 8] = [
     "CREATE TABLE recordings (
         id INTEGER PRIMARY KEY,
         last INTEGER NOT NULL,
@@ -78,6 +78,15 @@ const STEPS: [&str; 7] = [
         text TEXT NOT NULL,
         file TEXT
     );",
+    // The seconds around peaks. Times are in milliseconds since 1970.
+    "CREATE TABLE spikes (
+        id INTEGER PRIMARY KEY,
+        first INTEGER NOT NULL,
+        last INTEGER NOT NULL,
+        moment INTEGER NOT NULL,
+        data BLOB NOT NULL
+    );
+    CREATE INDEX spikes_by_time ON spikes (moment);",
 ];
 const VERSION: usize = STEPS.len();
 /// The file never grows beyond this many pages of 4 KiB, which is 256 MiB.
@@ -88,6 +97,10 @@ pub const MAX_TRENDS: u32 = 7 * 24 * 60;
 const MAX_PROBES: u32 = 4 * MAX_TRENDS;
 /// Events that are kept, the newest ones, and that the log holds.
 pub const MAX_LOGGED: usize = 5_000;
+/// Peaks that are kept, the newest ones.
+pub const MAX_SPIKES: u32 = 1_000;
+/// Milliseconds that a time may be outside of what is kept around a peak.
+const BESIDE_SPIKE: i64 = 10_000;
 /// Programs that one query returns.
 const MAX_USED: u32 = 10_000;
 
@@ -141,6 +154,7 @@ pub struct Kinds {
     pub trends: bool,
     pub usage: bool,
     pub events: bool,
+    pub spikes: bool,
 }
 
 /// Why a database cannot be used.
@@ -211,7 +225,8 @@ impl Database {
         }
         let newest = "SELECT max(minute) FROM (SELECT max(minute) AS minute FROM trends UNION ALL
             SELECT max(minute) FROM probes UNION ALL SELECT max(hour) * 60 FROM usage
-            UNION ALL SELECT max(time) / 60000 FROM events)";
+            UNION ALL SELECT max(time) / 60000 FROM events
+            UNION ALL SELECT max(last) / 60000 FROM spikes)";
         let newest = connection.query_row(newest, [], |row| row.get(0))?;
         Ok(Self {
             connection,
@@ -544,6 +559,39 @@ impl Database {
         Ok(events)
     }
 
+    /// Keeps the compressed recording of a peak, with the times of its first and last sample and of the peak.
+    pub fn save_spike(&self, [first, last, moment]: [i64; 3], data: &[u8]) -> Result<()> {
+        let sql = "INSERT INTO spikes (first, last, moment, data) VALUES (?1, ?2, ?3, ?4)";
+        self.connection
+            .execute(sql, params![first, last, moment, data])?;
+        Ok(())
+    }
+
+    /// The recording that holds a time or ends just beside it. Of several, the one with the nearest peak.
+    pub fn spike(&self, at: i64) -> Result<Option<Vec<u8>>> {
+        if !self.connection.table_exists(None, "spikes")? {
+            return Ok(None);
+        }
+        let sql = "SELECT data FROM spikes WHERE first <= ?1 + ?2 AND last >= ?1 - ?2
+            ORDER BY abs(moment - ?1) LIMIT 1";
+        let found = self
+            .connection
+            .query_row(sql, [at, BESIDE_SPIKE], |row| row.get(0));
+        found.optional()
+    }
+
+    /// When there were peaks from one time until another, the last one not included.
+    pub fn spikes(&self, from: i64, to: i64) -> Result<Vec<i64>> {
+        if !self.connection.table_exists(None, "spikes")? {
+            return Ok(Vec::new());
+        }
+        let sql = "SELECT moment FROM spikes WHERE moment >= ?1 AND moment < ?2
+            ORDER BY moment LIMIT ?3";
+        let mut query = self.connection.prepare(sql)?;
+        let rows = query.query_map([from, to, i64::from(MAX_SPIKES)], |row| row.get(0))?;
+        rows.collect()
+    }
+
     /// Adds the least memory of processes within an hour, and forgets all processes that are not among them, all or
     /// nothing.
     pub fn save_lows(&mut self, hour: i64, lows: &HourlyLows) -> Result<()> {
@@ -600,15 +648,15 @@ impl Database {
     }
 
     /// Deletes recordings that ended before `recordings`, minutes of trends before the first of `minutes`, those of
-    /// addresses and the least memory before the second one, hours before `usage`, and events before `events`. Those from
-    /// a future that a wrong clock made up go too, which is more than a day after `now`.
+    /// addresses and the least memory before the second one, hours before `usage`, and events and peaks before their
+    /// times. Those from a future that a wrong clock made up go too, which is more than a day after `now`.
     pub fn clean(
         &self,
         now: i64,
         recordings: i64,
         [trends, others]: [i64; 2],
         usage: i64,
-        events: i64,
+        [events, spikes]: [i64; 2],
     ) -> Result<()> {
         let day = 24 * 60;
         let sql = "DELETE FROM recordings WHERE last < ?1 OR last > ?2";
@@ -632,6 +680,10 @@ impl Database {
         let most = MAX_LOGGED as i64;
         self.connection
             .execute(sql, [events, now + day * 60_000, most])?;
+        let sql = "DELETE FROM spikes WHERE last < ?1 OR last > ?2
+            OR id <= (SELECT max(id) FROM spikes) - ?3";
+        self.connection
+            .execute(sql, [spikes, now + day * 60_000, i64::from(MAX_SPIKES)])?;
         Ok(())
     }
 
@@ -645,6 +697,7 @@ impl Database {
             (kinds.usage, "usage"),
             (kinds.usage, "lows"),
             (kinds.events, "events"),
+            (kinds.spikes, "spikes"),
         ];
         for (_, table) in tables.iter().filter(|(chosen, _)| *chosen) {
             self.connection
@@ -778,7 +831,9 @@ mod tests {
         database
             .save_trends(&minutes.map(|minute| trend(minute, "", 1.0, 1.0)))
             .unwrap();
-        database.clean(now, now - 5, [999_999; 2], 0, 0).unwrap();
+        database
+            .clean(now, now - 5, [999_999; 2], 0, [0; 2])
+            .unwrap();
         assert_eq!(recordings(&database, 0).len(), 2);
         let left = database.trends("cpu", 0).unwrap();
         assert_eq!(
@@ -869,7 +924,9 @@ mod tests {
         }
         assert_eq!(database.usage(101, 101).unwrap(), UsageTotals::default());
 
-        database.clean(101 * 3_600_000, 0, [0; 2], 101, 0).unwrap();
+        database
+            .clean(101 * 3_600_000, 0, [0; 2], 101, [0; 2])
+            .unwrap();
         assert_eq!(database.usage(0, 200).unwrap().busy, 27.0);
         let usage = Kinds {
             usage: true,
@@ -923,7 +980,7 @@ mod tests {
         assert_eq!((minutes[0].replies, minutes[0].timeouts), (1, 2));
         assert_eq!((minutes[0].total, minutes[0].slowest), (9.0, Some(9.0)));
         assert_eq!(minutes[1].slowest, None);
-        database.clean(3 * 60_000, 0, [2; 2], 0, 0).unwrap();
+        database.clean(3 * 60_000, 0, [2; 2], 0, [0; 2]).unwrap();
         assert_eq!(database.probes(0, 9).unwrap().len(), 1);
         let trends = Kinds {
             trends: true,
@@ -970,7 +1027,7 @@ mod tests {
         };
         assert_eq!(hours(&database), 20);
         database
-            .clean(19 * 3_600_000, 0, [15 * 60; 2], 0, 0)
+            .clean(19 * 3_600_000, 0, [15 * 60; 2], 0, [0; 2])
             .unwrap();
         assert_eq!(hours(&database), 5);
         let usage = Kinds {
@@ -1058,5 +1115,28 @@ mod tests {
         let count = "SELECT count(*) FROM trends";
         let seen: i32 = reader.query_row(count, [], |row| row.get(0)).unwrap();
         assert_eq!(seen, 1);
+    }
+
+    #[test]
+    fn only_the_newest_peaks_stay_and_the_nearest_is_found() {
+        let (_folder, _, database) = database();
+        let most = i64::from(MAX_SPIKES);
+        for at in 0..most + 5 {
+            let at = at * 60_000;
+            let data = at.to_string();
+            let times = [at - 20_000, at + 15_000, at];
+            database.save_spike(times, data.as_bytes()).unwrap();
+        }
+        let now = (most + 5) * 60_000;
+        database.clean(now, 0, [0; 2], 0, [0; 2]).unwrap();
+        let left = database.spikes(0, i64::MAX).unwrap();
+        assert_eq!((left.len(), left[0]), (MAX_SPIKES as usize, 5 * 60_000));
+        let found = |at: i64| database.spike(at).unwrap();
+        assert_eq!(found(600_000 + 24_000), Some(b"600000".to_vec()));
+        assert_eq!(found(600_000 + 40_000), Some(b"660000".to_vec()));
+        assert_eq!(found(600_000 + 28_000), None, "between two");
+        let sooner = [0, now - 60_000];
+        database.clean(now, 0, [0; 2], 0, sooner).unwrap();
+        assert_eq!(database.spikes(0, i64::MAX).unwrap().len(), 1);
     }
 }

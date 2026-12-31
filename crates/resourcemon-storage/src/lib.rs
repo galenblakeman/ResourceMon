@@ -8,6 +8,6 @@ mod storage;
 
 mod merge;
 
-pub use database::{Bounds, Kinds, Logged, MAX_LOGGED};
+pub use database::{Bounds, Kinds, Logged, MAX_LOGGED, MAX_SPIKES};
 pub use recording::{Header, MAX_EVENTS, Recording, replace};
 pub use storage::{FILE, Growing, KEPT_DAYS, Kept, Reader, Storage, USAGE_DAYS, background, size};

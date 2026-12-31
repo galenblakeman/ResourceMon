@@ -44,6 +44,8 @@ pub struct Diagnostics {
     pub unchecked: Vec<String>,
     /// Such numbers of a first answer, which the model then corrected.
     pub corrected: Vec<String>,
+    /// What the readings give for the totals, shares and values that `unchecked` got wrong.
+    pub results: Vec<String>,
 }
 
 impl Diagnostics {

@@ -50,6 +50,22 @@ pub fn growing(databases: Both<'_>) -> Result<Growing> {
     read(databases, growing_of)
 }
 
+/// As [`trends`], but with every device of a minute.
+pub fn trends_of_all(databases: Both<'_>, measure: &str, from: i64) -> Result<Vec<Trend>> {
+    let mut all = trends(databases, measure, from)?;
+    if let Some(own) = databases[0] {
+        all.extend(own.trends_of_all(measure, from)?);
+    }
+    all.sort_by(|a, b| {
+        let longest = b.seconds.total_cmp(&a.seconds);
+        (a.minute, &a.device)
+            .cmp(&(b.minute, &b.device))
+            .then(longest)
+    });
+    all.dedup_by(|next, one| (next.minute, &next.device) == (one.minute, &one.device));
+    Ok(all)
+}
+
 fn trends_of(databases: Both<'_>, measure: &str, from: i64) -> Result<Vec<Trend>> {
     let [own, service] = databases;
     let mut all = match own {

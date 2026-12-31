@@ -608,7 +608,7 @@ pub fn unit(metric: Metric) -> &'static str {
     }
 }
 
-fn describe(fired: &Fired, devices: &Devices, settings: &Monitoring) -> String {
+pub(crate) fn describe(fired: &Fired, devices: &Devices, settings: &Monitoring) -> String {
     let rule = &fired.rule;
     let unit = unit(rule.metric);
     let program = fired.program.clone().unwrap_or_else(|| Arc::from(""));

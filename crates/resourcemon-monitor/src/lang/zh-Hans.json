@@ -1582,5 +1582,12 @@
   "Rejected tool calls: {count}": "被拒绝的工具调用：{count}",
   "Unavailable readings: {count}": "不可用的测量数据：{count}",
   "Corrected by the model, because no reading explained: {numbers}": "没有测量数据可以解释，已由模型更正：{numbers}",
-  "Could not be checked against the readings: {numbers}": "无法用测量数据核对：{numbers}"
+  "Could not be checked against the readings: {numbers}": "无法用测量数据核对：{numbers}",
+  "When the processor, the memory, a disk or the GPU is at its limit for three seconds, the 20 seconds before the peak and the 15 after it was noticed are saved on this computer, with the names of the busiest programs. A click on that minute in Longer trends then still shows them, also after a restart. The newest 1,000 are kept, and none for longer than the days chosen here. Turning this off deletes what was saved.": "当处理器、内存、磁盘或 GPU 连续三秒达到上限时，峰值前的 20 秒和发现后的 15 秒会连同最繁忙程序的名称保存在此计算机上。之后在“长期趋势”中点击该分钟仍可查看，重启后也一样。最多保留最新的 1,000 个，且不会超过此处选择的天数。关闭此选项会删除已保存的内容。",
+  "The programs of that minute were not kept. Saved incidents may have it. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "该分钟的程序未被保留。已保存的事件中可能包含它。如需保留以后的峰值，请在“设置”的“历史”中打开“保留峰值时的程序”。",
+  "Kept spike": "已保留的峰值",
+  "Keep programs of spikes": "保留峰值时的程序",
+  "Keep programs of spikes for": "峰值时的程序保留时长",
+  "kept spikes": "已保留的峰值",
+  "Worked out from the readings: {results}": "根据测量数据计算：{results}"
 }

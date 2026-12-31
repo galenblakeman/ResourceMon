@@ -1,14 +1,14 @@
 //! What was at its limit while a computer was slow, by the limits that capture rules have at first.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::Arc,
     time::{Duration, SystemTime},
 };
 
 use resourcemon_core::{
     Event, EventKind, Events, History, Metric, ProcessSample, Rule, Snapshot, SortKey,
-    SystemSample, Trend, milliseconds,
+    SystemSample, Trend, disk_use_of, milliseconds,
 };
 use resourcemon_storage::Recording;
 use serde_json::{Value, json};
@@ -16,13 +16,23 @@ use serde_json::{Value, json};
 use crate::{
     captures,
     dates::DAY,
-    devices::Devices,
+    devices::{Devices, Resource},
+    measures::time,
     report::{self, Page, minute, name, number, utc},
     saved::Saved,
+    settings::Monitoring,
 };
+
+const NOW: &str = "now";
+/// The source of an answer from the seconds that were kept around a peak.
+pub const SPIKE: &str = "kept spike";
 
 /// Seconds before and after a past moment that count.
 const AROUND: f64 = 15.0;
+/// Those that are the moment itself. What else is around it is only nearby.
+const AT: f64 = 5.0;
+/// The share of the requested time that needs readings before anything can be called normal.
+const ENOUGH: f64 = 0.5;
 /// Above this share of its limit, a resource is worth a look.
 const NEAR: f64 = 0.8;
 const PROGRAMS: usize = 5;
@@ -33,7 +43,7 @@ const OPENED: usize = 4;
 
 /// What can slow a computer down, with the measure that is saved for longer and what ranks programs.
 /// Traffic is not among them, because how much a connection can carry is not known.
-const CHECKS: [(Metric, &str, SortKey); 13] = [
+pub(crate) const CHECKS: [(Metric, &str, SortKey); 13] = [
     (Metric::Cpu, "cpu_percent", SortKey::Cpu),
     (Metric::Memory, "memory_used_percent", SortKey::Memory),
     (
@@ -101,6 +111,55 @@ fn is_normal(finding: &Value) -> bool {
     finding["level"] == "normal"
 }
 
+/// The level of what was low, but hardly observed at the requested time.
+const TOO_LITTLE: &str = "insufficient evidence";
+
+/// How much of some time has readings, in seconds, and what they were.
+struct Observed {
+    seconds: f64,
+    length: f64,
+    average: Option<f64>,
+    peak: Option<f64>,
+}
+
+impl Observed {
+    fn percent(&self) -> Value {
+        let share = 100.0 * self.seconds / self.length;
+        number((self.length > 0.0).then_some(share.min(100.0)))
+    }
+
+    fn is_enough(&self) -> bool {
+        self.seconds >= self.length * ENOUGH
+    }
+}
+
+/// Adds how much of the time a finding is about was observed, and apart from that of the requested moment. Without
+/// enough readings of that, low ones nearby do not make it normal.
+fn cover(finding: &mut Value, all: &Observed, requested: Option<&Observed>) {
+    finding["observed_seconds"] = number(Some(all.seconds));
+    finding["coverage_percent"] = all.percent();
+    let Some(requested) = requested else { return };
+    finding["requested_time"] = json!({
+        "observed_seconds": number(Some(requested.seconds)),
+        "coverage_percent": requested.percent(),
+        "average": number(requested.average),
+        "peak": number(requested.peak),
+    });
+    let enough = requested.is_enough();
+    finding["evidence"] = json!(if enough { "sufficient" } else { "insufficient" });
+    if !enough && is_normal(finding) {
+        finding["level"] = json!(TOO_LITTLE);
+    }
+}
+
+fn average(values: &[f64]) -> Option<f64> {
+    (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+}
+
+fn highest(values: &[f64]) -> Option<f64> {
+    values.iter().copied().reduce(f64::max)
+}
+
 fn finding(metric: Metric, devices: &Devices, average: f64, most: f64) -> Option<Value> {
     let limit = Rule::defaults()
         .iter()
@@ -115,6 +174,51 @@ fn finding(metric: Metric, devices: &Devices, average: f64, most: f64) -> Option
         "limit": limit,
         "unit": captures::unit(metric).trim(),
     }))
+}
+
+/// What programs are ranked by for a disk: what reached that volume, or everything that they read and wrote.
+const THIS_VOLUME: &str = "this volume";
+const ALL_IO: &str = "all files, networks and devices, so who used this volume is not known";
+
+/// The volume that a finding is about, if it is about one.
+fn volume(metric: Metric, devices: &Devices) -> Option<String> {
+    let Resource::Disk(place) = captures::resource(metric) else {
+        return None;
+    };
+    let volume = devices.volumes().into_iter().nth(place);
+    volume.filter(|volume| !volume.is_empty())
+}
+
+/// Adds the programs behind a finding. Those of a disk are the ones that used this volume, if the samples tell. Otherwise
+/// their traffic with everything has to do, which is said.
+fn add_programs(
+    finding: &mut Value,
+    metric: Metric,
+    devices: &Devices,
+    samples: &[&SystemSample],
+    key: SortKey,
+) {
+    if !matches!(captures::resource(metric), Resource::Disk(_)) {
+        finding["programs"] = programs(samples, key);
+        return;
+    }
+    let used =
+        volume(metric, devices).and_then(|volume| disk_use_of(samples.iter().copied(), &volume));
+    let Some(used) = used else {
+        finding["programs"] = programs(samples, key);
+        finding["programs_scope"] = json!(ALL_IO);
+        return;
+    };
+    let users = used.users.iter().take(PROGRAMS).map(|user| {
+        json!({
+            "name": name(&user.name),
+            "average": number(Some(user.read + user.write)),
+            "unit": "bytes/s read and written",
+        })
+    });
+    finding["programs"] = users.collect();
+    finding["programs_scope"] = json!(THIS_VOLUME);
+    finding["programs_observations"] = json!(used.samples);
 }
 
 /// The programs that used most on average, with a unit of their own: under paging they are ranked by memory.
@@ -149,14 +253,43 @@ fn answer(source: &str, mut findings: Vec<Value>, unavailable: Vec<Metric>) -> V
         _ => 3,
     };
     findings.sort_by_key(severity);
+    let observed = findings
+        .iter()
+        .any(|finding| finding["evidence"] == "sufficient");
     let (normal, findings): (Vec<Value>, Vec<Value>) = findings.into_iter().partition(is_normal);
-    json!({
+    let is_unknown = |finding: &Value| finding["level"] == TOO_LITTLE;
+    let (unknown, findings): (Vec<Value>, Vec<Value>) = findings.into_iter().partition(is_unknown);
+    let mut value = json!({
         "source": source,
         "findings": findings,
         "normal": normal,
         "unavailable": unavailable,
         "note": NOTE,
-    })
+    });
+    if source != NOW {
+        value["evidence"] = json!(match (observed, unknown.is_empty()) {
+            (false, _) => "insufficient",
+            (true, false) => "partial",
+            (true, true) => "sufficient",
+        });
+        value["insufficient_evidence"] = json!(unknown);
+    }
+    value
+}
+
+/// Tells which time was asked about, and what is missing if that was hardly observed.
+fn add_request(value: &mut Value, at: Option<SystemTime>) {
+    value["requested_utc"] = utc(at);
+    value["evidence_note"] = match value["evidence"].as_str() {
+        Some("insufficient") => json!(
+            "The requested time has too few readings to tell what was normal then. What is listed was read nearby, and \
+            requested_time tells what was read at the time itself."
+        ),
+        Some("partial") => json!(
+            "What is in insufficient_evidence has too few readings of the requested time to be called normal."
+        ),
+        _ => return,
+    };
 }
 
 /// For how many seconds to read before telling what is busy now. One reading says little.
@@ -172,26 +305,22 @@ pub fn present(
     let to = history.latest().map_or(0.0, |sample| sample.elapsed);
     let processors = last.info.logical_processors;
     let processes = last.processes.as_deref();
-    let mut value = recorded(
-        "now",
-        history,
-        devices,
-        (to - 10.0, to),
-        processors,
-        processes,
-    )?;
+    let range = (to - 10.0, to);
+    let mut value = recorded(NOW, history, devices, range, None, processors, processes)?;
     if let Some(saved) = saved {
         add_answers(&mut value, saved, latest_minutes(SystemTime::now()));
     }
     Ok(value)
 }
 
-/// What was busy between two moments. `processes` are those of now, if that is what is asked about.
-pub fn recorded(
+/// What was busy between two moments. `at` is the past moment that was asked about, if there is one, and `processes` are
+/// those of now, if that is what is asked about.
+fn recorded(
     source: &str,
     history: &History,
     devices: &Devices,
     (from, to): (f64, f64),
+    at: Option<f64>,
     processors: usize,
     processes: Option<&[ProcessSample]>,
 ) -> Result<Value, String> {
@@ -200,22 +329,48 @@ pub fn recorded(
         .first()
         .zip(samples.last())
         .ok_or("Nothing was recorded then.")?;
+    let spacing = history.spacing();
+    // All of an incident is not a request for more than it has.
+    let (start, end) = if at.is_some() {
+        (from, to)
+    } else {
+        (first.elapsed - spacing.as_secs_f64(), last.elapsed)
+    };
+    let read = |from: f64, to: f64, value: &dyn Fn(&SystemSample) -> Option<f64>| {
+        let value = |sample: &SystemSample| value(sample).filter(|value| value.is_finite());
+        let values: Vec<f64> = history.between(from, to).filter_map(value).collect();
+        Observed {
+            seconds: history.observed(from, to, spacing, |sample| value(sample).is_some()),
+            length: to - from,
+            average: average(&values),
+            peak: highest(&values),
+        }
+    };
+    let cover = |finding: &mut Value, value: &dyn Fn(&SystemSample) -> Option<f64>| {
+        if source != NOW {
+            let requested = at.map(|at| read(at - AT, at + AT, value));
+            cover(finding, &read(start, end, value), requested.as_ref());
+        }
+    };
     let (mut findings, mut unavailable) = (Vec::new(), Vec::new());
     for (metric, _, key) in CHECKS {
-        let values = samples.iter();
-        let values = values.filter_map(|sample| captures::value(metric, devices, sample));
+        let value = |sample: &SystemSample| captures::value(metric, devices, sample);
+        let values = samples.iter().filter_map(|sample| value(sample));
         let values: Vec<f64> = values.filter(|value| value.is_finite()).collect();
-        let Some(most) = values.iter().copied().reduce(f64::max) else {
+        let Some((average, most)) = average(&values).zip(highest(&values)) else {
             if devices.offers(captures::resource(metric)) {
                 unavailable.push(metric);
             }
             continue;
         };
-        let average = values.iter().sum::<f64>() / values.len() as f64;
         if let Some(mut finding) = finding(metric, devices, average, most) {
-            if !is_normal(&finding) {
-                finding["programs"] = programs(&samples, key);
+            if let Some(volume) = volume(metric, devices) {
+                finding["device"] = json!(name(&volume));
             }
+            if !is_normal(&finding) {
+                add_programs(&mut finding, metric, devices, &samples, key);
+            }
+            cover(&mut finding, &value);
             findings.push(finding);
         }
     }
@@ -236,6 +391,12 @@ pub fn recorded(
         if let Some(mut finding) = finding.filter(|finding| finding["level"] == "at limit") {
             finding["label"] = json!(format!("{} CPU", name(program)));
             finding["program"] = json!(name(program));
+            // A program that is not among the busiest of a sample used less than those, which is not known more exactly.
+            cover(&mut finding, &|sample| {
+                let mut apps = sample.apps.top.iter();
+                let used = apps.find(|app| app.name == *program)?.value(SortKey::Cpu)?;
+                Some(used * processors.max(1) as f64)
+            });
             findings.push(finding);
         }
     }
@@ -259,6 +420,17 @@ pub fn recorded(
     value["from_utc"] = utc(first.time);
     value["to_utc"] = utc(last.time);
     value["observations"] = json!(samples.len());
+    if source != NOW {
+        let requested = at.and_then(|at| {
+            let after = Duration::try_from_secs_f64((at - first.elapsed).abs()).ok()?;
+            if at < first.elapsed {
+                first.time?.checked_sub(after)
+            } else {
+                first.time?.checked_add(after)
+            }
+        });
+        add_request(&mut value, requested);
+    }
     Ok(value)
 }
 
@@ -270,7 +442,15 @@ pub fn incident(recording: Recording) -> Result<Value, String> {
         .moment
         .map_or((f64::NEG_INFINITY, f64::INFINITY), around);
     let processors = header.info.logical_processors;
-    recorded("incident", &history, &devices, range, processors, None)
+    recorded(
+        "incident",
+        &history,
+        &devices,
+        range,
+        header.moment,
+        processors,
+        None,
+    )
 }
 
 /// Adds what the addresses in the settings answered around a minute, if the app asked them then. A finding would say
@@ -297,17 +477,31 @@ fn captured(saved: &Saved, at: SystemTime) -> Option<Value> {
     incidents.retain(|incident| apart(incident.time, at) <= HELD);
     incidents.sort_by_key(|incident| apart(incident.time, at));
     incidents.into_iter().take(OPENED).find_map(|incident| {
-        let (header, history, devices) = captures::review(captures::open(&incident.path).ok()?);
-        let last = history.latest()?;
-        let away = (milliseconds(at) - milliseconds(last.time?)) as f64 / 1_000.0;
-        let at = last.elapsed + away;
-        let range = (at - AROUND, at + AROUND);
-        let processors = header.info.logical_processors;
-        let found = recorded("incident", &history, &devices, range, processors, None);
-        let mut value = found.ok()?;
+        let recording = captures::open(&incident.path).ok()?;
+        let mut value = around("incident", recording, at)?;
         value["file"] = json!(name(&incident.path.file_name()?.to_string_lossy()));
         Some(value)
     })
+}
+
+/// What was busy around a time that a recording holds.
+fn around(source: &str, recording: Recording, at: SystemTime) -> Option<Value> {
+    let (header, history, devices) = captures::review(recording);
+    let last = history.latest()?;
+    let away = (milliseconds(at) - milliseconds(last.time?)) as f64 / 1_000.0;
+    let at = last.elapsed + away;
+    let range = (at - AROUND, at + AROUND);
+    let processors = header.info.logical_processors;
+    recorded(
+        source,
+        &history,
+        &devices,
+        range,
+        Some(at),
+        processors,
+        None,
+    )
+    .ok()
 }
 
 /// As [`past`], with what the system wrote down around that time. That is an answer too if nothing else was recorded.
@@ -328,6 +522,7 @@ pub fn past_with_events(
         let all = CHECKS.iter().map(|(metric, ..)| *metric);
         let all = all.filter(|metric| is_offered(saved, *metric));
         let mut value = answer("the logs of the system", Vec::new(), all.collect());
+        add_request(&mut value, Some(at));
         value["note"] = json!(problem);
         value["from_utc"] = utc(at.checked_sub(NEARBY));
         value["to_utc"] = utc(at.checked_add(NEARBY));
@@ -360,7 +555,17 @@ pub fn without_names(value: &mut Value) {
 /// What was busy around a time in the saved history of the app: its samples if it kept them, an incident, or its minutes.
 pub fn past(saved: &Saved, at: SystemTime, now: SystemTime) -> Result<Value, String> {
     let mut value = resources(saved, at, now)?;
+    value["requested_utc"] = utc(Some(at));
     let minute = milliseconds(at).div_euclid(60_000);
+    if value["source"] != SPIKE
+        && let Ok(reader) = saved.reader()
+    {
+        let nearby = reader.spikes((minute - 1) * 60_000, (minute + 2) * 60_000)?;
+        if !nearby.is_empty() {
+            let nearby = nearby.into_iter().take(SHOWN).map(|at| utc(Some(time(at))));
+            value["spikes_nearby_utc"] = nearby.collect();
+        }
+    }
     add_answers(&mut value, saved, (minute - 1, minute + 2));
     Ok(value)
 }
@@ -370,28 +575,46 @@ fn resources(saved: &Saved, at: SystemTime, now: SystemTime) -> Result<Value, St
     if ago > 0.0 {
         return Err("That time is in the future.".into());
     }
-    if let Ok((history, devices)) = saved.detail(SystemTime::UNIX_EPOCH, now)
-        && let range = (ago - AROUND, ago + AROUND)
-        && history.between(range.0, range.1).next().is_some()
-    {
+    let detailed = || {
+        let (history, devices) = saved.detail(SystemTime::UNIX_EPOCH, now).ok()?;
+        let range = (ago - AROUND, ago + AROUND);
         let processors = std::thread::available_parallelism().map_or(1, usize::from);
-        return recorded(
-            "detailed history",
+        let source = "detailed history";
+        recorded(
+            source,
             &history,
             &devices,
             range,
+            Some(ago),
             processors,
             None,
-        );
+        )
+        .ok()
+    };
+    let spike = || around(SPIKE, saved.reader().ok()?.spike(at).ok()??, at);
+    // What was only read nearby gives way to what knows the time itself.
+    let mut nearby = None;
+    let captured = || captured(saved, at);
+    let sources: [&dyn Fn() -> Option<Value>; 3] = [&detailed, &spike, &captured];
+    for find in sources {
+        match find() {
+            Some(value) if value["evidence"] != "insufficient" => return Ok(value),
+            value => nearby = nearby.or(value),
+        }
     }
-    if let Some(value) = captured(saved, at) {
-        return Ok(value);
+    match (from_minutes(saved, at), nearby) {
+        (Ok(value), Some(nearby)) if value["evidence"] == "insufficient" => Ok(nearby),
+        (Err(_), Some(nearby)) => Ok(nearby),
+        (value, _) => value,
     }
+}
+
+fn from_minutes(saved: &Saved, at: SystemTime) -> Result<Value, String> {
     let minute = milliseconds(at).div_euclid(60_000);
     let reader = saved.reader()?;
     let mut trends = Vec::new();
     for (metric, measure, _) in CHECKS {
-        let near = reader.trends(measure, minute - 1)?;
+        let near = reader.trends_of_all(measure, minute - 1)?;
         let near = near.into_iter().filter(|trend| trend.minute <= minute + 1);
         let near: Vec<_> = near.collect();
         if !near.is_empty() || is_offered(saved, metric) {
@@ -515,30 +738,61 @@ pub fn failures(
     value
 }
 
-/// From the minute of the moment, and those before and after it.
+/// What to call a measure of one device, so that two volumes never share a name.
+fn devices_of(metric: Metric, device: &str) -> Devices {
+    let mut volumes = vec![String::new(); Devices::default().volumes().len()];
+    if let Resource::Disk(place) = captures::resource(metric) {
+        volumes[place] = device.into();
+    }
+    Devices::new(
+        &Monitoring::with_volumes(&volumes),
+        &SystemSample::default(),
+    )
+}
+
+/// From the minute of the moment, and those before and after it. Each device has a finding of its own, because another one
+/// can have been chosen in between.
 fn by_minutes(trends: &[(Metric, Vec<Trend>)], at: i64) -> Result<Value, String> {
-    let (mut findings, mut unavailable) = (Vec::new(), Vec::new());
-    for (metric, trends) in trends {
+    let read = |trends: &[&Trend], length: f64| {
         let seconds: f64 = trends.iter().map(|trend| trend.seconds).sum();
         let sum: f64 = trends
             .iter()
             .map(|trend| trend.average * trend.seconds)
             .sum();
-        let Some(most) = trends.iter().map(|trend| trend.most).reduce(f64::max) else {
+        Observed {
+            seconds,
+            length,
+            average: (!trends.is_empty()).then(|| sum / seconds.max(1e-9)),
+            peak: highest(&trends.iter().map(|trend| trend.most).collect::<Vec<_>>()),
+        }
+    };
+    let (mut findings, mut unavailable) = (Vec::new(), Vec::new());
+    for (metric, trends) in trends {
+        if trends.is_empty() {
             unavailable.push(*metric);
-            continue;
-        };
-        if let Some(mut finding) =
-            finding(*metric, &Devices::default(), sum / seconds.max(1e-9), most)
-        {
-            if let Some(device) = trends
+        }
+        let mut devices: BTreeMap<&str, Vec<&Trend>> = BTreeMap::new();
+        for trend in trends {
+            devices.entry(&trend.device).or_default().push(trend);
+        }
+        for (device, trends) in devices {
+            let all = read(&trends, 180.0);
+            let then: Vec<&Trend> = trends
                 .iter()
-                .map(|trend| &trend.device)
-                .find(|name| !name.is_empty())
+                .copied()
+                .filter(|one| one.minute == at)
+                .collect();
+            let Some((average, most)) = all.average.zip(all.peak) else {
+                continue;
+            };
+            if let Some(mut finding) = finding(*metric, &devices_of(*metric, device), average, most)
             {
-                finding["device"] = json!(name(device));
+                if !device.is_empty() {
+                    finding["device"] = json!(name(device));
+                }
+                cover(&mut finding, &all, Some(&read(&then, 60.0)));
+                findings.push(finding);
             }
-            findings.push(finding);
         }
     }
     if findings.is_empty() {
@@ -551,6 +805,7 @@ fn by_minutes(trends: &[(Metric, Vec<Trend>)], at: i64) -> Result<Value, String>
     );
     value["from_utc"] = minute(at - 1);
     value["to_utc"] = minute(at + 2);
+    add_request(&mut value, Some(time(at.saturating_mul(60_000))));
     Ok(value)
 }
 
@@ -558,7 +813,7 @@ fn by_minutes(trends: &[(Metric, Vec<Trend>)], at: i64) -> Result<Value, String>
 mod tests {
     use std::time::Duration;
 
-    use resourcemon_core::{Apps, Usage};
+    use resourcemon_core::{Apps, DiskSample, DiskUser, Usage};
 
     use super::*;
 
@@ -591,7 +846,16 @@ mod tests {
 
     fn diagnose(history: &History, processes: &[ProcessSample]) -> Value {
         let devices = Devices::default();
-        recorded("now", history, &devices, (0.0, 9.0), 8, Some(processes)).unwrap()
+        recorded(
+            "now",
+            history,
+            &devices,
+            (0.0, 9.0),
+            None,
+            8,
+            Some(processes),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -649,7 +913,18 @@ mod tests {
         );
         assert_eq!(answer["findings"][0]["level"], "briefly at limit");
         let empty = History::new(SECOND);
-        assert!(recorded("now", &empty, &Devices::default(), (0.0, 9.0), 8, None).is_err());
+        assert!(
+            recorded(
+                "now",
+                &empty,
+                &Devices::default(),
+                (0.0, 9.0),
+                None,
+                8,
+                None
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -902,5 +1177,162 @@ mod tests {
         );
         let later = Some(now + seconds(1));
         assert!(window(later, now).unwrap_err().contains("future"));
+    }
+
+    fn disk(id: &str, active: f32, users: Option<&[(&str, f32)]>) -> DiskSample {
+        DiskSample {
+            id: id.into(),
+            active: Some(active),
+            users: users.map(|users| {
+                let users = users.iter().map(|(name, read)| DiskUser {
+                    name: (*name).into(),
+                    read: *read,
+                    write: 0.0,
+                });
+                users.collect()
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// Ten seconds in which D: is busy. By everything it reads and writes, `network.exe` is ahead.
+    fn busy_disk(users: Option<&[(&str, f32)]>) -> Value {
+        let mut network = process("network.exe", 0.0);
+        network.usage.read = Some(900_000_000.0);
+        let mut history = History::new(Duration::from_secs(60));
+        for second in 0..10 {
+            let sample = SystemSample {
+                elapsed: second.into(),
+                apps: Apps::new(&[network.clone()]),
+                disks: vec![disk("C:", 1.0, None), disk("D:", 100.0, users)],
+                ..Default::default()
+            };
+            history.push(sample, SECOND);
+        }
+        let settings = Monitoring::with_volumes(&["C:".into(), "D:".into()]);
+        let devices = Devices::new(&settings, history.latest().unwrap());
+        recorded(
+            "incident",
+            &history,
+            &devices,
+            (0.0, 9.0),
+            Some(5.0),
+            8,
+            None,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_disk_is_attributed_to_who_used_that_volume() {
+        let known = busy_disk(Some(&[("copy.exe", 5_000_000.0)]));
+        let found = &known["findings"][0];
+        assert_eq!(
+            (&found["resource"], &found["device"]),
+            (&json!("second-disk"), &json!("D:"))
+        );
+        assert_eq!(found["programs"].as_array().unwrap().len(), 1, "{found}");
+        assert_eq!(found["programs"][0]["name"], "copy.exe");
+        assert_eq!(found["programs_scope"], THIS_VOLUME);
+
+        let unknown = busy_disk(None);
+        let found = &unknown["findings"][0];
+        assert_eq!(found["programs"][0]["name"], "network.exe");
+        assert_eq!(
+            found["programs_scope"], ALL_IO,
+            "not presented as use of D:"
+        );
+    }
+
+    fn minute_of(minute: i64, device: &str, average: f64, seconds: f64) -> Trend {
+        Trend {
+            minute,
+            device: device.into(),
+            average,
+            least: 0.0,
+            most: average,
+            peak: 0,
+            seconds,
+        }
+    }
+
+    #[test]
+    fn volumes_stay_apart_when_another_one_was_chosen() {
+        let trends = [(
+            Metric::Disk,
+            vec![
+                minute_of(9, "C:", 5.0, 60.0),
+                minute_of(10, "C:", 6.0, 40.0),
+                minute_of(10, "D:", 100.0, 20.0),
+                minute_of(11, "D:", 100.0, 60.0),
+            ],
+        )];
+        let answer = by_minutes(&trends, 10).unwrap();
+        let findings = answer["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 1, "{answer}");
+        assert_eq!(findings[0]["device"], "D:");
+        assert!(findings[0]["label"].as_str().unwrap().contains("D:"));
+        assert_eq!(findings[0]["evidence"], "insufficient", "20 of 60 seconds");
+        let quiet = &answer["normal"][0];
+        assert_eq!(
+            (&quiet["device"], &quiet["peak"]),
+            (&json!("C:"), &json!(6.0))
+        );
+        assert!(quiet["label"].as_str().unwrap().contains("C:"));
+    }
+
+    #[test]
+    fn a_few_seconds_nearby_do_not_make_a_minute_normal() {
+        let next = [(Metric::Cpu, vec![minute_of(11, "", 3.0, 4.0)])];
+        let answer = by_minutes(&next, 10).unwrap();
+        assert_eq!(answer["evidence"], "insufficient");
+        assert_eq!(answer["normal"], json!([]));
+        assert!(answer["evidence_note"].is_string());
+        let cpu = &answer["insufficient_evidence"][0];
+        assert_eq!(
+            (&cpu["level"], &cpu["observed_seconds"]),
+            (&json!(TOO_LITTLE), &json!(4.0))
+        );
+        assert_eq!(cpu["requested_time"]["observed_seconds"], 0.0);
+        assert_eq!(cpu["requested_time"]["average"], Value::Null, "not zero");
+
+        // Each metric counts for itself.
+        let both = [
+            (Metric::Cpu, vec![minute_of(10, "", 3.0, 60.0)]),
+            (Metric::Memory, vec![minute_of(9, "", 30.0, 60.0)]),
+        ];
+        let answer = by_minutes(&both, 10).unwrap();
+        assert_eq!(answer["evidence"], "partial");
+        assert_eq!(answer["normal"][0]["resource"], "cpu");
+        assert_eq!(answer["insufficient_evidence"][0]["resource"], "memory");
+    }
+
+    #[test]
+    fn samples_nearby_are_told_from_those_of_the_moment() {
+        let history = history(|_| 3.0, &[]);
+        let look = |at: f64| {
+            let range = (at - AROUND, at + AROUND);
+            let devices = Devices::default();
+            recorded("incident", &history, &devices, range, Some(at), 8, None).unwrap()
+        };
+        assert_eq!(look(5.0)["normal"][0]["evidence"], "sufficient");
+        let nearby = look(20.0);
+        assert_eq!(
+            (&nearby["evidence"], &nearby["normal"]),
+            (&json!("insufficient"), &json!([]))
+        );
+        // Nobody asked for a time.
+        let all = (f64::NEG_INFINITY, f64::INFINITY);
+        let whole = recorded(
+            "incident",
+            &history,
+            &Devices::default(),
+            all,
+            None,
+            8,
+            None,
+        )
+        .unwrap();
+        assert_eq!(whole["normal"][0]["coverage_percent"], 100.0);
     }
 }

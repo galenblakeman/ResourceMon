@@ -1582,5 +1582,12 @@
   "Rejected tool calls: {count}": "거부된 도구 호출: {count}",
   "Unavailable readings: {count}": "사용할 수 없는 측정값: {count}",
   "Corrected by the model, because no reading explained: {numbers}": "측정값에 근거가 없어 모델이 수정함: {numbers}",
-  "Could not be checked against the readings: {numbers}": "측정값과 대조할 수 없음: {numbers}"
+  "Could not be checked against the readings: {numbers}": "측정값과 대조할 수 없음: {numbers}",
+  "When the processor, the memory, a disk or the GPU is at its limit for three seconds, the 20 seconds before the peak and the 15 after it was noticed are saved on this computer, with the names of the busiest programs. A click on that minute in Longer trends then still shows them, also after a restart. The newest 1,000 are kept, and none for longer than the days chosen here. Turning this off deletes what was saved.": "프로세서, 메모리, 디스크 또는 GPU가 3초 동안 한계에 있으면 최고점 이전 20초와 감지 이후 15초가 가장 바쁜 프로그램의 이름과 함께 이 컴퓨터에 저장됩니다. 다시 시작한 후에도 장기 추세에서 해당 시간(분)을 클릭하면 볼 수 있습니다. 최신 1,000개가 보관되며, 여기서 선택한 일수보다 오래 보관되지 않습니다. 끄면 저장된 내용이 삭제됩니다.",
+  "The programs of that minute were not kept. Saved incidents may have it. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "해당 시간(분)의 프로그램은 보관되지 않았습니다. 저장된 인시던트에 있을 수 있습니다. 이후의 최고점을 위해 설정의 기록에서 “최고점의 프로그램 보관”을 켜세요.",
+  "Kept spike": "보관된 최고점",
+  "Keep programs of spikes": "최고점의 프로그램 보관",
+  "Keep programs of spikes for": "최고점의 프로그램 보관 기간",
+  "kept spikes": "보관된 최고점",
+  "Worked out from the readings: {results}": "측정값으로 계산함: {results}"
 }

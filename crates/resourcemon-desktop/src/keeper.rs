@@ -176,6 +176,19 @@ impl Keeper {
         }
     }
 
+    /// Looks for a peak in the newest sample, which the history has already.
+    pub fn watch(
+        &mut self,
+        history: &History,
+        info: &SystemInfo,
+        devices: &Devices,
+        settings: &Monitoring,
+    ) {
+        if let (Some(recorder), true) = (&mut self.recorder, settings.keep_spikes) {
+            recorder.watch(history, info, devices, settings.interval());
+        }
+    }
+
     /// Saves the new samples if a minute has passed, or `now`.
     pub fn save(&mut self, history: &History, info: &SystemInfo, settings: &Monitoring, now: bool) {
         if let (Some(recorder), true) = (&mut self.recorder, settings.keep_history) {
@@ -201,6 +214,9 @@ impl Keeper {
         if before.keep_events && !after.keep_events {
             recorder.stop_events();
         }
+        if before.keep_spikes && !after.keep_spikes {
+            recorder.stop_spikes();
+        }
         if before.probed() != after.probed() {
             if let Some(prober) = &mut self.prober {
                 recorder.storage.save_probes(prober.finish());
@@ -215,7 +231,8 @@ impl Keeper {
     /// Saves what is left, and waits until it is on the disk.
     pub fn close(&mut self, history: &History, info: &SystemInfo, settings: &Monitoring) {
         self.save(history, info, settings, true);
-        if let Some(recorder) = self.recorder.take() {
+        if let Some(mut recorder) = self.recorder.take() {
+            recorder.finish_spikes(history);
             if let Some(prober) = &mut self.prober {
                 recorder.storage.save_probes(prober.finish());
             }

@@ -160,6 +160,15 @@ pub struct Answer {
     pub diagnostics: Diagnostics,
 }
 
+impl Answer {
+    fn add_tokens(&mut self, used: Option<Tokens>) {
+        if let Some(tokens) = used {
+            self.tokens.input += tokens.input;
+            self.tokens.output += tokens.output;
+        }
+    }
+}
+
 pub struct Question {
     pub provider: Provider,
     pub connection: Connection,
@@ -303,6 +312,67 @@ struct Unread {
     at: usize,
 }
 
+/// What the model has said of its answer so far.
+#[derive(Default)]
+struct Draft {
+    said: String,
+    wrote: bool,
+    unread: Option<Unread>,
+}
+
+impl Draft {
+    /// Adds a part of a reply, which `starts` it or not. Returns what to show of it.
+    fn add(&mut self, text: &str, starts: bool) -> Option<String> {
+        if self.unread.is_some() {
+            // Shown only once it is known to be better.
+            self.said += text;
+            return None;
+        }
+        let gap = if self.wrote && starts { "\n\n" } else { "" };
+        self.wrote |= !text.trim().is_empty();
+        let shown = format!("{gap}{text}");
+        self.said += &shown;
+        Some(shown)
+    }
+
+    /// Asks a model that has read nothing to do so if its answer has numbers. Returns whether it has.
+    fn ask_to_read(&mut self, message: &Value, messages: &mut Vec<Value>) -> bool {
+        let wrong = numbers::check(&self.said, messages).wrong;
+        if wrong.is_empty() {
+            return false;
+        }
+        let at = messages.len();
+        messages.push(message.clone());
+        messages.push(json!({ "role": "user", "content": to_read(&wrong) }));
+        let first = std::mem::take(&mut self.said);
+        self.unread = Some(Unread { first, at });
+        true
+    }
+}
+
+/// The ID of a call, and what it gave.
+type Done = (String, Result<String, String>);
+
+/// What a model is asked with, and what its calls are checked against and read from.
+struct Access<'a> {
+    question: &'a Question,
+    frame: Frame<'a>,
+    /// `None` for a model that is online.
+    local: Option<&'a Local>,
+    /// Bytes for all readings together.
+    room: usize,
+}
+
+/// Leaves out everything before the last question. Returns whether there was something.
+fn drop_earlier(messages: &mut Vec<Value>) -> bool {
+    let last = messages
+        .iter()
+        .rposition(|message| message["role"] == "user");
+    let earlier = last.unwrap_or_default();
+    messages.drain(..earlier);
+    earlier > 0
+}
+
 /// Asks a model that has read nothing to do so.
 fn to_read(wrong: &[String]) -> String {
     format!(
@@ -380,28 +450,33 @@ impl Thread {
         &self,
         mut client: Client,
         create: impl Fn() -> C + Clone + Send + Sync + 'static,
-        question: Question,
+        mut question: Question,
     ) -> Result<Answer, String> {
         let provider = question.provider;
         let mut tools = match question.data {
             Data::Off => None,
-            _ => Some(Tools::start(create, question.settings, question.earlier)?),
+            _ => Some(Tools::start(
+                create,
+                question.settings.take(),
+                std::mem::take(&mut question.earlier),
+            )?),
         };
         let local = (!provider.is_cloud()).then(|| Local::new(&question.prompt));
         let list = tools.as_ref().map_or(Vec::new(), |tools| {
             offered(tools.list.clone(), local.is_some())
         });
         let frame = Frame {
-            system: match (tools.is_some(), provider.is_cloud()) {
-                (true, true) => SYSTEM,
-                (true, false) => LOCAL_SYSTEM,
-                _ => NO_DATA,
-            },
+            system: system(tools.is_some(), provider.is_cloud()),
             tools: &list,
         };
-        let mut messages = question.messages;
+        let mut messages = std::mem::take(&mut question.messages);
         let room = provider.room();
-        let room = room.saturating_sub(json!(messages).to_string().len());
+        let access = Access {
+            question: &question,
+            frame,
+            local: local.as_ref(),
+            room: room.saturating_sub(json!(messages).to_string().len()),
+        };
         let mut answer = Answer {
             messages: None,
             readings: Vec::new(),
@@ -411,10 +486,8 @@ impl Thread {
             local: false,
             diagnostics: Diagnostics::default(),
         };
-        let mut wrote = false;
-        let mut said = String::new();
+        let mut draft = Draft::default();
         let mut retried_cut = false;
-        let mut unread: Option<Unread> = None;
         loop {
             // Reading can take a while, and nothing may be sent once the user has stopped it.
             if self.stop.load(Ordering::Relaxed) {
@@ -426,27 +499,25 @@ impl Thread {
             }
             answer.requests += 1;
             let may_call = answer.requests < MAX_ROUNDS && answer.readings.len() < MAX_READINGS;
-            let mut first = true;
-            let is_again = unread.is_some();
-            if is_again {
-                said.clear();
+            if draft.unread.is_some() {
+                draft.said.clear();
             }
-            let reply = client.ask(&frame, &messages, may_call, &self.stop, &mut |text| {
-                if is_again {
-                    // Shown only once it is known to be better.
-                    said += text;
-                    return;
-                }
-                let gap = if wrote && first { "\n\n" } else { "" };
-                first = false;
-                wrote |= !text.trim().is_empty();
-                said += &format!("{gap}{text}");
-                self.tell(Event::Text(format!("{gap}{text}")));
-            });
+            let mut starts = true;
+            let reply = client.ask(
+                &access.frame,
+                &messages,
+                may_call,
+                &self.stop,
+                &mut |text| {
+                    if let Some(shown) = draft.add(text, std::mem::take(&mut starts)) {
+                        self.tell(Event::Text(shown));
+                    }
+                },
+            );
             let reply = match reply {
                 Ok(reply) => reply,
-                Err(_) if let Some(unread) = unread.take() => {
-                    self.end_unread(unread, None, said, messages, &mut answer);
+                Err(_) if let Some(unread) = draft.unread.take() => {
+                    self.end_unread(unread, None, draft.said, messages, &mut answer);
                     return Ok(answer);
                 }
                 Err(problem) => {
@@ -456,113 +527,123 @@ impl Thread {
                     return Ok(answer);
                 }
             };
-            if let Some(tokens) = reply.tokens {
-                answer.tokens.input += tokens.input;
-                answer.tokens.output += tokens.output;
-            }
-            if !provider.is_cloud()
+            answer.add_tokens(reply.tokens);
+            // Preserve this question and its tool results, then give the answer more room.
+            if local.is_some()
                 && reply.end == End::Cut
-                && !wrote
+                && !draft.wrote
                 && !retried_cut
-                && let Some(at) = messages
-                    .iter()
-                    .rposition(|message| message["role"] == "user")
-                && at > 0
+                && drop_earlier(&mut messages)
             {
-                // Preserve this question and its tool results, then give the answer more room.
-                messages.drain(..at);
                 retried_cut = true;
                 continue;
             }
-            let goes_on = reply.end == End::Calls && may_call;
-            if !goes_on && let Some(unread) = unread.take() {
-                self.end_unread(unread, Some(reply), said, messages, &mut answer);
+            if reply.end == End::Calls && may_call {
+                messages.push(reply.message);
+                let done = self.call_tools(reply.calls, &access, &mut tools, &mut answer)?;
+                messages.extend(results(provider, &done));
+                continue;
+            }
+            if let Some(unread) = draft.unread.take() {
+                self.end_unread(unread, Some(reply), draft.said, messages, &mut answer);
                 return Ok(answer);
             }
-            if !goes_on {
-                if local.is_some()
-                    && tools.is_some()
-                    && !client.without_tools
-                    && answer.requests == 1
-                    && reply.end == End::Answered
-                {
-                    let wrong = numbers::check(&said, &messages).wrong;
-                    if !wrong.is_empty() {
-                        let at = messages.len();
-                        messages.push(reply.message);
-                        messages.push(json!({ "role": "user", "content": to_read(&wrong) }));
-                        let first = std::mem::take(&mut said);
-                        unread = Some(Unread { first, at });
-                        continue;
-                    }
-                }
-                // It can also have refused tools only after it had read something.
-                let blind = client.without_tools
-                    && question.data != Data::Off
-                    && answer.readings.is_empty();
-                answer.diagnostics.completion = completion(reply.end, wrote);
-                answer.note = answer.diagnostics.completion.note().or_else(|| {
-                    blind.then(|| {
-                        tr("This model cannot read data, so this answer uses no readings.")
-                    })
-                });
-                if reply.end == End::Answered && wrote {
-                    messages.push(reply.message);
-                    if local.is_none() && tools.is_some() {
-                        // An online model is not asked again, because that would send and cost more.
-                        let checked = numbers::check(&said, &messages[..messages.len() - 1]);
-                        answer.diagnostics.unchecked = checked.wrong;
-                        answer.diagnostics.results = checked.results;
-                    } else if local.is_some() && !answer.readings.is_empty() {
-                        self.check_numbers(&mut client, &frame, &mut messages, &said, &mut answer);
-                    }
-                    answer.messages = Some(messages);
-                }
-                return Ok(answer);
-            }
-            messages.push(reply.message);
-            let before = answer.readings.len();
-            let mut done = Vec::new();
-            for mut call in reply.calls {
-                if self.stop.load(Ordering::Relaxed) {
-                    return Err(tr("Stopped.").into());
-                }
-                let id = call.id.clone();
-                let tool = call.name.clone();
-                if let Err(problem) = local::validate(&mut call, frame.tools, local.as_ref()) {
-                    answer.diagnostics.rejected();
-                    done.push((id, Err(problem)));
-                    continue;
-                }
-                let result = self.read(
-                    call,
-                    &mut tools,
-                    &question.desktop,
-                    &question.evidence,
-                    &mut answer.readings,
-                    room,
-                );
-                if tool != PROPOSE && tool != RECORD {
-                    answer.diagnostics.read(result.as_deref().ok());
-                }
-                let result = if provider.is_cloud() {
-                    result
-                } else {
-                    result.map(|result| super::tools::local_reading(&tool, result))
-                };
-                done.push((id, result));
-            }
-            let fresh = &answer.readings[before..];
-            if question.data == Data::Review
-                && provider.is_cloud()
-                && !fresh.is_empty()
-                && !self.may_send(fresh)?
+            if local.is_some()
+                && tools.is_some()
+                && !client.without_tools
+                && answer.requests == 1
+                && reply.end == End::Answered
+                && draft.ask_to_read(&reply.message, &mut messages)
             {
-                answer.readings.truncate(before);
-                withhold(&mut done);
+                continue;
             }
-            messages.extend(results(provider, &done));
+            self.finish(&mut client, &access, messages, &draft, reply, &mut answer);
+            return Ok(answer);
         }
+    }
+
+    /// Notes how the answer ended, and checks its numbers if it is a whole one.
+    fn finish(
+        &self,
+        client: &mut Client,
+        access: &Access<'_>,
+        mut messages: Vec<Value>,
+        draft: &Draft,
+        reply: Reply,
+        answer: &mut Answer,
+    ) {
+        let has_data = access.question.data != Data::Off;
+        // It can also have refused tools only after it had read something.
+        let blind = client.without_tools && has_data && answer.readings.is_empty();
+        answer.diagnostics.completion = completion(reply.end, draft.wrote);
+        answer.note = answer.diagnostics.completion.note().or_else(|| {
+            blind.then(|| tr("This model cannot read data, so this answer uses no readings."))
+        });
+        if reply.end != End::Answered || !draft.wrote {
+            return;
+        }
+        messages.push(reply.message);
+        if access.local.is_none() && has_data {
+            // An online model is not asked again, because that would send and cost more.
+            let checked = numbers::check(&draft.said, &messages[..messages.len() - 1]);
+            answer.diagnostics.unchecked = checked.wrong;
+            answer.diagnostics.results = checked.results;
+        } else if access.local.is_some() && !answer.readings.is_empty() {
+            self.check_numbers(client, &access.frame, &mut messages, &draft.said, answer);
+        }
+        answer.messages = Some(messages);
+    }
+
+    /// Does what the model asked for in one reply. What may not be sent is left out of the results.
+    fn call_tools(
+        &self,
+        calls: Vec<Call>,
+        access: &Access<'_>,
+        tools: &mut Option<Tools>,
+        answer: &mut Answer,
+    ) -> Result<Vec<Done>, String> {
+        let question = access.question;
+        let before = answer.readings.len();
+        let mut done = Vec::new();
+        for mut call in calls {
+            if self.stop.load(Ordering::Relaxed) {
+                return Err(tr("Stopped.").into());
+            }
+            let id = call.id.clone();
+            let tool = call.name.clone();
+            if let Err(problem) = local::validate(&mut call, access.frame.tools, access.local) {
+                answer.diagnostics.rejected();
+                done.push((id, Err(problem)));
+                continue;
+            }
+            let result = self.read(
+                call,
+                tools,
+                &question.desktop,
+                &question.evidence,
+                &mut answer.readings,
+                access.room,
+            );
+            if tool != PROPOSE && tool != RECORD {
+                answer.diagnostics.read(result.as_deref().ok());
+            }
+            let result = if access.local.is_none() {
+                result
+            } else {
+                result.map(|result| super::tools::local_reading(&tool, result))
+            };
+            done.push((id, result));
+        }
+        let fresh = &answer.readings[before..];
+        if question.data == Data::Review
+            && access.local.is_none()
+            && !fresh.is_empty()
+            && !self.may_send(fresh)?
+        {
+            answer.readings.truncate(before);
+            withhold(&mut done);
+        }
+        Ok(done)
     }
 
     /// Ends the second try of an answer that had numbers, but no reading. The first one stays if it was right after all, if the
@@ -643,10 +724,7 @@ impl Thread {
         messages.pop();
         answer.requests += 1;
         if let Ok(reply) = reply {
-            if let Some(tokens) = reply.tokens {
-                answer.tokens.input += tokens.input;
-                answer.tokens.output += tokens.output;
-            }
+            answer.add_tokens(reply.tokens);
             let left = numbers::check(&again, &messages[..asked]);
             let is_answer = reply.end == End::Answered && !again.trim().is_empty();
             if is_answer && left.wrong.len() < wrong.len() {
@@ -749,6 +827,15 @@ impl Thread {
     }
 }
 
+/// What the model is told about its task.
+fn system(has_data: bool, is_cloud: bool) -> &'static str {
+    match (has_data, is_cloud) {
+        (true, true) => SYSTEM,
+        (true, false) => LOCAL_SYSTEM,
+        _ => NO_DATA,
+    }
+}
+
 fn completion(end: End, wrote: bool) -> Completion {
     match end {
         End::Refused => Completion::Refused,
@@ -799,7 +886,7 @@ pub(super) fn local_times(result: &str) -> String {
 }
 
 /// Takes back what was read. What failed is not a secret.
-fn withhold(results: &mut [(String, Result<String, String>)]) {
+fn withhold(results: &mut [Done]) {
     for (_, result) in results {
         if result.is_ok() {
             *result = Err("The user did not allow this to be sent.".into());
@@ -1072,18 +1159,87 @@ mod tests {
         assert_eq!((kept.len(), &kept[..3]), (4, &second[..]));
     }
 
+    #[test]
+    fn a_direct_question_is_answered_without_a_model() {
+        let direct = |request: Request| {
+            let talk = Talk::with(
+                || {},
+                move |thread| thread.answer_direct(busy, &question(Data::Auto), &request),
+            );
+            let events: Vec<Event> = talk.events.iter().collect();
+            let text = events.iter().find_map(|event| match event {
+                Event::Text(text) => Some(text.clone()),
+                _ => None,
+            });
+            let answer = done(&events);
+            assert!(answer.local && answer.messages.is_none());
+            assert_eq!((answer.requests, answer.tokens), (0, Tokens::default()));
+            (text.unwrap(), answer.readings.len())
+        };
+        let (text, readings) = direct(Request::DesktopJson);
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((&value["pid"], readings), (&json!(1), 2));
+        // The question before this one was about no process.
+        let earlier = Request::Selection {
+            show: true,
+            earlier: true,
+        };
+        let nothing = "No individual process is selected.";
+        assert_eq!(direct(earlier), (nothing.to_owned(), 1));
+    }
+
+    #[test]
+    fn a_local_answer_without_room_is_tried_once_with_only_the_question() {
+        for (again, completion) in [("Yes.", Completion::Answered), ("", Completion::CutOff)] {
+            let cut =
+                json!({ "message": { "content": "" }, "done": true, "done_reason": "length" });
+            let next = json!({ "message": { "content": again }, "done": true,
+                "done_reason": if again.is_empty() { "length" } else { "stop" } });
+            let (address, serving) = serve([cut, next].map(|line| (200, line.to_string())).into());
+            let client = client(Provider::Ollama, address, None);
+            let said = |role: &str, text: &str| json!({ "role": role, "content": text });
+            let question = Question {
+                provider: Provider::Ollama,
+                messages: vec![
+                    said("user", "Before?"),
+                    said("assistant", "Before."),
+                    said("user", "Is it busy?"),
+                ],
+                ..question(Data::Auto)
+            };
+            let talk = Talk::with(|| {}, move |thread| thread.answer(client, busy, question));
+            let events: Vec<Event> = talk.events.iter().collect();
+            let requests = serving.join().unwrap();
+            assert!(requests[0].1.to_string().contains("Before?"));
+            assert!(!requests[1].1.to_string().contains("Before"));
+            assert!(requests[1].1.to_string().contains("Is it busy?"));
+            let answer = done(&events);
+            assert_eq!(answer.diagnostics.completion, completion);
+            assert_eq!((answer.requests, requests.len()), (2, 2));
+        }
+    }
+
     const READS: &str = "(reads)";
+    /// The server fails.
+    const FAILS: &str = "(fails)";
+    /// Calls a tool that there is not.
+    const GUESSES: &str = "(guesses)";
 
     /// Asks a local model, which answers with these.
     fn ask_local(answers: &[&str]) -> (Vec<Event>, Vec<Value>) {
+        let call = |name: &str| {
+            let call = json!({ "function": { "name": name, "arguments": {} } });
+            json!({ "message": { "content": "", "tool_calls": [call] }, "done": true })
+        };
         let lines = answers.iter().map(|text| match *text {
-            READS => {
-                let read = json!({ "function": { "name": "list_processes", "arguments": {} } });
-                json!({ "message": { "content": "", "tool_calls": [read] }, "done": true })
-            }
-            text => json!({ "message": { "content": text }, "done": true }),
+            READS => (200, call("list_processes")),
+            GUESSES => (200, call("no_such_tool")),
+            FAILS => (500, json!({ "error": "out of memory" })),
+            text => (200, json!({ "message": { "content": text }, "done": true })),
         });
-        let lines = lines.map(|line| (200, line.to_string())).collect();
+        let lines = lines
+            .map(|(status, line)| (status, line.to_string()))
+            .collect();
         let (address, serving) = serve(lines);
         let client = client(Provider::Ollama, address, None);
         let question = Question {
@@ -1094,6 +1250,19 @@ mod tests {
         let events = talk.events.iter().collect();
         let requests = serving.join().unwrap();
         (events, requests.into_iter().map(|(_, body)| body).collect())
+    }
+
+    #[test]
+    fn a_local_model_hears_that_there_is_no_such_tool() {
+        let (events, requests) = ask_local(&[GUESSES, "It is busy."]);
+        let answer = done(&events);
+        assert_eq!(answer.diagnostics.rejected, 1);
+        assert!(answer.readings.is_empty());
+        assert!(
+            requests[1]
+                .to_string()
+                .contains("That tool is not available")
+        );
     }
 
     fn corrected(events: &[Event]) -> Option<&str> {
@@ -1158,8 +1327,8 @@ mod tests {
         let (events, _) = ask_local(&["Most need 32 GB.", "GENERAL."]);
         assert_eq!(corrected(&events), None);
         assert!(done(&events).diagnostics.is_empty());
-        // It insists, or says nothing.
-        for again in ["Still 987.6 GiB.", ""] {
+        // It insists, says nothing, or fails.
+        for again in ["Still 987.6 GiB.", "", FAILS] {
             let (events, _) = ask_local(&[made_up, again]);
             let answer = done(&events);
             assert_eq!(corrected(&events), None);

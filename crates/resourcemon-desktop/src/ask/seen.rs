@@ -445,6 +445,36 @@ mod tests {
     }
 
     #[test]
+    fn a_process_is_shown_only_if_it_is_known_exactly() {
+        let of = |shown: bool, selection: Value| {
+            let context = json!({ "show_in_processes": shown, "selection": selection });
+            let read = Reading {
+                tool: DESKTOP_CONTEXT.into(),
+                ..reading(&json!({}), &context)
+            };
+            Seen::of(&[read], "").process
+        };
+        let selection = json!({ "name": "a.exe", "pid": 7, "start_token": "42" });
+        let key = ProcessKey {
+            pid: 7,
+            started: 42,
+        };
+        assert_eq!(of(true, selection.clone()), Some(("a.exe".into(), key)));
+        assert_eq!(of(false, selection.clone()), None, "nobody asked for it");
+        for (field, wrong) in [
+            ("name", Value::Null),
+            ("pid", json!(-1)),
+            ("pid", json!(1_u64 << 40)),
+            ("start_token", json!("soon")),
+            ("start_token", json!(42)),
+        ] {
+            let mut selection = selection.clone();
+            selection[field] = wrong;
+            assert_eq!(of(true, selection.clone()), None, "{selection}");
+        }
+    }
+
+    #[test]
     fn a_missing_reading_is_no_zero_and_one_alone_no_chart() {
         let point = |second: u32, value: Option<f64>| json!({ "timestamp_utc": format!("2026-01-31T08:00:{second:02}Z"), "value": value });
         let of = |points: &[Value]| {

@@ -558,28 +558,7 @@ fn perform(
     kept: Kept,
 ) -> Result<(), String> {
     let text = |error: rusqlite::Error| error.to_string();
-    let now = milliseconds(SystemTime::now());
-    let future = if settled { now } else { i64::MAX / 2 };
-    let clean = |database: &Database| {
-        let oldest = now - KEPT_SAMPLES.as_millis() as i64;
-        let today = now / 60_000;
-        // Until then, only what was old already when the last run ended.
-        let today = database
-            .newest
-            .filter(|_| !settled)
-            .map_or(today, |newest| newest.min(today));
-        let minutes = |days| today - i64::from(days) * 24 * 60;
-        let hours = today / 60 - i64::from(kept.usage) * 24;
-        let others = minutes(KEPT_DAYS);
-        let [events, spikes] = [kept.events, kept.spikes].map(|days| minutes(days) * 60_000);
-        database.clean(
-            future,
-            oldest,
-            [minutes(kept.trends), others, minutes(kept.minutes)],
-            hours,
-            [events, spikes],
-        )
-    };
+    let clean = |database: &Database| clean(database, settled, kept);
     // `and` cleans after a failed save too. A full database would otherwise stay full.
     match work {
         Work::Record(header, samples) => {
@@ -663,13 +642,7 @@ fn perform(
             Ok(())
         }
         Work::Spike(header, samples) => {
-            let time = |sample: Option<&SystemSample>| sample?.time.map(milliseconds);
-            let moment = header.moment.and_then(|at| {
-                let away = |sample: &&SystemSample| (sample.elapsed - at).abs();
-                time(samples.iter().min_by(|a, b| away(a).total_cmp(&away(b))))
-            });
-            let times = (time(samples.first()), time(samples.last()), moment);
-            let (Some(first), Some(last), Some(moment)) = times else {
+            let Some(times) = spike_times(header.moment, &samples) else {
                 return Ok(());
             };
             let mut data = Vec::new();
@@ -677,7 +650,7 @@ fn perform(
                 .write(&mut data, &samples)
                 .map_err(|error| error.to_string())?;
             database
-                .save_spike([first, last, moment], &data)
+                .save_spike(times, &data)
                 .and(clean(database))
                 .map_err(text)
         }
@@ -696,6 +669,43 @@ fn perform(
             .and_then(|()| database.shrink())
             .map_err(text),
     }
+}
+
+/// Deletes what is older than what is kept, and what a wrong clock put into the future.
+fn clean(database: &Database, settled: bool, kept: Kept) -> rusqlite::Result<()> {
+    let now = milliseconds(SystemTime::now());
+    let future = if settled { now } else { i64::MAX / 2 };
+    let oldest = now - KEPT_SAMPLES.as_millis() as i64;
+    let today = now / 60_000;
+    // Until then, only what was old already when the last run ended.
+    let today = database
+        .newest
+        .filter(|_| !settled)
+        .map_or(today, |newest| newest.min(today));
+    let minutes = |days| today - i64::from(days) * 24 * 60;
+    let hours = today / 60 - i64::from(kept.usage) * 24;
+    let others = minutes(KEPT_DAYS);
+    let [events, spikes] = [kept.events, kept.spikes].map(|days| minutes(days) * 60_000);
+    database.clean(
+        future,
+        oldest,
+        [minutes(kept.trends), others, minutes(kept.minutes)],
+        hours,
+        [events, spikes],
+    )
+}
+
+/// The first and the last sample, and the one closest to the moment, by the clock.
+fn spike_times(moment: Option<f64>, samples: &[SystemSample]) -> Option<[i64; 3]> {
+    let moment = moment?;
+    let time = |sample: &SystemSample| sample.time.map(milliseconds);
+    let away = |sample: &&SystemSample| (sample.elapsed - moment).abs();
+    let closest = samples.iter().min_by(|a, b| away(a).total_cmp(&away(b)))?;
+    Some([
+        time(samples.first()?)?,
+        time(samples.last()?)?,
+        time(closest)?,
+    ])
 }
 
 /// What the app has, and then what the background service has. That is only an addition, so a failure there is none.
@@ -867,6 +877,21 @@ mod tests {
         let none = storage.restore(ago(300), now).recv_timeout(SOON).unwrap();
         assert!(none.samples.is_empty());
         assert_eq!(storage.problem(), None);
+    }
+
+    #[test]
+    fn a_peak_has_the_time_of_the_sample_closest_to_it() {
+        let time = |second| SystemTime::UNIX_EPOCH + Duration::from_secs(second);
+        let samples = [1.0, 2.0, 3.0].map(|at| sample(at, time(at as u64)));
+        assert_eq!(
+            spike_times(Some(2.2), &samples),
+            Some([1_000, 3_000, 2_000])
+        );
+        assert_eq!(spike_times(None, &samples), None);
+        assert_eq!(spike_times(Some(2.2), &[]), None);
+        let mut unknown = samples;
+        unknown[1].time = None;
+        assert_eq!(spike_times(Some(2.2), &unknown), None);
     }
 
     #[test]

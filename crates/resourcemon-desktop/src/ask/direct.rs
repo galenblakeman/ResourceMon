@@ -17,6 +17,7 @@ const HISTORY: &str = "get_performance_history";
 const TRENDS: &str = "get_resource_trends";
 const COMPARE: &str = "compare_recent_performance";
 
+#[derive(Debug)]
 pub(super) enum Request {
     Health,
     Cpu,
@@ -31,6 +32,7 @@ pub(super) enum Request {
     Change,
 }
 
+#[derive(Debug)]
 pub(super) enum AtPeak {
     Sample,
     Leader,
@@ -46,14 +48,18 @@ impl Request {
     pub(super) fn from_text(question: &str) -> Option<Self> {
         // Only handle explicit, complete requests that these readings can answer. Other wording,
         // languages and multi-part questions still go through the user's model.
-        let lower = question.to_ascii_lowercase();
-        let q = lower.trim().trim_end_matches(['?', '.', '!']).trim_end();
-        let has = |words: &[&str]| words.iter().any(|word| q.contains(word));
-        let has_all = |words: &[&str]| words.iter().all(|word| q.contains(word));
-        let cpu = has(&["cpu", "processor"]);
-        let memory = has(&["memory", "ram"]);
-        let drives = disks(q);
-        let same_sample = has(&[
+        let words = Words::new(question);
+        if words.want_desktop_json() {
+            return Some(Self::DesktopJson);
+        }
+        if words.has(&["json", "csv"]) || words.text.contains('\n') {
+            return None;
+        }
+        let known = words.selection().or_else(|| words.investigation());
+        if known.is_some() {
+            return known;
+        }
+        if words.has(&[
             "that cpu spike",
             "that exact timestamp",
             "that historical sample",
@@ -61,215 +67,13 @@ impl Request {
             "that spike",
             "that peak",
             "the same sample",
-        ]);
-
-        if has(&["return only json", "json only", "only return json"])
-            && has(&["resourcemon", "winmon", "this app"])
-            && has_all(&["pid", "cpu", "total", "available", "gib"])
-            && memory
-            && !has(&[
-                "installed",
-                "used",
-                "selected",
-                "keys",
-                "historical",
-                "format:",
-                "{",
-            ])
-        {
-            return Some(Self::DesktopJson);
+        ]) {
+            return words.same_sample().map(Self::AtPeak);
         }
-        if has(&["json", "csv"]) || q.contains('\n') {
-            return None;
-        }
-        if has_all(&["selected", "process"])
-            && has(&[
-                "which process",
-                "what process",
-                "what is the selected process",
-            ])
-            && !has(&[" and ", " or ", "why ", "histor"])
-        {
-            return Some(Self::Selection {
-                show: false,
-                earlier: false,
-            });
-        }
-        if q.starts_with("show ")
-            && has(&["that process", "the selected process"])
-            && q.ends_with(" in processes")
-            && !has(&[" and ", " or "])
-        {
-            return Some(Self::Selection {
-                show: true,
-                earlier: q.contains("that process"),
-            });
-        }
-        if q.starts_with("summarize the investigation")
-            && has_all(&["observed", "hypotheses", "unavailable"])
-        {
-            return Some(Self::AtPeak(AtPeak::Summary));
-        }
-        if q.starts_with("did that prove ") && q.ends_with("was responsible") {
-            return Some(Self::AtPeak(AtPeak::Cause));
-        }
-        if q.starts_with("which process was responsible") && q.ends_with("what was its pid") {
-            return Some(Self::AtPeak(AtPeak::Leader));
-        }
-        if same_sample {
-            if q.starts_with("show ") && has(&["historical sample", "exact sample"]) {
-                return Some(Self::AtPeak(AtPeak::Sample));
-            }
-            if q.starts_with("what ") {
-                if let Some(program) = program_name(question) {
-                    return Some(Self::AtPeak(AtPeak::Process(program)));
-                }
-                if !drives.is_empty()
-                    && has(&["drive", "disk"])
-                    && !memory
-                    && !has(&["gpu", "network"])
-                {
-                    return Some(Self::AtPeak(AtPeak::Disk(drives)));
-                }
-                if has_all(&["memory", "disk", "network", "gpu"]) {
-                    return Some(Self::AtPeak(AtPeak::Sample));
-                }
-            }
-            if q.starts_with("why ") && cpu && q.contains("100%") {
-                return Some(Self::AtPeak(AtPeak::Cause));
-            }
-            return None;
-        }
-
-        if has(&[
-            "what changed since the previous measurement",
-            "what changed since the last measurement",
-        ]) && !q.contains(" and ")
-        {
-            return Some(Self::Change);
-        }
-        if q.starts_with("compare the last ")
-            && q.contains(" with the previous ")
-            && !memory
-            && !has(&[
-                " and ",
-                " or ",
-                "gpu",
-                "disk",
-                "drive",
-                "network",
-                "temperature",
-            ])
-            && let Some((recent, older)) = q.split_once(" with the previous ")
-            && let Some(seconds) = last_window(recent)
-            && Some(seconds) == duration(older)
-            && seconds <= 450
-        {
-            return Some(Self::Windows(seconds));
-        }
-        if cpu
-            && !memory
-            && !has(&[
-                "gpu",
-                "disk",
-                "network",
-                "process",
-                ".exe",
-                "temperature",
-                "core",
-                "clock",
-                "speed",
-                "power",
-                " and ",
-                " or ",
-            ])
-            && let Some(seconds) = last_window(q)
-        {
-            if has(&["largest", "highest", "biggest", "maximum"])
-                && has(&["spike", "peak"])
-                && seconds <= 900
-            {
-                return Some(Self::Peak(seconds));
-            }
-            if has(&["show", "draw"]) && q.contains("chart") {
-                if seconds <= 900 {
-                    return Some(Self::Peak(seconds));
-                }
-                if seconds % 60 == 0 && seconds <= 240 * 60 {
-                    return Some(Self::Trend(seconds / 60));
-                }
-            }
-        }
-        let health =
-            has(&["current health", "overall health"]) && has(&["summary", "summarize", "how is"]);
-        let whole_machine = q.starts_with("take a reading of ")
-            && has(&[
-                "the whole machine",
-                "the whole computer",
-                "the whole system",
-            ]);
-        let refresh = q.starts_with("refresh ") && has(&["overall numbers", "overall readings"]);
-        if (health || whole_machine || refresh)
-            && !has(&["why ", " and ", " or ", "yesterday", "history", "database"])
-        {
-            return Some(Self::Health);
-        }
-        if cpu
-            && !memory
-            && has(&[
-                "system-wide",
-                "whole system",
-                "overall",
-                "total cpu",
-                "system cpu",
-            ])
-            && has(&["current", "right now", "at the moment", "in use"])
-            && has(&["utilization", "usage", "use", "load", "percent"])
-            && !has(&[
-                " and ",
-                " or ",
-                // One program's.
-                " of ",
-                " by ",
-                " for ",
-                ".exe",
-                "why ",
-                " temperature",
-                "history",
-                "last ",
-                "peak",
-                "during",
-                "yesterday",
-            ])
-        {
-            return Some(Self::Cpu);
-        }
-        if memory
-            && q.contains("installed")
-            && has(&["in use", "currently used", "being used"])
-            && q.starts_with("how much")
-            && !has(&["cpu", "gpu", "swap", "disk", "process", "history", " by "])
-        {
-            return Some(Self::Memory);
-        }
-        if !drives.is_empty()
-            && !memory
-            && !cpu
-            && has(&["current", "right now"])
-            && has(&["activity", "throughput", "read and write"])
-            && !has(&[
-                "free space",
-                "capacity",
-                "history",
-                "temperature",
-                " and why",
-                "gpu",
-                "network",
-            ])
-        {
-            return Some(Self::Disks(drives));
-        }
-        None
+        words
+            .comparison()
+            .or_else(|| words.cpu_history())
+            .or_else(|| words.current())
     }
 
     pub(super) fn reads(&self, evidence: &Evidence) -> Vec<Read> {
@@ -367,6 +171,261 @@ impl Request {
             Self::Windows(_) => windows(get(COMPARE)),
             Self::Change => change(get(PREVIOUS_MEASUREMENT), snapshot),
         }
+    }
+}
+
+/// A question in lower case, without what ends its sentence. Each method recognizes one kind of request.
+struct Words<'a> {
+    question: &'a str,
+    text: String,
+    cpu: bool,
+    memory: bool,
+    drives: Vec<String>,
+}
+
+impl<'a> Words<'a> {
+    fn new(question: &'a str) -> Self {
+        let lower = question.to_ascii_lowercase();
+        let text = lower.trim().trim_end_matches(['?', '.', '!']).trim_end();
+        let mut words = Self {
+            question,
+            text: text.to_owned(),
+            cpu: false,
+            memory: false,
+            drives: disks(text),
+        };
+        words.cpu = words.has(&["cpu", "processor"]);
+        words.memory = words.has(&["memory", "ram"]);
+        words
+    }
+
+    fn has(&self, words: &[&str]) -> bool {
+        words.iter().any(|word| self.text.contains(word))
+    }
+
+    fn has_all(&self, words: &[&str]) -> bool {
+        words.iter().all(|word| self.text.contains(word))
+    }
+
+    fn want_desktop_json(&self) -> bool {
+        self.has(&["return only json", "json only", "only return json"])
+            && self.has(&["resourcemon", "winmon", "this app"])
+            && self.has_all(&["pid", "cpu", "total", "available", "gib"])
+            && self.memory
+            && !self.has(&[
+                "installed",
+                "used",
+                "selected",
+                "keys",
+                "historical",
+                "format:",
+                "{",
+            ])
+    }
+
+    fn selection(&self) -> Option<Request> {
+        if self.has_all(&["selected", "process"])
+            && self.has(&[
+                "which process",
+                "what process",
+                "what is the selected process",
+            ])
+            && !self.has(&[" and ", " or ", "why ", "histor"])
+        {
+            return Some(Request::Selection {
+                show: false,
+                earlier: false,
+            });
+        }
+        let shows = self.text.starts_with("show ")
+            && self.has(&["that process", "the selected process"])
+            && self.text.ends_with(" in processes")
+            && !self.has(&[" and ", " or "]);
+        shows.then(|| Request::Selection {
+            show: true,
+            earlier: self.text.contains("that process"),
+        })
+    }
+
+    fn investigation(&self) -> Option<Request> {
+        let q = &self.text;
+        let about = if q.starts_with("summarize the investigation")
+            && self.has_all(&["observed", "hypotheses", "unavailable"])
+        {
+            AtPeak::Summary
+        } else if q.starts_with("did that prove ") && q.ends_with("was responsible") {
+            AtPeak::Cause
+        } else if q.starts_with("which process was responsible") && q.ends_with("what was its pid")
+        {
+            AtPeak::Leader
+        } else {
+            return None;
+        };
+        Some(Request::AtPeak(about))
+    }
+
+    fn same_sample(&self) -> Option<AtPeak> {
+        let q = &self.text;
+        if q.starts_with("show ") && self.has(&["historical sample", "exact sample"]) {
+            return Some(AtPeak::Sample);
+        }
+        if q.starts_with("what ") {
+            if let Some(program) = program_name(self.question) {
+                return Some(AtPeak::Process(program));
+            }
+            if !self.drives.is_empty()
+                && self.has(&["drive", "disk"])
+                && !self.memory
+                && !self.has(&["gpu", "network"])
+            {
+                return Some(AtPeak::Disk(self.drives.clone()));
+            }
+            if self.has_all(&["memory", "disk", "network", "gpu"]) {
+                return Some(AtPeak::Sample);
+            }
+        }
+        (q.starts_with("why ") && self.cpu && q.contains("100%")).then_some(AtPeak::Cause)
+    }
+
+    fn comparison(&self) -> Option<Request> {
+        if self.has(&[
+            "what changed since the previous measurement",
+            "what changed since the last measurement",
+        ]) && !self.text.contains(" and ")
+        {
+            return Some(Request::Change);
+        }
+        if !self.text.starts_with("compare the last ")
+            || self.memory
+            || self.has(&[
+                " and ",
+                " or ",
+                "gpu",
+                "disk",
+                "drive",
+                "network",
+                "temperature",
+            ])
+        {
+            return None;
+        }
+        let (recent, older) = self.text.split_once(" with the previous ")?;
+        let seconds = last_window(recent)?;
+        (Some(seconds) == duration(older) && seconds <= 450).then_some(Request::Windows(seconds))
+    }
+
+    fn cpu_history(&self) -> Option<Request> {
+        if !self.cpu
+            || self.memory
+            || self.has(&[
+                "gpu",
+                "disk",
+                "network",
+                "process",
+                ".exe",
+                "temperature",
+                "core",
+                "clock",
+                "speed",
+                "power",
+                " and ",
+                " or ",
+            ])
+        {
+            return None;
+        }
+        let seconds = last_window(&self.text)?;
+        let peak =
+            self.has(&["largest", "highest", "biggest", "maximum"]) && self.has(&["spike", "peak"]);
+        let chart = self.has(&["show", "draw"]) && self.text.contains("chart");
+        if (peak || chart) && seconds <= 900 {
+            return Some(Request::Peak(seconds));
+        }
+        (chart && seconds % 60 == 0 && seconds <= 240 * 60).then_some(Request::Trend(seconds / 60))
+    }
+
+    fn current(&self) -> Option<Request> {
+        if self.want_health() {
+            Some(Request::Health)
+        } else if self.want_cpu() {
+            Some(Request::Cpu)
+        } else if self.want_memory() {
+            Some(Request::Memory)
+        } else if self.want_disks() {
+            Some(Request::Disks(self.drives.clone()))
+        } else {
+            None
+        }
+    }
+
+    fn want_health(&self) -> bool {
+        let health = self.has(&["current health", "overall health"])
+            && self.has(&["summary", "summarize", "how is"]);
+        let whole_machine = self.text.starts_with("take a reading of ")
+            && self.has(&[
+                "the whole machine",
+                "the whole computer",
+                "the whole system",
+            ]);
+        let refresh =
+            self.text.starts_with("refresh ") && self.has(&["overall numbers", "overall readings"]);
+        (health || whole_machine || refresh)
+            && !self.has(&["why ", " and ", " or ", "yesterday", "history", "database"])
+    }
+
+    fn want_cpu(&self) -> bool {
+        self.cpu
+            && !self.memory
+            && self.has(&[
+                "system-wide",
+                "whole system",
+                "overall",
+                "total cpu",
+                "system cpu",
+            ])
+            && self.has(&["current", "right now", "at the moment", "in use"])
+            && self.has(&["utilization", "usage", "use", "load", "percent"])
+            && !self.has(&[
+                " and ",
+                " or ",
+                // One program's.
+                " of ",
+                " by ",
+                " for ",
+                ".exe",
+                "why ",
+                " temperature",
+                "history",
+                "last ",
+                "peak",
+                "during",
+                "yesterday",
+            ])
+    }
+
+    fn want_memory(&self) -> bool {
+        self.memory
+            && self.text.contains("installed")
+            && self.has(&["in use", "currently used", "being used"])
+            && self.text.starts_with("how much")
+            && !self.has(&["cpu", "gpu", "swap", "disk", "process", "history", " by "])
+    }
+
+    fn want_disks(&self) -> bool {
+        !self.drives.is_empty()
+            && !self.memory
+            && !self.cpu
+            && self.has(&["current", "right now"])
+            && self.has(&["activity", "throughput", "read and write"])
+            && !self.has(&[
+                "free space",
+                "capacity",
+                "history",
+                "temperature",
+                " and why",
+                "gpu",
+                "network",
+            ])
     }
 }
 
@@ -878,6 +937,257 @@ mod tests {
         assert_eq!(
             sample.reads(&Evidence::default()),
             vec![(INVESTIGATION_PEAK, json!({}))]
+        );
+    }
+
+    #[test]
+    fn only_complete_questions_are_answered_directly() {
+        for (question, request) in [
+            (
+                "Return only JSON with ResourceMon's PID, CPU percent, total and available memory GiB",
+                "DesktopJson",
+            ),
+            (
+                "Return only JSON with ResourceMon's PID, CPU percent, total, used and available memory GiB",
+                "",
+            ),
+            ("Show the current overall CPU usage as CSV", ""),
+            ("What is the current overall CPU usage?\nBe short", ""),
+            (
+                "Which process is selected?",
+                "Selection { show: false, earlier: false }",
+            ),
+            ("Which process is selected and why is it slow?", ""),
+            (
+                "Show that process in Processes.",
+                "Selection { show: true, earlier: true }",
+            ),
+            (
+                "Show the selected process in Processes",
+                "Selection { show: true, earlier: false }",
+            ),
+            ("Show that process and its parent in Processes", ""),
+            (
+                "Summarize the investigation: observed facts, hypotheses, unavailable information",
+                "AtPeak(Summary)",
+            ),
+            ("Summarize the investigation", ""),
+            ("Did that prove Chrome was responsible?", "AtPeak(Cause)"),
+            (
+                "Which process was responsible, and what was its PID?",
+                "AtPeak(Leader)",
+            ),
+            ("Show me the exact sample of that spike", "AtPeak(Sample)"),
+            (
+                "What was chrome.exe using at that exact timestamp?",
+                "AtPeak(Process(\"chrome.exe\"))",
+            ),
+            (
+                "What was drive C: doing in the same sample?",
+                "AtPeak(Disk([\"C:\"]))",
+            ),
+            (
+                "What were memory, disk, network and GPU at that peak?",
+                "AtPeak(Sample)",
+            ),
+            ("What were memory and drive C: at that peak?", ""),
+            (
+                "Why was the CPU at 100% during that spike?",
+                "AtPeak(Cause)",
+            ),
+            ("Why was the CPU busy during that spike?", ""),
+            ("What changed since the previous measurement?", "Change"),
+            ("What changed since the last measurement and why?", ""),
+            (
+                "Compare the last 5 minutes with the previous 5 minutes",
+                "Windows(300)",
+            ),
+            (
+                "Compare the last 5 minutes with the previous 10 minutes",
+                "",
+            ),
+            ("Compare the last 8 minutes with the previous 8 minutes", ""),
+            (
+                "What was the highest CPU peak in the last 15 minutes?",
+                "Peak(900)",
+            ),
+            ("What was the highest CPU peak in the last 16 minutes?", ""),
+            ("Show a CPU chart for the last 10 minutes", "Peak(600)"),
+            ("Draw a CPU chart for the last hour", "Trend(60)"),
+            ("Draw a CPU chart for the last 4 hours", "Trend(240)"),
+            ("Draw a CPU chart for the last 5 hours", ""),
+            ("Draw a CPU chart for the last 901 seconds", ""),
+            ("Give me a summary of the current health", "Health"),
+            ("Give me a summary of the current health and history", ""),
+            ("Take a reading of the whole machine", "Health"),
+            ("Refresh the overall numbers", "Health"),
+            ("What is the current system-wide CPU usage?", "Cpu"),
+            ("What was the peak system-wide CPU usage right now?", ""),
+            ("How much of the installed memory is in use?", "Memory"),
+            ("How much of the installed memory is in use by swap?", ""),
+            ("What is the current activity of D: ?", "Disks([\"D:\"])"),
+            ("What is the current activity and capacity of D: ?", ""),
+        ] {
+            let found = Request::from_text(question);
+            let found = found.map_or(String::new(), |found| format!("{found:?}"));
+            assert_eq!(found, request, "{question}");
+        }
+    }
+
+    #[test]
+    fn a_request_reads_only_what_its_reply_needs() {
+        let reads = |request: Request| request.reads(&Evidence::default());
+        let snapshot = || (SNAPSHOT, json!({}));
+        assert_eq!(reads(Request::Cpu), [snapshot()]);
+        assert_eq!(reads(Request::Memory), [(HARDWARE, json!({})), snapshot()]);
+        assert_eq!(
+            reads(Request::DesktopJson),
+            [snapshot(), (DESKTOP_CONTEXT, json!({}))]
+        );
+        let show = Request::Selection {
+            show: true,
+            earlier: true,
+        };
+        assert!(show.uses_earlier_selection() && !show.asks_for_selection());
+        assert_eq!(
+            reads(show),
+            [(DESKTOP_CONTEXT, json!({"show_in_processes":true}))]
+        );
+        assert_eq!(
+            reads(Request::Trend(60)),
+            [(TRENDS, json!({"minutes":60,"metric":"cpu","limit":60}))]
+        );
+        assert_eq!(
+            reads(Request::Windows(300)),
+            [(COMPARE, json!({"seconds":300,"metric":"cpu"}))]
+        );
+        // Without a snapshot from before there is nothing to compare a new one with.
+        assert_eq!(reads(Request::Change), [(PREVIOUS_MEASUREMENT, json!({}))]);
+    }
+
+    const AT: &str = "2026-12-30T20:32:00Z";
+
+    #[test]
+    fn replies_tell_each_reading_with_its_unit() {
+        let snapshot = json!({"timestamp_utc":AT,"cpu":{"percent":12.5},"memory":{"used_gib":9.5}});
+        let cpu = Request::Cpu.reply(&[reading(SNAPSHOT, snapshot.clone())]);
+        assert_eq!(cpu, format!("{}\nCPU · 12.5%", stamp(&json!(AT))));
+        let hardware = reading(HARDWARE, json!({"memory":{"installed_gib":32}}));
+        let memory = Request::Memory.reply(&[hardware, reading(SNAPSHOT, snapshot)]);
+        assert!(memory.ends_with("Installed memory · 32 GiB\nMemory in use · 9.5 GiB"));
+        let trend = json!({"metric":"cpu_percent","average":4});
+        let trend = Request::Trend(60).reply(&[reading(TRENDS, trend)]);
+        assert!(trend.contains("Average · 4%"), "{trend}");
+
+        let select = |show, selection: Value| {
+            let context = json!({"show_in_processes":true,"selection":selection});
+            let request = Request::Selection {
+                show,
+                earlier: false,
+            };
+            request.reply(&[reading(DESKTOP_CONTEXT, context)])
+        };
+        let process = json!({"kind":"process","name":"a.exe","pid":7});
+        assert_eq!(select(false, process.clone()), "a.exe · PID 7");
+        assert_eq!(select(true, process), "a.exe · PID 7\nShow in Processes");
+        assert_eq!(
+            select(true, json!({"kind":"program_group","name":"a.exe"})),
+            "No individual process is selected."
+        );
+    }
+
+    #[test]
+    fn a_peak_is_told_without_guessing_its_cause() {
+        let sample = json!({
+            "at_utc":AT, "metric":"cpu_percent", "cpu_percent":97, "memory_used_percent":40,
+            "cpu_process_leaders":[
+                {"name":"busy.exe","pid":7,"cpu_percent":80},
+                {"name":"other.exe","pid":8,"cpu_percent":5}
+            ],
+            "disks":[{"name":"Main (C:)","active_percent":3}],
+            "gpus":[{"name":"Arc","percent":0}],
+            "networks":[{"name":"Wi-Fi","receive_bytes_per_second":10}]
+        });
+        let of = |request, sample: &Value| {
+            Request::AtPeak(request).reply(&[reading(INVESTIGATION_PEAK, sample.clone())])
+        };
+        let leader = of(AtPeak::Leader, &sample);
+        assert!(
+            leader.ends_with("Peak utilization · 97%\nProcess · busy.exe · PID 7 · CPU 80%"),
+            "{leader}"
+        );
+        let all = of(AtPeak::Sample, &sample);
+        for line in [
+            "Memory · 40%",
+            "Main (C:) · Active time · 3%",
+            "Arc · 0%",
+            "Wi-Fi · Received · 10 B/s · Sent · Unavailable",
+        ] {
+            assert!(all.contains(line), "{line}: {all}");
+        }
+        let nothing = of(AtPeak::Sample, &json!({"at_utc":AT}));
+        assert!(
+            nothing.ends_with("Disk · Unavailable\nGPU · Unavailable\nNetwork · Unavailable"),
+            "{nothing}"
+        );
+        let disk = of(AtPeak::Disk(vec!["C:".into()]), &sample);
+        assert!(disk.contains("\nC: · Active time · 3%"), "{disk}");
+        let other = of(AtPeak::Process("OTHER.EXE".into()), &sample);
+        assert!(other.ends_with("\nother.exe · PID 8 · CPU 5%"), "{other}");
+        let gone = of(AtPeak::Process("gone.exe".into()), &sample);
+        assert!(gone.ends_with("\ngone.exe was not found among the retained CPU leaders."));
+        let unknown = "The recorded readings do not establish the cause.";
+        assert!(of(AtPeak::Cause, &sample).ends_with(unknown));
+        let summary = of(AtPeak::Summary, &sample);
+        assert!(summary.starts_with("Observed facts\n") && summary.contains(unknown));
+        assert_eq!(
+            of(AtPeak::Leader, &json!({})),
+            "No exact peak was retained in this conversation."
+        );
+    }
+
+    #[test]
+    fn the_newest_readings_are_kept_when_the_model_gives_no_answer() {
+        assert_eq!(recorded_reply(&[]), "");
+        let hardware = |gib| reading(HARDWARE, json!({"memory":{"installed_gib":gib}}));
+        let trend = json!({"metric":"cpu_percent","average":4});
+        let text = recorded_reply(&[
+            reading("get_startup_apps", json!({"timestamp_utc":AT})),
+            hardware(16),
+            reading(
+                "get_resource_trend_summary",
+                json!({"metrics":[trend.clone(), trend]}),
+            ),
+            reading("broken", json!("no reading")),
+            reading(
+                DESKTOP_CONTEXT,
+                json!({"selection":{"kind":"process","name":"a.exe","pid":7}}),
+            ),
+            hardware(32),
+        ]);
+        let sections: Vec<&str> = text.split("\n\n").collect();
+        assert_eq!(sections[0], "Readings collected for this question");
+        assert!(sections[1].ends_with("Installed memory · 32 GiB"));
+        assert_eq!(sections[2], "a.exe · PID 7");
+        assert_eq!(sections[3].matches("Average · 4%").count(), 2);
+        assert_eq!(
+            sections.len(),
+            4,
+            "four tools at most, and one said nothing: {text}"
+        );
+
+        let text = recorded_reply(&[
+            reading("get_startup_apps", json!({"timestamp_utc":AT})),
+            reading("get_recorder_status", json!({"newest_detail_utc":AT})),
+            reading(TRENDS, json!({"metric":"cpu_percent","average":6})),
+            reading("get_history_sample", json!({"at_utc":AT,"cpu_percent":97})),
+        ]);
+        assert!(text.contains("Peak utilization · 97%") && text.contains("Average · 6%"));
+        let newest = format!("Newest detailed sample · {}", time(&json!(AT)));
+        assert!(text.contains(&newest) && text.contains("First recorded trend · Unavailable"));
+        assert!(
+            text.ends_with(&format!("\n\n{}", stamp(&json!(AT)))),
+            "{text}"
         );
     }
 

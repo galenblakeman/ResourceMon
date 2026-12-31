@@ -1026,30 +1026,8 @@ impl App {
             return true;
         }
         let path = self.store.path().map(Path::to_owned);
+        let desktop = self.desktop();
         let processes = self.readings.processes.as_deref().unwrap_or_default();
-        let selection = if self.store.settings.activity == Tab::Processes {
-            let name = self.process_page.selected_program();
-            match self.process_page.selected_key() {
-                Some(key) => serde_json::json!({
-                    "kind": "process",
-                    "name": name,
-                    "pid": key.pid,
-                    "start_token": key.started.to_string(),
-                    "running": self.readings.processes.as_ref()
-                        .map(|processes| processes.iter().any(|process| process.key == key)),
-                }),
-                None => name.map_or(
-                    serde_json::Value::Null,
-                    |name| serde_json::json!({ "kind": "program_group", "name": name }),
-                ),
-            }
-        } else {
-            serde_json::Value::Null
-        };
-        let desktop = serde_json::json!({
-            "resourcemon_desktop_pid": std::process::id(),
-            "selection": selection,
-        });
         let ask = &mut self.store.settings.ask;
         let before = ask.clone();
         let room = ui.available_width() - settings::MIN_WINDOW[0];
@@ -1097,35 +1075,63 @@ impl App {
         if below.is_some() {
             self.log_asked(ui.ctx(), told);
         }
-        match shown.inner {
-            Some(Asked::Preferences) => self.explain_ask(ui.ctx()),
-            Some(Asked::Rule(rule)) => {
+        if let Some(asked) = shown.inner {
+            self.follow_ask(ui.ctx(), asked, beside);
+        }
+        beside
+    }
+
+    /// What Ask AI can be told about this window.
+    fn desktop(&self) -> serde_json::Value {
+        let name = self.process_page.selected_program();
+        let selection = if self.store.settings.activity != Tab::Processes {
+            serde_json::Value::Null
+        } else if let Some(key) = self.process_page.selected_key() {
+            serde_json::json!({
+                "kind": "process",
+                "name": name,
+                "pid": key.pid,
+                "start_token": key.started.to_string(),
+                "running": self.readings.processes.as_ref()
+                    .map(|processes| processes.iter().any(|process| process.key == key)),
+            })
+        } else {
+            name.map_or(
+                serde_json::Value::Null,
+                |name| serde_json::json!({ "kind": "program_group", "name": name }),
+            )
+        };
+        serde_json::json!({
+            "resourcemon_desktop_pid": std::process::id(),
+            "selection": selection,
+        })
+    }
+
+    /// Does what was asked for in Ask AI. `beside` is whether the dashboard is shown too.
+    fn follow_ask(&mut self, ctx: &egui::Context, asked: Asked, beside: bool) {
+        match asked {
+            Asked::Preferences => self.explain_ask(ctx),
+            Asked::Rule(rule) => {
                 let mut settings = self.store.settings.clone();
                 settings.monitoring.add_rule(&rule);
-                self.apply(ui.ctx(), settings);
+                self.apply(ctx, settings);
                 if let Some(preferences) = &mut self.preferences {
                     preferences.add_rule(&rule);
                 }
             }
-            Some(Asked::History(moment, measure)) => self.show_moment(ui.ctx(), moment, measure),
-            Some(Asked::Processes(name)) => {
-                self.go(ui.ctx(), guide::Place::List(Tab::Processes));
+            Asked::History(moment, measure) => self.show_moment(ctx, moment, measure),
+            Asked::Processes(name) => {
+                self.go(ctx, guide::Place::List(Tab::Processes));
                 self.search.clear();
                 self.process_page.look_for(&name, None, &[]);
                 // It would hide them.
                 self.ask.open = beside;
             }
-            Some(Asked::Process(key)) => {
-                let process = self
-                    .readings
-                    .processes
-                    .as_deref()
-                    .unwrap_or_default()
-                    .iter()
-                    .find(|process| process.key == key)
-                    .cloned();
-                if let Some(process) = process {
-                    self.go(ui.ctx(), guide::Place::List(Tab::Processes));
+            Asked::Process(key) => {
+                let processes = self.readings.processes.as_deref().unwrap_or_default();
+                let process = processes.iter().find(|process| process.key == key);
+                if let Some(process) = process.cloned() {
+                    self.go(ctx, guide::Place::List(Tab::Processes));
                     if !resourcemon_core::matches_name_or_pid(
                         &process,
                         &self.search.trim().to_lowercase(),
@@ -1137,14 +1143,12 @@ impl App {
                     self.ask.open = beside;
                 }
             }
-            Some(Asked::Incident(file)) => {
+            Asked::Incident(file) => {
                 if let Some(folder) = self.captures.folder.clone() {
-                    self.open_incident(ui.ctx(), folder.join(file));
+                    self.open_incident(ctx, folder.join(file));
                 }
             }
-            None => {}
         }
-        beside
     }
 
     /// Finds where the log is in this frame: as high as the user wants it or, without room for that, the next higher.
@@ -3616,6 +3620,62 @@ mod tests {
         let cpu: Vec<_> = cpu.collect();
         assert!(monitoring.capture && cpu.len() == 1);
         assert!(cpu[0].on && cpu[0].limit == 75.0);
+    }
+
+    #[test]
+    fn what_ask_ai_offers_is_shown_in_the_window() {
+        let alpha = process(1, "alpha", 5.0);
+        let mut harness = harness(vec![full(1.0, vec![alpha.clone()])]);
+        harness.run_steps(3);
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.store.settings.activity = Tab::Connections;
+        assert!(app.desktop()["selection"].is_null());
+
+        // Without room beside it, the panel gives way to the list.
+        app.ask.open = true;
+        app.search = "other".into();
+        app.follow_ask(&ctx, Asked::Processes("alpha".into()), false);
+        assert!(!app.ask.open && app.search.is_empty());
+        assert_eq!(app.store.settings.activity, Tab::Processes);
+        let group = serde_json::json!({ "kind": "program_group", "name": "alpha" });
+        assert_eq!(app.desktop()["selection"], group);
+
+        app.ask.open = true;
+        for (search, kept) in [("alp", "alp"), ("other", "")] {
+            app.search = search.into();
+            app.follow_ask(&ctx, Asked::Process(alpha.key), true);
+            assert_eq!((app.ask.open, &*app.search), (true, kept));
+        }
+        let selection = &app.desktop()["selection"];
+        assert_eq!(selection["kind"], "process");
+        assert_eq!(selection["pid"], 1);
+        assert_eq!(selection["running"], true);
+        // Another process has its number now.
+        let other = ProcessKey {
+            started: 2,
+            ..alpha.key
+        };
+        app.follow_ask(&ctx, Asked::Process(other), true);
+        assert_eq!(app.process_page.selected_key(), Some(alpha.key));
+
+        app.follow_ask(&ctx, Asked::Preferences, true);
+        let rule = resourcemon_core::Rule::new(resourcemon_core::Metric::Cpu, 73.0, 20);
+        app.follow_ask(&ctx, Asked::Rule(rule), true);
+        let monitoring = &app.store.settings.monitoring;
+        let on = |rule: &resourcemon_core::Rule| rule.on && rule.limit == 73.0;
+        assert!(monitoring.capture && monitoring.rules.iter().any(on));
+        assert!(app.preferences.is_some());
+
+        app.captures.folder = None;
+        app.follow_ask(&ctx, Asked::Incident("a.json".into()), true);
+        assert!(app.history.is_none(), "there is no folder to look in");
+        let folder = tempfile::tempdir().unwrap();
+        app.captures.folder = Some(folder.path().to_owned());
+        app.follow_ask(&ctx, Asked::Incident("a.json".into()), true);
+        assert!(app.history.take().is_some());
+        app.follow_ask(&ctx, Asked::History(0, 0), true);
+        assert!(app.history.is_some());
     }
 
     #[test]

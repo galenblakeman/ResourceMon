@@ -248,6 +248,43 @@ mod tests {
     }
 
     #[test]
+    fn each_event_has_the_key_of_its_kind() {
+        for (source, id, key) in [
+            ("Application Error", 1000, "crash"),
+            ("Application Hang", 1002, "hang"),
+            (POWER.0, POWER.1, "unexpected_shutdown"),
+            ("Microsoft-Windows-WHEA-Logger", 18, "hardware_error"),
+            ("disk", 7, "disk_error"),
+            ("stornvme", 129, "disk_error"),
+            ("Ntfs", 55, "file_system_error"),
+            ("Display", 4101, "display_driver_restart"),
+            ("Service Control Manager", 7031, "service_failed"),
+            (
+                "Microsoft-Windows-Resource-Exhaustion-Detector",
+                2004,
+                "low_memory",
+            ),
+            (
+                "Microsoft-Windows-Kernel-Processor-Power",
+                37,
+                "processor_limited",
+            ),
+            ("Microsoft-Windows-WindowsUpdateClient", 20, "update_failed"),
+            (
+                "Microsoft-Windows-WindowsUpdateClient",
+                19,
+                "update_installed",
+            ),
+            ("User32", 1074, "shutdown_or_restart"),
+        ] {
+            let kind = EventKind::of(source, id, 2);
+            assert_eq!(kind.map(EventKind::key), Some(key), "{source} {id}");
+        }
+        assert_eq!(EventKind::of("Ntfs", 98, 4), None, "a healthy volume");
+        assert_eq!(EventKind::of("Microsoft-Windows-Other", 129, 2), None);
+    }
+
+    #[test]
     fn one_lost_shutdown_counts_once() {
         let lost = |second, of| event(second, EventKind::LostPower, of, "");
         let mut events = Events {

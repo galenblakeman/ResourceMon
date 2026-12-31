@@ -209,31 +209,7 @@ fn normalize(
     seconds: Option<u32>,
 ) -> Result<(), String> {
     if matches!(name, SUMMARY | TRENDS | NETWORK) {
-        let hours = args.remove("hours").filter(|v| !v.is_null());
-        if let Some(hours) = hours {
-            if args.get("minutes").is_some_and(|value| !value.is_null()) {
-                return Err("Use minutes or hours, not both.".into());
-            }
-            let minutes = hours
-                .as_u64()
-                .and_then(|h| h.checked_mul(60))
-                .ok_or("hours must be a whole number.")?;
-            args.insert("minutes".into(), json!(minutes));
-        }
-        let expected = seconds.filter(|s| *s % 60 == 0).map(|s| s / 60);
-        window(args, "minutes", expected, 10_080)?;
-        let minutes = args.get("minutes").and_then(Value::as_u64);
-        let until_now = args.get("end_utc").is_none_or(Value::is_null);
-        // TRENDS stays open, for a time that has only averages.
-        if name == SUMMARY
-            && until_now
-            && let Some(minutes @ 1..=15) = minutes
-        {
-            return Err(format!(
-                "Averages of minutes are too coarse for this. Call {RECENT} with seconds={} and overview=true.",
-                minutes * 60
-            ));
-        }
+        minutes(name, args, seconds)?;
     }
     if name == RECENT {
         if seconds.is_some_and(|s| s > 900) {
@@ -252,19 +228,7 @@ fn normalize(
         window(args, "port", None, 65_535)?;
     }
     if name != PROPOSE {
-        if let Some(metric) = args.get_mut("metric").filter(|v| !v.is_null()) {
-            metric_key(metric)?;
-        }
-        if let Some(metrics) = args.get_mut("metrics").and_then(Value::as_array_mut) {
-            if metrics.is_empty() || metrics.len() > MEASURES.len() {
-                return Err(
-                    "Request at least one metric and no more than the available metrics.".into(),
-                );
-            }
-            for metric in metrics {
-                metric_key(metric)?;
-            }
-        }
+        metric_keys(args)?;
     }
     for key in ["end_utc", "start_utc", "before_utc", "at_utc"] {
         if let Some(value) = args.get(key).filter(|v| !v.is_null())
@@ -273,6 +237,57 @@ fn normalize(
                 .is_none_or(|text| resourcemon_monitor::format::from_utc(text).is_err())
         {
             return Err(format!("{key} needs a timestamp with an offset."));
+        }
+    }
+    Ok(())
+}
+
+/// Turns hours into minutes, and refuses a range that the question does not ask for or that averages cannot answer.
+fn minutes(
+    name: &str,
+    args: &mut serde_json::Map<String, Value>,
+    seconds: Option<u32>,
+) -> Result<(), String> {
+    let hours = args.remove("hours").filter(|v| !v.is_null());
+    if let Some(hours) = hours {
+        if args.get("minutes").is_some_and(|value| !value.is_null()) {
+            return Err("Use minutes or hours, not both.".into());
+        }
+        let minutes = hours
+            .as_u64()
+            .and_then(|h| h.checked_mul(60))
+            .ok_or("hours must be a whole number.")?;
+        args.insert("minutes".into(), json!(minutes));
+    }
+    let expected = seconds.filter(|s| *s % 60 == 0).map(|s| s / 60);
+    window(args, "minutes", expected, 10_080)?;
+    let minutes = args.get("minutes").and_then(Value::as_u64);
+    let until_now = args.get("end_utc").is_none_or(Value::is_null);
+    // TRENDS stays open, for a time that has only averages.
+    if name == SUMMARY
+        && until_now
+        && let Some(minutes @ 1..=15) = minutes
+    {
+        return Err(format!(
+            "Averages of minutes are too coarse for this. Call {RECENT} with seconds={} and overview=true.",
+            minutes * 60
+        ));
+    }
+    Ok(())
+}
+
+fn metric_keys(args: &mut serde_json::Map<String, Value>) -> Result<(), String> {
+    if let Some(metric) = args.get_mut("metric").filter(|v| !v.is_null()) {
+        metric_key(metric)?;
+    }
+    if let Some(metrics) = args.get_mut("metrics").and_then(Value::as_array_mut) {
+        if metrics.is_empty() || metrics.len() > MEASURES.len() {
+            return Err(
+                "Request at least one metric and no more than the available metrics.".into(),
+            );
+        }
+        for metric in metrics {
+            metric_key(metric)?;
         }
     }
     Ok(())
@@ -375,6 +390,68 @@ mod tests {
         assert!(problem.contains("seconds=480"), "{problem}");
         call.name = TRENDS.into();
         validate(&mut call, &offered, Some(&local)).unwrap();
+    }
+
+    #[test]
+    fn arguments_that_no_reading_has_are_explained() {
+        let compare = "compare_recent_performance";
+        for (name, seconds, args, problem) in [
+            (
+                TRENDS,
+                None,
+                json!({ "hours": 1, "minutes": 5 }),
+                "not both",
+            ),
+            (TRENDS, None, json!({ "hours": 1.5 }), "whole number"),
+            (TRENDS, None, json!({ "hours": 169 }), "from 1 to 10080"),
+            (RECENT, Some(901), json!({}), "at most 900 seconds"),
+            (compare, None, json!({ "seconds": 451 }), "from 1 to 450"),
+            (
+                "sample_performance",
+                None,
+                json!({ "duration_seconds": 61 }),
+                "duration_seconds must be a whole number from 1 to 60",
+            ),
+            (
+                "sample_performance",
+                None,
+                json!({ "interval_seconds": 0 }),
+                "from 1 to 10",
+            ),
+            ("get_port_owner", None, json!({ "port": 65_536 }), "65535"),
+            (TRENDS, None, json!({ "metrics": [] }), "at least one"),
+            (TRENDS, None, json!({ "metrics": [7] }), "must be a name"),
+            (
+                TRENDS,
+                None,
+                json!({ "end_utc": "yesterday" }),
+                "end_utc needs a timestamp",
+            ),
+            (TRENDS, None, json!({ "at_utc": 7 }), "at_utc needs"),
+        ] {
+            let mut given = args.as_object().unwrap().clone();
+            let refused = normalize(name, &mut given, seconds).unwrap_err();
+            assert!(refused.contains(problem), "{name} {args}: {refused}");
+        }
+        for (name, args, meant) in [
+            (TRENDS, json!({ "hours": 2 }), json!({ "minutes": 120 })),
+            (
+                compare,
+                json!({ "seconds": 450, "metrics": ["disk-read", "GPU"] }),
+                json!({ "seconds": 450, "metrics": ["disk_read_bytes_per_second", "gpu_percent"] }),
+            ),
+            (
+                RECENT,
+                json!({ "end_utc": "2026-12-30T20:32:00Z" }),
+                json!({ "end_utc": "2026-12-30T20:32:00Z" }),
+            ),
+            // The user sees the rule, so what it watches is checked there.
+            (PROPOSE, json!({ "metric": "x" }), json!({ "metric": "x" })),
+        ] {
+            let mut given = args.as_object().unwrap().clone();
+            normalize(name, &mut given, None).unwrap();
+            assert_eq!(Value::Object(given), meant, "{name}");
+        }
     }
 
     #[test]

@@ -429,7 +429,11 @@ pub fn disk_key(disk: &Disk) -> Option<String> {
 #[cfg(target_os = "linux")]
 pub fn connections() -> Option<Connections> {
     let read = |file: &str, protocol| {
-        let text = std::fs::read_to_string(format!("/proc/net/{file}")).ok()?;
+        let text = match std::fs::read_to_string(format!("/proc/net/{file}")) {
+            // IPv6 is switched off, so there are none.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            read => read.ok()?,
+        };
         Some(crate::sockets::parse(&text, protocol).collect::<Vec<_>>())
     };
     let ipv4 = [read("tcp", Protocol::Tcp), read("udp", Protocol::Udp)];

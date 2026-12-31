@@ -314,7 +314,10 @@ impl Devices {
             Resource::Cpu => {
                 with_temperature(format::clock(sample.cpu.clock_mhz), sample.cpu.temperature)
             }
-            Resource::Memory => format::part(Some(sample.memory.used), Some(sample.memory.total)),
+            Resource::Memory => format::part(
+                known(&sample.memory, sample.memory.used),
+                known(&sample.memory, sample.memory.total),
+            ),
             Resource::Disk(_) => {
                 let disk = self.disk(resource, sample);
                 let rate = format::rate(disk.and_then(DiskSample::throughput));
@@ -494,7 +497,10 @@ impl Devices {
                         (tr("Swap"), format::percent(swap))
                     },
                     match (memory.standby, memory.modified) {
-                        (None, _) => (tr("Available"), format::bytes(Some(memory.available))),
+                        (None, _) => {
+                            let available = known(memory, memory.available);
+                            (tr("Available"), format::bytes(available))
+                        }
                         (Some(standby), modified) => {
                             let cached = standby.saturating_add(modified.unwrap_or(0));
                             (tr("Cached"), format::bytes(Some(cached)))
@@ -699,6 +705,11 @@ fn cpu_details(info: &SystemInfo, sample: &SystemSample) -> Details {
     details
 }
 
+/// An amount of memory, unless none could be read. Then the total is zero.
+fn known(memory: &MemorySample, bytes: u64) -> Option<u64> {
+    (memory.total > 0).then_some(bytes)
+}
+
 fn memory_details(memory: &MemorySample) -> Details {
     let name = if cfg!(windows) {
         tr("Page file")
@@ -710,9 +721,12 @@ fn memory_details(memory: &MemorySample) -> Details {
         total => format::part(memory.swap_used, Some(total)),
     };
     let mut details = vec![
-        (tr("Used"), format::bytes(Some(memory.used))),
-        (tr("Available"), format::bytes(Some(memory.available))),
-        (tr("Total"), format::bytes(Some(memory.total))),
+        (tr("Used"), format::bytes(known(memory, memory.used))),
+        (
+            tr("Available"),
+            format::bytes(known(memory, memory.available)),
+        ),
+        (tr("Total"), format::bytes(known(memory, memory.total))),
         (name, swap),
     ];
     if memory.committed.is_some() {
@@ -1256,6 +1270,19 @@ mod tests {
                     assert_eq!(row.value, format::MISSING, "{}", row.name);
                 }
             }
+            for (name, value) in Devices::default().windows_rows(resource, &nothing, None) {
+                assert_eq!(value, format::MISSING, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn memory_that_was_not_read_is_not_zero() {
+        let nothing = SystemSample::default();
+        let detail = Devices::default().detail(Resource::Memory, &nothing);
+        assert_eq!(detail, format::MISSING);
+        for (name, value) in &memory_details(&nothing.memory)[..3] {
+            assert_eq!(value, format::MISSING, "{name}");
         }
     }
 

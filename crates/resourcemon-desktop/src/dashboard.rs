@@ -1070,7 +1070,7 @@ impl App {
             self.open_history(ui.ctx());
         }
         if ask {
-            self.toggle_ask();
+            self.toggle_ask(ui.ctx());
         }
         if log {
             self.toggle_log();

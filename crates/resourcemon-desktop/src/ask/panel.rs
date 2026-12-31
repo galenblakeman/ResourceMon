@@ -747,8 +747,11 @@ impl AskPanel {
                 });
             }
         });
-        if let Some(chat) = open {
-            self.start_over(chat);
+        match open {
+            // It is open already, and its answer may still be coming.
+            Some(chat) if chat.id == self.chat.id => self.browsing = false,
+            Some(chat) => self.start_over(chat),
+            None => {}
         }
         if clear || delete.is_some() {
             let gone = |id: i64| clear || delete == Some(id);
@@ -1610,7 +1613,23 @@ mod tests {
         harness.get_by_label("Is it busy?").click();
         harness.run_steps(3);
         assert_eq!(harness.state().panel.chat.id, 5);
-        harness.state_mut().panel.browsing = true;
+        // The open one goes on, with what is not saved yet.
+        let panel = &mut harness.state_mut().panel;
+        panel.chat.turns.push(Turn {
+            answer: "Half".into(),
+            ..turn("Claude · x")
+        });
+        let same = (Provider::Claude, Connection::default(), true);
+        panel.talk = Some((same, Talk::waiting()));
+        panel.browsing = true;
+        harness.run_steps(3);
+        harness.get_by_label("Is it busy?").click();
+        harness.run_steps(3);
+        let panel = &mut harness.state_mut().panel;
+        assert!(panel.talk.is_some() && !panel.browsing);
+        assert_eq!(panel.chat.turns.len(), 2);
+        panel.stop();
+        panel.browsing = true;
         harness.run_steps(3);
         harness.get_by_label("Delete").click();
         harness.run_steps(3);

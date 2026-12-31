@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use resourcemon_core::{MAX_TARGETS, Rule, TREND_DAYS, USAGE_DAYS, is_target};
+use resourcemon_core::{MAX_TARGETS, Rule, TREND_DAYS, USAGE_DAYS, is_program, is_target};
 use resourcemon_storage::Kept;
 use serde::{Deserialize, Serialize};
 
@@ -96,8 +96,8 @@ impl Default for Monitoring {
 }
 
 /// Whether two rules are about the same thing.
-fn same(one: &Rule, other: &Rule) -> bool {
-    one.metric == other.metric && one.program.eq_ignore_ascii_case(&other.program)
+pub fn same(one: &Rule, other: &Rule) -> bool {
+    one.metric == other.metric && is_program(&one.program, &other.program)
 }
 
 impl Monitoring {
@@ -263,6 +263,22 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rule_replaces_one_for_the_same_program_with_or_without_its_ending() {
+        let rule = |program: &str, limit| Rule {
+            program: program.into(),
+            ..Rule::new(resourcemon_core::Metric::ProgramCpu, limit, 10)
+        };
+        let mut settings = Monitoring::default();
+        settings.add_rule(&rule("code.exe", 50.0));
+        let newer = rule("Code", 70.0);
+        assert_eq!(settings.rule_like(&newer).unwrap().limit, 50.0);
+        settings.add_rule(&newer);
+        let named = settings.rules.iter().filter(|one| !one.program.is_empty());
+        let named: Vec<f64> = named.map(|one| one.limit).collect();
+        assert_eq!(named, [70.0]);
+    }
 
     #[test]
     fn the_first_volume_cannot_be_chosen_again() {

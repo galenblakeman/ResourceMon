@@ -13,11 +13,10 @@ const USAGE: &str = "get_usage_history";
 const PROPOSE: &str = "propose_capture_rule";
 
 /// Left out for local models: they can answer the same with another tool, or are rarely asked for this.
-const LEFT_OUT: [&str; 5] = [
+const LEFT_OUT: [&str; 4] = [
     "compare_around_moment",
     "compare_incident_bundles",
     "get_detailed_history",
-    "get_incident_watch_status",
     "get_usage",
 ];
 /// Arguments that a short answer does not need.
@@ -383,7 +382,7 @@ mod tests {
         use super::super::tools::{Tools, tests::busy};
 
         let local = Local::new("How hot did the GPU get in the last 45 minutes?");
-        let tools = Tools::start(busy, None, Vec::new(), false).unwrap();
+        let tools = Tools::start(busy, None, Vec::new()).unwrap();
         let offered = slim(tools.list);
         let mut call = Call {
             id: String::new(),
@@ -403,7 +402,7 @@ mod tests {
             tools::{Tools, tests::busy},
         };
 
-        let tools = Tools::start(busy, None, Vec::new(), false).unwrap().list;
+        let tools = Tools::start(busy, None, Vec::new()).unwrap().list;
         let size = |tools: &[Tool]| -> usize {
             let sizes = tools.iter().map(|tool| {
                 tool.name.len() + tool.description.len() + tool.schema.to_string().len()

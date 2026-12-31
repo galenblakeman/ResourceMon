@@ -3,7 +3,7 @@
 
 use eframe::egui::{
     Align, Button, Context, Id, Layout, Popup, PopupCloseBehavior, PopupKind, Pos2, RadioButton,
-    Rect, ScrollArea, SetOpenCommand, Ui, ViewportCommand, containers::menu::menu_style,
+    Rect, ScrollArea, SetOpenCommand, Ui, containers::menu::menu_style,
 };
 use resourcemon_core::History;
 use resourcemon_monitor::reading::Reading;
@@ -11,6 +11,7 @@ use resourcemon_monitor::reading::Reading;
 use crate::{
     app::{App, narrow_menu},
     dashboard::arrange_beside,
+    dialog,
     fields::by_device,
     finishes::Design,
     gallery::{Gallery, Outcome},
@@ -383,7 +384,7 @@ impl App {
                 Styles::id()
             }
         };
-        ctx.send_viewport_cmd_to(window, ViewportCommand::Focus);
+        dialog::raise(ctx, window);
     }
 
     /// Shows the pictures that the menu opened. What is chosen there applies at once.
@@ -391,6 +392,8 @@ impl App {
         let pictures = self.preferences.as_ref();
         if pictures.is_some_and(|preferences| preferences.shows_pictures()) {
             (self.quick.gallery, self.quick.styles) = (None, None);
+        }
+        if self.quick.gallery.is_none() && self.quick.styles.is_none() {
             return;
         }
         let mut after = self.store.settings.clone();

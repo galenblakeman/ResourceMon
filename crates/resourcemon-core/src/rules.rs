@@ -297,7 +297,7 @@ impl Rule {
 }
 
 /// Whether a process name means the program that a rule names. The ending can be left out.
-fn is_program(name: &str, wanted: &str) -> bool {
+pub fn is_program(name: &str, wanted: &str) -> bool {
     let stem = |name: &str| {
         let end = name.len().saturating_sub(4);
         match name.get(end..) {

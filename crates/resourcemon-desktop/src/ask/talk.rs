@@ -26,7 +26,7 @@ use super::{
     keys,
     local::{self, Local},
     numbers::{self, Checked},
-    provider::{Call, Client, End, Frame, NeedsKey, Reply, Tokens, results},
+    provider::{CHECK, Call, Client, End, Frame, NeedsKey, Reply, Tokens, results},
     tools::{TOO_MUCH, Tool, Tools},
 };
 use crate::{
@@ -306,7 +306,7 @@ struct Unread {
 /// Asks a model that has read nothing to do so.
 fn to_read(wrong: &[String]) -> String {
     format!(
-        "[Check: you have read nothing, and these numbers of your answer have no source: {}. If the question is about this \
+        "{CHECK} you have read nothing, and these numbers of your answer have no source: {}. If the question is about this \
          computer, call the tools now, then answer it again in the form and language that it asks for, without mentioning \
          this check. If it is a general question, reply only with {GENERAL}.]",
         wrong.join(", ")
@@ -337,7 +337,6 @@ impl Thread {
             create,
             question.settings.clone(),
             question.earlier.clone(),
-            true,
         )?);
         let mut readings = Vec::new();
         let mut diagnostics = Diagnostics::default();
@@ -386,12 +385,7 @@ impl Thread {
         let provider = question.provider;
         let mut tools = match question.data {
             Data::Off => None,
-            _ => Some(Tools::start(
-                create,
-                question.settings,
-                question.earlier,
-                false,
-            )?),
+            _ => Some(Tools::start(create, question.settings, question.earlier)?),
         };
         let local = (!provider.is_cloud()).then(|| Local::new(&question.prompt));
         let list = tools.as_ref().map_or(Vec::new(), |tools| {
@@ -637,7 +631,7 @@ impl Thread {
             format!(" The readings give: {}.", results.join("; "))
         };
         let request = format!(
-            "[Check: these numbers of your answer are in no reading and do not follow from them: {}. Or they are there for another \
+            "{CHECK} these numbers of your answer are in no reading and do not follow from them: {}. Or they are there for another \
              program, device, resource or time, or are a peak and no present value.{right} Calculate them again from \
              the readings and name the amounts that you used, or leave them out. Write the whole answer again in the same language, without mentioning this check.]",
             wrong.join(", ")

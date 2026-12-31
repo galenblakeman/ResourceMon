@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{
     Align, CentralPanel, Context, Frame, Key, Label, Layout, Margin, OpenUrl, Panel, RichText,
-    ScrollArea, Ui, ViewportCommand, ViewportId, vec2,
+    ScrollArea, Ui, ViewportId, vec2,
 };
 
 use crate::{
@@ -127,8 +127,7 @@ impl About {
             ui.add_space(16.0);
             ui.horizontal_wrapped(|ui| {
                 if ui.button(tr("Third-party licenses")).clicked() {
-                    ui.ctx()
-                        .send_viewport_cmd_to(licenses_id(), ViewportCommand::Focus);
+                    dialog::raise(ui.ctx(), licenses_id());
                     self.licenses = true;
                 }
                 let button = drawn_button(ui, true, tr("Open logs folder"), pictures::folder);

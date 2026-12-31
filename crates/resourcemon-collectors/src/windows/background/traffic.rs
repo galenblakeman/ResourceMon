@@ -51,6 +51,11 @@ impl Traffic {
         (lost == before).then_some(bytes)
     }
 
+    /// How many events Windows threw away until the last reading.
+    pub fn lost(&self) -> u64 {
+        self.lost
+    }
+
     /// Forgets processes that have ended.
     pub fn keep(&self, runs: impl Fn(u32) -> bool) {
         let totals = &self.session.counts;

@@ -3,7 +3,7 @@
 use eframe::egui::{
     Align, Button, CentralPanel, Context, Event, Frame, Id, InputState, Key, KeyboardShortcut,
     Label, Layout as Direction, Margin, Modifiers, Panel, RichText, ScrollArea, TextEdit, Ui,
-    ViewportCommand, ViewportId, vec2,
+    ViewportId, vec2,
 };
 use resourcemon_monitor::settings::Monitoring;
 use serde::{Deserialize, Serialize};
@@ -306,7 +306,7 @@ impl App {
     /// One that is open already stays, with what was changed there.
     fn open_layouts(&mut self, ctx: &Context, window: Window) {
         if self.layouts.is_open() {
-            ctx.send_viewport_cmd_to(id(), ViewportCommand::Focus);
+            dialog::raise(ctx, id());
         } else {
             self.layouts.window = Some(window);
         }

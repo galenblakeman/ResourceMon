@@ -1,9 +1,12 @@
 //! The fonts of Windows, without a copy of their files in memory.
 #![allow(unsafe_code)]
 
-use std::{fs::File, path::Path};
+use std::fs::File;
 
 use memmap2::Mmap;
+use windows::Win32::UI::Shell::FOLDERID_Fonts;
+
+use super::background::install::known_folder;
 
 /// A file of the Windows folder for fonts, by its name.
 pub fn system_font(name: &str) -> Option<Mmap> {
@@ -11,7 +14,7 @@ pub fn system_font(name: &str) -> Option<Mmap> {
     if name.contains(['\\', '/', ':']) {
         return None;
     }
-    let file = File::open(Path::new(r"C:\Windows\Fonts").join(name)).ok()?;
+    let file = File::open(known_folder(&FOLDERID_Fonts)?.join(name)).ok()?;
     // SAFETY: the contents must not change while they are mapped. Windows does not let a mapped file be shortened, and
     // replaces fonts with new files.
     unsafe { Mmap::map(&file) }.ok()

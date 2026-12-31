@@ -42,9 +42,8 @@ const COLUMN: f32 = 2.0;
 pub fn top(part: Part, peak: f64) -> f64 {
     match part {
         Part::Level | Part::Committed | Part::Limited | Part::Memory => 100.0,
-        // It can go over the limit for a moment.
-        Part::PowerShare => peak.max(100.0),
-        Part::Temperature => peak.max(100.0),
+        // Both can go over it for a moment.
+        Part::PowerShare | Part::Temperature => peak.max(100.0),
         Part::Response | Part::Paging | Part::Fan | Part::Power => round_up(peak.max(1.0)),
         Part::Read | Part::Write | Part::Receive | Part::Send => Unit::Rate.axis_top(peak),
     }
@@ -62,6 +61,8 @@ pub struct TrendView {
     waiting: Option<Receiver<Vec<Trend>>>,
     /// What chosen addresses answered in the same time, if the measure is about the network.
     probes: Vec<Probes>,
+    /// How many addresses these are of.
+    addresses: usize,
     waiting_probes: Option<Receiver<Vec<Probes>>>,
     selected: Option<usize>,
     /// The minute to select again when the trends are there. Without one, the newest is.
@@ -80,6 +81,7 @@ impl Default for TrendView {
             until: 0,
             waiting: None,
             probes: Vec::new(),
+            addresses: 0,
             waiting_probes: None,
             selected: None,
             keep: None,
@@ -229,6 +231,7 @@ impl TrendView {
             let from = self.until - self.days * 24 * 60;
             self.waiting = Some(storage.trends(MEASURES[self.measure].0, from));
             self.probes.clear();
+            self.addresses = 0;
             let network = MEASURES[self.measure].1 == Resource::Network;
             self.waiting_probes = network.then(|| storage.probes(from));
         }
@@ -251,6 +254,7 @@ impl TrendView {
             match waiting.try_recv() {
                 Ok(mut probes) => {
                     probes.retain(|one| one.minute <= self.until);
+                    self.addresses = Probes::sum(&probes, &[]).len();
                     self.probes = probes;
                     self.waiting_probes = None;
                 }
@@ -268,11 +272,10 @@ impl TrendView {
     }
 
     fn answers_height(&self) -> f32 {
-        let addresses = Probes::sum(&self.probes, &[]).len();
-        if addresses == 0 {
+        if self.addresses == 0 {
             0.0
         } else {
-            20.0 * (addresses.min(ADDRESSES) + 1) as f32
+            20.0 * (self.addresses.min(ADDRESSES) + 1) as f32
         }
     }
 

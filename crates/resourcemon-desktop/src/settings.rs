@@ -1471,11 +1471,13 @@ impl Store {
         let taken = || matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock));
         // One that was just closed can still be saving.
         let mut waited = 0;
-        while taken() && waited < 10 {
+        let mut busy = taken();
+        while busy && waited < 10 {
             std::thread::sleep(std::time::Duration::from_millis(100));
             waited += 1;
+            busy = taken();
         }
-        if waited == 10 {
+        if busy {
             self.taken = true;
             let problem =
                 tr("Another copy of ResourceMon is open, so changes made here are not saved.");

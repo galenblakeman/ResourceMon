@@ -5,6 +5,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::Path,
     process::Command,
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
@@ -52,17 +53,19 @@ pub fn read() -> Option<Vec<Service>> {
     ];
     let units = systemctl(&units, READING).ok()?;
     let mut installed = INSTALLED.lock().unwrap_or_else(PoisonError::into_inner);
-    if installed
+    let stale = installed
         .as_ref()
-        .is_none_or(|(at, _)| at.elapsed() >= INSTALLED_AGE)
-    {
-        *installed = Some((Instant::now(), read_installed()));
+        .is_none_or(|(at, _)| at.elapsed() >= INSTALLED_AGE);
+    // One that failed is not kept, so the next reading asks again.
+    if stale && let Some(new) = read_installed() {
+        *installed = Some((Instant::now(), new));
     }
-    let (_, installed) = installed.as_ref()?;
+    let unknown = Installed::default();
+    let installed = installed.as_ref().map_or(&unknown, |(_, known)| known);
     Some(services(&units, installed, &hosts()))
 }
 
-fn read_installed() -> Installed {
+fn read_installed() -> Option<Installed> {
     let files = [
         "list-unit-files",
         "--type=service",
@@ -78,10 +81,10 @@ fn read_installed() -> Installed {
         "*.socket",
         "*.path",
     ];
-    Installed {
-        files: files_of(&systemctl(&files, READING).unwrap_or_default()),
-        triggered: triggered(&systemctl(&triggers, READING).unwrap_or_default()),
-    }
+    Some(Installed {
+        files: files_of(&systemctl(&files, READING).ok()?),
+        triggered: triggered(&systemctl(&triggers, READING).ok()?),
+    })
 }
 
 fn files_of(text: &str) -> HashMap<String, Option<StartMode>> {
@@ -167,7 +170,10 @@ fn services(units: &str, installed: &Installed, hosts: &HashMap<String, u32>) ->
 
 /// What `systemd-run` starts is described by its command line, which can contain passwords.
 fn title<'a>(name: &'a str, description: &'a str) -> &'a str {
-    let command = description.starts_with("[systemd-run]") || name.starts_with("run-");
+    let command = description.starts_with("[systemd-run]")
+        || name.starts_with("run-")
+        // Older versions mark nothing when the service was given a name.
+        || Path::new("/run/systemd/transient").join(name).exists();
     if command || description.is_empty() {
         name
     } else {

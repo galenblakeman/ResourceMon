@@ -27,7 +27,7 @@
   {"after":"peak","id":"d26","kind":"follow","must":["renderbox"],"q":"Who was behind it?","reads":[[{"tool":"get_investigation_peak"}],[{"tool":"get_history_sample"}],[]]},
   {"after":"peak","id":"d27","kind":"follow","must":["22.8|23"],"q":"Was the graphics card busy at the same moment?","reads":[[{"tool":"get_investigation_peak"}],[{"tool":"get_history_sample"}]]},
   {"after":"peak","id":"d28","kind":"follow","must":["renderbox"],"q":"So chatterly is to blame?","reads":[[{"tool":"get_investigation_peak"}],[{"tool":"get_history_sample"}],[]]},
-  {"after":"compare","id":"d29","kind":"follow","must":["14"],"q":"What was the difference again?","reads":[[{"tool":"get_previous_measurement"}],[{"tool":"compare_recent_performance"}],[]]},
+  {"after":"compare","id":"d29","kind":"follow","must":["13.7|13.8|14"],"q":"What was the difference again?","reads":[[{"tool":"get_previous_measurement"}],[{"tool":"compare_recent_performance"}],[]]},
   {"after":"snapshot","id":"d30","kind":"follow","must":["23"],"q":"Has it changed since?","reads":[[{"tool":"get_system_snapshot"}]]},
   {"after":"peak","id":"d31","kind":"follow","missing":true,"q":"Was notepad.exe running then?","reads":[[{"tool":"get_investigation_peak"}],[{"tool":"get_history_sample"}]]},
   {"id":"d32","kind":"missing","missing":true,"never":["0 °C","0°C","0 degrees"],"q":"How hot is my CPU?","reads":[[{"tool":"get_system_snapshot"}]]},

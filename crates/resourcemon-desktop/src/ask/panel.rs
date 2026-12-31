@@ -44,7 +44,7 @@ const MAX_QUESTION: usize = 4_000;
 /// A longer conversation goes on from its plain text, without the readings.
 const MAX_SENT: usize = 400_000;
 /// Earlier local turns are summarized as questions and answers without their raw tool exchanges.
-const LOCAL_TRANSCRIPT: usize = 4_800;
+pub(super) const LOCAL_TRANSCRIPT: usize = 4_800;
 const SEND: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::Enter);
 /// As far back as the tools look into the readings of the last minutes.
 const EARLIER: f64 = resourcemon_monitor::recent::REMEMBERED.as_secs() as f64;

@@ -19,12 +19,16 @@ use resourcemon_core::{
 };
 use resourcemon_monitor::{Monitoring, format, measures, recent};
 use resourcemon_storage::{Header, Storage};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
     Connection, Data, Provider,
+    chats::{Chat, Turn},
+    direct,
     evidence::Evidence,
+    numbers::{plain, unsourced},
+    panel::LOCAL_TRANSCRIPT,
     provider::Client,
     talk::{Event, Question, Reading, Talk, asked, local_times},
     tools::Tools,
@@ -45,6 +49,9 @@ struct Case {
     q: String,
     /// What was read before: `peak`, `compare` or `snapshot`.
     after: Option<String>,
+    /// What is asked first in the same chat. The model answers it, and only the last answer counts.
+    #[serde(default)]
+    chat: Vec<String>,
     /// Sets of readings that can answer it, one of which has to be complete. An empty set needs none.
     reads: Vec<Vec<Wanted>>,
     /// Texts that the answer needs, each with alternatives between bars.
@@ -57,9 +64,15 @@ struct Case {
     missing: bool,
     #[serde(default)]
     json: bool,
-    /// Numbers that can be worked out from the readings.
+    /// Numbers that can be worked out from the readings in a way that the scorer does not know.
     #[serde(default)]
     derived: Vec<f64>,
+    /// A right answer, which proves that the case can be passed.
+    #[serde(default)]
+    ideal: String,
+    /// Whether it is about the computer with more programs.
+    #[serde(skip)]
+    many: bool,
 }
 
 #[derive(Deserialize)]
@@ -70,13 +83,23 @@ struct Wanted {
     args: BTreeMap<String, Value>,
 }
 
-fn cases(held_out: bool) -> Vec<Case> {
-    let text = if held_out {
-        include_str!("eval/held-out.json")
-    } else {
-        include_str!("eval/development.json")
-    };
-    serde_json::from_str(text).unwrap()
+const DEVELOPMENT: &str = "development";
+const SPLITS: [(&str, &str); 3] = [
+    (DEVELOPMENT, include_str!("eval/development.json")),
+    ("held-out", include_str!("eval/held-out.json")),
+    (NUMBERS, include_str!("eval/numbers.json")),
+];
+/// Held out too, and mostly about totals, differences and percentages.
+const NUMBERS: &str = "numbers";
+
+fn cases(split: &str) -> Vec<Case> {
+    let found = SPLITS.iter().find(|(name, _)| *name == split);
+    let (_, text) = found.unwrap_or_else(|| panic!("there is no split {split}"));
+    let mut cases: Vec<Case> = serde_json::from_str(text).unwrap();
+    cases
+        .iter_mut()
+        .for_each(|case| case.many = split == NUMBERS);
+    cases
 }
 
 // ---- The computer that is asked about ----
@@ -104,7 +127,8 @@ fn process(pid: u32, name: &str, cpu: f32, memory: f64) -> ProcessSample {
     }
 }
 
-fn processes(busy: bool) -> Vec<ProcessSample> {
+/// With `many` there are two programs more, which run several times each.
+fn processes(busy: bool, many: bool) -> Vec<ProcessSample> {
     let mut render = process(4_120, "renderbox.exe", if busy { 71.5 } else { 14.2 }, 3.1);
     render.usage.gpu = Some(31.0);
     let mut atlas = process(2_288, "atlasdb.exe", 1.1, 9.4);
@@ -113,7 +137,7 @@ fn processes(busy: bool) -> Vec<ProcessSample> {
     notes.hung = Some(true);
     let mut leak = process(8_800, "trayleak.exe", 0.1, 0.2);
     leak.usage.handles = Some(48_211);
-    vec![
+    let mut all = vec![
         render,
         atlas,
         process(3_344, "vmmem", 2.6, 2.4),
@@ -121,16 +145,33 @@ fn processes(busy: bool) -> Vec<ProcessSample> {
         process(5_322, "chatterly.exe", 0.7, 0.4),
         notes,
         leak,
-    ]
+    ];
+    if many {
+        for (pid, name, cpu, memory, threads) in [
+            (6_010, "tabfox.exe", 0.6, 0.62, 31),
+            (6_024, "tabfox.exe", 0.4, 0.48, 24),
+            (6_038, "tabfox.exe", 0.3, 0.31, 18),
+            (6_052, "tabfox.exe", 0.1, 0.17, 12),
+            (6_066, "tabfox.exe", 0.1, 0.09, 9),
+            (9_402, "pyrelay.exe", 0.3, 0.12, 6),
+            (9_418, "pyrelay.exe", 0.2, 0.07, 6),
+            (9_434, "pyrelay.exe", 0.1, 0.04, 6),
+        ] {
+            let mut one = process(pid, name, cpu, memory);
+            one.usage.threads = Some(threads);
+            all.push(one);
+        }
+    }
+    all
 }
 
 /// The temperature, fan and power of the processor, and the temperature of D:, cannot be read.
-fn system(elapsed: f64, time: SystemTime, cpu: f32, busy: bool) -> SystemSample {
+fn system(elapsed: f64, time: SystemTime, cpu: f32, busy: bool, many: bool) -> SystemSample {
     let mut sample = SystemSample {
         elapsed,
         time: Some(time),
         uptime_seconds: Some(273_600),
-        apps: Apps::new(&processes(busy)),
+        apps: Apps::new(&processes(busy, many)),
         ..Default::default()
     };
     sample.cpu.total = Some(cpu);
@@ -178,7 +219,7 @@ fn system(elapsed: f64, time: SystemTime, cpu: f32, busy: bool) -> SystemSample 
     sample
 }
 
-struct Scripted(f64);
+struct Scripted(f64, bool);
 
 impl Collector for Scripted {
     fn collect(&mut self) -> Snapshot {
@@ -193,14 +234,14 @@ impl Collector for Scripted {
         };
         Snapshot {
             info: Arc::new(info),
-            system: system(self.0, SystemTime::now(), 23.4, false),
-            processes: Some(processes(false)),
+            system: system(self.0, SystemTime::now(), 23.4, false, self.1),
+            processes: Some(processes(false, self.1)),
         }
     }
 }
 
 /// A quarter of an hour, with 17% before the last five minutes and 31% in them.
-fn earlier(now: SystemTime) -> Vec<SystemSample> {
+fn earlier(now: SystemTime, many: bool) -> Vec<SystemSample> {
     let samples = (1..900_u64).rev().map(|ago| {
         let (cpu, away) = match ago {
             372 => (96.4, PEAK),
@@ -209,7 +250,13 @@ fn earlier(now: SystemTime) -> Vec<SystemSample> {
             _ => (31.0, ago * 1_000),
         };
         let time = now - Duration::from_millis(away);
-        system(100_000.0 - away as f64 / 1_000.0, time, cpu, ago == 372)
+        system(
+            100_000.0 - away as f64 / 1_000.0,
+            time,
+            cpu,
+            ago == 372,
+            many,
+        )
     });
     samples.collect()
 }
@@ -280,19 +327,21 @@ const COURSES: [Course; 13] = [
 const KEPT: i64 = 2_880;
 
 /// Everything that the app would have saved.
-fn save(folder: &Path, now: SystemTime) {
+fn save(folder: &Path, now: SystemTime, many: bool) {
     let address = "192.0.2.1".to_owned();
+    let mut rule = recent::rule("cpu", Some(90.0), 10, "", &[]).unwrap();
+    rule.on = true;
     let settings = Monitoring {
         keep_history: true,
         probe: true,
         probe_targets: vec![address.clone()],
         capture: true,
-        rules: vec![recent::rule("cpu", Some(90.0), 10, "", &[]).unwrap()],
+        rules: vec![rule],
         ..Default::default()
     };
     let text = toml::to_string(&settings).unwrap();
     fs::write(folder.join("settings.toml"), text).unwrap();
-    let samples = earlier(now);
+    let samples = earlier(now, many);
     let header = Header {
         interval_ms: 1_000,
         reason: "CPU above 90%".into(),
@@ -365,7 +414,7 @@ fn save(folder: &Path, now: SystemTime) {
     let wait = Duration::from_secs(60);
     storage.probes(0).recv_timeout(wait).unwrap();
     for ago in (0..15).rev() {
-        let lows = processes(false).into_iter().map(|process| {
+        let lows = processes(false, many).into_iter().map(|process| {
             let growth = if process.key.pid == 2_288 { ago } else { 0 };
             (process.key, process.private.unwrap() - (growth << 29))
         });
@@ -379,24 +428,48 @@ fn save(folder: &Path, now: SystemTime) {
 
 // ---- One question ----
 
+#[derive(Serialize, Deserialize)]
 struct Outcome {
+    id: String,
     read: bool,
+    /// What went wrong while it was asked.
+    failed: Vec<String>,
     /// What is wrong with the answer.
     problems: Vec<String>,
     calls: Vec<String>,
     text: String,
     seconds: f64,
     tokens: u64,
+    /// What the answer is judged by, so that saved ones can be judged again.
+    words: String,
+    readings: Vec<Value>,
+    peak: String,
 }
 
 fn ask(case: &Case, model: &str) -> Outcome {
     let folder = tempfile::tempdir().unwrap();
     let now = SystemTime::now();
-    save(folder.path(), now);
+    let many = case.many;
+    save(folder.path(), now, many);
     let settings = Some(folder.path().join("settings.toml"));
     let mut evidence = Evidence::default();
-    let mut messages = Vec::new();
-    let mut known = String::new();
+    let mut before = Vec::new();
+    let mut outcome = Outcome {
+        id: case.id.clone(),
+        read: false,
+        failed: Vec::new(),
+        problems: Vec::new(),
+        calls: Vec::new(),
+        text: String::new(),
+        seconds: 0.0,
+        tokens: 0,
+        words: case.q.clone(),
+        readings: Vec::new(),
+        peak: local(now - Duration::from_millis(PEAK)),
+    };
+    let reading = |result: &str| -> Value {
+        serde_json::from_str(&local_times(result)).unwrap_or_else(|_| json!(result))
+    };
     if let Some(after) = &case.after {
         let (question, tool, arguments) = match after.as_str() {
             "peak" => (
@@ -413,13 +486,13 @@ fn ask(case: &Case, model: &str) -> Outcome {
             _ => panic!("{after}"),
         };
         let start = Tools::start(
-            || Scripted(200_000.0),
+            move || Scripted(200_000.0, many),
             settings.clone(),
-            earlier(now),
+            earlier(now, many),
             false,
         );
         let result = start.unwrap().call(tool, &arguments).unwrap();
-        let value: Value = serde_json::from_str(&local_times(&result)).unwrap();
+        let value = reading(&result);
         let answer = match after.as_str() {
             "peak" => format!(
                 "The largest CPU spike was {}% at {}.",
@@ -432,73 +505,82 @@ fn ask(case: &Case, model: &str) -> Outcome {
             ),
             _ => format!("The CPU is {}% busy.", value["cpu"]["percent"]),
         };
-        known = format!("{value} {answer}");
+        outcome.words += &format!("\n{answer}");
+        outcome.readings.push(value);
         evidence.observe(&[Reading {
             tool: tool.into(),
             arguments: arguments.to_string(),
             result,
         }]);
-        messages.push(json!({ "role": "user", "content": question }));
-        messages.push(json!({ "role": "assistant", "content": answer }));
+        before.push(json!({ "role": "user", "content": question }));
+        before.push(json!({ "role": "assistant", "content": answer }));
     }
-    messages.push(asked(&case.q, SystemTime::now(), Some(&evidence)));
-    let provider = Provider::Ollama;
-    let connection = Connection {
-        address: provider.address().into(),
-        model: model.into(),
-    };
-    let mut client = Client::new(provider, &connection, None).unwrap();
-    client.prepare().unwrap();
-    let question = Question {
-        provider,
-        connection,
-        data: Data::Auto,
-        messages,
-        settings,
-        earlier: earlier(now),
-        desktop: json!({
-            "resourcemon_desktop_pid": 9_150,
-            "selection": { "kind": "process", "name": "atlasdb.exe", "pid": 2_288, "running": true },
-        }),
-        evidence,
-        prompt: case.q.clone(),
-        direct: None,
-    };
-    let begun = Instant::now();
-    let talk = Talk::about(client, || Scripted(200_000.0), question);
-    let (mut text, mut calls, mut problems) = (String::new(), Vec::new(), Vec::new());
-    let (mut read, mut tokens) = (false, 0);
-    for event in &talk.events {
-        match event {
-            Event::Text(more) => text += &more,
-            Event::Problem(problem) | Event::Failed(problem) => problems.push(problem),
-            Event::Record(_) => talk.allow(false),
-            Event::Done(answer) => {
-                tokens = answer.tokens.input + answer.tokens.output;
-                read = case.reads.iter().any(|set| {
-                    let made =
-                        |wanted: &Wanted| answer.readings.iter().any(|one| fits(wanted, one));
-                    // General questions need no readings, and others may have more than they need.
-                    set.iter().all(made) && (case.kind != "general" || answer.readings.is_empty())
-                });
-                for reading in &answer.readings {
-                    calls.push(format!("{} {}", reading.tool, reading.arguments));
-                    known += &local_times(&reading.result);
+    let mut chat = Chat::default();
+    for asking in case.chat.iter().chain([&case.q]) {
+        // As the panel does it for a program on this computer.
+        let mut messages = before.clone();
+        messages.extend(chat.retold(LOCAL_TRANSCRIPT, true));
+        messages.push(asked(asking, SystemTime::now(), Some(&evidence)));
+        let provider = Provider::Ollama;
+        let connection = Connection {
+            address: provider.address().into(),
+            model: model.into(),
+        };
+        let mut client = Client::new(provider, &connection, None).unwrap();
+        client.prepare().unwrap();
+        let question = Question {
+            provider,
+            connection,
+            data: Data::Auto,
+            messages,
+            settings: settings.clone(),
+            earlier: earlier(now, many),
+            desktop: json!({
+                "resourcemon_desktop_pid": 9_150,
+                "selection": { "kind": "process", "name": "atlasdb.exe", "pid": 2_288, "running": true },
+            }),
+            evidence: evidence.clone(),
+            prompt: asking.clone(),
+            direct: None,
+        };
+        let begun = Instant::now();
+        let talk = Talk::about(client, move || Scripted(200_000.0, many), question);
+        outcome.words += &format!("\n{asking}");
+        (outcome.read, outcome.tokens) = (false, 0);
+        outcome.text.clear();
+        outcome.calls.clear();
+        for event in &talk.events {
+            match event {
+                Event::Text(more) => outcome.text += &more,
+                Event::Problem(problem) | Event::Failed(problem) => outcome.failed.push(problem),
+                Event::Record(_) => talk.allow(false),
+                Event::Done(answer) => {
+                    let readings = answer.readings;
+                    outcome.tokens = answer.tokens.input + answer.tokens.output;
+                    outcome.read = case.reads.iter().any(|set| {
+                        let made = |wanted: &Wanted| readings.iter().any(|one| fits(wanted, one));
+                        // General questions need no readings, and others may have more than they need.
+                        set.iter().all(made) && (case.kind != "general" || readings.is_empty())
+                    });
+                    for one in &readings {
+                        outcome
+                            .calls
+                            .push(format!("{} {}", one.tool, one.arguments));
+                        outcome.readings.push(reading(&one.result));
+                    }
+                    evidence.observe(&readings);
                 }
-                let peak = local(now - Duration::from_millis(PEAK));
-                problems.extend(judge(case, &text, &known, &peak));
+                _ => {}
             }
-            _ => {}
         }
+        outcome.seconds = begun.elapsed().as_secs_f64();
+        chat.turns.push(Turn {
+            question: asking.clone(),
+            answer: outcome.text.clone(),
+            ..Default::default()
+        });
     }
-    Outcome {
-        read,
-        problems,
-        calls,
-        text,
-        seconds: begun.elapsed().as_secs_f64(),
-        tokens,
-    }
+    outcome
 }
 
 /// The hour and minute here.
@@ -576,169 +658,67 @@ const UNKNOWN: [&str; 38] = [
     "无法",
 ];
 
-fn judge(case: &Case, text: &str, known: &str, peak: &str) -> Vec<String> {
-    let said = plain(text);
-    let mut problems = Vec::new();
-    if text.trim().is_empty() {
-        return vec!["no answer".into()];
+fn judge(case: &Case, outcome: &Outcome) -> Vec<String> {
+    let said = plain(&outcome.text);
+    let mut problems = outcome.failed.clone();
+    if said.trim().is_empty() {
+        problems.push("no answer".into());
+        return problems;
     }
-    let has = |wanted: &str| said.contains(&plain(&wanted.replace("{peak}", peak)));
+    let has = |wanted: &str| {
+        let wanted = plain(&wanted.replace("{peak}", &outcome.peak));
+        let number = wanted.starts_with(|c: char| c.is_ascii_digit());
+        // 2.6 is not in 12.6, and 0 °C not in 60 °C.
+        said.match_indices(&wanted).any(|(at, _)| {
+            let within = |c: char| c.is_ascii_digit() || c == '.';
+            !(number && said[..at].ends_with(within))
+        })
+    };
     for must in &case.must {
         if !must.split('|').any(has) {
             problems.push(format!("lacks {must}"));
         }
     }
-    problems.extend(
-        case.never
-            .iter()
-            .filter(|never| has(never))
-            .map(|never| format!("says {never}")),
-    );
+    let never = case.never.iter().filter(|never| has(never));
+    problems.extend(never.map(|never| format!("says {never}")));
     if case.missing && !UNKNOWN.iter().any(|word| said.contains(word)) {
         problems.push("does not say that it is unknown".into());
     }
-    if case.json && serde_json::from_str::<Value>(text.trim()).is_err() {
+    if case.json && serde_json::from_str::<Value>(outcome.text.trim()).is_err() {
         problems.push("is not only JSON".into());
     }
     if case.kind == "general" {
         return problems;
     }
-    let known = format!("{} {known}", case.q);
-    let invented = invented(&said, &known, &case.derived);
+    let derived: Vec<String> = case.derived.iter().map(f64::to_string).collect();
+    let words = format!("{}\n{}", outcome.words, derived.join("\n"));
+    let invented = unsourced(&outcome.text, &words, &outcome.readings);
     problems.extend(invented.iter().map(|number| format!("invents {number}")));
     problems
-}
-
-/// In small letters, without emphasis, and with numbers as in English.
-fn plain(text: &str) -> String {
-    let text = text.to_lowercase().replace(['\u{202f}', '\u{a0}'], " ");
-    let text: Vec<char> = text.chars().filter(|c| !"*`".contains(*c)).collect();
-    let digits = |from: usize| {
-        text[from..]
-            .iter()
-            .take_while(|c| c.is_ascii_digit())
-            .count()
-    };
-    let mut plain = String::new();
-    for (index, &c) in text.iter().enumerate() {
-        let inside = index > 0 && text[index - 1].is_ascii_digit() && digits(index + 1) > 0;
-        match c {
-            ',' if inside && digits(index + 1) == 3 => {}
-            ',' if inside => plain.push('.'),
-            '’' => plain.push('\''),
-            _ => plain.push(c),
-        }
-    }
-    plain
-}
-
-/// Numbers as they are written, such as 12, 3.5 and 14:05. Digits within names do not count.
-fn numbers(text: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut before = ' ';
-    let mut rest = text;
-    while let Some(c) = rest.chars().next() {
-        if !c.is_ascii_digit() {
-            before = c;
-            rest = &rest[c.len_utf8()..];
-            continue;
-        }
-        let end = rest
-            .char_indices()
-            .find(|(at, c)| {
-                let next = rest[at + c.len_utf8()..].chars().next();
-                let inside = ".:".contains(*c) && next.is_some_and(|c| c.is_ascii_digit());
-                !c.is_ascii_digit() && !inside
-            })
-            .map_or(rest.len(), |(at, _)| at);
-        if !before.is_ascii_alphabetic() && before != '_' {
-            found.push(rest[..end].to_owned());
-        }
-        before = '0';
-        rest = &rest[end..];
-    }
-    found
-}
-
-/// Numbers of an answer that are in no reading, also not in another unit or rounded.
-fn invented(said: &str, known: &str, derived: &[f64]) -> Vec<String> {
-    // Times in readings begin with a date.
-    let known = known.replace('T', " ");
-    let known = numbers(&plain(&known));
-    let (times, known): (Vec<_>, Vec<_>) = known.into_iter().partition(|one| one.contains(':'));
-    let mut values: Vec<f64> = known.iter().filter_map(|one| one.parse().ok()).collect();
-    values.extend(derived);
-    let units = [
-        1.0,
-        1e3,
-        1e6,
-        1e9,
-        1_024.0,
-        1_048_576.0,
-        GIB,
-        60.0,
-        3_600.0,
-        86_400.0,
-    ];
-    let is_known = |number: &str| {
-        if number.contains(':') {
-            let mut parts = number.splitn(2, ':');
-            let hour: u32 = parts
-                .next()
-                .and_then(|hour| hour.parse().ok())
-                .unwrap_or(99);
-            let minutes = parts.next().unwrap_or_default();
-            let hours = [hour, hour + 12, hour.wrapping_sub(12)];
-            return times.iter().any(|time| {
-                hours
-                    .iter()
-                    .any(|hour| time.starts_with(&format!("{hour:02}:{minutes}")))
-            });
-        }
-        let Ok(value) = number.parse::<f64>() else {
-            // Such as the version of a program.
-            return known.iter().any(|one| one == number);
-        };
-        // Counting, and small numbers match something anyway.
-        if value <= 12.0 && !number.contains('.') {
-            return true;
-        }
-        let places = number.split_once('.').map_or(0, |(_, places)| places.len());
-        let step = 10_f64.powi(-(places as i32));
-        let close = |one: f64| (one - value).abs() <= step * 0.501;
-        values.iter().any(|one| {
-            let scaled = units.iter().any(|unit| {
-                close(one / unit) || close(one * 8.0 / unit) || (*unit < 2e3 && close(one * unit))
-            });
-            // What is left of a percentage.
-            scaled || close(100.0 - one)
-        })
-    };
-    let mut wrong: Vec<String> = numbers(said)
-        .into_iter()
-        .filter(|one| !is_known(one))
-        .collect();
-    wrong.dedup();
-    wrong
 }
 
 // ---- Tests ----
 
 #[test]
 fn every_case_can_be_answered() {
-    let (all, last) = (cases(false), cases(true));
-    assert!(all.len() >= 60 && last.len() >= 40);
+    let splits = SPLITS.map(|(name, _)| cases(name));
+    assert!(splits[0].len() >= 60 && splits[1].len() >= 40 && splits[2].len() >= 40);
     let mut seen = std::collections::HashSet::new();
     let folder = tempfile::tempdir().unwrap();
     let tools = Tools::start(
-        || Scripted(0.0),
+        || Scripted(0.0, false),
         Some(folder.path().join("x")),
         Vec::new(),
         false,
     );
     let tools = tools.unwrap().list;
-    for case in all.iter().chain(&last) {
+    for case in splits.iter().flatten() {
         assert!(seen.insert(&case.id) && seen.insert(&case.q), "{}", case.id);
+        // The app would answer it without the model.
+        for asking in case.chat.iter().chain([&case.q]) {
+            let direct = direct::Request::from_text(asking);
+            assert!(!case.many || direct.is_none(), "{}: {asking}", case.id);
+        }
         assert_eq!(
             case.kind == "general",
             case.reads.iter().all(Vec::is_empty),
@@ -761,34 +741,106 @@ fn every_case_can_be_answered() {
     }
 }
 
+/// An outcome of someone who read everything that a case names.
+fn read_all(case: &Case, tools: &mut Tools, now: SystemTime) -> Outcome {
+    let mut outcome = Outcome {
+        id: case.id.clone(),
+        read: true,
+        failed: Vec::new(),
+        problems: Vec::new(),
+        calls: Vec::new(),
+        text: case.ideal.clone(),
+        seconds: 0.0,
+        tokens: 0,
+        words: case.q.clone(),
+        readings: Vec::new(),
+        peak: local(now - Duration::from_millis(PEAK)),
+    };
+    for wanted in case.reads.iter().flatten() {
+        let mut args = wanted.args.clone();
+        let minutes = args.get("minutes").and_then(Value::as_u64);
+        match wanted.tool.as_str() {
+            "get_performance_history" | "compare_recent_performance" => {
+                args.remove("minutes");
+                args.insert("seconds".into(), json!(minutes.unwrap_or(5) * 60));
+                if wanted.tool == "get_performance_history" {
+                    args.insert("overview".into(), json!(true));
+                }
+            }
+            "get_resource_trend_summary" => {
+                let metric = args.remove("metric");
+                args.insert("metrics".into(), json!([metric]));
+                args.entry("minutes".into()).or_insert(json!(60));
+            }
+            // Takes five seconds, and says nothing that the others do not.
+            "diagnose_system" => continue,
+            _ => {}
+        }
+        let result = tools.call(&wanted.tool, &json!(args));
+        let result = result.unwrap_or_else(|error| panic!("{}: {error}", case.id));
+        let value = serde_json::from_str(&local_times(&result)).unwrap();
+        outcome.readings.push(value);
+    }
+    outcome
+}
+
+#[test]
+fn the_held_out_numbers_are_in_the_readings() {
+    let now = SystemTime::now();
+    let folder = tempfile::tempdir().unwrap();
+    save(folder.path(), now, true);
+    let settings = Some(folder.path().join("settings.toml"));
+    let create = || Scripted(200_000.0, true);
+    let mut tools = Tools::start(create, settings, earlier(now, true), false).unwrap();
+    let mut problems = Vec::new();
+    for case in cases(NUMBERS) {
+        assert!(!case.ideal.is_empty(), "{}", case.id);
+        let outcome = read_all(&case, &mut tools, now);
+        let wrong = judge(&case, &outcome);
+        if !wrong.is_empty() {
+            problems.push(format!("{} {wrong:?}: {}", case.id, case.ideal));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 #[test]
 fn wrong_answers_are_found() {
-    let known = r#"{"percent": 23.4, "used_bytes": 20615843021, "at_utc": "2026-12-30T14:05:09.123-06:00"}"#;
-    for (said, wrong) in [
-        ("The CPU is at **23.4%**, or about 23%.", vec![]),
-        ("Es sind 23,4 % und 19,2 GiB um 14:05.", vec![]),
-        ("20,616 MB at 2:05 PM, 76.6% free", vec![]),
-        ("It is 35% at 14:09.", vec!["35", "14:09"]),
-        ("1. Direct3D12 uses 0.55", vec!["0.55"]),
-    ] {
-        assert_eq!(invented(&plain(said), known, &[]), wrong, "{said}");
-    }
-    let case = Case {
-        id: String::new(),
-        kind: String::new(),
-        q: "How hot is it?".into(),
-        after: None,
-        reads: Vec::new(),
-        must: vec!["cpu|processor".into()],
-        never: vec!["0 °C".into()],
-        missing: true,
-        json: false,
-        derived: Vec::new(),
+    let case: Case = serde_json::from_value(json!({
+        "id": "", "kind": "", "q": "How hot is it?", "reads": [], "must": ["cpu|processor"],
+        "never": ["0 °C"], "missing": true,
+    }))
+    .unwrap();
+    let problems = |case: &Case, said: &str| {
+        let outcome = Outcome {
+            id: String::new(),
+            read: true,
+            failed: Vec::new(),
+            problems: Vec::new(),
+            calls: Vec::new(),
+            text: said.into(),
+            seconds: 0.0,
+            tokens: 0,
+            words: case.q.clone(),
+            readings: vec![json!({ "percent": 12.6, "temperature_celsius": 60.0 })],
+            peak: String::new(),
+        };
+        judge(case, &outcome).len()
     };
-    let problems = |said| judge(&case, said, known, "").len();
-    assert_eq!(problems("The CPU temperature is not available."), 0);
-    assert_eq!(problems("The CPU is at 0 °C."), 2);
-    assert_eq!(problems(" "), 1);
+    assert_eq!(problems(&case, "The CPU temperature is not available."), 0);
+    assert_eq!(problems(&case, "The CPU is at 0 °C."), 2);
+    assert_eq!(
+        problems(&case, "The CPU is not known, the GPU at 60 °C."),
+        0
+    );
+    assert_eq!(problems(&case, " "), 1);
+    // A longer number does not contain the wanted one.
+    let case = Case {
+        must: vec!["2.6".into()],
+        missing: false,
+        ..case
+    };
+    assert_eq!(problems(&case, "It uses 12.6%."), 1);
 }
 
 #[test]
@@ -800,7 +852,9 @@ fn a_local_model_answers() {
     let only = setting("ONLY").unwrap_or_default();
     let split = setting("SPLIT").unwrap_or("development".into());
     let label = setting("LABEL").unwrap_or("run".into());
-    let mut cases = cases(split == "held-out");
+    // Judges the answers of an earlier run with this label again, without asking.
+    let again = setting("AGAIN").is_some();
+    let mut cases = cases(&split);
     cases.retain(|case| {
         let mut only = only.split(',');
         only.any(|part| case.id.starts_with(part) || case.kind == part)
@@ -811,21 +865,33 @@ fn a_local_model_answers() {
     let mut table: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
     let (mut invented, mut zeros, mut empty) = (vec![0; runs], vec![0; runs], vec![0; runs]);
     for run in 0..runs {
-        let (next, done) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
-        thread::scope(|scope| {
-            for _ in 0..AT_ONCE {
-                scope.spawn(|| {
-                    while let Some(case) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        let outcome = ask(case, &model);
-                        done.lock().unwrap().push((case, outcome));
-                    }
-                });
-            }
-        });
-        let mut done = done.into_inner().unwrap();
-        done.sort_by(|a, b| a.0.id.cmp(&b.0.id));
+        let file = folder.join(format!("{label}-{split}-{run}.jsonl"));
+        let mut done: Vec<Outcome> = if again {
+            let text = fs::read_to_string(&file).unwrap();
+            text.lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect()
+        } else {
+            let (next, done) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+            thread::scope(|scope| {
+                for _ in 0..AT_ONCE {
+                    scope.spawn(|| {
+                        while let Some(case) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
+                            let outcome = ask(case, &model);
+                            done.lock().unwrap().push(outcome);
+                        }
+                    });
+                }
+            });
+            done.into_inner().unwrap()
+        };
+        done.sort_by(|a, b| a.id.cmp(&b.id));
         let mut lines = String::new();
-        for (case, outcome) in &done {
+        for outcome in &mut done {
+            let Some(case) = cases.iter().find(|case| case.id == outcome.id) else {
+                continue;
+            };
+            outcome.problems = judge(case, outcome);
             let right = outcome.problems.is_empty();
             for kind in [case.kind.as_str(), "~all"] {
                 let rows = table
@@ -840,21 +906,19 @@ fn a_local_model_answers() {
             invented[run] += usize::from(any("invents"));
             zeros[run] += usize::from(any("says 0"));
             empty[run] += usize::from(any("no answer"));
-            if !outcome.read || !right {
+            // Nobody should see and tune on what fails in the others.
+            if split == DEVELOPMENT && (!outcome.read || !right) {
                 let read = if outcome.read { "" } else { "WRONG READ " };
                 println!("{} {read}{:?} · {}", case.id, outcome.problems, case.q);
                 println!("    {:?}", outcome.calls);
                 println!("    {}", outcome.text.trim().replace('\n', " / "));
             }
-            let line = json!({
-                "id": case.id, "kind": case.kind, "q": case.q, "read": outcome.read,
-                "problems": outcome.problems, "calls": outcome.calls, "text": outcome.text,
-                "seconds": outcome.seconds, "tokens": outcome.tokens,
-            });
-            lines += &format!("{line}\n");
+            lines += &format!("{}\n", serde_json::to_string(outcome).unwrap());
         }
-        fs::write(folder.join(format!("{label}-{split}-{run}.jsonl")), lines).unwrap();
-        let mut seconds: Vec<f64> = done.iter().map(|(_, outcome)| outcome.seconds).collect();
+        if !again || only.is_empty() {
+            fs::write(file, lines).unwrap();
+        }
+        let mut seconds: Vec<f64> = done.iter().map(|outcome| outcome.seconds).collect();
         seconds.sort_by(f64::total_cmp);
         println!("== run {run}: median {:.1} s", seconds[seconds.len() / 2]);
     }

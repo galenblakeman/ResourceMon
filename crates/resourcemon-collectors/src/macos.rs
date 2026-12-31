@@ -181,9 +181,9 @@ impl Domain {
     fn parse(text: &str) -> Option<Self> {
         let part = |name: &str| {
             let start = format!("\t{name} = {{");
-            let lines = text.lines().skip_while(move |line| *line != start);
-            let lines: Vec<&str> = lines.skip(1).take_while(|line| *line != "\t}").collect();
-            (text.lines().any(|line| line == format!("\t{name} = {{"))).then_some(lines)
+            let mut lines = text.lines().skip_while(|line| *line != start);
+            lines.next()?;
+            Some(lines.take_while(|line| *line != "\t}").collect::<Vec<_>>())
         };
         let mut domain = Self::default();
         for line in part("services")? {

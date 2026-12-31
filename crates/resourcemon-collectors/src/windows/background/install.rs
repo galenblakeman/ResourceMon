@@ -46,7 +46,7 @@ use windows::{
         },
         UI::Shell::{FOLDERID_ProgramFiles, KNOWN_FOLDER_FLAG, SHGetKnownFolderPath},
     },
-    core::{Error, HRESULT, Owned, PCWSTR, PWSTR, w},
+    core::{Error, GUID, HRESULT, Owned, PCWSTR, PWSTR, w},
 };
 
 use super::super::{
@@ -123,9 +123,12 @@ impl Change {
 }
 
 pub fn program_files() -> Option<PathBuf> {
-    // SAFETY: the identifier is constant.
-    let path =
-        unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KNOWN_FOLDER_FLAG(0), None) }.ok()?;
+    known_folder(&FOLDERID_ProgramFiles)
+}
+
+pub fn known_folder(id: &GUID) -> Option<PathBuf> {
+    // SAFETY: the identifier outlives the call.
+    let path = unsafe { SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None) }.ok()?;
     // SAFETY: Windows returned a text that ends with zero.
     let text = std::ffi::OsString::from_wide(unsafe { path.as_wide() });
     // SAFETY: the text belongs to us and is not used any more.
@@ -297,9 +300,18 @@ fn stays_stopped(stopped: bool, options: Option<Options>) -> bool {
 fn place(folder: &Path, programs: &str, history: &str) -> windows::core::Result<()> {
     directory(folder, programs)?;
     directory(&folder.join("history"), history)?;
-    let mut file = create(&folder.join(PROGRAM), programs)?;
-    io::copy(&mut File::open(std::env::current_exe()?)?, &mut file)?;
-    Ok(file.sync_all()?)
+    // The older program stays whole until the new one is.
+    let new = folder.join("resourcemon-service.new");
+    let copy = || {
+        let mut file = create(&new, programs)?;
+        io::copy(&mut File::open(std::env::current_exe()?)?, &mut file)?;
+        file.sync_all()?;
+        drop(file);
+        Ok(fs::rename(&new, folder.join(PROGRAM))?)
+    };
+    copy().inspect_err(|_| {
+        let _ = fs::remove_file(&new);
+    })
 }
 
 /// An empty file that nobody else can open until it is closed.
@@ -685,6 +697,14 @@ mod tests {
         place(&folder, &access, &access).unwrap();
         assert_eq!(fs::metadata(&program).unwrap().len(), own.len());
         assert!(saved.exists(), "a repair keeps the history");
+        fs::write(&program, "older").unwrap();
+        let held = create(&folder.join("resourcemon-service.new"), &access).unwrap();
+        assert!(place(&folder, &access, &access).is_err());
+        assert_eq!(fs::read_to_string(&program).unwrap(), "older");
+        drop(held);
+        place(&folder, &access, &access).unwrap();
+        // Only the program and the history.
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
         // Another user installs it, and then the first one again.
         let less = access.replace("FA", "0x1200a9");
         place(&folder, &access, &less).unwrap();

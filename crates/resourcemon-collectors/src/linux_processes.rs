@@ -124,10 +124,10 @@ impl Processes {
                 old => {
                     let file = (!stat.kernel).then(|| program_file(pid)).flatten();
                     // A process can change its name at any time, and the kernel's threads do. It keeps the first, unless
-                    // it runs another program now.
+                    // it runs another program now, or one that cannot be read, such as `sudo`.
                     let old = old.filter(|old| match (&old.program, &file) {
                         (Some(program), Some(file)) => file.to_string_lossy() == *program.path,
-                        _ => true,
+                        _ => stat.kernel,
                     });
                     let before = old.as_ref().and_then(|old| old.program.clone());
                     let name = old.map_or_else(

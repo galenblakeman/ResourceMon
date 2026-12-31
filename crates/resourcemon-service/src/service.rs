@@ -149,6 +149,8 @@ impl Sources {
             version: Some(env!("CARGO_PKG_VERSION").into()),
             elapsed,
             traffic: self.traffic.as_mut().and_then(|traffic| traffic.read(now)),
+            // After the reading, which counts them.
+            traffic_lost: self.traffic.as_ref().map_or(0, Traffic::lost),
             disks: self.disks.as_mut().and_then(|disks| disks.read(now)),
             processor: self.processor.as_ref().and_then(Processor::temperature),
             power: self.processor.as_mut().and_then(Processor::power),

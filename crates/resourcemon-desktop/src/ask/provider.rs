@@ -36,6 +36,8 @@ const MAX_MODELS: usize = 512;
 const CONTEXT: u64 = 16_384;
 /// With less, the instructions, the tools and one reading do not fit.
 const LEAST_CONTEXT: u64 = 8_192;
+/// How the app's own requests to check an answer begin.
+pub(super) const CHECK: &str = "[Check:";
 /// Keep this much of the loaded context available for generation, including model reasoning.
 const LOCAL_OUTPUT: u64 = 3_072;
 
@@ -364,6 +366,12 @@ impl Client {
             return Ok(());
         };
         let most = model["max_context_length"].as_u64().unwrap_or(CONTEXT);
+        if most < LEAST_CONTEXT {
+            return Err(tf!(
+                "This model takes at most {most} tokens, which is too few for Ask AI. Choose another one.",
+                most
+            ));
+        }
         let request = self.agent.post(format!("{address}/load")).config();
         let request = request.http_status_as_error(false);
         let request = request.timeout_connect(Some(CONNECT)).build();
@@ -478,7 +486,8 @@ impl Client {
         body
     }
 
-    /// Drop only complete past turns. The latest question and its entire tool exchange stay together.
+    /// Drop only complete past turns. The latest question and its entire tool exchange stay together, also when the app
+    /// asks to check the answer.
     fn request_body(&self, frame: &Frame<'_>, mut messages: &[Value], may_call: bool) -> Value {
         let Some(context) = self.context else {
             return self.body(frame, messages, may_call);
@@ -491,11 +500,10 @@ impl Client {
             if body.to_string().len() <= room {
                 return body;
             }
-            let Some(next) = messages
-                .iter()
-                .skip(1)
-                .position(|message| message["role"] == "user")
-            else {
+            let Some(next) = messages.iter().skip(1).position(|message| {
+                let text = message["content"].as_str().unwrap_or_default();
+                message["role"] == "user" && !text.starts_with(CHECK)
+            }) else {
                 return body;
             };
             messages = &messages[next + 1..];
@@ -547,7 +555,7 @@ impl Client {
         };
         let stream = response.into_body().into_reader();
         read(self.provider, stream, stop, on_text).map_err(|mut problem| {
-            problem.message = format!("{}: {}", self.provider.name(), problem.message);
+            problem.message = format!("{}: {}", self.provider.name(), tr(&problem.message));
             problem
         })
     }
@@ -1113,6 +1121,12 @@ pub mod tests {
         assert_eq!(context, Some(12_288));
         let problem = prepare(vec![model(loaded(4_096))]).0.unwrap_err();
         assert!(problem.contains("only 4096 tokens"), "{problem}");
+        // Ejecting it would not help.
+        let small = json!({ "key": "m", "max_context_length": 4_096, "loaded_instances": [] });
+        let small = json!({ "models": [small] }).to_string();
+        let (result, requests, _) = prepare(vec![(200, small)]);
+        assert!(result.unwrap_err().contains("at most 4096 tokens"));
+        assert_eq!(requests.len(), 1, "it is not loaded");
         // Older versions do not know the list.
         assert_eq!(prepare(vec![(404, "{}".into())]).0, Ok(()));
 
@@ -1150,8 +1164,14 @@ pub mod tests {
         assert_eq!(request["max_tokens"], LOCAL_OUTPUT);
         assert_eq!(
             request["messages"].as_array().unwrap()[1..],
-            [newest, call, result]
+            [newest.clone(), call.clone(), result.clone()]
         );
+        // Checking an answer needs what it is about, even if all of it is too long.
+        let long = json!({ "role": "assistant", "content": "answer ".repeat(5_000) });
+        let check = json!({ "role": "user", "content": "[Check: these numbers…]" });
+        let turn = [newest, call, result, long, check];
+        let request = connection.request_body(&frame, &turn, true);
+        assert_eq!(request["messages"].as_array().unwrap()[1..], turn);
     }
 
     #[test]

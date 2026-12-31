@@ -251,12 +251,12 @@ fn disk_programs(history: &History, at: f64, disk: &str) -> Value {
         let (read, write) = used.rest();
         json!({
             "samples": used.samples,
-            "read_bytes_per_second": number(Some(used.read)),
-            "write_bytes_per_second": number(Some(used.write)),
+            "read_bytes_per_second": number(used.read),
+            "write_bytes_per_second": number(used.write),
             "programs": used.users.iter().map(disk_user).collect::<Vec<_>>(),
             "others": {
-                "read_bytes_per_second": number(Some(read)),
-                "write_bytes_per_second": number(Some(write)),
+                "read_bytes_per_second": number(read),
+                "write_bytes_per_second": number(write),
             },
         })
     })

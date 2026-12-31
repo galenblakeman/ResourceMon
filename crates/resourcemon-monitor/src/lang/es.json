@@ -1075,6 +1075,7 @@
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "Los cambios en el servicio en segundo plano aún no se han aplicado. Elige Aplicar o Deshacer.",
   "The lists below the chart then have the whole width.": "Las listas bajo el gráfico ocupan entonces todo el ancho.",
   "These changes are not applied yet. The service starts anew with them if it runs.": "Estos cambios aún no se han aplicado. El servicio se reinicia con ellos si está en ejecución.",
+  "This model takes at most {most} tokens, which is too few for Ask AI. Choose another one.": "Este modelo admite como máximo {most} tokens, muy pocos para «Preguntar a la IA». Elija otro.",
   "This needs “Keep usage by program” in Preferences.": "Para esto se necesita «Conservar el uso por programa» en Ajustes.",
   "Undo": "Deshacer",
   "Use this style for all gauges": "Usar este estilo para todos los indicadores",

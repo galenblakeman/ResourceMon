@@ -99,6 +99,7 @@ pub fn answer(hardware: &Hardware, info: &SystemInfo, sample: &SystemSample) -> 
             "used_percent": report::number(disk.used_percent()),
         })
     });
+    let usable = Some(sample.memory.total).filter(|bytes| *bytes > 0);
     report::now(json!({
         "os": info.os,
         "architecture": info.architecture,
@@ -107,8 +108,8 @@ pub fn answer(hardware: &Hardware, info: &SystemInfo, sample: &SystemSample) -> 
         "memory": {
             "installed_bytes": installed_bytes,
             "installed_gib": report::gibibytes(installed_bytes),
-            "usable_bytes": sample.memory.total,
-            "usable_gib": report::gibibytes((sample.memory.total > 0).then_some(sample.memory.total)),
+            "usable_bytes": usable,
+            "usable_gib": report::gibibytes(usable),
             "slots": hardware.memory_slots,
             "modules": modules,
         },

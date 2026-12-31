@@ -13,7 +13,7 @@ pub fn parse(text: &str, protocol: Protocol) -> impl Iterator<Item = (u64, Conne
         let connection = Connection {
             protocol,
             local,
-            remote: Some(remote).filter(|remote| remote.port() != 0),
+            remote: Some(remote).filter(|remote| protocol == Protocol::Tcp && remote.port() != 0),
             state: (protocol == Protocol::Tcp).then_some(state),
             pid: None,
         };
@@ -90,6 +90,7 @@ mod tests {
         assert_eq!(all[0].1.state, Some("listening"));
         assert_eq!(all[1].1.remote, Some("127.0.0.2:54321".parse().unwrap()));
         assert_eq!(all[2].1.local, "[::1]:80".parse().unwrap());
-        assert_eq!(parse(text, Protocol::Udp).next().unwrap().1.state, None);
+        let udp = parse(text, Protocol::Udp).nth(1).unwrap().1;
+        assert_eq!((udp.state, udp.remote), (None, None));
     }
 }

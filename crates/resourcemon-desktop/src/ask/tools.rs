@@ -22,27 +22,6 @@ const LOOK: Duration = Duration::from_millis(200);
 const MAX_RESULT: usize = 48 << 10;
 pub const TOO_MUCH: &str =
     "That is too much for one answer. Ask for fewer with limit, filter or a shorter time.";
-/// Small models get lost among all of them, and their context is short.
-const FEW: [&str; 18] = [
-    "get_system_snapshot",
-    "list_processes",
-    "get_process_details",
-    "get_port_owner",
-    "get_usage_history",
-    "get_hardware_info",
-    "list_crashes",
-    "get_startup_apps",
-    "get_resource_trend_summary",
-    "get_resource_trends",
-    "get_performance_history",
-    "get_history_sample",
-    "compare_recent_performance",
-    "diagnose_system",
-    "list_services",
-    "get_network_connections",
-    "list_incident_bundles",
-    "read_incident_bundle",
-];
 
 /// Charts are drawn from the full retained reading. Local models need its coverage and measured
 /// extrema, without spending their answer budget on a second copy of the whole chart.
@@ -106,12 +85,11 @@ pub struct Tools {
 }
 
 impl Tools {
-    /// `earlier` are the readings of the last minutes. `few` is for local models.
+    /// `earlier` are the readings of the last minutes.
     pub fn start<C: Collector + 'static>(
         create: impl Fn() -> C + Clone + Send + Sync + 'static,
         settings: Option<PathBuf>,
         earlier: Vec<SystemSample>,
-        few: bool,
     ) -> Result<Self, String> {
         let runtime = Builder::new_current_thread().enable_time().build();
         let runtime = runtime.map_err(|error| error.to_string())?;
@@ -144,9 +122,7 @@ impl Tools {
         // Nothing here may change anything, and there are no watches.
         let usable = listed.iter().filter(|tool| {
             let name = tool["name"].as_str().unwrap_or_default();
-            tool["annotations"]["readOnlyHint"] == true
-                && name != "get_incident_watch_status"
-                && (!few || FEW.contains(&name))
+            tool["annotations"]["readOnlyHint"] == true && name != "get_incident_watch_status"
         });
         let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
         tools.list = usable
@@ -304,7 +280,7 @@ pub mod tests {
             let time = now - Duration::from_secs(60 - second);
             sample(1_000.0 + second as f64, time, 11.0)
         });
-        let mut tools = Tools::start(busy, settings, earlier.collect(), false).unwrap();
+        let mut tools = Tools::start(busy, settings, earlier.collect()).unwrap();
         let has = |name: &str| tools.list.iter().any(|tool| tool.name == name);
         assert!(has("list_processes") && has("get_performance_history"));
         assert!(!has("record_incident") && !has("start_incident_watch"));
@@ -335,7 +311,7 @@ pub mod tests {
         let captures = folder.path().join("captures");
         std::fs::create_dir(&captures).unwrap();
         let stop = AtomicBool::new(false);
-        let start = || Tools::start(busy, settings.clone(), Vec::new(), false).unwrap();
+        let start = || Tools::start(busy, settings.clone(), Vec::new()).unwrap();
         let file = start().record(1, &stop).unwrap();
         assert!(captures.join(&file).is_file(), "{file}");
         stop.store(true, Ordering::Relaxed);
@@ -343,12 +319,6 @@ pub mod tests {
         assert_eq!(start().record(300, &stop).unwrap_err(), "Stopped.");
         assert!(begun.elapsed() < Duration::from_secs(20));
         assert_eq!(std::fs::read_dir(&captures).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn local_models_get_few_tools() {
-        let tools = Tools::start(busy, None, Vec::new(), true).unwrap();
-        assert_eq!(tools.list.len(), FEW.len());
     }
 
     #[test]

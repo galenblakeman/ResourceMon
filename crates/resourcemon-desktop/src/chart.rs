@@ -1038,6 +1038,7 @@ impl<'a> Chart<'a> {
             SortKey::GpuMemory => (SortKey::GpuMemory, tr("GPU memory")),
             SortKey::Io => (SortKey::Io, "I/O"),
             SortKey::Gpu => (SortKey::Gpu, "GPU"),
+            SortKey::Network => (SortKey::Network, tr("Network")),
             _ => (SortKey::Cpu, "CPU"),
         }
     }
@@ -2620,6 +2621,47 @@ mod tests {
             let most = if bare { GAP } else { 4.0 };
             assert!((0.0..=most).contains(&first), "{name}: {first}");
         }
+    }
+
+    #[test]
+    fn top_processes_ranks_by_the_network_too() {
+        let mut history = History::new(Duration::from_secs(60));
+        let process = |name: &str, cpu, received| resourcemon_core::ProcessSample {
+            name: name.into(),
+            usage: resourcemon_core::Usage {
+                cpu: Some(cpu),
+                received: Some(received),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let processes = [process("busy", 50.0, 0.0), process("loader", 1.0, 4e6)];
+        for second in 0..30 {
+            let sample = SystemSample {
+                elapsed: f64::from(second),
+                apps: resourcemon_core::Apps::new(&processes),
+                ..Default::default()
+            };
+            history.push(sample, Duration::from_secs(1));
+        }
+        let mut harness = egui_kittest::Harness::new_ui(|ui| {
+            let chart = Chart {
+                history: &history,
+                devices: &Devices::default(),
+                palette: &theme::palette(ui),
+                kind: ChartKind::TopProcesses,
+                shown: &[Resource::Cpu],
+                focus: Resource::Cpu,
+                sort: SortKey::Network,
+                seconds: 30.0,
+                marks: &[],
+                titles: &Titles::new(),
+            };
+            chart.show(ui, vec2(600.0, 300.0), &mut Review::default());
+        });
+        harness.run();
+        let has = |name: &str| texts(&harness).any(|(text, _)| text.contains(name));
+        assert!(has("Network") && has("loader") && !has("CPU") && !has("busy"));
     }
 
     #[test]

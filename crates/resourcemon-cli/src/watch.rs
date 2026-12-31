@@ -1431,9 +1431,8 @@ impl Monitor {
             self.skipped = 0;
             self.selected = None;
             self.table = TableState::default();
-            if self.paused.is_none() || !self.is_past() {
-                self.read();
-            }
+            // Also at a past moment, because hardware has none, and someone can go on to the present.
+            self.read();
             self.refresh();
         }
     }
@@ -1967,7 +1966,10 @@ impl Monitor {
             .title(title.as_str())
             .title_bottom(self.keyed("`Esc` Close  `Up` `Down` Scroll"))
             .title_style(Color::Reset);
-        let page = Paragraph::new(text.clone()).block(block).scroll((*line, 0));
+        let page = Paragraph::new(text.clone())
+            .wrap(Wrap { trim: false })
+            .block(block)
+            .scroll((*line, 0));
         frame.render_widget(page, area);
     }
 }
@@ -2297,6 +2299,33 @@ mod tests {
         assert!(monitor.page.is_some());
         press(&mut monitor, "q/mother");
         assert_eq!(monitor.list.rows.len(), 1);
+    }
+
+    #[test]
+    fn a_list_that_opens_at_a_past_moment_is_read() {
+        fn services() -> Option<Vec<Service>> {
+            Some(Vec::new())
+        }
+        let mut monitor = monitor(&Watch::default());
+        (monitor.sources.services, monitor.services) = (services, None);
+        monitor.observe(snapshot(1, Vec::new()));
+        monitor.observe(snapshot(2, Vec::new()));
+        press(&mut monitor, "[");
+        monitor.key(KeyEvent::from(KeyCode::F(5)));
+        assert!(!monitor.list.rows.is_empty(), "hardware is always the same");
+        monitor.key(KeyEvent::from(KeyCode::F(2)));
+        press(&mut monitor, "]");
+        assert!(!monitor.list.note.contains(report::NO_SERVICES));
+    }
+
+    #[test]
+    fn long_lines_of_a_page_are_wrapped() {
+        let mut monitor = monitor(&Watch::default());
+        let many = (1_001..=1_040).map(|pid| process(pid, "browser", 1.0));
+        monitor.observe(snapshot(1, many.collect()));
+        press(&mut monitor, "g\n");
+        let text = screen(&mut monitor, 80, 40);
+        assert!(text.contains("1001") && text.contains("1040"), "{text}");
     }
 
     #[test]

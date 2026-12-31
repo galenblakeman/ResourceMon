@@ -196,7 +196,10 @@ impl Controls {
                 Ok(None) => None,
                 Err(problem) => Some(tf!("The memory was not saved: {problem}", problem)),
             };
-            self.dialog = text.map(Dialog::Notice);
+            // Without a file nothing is told, and what is asked meanwhile stays.
+            if let Some(text) = text {
+                self.dialog = Some(Dialog::Notice(text));
+            }
         }
         if self.closing && self.suspended.is_empty() && !self.dumping.running() {
             ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -217,7 +220,7 @@ impl Controls {
         if modal.inner && !modal.should_close() {
             // A dialog that this one led to comes first.
             self.dialog.get_or_insert(dialog);
-        } else if !self.suspended.is_empty() {
+        } else if matches!(dialog, Dialog::Leave) || !self.suspended.is_empty() {
             self.closing = false;
         }
     }
@@ -400,4 +403,23 @@ fn dump(process: ProcessKey, path: &Path, whole: bool) -> Result<(), String> {
         let _ = fs::remove_file(&temporary);
     }
     written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cancelled_dump_leaves_the_question_about_closing_open() {
+        // No process has this ID, so nothing can be resumed by mistake.
+        let nobody = ProcessKey { pid: 1, started: 1 };
+        let mut controls = Controls::holding(nobody);
+        controls.dumping = Task::done(Ok(None));
+        assert!(!controls.may_close());
+        let ctx = Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| controls.show(ui.ctx()));
+        output.textures_delta.clear();
+        assert!(matches!(controls.dialog, Some(Dialog::Leave)));
+        assert!(controls.closing);
+    }
 }

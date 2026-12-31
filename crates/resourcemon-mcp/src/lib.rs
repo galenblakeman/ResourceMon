@@ -11,8 +11,8 @@ use std::{
 
 use live::{INTERVAL, Live};
 use resourcemon_core::{
-    Collector, Connections, Events, History, MAX_HISTORY_SAMPLES, ProcessKey, ProcessQuery,
-    SortKey, SystemSample, milliseconds,
+    Collector, Connections, Events, History, MAX_HISTORY_SAMPLES, ProcessQuery, SortKey,
+    SystemSample, milliseconds,
 };
 use resourcemon_monitor::{
     Devices, Monitoring, captures,
@@ -22,6 +22,7 @@ use resourcemon_monitor::{
     recent::{self, REMEMBERED, Sources, Watch},
     report::{self, MAX_FILTER, Page, UsageAsked, list},
     saved::{MAX_DETAIL, Saved},
+    settings::INTERVALS_MS,
 };
 use resourcemon_storage::{KEPT_DAYS, Recording, USAGE_DAYS};
 use rmcp::{
@@ -556,8 +557,10 @@ fn local(path: &str) -> Result<&Path, String> {
     }
 }
 
-fn connections() -> Result<Connections, String> {
-    resourcemon_collectors::connections().ok_or(report::NO_CONNECTIONS.into())
+async fn connections() -> Result<Connections, String> {
+    let read = tokio::task::spawn_blocking(resourcemon_collectors::connections).await;
+    read.map_err(|error| error.to_string())?
+        .ok_or(report::NO_CONNECTIONS.into())
 }
 
 /// Works until the client cancels its request, which would otherwise go on and save its file.
@@ -711,7 +714,7 @@ where
         }
         let live = self.live.snapshot().await?;
         let endpoints = asked.include_endpoints.unwrap_or(false);
-        let mut connections = connections()?;
+        let mut connections = connections().await?;
         if let Some(pid) = asked.pid {
             report::lifetime(list(&live), pid, asked.start_token.as_deref())?;
             connections.list.retain(|one| one.pid == Some(pid));
@@ -728,7 +731,7 @@ where
     async fn port(&self, asked: PortOwner) -> Result<Value, String> {
         let port = within("port", Some(asked.port), 1, 1..=u16::MAX)?;
         let live = self.live.snapshot().await?;
-        Ok(report::port(&connections()?, list(&live), port))
+        Ok(report::port(&connections().await?, list(&live), port))
     }
 
     async fn services(&self, asked: ListServices) -> Result<Value, String> {
@@ -809,20 +812,11 @@ where
             .transpose()?;
         let _permit = permit(&self.sampling)?;
         let first = self.live.snapshot().await?;
-        let key = match asked.pid {
-            Some(pid) => {
-                let found = list(&first).iter().find(|process| process.key.pid == pid);
-                let key = found.map(|process| process.key);
-                let token = asked.start_token.as_deref();
-                let same =
-                    |key: &ProcessKey| token.is_none_or(|token| token == key.started.to_string());
-                Some(
-                    key.filter(same)
-                        .ok_or("That process does not run any more.")?,
-                )
-            }
-            None => None,
-        };
+        let token = asked.start_token.as_deref();
+        let key = asked
+            .pid
+            .map(|pid| report::lifetime(list(&first), pid, token).map(|found| found.key))
+            .transpose()?;
         let mut process = Vec::new();
         let (_, range) = self
             .live
@@ -846,10 +840,10 @@ where
     /// The readings since a time: those that this server collected, and what the app saved where it has none.
     fn past(&self, from: SystemTime, now: SystemTime) -> Result<Past, String> {
         let settings = self.monitoring();
-        let interval = INTERVAL.max(Duration::from_millis(settings.interval_ms.into()));
+        let mut interval = INTERVAL.max(Duration::from_millis(settings.interval_ms.into()));
         let late = 2.5 * interval.as_secs_f64();
         let since = seconds_since(from, now);
-        let join = |samples: Vec<SystemSample>| {
+        let join = |samples: Vec<SystemSample>, interval| {
             let mut history = History::new(MAX_DETAIL);
             for sample in samples {
                 history.push(sample, interval);
@@ -858,14 +852,17 @@ where
         };
         let kept = |recent: &mut recent::Recent| recent.history.samples().cloned().collect();
         let mut own: Vec<SystemSample> = self.live.recent(kept);
-        // From here on their seconds count from the present, like those of saved samples.
-        if let Some(last) = own.last() {
-            let age = last.time.map_or(0.0, |time| seconds_since(time, now));
-            let shift = age - last.elapsed;
-            own.iter_mut().for_each(|sample| sample.elapsed += shift);
-        }
-        own.retain(|sample| sample.elapsed >= since);
-        let mut history = join(own.clone());
+        // From here on their seconds count from the present, like those of saved samples. Each has its own time, because
+        // the clock behind `elapsed` can stand still while the computer sleeps.
+        own.retain_mut(|sample| {
+            let Some(time) = sample.time else {
+                return false;
+            };
+            sample.elapsed = seconds_since(time, now);
+            sample.elapsed >= since
+        });
+        own.sort_by(|a, b| a.elapsed.total_cmp(&b.elapsed));
+        let mut history = join(own.clone(), interval);
         let whole = match &history.unbroken(since, 0.0)[..] {
             [part] => part[0].elapsed <= since + late && part[part.len() - 1].elapsed >= -late,
             _ => false,
@@ -886,7 +883,10 @@ where
                     };
                     own.extend(saved.samples().cloned());
                     own.sort_by(|a, b| a.elapsed.total_cmp(&b.elapsed));
-                    history = join(own);
+                    // The app may have read less often then than it does now.
+                    let slowest = Duration::from_millis(INTERVALS_MS[3].into());
+                    interval = interval.max(saved.spacing().min(slowest));
+                    history = join(own, interval);
                 }
                 Err(reason) => unsaved = Some(reason),
             }
@@ -1804,7 +1804,7 @@ mod tests {
         let split = end - Duration::from_secs(300);
         let peak_time = split - Duration::from_millis(217);
         let live_process = |pid, percent| ProcessSample {
-            key: ProcessKey { pid, started: 123 },
+            key: resourcemon_core::ProcessKey { pid, started: 123 },
             name: "compiler".into(),
             usage: resourcemon_core::Usage {
                 cpu: Some(percent),
@@ -2377,6 +2377,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn history_that_was_read_less_often_is_complete() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("settings.toml"), "keep_history = true").unwrap();
+        let now = SystemTime::now();
+        let samples = (0..120).rev().step_by(5).map(|ago| sample(ago, now, 10.0));
+        let storage = Storage::open(folder.path(), None, || {});
+        let header = Header {
+            interval_ms: 5_000,
+            ..Default::default()
+        };
+        storage.record(header, samples.collect());
+        // The answer comes after that is saved.
+        let saved = storage.trends("cpu_percent", 0);
+        saved.recv_timeout(Duration::from_secs(20)).unwrap();
+
+        let mut client = Client::new(folder.path()).await;
+        let asked = json!({ "seconds": 100 });
+        let whole = client.call("get_performance_history", asked).await.unwrap();
+        assert!(whole["coverage_percent"].as_f64() >= Some(90.0), "{whole}");
+    }
+
+    #[test]
+    fn readings_from_before_a_sleep_keep_their_time() {
+        let folder = tempfile::tempdir().unwrap();
+        let live = Live::new(|| Fake(0));
+        let server = Server::new(live, Some(folder.path().join("settings.toml")), None);
+        let now = SystemTime::now();
+        server.live.recent(|recent| {
+            for (elapsed, ago) in [(1.0, 300), (2.0, 1)] {
+                let mut sample = sample(ago, now, 10.0);
+                sample.elapsed = elapsed;
+                recent.history.push(sample, INTERVAL);
+            }
+        });
+        let from = now - Duration::from_secs(60);
+        let past = server.past(from, now).unwrap();
+        assert_eq!(past.history.samples().count(), 1);
+    }
+
+    #[tokio::test]
     async fn the_history_of_the_app_is_read_while_it_writes() {
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("settings.toml"), "keep_history = true").unwrap();
@@ -2476,7 +2516,7 @@ mod tests {
         assert!(note.contains("get_performance_history"), "{note}");
         let running = client.call("list_processes", json!({})).await.unwrap();
         let process = &running["processes"][0];
-        let key = ProcessKey {
+        let key = resourcemon_core::ProcessKey {
             pid: process["pid"].as_u64().unwrap() as u32,
             started: process["start_token"].as_str().unwrap().parse().unwrap(),
         };

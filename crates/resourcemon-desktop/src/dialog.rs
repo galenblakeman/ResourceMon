@@ -43,6 +43,14 @@ struct Opening {
     tries: u8,
 }
 
+/// Brings a window of the app to the front, if it is open.
+pub fn raise(ctx: &Context, id: ViewportId) {
+    // A minimized window does not take the focus.
+    for command in [ViewportCommand::Minimized(false), ViewportCommand::Focus] {
+        ctx.send_viewport_cmd_to(id, command);
+    }
+}
+
 /// Looks where the app is, for windows that open in this frame.
 pub fn follow(ctx: &Context, frame: &eframe::Frame, shown: bool, on_top: bool) {
     let monitor = frame

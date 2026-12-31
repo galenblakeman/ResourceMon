@@ -150,7 +150,16 @@ impl Request {
         }
         if q.starts_with("compare the last ")
             && q.contains(" with the previous ")
-            && !has(&[" and ", " or "])
+            && !memory
+            && !has(&[
+                " and ",
+                " or ",
+                "gpu",
+                "disk",
+                "drive",
+                "network",
+                "temperature",
+            ])
             && let Some((recent, older)) = q.split_once(" with the previous ")
             && let Some(seconds) = last_window(recent)
             && Some(seconds) == duration(older)
@@ -160,7 +169,20 @@ impl Request {
         }
         if cpu
             && !memory
-            && !has(&["gpu", "disk", "network", "process", " and ", " or "])
+            && !has(&[
+                "gpu",
+                "disk",
+                "network",
+                "process",
+                ".exe",
+                "temperature",
+                "core",
+                "clock",
+                "speed",
+                "power",
+                " and ",
+                " or ",
+            ])
             && let Some(seconds) = last_window(q)
         {
             if has(&["largest", "highest", "biggest", "maximum"])
@@ -206,6 +228,11 @@ impl Request {
             && !has(&[
                 " and ",
                 " or ",
+                // One program's.
+                " of ",
+                " by ",
+                " for ",
+                ".exe",
                 "why ",
                 " temperature",
                 "history",
@@ -221,7 +248,7 @@ impl Request {
             && q.contains("installed")
             && has(&["in use", "currently used", "being used"])
             && q.starts_with("how much")
-            && !has(&["cpu", "gpu", "swap", "disk", "process", "history"])
+            && !has(&["cpu", "gpu", "swap", "disk", "process", "history", " by "])
         {
             return Some(Self::Memory);
         }
@@ -378,7 +405,7 @@ pub(super) fn recorded_reply(readings: &[Reading]) -> String {
                 .collect::<Vec<_>>()
                 .join("\n"),
             "get_history_sample" | INVESTIGATION_PEAK => at_peak(&AtPeak::Sample, &value),
-            COMPARE => windows(&value),
+            COMPARE if value["metric"] == "cpu_percent" => windows(&value),
             "get_recorder_status" => [
                 stamp(&value["timestamp_utc"]),
                 row(
@@ -673,9 +700,14 @@ fn peak(value: &Value) -> String {
 }
 
 fn peak_identity(sample: &Value) -> Vec<String> {
+    let other = sample["metric"]
+        .as_str()
+        .is_some_and(|metric| metric != "cpu_percent");
+    // At the peak of something else, this is only what the processor did then.
+    let name = tr(if other { "CPU" } else { "Peak utilization" });
     vec![
         stamp(&sample["at_utc"]),
-        row(tr("Peak utilization"), &number(&sample["cpu_percent"], "%")),
+        row(name, &number(&sample["cpu_percent"], "%")),
         row(tr("Process"), &leader(&sample["cpu_process_leaders"][0])),
     ]
 }
@@ -824,6 +856,11 @@ mod tests {
             "Why is my current system-wide CPU high?",
             "Show the last hour of CPU usage and explain application crashes",
             "Read drive C: throughput right now and why is it slow?",
+            "Show a chart of CPU temperature for the last 30 minutes",
+            "What was the highest CPU temperature peak in the last 10 minutes?",
+            "Compare the last 5 minutes of memory use with the previous 5 minutes",
+            "What is the total CPU usage of Chrome right now?",
+            "How much of my installed RAM is being used by Chrome?",
         ] {
             assert!(Request::from_text(prompt).is_none(), "{prompt}");
         }
@@ -861,6 +898,24 @@ mod tests {
             serde_json::from_str::<Value>(&reply).unwrap(),
             json!({"pid":123,"cpu_percent":0,"total_gib":31.5,"available_gib":null})
         );
+    }
+
+    #[test]
+    fn readings_of_something_else_are_not_called_processor_use() {
+        let at = "2026-12-30T20:32:00Z";
+        let text = recorded_reply(&[
+            reading(
+                COMPARE,
+                json!({"metric":"network_receive","timestamp_utc":at,"earlier":{"average":5},"later":{"average":9}}),
+            ),
+            reading(
+                HISTORY,
+                json!({"peak_sample":{"metric":"memory_percent","at_utc":at,"cpu_percent":4}}),
+            ),
+        ]);
+        assert!(!text.contains("Change in average CPU"), "{text}");
+        assert!(!text.contains("Peak utilization"), "{text}");
+        assert!(text.contains("CPU · 4%"), "{text}");
     }
 
     #[test]

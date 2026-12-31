@@ -1075,6 +1075,7 @@
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "バックグラウンド サービスの変更はまだ適用されていません。「適用」または「元に戻す」を選択してください。",
   "The lists below the chart then have the whole width.": "グラフの下のリストは、幅いっぱいに表示されます。",
   "These changes are not applied yet. The service starts anew with them if it runs.": "これらの変更はまだ適用されていません。サービスが実行中の場合は、適用時に再起動します。",
+  "This model takes at most {most} tokens, which is too few for Ask AI. Choose another one.": "このモデルが扱えるのは最大 {most} トークンで、「AI に質問」には足りません。別のモデルを選んでください。",
   "This needs “Keep usage by program” in Preferences.": "これには、[設定] の「プログラムごとの使用状況を保持する」が必要です。",
   "Undo": "元に戻す",
   "Use this style for all gauges": "このスタイルをすべてのゲージに使用",

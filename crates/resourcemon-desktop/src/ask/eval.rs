@@ -499,7 +499,6 @@ fn ask(case: &Case, model: &str) -> Outcome {
             move || Scripted(200_000.0, many),
             settings.clone(),
             earlier(now, many),
-            false,
         );
         let result = start.unwrap().call(tool, &arguments).unwrap();
         let value = reading(&result);
@@ -759,7 +758,6 @@ fn every_case_can_be_answered() {
         || Scripted(0.0, false),
         Some(folder.path().join("x")),
         Vec::new(),
-        false,
     );
     let tools = tools.unwrap().list;
     for case in splits.iter().flatten() {
@@ -837,7 +835,7 @@ fn the_held_out_numbers_are_in_the_readings() {
         save(folder.path(), now, true);
         let settings = Some(folder.path().join("settings.toml"));
         let create = || Scripted(200_000.0, true);
-        let tools = Tools::start(create, settings, earlier(now, true), false);
+        let tools = Tools::start(create, settings, earlier(now, true));
         (now, tools.unwrap(), folder)
     };
     let minute = |time: SystemTime| milliseconds(time) / 60_000;

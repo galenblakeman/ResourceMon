@@ -44,7 +44,7 @@ pub use processes::{
 };
 pub use rates::RateTable;
 pub use reliability::{Event, EventKind, Events, Failure, LogState, Recurring};
-pub use rules::{Fired, MAX_PROGRAMS, Metric, Reading, Rule, Rules};
+pub use rules::{Fired, MAX_PROGRAMS, Metric, Reading, Rule, Rules, is_program};
 pub use sampler::{Collector, Sampler, SamplerStatus};
 pub use services::{
     EXITED, FAILED, RUNNING, STOPPED, Service, ServiceGroup, StartMode, service_groups,

@@ -214,7 +214,14 @@ impl<R: Read> Lines<R> {
         header.moment = header.moment.filter(|moment| moment.is_finite());
         header.interval_ms = header.interval_ms.clamp(100, 60_000);
         header.disks.truncate(MAX_DISKS);
-        let texts = [&mut header.reason, &mut header.resource];
+        let info = &mut header.info;
+        let texts = [
+            &mut header.reason,
+            &mut header.resource,
+            &mut info.os,
+            &mut info.architecture,
+            &mut info.cpu_model,
+        ];
         for text in texts.into_iter().chain(&mut header.disks) {
             *text = text.chars().take(MAX_NAME).collect();
         }
@@ -315,6 +322,11 @@ fn check(sample: &SystemSample) -> io::Result<usize> {
     names.extend(sample.apps.top.iter().map(|app| &*app.name));
     numbers.push(sample.stalled.map(f64::from));
     names.extend(sample.hung.iter().flatten().map(|name| &**name));
+    let processes = sample.apps.cpu_processes.as_deref().unwrap_or_default();
+    for process in processes {
+        numbers.push(Some(f64::from(process.percent)));
+        names.push(&process.name);
+    }
     let changes = sample.changes.iter();
     let changed = changes.flat_map(|all| [&all.started.named, &all.ended.named]);
     let before = names.len();
@@ -336,6 +348,7 @@ fn check(sample: &SystemSample) -> io::Result<usize> {
         sample.networks.len(),
         sample.gpus.len(),
         sample.apps.top.len(),
+        processes.len(),
     ];
     let count = numbers.len() + names.len();
     // Earlier runs have negative elapsed seconds, but never by more than some years.
@@ -374,7 +387,10 @@ impl Names {
         let changed = changes.flat_map(|all| [&mut all.started.named, &mut all.ended.named]);
         let changed = changed.flat_map(|named| named.iter_mut().map(|(name, _)| name));
         let hung = sample.hung.iter_mut().flatten();
+        let processes = sample.apps.cpu_processes.iter_mut().flatten();
+        let processes = processes.map(|process| &mut process.name);
         let others = zones.chain(board).chain(changed).chain(hung);
+        let others = others.chain(processes);
         for name in disks.chain(networks).chain(gpus).chain(apps).chain(others) {
             match self.0.get(&**name) {
                 Some(known) => *name = known.clone(),
@@ -567,6 +583,42 @@ pub mod tests {
         // A file from before does not know it, which is not the same as that nothing changed.
         let read = Recording::read(&*written(&[sample(1.0)])).unwrap();
         assert_eq!(read.samples[0].changes, None);
+    }
+
+    #[test]
+    fn single_processes_are_checked_and_share_their_names() {
+        let with = |name: &str, count: usize| {
+            let mut sample = sample(1.0);
+            let busy = Apps::new(&[ProcessSample {
+                name: name.into(),
+                usage: Usage {
+                    cpu: Some(5.0),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }]);
+            let process = busy.cpu_processes.unwrap()[0].clone();
+            sample.apps.cpu_processes = Some(vec![process; count].into());
+            sample
+        };
+        let mut later = with("busy.exe", 1);
+        later.elapsed = 2.0;
+        let read = Recording::read(&*written(&[with("busy.exe", 1), later])).unwrap();
+        let names = [0, 1].map(|at| &read.samples[at].apps.cpu_processes.as_ref().unwrap()[0].name);
+        assert!(Arc::ptr_eq(names[0], names[1]), "shared");
+        let long = "x".repeat(MAX_NAME + 1);
+        assert!(problem(&written(&[with(&long, 1)])).contains("impossible"));
+        assert!(problem(&written(&[with("", MAX_ENTRIES + 1)])).contains("impossible"));
+    }
+
+    #[test]
+    fn long_texts_of_a_computer_are_cut() {
+        let mut header = Header::default();
+        header.info.os = "x".repeat(5_000);
+        let mut bytes = Vec::new();
+        header.write(&mut bytes, []).unwrap();
+        let read = Recording::read(&*bytes).unwrap();
+        assert_eq!(read.header.info.os.len(), MAX_NAME);
     }
 
     #[test]

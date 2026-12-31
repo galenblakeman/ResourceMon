@@ -1075,6 +1075,7 @@
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "后台服务的更改尚未应用。请选择“应用”或“撤消”。",
   "The lists below the chart then have the whole width.": "此时图表下方的列表会占满整个宽度。",
   "These changes are not applied yet. The service starts anew with them if it runs.": "这些更改尚未应用。如果服务正在运行，应用时会重新启动。",
+  "This model takes at most {most} tokens, which is too few for Ask AI. Choose another one.": "此模型最多支持 {most} 个 token，不足以用于“询问 AI”。请选择其他模型。",
   "This needs “Keep usage by program” in Preferences.": "这需要在设置中启用“保留按程序使用情况”。",
   "Undo": "撤消",
   "Use this style for all gauges": "将此样式用于所有仪表",

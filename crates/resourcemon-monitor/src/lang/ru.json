@@ -1075,6 +1075,7 @@
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "Изменения фоновой службы ещё не применены. Выберите «Применить» или «Отменить изменения».",
   "The lists below the chart then have the whole width.": "Тогда списки под графиком занимают всю ширину.",
   "These changes are not applied yet. The service starts anew with them if it runs.": "Эти изменения ещё не применены. Если служба работает, она перезапустится с ними.",
+  "This model takes at most {most} tokens, which is too few for Ask AI. Choose another one.": "Эта модель принимает не более {most} токенов. Для «Спросить ИИ» этого мало. Выберите другую.",
   "This needs “Keep usage by program” in Preferences.": "Для этого включите в настройках «Хранить использование по программам».",
   "Undo": "Отменить изменения",
   "Use this style for all gauges": "Использовать этот стиль для всех индикаторов",

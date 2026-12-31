@@ -1075,6 +1075,7 @@
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "Die Änderungen am Hintergrunddienst sind noch nicht angewendet. Wählen Sie „Anwenden“ oder „Rückgängig“.",
   "The lists below the chart then have the whole width.": "Die Listen unter dem Diagramm haben dann die ganze Breite.",
   "These changes are not applied yet. The service starts anew with them if it runs.": "Diese Änderungen sind noch nicht angewendet. Der Dienst startet damit neu, wenn er läuft.",
+  "This model takes at most {most} tokens, which is too few for Ask AI. Choose another one.": "Dieses Modell fasst höchstens {most} Token. Das ist zu wenig für „KI fragen“. Wählen Sie ein anderes.",
   "This needs “Keep usage by program” in Preferences.": "Dafür muss in den Einstellungen „Nutzung nach Programm aufbewahren“ aktiviert sein.",
   "Undo": "Rückgängig",
   "Use this style for all gauges": "Diesen Stil für alle Anzeigen verwenden",

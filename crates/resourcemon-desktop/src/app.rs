@@ -132,6 +132,7 @@ pub struct App {
     tests: Option<TestsWindow>,
     pub ask: AskPanel,
     pub log: Log,
+    finder: log::Finder,
     /// Whether there is room for the log beside the dashboard.
     pub log_fits: bool,
     /// Where it is in this frame, if it shows.
@@ -235,6 +236,7 @@ impl App {
             tests: None,
             ask: AskPanel::new(store.path().filter(|_| !store.is_taken())),
             log: Log::default(),
+            finder: log::Finder::default(),
             log_fits: true,
             log_place: None,
             guide: Guide::default(),
@@ -611,6 +613,13 @@ impl App {
         keeper.restore(&mut readings.history, interval);
         if let Some((events, started)) = keeper.logged() {
             log.restore(events, started, captures.folder.as_deref());
+        }
+        // Events of earlier runs tell of incidents too.
+        if received && settings.log && !keeper.is_reading_events() {
+            let (folder, rules) = (captures.folder.as_deref(), settings.log_options.rules);
+            if let Some((folder, latest)) = folder.zip(readings.history.latest()) {
+                self.finder.look(ctx, log, folder, latest, rules);
+            }
         }
         if received {
             if let Some(storage) = keeper.storage() {
@@ -1555,6 +1564,7 @@ impl App {
             return;
         };
         history.can_ask = self.can_ask();
+        history.can_log = self.log_fits && !self.store.settings.compact;
         let mut tour = self.tour.take();
         let inside = tour.as_mut().filter(|tour| tour.in_history);
         let open = history.show(ctx, &self.around_history(), inside);
@@ -1565,6 +1575,11 @@ impl App {
         self.tour = tour;
         if let Some(question) = history.asked.take() {
             self.ask.suggest(question);
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
+        }
+        if let Some((incident, latest)) = history.logged.take().zip(self.readings.latest()) {
+            self.log.reveal(incident, latest);
+            self.store.settings.log = true;
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
         }
         self.store.settings.trend_days = history.trend_days();
@@ -7408,6 +7423,54 @@ mod tests {
         incident.get_by_label_contains("(saved)").click();
         incident.run_steps(3);
         assert!(incident.state().history.is_some());
+    }
+
+    #[test]
+    fn the_log_and_saved_incidents_lead_to_each_other() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(Some(folder.path().join("settings.toml")));
+        store.settings.log = true;
+        let mut harness = harness_in(store, vec![full(0.0, vec![])]);
+        harness.run_steps(3);
+        fill(&mut harness);
+        let app = harness.state_mut();
+        let path = app.captures.folder.clone().unwrap().join("a.rmincident");
+        let samples: Vec<SystemSample> = app.readings.history.samples().cloned().collect();
+        let header = resourcemon_storage::Header {
+            saved: samples[3].time,
+            reason: "Test reason".into(),
+            ..Default::default()
+        };
+        // As another program does it.
+        header.save(&path, &samples).unwrap();
+        let latest = samples.last().unwrap();
+        const LINE: &str = "Test reason, Open incident";
+        let ctx = harness.ctx.clone();
+        for _ in 0..500 {
+            let app = harness.state_mut();
+            let folder = path.parent().unwrap();
+            app.finder.look(&ctx, &mut app.log, folder, latest, true);
+            harness.run_steps(1);
+            if harness.query_by_label_contains(LINE).is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        harness.get_by_label_contains(LINE).click();
+        wait(&mut harness, |app| {
+            app.query_by_label_contains("a.rmincident: Test reason")
+                .is_some()
+        });
+
+        harness.state_mut().store.settings.log = false;
+        harness.get_by_label("Saved incidents").click();
+        wait(&mut harness, |app| {
+            app.query_by_label("Show in log").is_some()
+        });
+        harness.get_by_label("Show in log").click();
+        harness.run_steps(4);
+        assert!(harness.state().store.settings.log);
+        assert!(harness.get_by_label_contains(LINE).is_focused());
     }
 
     /// Two minutes of readings, which the log hears of too.

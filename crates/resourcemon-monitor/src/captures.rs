@@ -1,7 +1,7 @@
 //! Automatic captures and alerts: what the rules fire, and the incident files that come of it.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     fs, io,
     path::{Path, PathBuf},
     process,
@@ -46,8 +46,8 @@ const NOTES: usize = 10;
 pub enum Outcome {
     /// Only a notification.
     Alert,
-    /// Still recording what follows, or writing.
-    Waiting,
+    /// Still recording what follows, or writing. The file will be there.
+    Waiting(PathBuf),
     Saved(PathBuf),
     Failed(String),
 }
@@ -186,6 +186,8 @@ impl Captures {
                 let prefix = if self.on_request { WATCHED } else { AUTOMATIC };
                 // Another program can notice the same in the same second.
                 let name = format!("{prefix}{stamp}-{}-{number}.{EXTENSION}", process::id());
+                let path = folder.join(name);
+                outcome = Outcome::Waiting(path.clone());
                 self.pending.push(Pending {
                     number,
                     header: Header {
@@ -199,11 +201,10 @@ impl Captures {
                         info: info.clone(),
                         events: None,
                     },
-                    path: folder.join(name),
+                    path,
                     from: fired.peak_at - BEFORE,
                     until: sample.elapsed + AFTER,
                 });
-                outcome = Outcome::Waiting;
             }
             if fired.rule.alert_only || settings.notify {
                 announced.push(text.clone());
@@ -335,14 +336,16 @@ pub fn files(folder: &Path) -> io::Result<Vec<(SystemTime, PathBuf)>> {
     Ok(files)
 }
 
+/// Whether a rule of the app saved this file.
+pub fn is_automatic(path: &Path) -> bool {
+    let name = path.file_name().and_then(|name| name.to_str());
+    name.is_some_and(|name| name.starts_with(AUTOMATIC))
+}
+
 fn forget_old(folder: &Path, kept: usize) -> io::Result<()> {
-    let automatic = |path: &Path| {
-        let name = path.file_name().and_then(|name| name.to_str());
-        name.is_some_and(|name| name.starts_with(AUTOMATIC))
-    };
     let files = files(folder)?.into_iter();
     let mut result = Ok(());
-    for (_, path) in files.filter(|(_, path)| automatic(path)).skip(kept) {
+    for (_, path) in files.filter(|(_, path)| is_automatic(path)).skip(kept) {
         // One that cannot be deleted does not keep the others.
         match fs::remove_file(path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => result = Err(error),
@@ -353,6 +356,7 @@ fn forget_old(folder: &Path, kept: usize) -> io::Result<()> {
 }
 
 /// One file in the list of saved incidents.
+#[derive(Clone)]
 pub struct Incident {
     pub path: PathBuf,
     pub time: SystemTime,
@@ -417,7 +421,22 @@ pub fn import(file: &Path, folder: &Path) -> Result<PathBuf, String> {
 /// What the newest incident files are about, `most` of them. Files that cannot be read are left out.
 pub fn list(folder: &Path, most: usize) -> Result<Vec<Incident>, String> {
     let files = files(folder).map_err(|error| error.to_string())?;
-    let incidents = files.into_iter().take(most).filter_map(|(time, path)| {
+    Ok(about(files.into_iter().take(most)))
+}
+
+/// All incident files in a folder, and what those of the newest are about that are not `known`, newest first.
+pub fn look(
+    folder: &Path,
+    known: &HashSet<PathBuf>,
+) -> Result<(HashSet<PathBuf>, Vec<Incident>), String> {
+    let files = files(folder).map_err(|error| error.to_string())?;
+    let all = files.iter().map(|(_, path)| path.clone()).collect();
+    let newest = files.into_iter().take(KEPT);
+    Ok((all, about(newest.filter(|(_, path)| !known.contains(path)))))
+}
+
+fn about(files: impl Iterator<Item = (SystemTime, PathBuf)>) -> Vec<Incident> {
+    let incidents = files.filter_map(|(time, path)| {
         let header = Header::open(&path)
             .inspect_err(|error| tracing::warn!("{}: {error}", path.display()))
             .ok()?;
@@ -430,7 +449,7 @@ pub fn list(folder: &Path, most: usize) -> Result<Vec<Incident>, String> {
     let mut incidents: Vec<Incident> = incidents.collect();
     // Copied files have the wrong date, and what is inside is right.
     incidents.sort_by_key(|incident| std::cmp::Reverse(incident.time));
-    Ok(incidents)
+    incidents
 }
 
 /// What an incident is about, its readings, and the devices to show.
@@ -822,6 +841,13 @@ mod tests {
         let incidents = list(captures.folder.as_ref().unwrap(), KEPT).unwrap();
         assert_eq!(incidents.len(), 1);
         assert!(incidents[0].reason.starts_with("CPU above 90% for 10 s"));
+        // Whoever knows a file reads only the others.
+        let folder = captures.folder.as_ref().unwrap();
+        let (all, new) = look(folder, &HashSet::new()).unwrap();
+        assert_eq!((all.len(), new.len()), (1, 1));
+        assert!(is_automatic(&new[0].path));
+        let (all, new) = look(folder, &all).unwrap();
+        assert_eq!((all.len(), new.len()), (1, 0));
         let recording = Recording::open(&incidents[0].path).unwrap();
         assert_eq!(recording.header.moment, Some(60.0));
         assert!(recording.header.events.is_some());

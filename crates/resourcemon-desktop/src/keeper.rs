@@ -126,6 +126,11 @@ impl Keeper {
         }
     }
 
+    /// Whether events of earlier runs are still being read.
+    pub fn is_reading_events(&self) -> bool {
+        self.logged.is_some()
+    }
+
     #[cfg(all(test, windows))]
     pub fn asks(&self) -> bool {
         self.prober.is_some()

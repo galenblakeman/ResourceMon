@@ -198,14 +198,21 @@ impl Facts {
             kind = Kind::Other;
         }
         // Times in readings begin with a date.
-        for (_, number) in numbers(&plain(&text.replace('T', " "))) {
+        let text = plain(&text.replace('T', " "));
+        for (end, number) in numbers(&text) {
             if number.contains(':') {
                 self.clocks.push(number.into());
                 continue;
             }
             self.written.push(number.into());
-            self.amounts
-                .extend(number.parse().map(|value| Fact { value, kind }));
+            // The 24 hours of a question are not 24%.
+            let unit = unit(text[end..].trim_start()).filter(|_| !is_reading);
+            let (kind, scale) = unit.map_or((kind, 1.0), |(kind, scales)| (kind, scales[0]));
+            let value = number.replace(',', "").parse::<f64>();
+            self.amounts.extend(value.map(|value| Fact {
+                value: value * scale,
+                kind,
+            }));
         }
     }
 
@@ -386,7 +393,12 @@ impl Facts {
             list.iter().enumerate().any(|(index, a)| {
                 list[..index].iter().any(|b| {
                     let (some, others) = (self.exact(a), self.exact(b));
-                    a.goes_with(b)
+                    // As in 14,880 seconds (14,400 from one and 480 from the other), which is 3.2%.
+                    let is_share = one.kind == Kind::Percent
+                        && a.kind != b.kind
+                        && [a.kind, b.kind].contains(&Kind::Any)
+                        && a.part == b.part;
+                    (a.goes_with(b) || is_share)
                         && some
                             .iter()
                             .any(|a_| others.iter().any(|b_| found(*a_, *b_, a.kind)))
@@ -884,7 +896,11 @@ mod tests {
         });
         let lost = json!({ "replies_and_timeouts": 1_440, "timeouts": 36, "replies": 1_404 });
         let disk = json!({ "read_bytes_per_second": 84e6, "write_bytes_per_second": 12e6 });
-        let readings = [compared, lost, disk];
+        let used = json!({ "programs": [
+            { "name": "render.exe", "gpu_seconds": 14_400 },
+            { "name": "chat.exe", "gpu_seconds": 480 },
+        ] });
+        let readings = [compared, lost, disk, used];
         for right in [
             "It rose from 17.3% to 31%, by 13.7 points.",
             "It rose from 17% to 31.0%, about 14 percentage points or 79% more.",
@@ -893,6 +909,7 @@ mod tests {
             "2.5% of the answers were lost, and 97.5% arrived.",
             "D: moves 96 MB/s in all.",
             "The peak fell by 47.5 points.",
+            "chat.exe had 480 seconds of 14,880.0 seconds (14,400 from render.exe and 480 from chat.exe), so 3.23%.",
         ] {
             assert_eq!(check(right, &readings), [""; 0], "{right}");
         }
@@ -900,6 +917,10 @@ mod tests {
             ("It rose from 17.3% to 31%, by 15.7 points.", "15.7"),
             ("36 timeouts of 1,440 answers, so 3.6%.", "3.6"),
             ("D: moves 72.5 MB/s in all.", "72.5"),
+            (
+                "chat.exe had 480 seconds of 14,880.0 seconds (14,400 from render.exe and 480 from chat.exe), so 24.0%.",
+                "24.0",
+            ),
         ] {
             assert_eq!(check(wrong, &readings), [number], "{wrong}");
         }

@@ -84,12 +84,13 @@ struct Wanted {
 }
 
 const DEVELOPMENT: &str = "development";
-const SPLITS: [(&str, &str); 5] = [
+const SPLITS: [(&str, &str); 6] = [
     (DEVELOPMENT, include_str!("eval/development.json")),
     ("held-out", include_str!("eval/held-out.json")),
     (NUMBERS, include_str!("eval/numbers.json")),
     (FOLLOW_UPS, include_str!("eval/follow-ups.json")),
     (MORE_FOLLOW_UPS, include_str!("eval/follow-ups-2.json")),
+    (MIXED, include_str!("eval/mixed.json")),
 ];
 /// Held out too, and mostly about totals, differences and percentages.
 const NUMBERS: &str = "numbers";
@@ -97,14 +98,16 @@ const NUMBERS: &str = "numbers";
 const FOLLOW_UPS: &str = "follow-ups";
 /// Written after the first ones had shaped a change, with more about rates.
 const MORE_FOLLOW_UPS: &str = "follow-ups-2";
+/// The mix of `NUMBERS` in other words, written after the follow-ups had shaped the number check.
+const MIXED: &str = "mixed";
 
 fn cases(split: &str) -> Vec<Case> {
     let found = SPLITS.iter().find(|(name, _)| *name == split);
     let (_, text) = found.unwrap_or_else(|| panic!("there is no split {split}"));
     let mut cases: Vec<Case> = serde_json::from_str(text).unwrap();
-    cases
-        .iter_mut()
-        .for_each(|case| case.many = [NUMBERS, FOLLOW_UPS, MORE_FOLLOW_UPS].contains(&split));
+    cases.iter_mut().for_each(|case| {
+        case.many = [NUMBERS, FOLLOW_UPS, MORE_FOLLOW_UPS, MIXED].contains(&split)
+    });
     cases
 }
 
@@ -835,7 +838,7 @@ fn the_held_out_numbers_are_in_the_readings() {
     let create = || Scripted(200_000.0, true);
     let mut tools = Tools::start(create, settings, earlier(now, true), false).unwrap();
     let mut problems = Vec::new();
-    for case in [NUMBERS, FOLLOW_UPS, MORE_FOLLOW_UPS]
+    for case in [NUMBERS, FOLLOW_UPS, MORE_FOLLOW_UPS, MIXED]
         .iter()
         .flat_map(|split| cases(split))
     {

@@ -15,6 +15,8 @@ const GIB: f64 = 1_073_741_824.0;
 const TIB: f64 = 1_099_511_627_776.0;
 /// How many amounts before and after a number can be what it was worked out from, other than for a sum.
 const NEAR: usize = 3;
+/// A minute, an hour and a day.
+const UNITS: [f64; 3] = [60.0, 3_600.0, 86_400.0];
 
 /// What an amount measures. Percentages are never bytes, but many fields and most words do not say.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,6 +46,8 @@ struct Facts {
     clocks: Vec<String>,
     /// Seconds since 1970.
     moments: Vec<f64>,
+    /// The spans of time that the chat names, in seconds.
+    spans: Vec<f64>,
     /// What belongs together in the readings, worked out.
     totals: Vec<Fact>,
     /// What the rows with one name have together: the name, the field, the amount, and how many rows.
@@ -164,7 +168,8 @@ fn unsourced_after(answer: &str, words: &str, earlier: &[&str], readings: &[Valu
             let after: Vec<&Stated> = (index + 1..stated.len()).filter_map(sourced).collect();
             !known[index]
                 && (facts.explains(one, &before, &after)
-                    || facts.follows(one, &earlier, &before, &after))
+                    || facts.follows(one, &earlier, &before, &after)
+                    || facts.paces(one, &earlier, &before, &after))
         });
         match next {
             Some(index) => known[index] = true,
@@ -237,6 +242,9 @@ impl Facts {
             let unit = unit(text[end..].trim_start()).filter(|_| !is_reading);
             let (kind, scale) = unit.map_or((kind, 1.0), |(kind, scales)| (kind, scales[0]));
             let value = number.replace(',', "").parse::<f64>();
+            if kind == Kind::Seconds {
+                self.spans.extend(value.iter().map(|value| value * scale));
+            }
             self.amounts.extend(value.map(|value| Fact {
                 value: value * scale,
                 kind,
@@ -501,6 +509,35 @@ impl Facts {
         })
     }
 
+    /// Whether a number is what bytes per second make in a minute, hour or day, or what a total is for each of them.
+    fn paces(
+        &self,
+        one: &Stated,
+        earlier: &[Vec<Stated>],
+        before: &[&Stated],
+        after: &[&Stated],
+    ) -> bool {
+        let is = |value: f64| {
+            one.is(Fact {
+                value,
+                kind: one.kind,
+            })
+        };
+        let beside = before.iter().take(NEAR).chain(after.iter().take(NEAR));
+        let mut amounts = earlier.iter().flatten().chain(beside.copied());
+        [Kind::Bytes, Kind::Seconds].contains(&one.kind)
+            && amounts.any(|a| {
+                a.kind == one.kind
+                    && self.exact(a).iter().any(|amount| {
+                        UNITS.iter().any(|unit| {
+                            let mut spans = self.spans.iter().filter(|span| *span > unit);
+                            (one.kind == Kind::Bytes && is(amount * unit))
+                                || spans.any(|span| is(amount * unit / span))
+                        })
+                    })
+            })
+    }
+
     /// Whether a number is the sum, difference, share or multiple of two amounts, or how long one lasts at the rate of the other.
     fn is_of_two(&self, one: &Stated, a: &Stated, b: &Stated) -> bool {
         let is = |value: f64, kind| one.is(Fact { value, kind });
@@ -631,15 +668,16 @@ impl Stated {
     }
 }
 
-/// Whether a number is how long some bytes take at a rate, which is in bytes too.
-fn is_duration(one: &Stated, other: &Stated, seconds: f64) -> bool {
+/// Whether a number is how long some bytes take at so many for each second, minute, hour or day.
+fn is_duration(one: &Stated, other: &Stated, times: f64) -> bool {
     let kind = Kind::Seconds;
-    one.kind == kind
-        && other.kind == Kind::Bytes
-        && one.is(Fact {
-            value: seconds,
+    let is = |unit: &f64| {
+        one.is(Fact {
+            value: times * unit,
             kind,
         })
+    };
+    one.kind == kind && other.kind == Kind::Bytes && (is(&1.0) || UNITS.iter().any(is))
 }
 
 /// What the name of a field or a metric says about its unit.
@@ -1002,6 +1040,8 @@ mod tests {
         let cpu = ["The CPU is at 23.4%.", "render.exe uses 14.2% of it."];
         let lost = ["33 answers timed out.", "Out of 1,428."];
         let disk = ["There are 96.0 GiB free.", "It is written to at 12 MB/s."];
+        let read = ["D: is read at 84 MB/s."];
+        let day = ["chat.exe received 1.162 GiB in the last 24 hours."];
         for (right, earlier) in [
             ("It is 25 °C cooler now.", &hot[..]),
             ("Together 5.5 GiB.", &used[..2]),
@@ -1009,6 +1049,9 @@ mod tests {
             ("That leaves 9.2%.", &cpu),
             ("That is 2.31%.", &lost),
             ("Full in 2.39 hours.", &disk),
+            ("That is 4.69 GiB per minute.", &read),
+            ("That is 0.048 GiB per hour.", &day),
+            ("At 5 GiB a day it lasts 19.2 days.", &disk[..1]),
         ] {
             assert_eq!(ask(right, earlier), [""; 0], "{right}");
         }
@@ -1023,6 +1066,9 @@ mod tests {
             ("That leaves 11.2%.", &cpu, "11.2"),
             ("That is 3.31%.", &lost, "3.31"),
             ("Full in 77.5 hours.", &disk, "77.5"),
+            ("That is 4.92 GiB per minute.", &read, "4.92"),
+            ("That is 0.068 GiB per hour.", &day, "0.068"),
+            ("Full in 151 days.", &disk, "151"),
         ] {
             assert_eq!(ask(wrong, earlier), [number], "{wrong}");
         }

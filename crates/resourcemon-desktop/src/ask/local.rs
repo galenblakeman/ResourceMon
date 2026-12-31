@@ -32,8 +32,9 @@ const ADVANCED: [&str; 6] = [
 const METRICS: &str = "cpu_percent, cpu_temperature_celsius, cpu_limited_percent, memory_used_percent, \
     memory_committed_percent, memory_paging_reads_per_second, gpu_percent, gpu_temperature_celsius, gpu_hot_percent, \
     disk_active_percent, disk_read_bytes_per_second, disk_write_bytes_per_second, disk_response_milliseconds, \
-    disk_temperature_celsius, the same for the second disk with secondary_ in front, network_receive_bytes_per_second \
-    and network_send_bytes_per_second";
+    disk_temperature_celsius, secondary_disk_active_percent and so on for the second disk, network_receive_bytes_per_second \
+    and network_send_bytes_per_second. For a named drive ask for the disk_ and the \
+    secondary_disk_ metric, and use the one whose peak_device is that drive";
 
 /// What a question says about the time that it is about. Every question gets the same tools, whatever its words and
 /// language: a list of words once hid the right tool from every fourth question. It also stays in the model's cache.
@@ -222,6 +223,18 @@ fn normalize(
         }
         let expected = seconds.filter(|s| *s % 60 == 0).map(|s| s / 60);
         window(args, "minutes", expected, 10_080)?;
+        let minutes = args.get("minutes").and_then(Value::as_u64);
+        let until_now = args.get("end_utc").is_none_or(Value::is_null);
+        // TRENDS stays open, for a time that has only averages.
+        if name == SUMMARY
+            && until_now
+            && let Some(minutes @ 1..=15) = minutes
+        {
+            return Err(format!(
+                "Averages of minutes are too coarse for this. Call {RECENT} with seconds={} and overview=true.",
+                minutes * 60
+            ));
+        }
     }
     if name == RECENT {
         if seconds.is_some_and(|s| s > 900) {
@@ -348,6 +361,21 @@ mod tests {
         );
         call.name = RECENT.into();
         assert!(validate(&mut call, &offered, Some(&local)).is_err());
+    }
+
+    #[test]
+    fn the_last_minutes_are_read_by_the_second() {
+        let offered = slim(vec![tool(SUMMARY), tool(TRENDS)]);
+        let mut call = Call {
+            id: String::new(),
+            name: SUMMARY.into(),
+            arguments: Some(json!({ "metric": "cpu", "minutes": 8 })),
+        };
+        let local = Local::new("");
+        let problem = validate(&mut call, &offered, Some(&local)).unwrap_err();
+        assert!(problem.contains("seconds=480"), "{problem}");
+        call.name = TRENDS.into();
+        validate(&mut call, &offered, Some(&local)).unwrap();
     }
 
     #[test]

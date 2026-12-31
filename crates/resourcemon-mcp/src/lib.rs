@@ -309,7 +309,8 @@ struct ResourceTrends {
 #[schemars(crate = "schemars")]
 #[serde(deny_unknown_fields)]
 struct TrendSummary {
-    /// 1 to 36 different metrics, as in get_detailed_history
+    /// 1 to 36 different metrics, as in get_detailed_history. disk_ is the first disk and secondary_disk_ the
+    /// second: for a named drive ask for both, and use the one whose peak_device is that drive
     metrics: Vec<String>,
     /// 1 to 10080 minutes, default 1440. Use minutes or hours.
     minutes: Option<i64>,
@@ -1296,7 +1297,14 @@ where
             Ok(report::trend_summary(measure, &trends, range))
         });
         let metrics: Vec<Value> = metrics.collect::<Result<_, String>>()?;
-        Ok(report::now(json!({ "metrics": metrics })))
+        let mut value = json!({ "metrics": metrics });
+        if range.1 - range.0 <= 15 && asked.end_utc.is_none() {
+            value["note"] = json!(
+                "These are averages of whole minutes, and the newest can be missing. For this time \
+                 get_performance_history has every second, and the exact peak with overview=true."
+            );
+        }
+        Ok(report::now(value))
     }
 
     fn network_reliability(&self, asked: &NetworkReliability) -> Result<Value, String> {
@@ -1431,9 +1439,9 @@ where
         reply(self.usage(asked.0).await)
     }
 
-    /// What each program used in the last hours or on past days, up to 35, while the app ran: processor time, graphics
-    /// time, disk and network traffic. For which program used most over time. cpu_seconds are of one logical processor.
-    /// The hours are whole, so a range can begin and end up to an hour off.
+    /// What programs used in the last hours or on past days, up to 35, while the app ran: processor time, graphics
+    /// time, disk and network traffic, such as what one downloaded today. For which program used most over time.
+    /// cpu_seconds are of one logical processor. The hours are whole, so a range can begin and end up to an hour off.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_usage_history(&self, asked: Parameters<UsageHistory>) -> CallToolResult {
         reply(self.usage_history(asked.0))
@@ -1600,8 +1608,9 @@ where
         reply(self.trends(&asked.0))
     }
 
-    /// Average, peak with its time, and coverage of one or more metrics over up to seven days. For how high, hot, fast
-    /// or busy something got in the last hours. Does not know programs.
+    /// Average, peak with its time, and coverage of one or more metrics over up to seven days, from one-minute
+    /// averages. For how high, hot, fast or busy something got in the last hours. For 15 minutes or less use
+    /// get_performance_history instead. Does not know programs.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_resource_trend_summary(&self, asked: Parameters<TrendSummary>) -> CallToolResult {
         reply(self.summary(&asked.0))
@@ -2427,6 +2436,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(both["metrics"][1]["average"], Value::Null);
+        assert!(both["note"].is_null());
+        let short = json!({ "metrics": ["cpu"], "minutes": 8 });
+        let short = client.call("get_resource_trend_summary", short).await;
+        let note = short.unwrap()["note"].to_string();
+        assert!(note.contains("get_performance_history"), "{note}");
         let running = client.call("list_processes", json!({})).await.unwrap();
         let process = &running["processes"][0];
         let key = ProcessKey {

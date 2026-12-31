@@ -612,7 +612,13 @@ pub(super) fn asked(question: &str, now: SystemTime, known: Option<&Evidence>) -
         let known = local_times(&known);
         format!("\n[Earlier measurement evidence: {known}]")
     });
-    json!({ "role": "user", "content": format!("[Local time {local}]{known}\n\n{question}") })
+    // Small models forget this instruction unless it is beside the question.
+    let bare = if question.to_lowercase().contains("json") {
+        "\n\n[If only JSON is wanted, the answer begins with { or [ and has no code fence.]"
+    } else {
+        ""
+    };
+    json!({ "role": "user", "content": format!("[Local time {local}]{known}\n\n{question}{bare}") })
 }
 
 /// Small models convert times wrongly, so they get them in local time.

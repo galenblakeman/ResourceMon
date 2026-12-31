@@ -611,6 +611,7 @@ pub fn usage(
             "io_bytes": number(used.io.map(f64::round)),
             "received_bytes": number(used.received.map(f64::round)),
             "sent_bytes": number(used.sent.map(f64::round)),
+            "received_and_sent_gib": gibibytes(used.network().map(|bytes| bytes as u64)),
             "gpu_seconds": number(used.gpu),
             "processes": used.processes,
             "running": running,
@@ -990,6 +991,8 @@ pub fn history(
         "program_scope": "Executable groups. Started and ended are process events, not measurements of their CPU usage.",
         "first_utc": utc(samples().next().and_then(|sample| sample.time)),
         "last_utc": utc(samples().last().and_then(|sample| sample.time)),
+        "first_value": number(samples().next().and_then(reading)),
+        "last_value": number(samples().last().and_then(reading)),
         "average": number(Some(average)),
         "peak": number(peak.map(|(_, value)| value)),
         "peak_utc": utc(peak.and_then(|(sample, _)| sample.time)),
@@ -1023,6 +1026,7 @@ fn address_answers<'a>(samples: impl Iterator<Item = &'a SystemSample>) -> Value
 fn target_answers(number_of: Option<usize>, sum: &Probes) -> Value {
     json!({
         "target": number_of,
+        "replies_and_timeouts": sum.replies + sum.timeouts,
         "replies": sum.replies,
         "timeouts": sum.timeouts,
         "unavailable": sum.unavailable,
@@ -1169,6 +1173,28 @@ pub fn trend_summary(measure: usize, trends: &[Trend], (from, to): (i64, i64)) -
     value["metric"] = json!(MEASURES[measure].0);
     value["from_utc"] = minute(from);
     value["to_utc"] = minute(to);
+    value["first_utc"] = all
+        .first()
+        .map_or(Value::Null, |trend| minute(trend.minute));
+    value["last_utc"] = all
+        .last()
+        .map_or(Value::Null, |trend| minute(trend.minute + 1));
+    let metric = MEASURES[measure].0;
+    let note = match all.first() {
+        None => Some("No readings in that time. That is unknown, not zero.".into()),
+        Some(first) if first.minute - from > 1 + (to - from) / 20 => Some(format!(
+            "There are readings only of the last {} minutes of this time. What came before is unknown.",
+            to - first.minute
+        )),
+        Some(_) => None,
+    };
+    let disk = metric.starts_with("disk_").then(|| {
+        format!("This is only the first disk of the app. The second is secondary_{metric}.")
+    });
+    let notes: Vec<String> = note.into_iter().chain(disk).collect();
+    if !notes.is_empty() {
+        value["note"] = json!(notes.join(" "));
+    }
     value
 }
 
@@ -1204,6 +1230,7 @@ pub fn memory_growth(
             "growth_gib": gibibytes(Some(growth.bytes())),
             "hours": growth.hours,
             "private_memory_bytes": process.private,
+            "private_memory_gib": gibibytes(process.private),
         })
     });
     now(json!({
@@ -1656,6 +1683,30 @@ mod tests {
     use resourcemon_core::{Connection, ProbeReading, ProcessKey, Program, Usage};
 
     use super::*;
+
+    #[test]
+    fn a_summary_tells_what_it_lacks() {
+        let find = |metric| crate::measures::find(metric).unwrap();
+        let trend = |minute| Trend {
+            minute,
+            seconds: 60.0,
+            average: 5.0,
+            least: 1.0,
+            most: 9.0,
+            peak: minute * 60_000,
+            device: "".into(),
+        };
+        let all = [trend(90), trend(99)];
+        let late = trend_summary(find("cpu"), &all, (0, 100));
+        assert!(late["note"].as_str().unwrap().contains("last 10 minutes"));
+        assert_eq!(late["first_utc"], minute(90));
+        assert_eq!(late["last_utc"], minute(100));
+        assert!(trend_summary(find("cpu"), &all, (90, 100))["note"].is_null());
+        let none = trend_summary(find("disk_response_milliseconds"), &[], (0, 100));
+        let other = "secondary_disk_response_milliseconds";
+        assert!(none["note"].as_str().unwrap().contains(other));
+        assert!(none["average"].is_null() && find(other) > 0);
+    }
 
     #[test]
     fn common_exception_codes_have_a_name() {

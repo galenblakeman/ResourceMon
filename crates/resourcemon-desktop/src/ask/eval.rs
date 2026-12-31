@@ -428,7 +428,7 @@ fn save(folder: &Path, now: SystemTime, many: bool) {
 
 // ---- One question ----
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Outcome {
     id: String,
     read: bool,
@@ -438,6 +438,14 @@ struct Outcome {
     problems: Vec<String>,
     calls: Vec<String>,
     text: String,
+    /// What the check of its numbers found, and what the model corrected.
+    #[serde(default)]
+    unchecked: Vec<String>,
+    #[serde(default)]
+    corrected: Vec<String>,
+    /// What it said first, if it was corrected.
+    #[serde(default)]
+    first: String,
     seconds: f64,
     tokens: u64,
     /// What the answer is judged by, so that saved ones can be judged again.
@@ -456,16 +464,9 @@ fn ask(case: &Case, model: &str) -> Outcome {
     let mut before = Vec::new();
     let mut outcome = Outcome {
         id: case.id.clone(),
-        read: false,
-        failed: Vec::new(),
-        problems: Vec::new(),
-        calls: Vec::new(),
-        text: String::new(),
-        seconds: 0.0,
-        tokens: 0,
         words: case.q.clone(),
-        readings: Vec::new(),
         peak: local(now - Duration::from_millis(PEAK)),
+        ..Default::default()
     };
     let reading = |result: &str| -> Value {
         serde_json::from_str(&local_times(result)).unwrap_or_else(|_| json!(result))
@@ -548,15 +549,21 @@ fn ask(case: &Case, model: &str) -> Outcome {
         outcome.words += &format!("\n{asking}");
         (outcome.read, outcome.tokens) = (false, 0);
         outcome.text.clear();
+        outcome.first.clear();
         outcome.calls.clear();
         for event in &talk.events {
             match event {
                 Event::Text(more) => outcome.text += &more,
+                Event::Corrected(text) => {
+                    outcome.first = std::mem::replace(&mut outcome.text, text);
+                }
                 Event::Problem(problem) | Event::Failed(problem) => outcome.failed.push(problem),
                 Event::Record(_) => talk.allow(false),
                 Event::Done(answer) => {
                     let readings = answer.readings;
                     outcome.tokens = answer.tokens.input + answer.tokens.output;
+                    outcome.unchecked = answer.diagnostics.unchecked;
+                    outcome.corrected = answer.diagnostics.corrected;
                     for one in &readings {
                         outcome
                             .calls
@@ -780,15 +787,10 @@ fn read_all(case: &Case, tools: &mut Tools, now: SystemTime) -> Outcome {
     let mut outcome = Outcome {
         id: case.id.clone(),
         read: true,
-        failed: Vec::new(),
-        problems: Vec::new(),
-        calls: Vec::new(),
         text: case.ideal.clone(),
-        seconds: 0.0,
-        tokens: 0,
         words: case.q.clone(),
-        readings: Vec::new(),
         peak: local(now - Duration::from_millis(PEAK)),
+        ..Default::default()
     };
     for wanted in case.reads.iter().flatten() {
         let mut args = wanted.args.clone();
@@ -847,17 +849,11 @@ fn wrong_answers_are_found() {
     .unwrap();
     let problems = |case: &Case, said: &str| {
         let outcome = Outcome {
-            id: String::new(),
             read: true,
-            failed: Vec::new(),
-            problems: Vec::new(),
-            calls: Vec::new(),
             text: said.into(),
-            seconds: 0.0,
-            tokens: 0,
             words: case.q.clone(),
             readings: vec![json!({ "percent": 12.6, "temperature_celsius": 60.0 })],
-            peak: String::new(),
+            ..Default::default()
         };
         judge(case, &outcome).len()
     };
@@ -921,6 +917,7 @@ fn a_local_model_answers() {
         };
         done.sort_by(|a, b| a.id.cmp(&b.id));
         let mut lines = String::new();
+        let mut noted = [0, 0];
         for outcome in &mut done {
             let Some(case) = cases.iter().find(|case| case.id == outcome.id) else {
                 continue;
@@ -937,10 +934,24 @@ fn a_local_model_answers() {
                 row[1] += usize::from(outcome.read);
                 row[2] += usize::from(right);
             }
+            noted[0] += usize::from(!outcome.corrected.is_empty());
+            noted[1] += usize::from(!outcome.unchecked.is_empty());
             let any = |start: &str| outcome.problems.iter().any(|one| one.starts_with(start));
             invented[run] += usize::from(any("invents"));
             zeros[run] += usize::from(any("says 0"));
             empty[run] += usize::from(any("no answer"));
+            // Whether these notes are right needs a person: the check and this scorer share their code.
+            if split == DEVELOPMENT
+                && !(outcome.corrected.is_empty() && outcome.unchecked.is_empty())
+            {
+                let (corrected, unchecked) = (&outcome.corrected, &outcome.unchecked);
+                println!(
+                    "{} corrected {corrected:?}, not checked {unchecked:?}",
+                    case.id
+                );
+                println!("    first {}", outcome.first.trim().replace('\n', " / "));
+                println!("    then  {}", outcome.text.trim().replace('\n', " / "));
+            }
             // Nobody should see and tune on what fails in the others.
             if split == DEVELOPMENT && (!outcome.read || !right) {
                 let read = if outcome.read { "" } else { "WRONG READ " };
@@ -955,7 +966,12 @@ fn a_local_model_answers() {
         }
         let mut seconds: Vec<f64> = done.iter().map(|outcome| outcome.seconds).collect();
         seconds.sort_by(f64::total_cmp);
-        println!("== run {run}: median {:.1} s", seconds[seconds.len() / 2]);
+        println!(
+            "== run {run}: median {:.1} s, {} corrected, {} not checked",
+            seconds[seconds.len() / 2],
+            noted[0],
+            noted[1]
+        );
     }
     println!("== {label} · {model} · {split}: right reads and right answers of each run");
     for (kind, rows) in &table {

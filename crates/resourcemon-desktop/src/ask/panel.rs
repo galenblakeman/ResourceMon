@@ -254,6 +254,7 @@ impl AskPanel {
                     self.reads = None;
                     turn.answer += &text;
                 }
+                Event::Corrected(text) => turn.answer = text,
                 Event::Reads(tool) => self.reads = Some(tool),
                 Event::Review(readings) => self.review = Some(readings),
                 Event::Proposed(rule) => self.rule = Some(*rule),
@@ -876,6 +877,19 @@ fn show_turn(ui: &mut Ui, turn: &Turn, around: &Around<'_>, again: bool) -> Opti
                 pressed = Some(Pressed::Retry);
             }
         }
+        let numbers = |numbers: &[String]| numbers.join(", ");
+        if !turn.diagnostics.corrected.is_empty() {
+            ui.weak(tf!(
+                "Corrected by the model, because no reading explained: {numbers}",
+                numbers = numbers(&turn.diagnostics.corrected)
+            ));
+        }
+        if !turn.diagnostics.unchecked.is_empty() {
+            ui.weak(tf!(
+                "Could not be checked against the readings: {numbers}",
+                numbers = numbers(&turn.diagnostics.unchecked)
+            ));
+        }
         if turn.diagnostics.rejected > 0 {
             ui.weak(tf!(
                 "Rejected tool calls: {count}",
@@ -1307,6 +1321,10 @@ mod tests {
         assert!(panel.sent == Some((same(), vec![json!("sent")])));
         assert_eq!(panel.chats.map(|chats| chats.len()), Some(1), "it is kept");
 
+        let corrected = Event::Corrected("It is not.".into());
+        let panel = asking(vec![text("It is busy."), corrected, answer(None)]);
+        assert_eq!(panel.chat.turns[0].answer, "It is not.");
+
         let panel = asking(vec![text("Half"), answer(Some(REFUSED))]);
         let turn = &panel.chat.turns[0];
         assert_eq!(
@@ -1355,7 +1373,7 @@ mod tests {
             diagnostics: Diagnostics {
                 completion: Completion::Empty,
                 rejected: 1,
-                unavailable: 0,
+                ..Default::default()
             },
         };
         let mut panel = AskPanel::default();

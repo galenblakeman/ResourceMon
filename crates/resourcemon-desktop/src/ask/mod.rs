@@ -9,7 +9,6 @@ mod eval;
 mod evidence;
 mod keys;
 mod local;
-#[cfg(test)]
 mod numbers;
 mod page;
 mod panel;

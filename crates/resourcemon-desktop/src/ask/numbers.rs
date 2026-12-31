@@ -66,6 +66,18 @@ struct Stated {
     part: usize,
 }
 
+/// The numbers of an answer that nothing in the conversation before it explains.
+pub(super) fn unsourced_in(answer: &str, messages: &[Value]) -> Vec<String> {
+    let (mut words, mut readings) = (String::new(), Vec::new());
+    for text in messages.iter().filter_map(|one| one["content"].as_str()) {
+        match serde_json::from_str::<Value>(text) {
+            Ok(reading) if reading.is_object() => readings.push(reading),
+            _ => words += &format!("{text}\n"),
+        }
+    }
+    unsourced(answer, &words, &readings)
+}
+
 /// The numbers of an answer that neither the readings nor the words of the chat explain.
 pub(super) fn unsourced(answer: &str, words: &str, readings: &[Value]) -> Vec<String> {
     let mut facts = Facts::default();

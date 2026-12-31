@@ -1575,5 +1575,7 @@
   "First recorded trend": "最早记录的趋势",
   "Last recorded trend": "最新记录的趋势",
   "Rejected tool calls: {count}": "被拒绝的工具调用：{count}",
-  "Unavailable readings: {count}": "不可用的测量数据：{count}"
+  "Unavailable readings: {count}": "不可用的测量数据：{count}",
+  "Corrected by the model, because no reading explained: {numbers}": "没有测量数据可以解释，已由模型更正：{numbers}",
+  "Could not be checked against the readings: {numbers}": "无法用测量数据核对：{numbers}"
 }

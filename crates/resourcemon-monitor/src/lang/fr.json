@@ -1575,5 +1575,7 @@
   "First recorded trend": "Première tendance enregistrée",
   "Last recorded trend": "Dernière tendance enregistrée",
   "Rejected tool calls: {count}": "Appels d’outils rejetés : {count}",
-  "Unavailable readings: {count}": "Mesures indisponibles : {count}"
+  "Unavailable readings: {count}": "Mesures indisponibles : {count}",
+  "Corrected by the model, because no reading explained: {numbers}": "Corrigé par le modèle, car aucune mesure ne l’explique : {numbers}",
+  "Could not be checked against the readings: {numbers}": "Impossible à vérifier avec les mesures : {numbers}"
 }

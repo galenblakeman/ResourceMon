@@ -1575,5 +1575,7 @@
   "First recorded trend": "Первый записанный тренд",
   "Last recorded trend": "Последний записанный тренд",
   "Rejected tool calls: {count}": "Отклонённые вызовы инструментов: {count}",
-  "Unavailable readings: {count}": "Недоступные показания: {count}"
+  "Unavailable readings: {count}": "Недоступные показания: {count}",
+  "Corrected by the model, because no reading explained: {numbers}": "Исправлено моделью, так как не следует из показаний: {numbers}",
+  "Could not be checked against the readings: {numbers}": "Не удалось сверить с показаниями: {numbers}"
 }

@@ -40,6 +40,10 @@ pub struct Diagnostics {
     pub completion: Completion,
     pub rejected: u8,
     pub unavailable: u8,
+    /// Numbers of the answer that are in no reading, and cannot be worked out from them.
+    pub unchecked: Vec<String>,
+    /// Such numbers of a first answer, which the model then corrected.
+    pub corrected: Vec<String>,
 }
 
 impl Diagnostics {

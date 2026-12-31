@@ -507,7 +507,12 @@ impl Stated {
             1e9 / 8.0,
         ];
         const SECONDS: [f64; 5] = [1.0, 1e-3, 60.0, 3_600.0, 86_400.0];
-        let close = |scale: &f64| (fact.value / scale - self.value).abs() <= self.slack;
+        let close = |scale: &f64| {
+            let more = fact.value / scale - self.value;
+            // About 50 for 50.5 is cut off, not rounded.
+            let is_cut = !self.text.contains('.') && (0.0..1.0).contains(&more);
+            more.abs() <= self.slack || is_cut
+        };
         let left = || (100.0 - fact.value - self.value).abs() <= self.slack;
         match (fact.kind, self.kind) {
             (Kind::Percent, Kind::Percent | Kind::Any) => close(&1.0) || left(),
@@ -905,7 +910,7 @@ mod tests {
         let reading = json!({
             "timestamp_utc": "2026-12-30T14:05:09.123-06:00",
             "peak_utc": "2026-12-30T13:20:40-06:00", "slow_reads_per_second": 727.0,
-            "percent": 23.4, "used_bytes": 20_615_843_021_u64, "used_gib": 19.2,
+            "percent": 23.4, "committed_percent": 50.524, "used_bytes": 20_615_843_021_u64, "used_gib": 19.2,
             "response_milliseconds": 1.3, "temperature_celsius": 58.0, "seconds": 5_400,
             "clock_mhz": 3_800, "reads_per_second": 812.0,
         });
@@ -920,6 +925,7 @@ mod tests {
             "1. Direct3D12 is used at 58°C",
             "Es sind 20.616 MB und 5.400 s.",
             "Es sind 23,400 % und 1,300 ms.",
+            "About 50% is committed.",
             "20 615 843 021 octets, plus de 700 lectures, à 13:21 ou 13:20:41",
         ] {
             assert_eq!(
@@ -929,7 +935,7 @@ mod tests {
             );
         }
         for (wrong, numbers) in [
-            ("It is 35% at 14:09.", vec!["35", "14:09"]),
+            ("It is 35% or 52% at 14:09.", vec!["35", "52", "14:09"]),
             ("1. Direct3D12 uses 0.55", vec!["0.55"]),
             (
                 "The CPU is at 1.3%, and 58% of memory is used.",

@@ -84,16 +84,19 @@ struct Wanted {
 }
 
 const DEVELOPMENT: &str = "development";
-const SPLITS: [(&str, &str); 4] = [
+const SPLITS: [(&str, &str); 5] = [
     (DEVELOPMENT, include_str!("eval/development.json")),
     ("held-out", include_str!("eval/held-out.json")),
     (NUMBERS, include_str!("eval/numbers.json")),
     (FOLLOW_UPS, include_str!("eval/follow-ups.json")),
+    (MORE_FOLLOW_UPS, include_str!("eval/follow-ups-2.json")),
 ];
 /// Held out too, and mostly about totals, differences and percentages.
 const NUMBERS: &str = "numbers";
 /// Held out too: the last question of each chat is worked out from the answers before it.
 const FOLLOW_UPS: &str = "follow-ups";
+/// Written after the first ones had shaped a change, with more about rates.
+const MORE_FOLLOW_UPS: &str = "follow-ups-2";
 
 fn cases(split: &str) -> Vec<Case> {
     let found = SPLITS.iter().find(|(name, _)| *name == split);
@@ -101,7 +104,7 @@ fn cases(split: &str) -> Vec<Case> {
     let mut cases: Vec<Case> = serde_json::from_str(text).unwrap();
     cases
         .iter_mut()
-        .for_each(|case| case.many = [NUMBERS, FOLLOW_UPS].contains(&split));
+        .for_each(|case| case.many = [NUMBERS, FOLLOW_UPS, MORE_FOLLOW_UPS].contains(&split));
     cases
 }
 
@@ -832,7 +835,10 @@ fn the_held_out_numbers_are_in_the_readings() {
     let create = || Scripted(200_000.0, true);
     let mut tools = Tools::start(create, settings, earlier(now, true), false).unwrap();
     let mut problems = Vec::new();
-    for case in cases(NUMBERS).into_iter().chain(cases(FOLLOW_UPS)) {
+    for case in [NUMBERS, FOLLOW_UPS, MORE_FOLLOW_UPS]
+        .iter()
+        .flat_map(|split| cases(split))
+    {
         assert!(!case.ideal.is_empty(), "{}", case.id);
         let outcome = read_all(&case, &mut tools, now);
         let wrong = judge(&case, &outcome);

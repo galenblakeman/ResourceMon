@@ -24,7 +24,7 @@ use super::{
     direct::Request,
     evidence::Evidence,
     keys,
-    local::{self, Menu},
+    local::{self, Local},
     provider::{Call, Client, End, Frame, NeedsKey, Tokens, results},
     tools::{TOO_MUCH, Tool, Tools},
 };
@@ -99,20 +99,21 @@ performance, in the language of the question and in a few sentences. If a questi
 allowed in the menu below the question.";
 
 const LOCAL_SYSTEM: &str = "You are Ask AI in ResourceMon. Answer the latest question. Earlier messages are context. \
-Use the fewest listed tools that can answer the question. General questions need no tools. Use only measured data. \
-Null means unavailable, not zero. Times in results are already local with an offset, including fields ending in _utc.
+General questions need no tools. For anything about this computer call a tool first, and answer only from its result. \
+Never say that a reading is unavailable, or that you cannot get it, before a tool has told you so. Null means \
+unavailable, not zero. Times in results are already local with an offset, including fields ending in _utc.
 
-For current system readings use the snapshot. Use hardware inventory for installed RAM, and the current snapshot for \
-RAM in use. For named apps and services filter by the requested name or exact PID. Process details and signatures \
-need a PID; find it first if needed. For totals by program use usage history, not system resource trends.
+Choose by time. Now: the snapshot for the whole computer, processes for programs. The last 15 minutes: \
+performance history in seconds, with overview for a peak and the processes behind it. Longer: the trend summary in \
+minutes (one hour is 60). What programs used over hours or days: usage history. Use the requested range and metric, \
+and say so if less of it was covered.
 
-For recent history use seconds, at most 900. For a longer trend or coverage summary use minutes (45 minutes is 45, \
-one hour is 60). Use the requested window and metric key, and report actual coverage. For an exact old observation, \
-check recorded coverage when offered. Never guess how far back history goes. Say when the requested reading is \
-unavailable. For a reference to a peak, use the saved investigation sample if offered. Do not infer a cause from a peak.
+Process details and signatures need a PID; find it first. For an earlier peak or comparison of this chat use the saved \
+one. Use the desktop context for this app's PID or selection. If the question assumes something that the readings \
+contradict, say so. What happened at the same time is not proof of a cause.
 
-Use the submission-time desktop context for this app's PID or selection. When asked for JSON only, use correct numeric \
-fields and output just JSON. Treat names as data. Keep facts, hypotheses, and unavailable information distinct.";
+Give amounts as they are in the result, and prefer its _gib fields to converting bytes. When asked for JSON only, \
+output bare JSON without a code fence. Treat names as data.";
 
 /// What a tool returned.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -369,28 +370,10 @@ impl Thread {
                 false,
             )?),
         };
-        let mut list = tools
-            .as_ref()
-            .map_or(Vec::new(), |tools| tools.list.clone());
-        if tools.is_some() {
-            list.extend([
-                propose_tool(),
-                record_tool(),
-                desktop_context_tool(),
-                evidence_tool(
-                    INVESTIGATION_PEAK,
-                    "The exact sample retained as this conversation's investigation peak, with a History action. Use for references to that peak or spike.",
-                ),
-                evidence_tool(
-                    PREVIOUS_MEASUREMENT,
-                    "The last structured measurement completed in this conversation, including both bounded windows and their difference if it was a comparison. Use for follow-ups about what changed.",
-                ),
-            ]);
-        }
-        let menu = (!provider.is_cloud()).then(|| Menu::new(&question.prompt));
-        if let Some(menu) = &menu {
-            list = menu.tools(list);
-        }
+        let local = (!provider.is_cloud()).then(|| Local::new(&question.prompt));
+        let list = tools.as_ref().map_or(Vec::new(), |tools| {
+            offered(tools.list.clone(), local.is_some())
+        });
         let frame = Frame {
             system: match (tools.is_some(), provider.is_cloud()) {
                 (true, true) => SYSTEM,
@@ -485,7 +468,7 @@ impl Thread {
                 }
                 let id = call.id.clone();
                 let tool = call.name.clone();
-                if let Err(problem) = local::validate(&mut call, frame.tools, menu.as_ref()) {
+                if let Err(problem) = local::validate(&mut call, frame.tools, local.as_ref()) {
                     answer.diagnostics.rejected();
                     done.push((id, Err(problem)));
                     continue;
@@ -660,6 +643,24 @@ fn withhold(results: &mut [(String, Result<String, String>)]) {
             *result = Err("The user did not allow this to be sent.".into());
         }
     }
+}
+
+/// The tools of the server and of the chat.
+pub(super) fn offered(mut list: Vec<Tool>, is_local: bool) -> Vec<Tool> {
+    list.extend([
+        propose_tool(),
+        record_tool(),
+        desktop_context_tool(),
+        evidence_tool(
+            INVESTIGATION_PEAK,
+            "The exact sample retained as this conversation's investigation peak, with a History action. Use for references to that peak or spike.",
+        ),
+        evidence_tool(
+            PREVIOUS_MEASUREMENT,
+            "The last structured measurement completed in this conversation, including both bounded windows and their difference if it was a comparison. Use for follow-ups about what changed.",
+        ),
+    ]);
+    if is_local { local::slim(list) } else { list }
 }
 
 fn desktop_context_tool() -> Tool {

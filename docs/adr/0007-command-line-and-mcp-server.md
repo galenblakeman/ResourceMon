@@ -76,6 +76,18 @@ The owner wants parity with WinMon's app, command line and MCP server. The three
 - Without any readings both are an error that says why and names the tools to try next. `compare_recent_performance` gave empty values
   before. Other fields stay, so `schema_version` stays too.
 
+## Addition, 30 December 2026: arithmetic in the answers
+
+- Models add, subtract and convert wrongly, so the answers have the results. All fields are new and none has another name, so
+  `schema_version` stays.
+- Processes have `program_totals` for each listed program that runs more than once, over all its processes. A total is `null` if the
+  reading of one process is missing. Usage has `io_gib`, `received_gib` and `sent_gib`. Network reliability has
+  `timeout_percent`.
+- A trend summary that reaches until now has `now`, `now_minus_average` and `now_minus_peak`. Recent history has `last_minus_average` and
+  `last_minus_peak`. The `trends` command of the command line reads only the saved history, so its summary lacks the present.
+- Filters take several names with commas or bars between them, also in the app and the command line. Before, such a filter found
+  nothing, which looked as if the programs had not run.
+
 ## Consequences
 
 - Detailed history is only there if the app runs and "Keep history across restarts" is on. Without it, both say so.

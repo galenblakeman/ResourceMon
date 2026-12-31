@@ -26,7 +26,7 @@ use super::{
     keys,
     local::{self, Local},
     numbers,
-    provider::{Call, Client, End, Frame, NeedsKey, Tokens, results},
+    provider::{Call, Client, End, Frame, NeedsKey, Reply, Tokens, results},
     tools::{TOO_MUCH, Tool, Tools},
 };
 use crate::{
@@ -39,6 +39,8 @@ const MAX_ROUNDS: u32 = 7;
 const MAX_READINGS: usize = 12;
 const EVENTS: usize = 256;
 pub const REFUSED: &str = mark("The model declined to answer this.");
+/// What a local model says instead of an answer when a question needs no readings.
+const GENERAL: &str = "GENERAL";
 const PROPOSE: &str = "propose_capture_rule";
 pub const RECORD: &str = "record_incident";
 pub const DESKTOP_CONTEXT: &str = "get_desktop_context";
@@ -294,6 +296,23 @@ impl Talk {
     }
 }
 
+/// An answer with numbers that was given without a reading, while the model tries again.
+struct Unread {
+    first: String,
+    /// Where it is in the conversation. The request to check it comes next.
+    at: usize,
+}
+
+/// Asks a model that has read nothing to do so.
+fn to_read(wrong: &[String]) -> String {
+    format!(
+        "[Check: you have read nothing, and these numbers of your answer have no source: {}. If the question is about this \
+         computer, call the tools now, then answer it again in the form and language that it asks for, without mentioning \
+         this check. If it is a general question, reply only with {GENERAL}.]",
+        wrong.join(", ")
+    )
+}
+
 struct Thread {
     events: SyncSender<Event>,
     allowed: Receiver<bool>,
@@ -401,6 +420,7 @@ impl Thread {
         let mut wrote = false;
         let mut said = String::new();
         let mut retried_cut = false;
+        let mut unread: Option<Unread> = None;
         loop {
             // Reading can take a while, and nothing may be sent once the user has stopped it.
             if self.stop.load(Ordering::Relaxed) {
@@ -413,7 +433,16 @@ impl Thread {
             answer.requests += 1;
             let may_call = answer.requests < MAX_ROUNDS && answer.readings.len() < MAX_READINGS;
             let mut first = true;
+            let is_again = unread.is_some();
+            if is_again {
+                said.clear();
+            }
             let reply = client.ask(&frame, &messages, may_call, &self.stop, &mut |text| {
+                if is_again {
+                    // Shown only once it is known to be better.
+                    said += text;
+                    return;
+                }
                 let gap = if wrote && first { "\n\n" } else { "" };
                 first = false;
                 wrote |= !text.trim().is_empty();
@@ -422,6 +451,10 @@ impl Thread {
             });
             let reply = match reply {
                 Ok(reply) => reply,
+                Err(_) if let Some(unread) = unread.take() => {
+                    self.end_unread(unread, None, said, messages, &mut answer);
+                    return Ok(answer);
+                }
                 Err(problem) => {
                     answer.diagnostics.completion = problem.completion;
                     answer.note = problem.completion.note();
@@ -448,7 +481,27 @@ impl Thread {
                 continue;
             }
             let goes_on = reply.end == End::Calls && may_call;
+            if !goes_on && let Some(unread) = unread.take() {
+                self.end_unread(unread, Some(reply), said, messages, &mut answer);
+                return Ok(answer);
+            }
             if !goes_on {
+                if local.is_some()
+                    && tools.is_some()
+                    && !client.without_tools
+                    && answer.requests == 1
+                    && reply.end == End::Answered
+                {
+                    let wrong = numbers::unsourced_in(&said, &messages);
+                    if !wrong.is_empty() {
+                        let at = messages.len();
+                        messages.push(reply.message);
+                        messages.push(json!({ "role": "user", "content": to_read(&wrong) }));
+                        let first = std::mem::take(&mut said);
+                        unread = Some(Unread { first, at });
+                        continue;
+                    }
+                }
                 // It can also have refused tools only after it had read something.
                 let blind = client.without_tools
                     && question.data != Data::Off
@@ -511,6 +564,46 @@ impl Thread {
             }
             messages.extend(results(provider, &done));
         }
+    }
+
+    /// Ends the second try of an answer that had numbers, but no reading. The first one stays if it was right after all, if the
+    /// question is a general one, or if the second is no better.
+    fn end_unread(
+        &self,
+        Unread { first, at }: Unread,
+        reply: Option<Reply>,
+        said: String,
+        mut messages: Vec<Value>,
+        answer: &mut Answer,
+    ) {
+        // Neither the first answer nor the request to check it is a source.
+        let first_message = messages.remove(at);
+        messages.remove(at);
+        let word = said.trim_matches(|c: char| !c.is_alphabetic());
+        let is_general = answer.readings.is_empty() && word.eq_ignore_ascii_case(GENERAL);
+        let mut wrong = numbers::unsourced_in(&first, &messages);
+        if is_general {
+            wrong.clear();
+        }
+        let left = numbers::unsourced_in(&said, &messages);
+        match reply {
+            Some(reply)
+                if reply.end == End::Answered
+                    && !said.trim().is_empty()
+                    && left.len() < wrong.len() =>
+            {
+                messages.push(reply.message);
+                self.tell(Event::Corrected(said));
+                answer.diagnostics.corrected = wrong;
+                answer.diagnostics.unchecked = left;
+            }
+            _ => {
+                messages.truncate(at);
+                messages.push(first_message);
+                answer.diagnostics.unchecked = wrong;
+            }
+        }
+        answer.messages = Some(messages);
     }
 
     /// Small models calculate wrongly. This lets one correct the numbers of its answer that are in no reading, once. What it
@@ -967,14 +1060,18 @@ mod tests {
         assert_eq!((kept.len(), &kept[..3]), (4, &second[..]));
     }
 
-    /// Asks a local model, which answers with these after it has read.
+    const READS: &str = "(reads)";
+
+    /// Asks a local model, which answers with these.
     fn ask_local(answers: &[&str]) -> (Vec<Event>, Vec<Value>) {
-        let read = json!({ "function": { "name": "list_processes", "arguments": {} } });
-        let mut lines =
-            vec![json!({ "message": { "content": "", "tool_calls": [read] }, "done": true })];
-        let answers = answers.iter();
-        lines.extend(answers.map(|text| json!({ "message": { "content": text }, "done": true })));
-        let lines = lines.iter().map(|line| (200, line.to_string())).collect();
+        let lines = answers.iter().map(|text| match *text {
+            READS => {
+                let read = json!({ "function": { "name": "list_processes", "arguments": {} } });
+                json!({ "message": { "content": "", "tool_calls": [read] }, "done": true })
+            }
+            text => json!({ "message": { "content": text }, "done": true }),
+        });
+        let lines = lines.map(|line| (200, line.to_string())).collect();
         let (address, serving) = serve(lines);
         let client = client(Provider::Ollama, address, None);
         let question = Question {
@@ -996,7 +1093,7 @@ mod tests {
 
     #[test]
     fn a_local_model_corrects_a_number_that_is_in_no_reading_once() {
-        let (events, requests) = ask_local(&["It uses 987.6 GiB.", "It is busy.exe."]);
+        let (events, requests) = ask_local(&[READS, "It uses 987.6 GiB.", "It is busy.exe."]);
         let answer = done(&events);
         assert_eq!(corrected(&events), Some("It is busy.exe."));
         assert_eq!(answer.diagnostics.corrected, ["987.6"]);
@@ -1013,7 +1110,7 @@ mod tests {
 
         // What it cannot correct stays as it was, and is named.
         for again in ["Then it uses 876.5 GiB.", ""] {
-            let (events, _) = ask_local(&["It uses 987.6 GiB.", again]);
+            let (events, _) = ask_local(&[READS, "It uses 987.6 GiB.", again]);
             let answer = done(&events);
             assert_eq!(corrected(&events), None);
             assert_eq!(answer.diagnostics.unchecked, ["987.6"]);
@@ -1022,9 +1119,43 @@ mod tests {
             assert_eq!(kept.last().unwrap()["content"], "It uses 987.6 GiB.");
         }
         // Nothing to check asks nothing more.
-        let (events, requests) = ask_local(&["It is busy.exe."]);
+        let (events, requests) = ask_local(&[READS, "It is busy.exe."]);
         assert!(done(&events).diagnostics.is_empty());
         assert_eq!(requests.len(), 2);
+    }
+
+    #[test]
+    fn a_local_model_that_made_up_numbers_without_reading_reads_once() {
+        let made_up = "It uses 987.6 GiB.";
+        let (events, requests) = ask_local(&[made_up, READS, "It is busy.exe."]);
+        let answer = done(&events);
+        assert_eq!(corrected(&events), Some("It is busy.exe."));
+        assert_eq!(answer.diagnostics.corrected, ["987.6"]);
+        assert_eq!((answer.readings.len(), requests.len()), (1, 3));
+        assert!(requests[1].to_string().contains("no source: 987.6."));
+        let kept = json!(answer.messages.as_ref().unwrap()).to_string();
+        assert!(kept.contains("It is busy.exe.") && !kept.contains("987.6"));
+        // Only the first answer was shown while it was written.
+        let shown = events.iter().filter_map(|event| match event {
+            Event::Text(text) => Some(text.as_str()),
+            _ => None,
+        });
+        assert_eq!(shown.collect::<String>(), made_up);
+
+        // It is not about this computer, so there is nothing to note.
+        let (events, _) = ask_local(&["Most need 32 GB.", "GENERAL."]);
+        assert_eq!(corrected(&events), None);
+        assert!(done(&events).diagnostics.is_empty());
+        // It insists, or says nothing.
+        for again in ["Still 987.6 GiB.", ""] {
+            let (events, _) = ask_local(&[made_up, again]);
+            let answer = done(&events);
+            assert_eq!(corrected(&events), None);
+            assert_eq!(answer.diagnostics.unchecked, ["987.6"]);
+            let kept = answer.messages.as_ref().unwrap();
+            assert_eq!(kept.last().unwrap()["content"], made_up);
+            assert!(!json!(kept).to_string().contains("[Check"));
+        }
     }
 
     #[test]

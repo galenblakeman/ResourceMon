@@ -117,7 +117,8 @@ and by the last in 140. That difference is no progress of the app.
 What still fails:
 
 - **A right number of the wrong thing (model).** 216,000 seconds are in the readings, but of all programs and not of the two that were asked for. The
-  same goes for the peak of a drive that is given as its present value, and for C: instead of D:. The check cannot see that.
+  same goes for the peak of a drive that is given as its present value, and for C: instead of D:. The check could not see that. Since
+  30 December 2026 it does, if the sentence says it plainly. The models were not measured again since.
 - **One question got worse (prompt or tools).** For a share of the memory in use, asked in Chinese, the model now reads the program but not the
   whole. It was right in all three runs before and in none after, while other languages gained as much. The same question in English
   is right each time. The cause was not looked for, because the new set must not be tuned on.
@@ -133,7 +134,7 @@ that. The check found a real error in 15 answers of the new set, and 12 of them 
 A model can also make up numbers without having read anything. That happened once in development, for a question that wanted only JSON. It is
 now asked to read. The case did not come back in ten more tries, so only scripted tests show that this works.
 
-Online models were not measured, and their answers are not checked. The set has one author, one scripted computer and one model.
+Online models were not measured. Their answers are checked since 30 December 2026, but not corrected. The set has one author, one scripted computer and one model.
 
 ## Results for choosing tools, 30 December 2026
 

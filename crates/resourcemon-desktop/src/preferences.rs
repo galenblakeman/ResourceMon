@@ -1555,6 +1555,28 @@ impl Preferences {
             )),
             (usage, tr("usage by program")),
         );
+        let note = tr(
+            "When the processor, the memory, a disk or the GPU is at its limit for three seconds, the 20 \
+            seconds before the peak and the 15 after it was noticed are saved on this computer, with the \
+            names of the busiest programs. A click on that minute in Longer trends then still shows them, \
+            also after a restart. The newest 1,000 are kept, and none for longer than the days chosen here. \
+            Turning this off deletes what was saved.",
+        );
+        let spikes = Kinds {
+            spikes: true,
+            ..none
+        };
+        self.kept(
+            ui,
+            [tr("Keep programs of spikes"), note],
+            |monitoring| &mut monitoring.keep_spikes,
+            Some((
+                tr("Keep programs of spikes for"),
+                |monitoring| &mut monitoring.keep_spike_days,
+                &TREND_DAYS,
+            )),
+            (spikes, tr("kept spikes")),
+        );
         let monitoring = &self.draft.monitoring;
         let usual = Kept {
             trends: if monitoring.keep_trends {
@@ -1564,6 +1586,11 @@ impl Preferences {
             },
             usage: if monitoring.keep_usage {
                 monitoring.keep_usage_days
+            } else {
+                0
+            },
+            spikes: if monitoring.keep_spikes {
+                monitoring.keep_spike_days
             } else {
                 0
             },

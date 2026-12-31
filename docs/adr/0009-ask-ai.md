@@ -66,8 +66,14 @@ MCP server whose tools have limits, checks and privacy rules.
   corrected. Those that stay are named in a note. No answer is held back, and none is changed without a note.
 - A local model that gives such numbers without having read anything is asked once to read, or to say that the question is a
   general one. Then its answer stays without a note.
-- The check knows whether a number is in the readings, not whether it is the right one for the question. Whole numbers up to 12
-  are never questioned. Online models are not checked. Their answers would have to be sent again, and they were not measured.
+- The check also reads what the sentence says about a number (`claims.rs`): the program or device, the resource, whether it is a peak, an
+  average or a present value, and the last so many hours. A number that the readings have only for something else counts as wrong, such as
+  the total of all programs for two of them. Where the sentence says nothing plain, or two things at once, the number stays. So a number
+  without a note can still answer another question. Whole numbers up to 12 are never questioned.
+- For such a number the app adds up, subtracts and divides what the readings have of the programs that the sentence names. The model gets these
+  results with the request to correct itself, and they stand below the answer if it does not.
+- Answers of online models are checked too, but the model is not asked again, because that would send and cost more. A note names what
+  could not be checked. How often such a note is a false alarm was not measured with these models.
 - Since 29 December 2026 the model gets and gives times as local ones with their offset, such as `2026-01-31T08:30:00-06:00`. A
   local model that had to convert them was often wrong by hours. The MCP server itself still returns universal time.
 - Exact history reads retain millisecond precision. Each new sample can keep up to eight individual CPU leaders by executable

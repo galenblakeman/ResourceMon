@@ -19,6 +19,7 @@ pub mod recorder;
 pub mod report;
 pub mod saved;
 pub mod settings;
+pub mod spikes;
 pub mod update;
 #[cfg(target_os = "macos")]
 mod update_mac;

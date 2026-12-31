@@ -44,7 +44,9 @@ impl Periods {
     }
 }
 
-/// The programs that changed most around a moment, at most `count`. Those without readings before come last.
+/// The programs that changed most around a moment, at most `count`. One without readings before may have changed by all
+/// that it used during the moment, so it is ranked by that. Its change stays unknown. The one that used most during the
+/// moment is always among them.
 ///
 /// Samples only keep their busiest programs, so a mean covers the samples in which the program was among them.
 pub fn compare(history: &History, at: f64, key: SortKey, count: usize) -> Vec<(Arc<str>, Periods)> {
@@ -65,15 +67,18 @@ pub fn compare(history: &History, at: f64, key: SortKey, count: usize) -> Vec<(A
         .collect();
     let size = |periods: &Periods| {
         let during = periods.0[1].map_or(0.0, |mean| mean.value);
-        match periods.change() {
-            Some(change) => (1, change.abs()),
-            None => (0, during),
-        }
+        periods.change().map_or(during, f64::abs)
     };
-    programs.sort_by(|(_, a), (_, b)| {
-        let (a, b) = (size(a), size(b));
-        b.0.cmp(&a.0).then(b.1.total_cmp(&a.1))
-    });
+    programs.sort_by(|(_, a), (_, b)| size(b).total_cmp(&size(a)));
+    // In the middle of a long peak nothing changes, and the program behind it must not give way to noise.
+    let during = |at: &usize| programs[*at].1.0[1].map_or(0.0, |mean| mean.value);
+    let most = (0..programs.len())
+        .rev()
+        .max_by(|a, b| during(a).total_cmp(&during(b)));
+    if let Some(most) = most.filter(|most| count > 0 && *most >= count) {
+        let most = programs.remove(most);
+        programs.insert(count - 1, most);
+    }
     programs.truncate(count);
     programs
 }
@@ -108,7 +113,14 @@ impl DiskUse {
 pub fn disk_use(history: &History, at: f64, disk: &str) -> Option<DiskUse> {
     let (from, to) = PERIODS[1];
     let samples = history.between(at + from, at + to);
-    let samples = samples.filter(|sample| sample.elapsed < at + to);
+    disk_use_of(samples.filter(|sample| sample.elapsed < at + to), disk)
+}
+
+/// As [`disk_use`], for any samples.
+pub fn disk_use_of<'a>(
+    samples: impl Iterator<Item = &'a SystemSample>,
+    disk: &str,
+) -> Option<DiskUse> {
     let mut disks = Vec::new();
     for sample in samples {
         let found = sample.disks.iter().find(|one| &*one.id == disk);
@@ -239,9 +251,60 @@ mod tests {
     fn programs_are_ranked_by_their_change() {
         let programs = compare(&history(), 20.0, SortKey::Cpu, 10);
         let names: Vec<&str> = programs.iter().map(|(name, _)| &**name).collect();
-        assert_eq!(names, ["busy", "steady", "late"]);
-        assert_eq!(programs[2].1.0[1].map(|mean| mean.samples), Some(5));
+        assert_eq!(names, ["busy", "late", "steady"]);
+        assert_eq!(programs[1].1.0[1].map(|mean| mean.samples), Some(5));
+        assert_eq!(programs[1].1.change(), None);
         assert_eq!(compare(&history(), 20.0, SortKey::Cpu, 1).len(), 1);
         assert!(compare(&history(), 20.0, SortKey::Memory, 9).is_empty());
+    }
+
+    /// The machine of the review of 8.6.0: `renderer` uses 80% during a peak, and five others go from 1% to 2%.
+    fn review(peak: std::ops::Range<u32>, small: impl Fn(u32) -> f32) -> History {
+        let mut history = History::new(Duration::from_secs(100));
+        for second in 0..40_u32 {
+            let process = |name: String, cpu: f32| ProcessSample {
+                name: name.as_str().into(),
+                usage: Usage {
+                    cpu: Some(cpu),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut processes: Vec<_> = (0..5)
+                .map(|index| process(format!("background{index}"), small(second)))
+                .collect();
+            if peak.contains(&second) {
+                processes.push(process("renderer".into(), 80.0));
+            }
+            let sample = SystemSample {
+                elapsed: second.into(),
+                apps: Apps::new(&processes),
+                ..Default::default()
+            };
+            history.push(sample, Duration::from_secs(1));
+        }
+        history
+    }
+
+    #[test]
+    fn a_major_program_is_kept_in_the_middle_of_a_long_peak() {
+        let history = review(0..40, |second| if second < 20 { 1.0 } else { 1.5 });
+        let programs = compare(&history, 20.0, SortKey::Cpu, 5);
+        let (name, periods) = &programs[4];
+        assert_eq!((&**name, programs.len()), ("renderer", 5));
+        assert_eq!(periods.change(), Some(0.0));
+        assert!(compare(&history, 20.0, SortKey::Cpu, 0).is_empty());
+    }
+
+    #[test]
+    fn a_major_program_without_a_baseline_is_not_pushed_out_by_small_changes() {
+        let peak = 15..25;
+        let small = |second| if (15..25).contains(&second) { 2.0 } else { 1.0 };
+        let programs = compare(&review(peak, small), 20.0, SortKey::Cpu, 5);
+        let (name, periods) = &programs[0];
+        assert_eq!((&**name, programs.len()), ("renderer", 5));
+        assert_eq!(periods.0[1].map(|mean| mean.value), Some(80.0));
+        assert_eq!((periods.0[0], periods.change()), (None, None));
+        assert_eq!(programs[1].1.change(), Some(1.0));
     }
 }

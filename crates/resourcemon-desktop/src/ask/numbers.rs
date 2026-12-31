@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 use resourcemon_monitor::format;
 use serde_json::Value;
 
+use super::claims::Claims;
+
 const KIB: f64 = 1_024.0;
 const MIB: f64 = 1_048_576.0;
 const GIB: f64 = 1_073_741_824.0;
@@ -20,7 +22,7 @@ const UNITS: [f64; 3] = [60.0, 3_600.0, 86_400.0];
 
 /// What an amount measures. Percentages are never bytes, but many fields and most words do not say.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     Any,
     Percent,
     Bytes,
@@ -32,9 +34,9 @@ enum Kind {
 
 /// An amount in percent, bytes, seconds and so on.
 #[derive(Debug, Clone, Copy)]
-struct Fact {
-    value: f64,
-    kind: Kind,
+pub(super) struct Fact {
+    pub(super) value: f64,
+    pub(super) kind: Kind,
 }
 
 #[derive(Default)]
@@ -56,12 +58,12 @@ struct Facts {
 
 /// A number of an answer.
 #[derive(Debug, Clone)]
-struct Stated {
-    text: String,
+pub(super) struct Stated {
+    pub(super) text: String,
     value: f64,
     /// How far off it can be from rounding.
     slack: f64,
-    kind: Kind,
+    pub(super) kind: Kind,
     /// What its unit can mean in bytes, seconds and so on.
     scales: Vec<f64>,
     /// Whether an hour of a day can be meant.
@@ -73,15 +75,40 @@ struct Stated {
 /// How many earlier answers of a chat a follow-up can be worked out from.
 const ANSWERS: usize = 3;
 
-/// The numbers of an answer that nothing in the conversation before it explains.
-pub(super) fn unsourced_in(answer: &str, messages: &[Value]) -> Vec<String> {
+/// What a check of an answer found.
+#[derive(Default)]
+pub(super) struct Checked {
+    /// The numbers that nothing explains, or that the readings have only for something else.
+    pub wrong: Vec<String>,
+    /// What the readings give instead, as far as the sentences of those numbers tell what they are about.
+    pub results: Vec<String>,
+}
+
+/// The texts of a message. Claude has them in blocks, and its results of tools too.
+fn texts(message: &Value) -> Vec<&str> {
+    let content = &message["content"];
+    let blocks = content.as_array().into_iter().flatten();
+    let blocks = blocks.filter_map(|block| block["text"].as_str().or(block["content"].as_str()));
+    let texts = content.as_str().into_iter().chain(blocks);
+    texts.filter(|text| !text.is_empty()).collect()
+}
+
+/// Checks the numbers of an answer against the conversation before it.
+pub(super) fn check(answer: &str, messages: &[Value]) -> Checked {
     let (mut words, mut readings) = (String::new(), Vec::new());
-    let answers = messages.iter().rev().filter_map(|one| {
-        let text = one["content"].as_str().filter(|text| !text.is_empty())?;
-        (one["role"] == "assistant").then_some(text)
-    });
-    let earlier: Vec<&str> = answers.take(ANSWERS).collect();
-    for text in messages.iter().filter_map(|one| one["content"].as_str()) {
+    // What the model said before its tools answered is part of this answer, and no source for it.
+    let is_question = |one: &Value| one["role"] == "user" && one["content"].is_string();
+    let asked = messages.iter().rposition(is_question).unwrap_or(usize::MAX);
+    let sources = messages.iter().enumerate();
+    let sources = sources
+        .filter(|(at, one)| *at < asked || one["role"] != "assistant" || asked == usize::MAX);
+    let sources: Vec<&Value> = sources.map(|(_, one)| one).collect();
+    let answers = sources
+        .iter()
+        .rev()
+        .filter(|one| one["role"] == "assistant");
+    let earlier: Vec<&str> = answers.flat_map(|one| texts(one)).take(ANSWERS).collect();
+    for text in sources.iter().flat_map(|one| texts(one)) {
         match serde_json::from_str::<Value>(text) {
             Ok(reading) if reading.is_object() => readings.push(reading),
             _ => words += &format!("{text}\n"),
@@ -93,15 +120,18 @@ pub(super) fn unsourced_in(answer: &str, messages: &[Value]) -> Vec<String> {
 /// The numbers of an answer that neither the readings nor the words of the chat explain.
 #[cfg(test)]
 pub(super) fn unsourced(answer: &str, words: &str, readings: &[Value]) -> Vec<String> {
-    unsourced_after(answer, words, &[], readings)
+    unsourced_after(answer, words, &[], readings).wrong
 }
 
 /// `earlier` are the last answers, the newest first. A follow-up can be worked out from the amounts in them.
-fn unsourced_after(answer: &str, words: &str, earlier: &[&str], readings: &[Value]) -> Vec<String> {
+fn unsourced_after(answer: &str, words: &str, earlier: &[&str], readings: &[Value]) -> Checked {
     let mut facts = Facts::default();
+    let (mut told, mut claims) = (Facts::default(), Claims::default());
     facts.read_text(words, false);
+    told.read_text(words, false);
     for reading in readings {
         facts.read(reading, "", Kind::Any, 1.0);
+        claims.read(reading);
     }
     // A day, an hour, a minute, and the 15 minutes of which there is every second.
     facts
@@ -121,11 +151,13 @@ fn unsourced_after(answer: &str, words: &str, earlier: &[&str], readings: &[Valu
         })
         .collect();
     let answer = plain(answer);
-    let mut totals = facts.of_named(&answer);
-    totals.extend(facts.of_named(&plain(words)));
+    let mut totals = facts.of_named(&plain(words));
     totals.extend(&facts.totals);
 
-    let stated: Vec<Result<Stated, String>> = numbers(&answer)
+    let named = facts.of_named(&answer);
+    let places = numbers(&answer);
+    let ends: Vec<usize> = places.iter().map(|(end, _)| *end).collect();
+    let stated: Vec<Result<Stated, String>> = places
         .into_iter()
         .map(|(end, text)| {
             let rest = &answer[end..];
@@ -133,7 +165,11 @@ fn unsourced_after(answer: &str, words: &str, earlier: &[&str], readings: &[Valu
                 .iter()
                 .filter_map(|text| Stated::new(text, rest))
                 .collect();
-            let known = all.iter().position(|one| facts.has(one)).unwrap_or(0);
+            let is_known = |one: &Stated| {
+                let mut totals = totals.iter().chain(&named);
+                facts.has(one) || totals.any(|fact| one.is(*fact))
+            };
+            let known = all.iter().position(is_known).unwrap_or(0);
             let mut one = (known < all.len()).then(|| all.swap_remove(known));
             if let Some(one) = &mut one {
                 one.part = parts(&answer[..end]);
@@ -141,16 +177,21 @@ fn unsourced_after(answer: &str, words: &str, earlier: &[&str], readings: &[Valu
             one.ok_or_else(|| text.to_owned())
         })
         .collect();
+    let mut results = Vec::new();
     let mut known: Vec<bool> = stated
         .iter()
-        .map(|one| match one {
+        .zip(&ends)
+        .map(|(one, end)| match one {
             Err(text) if text.contains(':') => facts.has_clock(text),
             Err(text) => facts.written.contains(text),
             Ok(one) => {
                 // Counting, and small numbers match something anyway.
-                (one.value <= 12.0 && !one.text.contains('.'))
-                    || facts.has(one)
-                    || totals.iter().any(|fact| one.is(*fact))
+                if one.value <= 12.0 && !one.text.contains('.') {
+                    return true;
+                }
+                let is_known =
+                    facts.has(one) || totals.iter().chain(&named).any(|fact| one.is(*fact));
+                is_known && (told.has(one) || !claims.contradict(&answer, *end, one, &mut results))
             }
         })
         .collect();
@@ -189,6 +230,19 @@ fn unsourced_after(answer: &str, words: &str, earlier: &[&str], readings: &[Valu
             None => break,
         }
     }
+    for ((one, end), _) in stated
+        .iter()
+        .zip(&ends)
+        .zip(&known)
+        .filter(|(_, known)| !**known)
+    {
+        if let Ok(one) = one {
+            claims.calculate(&answer, *end, one, &mut results);
+        }
+    }
+    if !known.contains(&false) {
+        results.clear();
+    }
     let mut wrong: Vec<String> = stated
         .into_iter()
         .zip(known)
@@ -196,7 +250,7 @@ fn unsourced_after(answer: &str, words: &str, earlier: &[&str], readings: &[Valu
         .map(|(one, _)| one.map_or_else(|text| text, |one| one.text))
         .collect();
     wrong.dedup();
-    wrong
+    Checked { wrong, results }
 }
 
 impl Facts {
@@ -596,7 +650,7 @@ impl Facts {
 
 impl Stated {
     /// Nothing for times, versions and addresses. `rest` is what follows.
-    fn new(text: &str, rest: &str) -> Option<Self> {
+    pub(super) fn new(text: &str, rest: &str) -> Option<Self> {
         let value: f64 = text.parse().ok()?;
         let places = text.split_once('.').map_or(0, |(_, places)| places.len());
         let mut slack = 10_f64.powi(-(places as i32)) * 0.501;
@@ -628,7 +682,7 @@ impl Stated {
     }
 
     /// Whether this can be that amount.
-    fn is(&self, fact: Fact) -> bool {
+    pub(super) fn is(&self, fact: Fact) -> bool {
         const ANY: [f64; 14] = [
             1.0,
             1e3,
@@ -702,7 +756,7 @@ fn is_duration(one: &Stated, other: &Stated, times: f64) -> bool {
 }
 
 /// What the name of a field or a metric says about its unit.
-fn field(name: &str) -> Option<(Kind, f64)> {
+pub(super) fn field(name: &str) -> Option<(Kind, f64)> {
     let has = |part: &str| name.contains(part);
     let is = |names: &[&str]| names.contains(&name);
     Some(if has("percent") {
@@ -749,7 +803,7 @@ fn field(name: &str) -> Option<(Kind, f64)> {
 }
 
 /// The unit that a text begins with, in the languages of the app, and what one of it can be.
-fn unit(text: &str) -> Option<(Kind, Vec<f64>)> {
+pub(super) fn unit(text: &str) -> Option<(Kind, Vec<f64>)> {
     let begins = |units: &[&str]| units.iter().any(|unit| text.starts_with(unit));
     if begins(&[
         "%",
@@ -900,7 +954,7 @@ pub(super) fn plain(text: &str) -> String {
 }
 
 /// Numbers as they are written, such as 12, 3.5 and 14:05, each with where it ends. Digits within names do not count.
-fn numbers(text: &str) -> Vec<(usize, &str)> {
+pub(super) fn numbers(text: &str) -> Vec<(usize, &str)> {
     let mut found = Vec::new();
     let mut before = ' ';
     let mut at = 0;
@@ -1050,7 +1104,7 @@ mod tests {
             let mut messages: Vec<Value> = chat.collect();
             let now = json!({ "temperature_celsius": 58.0, "percent": 23.4 }).to_string();
             messages.push(json!({ "role": "tool", "content": now }));
-            unsourced_in(answer, &messages)
+            super::check(answer, &messages).wrong
         };
         let hot = ["It is at 58.0 °C.", "The hottest was 83.0 °C, 9 hours ago."];
         let used = [

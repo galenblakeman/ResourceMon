@@ -357,6 +357,7 @@ impl ServicePage {
             let kept = Kept {
                 trends: chosen.trend_days,
                 usage: chosen.usage_days,
+                spikes: 0,
                 ..Default::default()
             };
             fields::size(ui, status.size, kept);

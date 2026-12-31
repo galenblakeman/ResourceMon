@@ -115,6 +115,45 @@ impl History {
         parts
     }
 
+    /// The usual time between two samples, which is the median.
+    pub fn spacing(&self) -> Duration {
+        let mut gaps: Vec<f64> = self
+            .samples
+            .iter()
+            .zip(self.samples.iter().skip(1))
+            .map(|(one, next)| next.sample.elapsed - one.sample.elapsed)
+            .collect();
+        gaps.sort_by(f64::total_cmp);
+        let usual = gaps.get(gaps.len() / 2);
+        usual
+            .and_then(|gap| Duration::try_from_secs_f64(*gap).ok())
+            .unwrap_or(Duration::from_secs(1))
+    }
+
+    /// How many seconds between two moments have a reading. Each sample stands for the time since the one before, or for
+    /// `spacing` where some are missing in between.
+    pub fn observed(
+        &self,
+        from: f64,
+        to: f64,
+        spacing: Duration,
+        has: impl Fn(&SystemSample) -> bool,
+    ) -> f64 {
+        let (first, end) = self.positions(from, to);
+        let mut last = first
+            .checked_sub(1)
+            .and_then(|before| Some(self.samples.get(before)?.sample.elapsed));
+        let mut observed = 0.0;
+        for entry in self.samples.range(first..end) {
+            let elapsed = entry.sample.elapsed;
+            let seconds = crate::usage::seconds(last.replace(elapsed), elapsed, spacing);
+            if has(&entry.sample) {
+                observed += seconds.min(elapsed - from);
+            }
+        }
+        observed
+    }
+
     /// The sample `steps` after the one taken closest to a moment, or before it if negative.
     pub fn step(&self, elapsed: f64, steps: isize) -> Option<&SystemSample> {
         let current = self.nearest(elapsed)?.elapsed;
@@ -415,5 +454,28 @@ mod tests {
     #[test]
     fn empty_history_has_no_runs() {
         assert!(History::new(SECOND).runs(0.0, 1e9, 0.0, cpu).is_empty());
+    }
+
+    #[test]
+    fn only_time_with_readings_is_observed() {
+        let mut history = History::new(Duration::from_secs(1_000));
+        assert_eq!(history.observed(0.0, 10.0, SECOND, |_| true), 0.0);
+        for elapsed in [0.0, 2.0, 4.0, 6.0, 100.0, 102.0] {
+            let sample = SystemSample {
+                elapsed,
+                ..Default::default()
+            };
+            history.push(sample, SECOND);
+        }
+        let spacing = history.spacing();
+        assert_eq!(spacing, 2 * SECOND);
+        let observed = |from, to| history.observed(from, to, spacing, |_| true);
+        assert_eq!(observed(1.0, 6.0), 5.0);
+        // The first one after the gap stands for no more than the others.
+        assert_eq!(observed(50.0, 110.0), 4.0);
+        assert_eq!(observed(10.0, 90.0), 0.0);
+        assert_eq!(observed(f64::NEG_INFINITY, f64::INFINITY), 12.0);
+        let some = |sample: &SystemSample| sample.elapsed != 4.0;
+        assert_eq!(history.observed(1.0, 6.0, spacing, some), 3.0);
     }
 }

@@ -1582,5 +1582,12 @@
   "Rejected tool calls: {count}": "拒否されたツール呼び出し: {count}",
   "Unavailable readings: {count}": "取得できない測定値: {count}",
   "Corrected by the model, because no reading explained: {numbers}": "測定値に根拠がないため、モデルが修正しました: {numbers}",
-  "Could not be checked against the readings: {numbers}": "測定値と照合できませんでした: {numbers}"
+  "Could not be checked against the readings: {numbers}": "測定値と照合できませんでした: {numbers}",
+  "When the processor, the memory, a disk or the GPU is at its limit for three seconds, the 20 seconds before the peak and the 15 after it was noticed are saved on this computer, with the names of the busiest programs. A click on that minute in Longer trends then still shows them, also after a restart. The newest 1,000 are kept, and none for longer than the days chosen here. Turning this off deletes what was saved.": "プロセッサ、メモリ、ディスク、GPU のいずれかが 3 秒間上限に達すると、ピーク前の 20 秒と検出後の 15 秒が、負荷の高いプログラムの名前とともにこのコンピューターに保存されます。再起動後も、「長期的な傾向」でその 1 分をクリックすると表示できます。新しいものから 1,000 件が、ここで選んだ日数まで保持されます。オフにすると保存済みの内容は削除されます。",
+  "The programs of that minute were not kept. Saved incidents may have it. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "その 1 分のプログラムは保持されていません。保存済みインシデントに含まれている可能性があります。今後のピークに備えるには、「設定」の「履歴」で「ピーク時のプログラムを保持する」をオンにしてください。",
+  "Kept spike": "保持されたピーク",
+  "Keep programs of spikes": "ピーク時のプログラムを保持する",
+  "Keep programs of spikes for": "ピーク時のプログラムの保持期間",
+  "kept spikes": "保持されたピーク",
+  "Worked out from the readings: {results}": "測定値から計算: {results}"
 }

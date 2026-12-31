@@ -2,7 +2,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -89,8 +92,10 @@ pub struct HistoryWindow {
     info: Arc<SystemInfo>,
     devices: Devices,
     interval_ms: u32,
-    /// The file that the recording is from, and why it was saved. `None` for this machine's own readings.
-    file: Option<(PathBuf, String)>,
+    /// The name of the file that the recording is from, and why it was saved. `None` for this machine's own readings.
+    file: Option<(String, String)>,
+    /// The peak that storage was asked for, and the time that was chosen.
+    spike: Option<(Receiver<Option<Recording>>, SystemTime)>,
     review: Review,
     resource: Resource,
     below: Below,
@@ -129,6 +134,7 @@ impl HistoryWindow {
             devices: Devices::default(),
             interval_ms: 1_000,
             file: None,
+            spike: None,
             review: Review::default(),
             resource: Resource::Cpu,
             below: Below::Periods,
@@ -302,7 +308,10 @@ impl HistoryWindow {
 
     fn receive(&mut self) {
         match self.files.take() {
-            Some(Ok(Done::Opened(path, recording))) => self.load(path, *recording),
+            Some(Ok(Done::Opened(path, recording))) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                self.load(name.into_owned(), *recording);
+            }
             Some(Ok(Done::Saved(path))) => {
                 self.message = Some(tf!("Saved {file}.", file = path.display()));
                 self.stale = true;
@@ -328,7 +337,36 @@ impl HistoryWindow {
         }
     }
 
-    fn load(&mut self, path: PathBuf, recording: Recording) {
+    /// Shows the seconds around a peak once they are read, or tells that nothing is left of that minute.
+    fn receive_spike(&mut self, keeps: bool) {
+        let Some((waiting, wanted)) = &self.spike else {
+            return;
+        };
+        let wanted = *wanted;
+        let found = match waiting.try_recv() {
+            Ok(found) => found,
+            Err(TryRecvError::Disconnected) => None,
+            Err(TryRecvError::Empty) => return,
+        };
+        self.spike = None;
+        let Some(recording) = found else {
+            let text = if keeps {
+                tr("That minute is no longer in the detailed history. Saved incidents may have it.")
+            } else {
+                tr(
+                    "The programs of that minute were not kept. Saved incidents may have it. For later \
+                    peaks, turn on “Keep programs of spikes” in Preferences, History.",
+                )
+            };
+            self.message = Some(text.into());
+            return;
+        };
+        self.load(tr("Kept spike").into(), recording);
+        self.show_nearest(wanted);
+        self.tab = Tab::Detailed;
+    }
+
+    fn load(&mut self, name: String, recording: Recording) {
         let (header, history, devices) = captures::review(recording);
         self.history = history;
         self.devices = devices;
@@ -340,7 +378,7 @@ impl HistoryWindow {
             .filter(|resource| shown.contains(resource))
             .find(|resource| resource.key() == header.resource)
             .unwrap_or(Resource::Cpu);
-        self.file = Some((path, header.reason));
+        self.file = Some((name, header.reason));
         self.restart(header.moment);
         self.events = header.events.map(Ok);
         self.mark_events();
@@ -356,6 +394,7 @@ impl HistoryWindow {
         mut tour: Option<&mut Tour>,
     ) -> bool {
         self.receive();
+        self.receive_spike(around.settings.monitoring.keep_spikes);
         let title = tr("ResourceMon History");
         let id = ViewportId::from_hash_of("history");
         dialog::show(ctx, id, title, [1_000.0, 760.0], SMALLEST, |ui| {
@@ -389,7 +428,7 @@ impl HistoryWindow {
                         let kept = around.settings.monitoring.keep_trends;
                         let opened = self.trends.show(ui, around.devices, around.storage, kept);
                         if let Some(moment) = opened {
-                            self.open_moment(moment);
+                            self.open_moment(moment, around.storage);
                         }
                     }
                     Tab::Reliability => self.reliability.show(ui),
@@ -502,8 +541,7 @@ impl HistoryWindow {
         );
         let count = format::count(self.history.len() as u64);
         let coverage = match &self.file {
-            Some((path, reason)) => {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
+            Some((name, reason)) => {
                 tf!(
                     "{name}: {reason}. {from} – {to} · {count} readings on {os}.",
                     name,
@@ -875,38 +913,42 @@ impl HistoryWindow {
     pub fn show_moment(&mut self, around: &Around<'_>, milliseconds: i64, measure: usize) {
         self.freeze(around);
         self.trends.look_at(milliseconds, measure);
-        self.open_moment(milliseconds);
-        if self.message.take().is_some() {
+        if !self.open_moment(milliseconds, around.storage) {
             self.tab = Tab::Trends;
         }
     }
 
-    /// Shows a moment from the longer trends, if it is still in memory.
-    fn open_moment(&mut self, milliseconds: i64) {
+    /// Shows a moment from the longer trends, if it is still in memory. Otherwise storage is asked whether it kept the
+    /// peak there. Returns whether it is shown already.
+    fn open_moment(&mut self, milliseconds: i64, storage: Option<&Storage>) -> bool {
         let wanted = measures::time(milliseconds);
+        self.message = None;
+        self.spike = None;
+        if self.show_nearest(wanted) {
+            self.tab = Tab::Detailed;
+            return true;
+        }
+        self.spike = storage.map(|storage| (storage.spike(wanted), wanted));
+        false
+    }
+
+    /// Selects the sample of a time and the resource of the longer trends. Returns whether there is one.
+    fn show_nearest(&mut self, wanted: SystemTime) -> bool {
         let away = |sample: &&SystemSample| {
             let time = sample.time.unwrap_or(SystemTime::UNIX_EPOCH);
             let after = time.duration_since(wanted);
             after.unwrap_or_else(|error| error.duration())
         };
         let nearest = self.history.samples().min_by_key(away);
-        match nearest.filter(|sample| away(sample) < Duration::from_secs(10)) {
-            Some(sample) => {
-                self.review.select(sample.elapsed);
-                let resource = self.trends.resource();
-                if self.devices.shown().any(|shown| shown == resource) {
-                    self.resource = resource;
-                }
-                self.tab = Tab::Detailed;
-                self.message = None;
-            }
-            None => {
-                self.message = Some(
-                    tr("That minute is no longer in the detailed history. Saved incidents may have it.")
-                        .into(),
-                );
-            }
+        let Some(sample) = nearest.filter(|sample| away(sample) < Duration::from_secs(10)) else {
+            return false;
+        };
+        self.review.select(sample.elapsed);
+        let resource = self.trends.resource();
+        if self.devices.shown().any(|shown| shown == resource) {
+            self.resource = resource;
         }
+        true
     }
 
     fn incidents(&mut self, ui: &mut Ui, around: &Around<'_>) {

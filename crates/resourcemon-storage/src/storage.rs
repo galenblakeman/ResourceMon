@@ -34,6 +34,8 @@ pub struct Kept {
     pub usage: u32,
     /// Events of the log.
     pub events: u32,
+    /// The seconds around peaks.
+    pub spikes: u32,
 }
 
 impl Default for Kept {
@@ -42,6 +44,7 @@ impl Default for Kept {
             trends: KEPT_DAYS,
             usage: USAGE_DAYS,
             events: USAGE_DAYS,
+            spikes: KEPT_DAYS,
         }
     }
 }
@@ -56,7 +59,8 @@ impl Kept {
         } else {
             24 + self.usage * 26 / 10
         };
-        let tenths = 70 + self.trends * 33 + usage;
+        // Twenty peaks a day of 36 KiB each, and no more than the thousand that are kept.
+        let tenths = 70 + self.trends * 33 + usage + self.spikes * 7;
         u64::from(tenths.div_ceil(10)) << 20
     }
 }
@@ -102,6 +106,8 @@ enum Work {
     },
     ReadProbes(i64, SyncSender<Vec<Probes>>),
     ReadGrowing(SyncSender<Growing>),
+    Spike(Box<Header>, Vec<SystemSample>),
+    ReadSpike(i64, SyncSender<Option<Recording>>),
     Clear(Kinds),
     Keep(Kept),
 }
@@ -258,6 +264,19 @@ impl Storage {
         receiver
     }
 
+    /// Keeps the samples around a peak, which is the moment of the header. Older than [`Kept::spikes`] is deleted, and so
+    /// are the oldest of too many.
+    pub fn save_spike(&self, header: Header, samples: Vec<SystemSample>) {
+        self.send(Work::Spike(Box::new(header), samples));
+    }
+
+    /// The samples around the peak at a time, if they were kept, as [`Storage::trends`].
+    pub fn spike(&self, at: SystemTime) -> Receiver<Option<Recording>> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(Work::ReadSpike(milliseconds(at), reply));
+        receiver
+    }
+
     /// Deletes everything of a kind.
     pub fn clear(&self, kinds: Kinds) {
         self.send(Work::Clear(kinds));
@@ -317,6 +336,11 @@ impl Reader {
         merge::trends(self.both(), measure, from).map_err(|error| error.to_string())
     }
 
+    /// As [`Reader::trends`], but with every device that was observed in a minute, not only the one observed longest.
+    pub fn trends_of_all(&self, measure: &str, from: i64) -> Result<Vec<Trend>, String> {
+        merge::trends_of_all(self.both(), measure, from).map_err(|error| error.to_string())
+    }
+
     /// What programs used from one hour until another, counted since 1970. The last one is not included.
     pub fn usage(&self, from: i64, to: i64) -> Result<UsageTotals, String> {
         merge::usage(self.both(), from, to).map_err(|error| error.to_string())
@@ -328,6 +352,19 @@ impl Reader {
             return Ok(Vec::new());
         };
         own.probes(from, to).map_err(|error| error.to_string())
+    }
+
+    /// As [`Storage::spike`]. Only the app keeps them.
+    pub fn spike(&self, at: SystemTime) -> Result<Option<Recording>, String> {
+        let found = self.own.as_ref().map(|own| spike(own, milliseconds(at)));
+        Ok(found.transpose()?.flatten())
+    }
+
+    /// When there were peaks that are kept, from one time until another, in milliseconds since 1970.
+    pub fn spikes(&self, from: i64, to: i64) -> Result<Vec<i64>, String> {
+        let found = self.own.as_ref().map(|own| own.spikes(from, to));
+        let found = found.transpose().map_err(|error| error.to_string())?;
+        Ok(found.unwrap_or_default())
     }
 
     /// As [`Storage::growing`].
@@ -384,6 +421,7 @@ fn run(
             if now.trends >= before.trends
                 && now.usage >= before.usage
                 && now.events >= before.events
+                && now.spikes >= before.spikes
             {
                 wake();
                 continue;
@@ -484,13 +522,13 @@ fn perform(
         let minutes = |days| today - i64::from(days) * 24 * 60;
         let hours = today / 60 - i64::from(kept.usage) * 24;
         let others = minutes(KEPT_DAYS);
-        let events = minutes(kept.events) * 60_000;
+        let [events, spikes] = [kept.events, kept.spikes].map(|days| minutes(days) * 60_000);
         database.clean(
             future,
             oldest,
             [minutes(kept.trends), others],
             hours,
-            events,
+            [events, spikes],
         )
     };
     // `and` cleans after a failed save too. A full database would otherwise stay full.
@@ -564,11 +602,40 @@ fn perform(
             let _ = reply.try_send(merge::growing(both).map_err(text)?);
             Ok(())
         }
+        Work::Spike(header, samples) => {
+            let time = |sample: Option<&SystemSample>| sample?.time.map(milliseconds);
+            let moment = header.moment.and_then(|at| {
+                let away = |sample: &&SystemSample| (sample.elapsed - at).abs();
+                time(samples.iter().min_by(|a, b| away(a).total_cmp(&away(b))))
+            });
+            let times = (time(samples.first()), time(samples.last()), moment);
+            let (Some(first), Some(last), Some(moment)) = times else {
+                return Ok(());
+            };
+            let mut data = Vec::new();
+            header
+                .write(&mut data, &samples)
+                .map_err(|error| error.to_string())?;
+            database
+                .save_spike([first, last, moment], &data)
+                .and(clean(database))
+                .map_err(text)
+        }
+        Work::ReadSpike(at, reply) => {
+            let _ = reply.try_send(spike(database, at)?);
+            Ok(())
+        }
         Work::Clear(kinds) => database.clear(kinds).map_err(text),
         Work::Keep(_) => clean(database)
             .and_then(|()| database.shrink())
             .map_err(text),
     }
+}
+
+fn spike(database: &Database, at: i64) -> Result<Option<Recording>, String> {
+    let data = database.spike(at).map_err(|error| error.to_string())?;
+    let read = |data: Vec<u8>| Recording::read(&*data).map_err(|error| error.to_string());
+    data.map(read).transpose()
 }
 
 fn restore(

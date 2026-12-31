@@ -1582,5 +1582,12 @@
   "Rejected tool calls: {count}": "Appels d’outils rejetés : {count}",
   "Unavailable readings: {count}": "Mesures indisponibles : {count}",
   "Corrected by the model, because no reading explained: {numbers}": "Corrigé par le modèle, car aucune mesure ne l’explique : {numbers}",
-  "Could not be checked against the readings: {numbers}": "Impossible à vérifier avec les mesures : {numbers}"
+  "Could not be checked against the readings: {numbers}": "Impossible à vérifier avec les mesures : {numbers}",
+  "When the processor, the memory, a disk or the GPU is at its limit for three seconds, the 20 seconds before the peak and the 15 after it was noticed are saved on this computer, with the names of the busiest programs. A click on that minute in Longer trends then still shows them, also after a restart. The newest 1,000 are kept, and none for longer than the days chosen here. Turning this off deletes what was saved.": "Lorsque le processeur, la mémoire, un disque ou le GPU est à sa limite pendant trois secondes, les 20 secondes avant le pic et les 15 après sa détection sont enregistrées sur cet ordinateur, avec les noms des programmes les plus actifs. Un clic sur cette minute dans Tendances longues les affiche encore, même après un redémarrage. Les 1 000 plus récents sont conservés, et aucun plus longtemps que le nombre de jours choisi ici. La désactivation de cette option supprime ce qui a été enregistré.",
+  "The programs of that minute were not kept. Saved incidents may have it. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "Les programmes de cette minute n’ont pas été conservés. Des incidents enregistrés la contiennent peut-être. Pour les prochains pics, activez « Conserver les programmes des pics » dans Paramètres, Historique.",
+  "Kept spike": "Pic conservé",
+  "Keep programs of spikes": "Conserver les programmes des pics",
+  "Keep programs of spikes for": "Conserver les programmes des pics pendant",
+  "kept spikes": "les pics conservés",
+  "Worked out from the readings: {results}": "Calculé à partir des mesures : {results}"
 }

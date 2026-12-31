@@ -890,6 +890,12 @@ fn show_turn(ui: &mut Ui, turn: &Turn, around: &Around<'_>, again: bool) -> Opti
                 numbers = numbers(&turn.diagnostics.unchecked)
             ));
         }
+        if !turn.diagnostics.results.is_empty() {
+            ui.weak(tf!(
+                "Worked out from the readings: {results}",
+                results = turn.diagnostics.results.join(" · ")
+            ));
+        }
         if turn.diagnostics.rejected > 0 {
             ui.weak(tf!(
                 "Rejected tool calls: {count}",

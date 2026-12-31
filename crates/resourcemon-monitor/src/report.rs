@@ -1724,6 +1724,9 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
             "trend_days": settings.keep_trend_days,
             "saves_usage": settings.keep_usage,
             "usage_days": settings.keep_usage_days,
+            // The seconds around peaks, with their programs.
+            "saves_spikes": settings.keep_spikes,
+            "spike_days": settings.keep_spike_days,
             "interval_milliseconds": settings.interval_ms,
             "newest_detail_utc": utc(newest),
             "newest_background_detail_utc": utc(background.newest.map(time)),

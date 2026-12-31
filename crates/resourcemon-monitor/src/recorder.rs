@@ -7,7 +7,7 @@ use resourcemon_core::{
 };
 use resourcemon_storage::{Header, Kinds, Storage};
 
-use crate::{Devices, measures};
+use crate::{Devices, measures, spikes::Spikes};
 
 /// Seconds of samples and usage that a crash can lose.
 const SAVE_EVERY: f64 = 60.0;
@@ -22,6 +22,7 @@ pub struct Recorder {
     /// The hour since 1970 that `usage` belongs to.
     hour: i64,
     lows: LowMeter,
+    spikes: Spikes,
 }
 
 impl Recorder {
@@ -33,6 +34,7 @@ impl Recorder {
             usage: UsageMeter::default(),
             hour: 0,
             lows: LowMeter::default(),
+            spikes: Spikes::default(),
         }
     }
 
@@ -69,6 +71,32 @@ impl Recorder {
     pub fn stop_events(&mut self) {
         self.storage.clear(Kinds {
             events: true,
+            ..Default::default()
+        });
+    }
+
+    /// Looks for a peak in the newest sample of the history, and keeps the seconds around it.
+    pub fn watch(
+        &mut self,
+        history: &History,
+        info: &SystemInfo,
+        devices: &Devices,
+        interval: Duration,
+    ) {
+        self.spikes
+            .observe(history, info, devices, interval, &self.storage);
+    }
+
+    /// Saves a peak whose end is not known yet, because no more samples follow.
+    pub fn finish_spikes(&mut self, history: &History) {
+        self.spikes.finish(history, &self.storage);
+    }
+
+    /// Deletes all peaks, because they are not to be kept any more.
+    pub fn stop_spikes(&mut self) {
+        self.spikes = Spikes::default();
+        self.storage.clear(Kinds {
+            spikes: true,
             ..Default::default()
         });
     }

@@ -75,3 +75,8 @@ an address that did not answer. It is off at first, because it names programs an
 kept for 7, 14 or 35 days and are at most 5,000, which is also what the log holds, so that all of them can be seen. The text is
 saved as it was shown, so it stays in the language of that time. An incident has only its file name, because the folder can name the
 user. The averages of the log are not saved, because the trends have them.
+
+## Addition, 30 December 2026: programs of spikes
+
+Version 8 adds the table `spikes`: the seconds around each peak with the busiest programs, for up to 7 days. It is off at first. See
+[ADR 0017](0017-programs-of-spikes.md).

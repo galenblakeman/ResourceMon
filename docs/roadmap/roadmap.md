@@ -3,6 +3,28 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## What a past spike was, and how sure that is · 30 December 2026
+
+A review of version 8.6.0 found that a click on a past spike could name the wrong programs, the wrong drive, or call it normal.
+
+- **Large programs stay in the comparison.** A program that was not there before a peak has no change, so small changes pushed it out of the
+  first rows. Now it is ranked by what it used, and the largest is always among the first. Its change stays unknown.
+- **A drive gets the programs that used it.** Diagnosis takes the readings of that volume, if the background service has them. Otherwise it says that
+  the numbers are of all files, networks and devices, and that nobody knows which volume it was. Drives stay apart in the averages.
+- **Diagnosis tells how much was observed**, for each resource and apart from readings nearby. Too few are "insufficient evidence", not normal.
+- **"Keep programs of spikes"** keeps them for up to 7 days, across restarts. It is off at first. See
+  [ADR 0017](../adr/0017-programs-of-spikes.md).
+- **Ask AI looks at what a number is about**, also in answers of Claude and OpenAI, and works out totals, differences and shares itself. See
+  [ADR 0009](../adr/0009-ask-ai.md).
+
+What remains:
+
+- The background service does not keep spikes, so none are saved while the app is closed, unless `resourcemon watch --record` runs.
+- Peaks of less than three seconds, and what happens later in a long one, are not kept. The limits cannot be changed.
+- Without the background service nobody knows which program used which drive.
+- The check of Ask AI finds only what a sentence says plainly, with a list of words for each language. It was tried with scripted answers. Neither
+  the local nor the online models were measured again.
+
 ## Memory that grew by the hour with NVIDIA · 30 December 2026
 
 Version 8.5.0 used 2.1 GB after 14.5 hours on a computer with an NVIDIA card: 157 MB more each hour of the night. NVIDIA's OpenGL

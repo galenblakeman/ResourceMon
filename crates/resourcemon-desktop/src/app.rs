@@ -605,6 +605,7 @@ impl App {
             let options = &settings.log_options;
             log.observe(&system, devices, &answers, captures, monitoring, options);
             readings.history.push(system, interval);
+            keeper.watch(&readings.history, info, devices, monitoring);
             readings.processes = snapshot.processes;
         });
         keeper.restore(&mut readings.history, interval);
@@ -5515,6 +5516,100 @@ mod tests {
         harness.get_by_label("Close").click();
         harness.run();
         assert!(harness.state().history.is_none());
+    }
+
+    #[test]
+    fn a_program_that_was_not_there_before_a_peak_is_compared_first() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.run();
+        let history = &mut harness.state_mut().readings.history;
+        *history = resourcemon_core::History::new(Duration::from_secs(200));
+        for second in 0..100_u32 {
+            let peak = (46..=54).contains(&second);
+            let small = if peak { 2.0 } else { 1.0 };
+            let names = (0..12).map(|at| format!("background{at}.exe"));
+            let mut processes: Vec<_> = names
+                .enumerate()
+                .map(|(at, name)| process(at as u32, &name, small))
+                .collect();
+            if peak {
+                processes.push(process(90, "renderer.exe", 80.0));
+            }
+            let mut sample = full(second.into(), processes).system;
+            sample.cpu.total = Some(if peak { 90.0 } else { 5.0 } + f32::from(second == 50));
+            history.push(sample, Duration::from_secs(1));
+        }
+        harness.key_press(Key::F7);
+        harness.run();
+        let window = harness.state().history.as_ref().unwrap();
+        assert_eq!(window.selected(), Some(50.0), "the peak");
+        let rows = harness.query_all_by_label_contains(".exe");
+        let first = rows.min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+        let first = first.unwrap();
+        assert_eq!(
+            first.accesskit_node().label().as_deref(),
+            Some("renderer.exe")
+        );
+        let line = first.rect();
+        let on_line = |text| {
+            let cells = harness.query_all_by_label_contains(text);
+            let near = |cell: &egui_kittest::Node<'_>| {
+                (cell.rect().center().y - line.center().y).abs() < 10.0
+            };
+            cells.filter(near).count()
+        };
+        assert_eq!(on_line("80.0% (9)"), 1, "with its number of readings");
+        assert_eq!(
+            on_line("–"),
+            3,
+            "no baseline, nothing after it and no change"
+        );
+    }
+
+    #[test]
+    fn a_spike_of_yesterday_shows_its_programs_after_a_restart() {
+        for keeps in [true, false] {
+            let folder = tempfile::tempdir().unwrap();
+            let peak = SystemTime::now() - Duration::from_secs(26 * 3_600);
+            let mut store = Store::open(Some(folder.path().join("settings.toml")));
+            store.settings.monitoring.keep_spikes = keeps;
+            if keeps {
+                let sample = |second: u32| {
+                    let programs = vec![process(1, "renderer.exe", 80.0)];
+                    let mut sample = full(second.into(), programs.clone()).system;
+                    sample.time = Some(peak + Duration::from_secs(second.into()));
+                    sample.apps = resourcemon_core::Apps::new(&programs);
+                    sample
+                };
+                let header = resourcemon_storage::Header {
+                    resource: "cpu".into(),
+                    moment: Some(0.0),
+                    ..Default::default()
+                };
+                let storage = resourcemon_storage::Storage::open(folder.path(), None, || {});
+                storage.save_spike(header, (0..10).map(sample).collect());
+            }
+            let mut harness = harness_in(store, vec![full(0.0, vec![])]);
+            harness.run_steps(2);
+            let ctx = harness.ctx.clone();
+            let moment = resourcemon_core::milliseconds(peak);
+            harness.state_mut().show_moment(&ctx, moment, 0);
+            let expected = if keeps {
+                "Kept spike"
+            } else {
+                "The programs of that minute were not kept."
+            };
+            for _ in 0..500 {
+                harness.run_steps(1);
+                if harness.query_by_label_contains(expected).is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            harness.get_by_label_contains(expected);
+            let programs = harness.query_all_by_label_contains("renderer.exe");
+            assert_eq!(programs.count() > 0, keeps);
+        }
     }
 
     #[test]

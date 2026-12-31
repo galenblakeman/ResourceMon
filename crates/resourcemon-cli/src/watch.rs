@@ -344,7 +344,8 @@ fn next_event(stopped: &atomic::AtomicBool) -> io::Result<Option<Event>> {
 /// What saves history beside the app's own. Fails if it could not save anything.
 fn record(saved: &Saved) -> Result<Recorder, String> {
     let settings = &saved.settings;
-    if !(settings.keep_history || settings.keep_trends || settings.keep_usage) {
+    let any = settings.keep_history || settings.keep_trends || settings.keep_usage;
+    if !any && !settings.keep_spikes {
         return Err(
             "Nothing is recorded, because the preferences of the app turn it all off.".into(),
         );
@@ -625,6 +626,12 @@ impl Monitor {
                 let processes = snapshot.processes.as_deref();
                 recorder.count(&snapshot.system, processes, info, INTERVAL);
             }
+            if settings.keep_spikes {
+                let devices = Devices::new(settings, &snapshot.system);
+                recorder.watch(&self.recent.history, info, &devices, INTERVAL);
+            }
+        } else {
+            recorder.finish_spikes(&self.recent.history);
         }
         if settings.keep_history {
             recorder.save(&self.recent.history, info, INTERVAL, now);

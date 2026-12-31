@@ -79,12 +79,13 @@ impl Recorder {
     pub fn watch(
         &mut self,
         history: &History,
+        processes: Option<&[ProcessSample]>,
         info: &SystemInfo,
         devices: &Devices,
         interval: Duration,
     ) {
         self.spikes
-            .observe(history, info, devices, interval, &self.storage);
+            .observe(history, processes, info, devices, interval, &self.storage);
     }
 
     /// Saves a peak whose end is not known yet, because no more samples follow.

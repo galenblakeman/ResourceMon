@@ -10,7 +10,7 @@ use resourcemon_collectors::{
     background::{self, Board, Live, Options, Processor, Publisher, Requests, Stop, Traffic},
 };
 use resourcemon_core::{
-    Collector, ProcessSample, Sampler, SamplerStatus, Snapshot, SystemInfo, SystemSample,
+    Collector, History, ProcessSample, Sampler, SamplerStatus, Snapshot, SystemInfo, SystemSample,
 };
 use resourcemon_monitor::{Devices, Monitoring, recorder::Recorder};
 use resourcemon_storage::{Header, Kept, Storage};
@@ -25,6 +25,8 @@ const RECORD: Duration = Duration::from_secs(2);
 const FORGET: Duration = Duration::from_secs(10);
 /// Samples that are saved together, about once a minute. A crash can lose as many.
 const TOGETHER: usize = 30;
+/// Readings in memory to keep the seconds around a peak: those before it, a freeze, the longest peak and those after it.
+const AROUND: Duration = Duration::from_secs(300);
 
 pub fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -59,6 +61,10 @@ impl Collector for Machine {
     fn collect(&mut self) -> Snapshot {
         let machine = self.0.as_mut().map(Collector::collect);
         machine.unwrap_or_default()
+    }
+
+    fn awake(&self) -> Option<Duration> {
+        self.0.as_ref()?.awake()
     }
 }
 
@@ -172,11 +178,14 @@ struct Record {
     recorder: Recorder,
     detail: Detail,
     settings: Monitoring,
+    /// Only if the user wants the seconds around peaks.
+    around: Option<History>,
 }
 
 impl Record {
-    fn new(storage: Storage) -> Self {
+    fn new(storage: Storage, spikes: bool) -> Self {
         Self {
+            around: spikes.then(|| History::new(AROUND)),
             recorder: Recorder::new(storage),
             detail: Detail::default(),
             settings: Monitoring::default(),
@@ -191,10 +200,18 @@ impl Record {
         let processes = snapshot.processes.as_deref();
         self.recorder
             .count(&snapshot.system, processes, &snapshot.info, RECORD);
+        if let Some(history) = &mut self.around {
+            history.push(snapshot.system.clone(), RECORD);
+            self.recorder
+                .watch(history, processes, &snapshot.info, &devices, RECORD);
+        }
     }
 
     fn close(mut self) {
         self.detail.save(&self.recorder.storage);
+        if let Some(history) = &self.around {
+            self.recorder.finish_spikes(history);
+        }
         self.recorder.close();
     }
 }
@@ -212,9 +229,15 @@ fn work(stop: &Stop) -> Result<(), String> {
         storage.keep(Kept {
             trends: options.trend_days,
             usage: options.usage_days,
+            // None at all deletes those from before it was turned off.
+            spikes: if options.spikes {
+                options.trend_days
+            } else {
+                0
+            },
             ..Default::default()
         });
-        Record::new(storage)
+        Record::new(storage, options.spikes)
     });
     let every = if options.record { RECORD } else { FORGET };
     let new = || {
@@ -302,7 +325,7 @@ mod tests {
     #[test]
     fn samples_are_saved_together_and_the_rest_at_the_end() {
         let folder = tempfile::tempdir().unwrap();
-        let mut record = Record::new(Storage::open(folder.path(), None, || {}));
+        let mut record = Record::new(Storage::open(folder.path(), None, || {}), false);
         let now = SystemTime::now();
         let count = TOGETHER + 2;
         for number in 0..count {
@@ -324,9 +347,36 @@ mod tests {
     }
 
     #[test]
+    fn a_freeze_is_kept_only_if_the_user_wants_that() {
+        for wanted in [true, false] {
+            let folder = tempfile::tempdir().unwrap();
+            let storage = Storage::open(folder.path(), None, || {});
+            let mut record = Record::new(storage, wanted);
+            let start = SystemTime::now() - Duration::from_secs(600);
+            for second in (0..=60_u32).chain(90..150).step_by(2) {
+                let mut snapshot = Snapshot::default();
+                snapshot.system.elapsed = second.into();
+                snapshot.system.time = Some(start + Duration::from_secs(second.into()));
+                snapshot.system.stalled = (second == 91).then_some(28.0);
+                record.add(&snapshot);
+            }
+            record.close();
+            let reader = Reader::open(folder.path(), None).unwrap().unwrap();
+            let peaks = reader.peaks().unwrap();
+            let reasons: Vec<_> = peaks.iter().map(|peak| &*peak.reason).collect();
+            let expected: &[&str] = if wanted {
+                &["No readings for 28 s"]
+            } else {
+                &[]
+            };
+            assert_eq!(reasons, expected);
+        }
+    }
+
+    #[test]
     fn every_volume_is_recorded_for_the_disks_of_the_user() {
         let folder = tempfile::tempdir().unwrap();
-        let mut record = Record::new(Storage::open(folder.path(), None, || {}));
+        let mut record = Record::new(Storage::open(folder.path(), None, || {}), false);
         let mut snapshot = Snapshot::default();
         snapshot.system.time = Some(SystemTime::now());
         let ids = ["C:\\", "D:\\", "F:\\"].into_iter();

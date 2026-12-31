@@ -1,7 +1,7 @@
 //! What was at its limit while a computer was slow, by the limits that capture rules have at first.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -21,6 +21,7 @@ use crate::{
     report::{self, Page, minute, name, number, utc},
     saved::Saved,
     settings::Monitoring,
+    spikes::no_readings,
 };
 
 const NOW: &str = "now";
@@ -93,6 +94,12 @@ pub(crate) const CHECKS: [(Metric, &str, SortKey); 13] = [
 
 const NOTE: &str = "Shows what was busy at the time, not that it caused the problem. A program is counted only in the \
     samples in which it was among the busiest.";
+
+/// What a finding is about if the readings stood still.
+const PAUSE: &str = "readings";
+/// What a pause of the readings means, and what it does not.
+const STALLED: &str = "ResourceMon could not read anything for so long, though the computer was awake. Either the whole \
+    computer stood still, such as for a driver or a disk that did not answer, or only ResourceMon was held up.";
 
 /// How a resource compares with its limit. The order is that of severity.
 fn level(average: f64, most: f64, limit: f64) -> &'static str {
@@ -324,6 +331,12 @@ fn recorded(
     processors: usize,
     processes: Option<&[ProcessSample]>,
 ) -> Result<Value, String> {
+    // The reading after a pause tells about all of it, also if someone asks about its middle.
+    let after = history.samples().find(|sample| {
+        let began = |seconds: f32| sample.elapsed - f64::from(seconds);
+        sample.elapsed > to && sample.stalled.is_some_and(|seconds| began(seconds) < to)
+    });
+    let to = after.map_or(to, |sample| sample.elapsed);
     let samples: Vec<&SystemSample> = history.between(from, to).collect();
     let (first, last) = samples
         .first()
@@ -413,6 +426,35 @@ fn recorded(
                 "level": "at limit",
                 "program": name(&process.name),
                 "pid": process.key.pid,
+            }),
+        );
+    }
+    // Without a list of processes this is about the past. These two are known whatever else was not read then.
+    let past = samples.iter().filter(|_| processes.is_none());
+    let past: BTreeSet<&Arc<str>> = past.flat_map(|one| one.hung.iter().flatten()).collect();
+    for program in past.into_iter().take(PROGRAMS) {
+        findings.insert(
+            0,
+            json!({
+                "resource": Metric::NotResponding,
+                "label": format!("{} did not respond", name(program)),
+                "level": "at limit",
+                "program": name(program),
+                "evidence": "sufficient",
+            }),
+        );
+    }
+    let stalls = samples.iter().filter_map(|sample| sample.stalled);
+    if let Some(longest) = stalls.reduce(f32::max) {
+        findings.insert(
+            0,
+            json!({
+                "resource": PAUSE,
+                "label": no_readings(longest),
+                "level": "at limit",
+                "seconds": number(Some(longest)),
+                "about": STALLED,
+                "evidence": "sufficient",
             }),
         );
     }
@@ -595,6 +637,14 @@ fn resources(saved: &Saved, at: SystemTime, now: SystemTime) -> Result<Value, St
     // What was only read nearby gives way to what knows the time itself.
     let mut nearby = None;
     let captured = || captured(saved, at);
+    let found = detailed();
+    // The background service goes on reading while only the app stands still, and sees no app that does not respond.
+    if !found.as_ref().is_some_and(froze)
+        && let Some(kept) = spike().filter(froze)
+    {
+        return Ok(kept);
+    }
+    let detailed = || found.clone();
     let sources: [&dyn Fn() -> Option<Value>; 3] = [&detailed, &spike, &captured];
     for find in sources {
         match find() {
@@ -607,6 +657,14 @@ fn resources(saved: &Saved, at: SystemTime, now: SystemTime) -> Result<Value, St
         (Err(_), Some(nearby)) => Ok(nearby),
         (value, _) => value,
     }
+}
+
+/// Whether readings stood still or an app did not respond.
+fn froze(value: &Value) -> bool {
+    let findings = value["findings"].as_array();
+    findings.into_iter().flatten().any(|finding| {
+        finding["resource"] == PAUSE || finding["resource"] == json!(Metric::NotResponding)
+    })
 }
 
 fn from_minutes(saved: &Saved, at: SystemTime) -> Result<Value, String> {

@@ -971,6 +971,13 @@ pub fn moment(answer: &Value) -> String {
         text += "\n";
         text += &table(1, &["On the disk, during", "Read", "Write"], rows);
     }
+    if let Some(seconds) = answer["no_readings_before_seconds"].as_f64() {
+        text += &format!("\nNo readings for {seconds:.0} s before it\n");
+    }
+    let hung: Vec<String> = items(&answer["not_responding"]).map(name).collect();
+    if !hung.is_empty() {
+        text += &format!("\nNot responding: {}\n", hung.join(", "));
+    }
     let changed = [("Started", "started"), ("Ended", "ended")].map(|(title, key)| {
         let named = items(&answer[key]["processes"]);
         let mut named: Vec<_> = named
@@ -1225,6 +1232,9 @@ pub fn diagnosis(answer: &Value) -> String {
             text += &format!(", {observed}");
         }
         text.push('\n');
+        if finding["about"].is_string() {
+            text += &format!("    {}\n", whole(&finding["about"]));
+        }
         if finding["evidence"] == "insufficient" {
             let requested = observed(&finding["requested_time"]);
             text += &format!(
@@ -1370,6 +1380,18 @@ pub fn rules(answer: &Value) -> String {
 }
 
 pub fn recorder(answer: &Value) -> String {
+    let moments = items(&answer["kept_moments"]);
+    let moments: Vec<Vec<String>> = moments
+        .map(|one| vec![local(&one["timestamp_utc"]), sentence(&one["reason"])])
+        .collect();
+    let moments = if moments.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n{}\nAsk about one with `resourcemon diagnose --at`.\n",
+            table(2, &["Kept moment", "Reason"], moments)
+        )
+    };
     let on = |key: &str| {
         if answer[key] == true {
             "saved"
@@ -1386,7 +1408,7 @@ pub fn recorder(answer: &Value) -> String {
         ("Programs of spikes", on("saves_spikes")),
         ("First minute", local(&answer["first_trend_utc"])),
         ("Last minute", local(&answer["last_trend_utc"])),
-    ])
+    ]) + &moments
 }
 
 #[cfg(test)]

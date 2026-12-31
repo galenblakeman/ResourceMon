@@ -30,7 +30,7 @@ Links in the app open in your browser.
 | What each program used by the hour, with its name | 35 days, or 7 or 14 if you choose that | On |
 | The lowest memory of each running process by the hour | 7 days | On |
 | Detailed readings, with the names of the busiest programs and of processes that started or ended | Up to 1 hour | Off |
-| The seconds around times when the processor, the memory, a disk or the GPU was at its limit, with the names of the busiest programs | 7 days, or 1 or 3 if you choose that. The newest 1,000 | On, after the first start has told you and let you turn it off. `resourcemon watch --record` saves them too |
+| The seconds around times when the processor, the memory, a disk or the GPU was at its limit, one program kept a processor busy, an app did not respond or the readings stood still, with the names of the busiest programs and of those that did not respond | 7 days, or 1 or 3 if you choose that. The newest 1,000 | On, after the first start has told you and let you turn it off. `resourcemon watch --record` saves them too |
 | Whether the addresses that you entered answered, with the addresses | 7 days | Off |
 | Incident files from automatic captures | The newest 200 | Off |
 | Incident files and exports that you save yourself | Until you delete them | |
@@ -52,6 +52,10 @@ The service for Windows is optional. While it is installed, it records the same 
 closed, and always keeps the last hour in detail. It counts how much each program sends, receives, reads and writes. It does not
 look at addresses, at the contents of traffic or at names of files. You can turn off the recording and each of the counts, and choose how long the recording is kept, in
 Preferences, "Background service". Turning off the recording asks whether its history should go too.
+
+The service keeps the seconds around spikes and freezes, with the names of the busiest programs, only if you turn that on there. It
+is off at first, because those are the programs of everyone who uses the computer. They stay as long as its averages, and turning it
+off deletes them.
 
 Its history is in `ResourceMon Background` below Program Files. Only Windows, administrators and the user who installed the
 service can read it. It covers the programs of everyone who uses the computer.

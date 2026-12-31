@@ -612,7 +612,7 @@ impl App {
             log.observe(&system, devices, &answers, captures, monitoring, options);
             readings.history.push(system, interval);
             if settings.recording_explained {
-                keeper.watch(&readings.history, info, devices, monitoring);
+                keeper.watch(&readings.history, processes, info, devices, monitoring);
             }
             readings.processes = snapshot.processes;
         });
@@ -2034,6 +2034,8 @@ mod tests {
             }],
             apps: Apps::new(&processes),
             changes: None,
+            stalled: None,
+            hung: None,
             board: vec![BoardSensor {
                 kind: BoardSensorKind::Fan,
                 name: "CPU Fan".into(),
@@ -5768,6 +5770,48 @@ mod tests {
             let programs = harness.query_all_by_label_contains("renderer.exe");
             assert_eq!(programs.count() > 0, keeps);
         }
+    }
+
+    #[test]
+    fn a_kept_freeze_opens_from_the_list_and_tells_what_stood_still() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(Some(folder.path().join("settings.toml")));
+        store.settings.recording_explained = true;
+        let start = SystemTime::now() - Duration::from_secs(3 * 3_600);
+        let samples = (0..10_u32).map(|second| {
+            let mut sample = full(second.into(), vec![]).system;
+            sample.time = Some(start + Duration::from_secs(second.into()));
+            sample.stalled = (second == 5).then_some(9.0);
+            sample.hung = (second == 5).then(|| ["editor.exe".into()].into());
+            sample
+        });
+        let header = resourcemon_storage::Header {
+            reason: "No readings for 9 s".into(),
+            resource: "cpu".into(),
+            moment: Some(5.0),
+            ..Default::default()
+        };
+        let storage = resourcemon_storage::Storage::open(folder.path(), None, || {});
+        storage.save_spike(header, samples.collect());
+        drop(storage);
+        let mut harness = harness_in(store, vec![full(0.0, vec![])]);
+        harness.run_steps(2);
+        harness.key_press(Key::F7);
+        harness.run();
+        harness.get_by_label("Longer trends").click();
+        wait(&mut harness, |app| {
+            app.query_by_label("Kept moments").is_some()
+        });
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Kept moments")
+            .click();
+        harness.run();
+        harness.get_by_label_contains("No readings for 9 s").click();
+        wait(&mut harness, |app| {
+            app.query_by_label_contains("There were no readings for 9 s before this.")
+                .is_some()
+        });
+        harness.get_by_label_contains("Not responding: editor.exe");
     }
 
     #[test]

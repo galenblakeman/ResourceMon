@@ -628,7 +628,8 @@ impl Monitor {
             }
             if settings.keep_spikes {
                 let devices = Devices::new(settings, &snapshot.system);
-                recorder.watch(&self.recent.history, info, &devices, INTERVAL);
+                let processes = snapshot.processes.as_deref();
+                recorder.watch(&self.recent.history, processes, info, &devices, INTERVAL);
             }
         } else {
             recorder.finish_spikes(&self.recent.history);

@@ -185,12 +185,13 @@ impl Keeper {
     pub fn watch(
         &mut self,
         history: &History,
+        processes: Option<&[ProcessSample]>,
         info: &SystemInfo,
         devices: &Devices,
         settings: &Monitoring,
     ) {
         if let (Some(recorder), true) = (&mut self.recorder, settings.keep_spikes) {
-            recorder.watch(history, info, devices, settings.interval());
+            recorder.watch(history, processes, info, devices, settings.interval());
         }
     }
 

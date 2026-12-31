@@ -3,6 +3,27 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Freezes are kept, and a pause for looks · 31 December 2026
+
+A review of the features found that the app could miss the very freeze that its README begins with.
+
+- **Freezes, apps that do not respond and one busy thread are kept** as spikes are, with the readings around them. See
+  [ADR 0017](../adr/0017-programs-of-spikes.md#change-31-december-2026-freezes-count-too).
+- **"Kept moments" in "Longer trends"** lists them, and diagnosis, the command line and the MCP server tell them.
+- **The first start on Windows shows what went wrong before**: shutdowns that were not expected and apps that crashed or did not respond in the
+  last 30 days, from the logs of Windows.
+- **The background service can keep them too**, off at first.
+- **`dwm.exe` is no longer blamed** when another app does not respond. Windows draws a copy over such a window, and that copy counted too.
+
+**No new themes, gauges, layouts or features of Ask AI until five people who are not the owner have each explained a real slowdown with the
+app.** Mistakes in them are still corrected. They were most of the recent work, and nobody outside has said yet whether the main job is done.
+
+What remains:
+
+- How often a real freeze stops the readings is not known. It was tried with scripted readings and one process that was stopped on purpose.
+- Whether the whole computer stood still or only ResourceMon cannot be told apart.
+- Nobody who speaks the other languages has read the new texts.
+
 ## A first start that keeps its promise · 31 December 2026
 
 A review of the interface found that a new user could not see which program caused a spike of yesterday, and was told so only then.
@@ -37,7 +58,7 @@ A review of version 8.6.0 found that a click on a past spike could name the wron
 
 What remains:
 
-- The background service does not keep spikes, so none are saved while the app is closed, unless `resourcemon watch --record` runs.
+- The background service keeps spikes only since 31 December 2026, and only if the user turns that on.
 - Peaks of less than three seconds, and what happens later in a long one, are not kept. The limits cannot be changed.
 - Without the background service nobody knows which program used which drive.
 - The check of Ask AI finds only what a sentence says plainly, with a list of words for each language. It was tried with scripted answers. Neither

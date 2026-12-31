@@ -1,6 +1,7 @@
 # 0017: The programs of spikes are kept for days, unless the user does not want that
 
-Status: accepted, 30 December 2026. Changed on 31 December 2026: it is on at first, see [below](#change-31-december-2026-on-at-first).
+Status: accepted, 30 December 2026. Changed on 31 December 2026: it is on at first, see
+[below](#change-31-december-2026-on-at-first), and freezes count too, see [the end](#change-31-december-2026-freezes-count-too).
 
 ## Context
 
@@ -52,3 +53,28 @@ are no reason to differ.
 - **An answer of no is kept**, and so is an "off" in settings from before.
 - **`resourcemon watch --record` does not ask.** It exists to record, and follows the setting, which is on in a file that does not name it.
 - The same window says that nothing is recorded while the app is closed, and offers to start it at sign-in or to set up the service.
+
+## Change, 31 December 2026: freezes count too
+
+The README promises to explain why a computer froze for ten seconds. The limits above missed exactly that: a freeze often leaves the
+processor idle, and when the readings themselves stood still, the rules began to count again. An app that did not respond was never saved, and
+one busy thread on a processor with 16 is 6% of the machine.
+
+| Also kept | When |
+| --- | --- |
+| The readings stood still | the sampling thread went on 3 seconds or more too late while the computer was awake |
+| An app does not respond | Windows says so, which it does after 5 seconds. Only on Windows |
+| One program keeps a processor busy | above 90% of one processor for 30 seconds, as in the capture rule. A shorter time would keep each compiler |
+
+- **The sampling thread measures the pause**, because gaps in the history also come from a window that did not take a reading, and from
+  another interval. On Windows its clock runs during sleep, so the time asleep is taken off.
+- **A pause of more than 2 minutes is no freeze.** It is a computer whose sleep Windows does not count, or a debugger.
+- **It claims no more than it knows.** The whole computer may have stood still, or only ResourceMon. The texts say both.
+- **The moment of a freeze is the first reading after it.** Diagnosis of a time inside the pause finds it.
+- **"Kept moments" in "Longer trends" lists them**, the newest 200, because a freeze does not show in averages. `resourcemon recorder` and the MCP
+  server tell the newest 10.
+- **The background service keeps them too, if the user turns that on.** It is off at first and says that it names the programs of everyone.
+  Turning it off deletes them. It has no desktop, so it cannot see which apps do not respond. If both kept the same moment, within
+  20 seconds, that of the app counts.
+
+This replaces two consequences above: that the service keeps none, and that only limits count.

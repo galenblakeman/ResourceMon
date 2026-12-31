@@ -580,6 +580,20 @@ impl Database {
         found.optional()
     }
 
+    /// Gives the times and the recordings of the newest peaks to `each`, newest first.
+    pub fn newest_spikes(&self, most: usize, mut each: impl FnMut(i64, &[u8])) -> Result<()> {
+        if !self.connection.table_exists(None, "spikes")? {
+            return Ok(());
+        }
+        let sql = "SELECT moment, data FROM spikes ORDER BY moment DESC LIMIT ?1";
+        let mut query = self.connection.prepare(sql)?;
+        let mut rows = query.query([most as i64])?;
+        while let Some(row) = rows.next()? {
+            each(row.get(0)?, row.get_ref(1)?.as_blob()?);
+        }
+        Ok(())
+    }
+
     /// When there were peaks from one time until another, the last one not included.
     pub fn spikes(&self, from: i64, to: i64) -> Result<Vec<i64>> {
         if !self.connection.table_exists(None, "spikes")? {

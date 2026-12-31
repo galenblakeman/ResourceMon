@@ -208,10 +208,14 @@ View, History shows more than the chart.
 Detailed readings are lost when the app closes, unless you turn on "Keep history across restarts" in Preferences. They
 name the programs that ran, so they are off at first.
 
-"Keep programs of spikes" in Preferences, under History, saves the seconds around each time that the processor, the memory, a
-disk or the GPU is at its limit, with the names of the busiest programs. A spike of yesterday then still shows them, also after
-a restart. It is on, unless you turned it off at the first start, and keeps the newest 1,000 for 1, 3 or 7 days. It saves only while the app or `resourcemon watch
---record` runs, and nothing that lasted less than three seconds.
+"Keep programs of spikes" in Preferences, under History, saves the seconds around each time that the computer may have
+felt slow, with the names of the busiest programs. That is when the processor, the memory, a disk or the GPU was at its
+limit for three seconds, one program kept a processor busy for 30 seconds, an app did not respond (on Windows), or there
+were no readings for three seconds though the computer was awake. In that last case either the whole computer
+stood still or only ResourceMon did; it cannot tell which.
+
+"Kept moments" under "Longer trends" lists them, also after a restart. This is on, unless you turned it off at the first
+start, and keeps the newest 1,000 for 1, 3 or 7 days. It saves only while the app or `resourcemon watch --record` runs.
 
 ### Processes and pins
 
@@ -360,7 +364,8 @@ Everything stays on this computer, in the folder of the settings.
 - One-minute averages for 7 days. They name no programs.
 - What each program used, by the hour, for 35 days, and the lowest memory of running processes for 7 days.
 - Detailed readings and incident files, only if you turn them on.
-- Spikes with the names of the busiest programs, for up to 7 days, only if you turn that on.
+- Spikes and freezes with the names of the busiest programs, for up to 7 days, unless you turned that off at the first
+  start or in Preferences.
 - Events of the log for up to 35 days, only if you turn that on under "Log" in Preferences, where you can also clear them.
   They name programs and addresses.
 - Whether addresses answer, only if you turn on "Record network latency" under "Monitored devices" in Preferences. It
@@ -397,6 +402,9 @@ undoes it, and asks whether what it recorded should go too.
 You choose what the service does: count network use, count disk use, read the sensors, and record history while the app is
 closed. Changes count once you choose "Apply". "Stop the service" and "Start the service" work at any time. Without "Start the
 service with Windows" it runs only when you start it. Updates keep these choices.
+
+The service can keep the programs of spikes and freezes too, for as long as the averages. That is off until you turn it
+on, because it names the programs of everyone who uses the computer. It cannot see which apps do not respond.
 
 ### Ask AI
 

@@ -18,6 +18,26 @@ const QUEUE: usize = 16;
 pub trait Collector {
     /// Readings that fail are `None`; one failing source must not hide the others.
     fn collect(&mut self) -> Snapshot;
+
+    /// How long the computer has been awake. Only needed where the clock of [`Instant`] goes on during sleep, as on Windows.
+    fn awake(&self) -> Option<Duration> {
+        None
+    }
+}
+
+/// Readings that are late by less than this are nothing to tell.
+const STALL: Duration = Duration::from_secs(3);
+/// Longer than this is no freeze that anyone waits for.
+// shortcut: Modern Standby and a debugger stop the program too, rarely for less than this. Ask Windows about standby if short
+// ones show up as freezes.
+const LONGEST_STALL: Duration = Duration::from_secs(120);
+
+/// How late a reading was, if that is worth telling. `asleep` is the part of it for which the computer slept.
+fn stalled(late: Duration, asleep: Duration) -> Option<f32> {
+    let late = late.saturating_sub(asleep);
+    (STALL..=LONGEST_STALL)
+        .contains(&late)
+        .then_some(late.as_secs_f32())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,9 +142,21 @@ fn run(
     notify: &impl Fn(),
 ) {
     let mut due = Instant::now();
+    // When the last wait began. The first reading takes longer, and nothing came before it.
+    let mut waited: Option<(Instant, Option<Duration>)> = None;
     loop {
         let started = due;
-        match snapshots.try_send(collector.collect()) {
+        let mut snapshot = collector.collect();
+        if let Some((since, before)) = waited {
+            let asleep = before.zip(collector.awake()).map(|(before, now)| {
+                let awake = now.saturating_sub(before);
+                since.elapsed().saturating_sub(awake)
+            });
+            // Reading too long counts too, because a disk that does not answer holds up the reading.
+            snapshot.system.stalled = stalled(due.elapsed(), asleep.unwrap_or_default());
+        }
+        waited = Some((Instant::now(), collector.awake()));
+        match snapshots.try_send(snapshot) {
             Ok(()) => notify(),
             Err(TrySendError::Full(_)) => {
                 dropped.fetch_add(1, Ordering::Relaxed);
@@ -191,6 +223,45 @@ mod tests {
         let mut elapsed = Vec::new();
         sampler.drain(|snapshot| elapsed.push(snapshot.system.elapsed));
         elapsed
+    }
+
+    #[test]
+    fn only_a_wait_without_sleep_is_a_stall() {
+        let seconds = Duration::from_secs;
+        assert_eq!(stalled(seconds(9), Duration::ZERO), Some(9.0));
+        assert_eq!(stalled(seconds(2), Duration::ZERO), None);
+        assert_eq!(stalled(seconds(28_800), seconds(28_799)), None, "a night");
+        assert_eq!(stalled(seconds(600), seconds(590)), Some(10.0));
+        assert_eq!(stalled(seconds(600), Duration::ZERO), None, "no freeze");
+    }
+
+    #[test]
+    fn a_reading_that_takes_too_long_tells_so() {
+        struct Slow(u32);
+        impl Collector for Slow {
+            fn collect(&mut self) -> Snapshot {
+                self.0 += 1;
+                if self.0 == 3 {
+                    thread::sleep(STALL + Duration::from_millis(100));
+                }
+                Snapshot::default()
+            }
+        }
+        let (notify, notified) = mpsc::channel();
+        let sampler = Sampler::start(
+            Duration::from_millis(20),
+            || Slow(0),
+            move || {
+                let _ = notify.send(());
+            },
+        );
+        let sampler = sampler.unwrap();
+        for _ in 0..4 {
+            notified.recv_timeout(PATIENCE).unwrap();
+        }
+        let mut stalls = Vec::new();
+        sampler.drain(|snapshot| stalls.push(snapshot.system.stalled.is_some()));
+        assert_eq!(stalls[..3], [false, false, true]);
     }
 
     #[test]

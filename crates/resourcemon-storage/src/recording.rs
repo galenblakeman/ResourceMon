@@ -120,7 +120,11 @@ impl Header {
 
     /// Reads only what an incident file is about.
     pub fn open(path: &Path) -> io::Result<Self> {
-        Lines::new(open(path)?).header()
+        Self::read(open(path)?)
+    }
+
+    pub fn read(from: impl Read) -> io::Result<Self> {
+        Lines::new(from).header()
     }
 }
 
@@ -309,6 +313,8 @@ fn check(sample: &SystemSample) -> io::Result<usize> {
         numbers.push(Some(milliseconds));
     }
     names.extend(sample.apps.top.iter().map(|app| &*app.name));
+    numbers.push(sample.stalled.map(f64::from));
+    names.extend(sample.hung.iter().flatten().map(|name| &**name));
     let changes = sample.changes.iter();
     let changed = changes.flat_map(|all| [&all.started.named, &all.ended.named]);
     let before = names.len();
@@ -316,6 +322,7 @@ fn check(sample: &SystemSample) -> io::Result<usize> {
     let changed = names.len() - before;
     let lists = [
         changed,
+        sample.hung.iter().flatten().count(),
         sample.cpu.logical.len(),
         sample.cpu.zones.len(),
         sample.board.len(),
@@ -366,7 +373,8 @@ impl Names {
         let changes = sample.changes.iter_mut();
         let changed = changes.flat_map(|all| [&mut all.started.named, &mut all.ended.named]);
         let changed = changed.flat_map(|named| named.iter_mut().map(|(name, _)| name));
-        let others = zones.chain(board).chain(changed);
+        let hung = sample.hung.iter_mut().flatten();
+        let others = zones.chain(board).chain(changed).chain(hung);
         for name in disks.chain(networks).chain(gpus).chain(apps).chain(others) {
             match self.0.get(&**name) {
                 Some(known) => *name = known.clone(),

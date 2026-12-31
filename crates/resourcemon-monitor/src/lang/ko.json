@@ -1589,5 +1589,20 @@
   "Keep programs of spikes": "최고점의 프로그램 보관",
   "Keep programs of spikes for": "최고점의 프로그램 보관 기간",
   "kept spikes": "보관된 최고점",
-  "Worked out from the readings: {results}": "측정값으로 계산함: {results}"
+  "Worked out from the readings: {results}": "측정값으로 계산함: {results}",
+  "What ResourceMon remembers": "ResourceMon이 기억하는 것",
+  "ResourceMon records while it is open, and the background service while it is closed.": "ResourceMon은 열려 있는 동안 기록하고, 닫혀 있는 동안에는 백그라운드 서비스가 기록합니다.",
+  "ResourceMon records only while it is open. It cannot tell you later what happened while it was closed.": "ResourceMon은 열려 있는 동안에만 기록합니다. 닫혀 있는 동안 일어난 일은 나중에 알려 줄 수 없습니다.",
+  "Saves the names of the busiest programs around each peak on this computer, so that you can still see tomorrow what was busy. They are not sent anywhere.": "각 최고점 전후에 가장 바빴던 프로그램의 이름을 이 컴퓨터에 저장하여, 무엇이 바빴는지 내일도 볼 수 있게 합니다. 어디로도 전송되지 않습니다.",
+  "You can change this later in Preferences.": "나중에 설정에서 바꿀 수 있습니다.",
+  "Save and set up the service…": "저장하고 서비스 설정…",
+  "{program} used most: {during}.": "가장 많이 사용한 프로그램: {program}, {during}.",
+  "{program} used most and rose most: from {before} to {during}.": "가장 많이 사용하고 가장 많이 늘어난 프로그램: {program}, {before}에서 {during}(으)로.",
+  "{program} used most: {during}. It was not among the busiest programs before.": "가장 많이 사용한 프로그램: {program}, {during}. 이전에는 가장 바쁜 프로그램에 들지 않았습니다.",
+  "{program} rose most: from {before} to {during}.": "가장 많이 늘어난 프로그램: {program}, {before}에서 {during}(으)로.",
+  "{program} rose most: to {during}. It was not among the busiest programs before.": "가장 많이 늘어난 프로그램: {program}, {during}까지. 이전에는 가장 바쁜 프로그램에 들지 않았습니다.",
+  "All rows": "모든 행",
+  "{number} points": "{number}포인트",
+  "End the selected process, after a question": "확인 후 선택한 프로세스 종료",
+  "Del": "Delete"
 }

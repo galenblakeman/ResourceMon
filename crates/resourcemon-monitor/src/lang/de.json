@@ -1589,5 +1589,20 @@
   "Keep programs of spikes": "Programme von Spitzen aufbewahren",
   "Keep programs of spikes for": "Programme von Spitzen aufbewahren für",
   "kept spikes": "aufbewahrte Spitzen",
-  "Worked out from the readings: {results}": "Aus den Messwerten berechnet: {results}"
+  "Worked out from the readings: {results}": "Aus den Messwerten berechnet: {results}",
+  "What ResourceMon remembers": "Was ResourceMon sich merkt",
+  "ResourceMon records while it is open, and the background service while it is closed.": "ResourceMon zeichnet auf, während es geöffnet ist, und der Hintergrunddienst, während es geschlossen ist.",
+  "ResourceMon records only while it is open. It cannot tell you later what happened while it was closed.": "ResourceMon zeichnet nur auf, während es geöffnet ist. Was geschah, während es geschlossen war, kann es Ihnen später nicht sagen.",
+  "Saves the names of the busiest programs around each peak on this computer, so that you can still see tomorrow what was busy. They are not sent anywhere.": "Speichert rund um jede Spitze die Namen der am stärksten ausgelasteten Programme auf diesem Computer, damit Sie auch morgen noch sehen, was ausgelastet war. Sie werden nirgendwohin gesendet.",
+  "You can change this later in Preferences.": "Sie können das später in den Einstellungen ändern.",
+  "Save and set up the service…": "Speichern und Dienst einrichten…",
+  "{program} used most: {during}.": "{program} verbrauchte am meisten: {during}.",
+  "{program} used most and rose most: from {before} to {during}.": "{program} verbrauchte am meisten und stieg am stärksten: von {before} auf {during}.",
+  "{program} used most: {during}. It was not among the busiest programs before.": "{program} verbrauchte am meisten: {during}. Vorher gehörte es nicht zu den am stärksten ausgelasteten Programmen.",
+  "{program} rose most: from {before} to {during}.": "{program} stieg am stärksten: von {before} auf {during}.",
+  "{program} rose most: to {during}. It was not among the busiest programs before.": "{program} stieg am stärksten: auf {during}. Vorher gehörte es nicht zu den am stärksten ausgelasteten Programmen.",
+  "All rows": "Alle Zeilen",
+  "{number} points": "{number} Punkte",
+  "End the selected process, after a question": "Den ausgewählten Prozess nach einer Rückfrage beenden",
+  "Del": "Entf"
 }

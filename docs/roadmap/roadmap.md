@@ -3,6 +3,24 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## A first start that keeps its promise · 31 December 2026
+
+A review of the interface found that a new user could not see which program caused a spike of yesterday, and was told so only then.
+
+- **The first start tells what is recorded**, also after an update from an older version. It offers to keep the programs of spikes, which
+  is ticked, to start at sign-in and to set up the background service. Nothing of spikes is saved in the app before the answer. See
+  [ADR 0017](../adr/0017-programs-of-spikes.md).
+- **History names a program.** A sentence above "Compare periods" says which one used most and which one rose most. The command line and the
+  MCP server tell the same two. It claims no cause, because readings of the same time prove none.
+- **The network has a strip of its own** in "Overlay" and in History. On the scale of the percentages, 235 KB/s looked like a load of 47%. So has
+  a disk whose activity is not known.
+- **A low window has numbers instead of gauges**, and the lists get the height. At 1280 x 680, the process list had four rows. A log beside
+  the gauges, a tour and closed lists keep the drawings.
+- **Delete asks whether to end the chosen process**, as "End process…" does. The choice "All" is now "All rows", and a change between
+  percentages is in points.
+
+Nobody who speaks the other languages has read the new texts. The pictures of the README are from before this.
+
 ## What a past spike was, and how sure that is · 30 December 2026
 
 A review of version 8.6.0 found that a click on a past spike could name the wrong programs, the wrong drive, or call it normal.
@@ -12,7 +30,7 @@ A review of version 8.6.0 found that a click on a past spike could name the wron
 - **A drive gets the programs that used it.** Diagnosis takes the readings of that volume, if the background service has them. Otherwise it says that
   the numbers are of all files, networks and devices, and that nobody knows which volume it was. Drives stay apart in the averages.
 - **Diagnosis tells how much was observed**, for each resource and apart from readings nearby. Too few are "insufficient evidence", not normal.
-- **"Keep programs of spikes"** keeps them for up to 7 days, across restarts. It is off at first. See
+- **"Keep programs of spikes"** keeps them for up to 7 days, across restarts. It was off at first; see the entry above and
   [ADR 0017](../adr/0017-programs-of-spikes.md).
 - **Ask AI looks at what a number is about**, also in answers of Claude and OpenAI, and works out totals, differences and shares itself. See
   [ADR 0009](../adr/0009-ask-ai.md).

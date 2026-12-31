@@ -63,7 +63,7 @@ const SIZE: Vec2 = vec2(820.0, 768.0);
 
 /// Under which Windows lists what starts at sign-in.
 #[cfg(windows)]
-const NAME: &str = "ResourceMon";
+pub const NAME: &str = "ResourceMon";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {

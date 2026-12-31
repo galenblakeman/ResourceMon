@@ -26,7 +26,7 @@ mod usage;
 
 pub use apps::{App, Apps, group};
 pub use changes::{Changed, Changes, Running};
-pub use compare::{DiskUse, Mean, Periods, compare, disk_use, disk_use_of};
+pub use compare::{DiskUse, Leaders, Mean, Periods, compare, disk_use, disk_use_of, leaders};
 pub use connections::{Connection, Connections, Endpoints, Protocol, by_program, port_owners};
 pub use growth::{GROWTH_BYTES, GROWTH_HOURS, Growth, HourlyLows, LowMeter};
 pub use hardware::{Adapter, Board, Drive, Hardware, MemoryModule, Processor};

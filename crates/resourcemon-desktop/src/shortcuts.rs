@@ -99,6 +99,10 @@ fn list(ui: &mut Ui, global: &str) {
             vec![
                 (tr("Choose another row"), tr("Up, Down").to_owned()),
                 (tr("Open Properties"), tr("Enter").to_owned()),
+                (
+                    tr("End the selected process, after a question"),
+                    tr("Del").to_owned(),
+                ),
                 (tr("Open the menu of the selected row"), key(MENU)),
                 (tr("Close or open a branch"), tr("Left, Right").to_owned()),
                 (

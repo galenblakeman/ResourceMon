@@ -49,6 +49,7 @@ mod tour;
 mod tray;
 mod trends;
 mod updates;
+mod welcome;
 mod widgets;
 
 use eframe::egui;

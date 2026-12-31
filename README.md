@@ -1,56 +1,55 @@
 # ResourceMon
 
-**Task Manager with history.** ResourceMon is a free, open-source system monitor for Windows, macOS and Linux. If your
-computer slows down and recovers before you can check, click back to that moment to see which processes were busy.
+**Your PC froze for ten seconds. Find out why.**
+
+Task Manager shows what is busy now. ResourceMon lets you click back to the spike and see which programs were busy.
+
+Free and open source, for Windows, macOS and Linux. No account, no analytics.
 
 **[Download](https://github.com/galenblakeman/ResourceMon/releases/latest)** · [Install](#install) ·
-[Guide](docs/guide.md) · [Command line](#command-line) · [AI agents](#ai-agents)
+[Guide](docs/guide.md) · [Command line](#command-line) · [Ask AI](#ask-what-slowed-it-down) · [AI agents](#give-your-coding-agent-eyes-on-your-machine)
+
+## What froze my PC?
+
+1. Open **History** and choose **Find peak**.
+2. Read the programs below the chart. Here, the processor went from 29% to 82%, and `rustc.exe` rose most.
+3. Look at what started just before.
 
 ![The History window at a peak of the processor, with rustc.exe as the program that rose most](docs/images/history.png)
 
-## Why ResourceMon
+## What it does
 
-- **See what's running now.** Watch CPU, memory, GPU, disks and network together. Search, group and pin processes, or check
-  services, connections and startup apps. A chart shows which programs are using each resource.
-- **Look back at a spike.** Find a peak, compare readings before and after it, and see which processes started or stopped.
-  Review up to seven days of system trends and 35 days of per-app usage.
-- **Catch a problem while you're away.** Set alerts or save incidents automatically, for example when CPU usage stays high.
-  The optional Windows service can keep recording while the app is closed and track disk and network activity by program.
-- **Keep the readings you care about in view.** Monitor up to four disks, save dashboard layouts, switch to a compact view,
-  or open a small window that follows one process.
-- **Read what happened as a log.** Beside the chart, the log writes a line of averages every ten seconds and tells what was busy
-  above 90%, which rules noticed something and which addresses did not answer. Choose a line to go to its moment.
-- **Investigate, export or script it.** Check hardware, run performance tests and export readings to CSV. On Windows, review
-  crashes and system events or find processes whose memory keeps growing. Monitor from the terminal or get JSON for scripts
-  with the [command line](#command-line). [Ask AI](#ask-what-was-busy) and [MCP](#ai-agents) are optional.
+- **Look back.** Compare the seconds before, during and after a spike, and see which processes started or ended.
+- **Catch it while you're away.** Save an incident or get an alert when the processor, the memory or a disk stays busy.
+- **See what is running now.** Processes, services, connections and startup apps, beside the processor, memory, disks, network
+  and GPU.
+- **Script it.** A [command line](#command-line) with JSON, and an [MCP server](#give-your-coding-agent-eyes-on-your-machine) for AI agents.
 
-Monitoring history stays on your computer. You can choose how long to keep it and whether to save detailed history across
-restarts. Everyday monitoring runs without administrator rights. Guided tours are under Help and can read themselves aloud
-on Windows.
+## What it remembers
 
-## Make it yours
-
-![ResourceMon in the theme Helix: six gauges beside a chart of the last two minutes, with a spike of the processor](docs/images/theme-helix.png)
-
-Eighteen themes have a design of their own, with their own font, gauges and way to draw the chart. Another 13 go from plain Light and
-Dark to Candy and Midnight. Choose up to 12 gauges and drag them into your order. Their 34 styles and the 37 chart palettes work
-in every theme. Many of the styles mark where almost full begins.
-
-Put the gauges at any side of the chart, make single ones larger, and save the whole arrangement as a
-[layout](docs/guide.md#the-window-at-a-glance). Ctrl+1 to Ctrl+9 switch between saved layouts.
-
-| | |
+| | At first |
 | --- | --- |
-| [![Orbital](docs/images/theme-orbital.png)](docs/images/theme-orbital.png) **Orbital** | [![Helix](docs/images/theme-helix.png)](docs/images/theme-helix.png) **Helix** |
-| [![Photon](docs/images/theme-photon.png)](docs/images/theme-photon.png) **Photon** | [![LCARS](docs/images/theme-lcars.png)](docs/images/theme-lcars.png) **LCARS** |
-| [![Phosphor](docs/images/theme-phosphor.png)](docs/images/theme-phosphor.png) **Phosphor** | [![Phosphor Amber](docs/images/theme-phosphoramber.png)](docs/images/theme-phosphoramber.png) **Phosphor Amber** |
-| [![Singularity](docs/images/theme-singularity.png)](docs/images/theme-singularity.png) **Singularity** | [![Corona](docs/images/theme-corona.png)](docs/images/theme-corona.png) **Corona** |
-| [![Solar Storm](docs/images/theme-solarstorm.png)](docs/images/theme-solarstorm.png) **Solar Storm** | [![Airlock](docs/images/theme-airlock.png)](docs/images/theme-airlock.png) **Airlock** |
-| [![Quantum Columns](docs/images/theme-quantumcolumns.png)](docs/images/theme-quantumcolumns.png) **Quantum Columns** | [![Vector Cells](docs/images/theme-vectorcells.png)](docs/images/theme-vectorcells.png) **Vector Cells** |
-| [![Pulse Ribbons](docs/images/theme-pulseribbons.png)](docs/images/theme-pulseribbons.png) **Pulse Ribbons** | [![Reactor](docs/images/theme-reactor.png)](docs/images/theme-reactor.png) **Reactor** |
-| [![Synapse](docs/images/theme-synapse.png)](docs/images/theme-synapse.png) **Synapse** | [![Studio 84](docs/images/theme-studio84.png)](docs/images/theme-studio84.png) **Studio 84** |
+| Detailed readings, with the busiest programs | The last 30 minutes, until the app closes |
+| The seconds around spikes, with the busiest programs | 7 days, at most the newest 1,000 |
+| One-minute averages, without programs | 7 days |
+| What each program used, by the hour | 35 days |
 
-**[Browse the themes](docs/themes.md)**
+Nothing is recorded while ResourceMon is closed, unless `resourcemon watch --record` runs or you install the optional background
+service for Windows. The service records averages, usage and the last hour in detail, but not the spikes of earlier days. Change how
+long things are kept in Preferences, under "History".
+
+## Privacy
+
+Your readings stay on your computer: one-minute averages and what each program used are
+saved there, with the names of the busiest programs around peaks. The first start tells you, and lets you turn the names off.
+Detailed readings are saved only if you turn that on. Ask AI also keeps your chats there, with the readings that they used.
+You can delete them in the panel. The background service, if you install it, also keeps the last
+hour in detail. ResourceMon uses the internet for these things only:
+
+- A released copy asks GitHub once a day whether a new version is out. You can turn that off.
+- Ask AI, the network test and the network probes are off until you use them, and say what they send.
+
+The [privacy policy](docs/PRIVACY.md) lists what is saved, for how long, and how to delete it.
 
 ## Install
 
@@ -115,28 +114,32 @@ resourcemon export --kind trends --duration 7d --output trends.csv
 `resourcemon help` lists everything. `--json` prints JSON for other programs. Trends and history come from what the app
 saved, so it must have run. The exit code is 0, 1 after a failure and 2 for wrong arguments.
 
-## Ask what was busy
+## Ask what slowed it down
 
-![Ask AI beside the chart, with the question what was busy in the last five minutes, an answer that names two compilers, and charts of the processor and the memory](docs/images/ask-ai.png)
+*"What was busy when my PC froze at 3?"*
 
-Ask in your own words. The optional [Ask AI](docs/guide.md#ask-ai) panel answers from your readings, shows the charts behind its
-answer, and leads to the moment or the program. Claude, OpenAI or a model on your own computer answers, and it is off until
-you choose one. The readings in this picture are real, and the answer is an example.
-[Try it](docs/guide.md#try-it-ask-what-was-busy) in four steps.
+The optional [Ask AI](docs/guide.md#ask-ai) panel answers with the charts behind its answer. ResourceMon checks the model's numbers
+against its readings and tells you what it could not verify. [How well that works](docs/ask-ai-evaluation.md)
 
-Ask for totals, changes and shares too, such as "How much memory do chrome and code use together?" Small models calculate
-wrongly at times, so ResourceMon compares the numbers of a model on your computer with the readings, lets it correct
-itself once, and names what it could not check. [How well that works](docs/ask-ai-evaluation.md)
+Use a model on your own computer and nothing leaves it, or choose Claude or OpenAI. It is off until you choose one. Answers can still
+be wrong, so compare them with the charts.
 
-## AI agents
+## Give your coding agent eyes on your machine
 
-Let Claude Code, Codex, LM Studio, Jan or another MCP client find out why your computer is slow. Add ResourceMon to these four in
-Preferences, under "AI agents", in the installer for Windows, or with:
+*"Why was my last build so slow?"*
+
+With the MCP server, your agent can look up what the processor, memory, disks and other programs were doing at the time. Of its 31
+tools, 29 only read, and the other two only write incident files.
+
+Add it to Claude Code, Codex, LM Studio or Jan in Preferences, under "AI agents", in the installer for Windows, or with:
 
 ```sh
 resourcemon mcp add      # to those that are there; or name one: claude-code, codex, lm-studio, jan
 resourcemon mcp remove
 ```
+
+<details>
+<summary>Other clients, and what the tools return</summary>
 
 Other clients, such as Unsloth, take this, with the real path from the table under [Install](#install). "Copy setup" on the same page copies it. They start `resourcemon-mcp` themselves and talk to it over standard input and output:
 
@@ -151,23 +154,17 @@ They never return command lines, user names or paths. The answers have totals fo
 the average and the peak, so that a model need not calculate them. The client passes the answers, which name running programs, to
 its AI model.
 
-## Privacy
+</details>
 
-Your readings stay on your computer: one-minute averages and what each program used are
-saved there, and detailed readings only if you turn that on. Ask AI also keeps your chats there, with the readings that they used.
-You can delete them in the panel. The background service, if you install it, also keeps the last
-hour in detail. ResourceMon uses the internet for these things only:
+## Make it yours
 
-- A released copy asks GitHub once a day whether a new version is out. You can turn that off.
-- Ask AI, the network test and the network probes are off until you use them, and say what they send.
-
-The [privacy policy](docs/PRIVACY.md) lists what is saved, for how long, and how to delete it.
+Choose among 31 themes and 34 gauge styles, and save your own layouts. [Browse the themes](docs/themes.md)
 
 ## Status
 
 Version 8.6.0. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
 Windows 11 x64, on a Mac with an Apple processor and on Ubuntu under X11; see
-[platforms](docs/architecture/metrics.md#platforms). The pictures above are from Windows 11.
+[platforms](docs/architecture/metrics.md#platforms). The picture above is from Windows 11.
 
 In version 8.0.0, the window opened in 0.34 seconds on a fast desktop PC. [Benchmark results](docs/benchmarks/results.md)
 

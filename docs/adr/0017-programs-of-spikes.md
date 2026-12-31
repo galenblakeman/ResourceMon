@@ -1,6 +1,6 @@
-# 0017: The programs of spikes are kept for days, if the user wants that
+# 0017: The programs of spikes are kept for days, unless the user does not want that
 
-Status: accepted, 30 December 2026.
+Status: accepted, 30 December 2026. Changed on 31 December 2026: it is on at first, see [below](#change-31-december-2026-on-at-first).
 
 ## Context
 
@@ -12,7 +12,7 @@ Keeping all detailed readings for a week would answer it, but take gigabytes and
 
 ## Decision
 
-"Keep programs of spikes" in Preferences, under History, saves only the seconds around a peak. It is **off at first**, because it
+"Keep programs of spikes" in Preferences, under History, saves only the seconds around a peak. It was **off at first**, because it
 names programs, as the detailed history does.
 
 | Limit | Value |
@@ -40,3 +40,15 @@ names programs, as the detailed history does.
   uses the computer, and nobody has asked them.
 - A peak of less than three seconds is not kept, and of one that lasts for long only its start.
 - A busy computer can have more than 1,000 peaks in the days chosen. Then the oldest are gone sooner.
+
+## Change, 31 December 2026: on at first
+
+Off at first, the setting was found only after the spike that it was for. The history window then said that the programs were not kept, and
+what to turn on for the next time. The use by the hour, which is on at first, already saves the names of programs for 35 days, so names alone
+are no reason to differ.
+
+- **The app asks once**, at the first start and after an update. The choice is ticked, and nothing of spikes is saved until a button is
+  chosen. Escape does not answer it. The compact view has no room for the question, so it waits for the full one.
+- **An answer of no is kept**, and so is an "off" in settings from before.
+- **`resourcemon watch --record` does not ask.** It exists to record, and follows the setting, which is on in a file that does not name it.
+- The same window says that nothing is recorded while the app is closed, and offers to start it at sign-in or to set up the service.

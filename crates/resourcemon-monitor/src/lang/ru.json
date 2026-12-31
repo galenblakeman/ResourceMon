@@ -1589,5 +1589,20 @@
   "Keep programs of spikes": "Хранить программы пиков",
   "Keep programs of spikes for": "Хранить программы пиков в течение",
   "kept spikes": "сохранённые пики",
-  "Worked out from the readings: {results}": "Вычислено по показаниям: {results}"
+  "Worked out from the readings: {results}": "Вычислено по показаниям: {results}",
+  "What ResourceMon remembers": "Что запоминает ResourceMon",
+  "ResourceMon records while it is open, and the background service while it is closed.": "ResourceMon ведёт запись, пока он открыт, а фоновая служба — пока он закрыт.",
+  "ResourceMon records only while it is open. It cannot tell you later what happened while it was closed.": "ResourceMon ведёт запись, только пока он открыт. Он не сможет потом показать, что происходило, пока он был закрыт.",
+  "Saves the names of the busiest programs around each peak on this computer, so that you can still see tomorrow what was busy. They are not sent anywhere.": "Сохраняет на этом компьютере названия самых активных программ вокруг каждого пика, чтобы и завтра было видно, что создавало нагрузку. Они никуда не отправляются.",
+  "You can change this later in Preferences.": "Это можно позже изменить в настройках.",
+  "Save and set up the service…": "Сохранить и настроить службу…",
+  "{program} used most: {during}.": "Больше всего использовала программа {program}: {during}.",
+  "{program} used most and rose most: from {before} to {during}.": "Больше всего использовала и сильнее всего выросла программа {program}: с {before} до {during}.",
+  "{program} used most: {during}. It was not among the busiest programs before.": "Больше всего использовала программа {program}: {during}. До этого её не было среди самых активных программ.",
+  "{program} rose most: from {before} to {during}.": "Сильнее всего выросла программа {program}: с {before} до {during}.",
+  "{program} rose most: to {during}. It was not among the busiest programs before.": "Сильнее всего выросла программа {program}: до {during}. До этого её не было среди самых активных программ.",
+  "All rows": "Все строки",
+  "{number} points": "{number} п. п.",
+  "End the selected process, after a question": "Завершить выбранный процесс после вопроса",
+  "Del": "Delete"
 }

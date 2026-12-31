@@ -35,7 +35,8 @@ pub struct Monitoring {
     /// Whether events of the log are kept, and for how many days: one of [`USAGE_DAYS`].
     pub keep_events: bool,
     pub keep_event_days: u32,
-    /// Whether the seconds around peaks are kept with their programs, and for how many days: one of [`TREND_DAYS`].
+    /// Whether the seconds around peaks are kept with their programs, and for how many days: one of [`TREND_DAYS`]. The app
+    /// saves none until it has told the user.
     pub keep_spikes: bool,
     pub keep_spike_days: u32,
     /// Whether the addresses in `probe_targets` are asked in turn if they answer.
@@ -75,7 +76,7 @@ impl Default for Monitoring {
             keep_usage_days: Kept::default().usage,
             keep_events: false,
             keep_event_days: Kept::default().events,
-            keep_spikes: false,
+            keep_spikes: true,
             keep_spike_days: Kept::default().spikes,
             probe: false,
             probe_targets: Vec::new(),

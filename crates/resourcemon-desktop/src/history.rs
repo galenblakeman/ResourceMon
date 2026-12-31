@@ -15,8 +15,8 @@ use eframe::egui::{
 };
 use egui_extras::{Column, TableBuilder};
 use resourcemon_core::{
-    Changed, DiskUse, DiskUser, Event, Events, History, Periods, ProbeOutcome, ProbeReading,
-    SortKey, SystemInfo, SystemSample, compare, disk_use,
+    Changed, DiskUse, DiskUser, Event, Events, History, Leaders, Periods, ProbeOutcome,
+    ProbeReading, SortKey, SystemInfo, SystemSample, compare, disk_use, leaders,
 };
 use resourcemon_monitor::{measures, report::ONLY_WINDOWS};
 use resourcemon_storage::{Header, Recording, Storage};
@@ -120,6 +120,7 @@ pub struct HistoryWindow {
 struct Compared {
     whole: Periods,
     programs: Vec<(Arc<str>, Periods)>,
+    leaders: Option<Leaders>,
 }
 
 impl HistoryWindow {
@@ -754,6 +755,7 @@ impl HistoryWindow {
                 let compared = Compared {
                     whole: Periods::new(&self.history, at, value),
                     programs: compare(&self.history, at, key, COMPARED),
+                    leaders: leaders(&self.history, at, key),
                 };
                 self.compared = Some((at, self.resource, compared));
             }
@@ -826,6 +828,10 @@ impl HistoryWindow {
         let Some((.., compared)) = &self.compared else {
             return;
         };
+        if let Some(leaders) = &compared.leaders {
+            let text = RichText::new(who(leaders, key)).font(theme::semibold(15.0));
+            ui.add(Label::new(text).wrap());
+        }
         let note = match key {
             SortKey::Io => tr(" Programs show their traffic with files, networks and devices."),
             _ => "",
@@ -1148,6 +1154,54 @@ fn part_of_events(events: &Events, samples: &[SystemSample]) -> Option<Events> {
     Some(events)
 }
 
+/// Names the program that used most and the one that rose most, in one or two sentences.
+fn who(leaders: &Leaders, key: SortKey) -> String {
+    let value = |periods: &Periods, index: usize| {
+        let mean = periods.0[index]?;
+        Some(format::usage_text(key, Some(mean.value)))
+    };
+    let (program, periods) = &leaders.most;
+    let during = value(periods, 1).unwrap_or_default();
+    // A rise that the texts round to nothing is none.
+    let rose = leaders.rose.as_ref();
+    let rose = rose.filter(|(_, periods)| value(periods, 0) != value(periods, 1));
+    let most = tf!("{program} used most: {during}.", program, during);
+    let Some((name, periods)) = rose else {
+        return most;
+    };
+    let before = value(periods, 0);
+    if name == program {
+        return match before {
+            Some(before) => tf!(
+                "{program} used most and rose most: from {before} to {during}.",
+                program,
+                before,
+                during
+            ),
+            None => tf!(
+                "{program} used most: {during}. It was not among the busiest programs before.",
+                program,
+                during
+            ),
+        };
+    }
+    let (program, during) = (name, value(periods, 1).unwrap_or_default());
+    let rose = match before {
+        Some(before) => tf!(
+            "{program} rose most: from {before} to {during}.",
+            program,
+            before,
+            during
+        ),
+        None => tf!(
+            "{program} rose most: to {during}. It was not among the busiest programs before.",
+            program,
+            during
+        ),
+    };
+    format!("{most} {rose}")
+}
+
 /// Which processes started and ended since the reading before a moment.
 fn started_and_ended(sample: &SystemSample) -> String {
     let Some(changes) = &sample.changes else {
@@ -1204,6 +1258,53 @@ mod tests {
             part(&[sample(None), sample(Some(20))]).is_none(),
             "nobody knows when"
         );
+    }
+
+    #[test]
+    fn a_sentence_names_who_used_most_and_who_rose_most() {
+        let mean =
+            |value: Option<f64>| value.map(|value| resourcemon_core::Mean { value, samples: 9 });
+        let program = |name: &str, before, during| {
+            let periods = Periods([mean(before), mean(Some(during)), None]);
+            (Arc::<str>::from(name), periods)
+        };
+        let steady = program("steady.exe", Some(60.0), 60.0);
+        let busy = program("busy.exe", Some(10.0), 50.0);
+        let new = program("new.exe", None, 80.0);
+        for (most, rose, expected) in [
+            (&steady, None, "steady.exe used most: 60.0%."),
+            (
+                &steady,
+                Some(&busy),
+                "steady.exe used most: 60.0%. busy.exe rose most: from 10.0% to 50.0%.",
+            ),
+            (
+                &busy,
+                Some(&busy),
+                "busy.exe used most and rose most: from 10.0% to 50.0%.",
+            ),
+            (
+                &new,
+                Some(&new),
+                "new.exe used most: 80.0%. It was not among the busiest programs before.",
+            ),
+            (
+                &steady,
+                Some(&program("late.exe", None, 5.0)),
+                "steady.exe used most: 60.0%. late.exe rose most: to 5.0%. It was not among the busiest programs before.",
+            ),
+            (
+                &steady,
+                Some(&program("still.exe", Some(1.0), 1.01)),
+                "steady.exe used most: 60.0%.",
+            ),
+        ] {
+            let leaders = Leaders {
+                most: most.clone(),
+                rose: rose.cloned(),
+            };
+            assert_eq!(who(&leaders, SortKey::Cpu), expected);
+        }
     }
 
     #[test]

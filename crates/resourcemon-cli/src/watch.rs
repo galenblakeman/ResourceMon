@@ -2429,6 +2429,7 @@ mod tests {
         let off = Monitoring {
             keep_trends: false,
             keep_usage: false,
+            keep_spikes: false,
             ..Monitoring::default()
         };
         let on = std::mem::replace(&mut saved.settings, off);

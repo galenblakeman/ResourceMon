@@ -113,6 +113,8 @@ shortcut = "None"
 check_updates = false
 # Otherwise the app asks to update an older background service, in front of everything.
 service_offered = "$version"
+# Nor the question of the first start.
+recording_explained = true
 "@
         $apps += @{ Name = $name; Process = Start-Process $Exe -PassThru }
     }

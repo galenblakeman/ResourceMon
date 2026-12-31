@@ -78,5 +78,5 @@ user. The averages of the log are not saved, because the trends have them.
 
 ## Addition, 30 December 2026: programs of spikes
 
-Version 8 adds the table `spikes`: the seconds around each peak with the busiest programs, for up to 7 days. It is off at first. See
+Version 8 adds the table `spikes`: the seconds around each peak with the busiest programs, for up to 7 days. It was off at first, and is on since 31 December 2026. See
 [ADR 0017](0017-programs-of-spikes.md).

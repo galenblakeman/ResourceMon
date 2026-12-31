@@ -1292,7 +1292,7 @@ fn peak_icon(painter: &Painter, center: Pos2, color: Color32) {
 }
 
 /// Places text without changing the layout around it. Returns where it is.
-fn put(
+pub fn put(
     ui: &mut Ui,
     place: Rect,
     layout: Layout,
@@ -1303,7 +1303,7 @@ fn put(
     ui.scope_builder(builder, |ui| ui.add(label).rect).inner
 }
 
-fn text_width(ui: &Ui, text: &str, size: f32) -> f32 {
+pub fn text_width(ui: &Ui, text: &str, size: f32) -> f32 {
     let font = FontId::proportional(size);
     let galley = ui
         .painter()

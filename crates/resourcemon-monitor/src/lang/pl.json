@@ -1589,5 +1589,20 @@
   "Keep programs of spikes": "Zachowuj programy szczytów",
   "Keep programs of spikes for": "Zachowuj programy szczytów przez",
   "kept spikes": "zachowane szczyty",
-  "Worked out from the readings: {results}": "Obliczono na podstawie pomiarów: {results}"
+  "Worked out from the readings: {results}": "Obliczono na podstawie pomiarów: {results}",
+  "What ResourceMon remembers": "Co zapamiętuje ResourceMon",
+  "ResourceMon records while it is open, and the background service while it is closed.": "ResourceMon zapisuje, gdy jest otwarty, a usługa w tle, gdy jest zamknięty.",
+  "ResourceMon records only while it is open. It cannot tell you later what happened while it was closed.": "ResourceMon zapisuje tylko wtedy, gdy jest otwarty. Nie powie później, co działo się, gdy był zamknięty.",
+  "Saves the names of the busiest programs around each peak on this computer, so that you can still see tomorrow what was busy. They are not sent anywhere.": "Zapisuje na tym komputerze nazwy najbardziej obciążających programów wokół każdego szczytu, aby jutro nadal było widać, co obciążało komputer. Nie są nigdzie wysyłane.",
+  "You can change this later in Preferences.": "Możesz to później zmienić w Ustawieniach.",
+  "Save and set up the service…": "Zapisz i skonfiguruj usługę…",
+  "{program} used most: {during}.": "Najwięcej używał {program}: {during}.",
+  "{program} used most and rose most: from {before} to {during}.": "Najwięcej używał i najbardziej wzrósł {program}: z {before} do {during}.",
+  "{program} used most: {during}. It was not among the busiest programs before.": "Najwięcej używał {program}: {during}. Wcześniej nie był wśród najbardziej obciążających programów.",
+  "{program} rose most: from {before} to {during}.": "Najbardziej wzrósł {program}: z {before} do {during}.",
+  "{program} rose most: to {during}. It was not among the busiest programs before.": "Najbardziej wzrósł {program}: do {during}. Wcześniej nie był wśród najbardziej obciążających programów.",
+  "All rows": "Wszystkie wiersze",
+  "{number} points": "{number} pkt proc.",
+  "End the selected process, after a question": "Zakończ wybrany proces po potwierdzeniu",
+  "Del": "Delete"
 }

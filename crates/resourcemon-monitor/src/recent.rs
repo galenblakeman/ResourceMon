@@ -115,7 +115,7 @@ impl Recent {
             let (state, file) = match &note.outcome {
                 Outcome::Saved(path) => ("saved", path.file_name()),
                 Outcome::Failed(_) => ("failed", None),
-                Outcome::Waiting => ("recording", None),
+                Outcome::Waiting(_) => ("recording", None),
                 Outcome::Alert => ("noticed", None),
             };
             json!({

@@ -843,6 +843,11 @@ saved, because History has the readings. "Keep events across restarts" saves the
 has its pace, its limits, what it tells, and how new lines appear: at once, typed or decoded, with a flash for events
 and an afterglow.
 
+Since 31 December 2026 the newest 200 saved incidents have a line where they happened, whichever program saved them, and
+a click opens them. The app looks into their folder every ten seconds while the log is open. The line of a rule becomes
+the link itself once its capture is saved. Without its file a line leads to its moment. "Show in log" in the list of saved
+incidents leads back. Without "Rules and their captures", the log leaves out what the rules of the app saved.
+
 Left out on purpose:
 
 - Processes that started or ended. A build would fill it, and History lists them for each moment.

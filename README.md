@@ -19,7 +19,8 @@ computer slows down and recovers before you can check, click back to that moment
 - **Keep the readings you care about in view.** Monitor up to four disks, save dashboard layouts, switch to a compact view,
   or open a small window that follows one process.
 - **Read what happened as a log.** Beside the chart, the log writes a line of averages every ten seconds and tells what was busy
-  above 90%, which rules noticed something and which addresses did not answer. Choose a line to go to its moment.
+  above 90%, which rules noticed something and which addresses did not answer. Choose a line to go to its moment, or to
+  open the incident that was saved then.
 - **Investigate, export or script it.** Check hardware, run performance tests and export readings to CSV. On Windows, review
   crashes and system events or find processes whose memory keeps growing. Monitor from the terminal or get JSON for scripts
   with the [command line](#command-line). [Ask AI](#ask-what-was-busy) and [MCP](#ai-agents) are optional.

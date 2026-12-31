@@ -87,6 +87,9 @@ pub struct HistoryWindow {
     /// Whether Ask AI can be asked, and a question for it.
     pub can_ask: bool,
     pub asked: Option<String>,
+    /// Whether the log has room, and an incident to show in it.
+    pub can_log: bool,
+    pub logged: Option<Incident>,
     pub tab: Tab,
     history: History,
     info: Arc<SystemInfo>,
@@ -128,6 +131,8 @@ impl HistoryWindow {
         let mut window = Self {
             can_ask: false,
             asked: None,
+            can_log: false,
+            logged: None,
             tab: Tab::Detailed,
             history: History::new(Duration::ZERO),
             info: Arc::default(),
@@ -998,9 +1003,16 @@ impl HistoryWindow {
                 }
             });
         let chosen = incidents.get(self.chosen);
-        if drawn_button(ui, !self.files.running(), tr("Open"), pictures::folder).clicked() {
-            open = chosen.map(|incident| incident.path.clone());
-        }
+        ui.horizontal(|ui| {
+            if drawn_button(ui, !self.files.running(), tr("Open"), pictures::folder).clicked() {
+                open = chosen.map(|incident| incident.path.clone());
+            }
+            let button = drawn_button(ui, self.can_log, tr("Show in log"), pictures::log);
+            let no_room = tr("The window is too narrow for the log.");
+            if button.on_disabled_hover_text(no_room).clicked() {
+                self.logged = chosen.cloned();
+            }
+        });
         if let Some(path) = open {
             self.open_path(ui.ctx(), path);
         }

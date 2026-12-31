@@ -4240,6 +4240,41 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_the_colors_of_a_chart_palette_chooses_it() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_200.0, 1_000.0));
+        harness
+            .state_mut()
+            .open_preferences()
+            .go(Section::Appearance);
+        harness.run();
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Chart palette")
+            .click();
+        harness.run();
+        let row = harness.get_by_label("High contrast").rect();
+        // Wide enough for the name and the colors at its right.
+        assert!(row.width() >= 300.0, "{row}");
+        let at = egui::pos2(row.right() - 20.0, row.center().y);
+        harness.hover_at(at);
+        harness.run_steps(2);
+        for pressed in [true, false] {
+            harness.input_mut().events.push(Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        harness.run_steps(4);
+        assert!(!egui::Popup::is_any_open(&harness.ctx));
+        harness.get_by_label("Save").click();
+        harness.run();
+        let palette = harness.state().store.settings.palette;
+        assert_eq!(palette, ChartPalette::HighContrast);
+    }
+
+    #[test]
     fn a_theme_can_be_chosen_from_pictures() {
         let mut harness = harness(vec![full(0.0, vec![])]);
         harness.set_size(Vec2::new(1_200.0, 1_000.0));

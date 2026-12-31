@@ -328,8 +328,8 @@ Not done: zones for the styles that draw a history. Nobody who speaks the other 
 - The frame of a theme no longer turns red for memory, which stays almost full on many computers.
 - "Choose a theme" offers "With its chart palette and gauges" to whoever chose those apart from the theme. From Preferences
   its button says "Choose", because the theme is only used after "Save". The Glass group is hidden where there is no glass.
-- The lists of themes show each theme's background and accent beside its name. Since 29 December 2026 each
-  style is a submenu.
+- In the lists of themes, each style is a submenu since 29 December 2026. The small colors beside the names went on
+  31 December 2026, because most dark themes looked the same there; "Browse…" shows pictures.
 
 ## Gauges beside the chart only · 28 December 2026
 

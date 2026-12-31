@@ -7,9 +7,9 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Button, CentralPanel, Color32, Context, CursorIcon, DragValue, FontId, Frame,
-    Grid, Id, Key, Layout, Margin, Panel, Rangef, Rect, RichText, Role, ScrollArea, Sense, Shape,
-    Stroke, StrokeKind, TextEdit, TextureHandle, Ui, Vec2, ViewportId, WidgetInfo, pos2,
+    self, Align, Atom, Button, CentralPanel, Color32, Context, CursorIcon, DragValue, FontId,
+    Frame, Grid, Id, Key, Layout, Margin, Panel, Rangef, Rect, RichText, Role, ScrollArea, Sense,
+    Shape, Stroke, StrokeKind, TextEdit, TextureHandle, Ui, Vec2, ViewportId, WidgetInfo, pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
 };
@@ -873,8 +873,10 @@ impl Preferences {
             select(ui, tr("Theme"), chosen.name(), |ui| {
                 egui::containers::menu::menu_style(ui.style_mut());
                 theme::list(ui, |ui, theme| {
-                    let name = Button::selectable(chosen == theme, theme.name());
-                    if ui.add_sized(vec2(170.0, 24.0), name.truncate()).clicked() {
+                    // At the left of the row.
+                    let label = (theme.name(), Atom::grow());
+                    let name = Button::selectable(chosen == theme, label).truncate();
+                    if ui.add_sized(vec2(170.0, 24.0), name).clicked() {
                         chosen = theme;
                         ui.close();
                     }
@@ -907,16 +909,11 @@ impl Preferences {
                         Some(custom) => custom.name.clone(),
                         None => palette_name(look.palette, look.theme, dark),
                     };
-                    ui.horizontal(|ui| {
-                        let name = Button::selectable(selected, name).truncate();
-                        if ui.add_sized(vec2(200.0, 24.0), name).clicked() {
-                            chosen = Some((look.palette, look.custom_palette.clone()));
-                            ui.close();
-                        }
-                        let size = vec2(SWATCHES, 12.0);
-                        let (area, _) = ui.allocate_exact_size(size, Sense::hover());
-                        swatches(ui, area.min, &look);
-                    });
+                    let name = palette_button(selected, name, &look);
+                    if ui.add_sized(vec2(304.0, 24.0), name).clicked() {
+                        chosen = Some((look.palette, look.custom_palette.clone()));
+                        ui.close();
+                    }
                 }
                 if let Some((palette, custom)) = chosen {
                     // The built-in one stays remembered, for when a custom one is deleted.
@@ -1043,15 +1040,11 @@ impl Preferences {
                 palettes: vec![palette.clone()],
                 ..Default::default()
             };
-            ui.horizontal(|ui| {
-                let selected = draft.custom_palette == palette.name;
-                let name = Button::selectable(selected, &palette.name).truncate();
-                if ui.add_sized(vec2(240.0, 28.0), name).clicked() {
-                    draft.custom_palette.clone_from(&palette.name);
-                }
-                let (area, _) = ui.allocate_exact_size(vec2(SWATCHES, 12.0), Sense::hover());
-                swatches(ui, area.min, &look);
-            });
+            let selected = draft.custom_palette == palette.name;
+            let name = palette_button(selected, palette.name.clone(), &look);
+            if ui.add_sized(vec2(344.0, 28.0), name).clicked() {
+                draft.custom_palette.clone_from(&palette.name);
+            }
         }
         let chosen = &self.draft.custom_palette;
         let place = self.draft.palettes.iter();
@@ -2519,6 +2512,16 @@ fn palette_name(palette: ChartPalette, theme: Theme, dark: bool) -> String {
 
 /// The width of the swatches.
 const SWATCHES: f32 = 6.0 * 16.0;
+
+/// A palette's name with its colors at the right. They are a part of the button, so that a click on them counts.
+fn palette_button(selected: bool, name: String, look: &Settings) -> Button<'_> {
+    let colors = Atom::paint(vec2(SWATCHES, 12.0), |ui, args| {
+        swatches(ui, args.rect.min, look);
+    });
+    Button::selectable(selected, name)
+        .truncate()
+        .right_text(colors)
+}
 
 /// A palette's colors as small squares.
 fn swatches(ui: &Ui, at: egui::Pos2, settings: &Settings) {

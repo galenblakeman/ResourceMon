@@ -976,30 +976,14 @@ pub fn contrast_finish(colors: &ContrastColors) -> Finish {
     }
 }
 
-/// A menu of all themes, with a submenu for each style. `choice` draws the name of one, beside its colors.
+/// A menu of all themes, with a submenu for each style. `choice` draws the name of one.
 pub fn list(ui: &mut egui::Ui, mut choice: impl FnMut(&mut egui::Ui, settings::Theme)) {
-    let mut row = |ui: &mut egui::Ui, theme| {
-        ui.horizontal(|ui| {
-            swatch(ui, theme);
-            choice(ui, theme);
-        });
-    };
-    row(ui, settings::Theme::System);
+    choice(ui, settings::Theme::System);
     for (style, themes) in settings::Theme::grouped() {
         crate::quick::list(ui, false, crate::lang::tr(style), |ui| {
-            themes.into_iter().for_each(|theme| row(ui, theme));
+            themes.into_iter().for_each(|theme| choice(ui, theme));
         });
     }
-}
-
-/// A theme in small beside its name: its background, and its accent on it.
-fn swatch(ui: &mut egui::Ui, theme: settings::Theme) {
-    let finish = finish(theme, ui.visuals().dark_mode);
-    let (area, _) = ui.allocate_exact_size(Vec2::splat(14.0), egui::Sense::hover());
-    let line = Stroke::new(1.0, palette(ui).weak);
-    let painter = ui.painter();
-    painter.rect(area, 3, finish.surface, line, egui::StrokeKind::Inside);
-    painter.circle_filled(area.center(), 3.0, finish.accent.unwrap_or(finish.text));
 }
 
 /// The colors in use.

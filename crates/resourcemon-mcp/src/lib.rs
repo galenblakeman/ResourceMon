@@ -996,14 +996,15 @@ where
         if earlier["observations"] == 0 && later["observations"] == 0 {
             return Err(past.nothing());
         }
-        let change = |key| Some(later[key].as_f64()? - earlier[key].as_f64()?);
+        let change = |key| report::change(&earlier, &later, key);
+        let changes = [change("average"), change("peak")];
         let mut value = json!({
             "metric": MEASURES[measure].0,
             "seconds_per_interval": seconds,
             "earlier": earlier,
             "later": later,
-            "later_minus_earlier_average": change("average"),
-            "later_minus_earlier_peak": change("peak"),
+            "later_minus_earlier_average": changes[0],
+            "later_minus_earlier_peak": changes[1],
             "note": "Averages are over the readings that there are. An interval with 0 observations cannot be compared.",
         });
         past.explain(
@@ -1286,17 +1287,38 @@ where
         Ok(report::now(value))
     }
 
-    fn summary(&self, asked: &TrendSummary) -> Result<Value, String> {
+    /// The present reading of each measure, if there is one.
+    async fn present(&self, measures: &[usize]) -> Vec<Option<f64>> {
+        let Ok(live) = self.live.snapshot().await else {
+            return vec![None; measures.len()];
+        };
+        let devices = Devices::new(&self.monitoring(), &live.system);
+        let values = measures
+            .iter()
+            .map(|measure| measures::value(&devices, &live.system, *measure));
+        values.collect()
+    }
+
+    async fn summary(&self, asked: TrendSummary) -> Result<Value, String> {
         let count = Some(asked.metrics.len());
         within("The number of metrics", count, 1, 1..=MEASURES.len())?;
         let range = trend_window(asked.minutes, asked.hours, asked.end_utc.as_deref())?;
-        let reader = self.saved()?.reader()?;
-        let metrics = asked.metrics.iter().map(|metric| {
-            let measure = measures::find(metric)?;
-            let trends = reader.trends(MEASURES[measure].0, range.0)?;
-            Ok(report::trend_summary(measure, &trends, range))
-        });
-        let metrics: Vec<Value> = metrics.collect::<Result<_, String>>()?;
+        let found = asked.metrics.iter().map(|metric| measures::find(metric));
+        let found: Vec<usize> = found.collect::<Result<_, String>>()?;
+        let mut metrics = Vec::new();
+        {
+            let reader = self.saved()?.reader()?;
+            for &measure in &found {
+                let trends = reader.trends(MEASURES[measure].0, range.0)?;
+                metrics.push(report::trend_summary(measure, &trends, range));
+            }
+        }
+        if asked.end_utc.is_none() {
+            let present = self.present(&found).await;
+            for (metric, now) in metrics.iter_mut().zip(present) {
+                report::compare_with_now(metric, now);
+            }
+        }
         let mut value = json!({ "metrics": metrics });
         if range.1 - range.0 <= 15 && asked.end_utc.is_none() {
             value["note"] = json!(
@@ -1395,7 +1417,7 @@ where
 
     /// Programs that run now, the busiest first: processor, memory, disk, graphics and network use, threads, handles,
     /// and in responding whether a window has stopped answering. cpu_percent is the share of all processors together.
-    /// traffic_note tells why traffic is unknown.
+    /// program_totals has what all processes of a program use together. traffic_note tells why traffic is unknown.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn list_processes(&self, asked: Parameters<ListProcesses>) -> CallToolResult {
         reply(self.processes(asked.0).await)
@@ -1609,16 +1631,17 @@ where
     }
 
     /// Average, peak with its time, and coverage of one or more metrics over up to seven days, from one-minute
-    /// averages. For how high, hot, fast or busy something got in the last hours. For 15 minutes or less use
-    /// get_performance_history instead. Does not know programs.
+    /// averages, and how far the reading of now is from them. For how high, hot, fast or busy something got in the last
+    /// hours, and for now against earlier. For 15 minutes or less use get_performance_history instead. Does not know
+    /// programs.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_resource_trend_summary(&self, asked: Parameters<TrendSummary>) -> CallToolResult {
-        reply(self.summary(&asked.0))
+        reply(self.summary(asked.0).await)
     }
 
     /// Lost and slow answers of the network in the last hours, up to seven days: whether the addresses that the user
-    /// chose replied, timeouts and how long replies took. Sends nothing. Addresses are numbered. A missing reply does not
-    /// prove an outage.
+    /// chose replied, timeouts, also in percent, and how long replies took. Sends nothing. Addresses are numbered. A
+    /// missing reply does not prove an outage.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_network_reliability(
         &self,
@@ -2430,13 +2453,22 @@ mod tests {
             .call("get_resource_trends", json!({ "metric": "cpu" }))
             .await;
         assert_eq!(trends.unwrap()["points"][0]["average"], 12.0);
-        let both = json!({ "metrics": ["cpu", "gpu_percent"] });
+        let both = json!({ "metrics": ["cpu", "gpu_percent", "memory"] });
         let both = client
             .call("get_resource_trend_summary", both)
             .await
             .unwrap();
         assert_eq!(both["metrics"][1]["average"], Value::Null);
         assert!(both["note"].is_null());
+        // The present is unknown for the processor, and the past for memory.
+        for (metric, now) in [(0, Value::Null), (2, json!(95.0))] {
+            let metric = &both["metrics"][metric];
+            assert_eq!(metric["now"], now);
+            assert_eq!(metric["now_minus_average"], Value::Null);
+        }
+        let past = json!({ "metrics": ["cpu"], "end_utc": format::utc(SystemTime::now()) });
+        let past = client.call("get_resource_trend_summary", past).await;
+        assert!(past.unwrap()["metrics"][0].get("now").is_none());
         let short = json!({ "metrics": ["cpu"], "minutes": 8 });
         let short = client.call("get_resource_trend_summary", short).await;
         let note = short.unwrap()["note"].to_string();

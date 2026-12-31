@@ -831,19 +831,29 @@ fn read_all(case: &Case, tools: &mut Tools, now: SystemTime) -> Outcome {
 
 #[test]
 fn the_held_out_numbers_are_in_the_readings() {
-    let now = SystemTime::now();
-    let folder = tempfile::tempdir().unwrap();
-    save(folder.path(), now, true);
-    let settings = Some(folder.path().join("settings.toml"));
-    let create = || Scripted(200_000.0, true);
-    let mut tools = Tools::start(create, settings, earlier(now, true), false).unwrap();
+    let start = || {
+        let now = SystemTime::now();
+        let folder = tempfile::tempdir().unwrap();
+        save(folder.path(), now, true);
+        let settings = Some(folder.path().join("settings.toml"));
+        let create = || Scripted(200_000.0, true);
+        let tools = Tools::start(create, settings, earlier(now, true), false);
+        (now, tools.unwrap(), folder)
+    };
+    let minute = |time: SystemTime| milliseconds(time) / 60_000;
+    let mut computer = start();
     let mut problems = Vec::new();
     for case in [NUMBERS, FOLLOW_UPS, MORE_FOLLOW_UPS, MIXED]
         .iter()
         .flat_map(|split| cases(split))
     {
         assert!(!case.ideal.is_empty(), "{}", case.id);
-        let outcome = read_all(&case, &mut tools, now);
+        let mut outcome = read_all(&case, &mut computer.1, computer.0);
+        // The last two hours have one saved minute less once a minute has passed.
+        while minute(SystemTime::now()) != minute(computer.0) {
+            computer = start();
+            outcome = read_all(&case, &mut computer.1, computer.0);
+        }
         let wrong = judge(&case, &outcome);
         if !wrong.is_empty() {
             problems.push(format!("{} {wrong:?}: {}", case.id, case.ideal));

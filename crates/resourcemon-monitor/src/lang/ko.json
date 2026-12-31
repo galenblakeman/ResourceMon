@@ -1580,5 +1580,7 @@
   "First recorded trend": "첫 번째로 기록된 추세",
   "Last recorded trend": "마지막으로 기록된 추세",
   "Rejected tool calls: {count}": "거부된 도구 호출: {count}",
-  "Unavailable readings: {count}": "사용할 수 없는 측정값: {count}"
+  "Unavailable readings: {count}": "사용할 수 없는 측정값: {count}",
+  "Corrected by the model, because no reading explained: {numbers}": "측정값에 근거가 없어 모델이 수정함: {numbers}",
+  "Could not be checked against the readings: {numbers}": "측정값과 대조할 수 없음: {numbers}"
 }

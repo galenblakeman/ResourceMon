@@ -58,6 +58,16 @@ MCP server whose tools have limits, checks and privacy rules.
   touched: the panel says what to do. With a loaded model, its existing context controls how much old text can be sent
   and how much room is left for generation. Local requests use recent plain turns and a compact reminder of the
   investigation peak and previous observation.
+- Since 30 December 2026 the numbers of a finished answer of a local model are compared with its readings, because small models
+  add and divide wrongly. A number counts if it is in a reading or in the chat, also rounded or in another unit, or if it is a sum,
+  difference or share of amounts that stand beside it or in the last three answers. Amounts per second also count over a minute, an hour or a
+  day. If one has no source, the model gets one chance to
+  correct its answer. The correction replaces the answer only if fewer such numbers are left, and a note says which were
+  corrected. Those that stay are named in a note. No answer is held back, and none is changed without a note.
+- A local model that gives such numbers without having read anything is asked once to read, or to say that the question is a
+  general one. Then its answer stays without a note.
+- The check knows whether a number is in the readings, not whether it is the right one for the question. Whole numbers up to 12
+  are never questioned. Online models are not checked. Their answers would have to be sent again, and they were not measured.
 - Since 29 December 2026 the model gets and gives times as local ones with their offset, such as `2026-01-31T08:30:00-06:00`. A
   local model that had to convert them was often wrong by hours. The MCP server itself still returns universal time.
 - Exact history reads retain millisecond precision. Each new sample can keep up to eight individual CPU leaders by executable

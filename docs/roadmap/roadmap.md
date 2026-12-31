@@ -500,6 +500,11 @@ Decided by the owner on 24 December 2026:
   readings. After local models got the same tools for every question, with clearer texts, `gemma4:12b` chose the right reading
   in 135 of 135 held-out questions, before in 102, and answered 131 right, before 104. It still added up two numbers wrongly
   once. The MCP tools for recent history now read what was saved, so a client that has just connected gets an answer.
+  Since then totals, differences, percentages and GiB are in the shared results, filters take several names, and the numbers of a
+  local model are compared with its readings. On 54 new held-out questions about numbers, asked three times, right answers rose from 140 to
+  150 of 162, and answers with a number that is in no reading fell from 12 to 3. The check first questioned 4.7% of the right
+  answers. Since it also uses the earlier answers of a chat, it was 1 of 81 in 30 newer questions. Asked again, the finished app answered 146 of the 162 right. Open: questions
+  that need several readings and long chats did not get better, and one in Chinese got worse. Right numbers about rates are still questioned at times.
 - **Hardware tests** ran on one PC: the processor and graphics adapter stayed at 100%, and the app still got a reading every
   second. Results were not compared with WinMon's side by side. On an M2 Pro and on a laptop with Linux the processor, memory,
   drive and network tests ran; the one for graphics is for Windows only.

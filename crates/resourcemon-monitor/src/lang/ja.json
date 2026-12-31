@@ -1580,5 +1580,7 @@
   "First recorded trend": "最初に記録された傾向",
   "Last recorded trend": "最後に記録された傾向",
   "Rejected tool calls: {count}": "拒否されたツール呼び出し: {count}",
-  "Unavailable readings: {count}": "取得できない測定値: {count}"
+  "Unavailable readings: {count}": "取得できない測定値: {count}",
+  "Corrected by the model, because no reading explained: {numbers}": "測定値に根拠がないため、モデルが修正しました: {numbers}",
+  "Could not be checked against the readings: {numbers}": "測定値と照合できませんでした: {numbers}"
 }

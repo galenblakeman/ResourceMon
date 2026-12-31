@@ -10,8 +10,8 @@ use resourcemon_core::{
     Failure, GROWTH_BYTES, GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods,
     ProbeOutcome, Probes, ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service,
     ServiceGroup, Signature, Snapshot, SortKey, StartMode, Startup, StartupApp, SystemInfo,
-    SystemSample, TRAFFIC_SPAN, Traffic, Trend, UsageTotals, Used, arrange, by_program, compare,
-    disk_use, milliseconds, port_owners, service_groups,
+    SystemSample, TRAFFIC_SPAN, Traffic, Trend, Usage, UsageTotals, Used, any_name, arrange,
+    by_program, compare, disk_use, milliseconds, port_owners, service_groups,
 };
 use resourcemon_storage::{Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -302,9 +302,9 @@ pub fn processes(
 ) -> Value {
     let rows = arrange(processes, query).shown;
     let shown = rows.iter().skip(page.offset).take(page.limit);
-    let shown: Vec<Value> = shown
+    let shown: Vec<&ProcessSample> = shown
         .flat_map(|row| &row.members)
-        .map(|index| process(&processes[*index]))
+        .map(|index| &processes[*index])
         .collect();
     answer(
         when,
@@ -312,9 +312,47 @@ pub fn processes(
             "running": processes.len(),
             "matching": rows.len(),
             "next_offset": next(page, rows.len()),
-            "processes": shown,
+            "processes": shown.iter().map(|one| process(one)).collect::<Vec<_>>(),
+            "program_totals": program_totals(processes, &shown),
         }),
     )
+}
+
+/// What all processes of a program use together, also those on other pages, for each program of a page that runs more
+/// than once. A total is unavailable if the reading of one process is.
+fn program_totals(processes: &[ProcessSample], shown: &[&ProcessSample]) -> Vec<Value> {
+    let mut names: Vec<&Arc<str>> = Vec::new();
+    for process in shown {
+        if !names.contains(&&process.name) {
+            names.push(&process.name);
+        }
+    }
+    let totals = names.into_iter().filter_map(|program| {
+        let same = processes.iter().filter(|process| process.name == *program);
+        let same: Vec<&Usage> = same.map(|process| &process.usage).collect();
+        let sum = |read: fn(&Usage) -> Option<f64>| {
+            number(same.iter().map(|usage| read(usage)).sum::<Option<f64>>())
+        };
+        let count = |read: fn(&Usage) -> Option<u32>| {
+            let all = same.iter().map(|usage| read(usage).map(u64::from));
+            json!(all.sum::<Option<u64>>())
+        };
+        let memory = same.iter().map(|usage| usage.memory).sum::<Option<u64>>();
+        (same.len() > 1).then(|| {
+            json!({
+                "name": name(program),
+                "process_count": same.len(),
+                "cpu_percent": sum(|usage| usage.cpu.map(f64::from)),
+                "memory_bytes": memory,
+                "memory_gib": gibibytes(memory),
+                "read_bytes_per_second": sum(|usage| usage.read),
+                "write_bytes_per_second": sum(|usage| usage.write),
+                "threads": count(|usage| usage.threads),
+                "handles": count(|usage| usage.handles),
+            })
+        })
+    });
+    totals.collect()
 }
 
 /// Adds why traffic is missing, if it is known of no process. `why` can take a while.
@@ -529,7 +567,7 @@ pub fn startup(startup: &Startup, filter: &str, windows_tasks: bool, page: Page)
         .collect();
     apps.retain(|(shown, app)| {
         (windows_tasks || !app.source.is_of_system())
-            && (filter.is_empty() || shown.to_lowercase().contains(&filter))
+            && any_name(&filter, |part| shown.to_lowercase().contains(part))
     });
     let count = |state| apps.iter().filter(|(_, app)| app.enabled == state).count();
     let shown = apps.iter().skip(page.offset).take(page.limit);
@@ -595,10 +633,11 @@ pub fn usage(
     let order = usage_sort(asked.sort)?;
     let filter = asked.filter.trim().to_lowercase();
     let mut programs: Vec<_> = totals.programs.iter().collect();
-    programs.retain(|(name, _)| filter.is_empty() || name.to_lowercase().contains(&filter));
+    programs.retain(|(name, _)| any_name(&filter, |part| name.to_lowercase().contains(part)));
     programs.sort_by(|a, b| order(b.1).total_cmp(&order(a.1)).then_with(|| a.0.cmp(b.0)));
     let page = asked.page;
     let shown = programs.iter().skip(page.offset).take(page.limit);
+    let gib = |bytes: Option<f64>| gibibytes(bytes.map(|bytes| bytes as u64));
     let shown = shown.map(|(program, used)| {
         let running = processes.map(|processes| {
             let same = processes.iter().filter(|process| process.name == **program);
@@ -609,9 +648,12 @@ pub fn usage(
             "cpu_seconds": number(used.cpu),
             "cpu_share_percent": number(totals.share(used)),
             "io_bytes": number(used.io.map(f64::round)),
+            "io_gib": gib(used.io),
             "received_bytes": number(used.received.map(f64::round)),
+            "received_gib": gib(used.received),
             "sent_bytes": number(used.sent.map(f64::round)),
-            "received_and_sent_gib": gibibytes(used.network().map(|bytes| bytes as u64)),
+            "sent_gib": gib(used.sent),
+            "received_and_sent_gib": gib(used.network()),
             "gpu_seconds": number(used.gpu),
             "processes": used.processes,
             "running": running,
@@ -660,7 +702,8 @@ pub fn traffic(
         sort.ok_or_else(|| format!("Traffic can be sorted by {}.", TRAFFIC_SORTS.join(", ")))?;
     let filter = asked.filter.trim().to_lowercase();
     let programs = traffic.programs();
-    let programs = programs.filter(|name| name.to_lowercase().contains(&filter));
+    let programs =
+        programs.filter(|name| any_name(&filter, |part| name.to_lowercase().contains(part)));
     let mut programs: Vec<(&Arc<str>, [Option<f64>; 4])> = programs
         .map(|name| {
             let [receive, send, received, sent] = traffic.of(name, Some(processes), until, None);
@@ -708,15 +751,17 @@ pub fn connections(
 ) -> Value {
     let filter = filter.trim().to_lowercase();
     let matches = |program: &Endpoints| {
-        let known = program.name.as_deref();
-        known.is_some_and(|name| name.to_lowercase().contains(&filter))
-            || program
-                .pids
-                .iter()
-                .any(|pid| pid.to_string().contains(&filter))
+        any_name(&filter, |part| {
+            let known = program.name.as_deref();
+            known.is_some_and(|name| name.to_lowercase().contains(part))
+                || program
+                    .pids
+                    .iter()
+                    .any(|pid| pid.to_string().contains(part))
+        })
     };
     let mut programs = by_program(&connections.list, processes);
-    programs.retain(|program| filter.is_empty() || matches(program));
+    programs.retain(matches);
     let shown = programs.iter().skip(page.offset).take(page.limit);
     let shown: Vec<Value> = shown
         .map(|program| self::endpoints(program, endpoints))
@@ -943,6 +988,7 @@ pub fn history(
     let values: Vec<f64> = samples().filter_map(reading).collect();
     let average = values.iter().sum::<f64>() / values.len() as f64;
     let peak = peak(samples(), devices, measure);
+    let last = samples().last().and_then(reading);
     let points = parts.iter().enumerate().flat_map(|(part, samples)| {
         let samples = samples.iter().enumerate();
         samples.map(move |(index, sample)| (part > 0 && index == 0, *sample))
@@ -992,10 +1038,12 @@ pub fn history(
         "first_utc": utc(samples().next().and_then(|sample| sample.time)),
         "last_utc": utc(samples().last().and_then(|sample| sample.time)),
         "first_value": number(samples().next().and_then(reading)),
-        "last_value": number(samples().last().and_then(reading)),
+        "last_value": number(last),
         "average": number(Some(average)),
         "peak": number(peak.map(|(_, value)| value)),
         "peak_utc": utc(peak.and_then(|(sample, _)| sample.time)),
+        "last_minus_average": number(last.map(|last| last - average)),
+        "last_minus_peak": number(last.zip(peak).map(|(last, (_, peak))| last - peak)),
         "observations": count,
         "next_offset": next(page, count),
         "points": points.collect::<Vec<_>>(),
@@ -1024,9 +1072,12 @@ fn address_answers<'a>(samples: impl Iterator<Item = &'a SystemSample>) -> Value
 }
 
 fn target_answers(number_of: Option<usize>, sum: &Probes) -> Value {
+    let all = sum.replies + sum.timeouts;
+    let lost = (all > 0).then(|| 100.0 * f64::from(sum.timeouts) / f64::from(all));
     json!({
         "target": number_of,
-        "replies_and_timeouts": sum.replies + sum.timeouts,
+        "replies_and_timeouts": all,
+        "timeout_percent": number(lost),
         "replies": sum.replies,
         "timeouts": sum.timeouts,
         "unavailable": sum.unavailable,
@@ -1196,6 +1247,21 @@ pub fn trend_summary(measure: usize, trends: &[Trend], (from, to): (i64, i64)) -
         value["note"] = json!(notes.join(" "));
     }
     value
+}
+
+/// Adds the present reading to a [`trend_summary`], and how far it is from the average and the peak.
+pub fn compare_with_now(summary: &mut Value, now: Option<f64>) {
+    for key in ["average", "peak"] {
+        let change = now.zip(summary[key].as_f64()).map(|(now, then)| now - then);
+        summary[format!("now_minus_{key}")] = number(change);
+    }
+    summary["now"] = number(now);
+}
+
+/// How much more the later of two answers has under a key.
+pub fn change(earlier: &Value, later: &Value, key: &str) -> Value {
+    let values = later[key].as_f64().zip(earlier[key].as_f64());
+    number(values.map(|(later, earlier)| later - earlier))
 }
 
 /// Those of `growing` that still run, with their names.
@@ -1572,7 +1638,11 @@ pub fn reliability(events: &Events, page: Page) -> Value {
 pub fn crashes(events: &Events, filter: &str, page: Page) -> Value {
     let filter = filter.trim().to_lowercase();
     let mut groups = events.recurring();
-    groups.retain(|group| group.failure.app.to_lowercase().contains(&filter));
+    groups.retain(|group| {
+        any_name(&filter, |part| {
+            group.failure.app.to_lowercase().contains(part)
+        })
+    });
     let shown = groups.iter().skip(page.offset).take(page.limit);
     let shown = shown.map(|group| {
         let mut value = failure(&group.failure);
@@ -1840,6 +1910,80 @@ mod tests {
         assert_eq!(three["process"]["parent_name"], Value::Null);
         assert!(details(None, &all, 2, Some("8")).is_err());
         assert!(details(None, &all, 4, None).is_err());
+    }
+
+    #[test]
+    fn programs_have_totals_across_their_processes() {
+        let one = |pid, name: &str, cpu, gib: Option<u64>| {
+            let mut process = started(pid, None, 1);
+            process.name = name.into();
+            process.usage.cpu = Some(cpu);
+            process.usage.memory = gib.map(|gib| gib << 30);
+            process.usage.threads = Some(4);
+            process
+        };
+        let all = [
+            one(1, "twice.exe", 1.9, Some(2)),
+            one(2, "twice.exe", 0.7, Some(1)),
+            one(3, "once.exe", 1.0, Some(1)),
+            one(4, "partly.exe", 0.2, None),
+            one(5, "partly.exe", 0.1, Some(1)),
+        ];
+        // The second process is on another page, and still counts.
+        let value = processes(None, &all, &ProcessQuery::default(), page(0, 1));
+        assert_eq!(value["processes"].as_array().unwrap().len(), 1);
+        let totals = value["program_totals"].as_array().unwrap();
+        assert_eq!(totals.len(), 1);
+        assert_eq!(totals[0]["name"], "twice.exe");
+        assert_eq!(totals[0]["process_count"], 2);
+        assert_eq!(totals[0]["cpu_percent"], 2.6);
+        assert_eq!(totals[0]["memory_gib"], 3.0);
+        assert_eq!(totals[0]["threads"], 8);
+        let value = processes(None, &all, &ProcessQuery::default(), page(0, 9));
+        let totals = value["program_totals"].as_array().unwrap();
+        assert_eq!(totals.len(), 2, "one process needs no total");
+        let partly = &totals[1];
+        assert_eq!(partly["cpu_percent"], 0.3);
+        // What is known of one of them is not the total.
+        for key in [
+            "memory_bytes",
+            "memory_gib",
+            "handles",
+            "read_bytes_per_second",
+        ] {
+            assert_eq!(partly[key], Value::Null, "{key}");
+        }
+    }
+
+    #[test]
+    fn the_present_is_compared_with_the_time_before() {
+        let then = json!({ "average": 18.0, "peak": 71.3 });
+        let mut summary = then.clone();
+        compare_with_now(&mut summary, Some(23.4));
+        assert_eq!(summary["now"], 23.4);
+        assert_eq!(summary["now_minus_average"], 5.4);
+        assert_eq!(summary["now_minus_peak"], -47.9);
+        for (mut summary, now) in [(then, None), (json!({ "average": null }), Some(1.0))] {
+            compare_with_now(&mut summary, now);
+            assert_eq!(summary["now"], number(now));
+            assert_eq!(summary["now_minus_average"], Value::Null);
+            assert_eq!(summary["now_minus_peak"], Value::Null);
+        }
+        let of = |average: Option<f64>| json!({ "average": average });
+        assert_eq!(
+            change(&of(Some(17.3)), &of(Some(31.049)), "average"),
+            13.749
+        );
+        assert_eq!(change(&of(None), &of(Some(31.0)), "average"), Value::Null);
+
+        let mut kept = History::new(Duration::from_secs(600));
+        for (second, cpu) in [(1, 10.0), (2, 60.0), (3, 20.0)] {
+            kept.push(sample(second, Some(cpu)), Duration::from_secs(1));
+        }
+        let devices = Devices::default();
+        let value = history(&kept, &devices, 0, (0.0, 9.0), page(0, 9), "");
+        assert_eq!(value["last_minus_average"], -10.0);
+        assert_eq!(value["last_minus_peak"], -40.0);
     }
 
     #[test]
@@ -2125,7 +2269,7 @@ mod tests {
     fn usage_is_sorted_and_adds_up() {
         let used = |cpu, last| Used {
             cpu: Some(cpu),
-            io: Some(5.4),
+            io: Some(21_600_000_000.0),
             gpu: None,
             processes: 2,
             last,
@@ -2158,6 +2302,10 @@ mod tests {
             (&Value::Null, &json!(0))
         );
         assert_eq!(
+            (&first["io_gib"], &first["received_gib"], &first["sent_gib"]),
+            (&json!(20.117), &Value::Null, &Value::Null)
+        );
+        assert_eq!(
             (&value["unattributed_cpu_seconds"], &value["next_offset"]),
             (&json!(1.0), &json!(1))
         );
@@ -2166,6 +2314,7 @@ mod tests {
             "a.exe"
         );
         assert_eq!(ask("io", "b.").unwrap()["matching"], 1);
+        assert_eq!(ask("io", "a.exe, B").unwrap()["matching"], 2);
         assert!(ask("size", "").is_err());
     }
 
@@ -2216,6 +2365,18 @@ mod tests {
         let answer = network_reliability(&minutes, &settings, (0, 2));
         assert_eq!(answer["targets"][0]["target"], 2);
         assert_eq!(answer["targets"][1]["target"], Value::Null);
+        assert_eq!(answer["targets"][0]["timeout_percent"], 0.0);
+        let lossy = |replies, timeouts| Probes {
+            replies,
+            timeouts,
+            ..minute("b.example")
+        };
+        let lost = |replies, timeouts| {
+            let answer = network_reliability(&[lossy(replies, timeouts)], &settings, (0, 2));
+            answer["targets"][0]["timeout_percent"].clone()
+        };
+        assert_eq!(lost(1_404, 36), 2.5);
+        assert_eq!(lost(0, 0), Value::Null, "nothing was asked");
     }
 
     #[test]

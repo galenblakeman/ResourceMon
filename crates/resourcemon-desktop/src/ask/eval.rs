@@ -557,11 +557,6 @@ fn ask(case: &Case, model: &str) -> Outcome {
                 Event::Done(answer) => {
                     let readings = answer.readings;
                     outcome.tokens = answer.tokens.input + answer.tokens.output;
-                    outcome.read = case.reads.iter().any(|set| {
-                        let made = |wanted: &Wanted| readings.iter().any(|one| fits(wanted, one));
-                        // General questions need no readings, and others may have more than they need.
-                        set.iter().all(made) && (case.kind != "general" || readings.is_empty())
-                    });
                     for one in &readings {
                         outcome
                             .calls
@@ -588,11 +583,30 @@ fn local(time: SystemTime) -> String {
     format::with_offset(&format::utc(time)).unwrap()[11..16].into()
 }
 
+/// Whether the calls read what one set of a case wants.
+fn is_read(case: &Case, outcome: &Outcome) -> bool {
+    // A trend that tells the present too needs no snapshot beside it.
+    let has_now = |reading: &Value| {
+        let metrics = reading["metrics"].as_array();
+        metrics.is_some_and(|metrics| metrics.iter().any(|metric| metric["now"].is_number()))
+    };
+    let has_now = outcome.readings.iter().any(has_now);
+    case.reads.iter().any(|set| {
+        let made = |wanted: &Wanted| {
+            let calls = outcome.calls.iter().filter_map(|call| call.split_once(' '));
+            let by_trend = set.len() > 1 && wanted.tool == "get_system_snapshot" && has_now;
+            by_trend || calls.into_iter().any(|call| fits(wanted, call))
+        };
+        // General questions need no readings, and others may have more than they need.
+        set.iter().all(made) && (case.kind != "general" || outcome.calls.is_empty())
+    })
+}
+
 /// Whether a reading is the one that was wanted, however its time and metric were written.
-fn fits(wanted: &Wanted, made: &Reading) -> bool {
-    let given: Value = serde_json::from_str(&made.arguments).unwrap_or_default();
+fn fits(wanted: &Wanted, (tool, arguments): (&str, &str)) -> bool {
+    let given: Value = serde_json::from_str(arguments).unwrap_or_default();
     let metric = |value: &Value| value.as_str().and_then(|name| measures::find(name).ok());
-    wanted.tool == made.tool
+    wanted.tool == tool
         && wanted.args.iter().all(|(name, value)| match name.as_str() {
             "metric" => {
                 let list = given["metrics"].as_array();
@@ -660,18 +674,22 @@ const UNKNOWN: [&str; 38] = [
 
 fn judge(case: &Case, outcome: &Outcome) -> Vec<String> {
     let said = plain(&outcome.text);
+    // 2,311 can be 2311 and 2.311.
+    let said = [said.replace(',', ""), said.replace(',', ".")];
     let mut problems = outcome.failed.clone();
-    if said.trim().is_empty() {
+    if said[0].trim().is_empty() {
         problems.push("no answer".into());
         return problems;
     }
     let has = |wanted: &str| {
-        let wanted = plain(&wanted.replace("{peak}", &outcome.peak));
+        let wanted = plain(&wanted.replace("{peak}", &outcome.peak)).replace(',', "");
         let number = wanted.starts_with(|c: char| c.is_ascii_digit());
         // 2.6 is not in 12.6, and 0 °C not in 60 °C.
-        said.match_indices(&wanted).any(|(at, _)| {
-            let within = |c: char| c.is_ascii_digit() || c == '.';
-            !(number && said[..at].ends_with(within))
+        said.iter().any(|said| {
+            said.match_indices(&wanted).any(|(at, _)| {
+                let within = |c: char| c.is_ascii_digit() || c == '.';
+                !(number && said[..at].ends_with(within))
+            })
         })
     };
     for must in &case.must {
@@ -681,7 +699,7 @@ fn judge(case: &Case, outcome: &Outcome) -> Vec<String> {
     }
     let never = case.never.iter().filter(|never| has(never));
     problems.extend(never.map(|never| format!("says {never}")));
-    if case.missing && !UNKNOWN.iter().any(|word| said.contains(word)) {
+    if case.missing && !UNKNOWN.iter().any(|word| said[0].contains(word)) {
         problems.push("does not say that it is unknown".into());
     }
     if case.json && serde_json::from_str::<Value>(outcome.text.trim()).is_err() {
@@ -908,6 +926,7 @@ fn a_local_model_answers() {
                 continue;
             };
             outcome.problems = judge(case, outcome);
+            outcome.read = is_read(case, outcome);
             let right = outcome.problems.is_empty();
             for kind in [case.kind.as_str(), "~all"] {
                 let rows = table

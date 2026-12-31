@@ -87,9 +87,12 @@ pub(super) fn unsourced(answer: &str, words: &str, readings: &[Value]) -> Vec<St
         .into_iter()
         .map(|(end, text)| {
             let rest = &answer[end..];
-            let whole = without_points(text).and_then(|text| Stated::new(&text, rest));
-            let one = whole.filter(|whole| facts.has(whole));
-            let mut one = one.or_else(|| Stated::new(text, rest));
+            let mut all: Vec<Stated> = meanings(text)
+                .iter()
+                .filter_map(|text| Stated::new(text, rest))
+                .collect();
+            let known = all.iter().position(|one| facts.has(one)).unwrap_or(0);
+            let mut one = (known < all.len()).then(|| all.swap_remove(known));
             if let Some(one) = &mut one {
                 one.part = parts(&answer[..end]);
             }
@@ -309,7 +312,14 @@ impl Facts {
         let hour: u32 = hour.parse().unwrap_or(99);
         [hour, hour + 12, hour.wrapping_sub(12)].iter().any(|hour| {
             let clock = format!("{hour:02}:{minutes}");
-            self.clocks.iter().any(|known| known.starts_with(&clock))
+            // Rounded up, such as 9:43 for 9:42:51, and 9:42:52 for 9:42:51.9.
+            let (start, last) = clock.split_at(clock.len().saturating_sub(2));
+            let before = match last.parse::<u32>() {
+                Ok(last) if last > 0 => format!("{start}{:02}", last - 1),
+                _ => clock.clone(),
+            };
+            let mut known = self.clocks.iter();
+            known.any(|known| known.starts_with(&clock) || known.starts_with(&before))
         })
     }
 
@@ -434,9 +444,10 @@ impl Stated {
         if places > 1 {
             // Many cut off instead.
             slack *= 2.0;
-        } else if text.len() > 2 && text.ends_with('0') && places == 0 {
-            // Such as about 800 for 812.
-            slack = slack.max(value * 0.02);
+        } else if value > 100.0 && places == 0 {
+            // Such as about 800 for 812, and over 200 for 227.
+            let zeros = text.len() - text.trim_end_matches('0').len();
+            slack *= 10_f64.powi(zeros as i32);
         }
         let word = rest.trim_start();
         let hour = ["uhr", "時", "时", "点", "h", "pm", "am", "p.m", "a.m"];
@@ -626,7 +637,10 @@ fn unit(text: &str) -> Option<(Kind, Vec<f64>)> {
         return bytes(GIB, 1e9);
     }
     if is(&["tb", "to", "тб"]) {
-        return bytes(TIB, 1e12);
+        let mut scales = [TIB, 1e12].to_vec();
+        // 3.7 TB for 3,726 GiB.
+        scales.push(1e3 * GIB);
+        return Some((Kind::Bytes, scales));
     }
     let seconds = |seconds: f64| Some((Kind::Seconds, vec![seconds]));
     if word == "ms" || begins(&["millis", "milis", "миллис", "ミリ秒", "毫秒", "밀리초"])
@@ -669,12 +683,22 @@ pub(super) fn plain(text: &str) -> String {
             .take_while(|c| c.is_ascii_digit())
             .count()
     };
+    // Whether up to three digits end here that are no part of a decimal.
+    let group = |end: usize| {
+        let start = text[..end].iter().rposition(|c| !c.is_ascii_digit());
+        let start = start.map_or(0, |at| at + 1);
+        end - start <= 3 && (start == 0 || !".,:".contains(text[start - 1]))
+    };
     let mut plain = String::new();
     for (index, &c) in text.iter().enumerate() {
         let next = digits(index + 1);
         let inside = index > 0 && text[index - 1].is_ascii_digit() && next > 0;
         match c {
-            ',' | '\'' | '’' | '\u{202f}' | '\u{a0}' if inside && next == 3 => {}
+            '\'' | '’' | '\u{202f}' | '\u{a0}' if inside && next == 3 => {}
+            // 1 395 864 370
+            ' ' if inside && next == 3 && group(index) => {}
+            // Can be either, see `meanings`.
+            ',' if inside && next == 3 => plain.push(','),
             ',' if inside => plain.push('.'),
             // 18h41 and 18時41分
             'h' | '時' | '时' | '点' if inside && next <= 2 => {
@@ -707,7 +731,7 @@ fn numbers(text: &str) -> Vec<(usize, &str)> {
             .char_indices()
             .find(|(at, c)| {
                 let next = rest[at + c.len_utf8()..].chars().next();
-                let inside = ".:".contains(*c) && next.is_some_and(|c| c.is_ascii_digit());
+                let inside = ".:,".contains(*c) && next.is_some_and(|c| c.is_ascii_digit());
                 !c.is_ascii_digit() && !inside
             })
             .map_or(rest.len(), |(at, _)| at);
@@ -756,13 +780,22 @@ fn parts(text: &str) -> usize {
     ends.count()
 }
 
-/// 1440 for 1.440, as in German.
-fn without_points(number: &str) -> Option<String> {
+/// What a written number can mean, the likeliest first: 2,311 is 2311 in English and 2.311 in German, and 1.440 the other
+/// way round.
+fn meanings(number: &str) -> Vec<String> {
+    let mark = |mark: char| number.matches(mark).count();
+    let mut all = vec![number.replace(',', "")];
+    if mark(',') == 1 && mark('.') == 0 {
+        all.push(number.replace(',', "."));
+    }
     let parts: Vec<&str> = number.split('.').collect();
-    let is_whole = parts.len() > 1
+    let whole = parts.len() > 1
         && (1..=3).contains(&parts[0].len())
         && parts[1..].iter().all(|part| part.len() == 3);
-    is_whole.then(|| parts.concat())
+    if whole && mark(',') == 0 {
+        all.push(parts.concat());
+    }
+    all
 }
 
 #[cfg(test)]
@@ -859,7 +892,7 @@ mod tests {
     fn units_rounding_and_times_are_the_same_number() {
         let reading = json!({
             "timestamp_utc": "2026-12-30T14:05:09.123-06:00",
-            "peak_utc": "2026-12-30T13:20:00-06:00",
+            "peak_utc": "2026-12-30T13:20:40-06:00", "slow_reads_per_second": 727.0,
             "percent": 23.4, "used_bytes": 20_615_843_021_u64, "used_gib": 19.2,
             "response_milliseconds": 1.3, "temperature_celsius": 58.0, "seconds": 5_400,
             "clock_mhz": 3_800, "reads_per_second": 812.0,
@@ -874,6 +907,8 @@ mod tests {
             "The peak was 45 minutes ago, about 800 reads.",
             "1. Direct3D12 is used at 58°C",
             "Es sind 20.616 MB und 5.400 s.",
+            "Es sind 23,400 % und 1,300 ms.",
+            "20 615 843 021 octets, plus de 700 lectures, à 13:21 ou 13:20:41",
         ] {
             assert_eq!(
                 check(right, std::slice::from_ref(&reading)),

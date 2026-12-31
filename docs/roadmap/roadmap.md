@@ -3,6 +3,15 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Freezes come first · 31 December 2026
+
+Ten kept moments of a day of compiling had no freeze among them, and five were about paging.
+
+- **"Kept moments" lists freezes and apps that did not respond first**, also in `resourcemon recorder` and the MCP server.
+- **Paging counts after 30 seconds** instead of 3. See [ADR 0017](../adr/0017-programs-of-spikes.md#change-31-december-2026-freezes-come-first).
+
+What remains: a compiler that fills the processor for 3 seconds is still kept.
+
 ## Every minute names its programs · 31 December 2026
 
 A comparison with similar programs found that others name what was busy at any minute of the last days, while ResourceMon did so only near a spike.

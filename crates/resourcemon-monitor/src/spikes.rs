@@ -7,7 +7,7 @@ use std::time::Duration;
 use resourcemon_core::{
     History, Metric, ProcessSample, Reading, Rule, Rules, SystemInfo, SystemSample,
 };
-use resourcemon_storage::{Header, Storage};
+use resourcemon_storage::{Header, Peak, Storage};
 
 use crate::{
     captures::{self, resource, value},
@@ -26,6 +26,9 @@ const AFTER: f64 = 15.0;
 const LONGEST: f64 = 120.0;
 /// How long the same limit is not noticed again.
 const COOLDOWN: Duration = Duration::from_secs(120);
+/// How the reasons of freezes begin and end. They are saved, so a change must still know the old ones.
+const NO_READINGS: &str = "No readings for ";
+const NO_RESPONSE: &str = " did not respond";
 
 struct Pending {
     /// What has a highest reading. `None` after the readings stood still, which is then the moment.
@@ -64,8 +67,9 @@ impl Default for Spikes {
         for rule in &mut rules {
             rule.on = true;
             rule.seconds = match rule.metric {
-                // Many programs use one processor for a moment, so this one keeps its longer time.
-                Metric::AnyProgram => rule.seconds,
+                // Many programs use one processor for a moment, and starting one reads its files as paging does, so these
+                // keep their longer time.
+                Metric::AnyProgram | Metric::Paging => rule.seconds,
                 // Windows itself waits five seconds before it says so.
                 Metric::NotResponding => 1,
                 _ => HOLD,
@@ -105,7 +109,7 @@ impl Spikes {
         let mut noticed: Vec<Noticed> = Vec::new();
         for fired in fired {
             let reason = match (fired.rule.metric, &fired.program) {
-                (Metric::NotResponding, Some(program)) => format!("{program} did not respond"),
+                (Metric::NotResponding, Some(program)) => format!("{program}{NO_RESPONSE}"),
                 _ => {
                     let settings = Monitoring::default();
                     lang::in_english(|| captures::describe(&fired, devices, &settings))
@@ -180,9 +184,22 @@ impl Spikes {
     }
 }
 
+/// Whether readings stood still or an app did not respond, also during a peak.
+pub fn is_freeze(peak: &Peak) -> bool {
+    let mut reasons = peak.reason.split("; ");
+    reasons.any(|one| one.starts_with(NO_READINGS) || one.ends_with(NO_RESPONSE))
+}
+
+/// The first `most` to list: freezes before what was only busy, or a day of work would hide them.
+pub fn freezes_first(mut peaks: Vec<Peak>, most: usize) -> Vec<Peak> {
+    peaks.sort_by_key(|peak| !is_freeze(peak));
+    peaks.truncate(most);
+    peaks
+}
+
 /// What to call it when the readings stood still. Whether the computer did, nobody can tell from here.
 pub(crate) fn no_readings(seconds: f32) -> String {
-    format!("No readings for {seconds:.0} s")
+    format!("{NO_READINGS}{seconds:.0} s")
 }
 
 #[cfg(test)]
@@ -416,6 +433,40 @@ mod tests {
         let peaks = busy(40);
         assert_eq!(peaks.len(), 1);
         assert!(peaks[0].reason.starts_with("stuck.exe CPU above 90"));
+    }
+
+    #[test]
+    fn paging_is_kept_only_if_it_lasts() {
+        let paging = |length: u32| {
+            let read = move |second: u32, sample: &mut SystemSample| {
+                let busy = (60..60 + length).contains(&second);
+                sample.memory.paging = Some(if busy { 3_000.0 } else { 0.0 });
+                vec![]
+            };
+            kept(150, |_| false, read).1
+        };
+        assert!(paging(10).is_empty(), "a program that starts");
+        let peaks = paging(40);
+        assert_eq!(peaks.len(), 1);
+        assert!(peaks[0].reason.starts_with("Paging reads above 100/s"));
+    }
+
+    #[test]
+    fn freezes_are_listed_before_busy_moments() {
+        let now = SystemTime::now();
+        let reasons = [
+            "CPU above 90% for 3 s, peak 100.0%",
+            "editor.exe did not respond",
+            "rustc.exe CPU above 90% of one processor for 30 s, peak 1142.7%",
+            "CPU above 90% for 3 s, peak 97.1%; No readings for 9 s",
+        ];
+        let peaks = reasons.iter().zip(0..).map(|(reason, ago)| Peak {
+            time: now - SECOND * ago,
+            reason: (*reason).into(),
+        });
+        let listed = freezes_first(peaks.collect(), 3);
+        let listed: Vec<&str> = listed.iter().map(|peak| &*peak.reason).collect();
+        assert_eq!(listed, [reasons[1], reasons[3], reasons[0]]);
     }
 
     #[test]

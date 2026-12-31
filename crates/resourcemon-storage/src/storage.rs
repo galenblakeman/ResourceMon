@@ -18,7 +18,7 @@ use resourcemon_core::{
 
 use crate::{
     Header, Recording,
-    database::{Bounds, Database, Kinds, Logged},
+    database::{Bounds, Database, Kinds, Logged, MAX_SPIKES},
     merge,
     recording::Names,
 };
@@ -94,8 +94,6 @@ pub struct Peak {
     pub reason: String,
 }
 
-/// How many peaks a list shows.
-const LISTED: usize = 200;
 /// The app and the background service both notice a peak while both run. Within so many milliseconds it is the same one.
 const SAME_PEAK: u64 = 20_000;
 
@@ -308,7 +306,7 @@ impl Storage {
         receiver
     }
 
-    /// The newest peaks whose seconds are kept, newest first, as [`Storage::trends`].
+    /// The peaks whose seconds are kept, newest first, as [`Storage::trends`].
     pub fn peaks(&self) -> Receiver<Vec<Peak>> {
         let (reply, receiver) = mpsc::sync_channel(1);
         self.send(Work::ReadPeaks(reply));
@@ -743,7 +741,7 @@ fn spike(both: [Option<&Database>; 2], at: i64) -> Result<Option<Recording>, Str
 fn peaks(both: [Option<&Database>; 2]) -> Result<Vec<Peak>, String> {
     let found = from_both(both, |database| {
         let mut peaks = Vec::new();
-        let read = database.newest_spikes(LISTED, |moment, data| {
+        let read = database.newest_spikes(MAX_SPIKES as usize, |moment, data| {
             let time = u64::try_from(moment).map(Duration::from_millis);
             let time = time.map(|since| SystemTime::UNIX_EPOCH + since);
             match (time, Header::read(data)) {
@@ -759,7 +757,6 @@ fn peaks(both: [Option<&Database>; 2]) -> Result<Vec<Peak>, String> {
     })?;
     let mut peaks = without_twins(found, |peak| milliseconds(peak.time));
     peaks.reverse();
-    peaks.truncate(LISTED);
     Ok(peaks)
 }
 

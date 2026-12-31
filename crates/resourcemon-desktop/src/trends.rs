@@ -15,6 +15,7 @@ use resourcemon_core::{Minute, Probes, SortKey, Trend, milliseconds};
 use resourcemon_monitor::{
     csv,
     measures::{MEASURES, Part, name, text, time},
+    spikes::{freezes_first, is_freeze},
 };
 use resourcemon_storage::{Peak, Storage};
 
@@ -34,6 +35,8 @@ use crate::{
 
 /// Addresses listed below the graph. There are more only after someone changed them.
 const ADDRESSES: usize = 4;
+/// How many kept moments are listed.
+const PEAKS: usize = 200;
 /// The longest range.
 pub const TREND_DAYS: i64 = 7;
 /// The width of one column of the graph.
@@ -185,7 +188,11 @@ impl TrendView {
             if !self.peaks.is_empty() {
                 let title = tr("Kept moments");
                 select(ui, title, title.into(), |ui| {
-                    for peak in &self.peaks {
+                    for (index, peak) in self.peaks.iter().enumerate() {
+                        // The times begin again below the freezes.
+                        if index > 0 && is_freeze(&self.peaks[index - 1]) && !is_freeze(peak) {
+                            ui.separator();
+                        }
                         let when = format::date_and_time(peak.time);
                         let text = format!("{when}   {}", peak.reason);
                         if ui.selectable_label(false, text).clicked() {
@@ -278,7 +285,10 @@ impl TrendView {
         }
         if let Some(waiting) = &self.waiting_peaks {
             match waiting.try_recv() {
-                Ok(peaks) => (self.peaks, self.waiting_peaks) = (peaks, None),
+                Ok(peaks) => {
+                    self.peaks = freezes_first(peaks, PEAKS);
+                    self.waiting_peaks = None;
+                }
                 Err(TryRecvError::Disconnected) => self.waiting_peaks = None,
                 Err(TryRecvError::Empty) => {}
             }

@@ -1,7 +1,8 @@
 # 0017: The programs of spikes are kept for days, unless the user does not want that
 
 Status: accepted, 30 December 2026. Changed on 31 December 2026: it is on at first, see
-[below](#change-31-december-2026-on-at-first), and freezes count too, see [the end](#change-31-december-2026-freezes-count-too).
+[below](#change-31-december-2026-on-at-first), and freezes count too, see [below](#change-31-december-2026-freezes-count-too), and come
+first, see [the end](#change-31-december-2026-freezes-come-first).
 
 ## Context
 
@@ -78,3 +79,14 @@ one busy thread on a processor with 16 is 6% of the machine.
   20 seconds, that of the app counts.
 
 This replaces two consequences above: that the service keeps none, and that only limits count.
+
+## Change, 31 December 2026: freezes come first
+
+On the computer of the owner, 8 moments were kept in 46 minutes of compiling. Five of the newest 10 had paging reads in them, and none was a freeze.
+A freeze of the morning would have been out of sight by noon.
+
+- **Paging counts after 30 seconds**, as in its capture rule, not after 3. Its limit of 100 reads a second is low for a fast drive, and files that
+  programs map into memory count too, so nearly every start of a large program was a peak.
+- **Freezes and apps that did not respond are listed first**, each kind newest first, in the window, `resourcemon recorder` and the MCP server. All
+  1,000 are looked through for them, not only the newest 200.
+- **What was kept before stays** until it is too old, also the short paging.

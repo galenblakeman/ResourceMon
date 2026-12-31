@@ -24,6 +24,7 @@ use crate::{
     measures::{self, MEASURES, time},
     saved::Saved,
     settings::Monitoring,
+    spikes::freezes_first,
 };
 
 /// Why there are no events and no crashes.
@@ -1731,7 +1732,7 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
     let hour = hour.map(|trends| trend_summary(0, &trends, (end - 60, end)));
     let settings = &saved.settings;
     let peaks = reader.as_ref().map(Reader::peaks).transpose()?;
-    let peaks = peaks.unwrap_or_default().into_iter().take(PEAKS);
+    let peaks = freezes_first(peaks.unwrap_or_default(), PEAKS).into_iter();
     let peaks = peaks.map(|peak| {
         json!({
             "timestamp_utc": utc(Some(peak.time)),
@@ -1752,7 +1753,8 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
             // The busiest programs of each minute, which a diagnosis of a past time names.
             "saves_programs_by_minute": settings.keep_minutes,
             "program_minute_days": settings.keep_minute_days,
-            // The newest of them, also those of the background service. Ask for a diagnosis of one of these times.
+            // Freezes and apps that did not respond first, and then the newest others, also those of the background service.
+            // Ask for a diagnosis of one of these times.
             "kept_moments": peaks.collect::<Vec<_>>(),
             "interval_milliseconds": settings.interval_ms,
             "newest_detail_utc": utc(newest),

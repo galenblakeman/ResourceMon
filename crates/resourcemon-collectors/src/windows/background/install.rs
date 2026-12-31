@@ -5,7 +5,7 @@
 use std::{
     fs::{self, File},
     io,
-    os::windows::{ffi::OsStringExt, io::FromRawHandle},
+    os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::FromRawHandle},
     path::{Path, PathBuf},
 };
 
@@ -23,6 +23,7 @@ use windows::{
         },
         Storage::FileSystem::{
             CREATE_ALWAYS, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_NONE,
+            FILE_SHARE_READ,
         },
         System::{
             Com::CoTaskMemFree,
@@ -239,10 +240,12 @@ fn registered() -> windows::core::Result<Handle> {
 
 /// Without `options`, those of an older one stay.
 fn install(user: &str, options: Option<Options>, forget: bool) -> windows::core::Result<()> {
+    // At once, because stopping an older service takes long enough to put another program in this place.
+    let program = held()?;
     let (folder, manager) = target()?;
     let (kept, stopped) = retire(&manager)?;
     let chosen = options.or(kept).unwrap_or_default();
-    let service = replace(&manager, &folder, user, chosen, forget).inspect_err(|_| {
+    let service = replace(&manager, &program, &folder, user, chosen, forget).inspect_err(|_| {
         // What ran before goes on, if it is still there.
         if !stopped && let Ok(older) = open(&manager, SERVICE_ALL_ACCESS) {
             let _ = start(&older);
@@ -252,6 +255,13 @@ fn install(user: &str, options: Option<Options>, forget: bool) -> windows::core:
         return Ok(());
     }
     start(&service)
+}
+
+/// This program, which nobody can change, rename or replace while it is open. Its folder is one that anyone can write to.
+fn held() -> io::Result<File> {
+    let mut options = File::options();
+    let options = options.read(true).share_mode(FILE_SHARE_READ.0);
+    options.open(std::env::current_exe()?)
 }
 
 fn target() -> windows::core::Result<(PathBuf, Handle)> {
@@ -273,22 +283,23 @@ fn retire(manager: &Handle) -> windows::core::Result<(Option<Options>, bool)> {
 
 fn replace(
     manager: &Handle,
+    program: &File,
     folder: &Path,
     user: &str,
     options: Options,
     forget: bool,
 ) -> windows::core::Result<Handle> {
-    prepare(folder, user, forget)?;
+    prepare(program, folder, user, forget)?;
     let service = register(manager, &folder.join(PROGRAM), user, options)?;
     configure(&service, options.automatic)?;
     Ok(service)
 }
 
-fn prepare(folder: &Path, user: &str, forget: bool) -> windows::core::Result<()> {
+fn prepare(program: &File, folder: &Path, user: &str, forget: bool) -> windows::core::Result<()> {
     if forget {
         gone(fs::remove_dir_all(folder.join("history")))?;
     }
-    place(folder, PROGRAMS, &format!("{HISTORY}{user})"))
+    place(program, folder, PROGRAMS, &format!("{HISTORY}{user})"))
 }
 
 /// Other options do not start a service that was stopped. A repair, which has none, starts it in any case.
@@ -296,15 +307,20 @@ fn stays_stopped(stopped: bool, options: Option<Options>) -> bool {
     stopped && options.is_some()
 }
 
-/// Makes the folders and puts a copy of this program there.
-fn place(folder: &Path, programs: &str, history: &str) -> windows::core::Result<()> {
+/// Makes the folders and puts a copy of the program there.
+fn place(
+    mut program: &File,
+    folder: &Path,
+    programs: &str,
+    history: &str,
+) -> windows::core::Result<()> {
     directory(folder, programs)?;
     directory(&folder.join("history"), history)?;
     // The older program stays whole until the new one is.
     let new = folder.join("resourcemon-service.new");
-    let copy = || {
+    let mut copy = || {
         let mut file = create(&new, programs)?;
-        io::copy(&mut File::open(std::env::current_exe()?)?, &mut file)?;
+        io::copy(&mut program, &mut file)?;
         file.sync_all()?;
         drop(file);
         Ok(fs::rename(&new, folder.join(PROGRAM))?)
@@ -687,6 +703,9 @@ mod tests {
         let beside = tempfile::tempdir().unwrap();
         let folder = beside.path().join("service");
         let access = format!("D:P(A;OICI;FA;;;{})", user().unwrap());
+        let place = |folder: &Path, programs: &str, history: &str| {
+            super::place(&held().unwrap(), folder, programs, history)
+        };
         place(&folder, &access, &access).unwrap();
         let program = folder.join(PROGRAM);
         let own = fs::metadata(std::env::current_exe().unwrap()).unwrap();
@@ -720,6 +739,15 @@ mod tests {
         clear(&folder, true).unwrap();
         assert!(place(&folder, "nonsense", &access).is_err());
         assert!(!folder.exists());
+    }
+
+    #[test]
+    fn the_program_cannot_be_replaced_while_it_is_held() {
+        let held = held().unwrap();
+        let program = std::env::current_exe().unwrap();
+        assert!(File::options().write(true).open(&program).is_err());
+        assert!(fs::rename(&program, program.with_extension("moved")).is_err());
+        drop(held);
     }
 
     #[test]

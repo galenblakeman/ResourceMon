@@ -154,11 +154,8 @@ impl Apps {
                 kept[*index] = true;
             }
         }
-        let app = |usage: &Usage, name: Arc<str>, processes: usize| App {
-            name,
-            processes: processes as u32,
-            values: KEYS.map(|key| key.value(usage).map_or(f32::NAN, |value| value as f32)),
-            network: usage.network().map(|value| value as f32),
+        let app = |usage: &Usage, name: Arc<str>, processes: usize| {
+            App::new(name, processes as u32, |key| key.value(usage))
         };
         let mut top = Vec::new();
         let mut rest = (Usage::default(), 0);

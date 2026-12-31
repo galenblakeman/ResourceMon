@@ -332,6 +332,9 @@ impl Client {
     /// Has LM Studio load the model with enough context, if it is not loaded yet. One that is loaded with too little is
     /// the user's to change. Whatever else is wrong shows when the question is sent.
     pub fn prepare(&mut self) -> Result<(), String> {
+        if self.provider == Provider::Ollama && self.is_remote() {
+            return Err(tr("This model runs on a server of Ollama, so your questions and readings would leave this computer. Choose one that runs here.").into());
+        }
         if self.provider != Provider::LmStudio {
             return Ok(());
         }
@@ -380,6 +383,26 @@ impl Client {
         self.checked(request.send_json(wanted))?;
         self.context = Some(context);
         Ok(())
+    }
+
+    /// Whether Ollama passes the chat on to its cloud. Such a model needs no download, so only its name may tell.
+    fn is_remote(&self) -> bool {
+        let tag = self.model.rsplit_once(':').map(|(_, tag)| tag);
+        if tag.is_some_and(|tag| tag.ends_with("cloud")) {
+            return true;
+        }
+        let address = format!("{}/api/show", self.address.trim_end_matches("/v1"));
+        let request = self.agent.post(&address).config();
+        let request = request.timeout_connect(Some(CONNECT));
+        let request = request.timeout_global(Some(2 * CONNECT)).build();
+        let Ok(mut response) = request.send_json(json!({ "model": self.model })) else {
+            return false;
+        };
+        let body = response.body_mut().with_config().limit(MAX_STREAM);
+        let model: Value = body.read_json().unwrap_or_default();
+        model["remote_host"]
+            .as_str()
+            .is_some_and(|host| !host.is_empty())
     }
 
     fn unexpected(&self) -> String {
@@ -1172,6 +1195,28 @@ pub mod tests {
         let turn = [newest, call, result, long, check];
         let request = connection.request_body(&frame, &turn, true);
         assert_eq!(request["messages"].as_array().unwrap()[1..], turn);
+    }
+
+    #[test]
+    fn models_in_the_cloud_of_ollama_are_refused() {
+        let prepare = |model: &str, answers| {
+            let (address, serving) = serve(answers);
+            let mut client = client(Provider::Ollama, address, None);
+            client.model = model.into();
+            (client.prepare(), serving.join().unwrap())
+        };
+        for name in ["gemma4:cloud", "gpt-oss:120b-cloud"] {
+            let (result, _) = prepare(name, Vec::new());
+            assert!(result.unwrap_err().contains("leave this computer"));
+        }
+        let remote = json!({ "remote_host": "https://ollama.com:443" }).to_string();
+        let (result, requests) = prepare("copied", vec![(200, remote)]);
+        assert!(result.is_err());
+        assert!(requests[0].0.starts_with("post /api/show "));
+        assert_eq!(requests[0].1, json!({ "model": "copied" }));
+        assert_eq!(prepare("m", vec![(200, "{}".into())]).0, Ok(()));
+        // Asking then tells what is wrong.
+        assert_eq!(prepare("m", vec![(404, "{}".into())]).0, Ok(()));
     }
 
     #[test]

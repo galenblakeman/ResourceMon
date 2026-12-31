@@ -176,6 +176,8 @@ pub struct ProcessPage {
     identified: Option<ProcessKey>,
     /// What to copy once `identity` is there.
     copying: Option<Selected>,
+    /// The last frame that showed the list.
+    drawn: u64,
     popouts: Vec<PopOut>,
     pub controls: Controls,
     /// Also for the other lists.
@@ -1199,6 +1201,11 @@ impl ProcessPage {
     }
 
     fn dialogs(&mut self, ui: &mut Ui, processes: &[ProcessSample]) {
+        // Who left the list may have copied something else since.
+        let frame = ui.ctx().cumulative_frame_nr();
+        if frame > std::mem::replace(&mut self.drawn, frame) + 1 {
+            self.copying = None;
+        }
         if let Some(result) = self.identity.take() {
             let facts = result.unwrap_or_default();
             // By now another one can be open.
@@ -1995,6 +2002,31 @@ mod tests {
         });
         output.textures_delta.clear();
         assert!(page.dialog.is_none(), "nothing is selected");
+    }
+
+    #[test]
+    fn details_are_copied_only_while_the_list_is_there() {
+        let processes = [process(1, None)];
+        let copies = |away: bool| {
+            let ctx = egui::Context::default();
+            let mut page = ProcessPage::default();
+            let frame = |shown: bool, page: &mut ProcessPage| {
+                let mut output = ctx.run_ui(Default::default(), |ui| {
+                    if shown {
+                        page.dialogs(ui, &processes);
+                    }
+                });
+                output.textures_delta.clear();
+                !output.platform_output.commands.is_empty()
+            };
+            frame(true, &mut page);
+            page.copying = Some(Selected::Process(processes[0].clone().into()));
+            page.identified = Some(processes[0].key);
+            frame(!away, &mut page);
+            page.identity = Task::done(Ok(Facts::default()));
+            frame(true, &mut page)
+        };
+        assert!(copies(false) && !copies(true));
     }
 
     #[test]

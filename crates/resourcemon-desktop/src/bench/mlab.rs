@@ -197,7 +197,8 @@ fn exchange<S: Read + Write>(
             break;
         }
         let mut idle = true;
-        if !closing {
+        // The request to close can have to wait too.
+        if waiting || !closing {
             let sent = if waiting {
                 socket.flush()
             } else if seconds < SENDING {
@@ -214,7 +215,7 @@ fn exchange<S: Read + Write>(
                 Err(Error::Io(error)) if blocked(&error) => waiting = true,
                 // The server was first. Its reason is still to be read.
                 Err(Error::ConnectionClosed | Error::AlreadyClosed | Error::Protocol(_)) => {
-                    closing = true;
+                    (closing, waiting) = (true, false);
                 }
                 Err(_) => {
                     moved.interrupted = true;

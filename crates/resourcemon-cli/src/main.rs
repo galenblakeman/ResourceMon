@@ -321,13 +321,13 @@ enum Background {
 enum Mcp {
     /// Add the MCP server to an agent, for all your projects. It starts the server by itself
     Add {
-        /// claude-code or codex. Without it, all that are on this computer
+        /// claude-code, codex, lm-studio or jan. Without it, all that are on this computer
         #[arg(value_parser = agent)]
         agent: Option<Agent>,
     },
     /// Remove it again. The server of another copy of ResourceMon stays
     Remove {
-        /// claude-code or codex. Without it, all that use the server of this copy
+        /// claude-code, codex, lm-studio or jan. Without it, all that use the server of this copy
         #[arg(value_parser = agent)]
         agent: Option<Agent>,
     },

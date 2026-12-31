@@ -51,7 +51,7 @@ pub fn sample(elapsed: f64, usage: &Usage, total: u64) -> SystemSample {
         total: 0,
         available: 0,
         read: rate,
-        write: Some(0.0),
+        write: None,
         active: None,
         response_ms: None,
         ..Default::default()
@@ -351,6 +351,20 @@ mod tests {
     use egui_kittest::{Harness, kittest::Queryable};
 
     use super::*;
+
+    #[test]
+    fn a_missing_rate_is_not_drawn_as_zero() {
+        let rates = |usage: &Usage| {
+            let disks = sample(0.0, usage, 0).disks;
+            disks.iter().map(DiskSample::throughput).collect::<Vec<_>>()
+        };
+        assert_eq!(rates(&Usage::default()), [None, None]);
+        let read = Usage {
+            read: Some(5.0),
+            ..Default::default()
+        };
+        assert_eq!(rates(&read), [Some(5.0), None]);
+    }
 
     #[test]
     fn f8_stops_the_chart_and_says_when() {

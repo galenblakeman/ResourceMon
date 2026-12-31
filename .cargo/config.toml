@@ -1,3 +1,4 @@
-# The programs then need no Visual C++ runtime, which a new computer may not have.
+# The programs then need no Visual C++ runtime, which a new computer may not have. And they take the libraries of Windows only
+# from its own folder: anyone can write to theirs, and some of them run with administrator rights.
 [target.'cfg(all(windows, target_env = "msvc"))']
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]

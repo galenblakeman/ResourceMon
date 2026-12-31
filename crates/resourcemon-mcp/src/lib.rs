@@ -599,7 +599,8 @@ fn trend_window(
         (Some(minutes), None) => within("minutes", Some(minutes), 1440, 1..=max_hours * 60)?,
         (None, hours) => within("hours", hours, 24, 1..=max_hours)? * 60,
     };
-    let end = milliseconds(time_or(end, SystemTime::now())?).div_euclid(60_000) + 1;
+    // The minute in which it ends counts, but none begins at a whole one.
+    let end = (milliseconds(time_or(end, SystemTime::now())?) + 59_999).div_euclid(60_000);
     Ok((end - width, end))
 }
 
@@ -1748,7 +1749,11 @@ mod tests {
         for minutes in [20, 45, 90] {
             let (first, last) = trend_window(Some(minutes), None, end).unwrap();
             assert_eq!(last - first, minutes);
+            let whole = time_or(end, SystemTime::now()).unwrap();
+            assert_eq!(last * 60_000, milliseconds(whole));
         }
+        let within = trend_window(Some(20), None, Some("2026-12-30T20:29:01Z"));
+        assert_eq!(within, trend_window(Some(20), None, end));
         assert_eq!(
             trend_window(Some(60), None, end),
             trend_window(None, Some(1), end)

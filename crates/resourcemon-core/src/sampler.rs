@@ -170,7 +170,8 @@ fn run(
             match commands.recv_timeout(due.saturating_duration_since(Instant::now())) {
                 Ok(changed) => {
                     interval = changed;
-                    due = started + interval;
+                    // A shorter one can be over already, which is no late reading.
+                    due = (started + interval).max(Instant::now());
                 }
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -292,6 +293,16 @@ mod tests {
         sampler.set_interval(Duration::from_millis(1));
         notified.recv_timeout(PATIENCE).unwrap();
         assert!(collected(&sampler).len() >= 2);
+    }
+
+    #[test]
+    fn a_shorter_interval_makes_no_reading_late() {
+        let (sampler, notified) = start(LONG, None);
+        notified.recv_timeout(PATIENCE).unwrap();
+        thread::sleep(STALL + Duration::from_millis(100));
+        sampler.set_interval(Duration::from_millis(1));
+        notified.recv_timeout(PATIENCE).unwrap();
+        sampler.drain(|snapshot| assert_eq!(snapshot.system.stalled, None));
     }
 
     #[test]

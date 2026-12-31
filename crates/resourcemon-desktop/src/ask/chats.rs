@@ -84,7 +84,8 @@ impl Chat {
         let mut messages = Vec::new();
         let mut length = 0;
         for turn in self.turns.iter().rev() {
-            if turn.answer.is_empty() || (turn.local && !include_local) {
+            // Claude refuses a chat with a blank message.
+            if turn.answer.trim().is_empty() || (turn.local && !include_local) {
                 continue;
             }
             length += turn.question.len() + turn.answer.len();
@@ -416,7 +417,7 @@ mod tests {
 
     #[test]
     fn retelling_leaves_out_what_was_not_answered() {
-        let retold = chat(1, &["A", "", "B"]).retold(usize::MAX, false);
+        let retold = chat(1, &["A", "", "\n\n", "B"]).retold(usize::MAX, false);
         let roles: Vec<_> = retold.iter().map(|message| &message["role"]).collect();
         assert_eq!(roles, ["user", "assistant", "user", "assistant"]);
         assert_eq!(retold[3]["content"], "B");

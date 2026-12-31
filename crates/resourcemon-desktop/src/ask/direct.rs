@@ -16,6 +16,12 @@ const HARDWARE: &str = "get_hardware_info";
 const HISTORY: &str = "get_performance_history";
 const TRENDS: &str = "get_resource_trends";
 const COMPARE: &str = "compare_recent_performance";
+/// All that a question about the processor over some time may say, beside numbers. Any other word can make it one about
+/// something else, such as the name of a program.
+const CPU_WORDS: &str = "a an the me my this i was is were has had what how show draw find compare with previous last past \
+    of in on over during for from it its s cpu processor usage use used load utilization utilisation percent percentage \
+    system wide whole total overall computer pc machine largest highest biggest maximum peak spike high chart graph \
+    please one two five ten second seconds minute minutes hour hours";
 
 #[derive(Debug)]
 pub(super) enum Request {
@@ -207,6 +213,14 @@ impl<'a> Words<'a> {
         words.iter().all(|word| self.text.contains(word))
     }
 
+    fn only_cpu_words(&self) -> bool {
+        let mut words = self.text.split(|c: char| !c.is_alphanumeric());
+        words.all(|word| {
+            word.bytes().all(|byte| byte.is_ascii_digit())
+                || CPU_WORDS.split_whitespace().any(|known| known == word)
+        })
+    }
+
     fn want_desktop_json(&self) -> bool {
         self.has(&["return only json", "json only", "only return json"])
             && self.has(&["resourcemon", "winmon", "this app"])
@@ -295,18 +309,7 @@ impl<'a> Words<'a> {
         {
             return Some(Request::Change);
         }
-        if !self.text.starts_with("compare the last ")
-            || self.memory
-            || self.has(&[
-                " and ",
-                " or ",
-                "gpu",
-                "disk",
-                "drive",
-                "network",
-                "temperature",
-            ])
-        {
+        if !self.text.starts_with("compare the last ") || !self.only_cpu_words() {
             return None;
         }
         let (recent, older) = self.text.split_once(" with the previous ")?;
@@ -315,23 +318,7 @@ impl<'a> Words<'a> {
     }
 
     fn cpu_history(&self) -> Option<Request> {
-        if !self.cpu
-            || self.memory
-            || self.has(&[
-                "gpu",
-                "disk",
-                "network",
-                "process",
-                ".exe",
-                "temperature",
-                "core",
-                "clock",
-                "speed",
-                "power",
-                " and ",
-                " or ",
-            ])
-        {
+        if !self.cpu || !self.only_cpu_words() {
             return None;
         }
         let seconds = last_window(&self.text)?;
@@ -1012,6 +999,22 @@ mod tests {
                 "Peak(900)",
             ),
             ("What was the highest CPU peak in the last 16 minutes?", ""),
+            (
+                "What was Chrome's highest CPU peak in the last 10 minutes?",
+                "",
+            ),
+            (
+                "Compare the last 5 minutes of Chrome with the previous 5 minutes",
+                "",
+            ),
+            (
+                "Compare the last 5 minutes with the previous 5 minutes of Chrome",
+                "",
+            ),
+            (
+                "What was the highest CPU temperature peak in the last 5 minutes?",
+                "",
+            ),
             ("Show a CPU chart for the last 10 minutes", "Peak(600)"),
             ("Draw a CPU chart for the last hour", "Trend(60)"),
             ("Draw a CPU chart for the last 4 hours", "Trend(240)"),

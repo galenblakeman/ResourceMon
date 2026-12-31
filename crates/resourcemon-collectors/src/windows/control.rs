@@ -120,12 +120,14 @@ fn efficiency(process: HANDLE, on: bool) -> Result<(), &'static str> {
     let before = throttling(process)?;
     let speed = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
     let mut state = before;
-    state.ControlMask |= speed;
-    state.StateMask = if on {
-        state.StateMask | speed
+    if on {
+        state.ControlMask |= speed;
+        state.StateMask |= speed;
     } else {
-        state.StateMask & !speed
-    };
+        // Windows decides again. With only the second one cleared, it would never save power.
+        state.ControlMask &= !speed;
+        state.StateMask &= !speed;
+    }
     set_throttling(process, state)?;
     let class = if on {
         IDLE_PRIORITY_CLASS
@@ -200,6 +202,12 @@ mod tests {
     fn a_process_is_changed_and_changed_back() {
         let (mut child, key) = child();
         let now = || control(key).unwrap();
+        let masks = || {
+            let process = end::open(key, PROCESS_QUERY_INFORMATION).unwrap();
+            let state = throttling(*process).unwrap();
+            (state.ControlMask, state.StateMask)
+        };
+        let before = masks();
         assert_eq!(
             (now().priority, now().efficiency),
             (Some(Priority::Normal), Some(false))
@@ -214,6 +222,7 @@ mod tests {
             (Some(Priority::Low), Some(true))
         );
         change(key, Change::Efficiency(false)).unwrap();
+        assert_eq!(masks(), before, "Windows decides again");
         assert_eq!(
             (now().priority, now().efficiency),
             (Some(Priority::Normal), Some(false))

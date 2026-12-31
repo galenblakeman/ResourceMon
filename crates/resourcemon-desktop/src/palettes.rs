@@ -2,7 +2,7 @@
 
 use std::{fs, io, path::Path};
 
-use crate::{lang::tr, tf};
+use crate::{lang::tr, settings, tf};
 use eframe::egui::Color32;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
@@ -171,7 +171,8 @@ pub fn write(path: &Path, palettes: &[CustomPalette]) -> Result<(), String> {
         palettes: palettes.to_vec(),
     };
     let text = serde_json::to_string_pretty(&document).map_err(|error| error.to_string())?;
-    fs::write(path, text).map_err(|error| tf!("The file could not be written: {error}.", error))
+    settings::replace(path, text.as_bytes())
+        .map_err(|error| tf!("The file could not be written: {error}.", error))
 }
 
 #[cfg(test)]

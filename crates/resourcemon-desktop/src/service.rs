@@ -207,7 +207,10 @@ impl ServicePage {
             self.state(ui, &status, &mut change);
             // Without them, applying would change what cannot be shown.
             if status.state == Some(State::Missing) || status.options.is_some() {
-                self.options(ui, &status, &mut change);
+                // Another question is about them as they are.
+                ui.add_enabled_ui(self.asking.is_none(), |ui| {
+                    self.options(ui, &status, &mut change);
+                });
             }
             ui.add_space(12.0);
             if let Some(changes) = self.asking {
@@ -402,30 +405,27 @@ impl ServicePage {
                 "These changes are not applied yet. The service starts anew with them if it runs.",
             ));
         }
-        // Another question is open.
-        ui.add_enabled_ui(self.asking.is_none(), |ui| {
-            ui.horizontal(|ui| {
-                let name = if installed.is_some() {
-                    tr("Apply…")
-                } else {
-                    tr("Install the service…")
+        ui.horizontal(|ui| {
+            let name = if installed.is_some() {
+                tr("Apply…")
+            } else {
+                tr("Install the service…")
+            };
+            let apply = ui.add_enabled_ui(chosen.any(), |ui| tinted(ui, |ui| ui.button(name)));
+            if apply.inner.clicked() {
+                let set = |forget| Change::Set {
+                    options: chosen,
+                    forget,
                 };
-                let apply = ui.add_enabled_ui(chosen.any(), |ui| tinted(ui, |ui| ui.button(name)));
-                if apply.inner.clicked() {
-                    let set = |forget| Change::Set {
-                        options: chosen,
-                        forget,
-                    };
-                    if installed.is_some_and(|before| before.record) && !chosen.record {
-                        self.asking = Some([set(false), set(true)]);
-                    } else {
-                        *change = Some(set(false));
-                    }
+                if installed.is_some_and(|before| before.record) && !chosen.record {
+                    self.asking = Some([set(false), set(true)]);
+                } else {
+                    *change = Some(set(false));
                 }
-                if installed.is_some() && ui.button(tr("Undo")).clicked() {
-                    self.draft = None;
-                }
-            });
+            }
+            if installed.is_some() && ui.button(tr("Undo")).clicked() {
+                self.draft = None;
+            }
         });
     }
 }
@@ -573,6 +573,10 @@ mod tests {
             forget,
         };
         assert_eq!(harness.state().asking, Some([set(false), set(true)]));
+        // The question is about these, so they wait for its answer.
+        harness.get_by_label("Count disk use by program").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().draft, Some(chosen));
         // It was applied.
         harness.state_mut().asking = None;
         harness.state_mut().changing = Task::done(Ok(set(false)));

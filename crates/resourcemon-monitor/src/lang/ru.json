@@ -1075,6 +1075,7 @@
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "Изменения фоновой службы ещё не применены. Выберите «Применить» или «Отменить изменения».",
   "The lists below the chart then have the whole width.": "Тогда списки под графиком занимают всю ширину.",
   "These changes are not applied yet. The service starts anew with them if it runs.": "Эти изменения ещё не применены. Если служба работает, она перезапустится с ними.",
+  "This model runs on a server of Ollama, so your questions and readings would leave this computer. Choose one that runs here.": "Эта модель работает на сервере Ollama, поэтому ваши вопросы и показания покинули бы этот компьютер. Выберите ту, что работает здесь.",
   "This model takes at most {most} tokens, which is too few for Ask AI. Choose another one.": "Эта модель принимает не более {most} токенов. Для «Спросить ИИ» этого мало. Выберите другую.",
   "This needs “Keep usage by program” in Preferences.": "Для этого включите в настройках «Хранить использование по программам».",
   "Undo": "Отменить изменения",

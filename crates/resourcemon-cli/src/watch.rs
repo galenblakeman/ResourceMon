@@ -27,7 +27,7 @@ use resourcemon_collectors::SystemCollector;
 use resourcemon_core::{
     Connections, Hardware, Moment, Moments, ProcessQuery, ProcessSample, RUNNING, STOPPED, Sampler,
     SamplerStatus, Service, Snapshot, SortKey, SystemSample, Traffic, UsageMeter, UsageTotals,
-    View, arrange,
+    View, any_name, arrange, missing_last,
 };
 use resourcemon_monitor::{
     Devices, Monitoring, Resource, format, hardware,
@@ -846,7 +846,13 @@ impl Monitor {
             }
         });
         let rows: Vec<Entry> = rows.collect();
-        let note = format!("{} of {} processes", rows.len(), processes.len());
+        let all = if grouped {
+            let names = processes.iter().map(|process| &process.name);
+            names.collect::<HashSet<_>>().len()
+        } else {
+            processes.len()
+        };
+        let note = format!("{} of {all} processes", rows.len());
         let mut list = self.process_list(rows, grouped, note);
         // Below the pinned ones that run, as in the app.
         let mut shown = arranged.shown.iter();
@@ -923,21 +929,21 @@ impl Monitor {
         let pinned = |app: &resourcemon_core::App| self.query.pinned.contains(&app.name);
         let mut apps: Vec<_> = sample.apps.top.iter().collect();
         apps.retain(|app| {
-            app.name.to_lowercase().contains(&filter)
+            any_name(&filter, |part| app.name.to_lowercase().contains(part))
                 && (!only_pinned || pinned(app))
                 // Where windows are not known, all programs stay, as in the other lists.
                 && (!only_apps
                     || self.windowed.is_empty()
                     || self.windowed.contains(&text::clean(&app.name)))
         });
-        let value = |app: &resourcemon_core::App| app.value(self.query.sort).unwrap_or(-1.0);
-        if self.query.sort == SortKey::Name {
+        let (sort, descending) = (self.query.sort, self.query.descending);
+        if sort == SortKey::Name {
             apps.sort_by_cached_key(|app| app.name.to_lowercase());
+            if descending {
+                apps.reverse();
+            }
         } else {
-            apps.sort_by(|a, b| value(a).total_cmp(&value(b)));
-        }
-        if self.query.descending {
-            apps.reverse();
+            apps.sort_by(|a, b| missing_last(a.value(sort), b.value(sort), descending));
         }
         apps.sort_by_key(|app| !pinned(app));
         if self.tops[tab] > 0 && filter.is_empty() {
@@ -2561,6 +2567,10 @@ mod tests {
         assert_eq!(names(&monitor), ["a", "b", "c"]);
         press(&mut monitor, "1");
         assert_eq!(names(&monitor), ["c", "b", "a"]);
+        monitor.filters[Tab::Processes as usize] = "a, C".into();
+        monitor.refresh();
+        assert_eq!(names(&monitor), ["c", "a"]);
+        monitor.filters[Tab::Processes as usize].clear();
         monitor.query.pinned.insert("b".into());
         monitor.tops[0] = 1;
         monitor.refresh();
@@ -2583,6 +2593,7 @@ mod tests {
         monitor.observe(snapshot(1, processes));
         press(&mut monitor, "g");
         assert_eq!(monitor.list.rows[0].cells[0], "b ×2");
+        assert!(monitor.list.note.starts_with("2 of 2 rows"));
         press(&mut monitor, "g8");
         assert_eq!(monitor.list.rows[0].cells[0], "a");
         press(&mut monitor, "↓pn");

@@ -17,7 +17,7 @@ use resourcemon_core::{
     Connections, Endpoints, FAILED, History, Metric, Moment, Moments, OTHERS, ProcessKey,
     ProcessSample, Program, Protocol, RUNNING, STOPPED, Service, ServiceGroup, SortKey, StartMode,
     Startup, StartupApp, SystemInfo, SystemSample, TRAFFIC_SPAN, TRAFFIC_STEP, Traffic, Usage,
-    UsageMeter, UsageTotals, Used, by_program, service_groups,
+    UsageMeter, UsageTotals, Used, any_name, by_program, service_groups,
 };
 use resourcemon_monitor::{captures, dates, measures};
 use resourcemon_storage::{Reader, USAGE_DAYS};
@@ -1520,14 +1520,15 @@ impl ListPage {
     /// Which items to show, in order.
     fn arrange<'a>(&self, items: &'a [Item], top: usize) -> Vec<&'a Item> {
         let filter = self.filter.trim().to_lowercase();
-        let has = |text: &str| text.to_lowercase().contains(&filter);
         let mut shown: Vec<&Item> = items
             .iter()
             .filter(|item| {
-                filter.is_empty()
-                    || has(&item.name)
-                    || has(&item.detail)
-                    || item.properties.iter().any(|(_, value)| has(value))
+                any_name(&filter, |part| {
+                    let has = |text: &str| text.to_lowercase().contains(part);
+                    has(&item.name)
+                        || has(&item.detail)
+                        || item.properties.iter().any(|(_, value)| has(value))
+                })
             })
             .filter(|item| !self.pinned_only || self.is_pinned(item))
             .filter(|item| !self.apps_only || item.windowed)
@@ -3775,6 +3776,8 @@ mod tests {
         assert_eq!(names(&page, 0), ["A", "b", "c"]);
         page.filter = " 805 ".into();
         assert_eq!(names(&page, 0), ["c"]);
+        page.filter = "805, a".into();
+        assert_eq!(names(&page, 0), ["A", "c"]);
     }
 
     #[test]

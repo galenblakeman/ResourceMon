@@ -1108,6 +1108,9 @@ impl Settings {
                     .rposition(|gauge| (0..at).any(|one| is(gauge, Resource::Disk(one))));
                 let place = last.map_or(gauges.len(), |last| last + 1);
                 gauges.insert(place, ShownGauge::new(Reading::Whole(disk)));
+                if let Some(left) = &mut self.gauges_left {
+                    *left += usize::from(place < *left);
+                }
             }
             let views = self.chart_views.iter_mut();
             let views = views.filter(|view| view.kind == ChartKind::Focus);
@@ -1232,6 +1235,20 @@ impl Settings {
     pub fn reset_charts(&mut self) {
         self.chart_views.clear();
         (self.chart_hidden, self.chart_minutes) = Self::first_look(self.chart, self.chart_focus);
+        // Without any, those of this chart would count for all, as in an old file.
+        self.fill_views(&[], self.chart_minutes);
+    }
+
+    /// Gives every chart but Focus and the present one the same choices.
+    fn fill_views(&mut self, hidden: &[Resource], minutes: u32) {
+        let others = ChartKind::ALL.into_iter().map(|(kind, ..)| kind);
+        let others = others.filter(|kind| *kind != ChartKind::Focus && *kind != self.chart);
+        self.chart_views.extend(others.map(|kind| ChartView {
+            kind,
+            focus: None,
+            hidden: hidden.to_vec(),
+            minutes,
+        }));
     }
 
     /// The hidden resources and the minutes of a chart that nothing was chosen for. Focus begins with its resource alone.
@@ -1269,14 +1286,7 @@ impl Settings {
         // Files from before each chart had its own choices: they were for all. This also fills the views of a new file,
         // so that later choices stay with the chart they were made for.
         if self.chart_views.is_empty() {
-            let others = ChartKind::ALL.into_iter().map(|(kind, ..)| kind);
-            let others = others.filter(|kind| *kind != ChartKind::Focus && *kind != self.chart);
-            self.chart_views.extend(others.map(|kind| ChartView {
-                kind,
-                focus: None,
-                hidden: self.chart_hidden.clone(),
-                minutes: self.chart_minutes,
-            }));
+            self.fill_views(&self.chart_hidden.clone(), self.chart_minutes);
         }
         self.chart_views
             .retain(|view| HISTORY_MINUTES.contains(&view.minutes));
@@ -1497,6 +1507,11 @@ impl Store {
         self.taken
     }
 
+    /// Whether the last try to save failed.
+    pub fn is_unsaved(&self) -> bool {
+        self.unsaved
+    }
+
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }
@@ -1540,9 +1555,18 @@ fn load(path: &Path) -> io::Result<Option<(Settings, Option<String>)>> {
     };
     // One unknown value, such as a theme of a newer version, must not cost all others.
     let table: toml::Table = toml::from_str(&text).map_err(invalid)?;
-    let usable = table.into_iter().filter(|(key, value)| {
-        let alone = toml::Table::from_iter([(key.clone(), value.clone())]);
+    let is_usable = |key: &str, value: &toml::Value| {
+        let alone = toml::Table::from_iter([(key.to_owned(), value.clone())]);
         alone.try_into::<Settings>().is_ok()
+    };
+    let usable = table.into_iter().filter_map(|(key, mut value)| {
+        // Nor the others of its list.
+        if !is_usable(&key, &value)
+            && let Some(list) = value.as_array_mut()
+        {
+            list.retain(|one| is_usable(&key, &toml::Value::Array(vec![one.clone()])));
+        }
+        is_usable(&key, &value).then_some((key, value))
     });
     let settings = toml::Table::from_iter(usable).try_into().map_err(invalid)?;
     Ok(Some((settings, Some(problem))))
@@ -1614,7 +1638,10 @@ mod tests {
         assert!(store.problem.is_some(), "it still says so");
         let copy = fs::read_to_string(path.with_extension("invalid.toml")).unwrap();
         assert_eq!(copy, newer);
-        assert_eq!(Store::open(Some(path)).problem, None);
+        assert_eq!(Store::open(Some(path.clone())).problem, None);
+        // One of a list costs only itself.
+        fs::write(&path, "pinned = [\"a.exe\", 5, \"b.exe\"]\n").unwrap();
+        assert_eq!(Store::open(Some(path)).settings.pinned, ["a.exe", "b.exe"]);
     }
 
     #[test]
@@ -1802,7 +1829,10 @@ mod tests {
         let before = settings.monitoring.clone();
         settings.monitoring.third_disk = "F:\\".into();
         settings.monitoring.fourth_disk = "G:\\".into();
+        // All but the last are at the left.
+        settings.gauges_left = Some(5);
         settings.add_disks(&before);
+        assert_eq!(settings.gauges_left, Some(7), "the others stay there");
         let gauges = |settings: &Settings| {
             let gauges = settings.shown_gauges.iter();
             gauges.map(|one| one.reading.clone()).collect::<Vec<_>>()
@@ -1822,6 +1852,17 @@ mod tests {
         assert_eq!(settings.shown_gauges.len(), 7);
         let text = toml::to_string(&settings).unwrap();
         assert_eq!(toml::from_str::<Settings>(&text).unwrap(), settings);
+    }
+
+    #[test]
+    fn charts_that_were_reset_from_focus_show_everything() {
+        let mut settings = Settings::default().sanitized();
+        settings.show_chart(ChartKind::Focus, Resource::Cpu);
+        settings.reset_charts();
+        let mut settings = settings.sanitized();
+        assert!(!settings.chart_hidden.is_empty());
+        settings.show_chart(ChartKind::Overlay, Resource::Cpu);
+        assert!(settings.chart_hidden.is_empty());
     }
 
     #[test]

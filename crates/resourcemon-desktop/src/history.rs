@@ -171,6 +171,10 @@ impl HistoryWindow {
         self.history = around.readings.history.clone();
         self.info = around.readings.info.clone();
         self.devices = around.devices.clone();
+        // A file can be of a computer with more disks.
+        if !self.devices.shown().any(|one| one == self.resource) {
+            self.resource = Resource::Cpu;
+        }
         self.interval_ms = around.settings.monitoring.interval_ms;
         self.file = None;
         self.restart(chosen);
@@ -1322,6 +1326,28 @@ mod tests {
             part(&[sample(None), sample(Some(20))]).is_none(),
             "nobody knows when"
         );
+    }
+
+    #[test]
+    fn a_disk_that_only_the_file_had_goes_with_it() {
+        let around = Around {
+            readings: &Readings {
+                info: Arc::default(),
+                history: History::new(Duration::from_secs(60)),
+                processes: None,
+            },
+            devices: &Devices::default(),
+            settings: &Settings::default(),
+            storage: None,
+            folder: None,
+        };
+        let mut window = HistoryWindow::new(&around);
+        window.resource = Resource::Disk(2);
+        window.freeze(&around);
+        assert_eq!(window.resource, Resource::Cpu);
+        window.resource = Resource::Memory;
+        window.freeze(&around);
+        assert_eq!(window.resource, Resource::Memory);
     }
 
     #[test]

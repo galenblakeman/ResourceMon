@@ -531,8 +531,8 @@ pub struct Services<'a> {
     pub workers: bool,
 }
 
-/// Some scheduled tasks have the user's name or identifier in theirs. Only whole words are replaced, because a name can be
-/// short.
+/// Some scheduled tasks have the user's name or identifier in theirs. Of names only whole words are replaced, because they
+/// can be short.
 fn without_identity(name: &str, user: &str) -> String {
     let length = |text: &str| {
         let same = |start: &str| !user.is_empty() && start.eq_ignore_ascii_case(user);
@@ -546,8 +546,12 @@ fn without_identity(name: &str, user: &str) -> String {
     let (mut shown, mut rest) = (String::new(), name);
     while let Some(first) = rest.chars().next() {
         let begins = !shown.ends_with(char::is_alphanumeric);
-        let ends = |length: &usize| !rest[*length..].starts_with(char::is_alphanumeric);
-        if let Some(length) = length(rest).filter(|length| begins && ends(length)) {
+        let ends = |length: usize| !rest[length..].starts_with(char::is_alphanumeric);
+        // The whole identifier of a user is long enough to tell even within a word.
+        let is_user = |found: &str| found.starts_with("S-1-") && found.matches('-').count() > 4;
+        let found =
+            length(rest).filter(|length| begins && ends(*length) || is_user(&rest[..*length]));
+        if let Some(length) = found {
             shown.push('~');
             rest = &rest[length..];
         } else {
@@ -2373,6 +2377,11 @@ mod tests {
                 "OneDrive Startup Task-~",
             ),
             ("S-1-5-21-7 é", "~ é"),
+            (
+                "UpdateTaskUserS-1-5-21-12-3-4-1001Core",
+                "UpdateTaskUser~Core",
+            ),
+            ("TLS-1-2 check", "TLS-1-2 check"),
             ("Updater", "Updater"),
         ] {
             assert_eq!(without_identity(task, "Ann"), shown);

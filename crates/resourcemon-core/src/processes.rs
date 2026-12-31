@@ -378,7 +378,8 @@ pub fn matches_name_or_pid(process: &ProcessSample, filter: &str) -> bool {
     })
 }
 
-fn missing_last(a: Option<f64>, b: Option<f64>, descending: bool) -> Ordering {
+/// Orders readings so that unavailable ones come last in both directions.
+pub fn missing_last(a: Option<f64>, b: Option<f64>, descending: bool) -> Ordering {
     match (a, b) {
         (Some(a), Some(b)) if descending => b.total_cmp(&a),
         (Some(a), Some(b)) => a.total_cmp(&b),

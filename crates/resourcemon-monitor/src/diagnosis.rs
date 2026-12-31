@@ -140,19 +140,20 @@ impl Observed {
     }
 }
 
-/// Adds how much of the time a finding is about was observed, and apart from that of the requested moment. Without
-/// enough readings of that, low ones nearby do not make it normal.
+/// Adds how much of the time a finding is about was observed, and apart from that of the requested moment, if there is
+/// one. Without enough readings of that, low ones nearby do not make it normal.
 fn cover(finding: &mut Value, all: &Observed, requested: Option<&Observed>) {
     finding["observed_seconds"] = number(Some(all.seconds));
     finding["coverage_percent"] = all.percent();
-    let Some(requested) = requested else { return };
-    finding["requested_time"] = json!({
-        "observed_seconds": number(Some(requested.seconds)),
-        "coverage_percent": requested.percent(),
-        "average": number(requested.average),
-        "peak": number(requested.peak),
-    });
-    let enough = requested.is_enough();
+    if let Some(requested) = requested {
+        finding["requested_time"] = json!({
+            "observed_seconds": number(Some(requested.seconds)),
+            "coverage_percent": requested.percent(),
+            "average": number(requested.average),
+            "peak": number(requested.peak),
+        });
+    }
+    let enough = requested.unwrap_or(all).is_enough();
     finding["evidence"] = json!(if enough { "sufficient" } else { "insufficient" });
     if !enough && is_normal(finding) {
         finding["level"] = json!(TOO_LITTLE);
@@ -292,7 +293,8 @@ fn answer(source: &str, mut findings: Vec<Value>, unavailable: Vec<Metric>) -> V
 /// Tells which time was asked about, and what is missing if that was hardly observed.
 fn add_request(value: &mut Value, at: Option<SystemTime>) {
     value["requested_utc"] = utc(at);
-    value["evidence_note"] = match value["evidence"].as_str() {
+    // Without a time, such as for a whole incident, each finding tells what was observed.
+    value["evidence_note"] = match value["evidence"].as_str().filter(|_| at.is_some()) {
         Some("insufficient") => json!(
             "The requested time has too few readings to tell what was normal then. What is listed was read nearby, and \
             requested_time tells what was read at the time itself."
@@ -1438,5 +1440,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(whole["normal"][0]["coverage_percent"], 100.0);
+        assert_eq!(whole["evidence"], "sufficient");
+        assert!(whole["evidence_note"].is_null());
     }
 }

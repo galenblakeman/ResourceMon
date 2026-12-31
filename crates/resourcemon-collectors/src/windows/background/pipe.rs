@@ -304,7 +304,7 @@ fn board(line: &str) -> Option<(BoardSensorKind, &str)> {
 pub fn read() -> Option<Live> {
     /// Whom to believe. Asking for it takes longer than reading.
     static KNOWN: AtomicU32 = AtomicU32::new(0);
-    read_from(PIPE, |server| {
+    let live = read_from(PIPE, |server| {
         if KNOWN.load(Ordering::Relaxed) != server {
             // Any program can use the name while the service does not run, and could then never answer.
             if super::install::process() != Some(server) {
@@ -313,7 +313,12 @@ pub fn read() -> Option<Live> {
             KNOWN.store(server, Ordering::Relaxed);
         }
         true
-    })
+    });
+    if live.is_none() {
+        // The service may have ended, and Windows gives its number to other programs.
+        KNOWN.store(0, Ordering::Relaxed);
+    }
+    live
 }
 
 fn read_from(name: &str, trust: impl Fn(u32) -> bool) -> Option<Live> {

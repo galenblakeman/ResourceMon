@@ -894,6 +894,18 @@ A second audit followed on 29 December 2026. The largest corrections:
 - Icons are whole where Windows enlarges everything. This was not looked at on such a screen yet.
 - Errors of the MCP server do not name the folder of the user.
 
+A third audit followed on 31 December 2026. The largest corrections:
+
+- The programs load the libraries of Windows only from its own folder. Another program could put a false one beside them, which
+  then ran with administrator rights when the user let the service be installed.
+- The installer of the service holds its own file from its start on, so that another program cannot take its place meanwhile. The
+  few milliseconds before that stay open. Checking the signature of the copy would close them.
+- Models in the cloud of Ollama are refused, because readings would leave the computer without a question.
+- A question about the processor use of one program is not answered with that of the whole computer.
+- An answer that was asked for again stays if the provider fails.
+- A freeze of nearly two minutes during a peak is in its recording, and a shorter interval does not look like a freeze.
+- "Reset chart view settings" in Focus does not hide the other resources in every other chart.
+
 ## More main boards · 29 December 2026
 
 The background service also reads the temperatures and fans of boards with a Nuvoton NCT6779 or NCT679x, as on many of ASUS and

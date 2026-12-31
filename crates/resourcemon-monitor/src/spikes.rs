@@ -137,7 +137,12 @@ impl Spikes {
         for noticed in noticed {
             let until = sample.elapsed + AFTER;
             if let Some(pending) = &mut self.pending {
-                pending.until = until.min(pending.from + LONGEST);
+                // A freeze can be longer than that, and the reading that tells it comes after it.
+                let most = match noticed.metric {
+                    Some(_) => pending.from + LONGEST,
+                    None => until,
+                };
+                pending.until = pending.until.max(until.min(most));
                 pending.header.reason += &format!("; {}", noticed.reason);
                 if noticed.metric.is_none() {
                     (pending.metric, pending.header.moment) = (None, Some(noticed.at));
@@ -489,6 +494,29 @@ mod tests {
         assert!(peaks[0].reason.ends_with("; No readings for 9 s"));
         let away = peaks[0].time.duration_since(start).unwrap();
         assert_eq!(away.as_secs_f64().round(), 75.0);
+    }
+
+    #[test]
+    fn a_long_freeze_during_a_peak_is_kept_with_it() {
+        let (folder, peaks, _) = kept(
+            220,
+            |second| (66..176).contains(&second),
+            |second, sample| {
+                sample.cpu.total = Some(if (60..66).contains(&second) {
+                    99.0
+                } else {
+                    5.0
+                });
+                sample.stalled = (second == 176).then_some(110.0);
+                vec![program("editor.exe", 1.0, false)]
+            },
+        );
+        assert_eq!(peaks.len(), 1);
+        let saved = Saved::at(&folder.path().join("settings.toml")).unwrap();
+        let recording = saved.reader().unwrap().spike(peaks[0].time);
+        let samples = recording.unwrap().unwrap().samples;
+        assert!(samples.iter().any(|sample| sample.stalled.is_some()));
+        assert_eq!(samples.last().unwrap().elapsed, 191.0);
     }
 
     #[test]

@@ -161,6 +161,10 @@ impl Export {
     }
 
     fn start(&mut self, ctx: &Context, source: &Source<'_>) {
+        if self.data == Data::List(Tab::Processes) && source.processes.is_none() {
+            self.message = Some(tr("This list is not available right now.").into());
+            return;
+        }
         let (from, to) = if self.range == Range::Chart {
             source.chart
         } else {

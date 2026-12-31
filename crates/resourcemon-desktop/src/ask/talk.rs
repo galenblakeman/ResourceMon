@@ -605,6 +605,8 @@ impl Thread {
         let question = access.question;
         let before = answer.readings.len();
         let mut done = Vec::new();
+        // Which of them are readings.
+        let mut read = Vec::new();
         for mut call in calls {
             if self.stop.load(Ordering::Relaxed) {
                 return Err(tr("Stopped.").into());
@@ -625,6 +627,7 @@ impl Thread {
                 access.room,
             );
             if tool != PROPOSE && tool != RECORD {
+                read.push(done.len());
                 answer.diagnostics.read(result.as_deref().ok());
             }
             let result = if access.local.is_none() {
@@ -641,7 +644,7 @@ impl Thread {
             && !self.may_send(fresh)?
         {
             answer.readings.truncate(before);
-            withhold(&mut done);
+            withhold(&mut done, &read);
         }
         Ok(done)
     }
@@ -886,8 +889,9 @@ pub(super) fn local_times(result: &str) -> String {
 }
 
 /// Takes back what was read. What failed is not a secret.
-fn withhold(results: &mut [Done]) {
-    for (_, result) in results {
+fn withhold(results: &mut [Done], read: &[usize]) {
+    for at in read {
+        let (_, result) = &mut results[*at];
         if result.is_ok() {
             *result = Err("The user did not allow this to be sent.".into());
         }
@@ -1448,10 +1452,12 @@ mod tests {
         let mut results = [
             ("a".into(), Ok("secret".into())),
             ("b".into(), Err("wrong".into())),
+            ("c".into(), Ok("Saved".into())),
         ];
-        withhold(&mut results);
+        withhold(&mut results, &[0, 1]);
         assert!(!format!("{results:?}").contains("secret"));
         assert_eq!(results[1].1, Err("wrong".into()));
+        assert_eq!(results[2].1, Ok("Saved".into()), "it was recorded");
     }
 
     #[test]

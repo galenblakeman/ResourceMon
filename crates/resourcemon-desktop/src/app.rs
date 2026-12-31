@@ -1722,9 +1722,10 @@ impl App {
             self.apply(ui.ctx(), *settings);
         }
         unused.retain(|picture| *picture != self.store.settings.picture);
-        // Another copy of the app still shows what it saved.
+        // Another copy of the app still shows what it saved. Settings that could not be saved name the old one in their file.
         if let Some(folder) = self.store.path().and_then(Path::parent)
             && !self.store.is_taken()
+            && !self.store.is_unsaved()
         {
             for picture in unused {
                 picture::delete(folder, &picture);
@@ -1910,12 +1911,13 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.end_tour();
+        // First, because the others wait for the disk and Windows may not.
+        self.store.save();
         let (history, info) = (&self.readings.history, &self.readings.info);
         self.captures.close(history);
         self.ask.close();
         self.keeper
             .close(history, info, &self.store.settings.monitoring);
-        self.store.save();
     }
 }
 
@@ -6500,6 +6502,13 @@ mod tests {
         harness.run();
         harness.get_by_label("What the chart shows");
         harness.get_by_label("Export…");
+        // Without a list there is nothing to save, and so no question where.
+        harness.get_by_label("Processes now").click();
+        harness.run();
+        harness.state_mut().readings.processes = None;
+        harness.get_by_label("Export…").click();
+        harness.run();
+        harness.get_by_label("This list is not available right now.");
         harness.get_by_label("Cancel").click();
         harness.run();
         assert!(harness.state().export.is_none());

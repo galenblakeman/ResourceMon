@@ -1075,6 +1075,7 @@
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "As alterações no serviço em segundo plano ainda não foram aplicadas. Escolha Aplicar ou Desfazer.",
   "The lists below the chart then have the whole width.": "As listas abaixo do gráfico ficam então com toda a largura.",
   "These changes are not applied yet. The service starts anew with them if it runs.": "Estas alterações ainda não foram aplicadas. O serviço reinicia com elas se estiver em execução.",
+  "This model runs on a server of Ollama, so your questions and readings would leave this computer. Choose one that runs here.": "Este modelo é executado em um servidor do Ollama, então suas perguntas e leituras sairiam deste computador. Escolha um que seja executado aqui.",
   "This model takes at most {most} tokens, which is too few for Ask AI. Choose another one.": "Este modelo aceita no máximo {most} tokens, muito pouco para “Perguntar à IA”. Escolha outro.",
   "This needs “Keep usage by program” in Preferences.": "Isto requer “Manter uso por programa” em Preferências.",
   "Undo": "Desfazer",

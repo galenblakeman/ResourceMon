@@ -268,6 +268,18 @@ impl AskPanel {
                 Event::Done(answer) => {
                     self.talk = None;
                     self.reads = None;
+                    let refused = answer.note == Some(REFUSED);
+                    if (turn.answer.trim().is_empty() || refused)
+                        && answer.readings.is_empty()
+                        && turn.incident.is_none()
+                        && let Some(before) = self.before.take()
+                    {
+                        *turn = before;
+                        if self.problem.is_none() {
+                            self.problem = answer.note.map(Into::into);
+                        }
+                        return;
+                    }
                     self.before = None;
                     turn.note = answer.note.unwrap_or_default().into();
                     turn.diagnostics = answer.diagnostics;
@@ -275,7 +287,7 @@ impl AskPanel {
                         turn.by = "ResourceMon".into();
                     }
                     turn.local = answer.local;
-                    if answer.note == Some(REFUSED) {
+                    if refused {
                         turn.answer.clear();
                     }
                     if turn.answer.trim().is_empty() && !answer.readings.is_empty() {
@@ -1580,16 +1592,24 @@ mod tests {
         assert_eq!(panel.problem.as_deref(), Some("No connection."));
         assert_eq!(panel.question, "A draft");
 
-        let done = Event::Done(Box::new(Answer {
-            messages: None,
-            readings: Vec::new(),
-            tokens: Tokens::default(),
-            requests: 1,
-            note: None,
-            local: false,
-            diagnostics: Default::default(),
-        }));
-        again(panel, vec![Event::Text("Whole".into()), done]);
+        let done = |note| {
+            Event::Done(Box::new(Answer {
+                messages: None,
+                readings: Vec::new(),
+                tokens: Tokens::default(),
+                requests: 1,
+                note,
+                local: false,
+                diagnostics: Default::default(),
+            }))
+        };
+        // The provider answered with an error.
+        let failed = vec![Event::Problem("Overloaded".into()), done(Some("Ended."))];
+        again(panel, failed);
+        assert!(panel.chat.turns == [stopped()] && panel.before.is_none());
+        assert_eq!(panel.problem.as_deref(), Some("Overloaded"));
+
+        again(panel, vec![Event::Text("Whole".into()), done(None)]);
         let [turn] = &*panel.chat.turns else {
             panic!("one answer replaces the other");
         };

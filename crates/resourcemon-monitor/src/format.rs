@@ -140,7 +140,11 @@ pub fn link_speed(bits_per_second: Option<u64>) -> String {
 fn scaled(mut value: f64, base: f64, units: &[&str]) -> String {
     let mut unit = 0;
     // Compare what will be shown, so that 1023.96 KiB reads as 1.0 MiB rather than 1024.0 KiB.
-    while unit + 1 < units.len() && (value * 10.0).round() / 10.0 >= base {
+    let shown = |value: f64, unit| match unit {
+        0 => value.round(),
+        _ => (value * 10.0).round() / 10.0,
+    };
+    while unit + 1 < units.len() && shown(value, unit) >= base {
         value /= base;
         unit += 1;
     }
@@ -346,6 +350,8 @@ mod tests {
         assert_eq!(bytes(Some(1024 * 1024 - 1)), "1.0 MiB");
         assert_eq!(bytes(Some(u64::MAX)), "16777216.0 TiB");
         assert_eq!(rate(Some(999.96)), "1.0 KB/s");
+        assert_eq!(rate(Some(999.6)), "1.0 KB/s");
+        assert_eq!(rate(Some(999.4)), "999 B/s");
         assert_eq!(link_speed(Some(2_500_000_000)), "2.5 Gbps");
     }
 

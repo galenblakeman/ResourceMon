@@ -23,10 +23,13 @@ pub struct Options {
     pub usage_days: u32,
     /// Keep the seconds around peaks, with the programs of everyone who uses the computer, for as long as the trends.
     pub spikes: bool,
+    /// Keep the busiest programs of each minute, also of everyone and for as long as the trends.
+    pub minutes: bool,
 }
 
-/// The word for the only one that is off at first.
+/// The words for those that are off at first.
 const SPIKES: &str = "keep-spikes";
+const MINUTES: &str = "keep-minutes";
 
 impl Default for Options {
     fn default() -> Self {
@@ -39,6 +42,7 @@ impl Default for Options {
             trend_days: TREND_DAYS[TREND_DAYS.len() - 1],
             usage_days: USAGE_DAYS[USAGE_DAYS.len() - 1],
             spikes: false,
+            minutes: false,
         }
     }
 }
@@ -68,6 +72,7 @@ impl Options {
         let mut options = Self::default();
         for word in words {
             options.spikes |= word == SPIKES;
+            options.minutes |= word == MINUTES;
             for (name, on) in options.switches() {
                 *on &= name != word;
             }
@@ -95,6 +100,7 @@ impl Options {
         let shorter = days.filter(|(_, days, choices)| Some(&**days) != choices.last());
         words.extend(shorter.map(|(name, days, _)| format!("{name}{days}")));
         words.extend(self.spikes.then(|| SPIKES.into()));
+        words.extend(self.minutes.then(|| MINUTES.into()));
         words
     }
 
@@ -129,12 +135,22 @@ mod tests {
             trend_days: 3,
             usage_days: 14,
             spikes: true,
+            minutes: true,
             ..Options::default()
         };
-        let words = ["trend-days=3", "usage-days=14", "keep-spikes"];
+        let words = [
+            "trend-days=3",
+            "usage-days=14",
+            "keep-spikes",
+            "keep-minutes",
+        ];
         assert_eq!(shorter.words(), words);
         assert_eq!(Options::read(words), shorter);
-        assert!(!Options::default().spikes, "it names programs of others");
+        let first = Options::default();
+        assert!(
+            !first.spikes && !first.minutes,
+            "they name programs of others"
+        );
         let wrong = ["trend-days=0", "trend-days=x", "usage-days=36"];
         assert_eq!(Options::read(wrong), Options::default());
     }

@@ -23,7 +23,7 @@ $work = Join-Path ([IO.Path]::GetTempPath()) "resourcemon-profile-$PID"
 function Start-App([string]$Name, [string]$Log, [string]$Settings = '') {
     $env:RESOURCEMON_SETTINGS = Join-Path $work "$Name.toml"
     # Without the question of the first start.
-    Set-Content $env:RESOURCEMON_SETTINGS "recording_explained = true`n$Settings"
+    Set-Content $env:RESOURCEMON_SETTINGS "recording_explained = true`nminutes_explained = true`n$Settings"
     $env:RUST_LOG = $Log
     Start-Process $Exe -PassThru -RedirectStandardError (Join-Path $work "$Name.log")
 }

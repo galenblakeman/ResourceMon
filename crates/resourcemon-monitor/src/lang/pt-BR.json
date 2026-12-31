@@ -1592,7 +1592,7 @@
   "Unavailable readings: {count}": "Medições indisponíveis: {count}",
   "Corrected by the model, because no reading explained: {numbers}": "Corrigido pelo modelo, porque nenhuma medição explica: {numbers}",
   "Could not be checked against the readings: {numbers}": "Não foi possível conferir com as medições: {numbers}",
-  "The programs of that minute were not kept. Saved incidents may have it. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "Os programas desse minuto não foram mantidos. Os incidentes salvos podem contê-lo. Para picos futuros, ative “Manter programas dos picos” em Preferências, Histórico.",
+  "The detailed readings of that minute were not kept. Saved incidents may have them. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "As leituras detalhadas desse minuto não foram mantidas. Os incidentes salvos podem contê-las. Para picos futuros, ative “Manter programas dos picos” em Preferências, Histórico.",
   "Kept spike": "Pico mantido",
   "Keep programs of spikes": "Manter programas dos picos",
   "Keep programs of spikes for": "Manter programas dos picos por",
@@ -1611,5 +1611,15 @@
   "All rows": "Todas as linhas",
   "{number} points": "{number} pontos",
   "End the selected process, after a question": "Encerrar o processo selecionado, após uma pergunta",
-  "Del": "Delete"
+  "Del": "Delete",
+  "Keep programs by minute": "Manter programas de cada minuto",
+  "Keep programs by minute for": "Manter programas de cada minuto por",
+  "programs by minute": "programas de cada minuto",
+  "Saves the names of the busiest programs of every minute on this computer, for up to 7 days. This also shows when you used each of them. They are not sent anywhere.": "Salva neste computador os nomes dos programas mais ocupados de cada minuto, por até 7 dias. Isso também mostra quando você usou cada um deles. Eles não são enviados a lugar nenhum.",
+  "The busiest programs of each minute, with their names and what they used on average. This also shows when each of them was used. Choose a minute in Longer trends to see them. Turning this off deletes what was saved.": "Os programas mais ocupados de cada minuto, com seus nomes e o que usaram em média. Isso também mostra quando cada um deles foi usado. Escolha um minuto em Tendências mais longas para vê-los. Desativar isto exclui o que foi salvo.",
+  "Saves the names of the busiest programs of every minute for as long as the trends, also those of everyone else who uses this computer. Turning this off deletes what was saved.": "Salva os nomes dos programas mais ocupados de cada minuto pelo mesmo tempo que as tendências, também os de todas as outras pessoas que usam este computador. Desativar isto exclui o que foi salvo.",
+  "The programs of this minute were not kept.": "Os programas deste minuto não foram mantidos.",
+  "The programs of this minute were not kept. For later ones, turn on “Keep programs by minute” in Preferences, History.": "Os programas deste minuto não foram mantidos. Para os próximos, ative “Manter programas de cada minuto” em Preferências, Histórico.",
+  "No program is known to have used this in that minute.": "Não se sabe de nenhum programa que tenha usado isto naquele minuto.",
+  "Busiest programs, on average: {programs}.{note}": "Programas mais ocupados, em média: {programs}.{note}"
 }

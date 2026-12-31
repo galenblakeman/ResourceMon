@@ -1217,6 +1217,11 @@ impl Preferences {
             &now.monitoring.keep_spikes,
         );
         take(
+            &mut draft.monitoring.keep_minutes,
+            &before.monitoring.keep_minutes,
+            &now.monitoring.keep_minutes,
+        );
+        take(
             &mut draft.sync_gauges,
             &before.sync_gauges,
             &now.sync_gauges,
@@ -1553,6 +1558,26 @@ impl Preferences {
             (trends, tr("resource trends")),
         );
         let note = tr(
+            "The busiest programs of each minute, with their names and what they used on average. This also \
+            shows when each of them was used. Choose a minute in Longer trends to see them. Turning this off \
+            deletes what was saved.",
+        );
+        let minutes = Kinds {
+            minutes: true,
+            ..none
+        };
+        self.kept(
+            ui,
+            [tr("Keep programs by minute"), note],
+            |monitoring| &mut monitoring.keep_minutes,
+            Some((
+                tr("Keep programs by minute for"),
+                |monitoring| &mut monitoring.keep_minute_days,
+                &TREND_DAYS,
+            )),
+            (minutes, tr("programs by minute")),
+        );
+        let note = tr(
             "Processor time, reads and writes and GPU time of each program, by the hour, with the \
             names of the programs. For the list Usage, and for Memory growth the least memory of each \
             running process by the hour.",
@@ -1609,6 +1634,11 @@ impl Preferences {
             },
             spikes: if monitoring.keep_spikes {
                 monitoring.keep_spike_days
+            } else {
+                0
+            },
+            minutes: if monitoring.keep_minutes {
+                monitoring.keep_minute_days
             } else {
                 0
             },

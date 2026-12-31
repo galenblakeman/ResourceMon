@@ -1592,7 +1592,7 @@
   "Unavailable readings: {count}": "Недоступные показания: {count}",
   "Corrected by the model, because no reading explained: {numbers}": "Исправлено моделью, так как не следует из показаний: {numbers}",
   "Could not be checked against the readings: {numbers}": "Не удалось сверить с показаниями: {numbers}",
-  "The programs of that minute were not kept. Saved incidents may have it. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "Программы этой минуты не были сохранены. Возможно, она есть в сохранённых инцидентах. Для следующих пиков включите «Хранить программы пиков» в разделе «Настройки», «История».",
+  "The detailed readings of that minute were not kept. Saved incidents may have them. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "Подробные показания этой минуты не были сохранены. Возможно, они есть в сохранённых инцидентах. Для следующих пиков включите «Хранить программы пиков» в разделе «Настройки», «История».",
   "Kept spike": "Сохранённый пик",
   "Keep programs of spikes": "Хранить программы пиков",
   "Keep programs of spikes for": "Хранить программы пиков в течение",
@@ -1611,5 +1611,15 @@
   "All rows": "Все строки",
   "{number} points": "{number} п. п.",
   "End the selected process, after a question": "Завершить выбранный процесс после вопроса",
-  "Del": "Delete"
+  "Del": "Delete",
+  "Keep programs by minute": "Хранить программы каждой минуты",
+  "Keep programs by minute for": "Хранить программы каждой минуты в течение",
+  "programs by minute": "программы каждой минуты",
+  "Saves the names of the busiest programs of every minute on this computer, for up to 7 days. This also shows when you used each of them. They are not sent anywhere.": "Сохраняет на этом компьютере названия самых активных программ каждой минуты, до 7 дней. По ним также видно, когда вы пользовались каждой из них. Они никуда не отправляются.",
+  "The busiest programs of each minute, with their names and what they used on average. This also shows when each of them was used. Choose a minute in Longer trends to see them. Turning this off deletes what was saved.": "Самые активные программы каждой минуты, с названиями и средним использованием ресурсов. По ним также видно, когда использовалась каждая из них. Чтобы увидеть их, выберите минуту в «Длительных трендах». При отключении сохранённое удаляется.",
+  "Saves the names of the busiest programs of every minute for as long as the trends, also those of everyone else who uses this computer. Turning this off deletes what was saved.": "Сохраняет названия самых активных программ каждой минуты столько же, сколько тренды, в том числе программ всех остальных, кто пользуется этим компьютером. При отключении сохранённое удаляется.",
+  "The programs of this minute were not kept.": "Программы этой минуты не были сохранены.",
+  "The programs of this minute were not kept. For later ones, turn on “Keep programs by minute” in Preferences, History.": "Программы этой минуты не были сохранены. Для следующих минут включите «Хранить программы каждой минуты» в разделе «Настройки», «История».",
+  "No program is known to have used this in that minute.": "Неизвестно ни об одной программе, которая использовала бы это в ту минуту.",
+  "Busiest programs, on average: {programs}.{note}": "Самые активные программы, в среднем: {programs}.{note}"
 }

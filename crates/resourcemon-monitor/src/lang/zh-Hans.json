@@ -1592,7 +1592,7 @@
   "Unavailable readings: {count}": "不可用的测量数据：{count}",
   "Corrected by the model, because no reading explained: {numbers}": "没有测量数据可以解释，已由模型更正：{numbers}",
   "Could not be checked against the readings: {numbers}": "无法用测量数据核对：{numbers}",
-  "The programs of that minute were not kept. Saved incidents may have it. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "该分钟的程序未被保留。已保存的事件中可能包含它。如需保留以后的峰值，请在“设置”的“历史”中打开“保留峰值时的程序”。",
+  "The detailed readings of that minute were not kept. Saved incidents may have them. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "该分钟的详细读数未被保留。已保存的事件中可能包含它们。如需保留以后的峰值，请在“设置”的“历史”中打开“保留峰值时的程序”。",
   "Kept spike": "已保留的峰值",
   "Keep programs of spikes": "保留峰值时的程序",
   "Keep programs of spikes for": "峰值时的程序保留时长",
@@ -1611,5 +1611,15 @@
   "All rows": "所有行",
   "{number} points": "{number} 个百分点",
   "End the selected process, after a question": "询问后结束所选进程",
-  "Del": "Delete"
+  "Del": "Delete",
+  "Keep programs by minute": "保留每分钟的程序",
+  "Keep programs by minute for": "每分钟的程序保留时长",
+  "programs by minute": "每分钟的程序",
+  "Saves the names of the busiest programs of every minute on this computer, for up to 7 days. This also shows when you used each of them. They are not sent anywhere.": "在这台计算机上保存每分钟最繁忙程序的名称，最多 7 天。由此也能看出您何时使用了其中的每个程序。这些名称不会发送到任何地方。",
+  "The busiest programs of each minute, with their names and what they used on average. This also shows when each of them was used. Choose a minute in Longer trends to see them. Turning this off deletes what was saved.": "每分钟最繁忙的程序，包含其名称和平均使用量。由此也能看出每个程序何时被使用。在“长期趋势”中选择某一分钟即可查看。关闭此选项会删除已保存的内容。",
+  "Saves the names of the busiest programs of every minute for as long as the trends, also those of everyone else who uses this computer. Turning this off deletes what was saved.": "保存每分钟最繁忙程序的名称，时长与趋势相同，也包括此计算机其他所有使用者的程序。关闭此选项会删除已保存的内容。",
+  "The programs of this minute were not kept.": "这一分钟的程序未被保留。",
+  "The programs of this minute were not kept. For later ones, turn on “Keep programs by minute” in Preferences, History.": "这一分钟的程序未被保留。如需保留以后的程序，请在“设置”的“历史”中打开“保留每分钟的程序”。",
+  "No program is known to have used this in that minute.": "没有已知程序在那一分钟使用过此资源。",
+  "Busiest programs, on average: {programs}.{note}": "最繁忙的程序（平均）：{programs}。{note}"
 }

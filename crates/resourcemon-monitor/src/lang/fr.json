@@ -1592,7 +1592,7 @@
   "Unavailable readings: {count}": "Mesures indisponibles : {count}",
   "Corrected by the model, because no reading explained: {numbers}": "Corrigé par le modèle, car aucune mesure ne l’explique : {numbers}",
   "Could not be checked against the readings: {numbers}": "Impossible à vérifier avec les mesures : {numbers}",
-  "The programs of that minute were not kept. Saved incidents may have it. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "Les programmes de cette minute n’ont pas été conservés. Des incidents enregistrés la contiennent peut-être. Pour les prochains pics, activez « Conserver les programmes des pics » dans Paramètres, Historique.",
+  "The detailed readings of that minute were not kept. Saved incidents may have them. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "Les mesures détaillées de cette minute n’ont pas été conservées. Des incidents enregistrés les contiennent peut-être. Pour les prochains pics, activez « Conserver les programmes des pics » dans Paramètres, Historique.",
   "Kept spike": "Pic conservé",
   "Keep programs of spikes": "Conserver les programmes des pics",
   "Keep programs of spikes for": "Conserver les programmes des pics pendant",
@@ -1611,5 +1611,15 @@
   "All rows": "Toutes les lignes",
   "{number} points": "{number} points",
   "End the selected process, after a question": "Arrêter le processus sélectionné, après une question",
-  "Del": "Suppr"
+  "Del": "Suppr",
+  "Keep programs by minute": "Conserver les programmes de chaque minute",
+  "Keep programs by minute for": "Conserver les programmes de chaque minute pendant",
+  "programs by minute": "les programmes de chaque minute",
+  "Saves the names of the busiest programs of every minute on this computer, for up to 7 days. This also shows when you used each of them. They are not sent anywhere.": "Enregistre sur cet ordinateur les noms des programmes les plus actifs de chaque minute, pendant 7 jours au plus. Cela montre aussi quand vous avez utilisé chacun d’eux. Ils ne sont envoyés nulle part.",
+  "The busiest programs of each minute, with their names and what they used on average. This also shows when each of them was used. Choose a minute in Longer trends to see them. Turning this off deletes what was saved.": "Les programmes les plus actifs de chaque minute, avec leurs noms et ce qu’ils ont utilisé en moyenne. Cela montre aussi quand chacun d’eux a été utilisé. Choisissez une minute dans Tendances longues pour les voir. La désactivation de cette option supprime ce qui a été enregistré.",
+  "Saves the names of the busiest programs of every minute for as long as the trends, also those of everyone else who uses this computer. Turning this off deletes what was saved.": "Enregistre les noms des programmes les plus actifs de chaque minute aussi longtemps que les tendances, y compris ceux de tous les autres utilisateurs de cet ordinateur. La désactivation de cette option supprime ce qui a été enregistré.",
+  "The programs of this minute were not kept.": "Les programmes de cette minute n’ont pas été conservés.",
+  "The programs of this minute were not kept. For later ones, turn on “Keep programs by minute” in Preferences, History.": "Les programmes de cette minute n’ont pas été conservés. Pour les prochaines, activez « Conserver les programmes de chaque minute » dans Paramètres, Historique.",
+  "No program is known to have used this in that minute.": "Aucun programme n’est connu pour avoir utilisé cela pendant cette minute.",
+  "Busiest programs, on average: {programs}.{note}": "Programmes les plus actifs, en moyenne : {programs}.{note}"
 }

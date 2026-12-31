@@ -7,7 +7,7 @@ use std::{
 };
 
 use resourcemon_core::{
-    Event, EventKind, Events, History, Metric, ProcessSample, Rule, Snapshot, SortKey,
+    Event, EventKind, Events, History, Metric, Minute, ProcessSample, Rule, Snapshot, SortKey,
     SystemSample, Trend, disk_use_of, milliseconds,
 };
 use resourcemon_storage::Recording;
@@ -230,22 +230,27 @@ fn add_programs(
 
 /// The programs that used most on average, with a unit of their own: under paging they are ranked by memory.
 fn programs(samples: &[&SystemSample], key: SortKey) -> Value {
+    let apps = samples.iter().flat_map(|sample| &sample.apps.top);
+    let used = apps.filter_map(|app| Some((&app.name, app.value(key)?)));
+    ranked(used, samples.len() as f64, key)
+}
+
+/// The programs with the highest sums, each divided by the `whole` that was observed.
+fn ranked<'a>(used: impl Iterator<Item = (&'a Arc<str>, f64)>, whole: f64, key: SortKey) -> Value {
     let unit = match key {
         SortKey::Memory => "bytes of memory",
         SortKey::Io => "bytes/s read and written",
         _ => "%",
     };
     let mut sums: HashMap<&Arc<str>, f64> = HashMap::new();
-    for app in samples.iter().flat_map(|sample| &sample.apps.top) {
-        if let Some(value) = app.value(key) {
-            *sums.entry(&app.name).or_default() += value;
-        }
+    for (program, value) in used {
+        *sums.entry(program).or_default() += value;
     }
     let mut sums: Vec<_> = sums.into_iter().filter(|(_, sum)| *sum > 0.0).collect();
     sums.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
     let programs = sums.into_iter().take(PROGRAMS);
     let programs = programs.map(|(program, sum)| {
-        let average = number(Some(sum / samples.len() as f64));
+        let average = number(Some(sum / whole));
         json!({ "name": name(program), "average": average, "unit": unit })
     });
     programs.collect()
@@ -684,7 +689,8 @@ fn from_minutes(saved: &Saved, at: SystemTime) -> Result<Value, String> {
             trends.push((metric, near));
         }
     }
-    by_minutes(&trends, minute)
+    let programs = reader.minutes(minute - 1, minute + 2)?;
+    by_minutes(&trends, &programs, minute)
 }
 
 /// Whether a missing reading is worth telling, which it is not for a disk that nobody chose.
@@ -814,8 +820,17 @@ fn devices_of(metric: Metric, device: &str) -> Devices {
 }
 
 /// From the minute of the moment, and those before and after it. Each device has a finding of its own, because another one
-/// can have been chosen in between.
-fn by_minutes(trends: &[(Metric, Vec<Trend>)], at: i64) -> Result<Value, String> {
+/// can have been chosen in between. `kept` are the busiest programs of the same minutes, as far as they were kept.
+fn by_minutes(trends: &[(Metric, Vec<Trend>)], kept: &[Minute], at: i64) -> Result<Value, String> {
+    let whole: f64 = kept.iter().map(|minute| minute.seconds).sum();
+    let programs = |metric: Metric| {
+        let (.., key) = CHECKS.into_iter().find(|(known, ..)| *known == metric)?;
+        let used = kept.iter().flat_map(|minute| {
+            let busiest = minute.programs.iter();
+            busiest.filter_map(move |app| Some((&app.name, app.value(key)? * minute.seconds)))
+        });
+        Some(ranked(used, whole, key))
+    };
     let read = |trends: &[&Trend], length: f64| {
         let seconds: f64 = trends.iter().map(|trend| trend.seconds).sum();
         let sum: f64 = trends
@@ -853,6 +868,12 @@ fn by_minutes(trends: &[(Metric, Vec<Trend>)], at: i64) -> Result<Value, String>
                 if !device.is_empty() {
                     finding["device"] = json!(name(device));
                 }
+                if !kept.is_empty() && !is_normal(&finding) {
+                    finding["programs"] = programs(*metric).unwrap_or_default();
+                    if matches!(captures::resource(*metric), Resource::Disk(_)) {
+                        finding["programs_scope"] = json!(ALL_IO);
+                    }
+                }
                 cover(&mut finding, &all, Some(&read(&then, 60.0)));
                 findings.push(finding);
             }
@@ -861,11 +882,12 @@ fn by_minutes(trends: &[(Metric, Vec<Trend>)], at: i64) -> Result<Value, String>
     if findings.is_empty() {
         return Err("Nothing was recorded then. The app records only while it runs, and keeps as many days as its preferences say.".into());
     }
-    let mut value = answer(
-        "one-minute trends, which have no programs",
-        findings,
-        unavailable,
-    );
+    let source = if kept.is_empty() {
+        "one-minute trends, which have no programs"
+    } else {
+        "one-minute trends"
+    };
+    let mut value = answer(source, findings, unavailable);
     value["from_utc"] = minute(at - 1);
     value["to_utc"] = minute(at + 2);
     add_request(&mut value, Some(time(at.saturating_mul(60_000))));
@@ -876,7 +898,7 @@ fn by_minutes(trends: &[(Metric, Vec<Trend>)], at: i64) -> Result<Value, String>
 mod tests {
     use std::time::Duration;
 
-    use resourcemon_core::{Apps, DiskSample, DiskUser, Usage};
+    use resourcemon_core::{App, Apps, DiskSample, DiskUser, Usage};
 
     use super::*;
 
@@ -1008,11 +1030,11 @@ mod tests {
             ),
             (Metric::Gpu, Vec::new()),
         ];
-        let answer = by_minutes(&trends, 10).unwrap();
+        let answer = by_minutes(&trends, &[], 10).unwrap();
         assert_eq!(answer["findings"][0]["average"], 95.0);
         assert_eq!(answer["findings"][0]["device"], "C:");
         assert_eq!(answer["unavailable"], json!(["gpu"]));
-        assert!(by_minutes(&trends[1..], 10).is_err());
+        assert!(by_minutes(&trends[1..], &[], 10).is_err());
     }
 
     #[test]
@@ -1035,6 +1057,19 @@ mod tests {
             peak: 0,
             seconds: 60.0,
         };
+        let programs = |name: &str, cpu| {
+            let value = |key| (key == SortKey::Cpu).then_some(cpu);
+            vec![App::new(name.into(), 1, value)]
+        };
+        for (before, seconds, name, cpu) in
+            [(1, 20.0, "early.exe", 90.0), (0, 60.0, "busy.exe", 80.0)]
+        {
+            storage.save_minute(Minute {
+                minute: trend.minute - before,
+                seconds,
+                programs: programs(name, cpu),
+            });
+        }
         storage.save_trends(vec![("cpu_percent", trend)]);
         let samples = (0..60).rev().map(|second| {
             let mut sample = SystemSample {
@@ -1054,6 +1089,12 @@ mod tests {
 
         let minutes = past(&saved, ago(7_200), now).unwrap();
         assert_eq!(minutes["findings"][0]["average"], 96.0);
+        assert_eq!(minutes["source"], "one-minute trends");
+        let programs = json!([
+            { "name": "busy.exe", "average": 60.0, "unit": "%" },
+            { "name": "early.exe", "average": 22.5, "unit": "%" },
+        ]);
+        assert_eq!(minutes["findings"][0]["programs"], programs);
         std::fs::write(&settings, "keep_history = true").unwrap();
         let saved = Saved::at(&settings).unwrap();
         let detailed = past(&saved, ago(30), now).unwrap();
@@ -1330,7 +1371,7 @@ mod tests {
                 minute_of(11, "D:", 100.0, 60.0),
             ],
         )];
-        let answer = by_minutes(&trends, 10).unwrap();
+        let answer = by_minutes(&trends, &[], 10).unwrap();
         let findings = answer["findings"].as_array().unwrap();
         assert_eq!(findings.len(), 1, "{answer}");
         assert_eq!(findings[0]["device"], "D:");
@@ -1347,7 +1388,7 @@ mod tests {
     #[test]
     fn a_few_seconds_nearby_do_not_make_a_minute_normal() {
         let next = [(Metric::Cpu, vec![minute_of(11, "", 3.0, 4.0)])];
-        let answer = by_minutes(&next, 10).unwrap();
+        let answer = by_minutes(&next, &[], 10).unwrap();
         assert_eq!(answer["evidence"], "insufficient");
         assert_eq!(answer["normal"], json!([]));
         assert!(answer["evidence_note"].is_string());
@@ -1364,7 +1405,7 @@ mod tests {
             (Metric::Cpu, vec![minute_of(10, "", 3.0, 60.0)]),
             (Metric::Memory, vec![minute_of(9, "", 30.0, 60.0)]),
         ];
-        let answer = by_minutes(&both, 10).unwrap();
+        let answer = by_minutes(&both, &[], 10).unwrap();
         assert_eq!(answer["evidence"], "partial");
         assert_eq!(answer["normal"][0]["resource"], "cpu");
         assert_eq!(answer["insufficient_evidence"][0]["resource"], "memory");

@@ -345,7 +345,7 @@ fn next_event(stopped: &atomic::AtomicBool) -> io::Result<Option<Event>> {
 fn record(saved: &Saved) -> Result<Recorder, String> {
     let settings = &saved.settings;
     let any = settings.keep_history || settings.keep_trends || settings.keep_usage;
-    if !any && !settings.keep_spikes {
+    if !any && !settings.keep_spikes && !settings.keep_minutes {
         return Err(
             "Nothing is recorded, because the preferences of the app turn it all off.".into(),
         );
@@ -625,6 +625,9 @@ impl Monitor {
             if settings.keep_usage {
                 let processes = snapshot.processes.as_deref();
                 recorder.count(&snapshot.system, processes, info, INTERVAL);
+            }
+            if settings.keep_minutes {
+                recorder.rank(&snapshot.system, INTERVAL);
             }
             if settings.keep_spikes {
                 let devices = Devices::new(settings, &snapshot.system);
@@ -2460,6 +2463,7 @@ mod tests {
             keep_trends: false,
             keep_usage: false,
             keep_spikes: false,
+            keep_minutes: false,
             ..Monitoring::default()
         };
         let on = std::mem::replace(&mut saved.settings, off);
@@ -2494,6 +2498,9 @@ mod tests {
         assert!(reader.trends("cpu_percent", 0).unwrap().len() >= 2);
         let used = reader.usage(0, i64::MAX).unwrap();
         assert!(used.programs.contains_key("a"));
+        let minutes = reader.minutes(0, i64::MAX).unwrap();
+        assert!(minutes.len() >= 2);
+        assert_eq!(&*minutes[0].programs[0].name, "a");
     }
 
     #[test]

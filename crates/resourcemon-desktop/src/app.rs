@@ -610,6 +610,9 @@ impl App {
             ));
             let options = &settings.log_options;
             log.observe(&system, devices, &answers, captures, monitoring, options);
+            if settings.minutes_explained {
+                keeper.rank(&system, monitoring);
+            }
             readings.history.push(system, interval);
             if settings.recording_explained {
                 keeper.watch(&readings.history, processes, info, devices, monitoring);
@@ -1432,7 +1435,8 @@ impl App {
     fn explain_recording(&mut self, ctx: &egui::Context) -> bool {
         let settings = &self.store.settings;
         let lasting = self.store.path().is_some() && !self.store.is_taken();
-        if settings.recording_explained || settings.compact || !lasting {
+        let explained = settings.recording_explained && settings.minutes_explained;
+        if explained || settings.compact || !lasting {
             return false;
         }
         let welcome = self
@@ -1443,9 +1447,14 @@ impl App {
         };
         self.welcome = None;
         let before = self.store.settings.monitoring.clone();
-        self.share(|app| app.store.settings.monitoring.keep_spikes = answer.spikes);
+        self.share(|app| {
+            let monitoring = &mut app.store.settings.monitoring;
+            monitoring.keep_spikes = answer.spikes;
+            monitoring.keep_minutes = answer.minutes;
+        });
         self.keeper.apply(&before, &self.store.settings.monitoring);
         self.store.settings.recording_explained = true;
+        self.store.settings.minutes_explained = true;
         self.store.save();
         #[cfg(windows)]
         if answer.service {
@@ -1751,6 +1760,7 @@ impl App {
             gauge_details: before.gauge_details,
             service_offered: before.service_offered.clone(),
             recording_explained: before.recording_explained,
+            minutes_explained: before.minutes_explained,
             // The panel changes these.
             ask: Ask {
                 width: before.ask.width,
@@ -2111,6 +2121,7 @@ mod tests {
         store.problem = None;
         // It would cover what the tests are about.
         store.settings.recording_explained = true;
+        store.settings.minutes_explained = true;
         let mut themed = false;
         Harness::builder()
             .with_size(Vec2::new(1_100.0, 900.0))
@@ -5779,6 +5790,66 @@ mod tests {
         }
     }
 
+    /// The programs of each minute came later, and show when someone used each of them.
+    #[test]
+    fn who_answered_before_is_asked_about_the_programs_of_minutes() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        let mut store = Store::open(Some(path.clone()));
+        store.settings.monitoring.keep_spikes = false;
+        let mut harness = harness_in(store, vec![full(0.0, vec![])]);
+        harness.state_mut().store.settings.minutes_explained = false;
+        harness.run_steps(3);
+        harness.get_by_label("Keep programs by minute").click();
+        harness.run_steps(2);
+        harness.get_by_label("Save").click();
+        harness.run_steps(3);
+        let saved = Store::open(Some(path)).settings;
+        assert!(saved.minutes_explained && !saved.monitoring.keep_minutes);
+        assert!(!saved.monitoring.keep_spikes, "the answer from before");
+    }
+
+    #[test]
+    fn a_minute_of_the_longer_trends_names_its_programs() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(Some(folder.path().join("settings.toml")));
+        let now = resourcemon_core::milliseconds(SystemTime::now()).div_euclid(60_000);
+        let storage = resourcemon_storage::Storage::open(folder.path(), None, || {});
+        for minute in [now - 200, now - 100] {
+            let trend = resourcemon_core::Trend {
+                minute,
+                device: "".into(),
+                average: 40.0,
+                least: 30.0,
+                most: 50.0,
+                peak: minute * 60_000,
+                seconds: 60.0,
+            };
+            storage.save_trends(vec![("cpu_percent", trend)]);
+        }
+        let used = |key| (key == resourcemon_core::SortKey::Cpu).then_some(31.0);
+        storage.save_minute(resourcemon_core::Minute {
+            minute: now - 100,
+            seconds: 60.0,
+            programs: vec![resourcemon_core::App::new("renderer.exe".into(), 1, used)],
+        });
+        drop(storage);
+        let mut harness = harness_in(store, vec![full(0.0, vec![])]);
+        harness.run_steps(2);
+        harness.key_press(Key::F7);
+        harness.run();
+        harness.get_by_label("Longer trends").click();
+        wait(&mut harness, |app| {
+            app.query_by_label_contains("Busiest programs, on average: renderer.exe 31")
+                .is_some()
+        });
+        harness.get_by_label("Earlier").click();
+        wait(&mut harness, |app| {
+            app.query_by_label("The programs of this minute were not kept.")
+                .is_some()
+        });
+    }
+
     #[test]
     fn what_is_recorded_is_not_asked_where_nothing_is_saved_or_nothing_fits() {
         let folder = tempfile::tempdir().unwrap();
@@ -5827,7 +5898,7 @@ mod tests {
             let expected = if keeps {
                 "Kept spike"
             } else {
-                "The programs of that minute were not kept."
+                "The detailed readings of that minute were not kept."
             };
             for _ in 0..500 {
                 harness.run_steps(1);

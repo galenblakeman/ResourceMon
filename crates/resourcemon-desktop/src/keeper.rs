@@ -181,6 +181,13 @@ impl Keeper {
         }
     }
 
+    /// Takes the busiest programs of one new sample into those of its minute.
+    pub fn rank(&mut self, sample: &SystemSample, settings: &Monitoring) {
+        if let (Some(recorder), true) = (&mut self.recorder, settings.keep_minutes) {
+            recorder.rank(sample, settings.interval());
+        }
+    }
+
     /// Looks for a peak in the newest sample, which the history has already.
     pub fn watch(
         &mut self,
@@ -222,6 +229,9 @@ impl Keeper {
         }
         if before.keep_spikes && !after.keep_spikes {
             recorder.stop_spikes();
+        }
+        if before.keep_minutes && !after.keep_minutes {
+            recorder.stop_minutes();
         }
         if before.probed() != after.probed() {
             if let Some(prober) = &mut self.prober {

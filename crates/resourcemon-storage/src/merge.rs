@@ -4,7 +4,7 @@
 
 use std::{path::Path, sync::Arc};
 
-use resourcemon_core::{Trend, UsageTotals};
+use resourcemon_core::{Minute, Trend, UsageTotals};
 
 use crate::{
     Recording,
@@ -44,6 +44,22 @@ pub fn trends(databases: Both<'_>, measure: &str, from: i64) -> Result<Vec<Trend
 
 pub fn usage(databases: Both<'_>, from: i64, to: i64) -> Result<UsageTotals> {
     read(databases, |databases| usage_of(databases, from, to))
+}
+
+/// The busiest programs of each minute from one until another, the last one not included.
+pub fn minutes(databases: Both<'_>, from: i64, to: i64) -> Result<Vec<Minute>> {
+    read(databases, |databases| {
+        let mut all = Vec::new();
+        for database in databases.into_iter().flatten() {
+            all.extend(database.busiest(from, to)?);
+        }
+        all.sort_by(|a, b| {
+            let longest = b.seconds.total_cmp(&a.seconds);
+            a.minute.cmp(&b.minute).then(longest)
+        });
+        all.dedup_by_key(|minute| minute.minute);
+        Ok(all)
+    })
 }
 
 pub fn growing(databases: Both<'_>) -> Result<Growing> {
@@ -176,7 +192,7 @@ fn growing_of(databases: Both<'_>) -> Result<Growing> {
 
 #[cfg(test)]
 mod tests {
-    use resourcemon_core::{SystemSample, Used};
+    use resourcemon_core::{App, SystemSample, Used};
 
     use super::*;
 
@@ -300,7 +316,23 @@ mod tests {
             .save_trends(&[trend(2, 21.0, 60.0), trend(3, 30.0, 60.0)])
             .unwrap();
 
+        let programs = |minute, seconds, name: &str| Minute {
+            minute,
+            seconds,
+            programs: vec![App::new(name.into(), 1, |_| Some(1.0))],
+        };
+        own.save_minute(&programs(1, 60.0, "own")).unwrap();
+        own.save_minute(&programs(2, 5.0, "own")).unwrap();
+        for minute in 1..=3 {
+            let seconds = if minute == 1 { 50.0 } else { 60.0 };
+            let one = programs(minute, seconds, "service");
+            service.save_minute(&one).unwrap();
+        }
+
         let both = [Some(&own), Some(&service)];
+        let found = minutes(both, 0, 9).unwrap();
+        let found: Vec<_> = found.iter().map(|one| &*one.programs[0].name).collect();
+        assert_eq!(found, ["own", "service", "service"]);
         let found = usage(both, 0, 100).unwrap();
         assert_eq!(found.busy, 8.0 + 16.0 + 2.0 + 4.0);
         assert_eq!(found.programs["a"].cpu, Some(found.busy));

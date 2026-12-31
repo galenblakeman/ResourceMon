@@ -39,6 +39,9 @@ pub struct Monitoring {
     /// saves none until it has told the user.
     pub keep_spikes: bool,
     pub keep_spike_days: u32,
+    /// Whether the busiest programs of each minute are kept, and for how many days, as above.
+    pub keep_minutes: bool,
+    pub keep_minute_days: u32,
     /// Whether the addresses in `probe_targets` are asked in turn if they answer.
     pub probe: bool,
     pub probe_targets: Vec<String>,
@@ -78,6 +81,8 @@ impl Default for Monitoring {
             keep_event_days: Kept::default().events,
             keep_spikes: true,
             keep_spike_days: Kept::default().spikes,
+            keep_minutes: true,
+            keep_minute_days: Kept::default().minutes,
             probe: false,
             probe_targets: Vec::new(),
             capture: false,
@@ -181,6 +186,7 @@ impl Monitoring {
             usage: self.keep_usage_days,
             events: self.keep_event_days,
             spikes: self.keep_spike_days,
+            minutes: self.keep_minute_days,
         }
     }
 
@@ -221,6 +227,9 @@ impl Monitoring {
         }
         if !TREND_DAYS.contains(&self.keep_spike_days) {
             self.keep_spike_days = defaults.keep_spike_days;
+        }
+        if !TREND_DAYS.contains(&self.keep_minute_days) {
+            self.keep_minute_days = defaults.keep_minute_days;
         }
         let mut targets: Vec<String> = Vec::new();
         for target in &self.probe_targets {

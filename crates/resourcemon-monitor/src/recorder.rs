@@ -3,7 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use resourcemon_core::{
-    History, LowMeter, ProcessSample, SystemInfo, SystemSample, Trends, UsageMeter, milliseconds,
+    History, LowMeter, MinuteMeter, ProcessSample, SystemInfo, SystemSample, Trends, UsageMeter,
+    milliseconds,
 };
 use resourcemon_storage::{Header, Kinds, Storage};
 
@@ -23,6 +24,8 @@ pub struct Recorder {
     hour: i64,
     lows: LowMeter,
     spikes: Spikes,
+    /// The busiest programs of the present minute.
+    minutes: MinuteMeter,
 }
 
 impl Recorder {
@@ -35,6 +38,7 @@ impl Recorder {
             hour: 0,
             lows: LowMeter::default(),
             spikes: Spikes::default(),
+            minutes: MinuteMeter::default(),
         }
     }
 
@@ -98,6 +102,22 @@ impl Recorder {
         self.spikes = Spikes::default();
         self.storage.clear(Kinds {
             spikes: true,
+            ..Default::default()
+        });
+    }
+
+    /// Takes the busiest programs of one new sample into those of its minute.
+    pub fn rank(&mut self, sample: &SystemSample, interval: Duration) {
+        if let Some(minute) = self.minutes.push(sample, interval) {
+            self.storage.save_minute(minute);
+        }
+    }
+
+    /// Deletes the programs of all minutes, because they are not to be kept any more.
+    pub fn stop_minutes(&mut self) {
+        self.minutes = MinuteMeter::default();
+        self.storage.clear(Kinds {
+            minutes: true,
             ..Default::default()
         });
     }
@@ -175,6 +195,9 @@ impl Recorder {
         self.save_usage();
         if let Some((hour, lows)) = self.lows.take() {
             self.storage.save_lows(hour, lows);
+        }
+        if let Some(minute) = self.minutes.finish() {
+            self.storage.save_minute(minute);
         }
         self.stop_trends();
     }

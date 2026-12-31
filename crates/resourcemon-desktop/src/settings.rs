@@ -884,6 +884,8 @@ pub struct Settings {
     pub service_offered: String,
     /// Whether the user was told what is recorded, and chose. Before that, no programs of spikes are saved.
     pub recording_explained: bool,
+    /// The same for the programs of each minute, which came later.
+    pub minutes_explained: bool,
     /// Shows or hides the window from anywhere, as [`tray::text`] writes it, or [`tray::OFF`].
     pub shortcut: String,
     /// The name of the stored background picture, or empty.
@@ -955,6 +957,7 @@ impl Default for Settings {
             check_updates: true,
             service_offered: String::new(),
             recording_explained: false,
+            minutes_explained: false,
             shortcut: tray::DEFAULT.into(),
             picture: String::new(),
             picture_opacity: 20,

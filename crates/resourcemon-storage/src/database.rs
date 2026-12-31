@@ -6,11 +6,13 @@ use std::{
     time::Duration,
 };
 
-use resourcemon_core::{Growth, HourlyLows, Probes, ProcessKey, Trend, UsageTotals, Used};
+use resourcemon_core::{
+    App, Growth, HourlyLows, Minute, Probes, ProcessKey, SortKey, Trend, UsageTotals, Used,
+};
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, params};
 
 /// What each version added. A file gets the steps that it does not have yet.
-const STEPS: [&str; 8] = [
+const STEPS: [&str; 9] = [
     "CREATE TABLE recordings (
         id INTEGER PRIMARY KEY,
         last INTEGER NOT NULL,
@@ -87,6 +89,29 @@ const STEPS: [&str; 8] = [
         data BLOB NOT NULL
     );
     CREATE INDEX spikes_by_time ON spikes (moment);",
+    // The busiest programs of each whole minute since 1970, and how much of it was observed.
+    "CREATE TABLE programs (
+        minute INTEGER NOT NULL,
+        program TEXT NOT NULL,
+        seconds REAL NOT NULL,
+        processes INTEGER NOT NULL,
+        cpu REAL,
+        gpu REAL,
+        memory REAL,
+        gpu_memory REAL,
+        io REAL,
+        network REAL,
+        PRIMARY KEY (minute, program)
+    ) WITHOUT ROWID;",
+];
+/// What the last columns of `programs` hold.
+const COLUMNS: [SortKey; 6] = [
+    SortKey::Cpu,
+    SortKey::Gpu,
+    SortKey::Memory,
+    SortKey::GpuMemory,
+    SortKey::Io,
+    SortKey::Network,
 ];
 const VERSION: usize = STEPS.len();
 /// The file never grows beyond this many pages of 4 KiB, which is 256 MiB.
@@ -103,6 +128,8 @@ pub const MAX_SPIKES: u32 = 1_000;
 const BESIDE_SPIKE: i64 = 10_000;
 /// Programs that one query returns.
 const MAX_USED: u32 = 10_000;
+/// Programs of minutes that one query returns. A question is about a few minutes, and each has 30 at most.
+const MAX_BUSIEST: u32 = 1_000;
 
 type Result<T> = std::result::Result<T, rusqlite::Error>;
 
@@ -155,6 +182,8 @@ pub struct Kinds {
     pub usage: bool,
     pub events: bool,
     pub spikes: bool,
+    /// The programs of each minute.
+    pub minutes: bool,
 }
 
 /// Why a database cannot be used.
@@ -226,7 +255,8 @@ impl Database {
         let newest = "SELECT max(minute) FROM (SELECT max(minute) AS minute FROM trends UNION ALL
             SELECT max(minute) FROM probes UNION ALL SELECT max(hour) * 60 FROM usage
             UNION ALL SELECT max(time) / 60000 FROM events
-            UNION ALL SELECT max(last) / 60000 FROM spikes)";
+            UNION ALL SELECT max(last) / 60000 FROM spikes
+            UNION ALL SELECT max(minute) FROM programs)";
         let newest = connection.query_row(newest, [], |row| row.get(0))?;
         Ok(Self {
             connection,
@@ -606,6 +636,69 @@ impl Database {
         rows.collect()
     }
 
+    /// Keeps the busiest programs of a minute. If a part of it is there already, such as from before a restart, the part
+    /// that observed more of it stays.
+    pub fn save_minute(&mut self, minute: &Minute) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        let sql = "SELECT max(seconds) FROM programs WHERE minute = ?1";
+        let known: Option<f64> = transaction.query_row(sql, [minute.minute], |row| row.get(0))?;
+        if known.is_some_and(|known| known >= minute.seconds) {
+            return Ok(());
+        }
+        transaction.execute("DELETE FROM programs WHERE minute = ?1", [minute.minute])?;
+        {
+            let mut insert = transaction
+                .prepare("INSERT INTO programs VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)")?;
+            for app in &minute.programs {
+                let [cpu, gpu, memory, gpu_memory, io, network] = COLUMNS.map(|key| app.value(key));
+                insert.execute(params![
+                    minute.minute,
+                    &*app.name,
+                    minute.seconds,
+                    app.processes,
+                    cpu,
+                    gpu,
+                    memory,
+                    gpu_memory,
+                    io,
+                    network
+                ])?;
+            }
+        }
+        transaction.commit()
+    }
+
+    /// The busiest programs of each minute from one until another, the last one not included.
+    pub fn busiest(&self, from: i64, to: i64) -> Result<Vec<Minute>> {
+        let mut minutes: Vec<Minute> = Vec::new();
+        if !self.connection.table_exists(None, "programs")? {
+            return Ok(minutes);
+        }
+        let sql =
+            "SELECT minute, program, seconds, processes, cpu, gpu, memory, gpu_memory, io, network
+            FROM programs WHERE minute >= ?1 AND minute < ?2 ORDER BY minute LIMIT ?3";
+        let mut query = self.connection.prepare(sql)?;
+        let mut rows = query.query(params![from, to, MAX_BUSIEST])?;
+        while let Some(row) = rows.next()? {
+            let minute = row.get(0)?;
+            let mut values = [None; COLUMNS.len()];
+            for (at, value) in values.iter_mut().enumerate() {
+                *value = row.get(4 + at)?;
+            }
+            let value = |key| values[COLUMNS.iter().position(|column| *column == key)?];
+            let app = App::new(row.get_ref(1)?.as_str()?.into(), row.get(3)?, value);
+            match minutes.last_mut().filter(|last| last.minute == minute) {
+                Some(last) => last.programs.push(app),
+                None => minutes.push(Minute {
+                    minute,
+                    seconds: row.get(2)?,
+                    programs: vec![app],
+                }),
+            }
+        }
+        Ok(minutes)
+    }
+
     /// Adds the least memory of processes within an hour, and forgets all processes that are not among them, all or
     /// nothing.
     pub fn save_lows(&mut self, hour: i64, lows: &HourlyLows) -> Result<()> {
@@ -662,13 +755,13 @@ impl Database {
     }
 
     /// Deletes recordings that ended before `recordings`, minutes of trends before the first of `minutes`, those of
-    /// addresses and the least memory before the second one, hours before `usage`, and events and peaks before their
-    /// times. Those from a future that a wrong clock made up go too, which is more than a day after `now`.
+    /// addresses and the least memory before the second one, those of programs before the third one, hours before
+    /// `usage`, and events and peaks before their times. Those from a future that a wrong clock made up go too, which is more than a day after `now`.
     pub fn clean(
         &self,
         now: i64,
         recordings: i64,
-        [trends, others]: [i64; 2],
+        [trends, others, programs]: [i64; 3],
         usage: i64,
         [events, spikes]: [i64; 2],
     ) -> Result<()> {
@@ -676,7 +769,11 @@ impl Database {
         let sql = "DELETE FROM recordings WHERE last < ?1 OR last > ?2";
         self.connection
             .execute(sql, [recordings, now + day * 60_000])?;
-        for (table, oldest) in [("trends", trends), ("probes", others)] {
+        for (table, oldest) in [
+            ("trends", trends),
+            ("probes", others),
+            ("programs", programs),
+        ] {
             let sql = format!("DELETE FROM {table} WHERE minute < ?1 OR minute > ?2");
             self.connection
                 .execute(&sql, [oldest, now / 60_000 + day])?;
@@ -712,6 +809,7 @@ impl Database {
             (kinds.usage, "lows"),
             (kinds.events, "events"),
             (kinds.spikes, "spikes"),
+            (kinds.minutes, "programs"),
         ];
         for (_, table) in tables.iter().filter(|(chosen, _)| *chosen) {
             self.connection
@@ -846,7 +944,7 @@ mod tests {
             .save_trends(&minutes.map(|minute| trend(minute, "", 1.0, 1.0)))
             .unwrap();
         database
-            .clean(now, now - 5, [999_999; 2], 0, [0; 2])
+            .clean(now, now - 5, [999_999; 3], 0, [0; 2])
             .unwrap();
         assert_eq!(recordings(&database, 0).len(), 2);
         let left = database.trends("cpu", 0).unwrap();
@@ -939,7 +1037,7 @@ mod tests {
         assert_eq!(database.usage(101, 101).unwrap(), UsageTotals::default());
 
         database
-            .clean(101 * 3_600_000, 0, [0; 2], 101, [0; 2])
+            .clean(101 * 3_600_000, 0, [0; 3], 101, [0; 2])
             .unwrap();
         assert_eq!(database.usage(0, 200).unwrap().busy, 27.0);
         let usage = Kinds {
@@ -994,7 +1092,7 @@ mod tests {
         assert_eq!((minutes[0].replies, minutes[0].timeouts), (1, 2));
         assert_eq!((minutes[0].total, minutes[0].slowest), (9.0, Some(9.0)));
         assert_eq!(minutes[1].slowest, None);
-        database.clean(3 * 60_000, 0, [2; 2], 0, [0; 2]).unwrap();
+        database.clean(3 * 60_000, 0, [2; 3], 0, [0; 2]).unwrap();
         assert_eq!(database.probes(0, 9).unwrap().len(), 1);
         let trends = Kinds {
             trends: true,
@@ -1002,6 +1100,44 @@ mod tests {
         };
         database.clear(trends).unwrap();
         assert!(database.probes(0, 9).unwrap().is_empty());
+    }
+
+    #[test]
+    fn programs_of_a_minute_come_from_the_part_that_observed_more() {
+        let (_folder, _path, mut database) = database();
+        let minute = |minute, seconds, name: &str| Minute {
+            minute,
+            seconds,
+            programs: vec![App::new(name.into(), 2, |key| {
+                (key == SortKey::Memory).then_some(4096.0)
+            })],
+        };
+        for one in [
+            minute(1, 60.0, "old"),
+            minute(5, 20.0, "short"),
+            minute(5, 40.0, "long"),
+            minute(5, 10.0, "shorter"),
+            minute(6, 60.0, "next"),
+        ] {
+            database.save_minute(&one).unwrap();
+        }
+        let found = database.busiest(5, 6).unwrap();
+        assert_eq!((found.len(), found[0].programs.len()), (1, 1));
+        assert_eq!((found[0].minute, found[0].seconds), (5, 40.0));
+        let app = &found[0].programs[0];
+        assert_eq!((&*app.name, app.processes), ("long", 2));
+        assert_eq!(app.value(SortKey::Memory), Some(4096.0));
+        assert_eq!(app.value(SortKey::Cpu), None, "not zero");
+        assert_eq!(database.busiest(0, 9).unwrap().len(), 3);
+
+        database.clean(7 * 60_000, 0, [0, 0, 5], 0, [0; 2]).unwrap();
+        assert_eq!(database.busiest(0, 9).unwrap().len(), 2);
+        let minutes = Kinds {
+            minutes: true,
+            ..Default::default()
+        };
+        database.clear(minutes).unwrap();
+        assert!(database.busiest(0, 9).unwrap().is_empty());
     }
 
     #[test]
@@ -1041,7 +1177,7 @@ mod tests {
         };
         assert_eq!(hours(&database), 20);
         database
-            .clean(19 * 3_600_000, 0, [15 * 60; 2], 0, [0; 2])
+            .clean(19 * 3_600_000, 0, [15 * 60; 3], 0, [0; 2])
             .unwrap();
         assert_eq!(hours(&database), 5);
         let usage = Kinds {
@@ -1065,6 +1201,7 @@ mod tests {
         assert_eq!(old.usage(0, 9).unwrap(), UsageTotals::default());
         assert!(old.probes(0, 9).unwrap().is_empty());
         assert!(old.growing().unwrap().is_empty());
+        assert!(old.busiest(0, 9).unwrap().is_empty());
         old.connection.close().unwrap();
 
         let connection = Connection::open(&path).unwrap();
@@ -1142,7 +1279,7 @@ mod tests {
             database.save_spike(times, data.as_bytes()).unwrap();
         }
         let now = (most + 5) * 60_000;
-        database.clean(now, 0, [0; 2], 0, [0; 2]).unwrap();
+        database.clean(now, 0, [0; 3], 0, [0; 2]).unwrap();
         let left = database.spikes(0, i64::MAX).unwrap();
         assert_eq!((left.len(), left[0]), (MAX_SPIKES as usize, 5 * 60_000));
         let found = |at: i64| database.spike(at).unwrap();
@@ -1150,7 +1287,7 @@ mod tests {
         assert_eq!(found(600_000 + 40_000), Some(b"660000".to_vec()));
         assert_eq!(found(600_000 + 28_000), None, "between two");
         let sooner = [0, now - 60_000];
-        database.clean(now, 0, [0; 2], 0, sooner).unwrap();
+        database.clean(now, 0, [0; 3], 0, sooner).unwrap();
         assert_eq!(database.spikes(0, i64::MAX).unwrap().len(), 1);
     }
 }

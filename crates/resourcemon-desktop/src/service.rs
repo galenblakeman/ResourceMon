@@ -362,10 +362,19 @@ impl ServicePage {
                 ),
                 &mut chosen.spikes,
             );
+            fields::toggle(
+                ui,
+                tr("Keep programs by minute"),
+                tr(
+                    "Saves the names of the busiest programs of every minute for as long as the trends, also those of everyone else who uses this computer. Turning this off deletes what was saved.",
+                ),
+                &mut chosen.minutes,
+            );
             let kept = Kept {
                 trends: chosen.trend_days,
                 usage: chosen.usage_days,
                 spikes: if chosen.spikes { chosen.trend_days } else { 0 },
+                minutes: if chosen.minutes { chosen.trend_days } else { 0 },
                 ..Default::default()
             };
             fields::size(ui, status.size, kept);
@@ -504,16 +513,18 @@ mod tests {
             ..Default::default()
         };
         let mut ready = false;
-        let mut harness = Harness::new_ui_state(
-            move |ui, page: &mut ServicePage| {
-                if !std::mem::replace(&mut ready, true) {
-                    theme::install_fonts(ui.ctx());
-                    return;
-                }
-                page.show(ui);
-            },
-            page,
-        );
+        let mut harness = Harness::builder()
+            .with_size(eframe::egui::vec2(800.0, 900.0))
+            .build_ui_state(
+                move |ui, page: &mut ServicePage| {
+                    if !std::mem::replace(&mut ready, true) {
+                        theme::install_fonts(ui.ctx());
+                        return;
+                    }
+                    page.show(ui);
+                },
+                page,
+            );
         harness.run_steps(3);
         harness.get_by_label("The service runs.");
         harness.get_by_label("Something is missing.");

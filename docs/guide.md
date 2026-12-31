@@ -179,9 +179,11 @@ programs".
 "Log" above the chart, or Ctrl+Shift+L, opens a log at the right. It has a line of averages every ten seconds, and what
 happened between them: a reading above 90% and what was busy then, a rule that noticed something, a reading that is
 missing, or an address that does not answer. "Events only" leaves out the averages. Scroll up to stay at older lines.
-Choose a line to see its moment in the chart or, if it is too old for that, in History. Choose its pace, its limits,
-what it tells and how new lines appear in Preferences, under "Log". The log begins again with the app. "Keep events
-across restarts" saves its events for up to 35 days, but not its averages.
+Choose a line to see its moment in the chart or, if it is too old for that, in History. Saved incidents have a line
+too, whichever program saved them. Choose it to open the incident. "Show in log", under "Saved incidents" in History,
+leads back to the line. Choose the pace of the log, its limits, what it tells and how new lines appear in Preferences,
+under "Log". The log begins again with the app. "Keep events across restarts" saves its events for up to 35 days, but not
+its averages.
 
 Three buttons in the log set how high it is: as high as the gauges, as the chart, or as the window. Drag its left edge
 to change its width. A height that has no room is gray, and the next higher one shows instead. While Ask AI is open, a

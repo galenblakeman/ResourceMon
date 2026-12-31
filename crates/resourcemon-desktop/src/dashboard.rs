@@ -1578,7 +1578,7 @@ fn captures_menu(ui: &mut Ui, captures: &Captures, on: bool, short: bool) -> Opt
             let when = note.time.map_or_else(String::new, format::time);
             let (state, path) = match &note.outcome {
                 Outcome::Alert => (tr("alert").into(), None),
-                Outcome::Waiting => (tr("recording").into(), None),
+                Outcome::Waiting(_) => (tr("recording").into(), None),
                 Outcome::Saved(path) => (tr("saved").into(), Some(path)),
                 Outcome::Failed(error) => (tf!("not saved: {error}", error), None),
             };

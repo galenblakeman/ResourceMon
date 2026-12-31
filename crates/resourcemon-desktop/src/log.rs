@@ -1,8 +1,8 @@
 //! The log beside the dashboard, like the end of a file that grows: lines of averages, and what happened between
-//! them. It is only in memory, because History keeps the readings.
+//! them. It is only in memory, because History keeps the readings. Saved incidents have a line each, which opens them.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -21,7 +21,8 @@ use resourcemon_monitor::{
 use resourcemon_storage::{Logged, MAX_LOGGED};
 
 use crate::{
-    captures::{Captures, Outcome},
+    background::Task,
+    captures::{self, Captures, Incident, Outcome},
     format,
     lang::tr,
     pictures,
@@ -31,6 +32,8 @@ use crate::{
     widgets::{Check, Draw, button_width, picture_button, small_button},
 };
 
+/// Seconds between two looks into the folder with incidents, where other programs save too.
+const LOOK: f64 = 10.0;
 /// Lines of averages, which cover more than two hours at first. Events have room of their own, so that they stay longer.
 const MOST: usize = 1_000;
 /// How far below its limit a reading is normal again, so that one around the limit does not fill the log.
@@ -104,6 +107,7 @@ enum Kind {
         sign: Sign,
         tone: Tone,
         text: String,
+        /// Its file, which may not be there yet or any more.
         incident: Option<PathBuf>,
     },
 }
@@ -154,6 +158,13 @@ impl Line {
             text: text.clone(),
             file: file.map(|name| name.to_string_lossy().into()),
         })
+    }
+
+    fn incident(&self) -> Option<&Path> {
+        match &self.kind {
+            Kind::Event { incident, .. } => incident.as_deref(),
+            Kind::Status(_) => None,
+        }
     }
 
     fn is_event(&self) -> bool {
@@ -233,6 +244,38 @@ pub enum Asked {
     Incident(PathBuf),
 }
 
+/// Looks for incidents that the log does not know, whoever saved them.
+#[derive(Default)]
+pub struct Finder {
+    found: Task<(HashSet<PathBuf>, Vec<Incident>)>,
+    next: f64,
+}
+
+impl Finder {
+    /// `rules` is whether the log tells what rules saved.
+    pub fn look(
+        &mut self,
+        ctx: &egui::Context,
+        log: &mut Log,
+        folder: &Path,
+        latest: &SystemSample,
+        rules: bool,
+    ) {
+        // A folder that cannot be read now may be there again later.
+        if let Some(Ok((files, mut new))) = self.found.take() {
+            new.retain(|incident| rules || !captures::is_automatic(&incident.path));
+            log.files = files;
+            log.add_incidents(new, latest);
+        }
+        if !self.found.running() && latest.elapsed >= self.next {
+            self.next = latest.elapsed + LOOK;
+            let (folder, known) = (folder.to_owned(), log.files.clone());
+            self.found
+                .start(ctx, move || captures::look(&folder, &known));
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Log {
     lines: VecDeque<Line>,
@@ -250,6 +293,10 @@ pub struct Log {
     captured: u64,
     /// The numbers of captures that are not saved yet.
     waiting: Vec<u64>,
+    /// The incident files that are there. A line whose file is not leads to its moment.
+    pub files: HashSet<PathBuf>,
+    /// The incident whose line to show.
+    reveal: Option<PathBuf>,
     events_only: bool,
     /// Lines and events since the start, and how many of them were there when the end was last in view.
     added: [u64; 2],
@@ -269,8 +316,17 @@ impl Log {
     fn add(&mut self, elapsed: f64, time: Option<SystemTime>, kind: Kind) {
         let line = Line::new(elapsed, time, kind);
         let is_event = line.is_event();
+        self.make_room(is_event);
         self.added[0] += 1;
         self.added[1] += u64::from(is_event);
+        if self.keep {
+            self.unsaved.extend(line.logged());
+        }
+        self.lines.push_back(line);
+    }
+
+    /// Makes room for one more line, and counts it.
+    fn make_room(&mut self, is_event: bool) {
         let (count, most) = if is_event {
             (self.events, MAX_LOGGED)
         } else {
@@ -284,10 +340,51 @@ impl Log {
         } else {
             self.events += usize::from(is_event);
         }
-        if self.keep {
-            self.unsaved.extend(line.logged());
+    }
+
+    /// Adds incidents that no line tells of yet, each where it happened. They are not saved, because their files are.
+    pub fn add_incidents(&mut self, incidents: Vec<Incident>, latest: &SystemSample) {
+        for incident in incidents {
+            self.add_incident(incident, latest);
         }
-        self.lines.push_back(line);
+    }
+
+    fn add_incident(&mut self, incident: Incident, latest: &SystemSample) {
+        let told = |line: &Line| line.incident() == Some(&incident.path);
+        let Some(now) = latest.time.filter(|_| !self.lines.iter().any(told)) else {
+            return;
+        };
+        let ago = milliseconds(now) - milliseconds(incident.time);
+        let elapsed = latest.elapsed - ago as f64 / 1_000.0;
+        let kind = Kind::Event {
+            sign: Sign::Capture,
+            tone: Tone::Accent,
+            text: incident.reason,
+            incident: Some(incident.path),
+        };
+        self.make_room(true);
+        let before = |line: &Line| line.time.is_some_and(|time| time <= incident.time);
+        let place = self.lines.iter().rposition(before).map_or(0, |at| at + 1);
+        let number = self.added[0] - self.lines.len() as u64 + place as u64 + 1;
+        // Nobody missed what happened before the start.
+        let earlier = elapsed < 0.0;
+        if earlier || number <= self.seen[0] {
+            self.seen = self.seen.map(|seen| seen + 1);
+        }
+        self.typed += u64::from(earlier || number <= self.typed);
+        for (other, _) in &mut self.fresh {
+            *other += u64::from(*other >= number);
+        }
+        self.added = self.added.map(|added| added + 1);
+        let line = Line::new(elapsed, Some(incident.time), kind);
+        self.lines.insert(place, line);
+    }
+
+    /// Goes to the line of an incident, which gets one if it has none.
+    pub fn reveal(&mut self, incident: Incident, latest: &SystemSample) {
+        self.reveal = Some(incident.path.clone());
+        self.files.insert(incident.path.clone());
+        self.add_incident(incident, latest);
     }
 
     /// The events since the last time, to save them.
@@ -333,6 +430,8 @@ impl Log {
         self.lines.retain(|line| !line.is_event());
         self.events = 0;
         self.unsaved.clear();
+        // Incidents are still in their folder, so their lines come back.
+        self.files.clear();
         self.fresh.clear();
         (self.typed, self.began) = (self.added[0], None);
         self.seen = self.added;
@@ -513,11 +612,15 @@ impl Log {
         // The newest is the first.
         let new: Vec<_> = captures.notes.iter().take(new).collect();
         for note in new.into_iter().rev() {
+            let incident = match &note.outcome {
+                Outcome::Waiting(path) | Outcome::Saved(path) => Some(path.clone()),
+                Outcome::Alert | Outcome::Failed(_) => None,
+            };
             let kind = Kind::Event {
                 sign: Sign::Capture,
                 tone: Tone::Warning,
                 text: note.text.clone(),
-                incident: None,
+                incident,
             };
             self.add(note.elapsed, note.time, kind);
             if !matches!(note.outcome, Outcome::Alert) {
@@ -526,25 +629,18 @@ impl Log {
         }
         for number in std::mem::take(&mut self.waiting) {
             let note = captures.notes.iter().find(|note| note.number == number);
-            let (text, incident) = match note.map(|note| &note.outcome) {
-                Some(Outcome::Waiting) => {
-                    self.waiting.push(number);
-                    continue;
-                }
+            match note.map(|note| &note.outcome) {
+                Some(Outcome::Waiting(_)) => self.waiting.push(number),
+                // Its line leads to it from now on.
                 Some(Outcome::Saved(path)) => {
-                    (tr("Capture saved. Click to open it.").into(), Some(path))
+                    self.files.insert(path.clone());
                 }
-                Some(Outcome::Failed(error)) => (tf!("Capture not saved: {error}", error), None),
-                Some(Outcome::Alert) | None => continue,
-            };
-            let failed = incident.is_none();
-            let kind = Kind::Event {
-                sign: if failed { Sign::Cancel } else { Sign::Save },
-                tone: if failed { Tone::Warning } else { Tone::Accent },
-                text,
-                incident: incident.cloned(),
-            };
-            self.add(sample.elapsed, sample.time, kind);
+                Some(Outcome::Failed(error)) => {
+                    let text = tf!("Capture not saved: {error}", error);
+                    self.tell(sample, Sign::Cancel, Tone::Warning, text);
+                }
+                Some(Outcome::Alert) | None => {}
+            }
         }
     }
 
@@ -684,7 +780,13 @@ impl Log {
         }
         let now = ui.input(|input| input.time);
         let last = self.added[0];
-        if self.follow {
+        let is_wanted = |row: &Row<'_>| match (row, &self.reveal) {
+            (Row::Line(_, line), Some(path)) => line.incident() == Some(path),
+            _ => false,
+        };
+        let wanted = lines.iter().position(is_wanted);
+        self.reveal = None;
+        if self.follow || wanted.is_some() {
             // What is there when the log opens is not new.
             self.typed = last;
             self.fresh.clear();
@@ -711,14 +813,19 @@ impl Log {
         let mut area = ScrollArea::vertical()
             .id_salt("log")
             .auto_shrink(false)
-            .stick_to_bottom(true);
-        if std::mem::take(&mut self.follow) {
-            let hidden = lines.len() as f32 * ROW - ui.available_height();
-            area = area.vertical_scroll_offset(hidden.max(0.0));
+            // It would go back to the end in the same frame.
+            .stick_to_bottom(wanted.is_none());
+        let hidden = (lines.len() as f32 * ROW - ui.available_height()).max(0.0);
+        let follow = std::mem::take(&mut self.follow);
+        if let Some(at) = wanted {
+            let middle = (at as f32 + 0.5) * ROW - ui.available_height() / 2.0;
+            area = area.vertical_scroll_offset(middle.clamp(0.0, hidden));
+        } else if follow {
+            area = area.vertical_scroll_offset(hidden);
         }
         let (mut chosen, mut pointed) = (None, None);
         let shown = area.show_rows(ui, ROW, lines.len(), |ui, rows| {
-            for row in &lines[rows] {
+            for (at, row) in rows.clone().zip(&lines[rows]) {
                 let (number, line) = match row {
                     Row::Line(number, line) => (number, line),
                     Row::Day(time) => {
@@ -744,7 +851,11 @@ impl Log {
                         0.0
                     },
                 };
-                let response = columns.line(ui, line, &mut ink);
+                let file = line.incident().filter(|path| self.files.contains(*path));
+                let response = columns.line(ui, line, file.is_some(), &mut ink);
+                if wanted == Some(at) {
+                    response.request_focus();
+                }
                 if new && ink.letters > 0 {
                     typed = Some(*number);
                 }
@@ -752,12 +863,9 @@ impl Log {
                     pointed = Some(line.elapsed);
                 }
                 if response.clicked() {
-                    chosen = Some(match &line.kind {
-                        Kind::Event {
-                            incident: Some(path),
-                            ..
-                        } => Asked::Incident(path.clone()),
-                        _ => Asked::Moment(line.elapsed, line.time),
+                    chosen = Some(match file {
+                        Some(path) => Asked::Incident(path.into()),
+                        None => Asked::Moment(line.elapsed, line.time),
                     });
                 }
             }
@@ -1007,8 +1115,8 @@ impl Columns {
         });
     }
 
-    /// Draws a line. Some letters are left if that is all of it.
-    fn line(&self, ui: &mut Ui, line: &Line, ink: &mut Ink) -> egui::Response {
+    /// Draws a line, which may open an incident. Some letters are left if that is all of it.
+    fn line(&self, ui: &mut Ui, line: &Line, opens: bool, ink: &mut Ink) -> egui::Response {
         let palette = theme::palette(ui);
         // Tab would stop at every line of averages, which the arrow keys of the chart reach too.
         let sense = if line.is_event() {
@@ -1073,6 +1181,7 @@ impl Columns {
                 painter.rect_filled(edge, 0, color);
                 let left = row.left() + self.time + 2.0;
                 if ink.letters > 0 || ink.changes.is_some() {
+                    let sign = if opens { &Sign::Save } else { sign };
                     let picture = Sign::ALL.iter().find(|(one, ..)| one == sign);
                     if let Some((.., draw)) = picture {
                         draw(&painter, pos2(left + 6.0, middle), color);
@@ -1091,11 +1200,16 @@ impl Columns {
                 if typing {
                     self.draw_block(&painter, pos2(end, middle));
                 }
-                response.widget_info(|| {
-                    WidgetInfo::labeled(Role::Button, true, format!("{time} {text}"))
-                });
-                if elided {
-                    response = response.on_hover_text(text);
+                let mut said = format!("{time} {text}");
+                if opens {
+                    said += &format!(", {}", tr("Open incident"));
+                }
+                response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &said));
+                let hints = [(elided, &**text), (opens, tr("Open incident"))];
+                let hints = hints.into_iter().filter(|(on, _)| *on);
+                let hints: Vec<_> = hints.map(|(_, hint)| hint).collect();
+                if !hints.is_empty() {
+                    response = response.on_hover_text(hints.join("\n"));
                 }
             }
         }
@@ -1252,10 +1366,92 @@ mod tests {
         test.captures = Captures::new(Some(folder), &test.settings);
         test.see(8, Some(60.0), None);
         assert_eq!(test.events().len(), 1, "{:?}", test.events());
-        test.captures.notes[0].outcome = Outcome::Saved("a.rmincident".into());
-        test.see(3, Some(60.0), None);
-        assert_eq!(test.events()[1..], ["Capture saved. Click to open it."]);
-        assert!(test.log.waiting.is_empty());
+        assert!(test.log.files.is_empty(), "it is not saved yet");
+        let path = test.log.lines[0].incident().unwrap().to_owned();
+        assert!(path.starts_with(folder));
+        test.captures.notes[0].outcome = Outcome::Saved(path.clone());
+        test.see(1, Some(60.0), None);
+        assert_eq!(test.events().len(), 1, "its line has become a link");
+        assert!(test.log.files.contains(&path) && test.log.waiting.is_empty());
+        // The folder has it too, but there is a line already.
+        let latest = sample(8);
+        let again = incident(path.to_str().unwrap(), 5);
+        test.log.add_incidents(vec![again], &latest);
+        assert_eq!(test.events().len(), 1);
+        test.captures.notes[0].outcome = Outcome::Failed("no room".into());
+        test.log.waiting.push(test.captures.notes[0].number);
+        test.see(1, Some(60.0), None);
+        assert_eq!(test.events()[1..], ["Capture not saved: no room"]);
+    }
+
+    fn sample(second: u64) -> SystemSample {
+        SystemSample {
+            elapsed: second as f64,
+            time: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(second)),
+            ..Default::default()
+        }
+    }
+
+    fn incident(path: &str, second: u64) -> Incident {
+        Incident {
+            path: path.into(),
+            time: SystemTime::UNIX_EPOCH + Duration::from_secs(second),
+            reason: path.into(),
+        }
+    }
+
+    #[test]
+    fn incidents_stand_where_they_happened() {
+        let mut test = Test::new();
+        test.see(41, Some(10.0), None);
+        test.log.seen = test.log.added;
+        test.log.typed = test.log.added[0];
+        test.log.fresh = vec![(4, 0.0)];
+        // Half a minute before the start.
+        let mut latest = sample(40);
+        latest.elapsed = 10.0;
+        let new = vec![incident("b", 25), incident("a", 0)];
+        test.log.add_incidents(new, &latest);
+        let kinds = test.log.lines.iter().map(|line| line.is_event());
+        let kinds: Vec<_> = kinds.collect();
+        assert_eq!(kinds, [true, false, false, true, false, false]);
+        assert_eq!(test.events(), ["a", "b"]);
+        assert_eq!(test.log.lines[3].elapsed, -5.0);
+        assert_eq!((test.log.added, test.log.seen), ([6, 2], [6, 2]));
+        assert_eq!((test.log.typed, test.log.fresh[0].0), (6, 6));
+        // One that was saved just now is new.
+        test.log.add_incidents(vec![incident("c", 40)], &latest);
+        assert_eq!(test.log.added[1] - test.log.seen[1], 1);
+        // A full log loses its oldest event.
+        for _ in 0..MAX_LOGGED {
+            test.log.tell(&latest, Sign::Up, Tone::Accent, "new".into());
+        }
+        test.log.add_incidents(vec![incident("d", 41)], &latest);
+        assert_eq!(test.events().len(), MAX_LOGGED);
+        assert_eq!(test.log.events, MAX_LOGGED);
+    }
+
+    #[test]
+    fn an_incident_is_shown_in_the_middle_of_older_lines() {
+        use egui_kittest::kittest::Queryable;
+        let mut test = Test::new();
+        test.see(2_000, Some(10.0), None);
+        test.log.follow = true;
+        let mut harness = drawn(test);
+        harness.step();
+        assert!(harness.query_by_label_contains("a.rmincident").is_none());
+        let log = &mut harness.state_mut().log;
+        log.reveal(incident("a.rmincident", 900), &sample(2_000));
+        // Opening the log goes to its end, unless there is something to show.
+        log.follow = true;
+        harness.run_steps(3);
+        let line = harness.get_by_label_contains("a.rmincident, Open incident");
+        assert!(line.is_focused());
+        // Its file is gone.
+        harness.state_mut().log.files.clear();
+        harness.run_steps(2);
+        assert!(harness.query_by_label_contains("Open incident").is_none());
+        harness.get_by_label_contains("a.rmincident");
     }
 
     #[test]

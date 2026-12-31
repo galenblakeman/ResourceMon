@@ -199,8 +199,8 @@ View, History shows more than the chart.
   only between two readings is missing.
 - "Windows events" lists the crashes, errors, updates and shutdowns that Windows wrote down in that time, and marks them in
   the chart. Ctrl+Left and Ctrl+Right go from mark to mark.
-- "Longer trends" has one-minute averages of seven days. Choose a minute to see its programs, if they are still in memory or
-  were kept.
+- "Longer trends" has one-minute averages of seven days. Choose a minute to see its busiest programs, or
+  "Open detailed history" to see its seconds, if they are still in memory or were kept.
 - "Disk use by program" tells which programs used a disk, with the background service. Choose the disk and a moment first.
   Only what reached the disk counts. Windows often keeps what a program writes in memory and writes it later, and that
   counts for "System".
@@ -362,6 +362,8 @@ fault, so watch whether it stops. This works on Windows.
 Everything stays on this computer, in the folder of the settings.
 
 - One-minute averages for 7 days. They name no programs.
+- The busiest programs of each minute and what they used, for up to 7 days, unless you turned that off at the first start
+  or in Preferences. This also shows when each program was used.
 - What each program used, by the hour, for 35 days, and the lowest memory of running processes for 7 days.
 - Detailed readings and incident files, only if you turn them on.
 - Spikes and freezes with the names of the busiest programs, for up to 7 days, unless you turned that off at the first
@@ -374,8 +376,8 @@ Everything stays on this computer, in the folder of the settings.
 Each of these can be turned off in Preferences, and cleared there under History. Command lines and user names are never
 saved, except inside a memory file that you ask for.
 
-Under History you can also choose shorter times: 1, 3 or 7 days for the averages, and 7, 14 or 35 days for what each program
-used. When you save a shorter time, what is older is deleted. The background service keeps its own history, with the same
+Under History you can also choose shorter times: 1, 3 or 7 days for the averages and the programs of each minute, and 7,
+14 or 35 days for what each program used. When you save a shorter time, what is older is deleted. The background service keeps its own history, with the same
 choices on its page.
 
 ### Performance tests
@@ -403,8 +405,8 @@ You choose what the service does: count network use, count disk use, read the se
 closed. Changes count once you choose "Apply". "Stop the service" and "Start the service" work at any time. Without "Start the
 service with Windows" it runs only when you start it. Updates keep these choices.
 
-The service can keep the programs of spikes and freezes too, for as long as the averages. That is off until you turn it
-on, because it names the programs of everyone who uses the computer. It cannot see which apps do not respond.
+The service can keep the programs of each minute, and those of spikes and freezes, for as long as the averages. Both are
+off until you turn them on, because they name the programs of everyone who uses the computer. It cannot see which apps do not respond.
 
 ### Ask AI
 

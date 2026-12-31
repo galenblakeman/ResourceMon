@@ -1592,7 +1592,7 @@
   "Unavailable readings: {count}": "사용할 수 없는 측정값: {count}",
   "Corrected by the model, because no reading explained: {numbers}": "측정값에 근거가 없어 모델이 수정함: {numbers}",
   "Could not be checked against the readings: {numbers}": "측정값과 대조할 수 없음: {numbers}",
-  "The programs of that minute were not kept. Saved incidents may have it. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "해당 시간(분)의 프로그램은 보관되지 않았습니다. 저장된 인시던트에 있을 수 있습니다. 이후의 최고점을 위해 설정의 기록에서 “최고점의 프로그램 보관”을 켜세요.",
+  "The detailed readings of that minute were not kept. Saved incidents may have them. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "해당 1분의 자세한 측정값은 보관되지 않았습니다. 저장된 인시던트에 있을 수 있습니다. 이후의 최고점을 위해 설정의 기록에서 “최고점의 프로그램 보관”을 켜세요.",
   "Kept spike": "보관된 최고점",
   "Keep programs of spikes": "최고점의 프로그램 보관",
   "Keep programs of spikes for": "최고점의 프로그램 보관 기간",
@@ -1611,5 +1611,15 @@
   "All rows": "모든 행",
   "{number} points": "{number}포인트",
   "End the selected process, after a question": "확인 후 선택한 프로세스 종료",
-  "Del": "Delete"
+  "Del": "Delete",
+  "Keep programs by minute": "분별 프로그램 보관",
+  "Keep programs by minute for": "분별 프로그램 보관 기간",
+  "programs by minute": "분별 프로그램",
+  "Saves the names of the busiest programs of every minute on this computer, for up to 7 days. This also shows when you used each of them. They are not sent anywhere.": "매분 가장 바빴던 프로그램의 이름을 이 컴퓨터에 최대 7일 동안 저장합니다. 각 프로그램을 언제 사용했는지도 알 수 있습니다. 어디로도 전송되지 않습니다.",
+  "The busiest programs of each minute, with their names and what they used on average. This also shows when each of them was used. Choose a minute in Longer trends to see them. Turning this off deletes what was saved.": "매분 가장 바빴던 프로그램을 이름 및 평균 사용량과 함께 저장합니다. 각 프로그램이 언제 사용되었는지도 알 수 있습니다. 보려면 장기 추세에서 1분을 선택하세요. 끄면 저장된 내용이 삭제됩니다.",
+  "Saves the names of the busiest programs of every minute for as long as the trends, also those of everyone else who uses this computer. Turning this off deletes what was saved.": "매분 가장 바빴던 프로그램의 이름을 이 컴퓨터를 사용하는 다른 모든 사람의 것까지 포함하여 추세와 같은 기간 동안 저장합니다. 끄면 저장된 내용이 삭제됩니다.",
+  "The programs of this minute were not kept.": "이 1분의 프로그램은 보관되지 않았습니다.",
+  "The programs of this minute were not kept. For later ones, turn on “Keep programs by minute” in Preferences, History.": "이 1분의 프로그램은 보관되지 않았습니다. 이후의 프로그램을 보관하려면 설정의 기록에서 “분별 프로그램 보관”을 켜세요.",
+  "No program is known to have used this in that minute.": "그 1분 동안 이것을 사용한 것으로 알려진 프로그램이 없습니다.",
+  "Busiest programs, on average: {programs}.{note}": "가장 바쁜 프로그램(평균): {programs}.{note}"
 }

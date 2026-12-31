@@ -115,6 +115,7 @@ check_updates = false
 service_offered = "$version"
 # Nor the question of the first start.
 recording_explained = true
+minutes_explained = true
 "@
         $apps += @{ Name = $name; Process = Start-Process $Exe -PassThru }
     }

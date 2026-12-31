@@ -11,7 +11,7 @@ use eframe::egui::{
     Align2, EventFilter, FontId, Key, Label, Pos2, Rect, RichText, Role, Sense, Shape, Stroke, Ui,
     WidgetInfo, pos2, vec2,
 };
-use resourcemon_core::{Probes, Trend, milliseconds};
+use resourcemon_core::{Minute, Probes, SortKey, Trend, milliseconds};
 use resourcemon_monitor::{
     csv,
     measures::{MEASURES, Part, name, text, time},
@@ -76,6 +76,10 @@ pub struct TrendView {
     peaks: Vec<Peak>,
     waiting_peaks: Option<Receiver<Vec<Peak>>>,
     selected: Option<usize>,
+    /// The minute whose programs were asked for, and what was kept of them.
+    asked: Option<i64>,
+    programs: Option<Minute>,
+    waiting_programs: Option<Receiver<Option<Minute>>>,
     /// The minute to select again when the trends are there. Without one, the newest is.
     keep: Option<i64>,
     export: Task<Option<PathBuf>>,
@@ -97,6 +101,9 @@ impl Default for TrendView {
             peaks: Vec::new(),
             waiting_peaks: None,
             selected: None,
+            asked: None,
+            programs: None,
+            waiting_programs: None,
             keep: None,
             export: Task::default(),
             message: None,
@@ -134,15 +141,16 @@ impl TrendView {
     /// Reads the present trends again.
     pub fn refresh(&mut self) {
         self.shown = None;
+        self.asked = None;
     }
 
-    /// Returns a moment to show.
+    /// Returns a moment to show. `kept` tells whether trends are recorded now, and the programs of each minute.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         devices: &Devices,
         storage: Option<&Storage>,
-        kept: bool,
+        [kept, programs_kept]: [bool; 2],
     ) -> Option<Opened> {
         let Some(storage) = storage else {
             ui.label(tr("There is no folder to keep trends in."));
@@ -205,7 +213,7 @@ impl TrendView {
             return open;
         }
         let (_, _, part) = MEASURES[self.measure];
-        let height = (ui.available_height() - 96.0 - self.answers_height()).max(120.0);
+        let height = (ui.available_height() - 136.0 - self.answers_height()).max(120.0);
         self.graph(ui, height, part);
         ui.horizontal(|ui| {
             let last = self.trends.len() - 1;
@@ -238,6 +246,12 @@ impl TrendView {
             None => tr("Select a minute to see its readings.").into(),
         };
         announced(&ui.label(line));
+        if let Some(trend) = self.selected.and_then(|index| self.trends.get(index)) {
+            let minute = trend.minute;
+            self.load_programs(storage, minute);
+            let text = self.programs_text(programs_kept);
+            announced(&ui.add(Label::new(RichText::new(text).weak()).wrap()));
+        }
         self.answers(ui);
         if let Some(message) = &self.message {
             announced(&ui.label(RichText::new(message).weak()));
@@ -303,6 +317,64 @@ impl TrendView {
             Some(Err(error)) => self.message = Some(tf!("Not exported: {error}", error)),
             Some(Ok(None)) | None => {}
         }
+    }
+
+    fn load_programs(&mut self, storage: &Storage, minute: i64) {
+        if self.asked != Some(minute) {
+            self.asked = Some(minute);
+            self.programs = None;
+            self.waiting_programs = Some(storage.minute(minute));
+        }
+        if let Some(waiting) = &self.waiting_programs {
+            match waiting.try_recv() {
+                Ok(programs) => (self.programs, self.waiting_programs) = (programs, None),
+                Err(TryRecvError::Disconnected) => self.waiting_programs = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+    }
+
+    /// The programs that used most of the chosen resource in the selected minute.
+    fn programs_text(&self, kept: bool) -> String {
+        if self.waiting_programs.is_some() {
+            return tr("Reading…").into();
+        }
+        let Some(minute) = &self.programs else {
+            return if kept {
+                tr("The programs of this minute were not kept.").into()
+            } else {
+                tr(
+                    "The programs of this minute were not kept. For later ones, turn on “Keep programs by minute” \
+                    in Preferences, History.",
+                )
+                .into()
+            };
+        };
+        let resource = self.resource();
+        // Not every computer tells who used the network.
+        let network = !minute.busiest(SortKey::Network).is_empty();
+        let key = match resource {
+            Resource::Network if network => SortKey::Network,
+            _ => resource.sort_key(),
+        };
+        let busiest = minute.busiest(key).into_iter();
+        let busiest = busiest.map(|(app, value)| {
+            let used = format::usage_text(key, Some(value));
+            format!("{} {used}", app.name)
+        });
+        let programs = busiest.collect::<Vec<_>>().join(" · ");
+        if programs.is_empty() {
+            return tr("No program is known to have used this in that minute.").into();
+        }
+        let note = match key {
+            SortKey::Io => tr(" Programs show their traffic with files, networks and devices."),
+            _ => "",
+        };
+        tf!(
+            "Busiest programs, on average: {programs}.{note}",
+            programs,
+            note
+        )
     }
 
     fn answers_height(&self) -> f32 {

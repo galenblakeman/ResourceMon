@@ -28,7 +28,7 @@ using both side by side as complete on 2026-12-27. The other windows were not co
 | Compact view, tray, shortcut, pop-out monitors | done | n/a | n/a | A | |
 | Menus in the title bar | done | n/a | n/a | F | Windows. On Linux a preference, on at first and tried in Xfce on X11, where every second drag was ignored. That is corrected, but not tried again. A Mac keeps its own title, with the version in it, and has the menus at the top of the screen as MacMon does |
 | Detailed history, across restarts | done | done | done | B | MCP `get_detailed_history`. The programs of spikes for up to 7 days: [ADR 0017](../adr/0017-programs-of-spikes.md) |
-| Longer trends | done | done | done | B | MCP `get_resource_trends`, `get_resource_trend_summary` |
+| Longer trends | done | done | done | B | MCP `get_resource_trends`, `get_resource_trend_summary`. The busiest programs of a minute in the app, and in a diagnosis of a past time: [ADR 0018](../adr/0018-programs-by-minute.md) |
 | State of the recording | done | done | done | B | MCP `get_recorder_status` |
 | Compare periods around a moment | done | done | done | B | CLI `moment`. MCP `compare_around_moment` |
 | Saved incidents: list and read | done | done | done | B | MCP `list_incident_bundles`, `read_incident_bundle`. A format of its own. Files keep what Windows wrote down in that time, as kinds of events and names of programs, without the messages that WinMon saves. Files of WinMon bring theirs along, as far as ResourceMon knows the kind |

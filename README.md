@@ -31,18 +31,18 @@ Free and open source, for Windows, macOS and Linux. No account, no analytics.
 | --- | --- |
 | Detailed readings, with the busiest programs | The last 30 minutes, until the app closes |
 | The seconds around spikes, freezes and apps that did not respond, with the busiest programs | 7 days, at most the newest 1,000 |
-| One-minute averages, without programs | 7 days |
+| One-minute averages, and the busiest programs of each minute | 7 days |
 | What each program used, by the hour | 35 days |
 
 Nothing is recorded while ResourceMon is closed, unless `resourcemon watch --record` runs or you install the optional background
-service for Windows. The service records averages, usage and the last hour in detail. It keeps the spikes and freezes of earlier days
-only if you turn that on, because it sees the programs of everyone who uses the computer. Change how long things are kept in
+service for Windows. The service records averages, usage and the last hour in detail. It keeps the spikes, freezes and programs by minute of
+earlier days only if you turn that on, because it sees the programs of everyone who uses the computer. Change how long things are kept in
 Preferences, under "History".
 
 ## Privacy
 
 Your readings stay on your computer: one-minute averages and what each program used are
-saved there, with the names of the busiest programs around peaks and freezes. The first start tells you, and lets you turn the names off.
+saved there, with the names of the busiest programs of each minute and around peaks and freezes. The first start tells you, and lets you turn the names off.
 Detailed readings are saved only if you turn that on. Ask AI also keeps your chats there, with the readings that they used.
 You can delete them in the panel. The background service, if you install it, also keeps the last
 hour in detail. ResourceMon uses the internet for these things only:

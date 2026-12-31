@@ -363,7 +363,7 @@ impl HistoryWindow {
                 tr("That minute is no longer in the detailed history. Saved incidents may have it.")
             } else {
                 tr(
-                    "The programs of that minute were not kept. Saved incidents may have it. For later \
+                    "The detailed readings of that minute were not kept. Saved incidents may have them. For later \
                     peaks, turn on “Keep programs of spikes” in Preferences, History.",
                 )
             };
@@ -435,7 +435,8 @@ impl HistoryWindow {
                 match self.tab {
                     Tab::Detailed => self.detailed(ui),
                     Tab::Trends => {
-                        let kept = around.settings.monitoring.keep_trends;
+                        let settings = &around.settings.monitoring;
+                        let kept = [settings.keep_trends, settings.keep_minutes];
                         let opened = self.trends.show(ui, around.devices, around.storage, kept);
                         match opened {
                             Some(Opened::Minute(moment)) => {

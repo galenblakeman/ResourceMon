@@ -14,6 +14,7 @@ again and passed on. Readings name programs, so what is saved is also a question
 | Data | Where | Kept | Default |
 | --- | --- | --- | --- |
 | One-minute averages with peaks, no program names | table `trends` in `history.db` | 7 days | on |
+| The busiest programs of each minute, since version 9: [ADR 0018](0018-programs-by-minute.md) | table `programs` in `history.db` | 7 days | on, once the user has answered |
 | What each program used by the hour, with their names | tables `hours` and `usage` in `history.db` | 35 days | on |
 | Detailed samples with the busiest programs | table `recordings`, one packed block a minute | 1 hour | off |
 | Incidents | `.rmincident` files, packed JSON lines | the newest 200 automatic ones, all saved by hand | captures off |

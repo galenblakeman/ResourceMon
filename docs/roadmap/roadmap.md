@@ -3,6 +3,22 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Every minute names its programs · 31 December 2026
+
+A comparison with similar programs found that others name what was busy at any minute of the last days, while ResourceMon did so only near a spike.
+
+- **"Keep programs by minute"** saves the five busiest programs for each kind of use, for up to 7 days. "Longer trends" shows them below the
+  graph, and a diagnosis of a past time names them, also in the command line and the MCP server. See
+  [ADR 0018](../adr/0018-programs-by-minute.md).
+- **The app asks once more** after the update, because this shows when each program was used. The background service keeps them only if the
+  user turns that on.
+
+What remains:
+
+- The size on disk is extrapolated from a few minutes on one computer.
+- Nobody who speaks the other languages has read the new texts.
+- More than 7 days. The charts, the command line and the MCP server end there.
+
 ## Freezes are kept, and a pause for looks · 31 December 2026
 
 A review of the features found that the app could miss the very freeze that its README begins with.

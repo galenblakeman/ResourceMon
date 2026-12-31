@@ -182,12 +182,15 @@ struct Record {
     settings: Monitoring,
     /// Only if the user wants the seconds around peaks.
     around: Option<History>,
+    /// Whether the user wants the programs of each minute.
+    minutes: bool,
 }
 
 impl Record {
-    fn new(storage: Storage, spikes: bool) -> Self {
+    fn new(storage: Storage, options: Options) -> Self {
         Self {
-            around: spikes.then(|| History::new(AROUND)),
+            minutes: options.minutes,
+            around: options.spikes.then(|| History::new(AROUND)),
             recorder: Recorder::new(storage),
             detail: Detail::default(),
             settings: Monitoring::default(),
@@ -202,6 +205,9 @@ impl Record {
         let processes = snapshot.processes.as_deref();
         self.recorder
             .count(&snapshot.system, processes, &snapshot.info, RECORD);
+        if self.minutes {
+            self.recorder.rank(&snapshot.system, RECORD);
+        }
         if let Some(history) = &mut self.around {
             history.push(snapshot.system.clone(), RECORD);
             self.recorder
@@ -237,9 +243,14 @@ fn work(stop: &Stop) -> Result<(), String> {
             } else {
                 0
             },
+            minutes: if options.minutes {
+                options.trend_days
+            } else {
+                0
+            },
             ..Default::default()
         });
-        Record::new(storage, options.spikes)
+        Record::new(storage, options)
     });
     let every = if options.record { RECORD } else { FORGET };
     let new = || {
@@ -298,7 +309,7 @@ fn publish_until(
 mod tests {
     use std::time::SystemTime;
 
-    use resourcemon_core::DiskSample;
+    use resourcemon_core::{Apps, DiskSample};
     use resourcemon_storage::Reader;
 
     use super::*;
@@ -327,7 +338,10 @@ mod tests {
     #[test]
     fn samples_are_saved_together_and_the_rest_at_the_end() {
         let folder = tempfile::tempdir().unwrap();
-        let mut record = Record::new(Storage::open(folder.path(), None, || {}), false);
+        let mut record = Record::new(
+            Storage::open(folder.path(), None, || {}),
+            Options::default(),
+        );
         let now = SystemTime::now();
         let count = TOGETHER + 2;
         for number in 0..count {
@@ -349,17 +363,28 @@ mod tests {
     }
 
     #[test]
-    fn a_freeze_is_kept_only_if_the_user_wants_that() {
+    fn a_freeze_and_the_programs_of_minutes_are_kept_only_if_the_user_wants_that() {
         for wanted in [true, false] {
             let folder = tempfile::tempdir().unwrap();
             let storage = Storage::open(folder.path(), None, || {});
-            let mut record = Record::new(storage, wanted);
+            let options = Options {
+                spikes: wanted,
+                minutes: wanted,
+                ..Options::default()
+            };
+            let mut record = Record::new(storage, options);
             let start = SystemTime::now() - Duration::from_secs(600);
             for second in (0..=60_u32).chain(90..150).step_by(2) {
                 let mut snapshot = Snapshot::default();
                 snapshot.system.elapsed = second.into();
                 snapshot.system.time = Some(start + Duration::from_secs(second.into()));
                 snapshot.system.stalled = (second == 91).then_some(28.0);
+                let mut process = ProcessSample {
+                    name: "a.exe".into(),
+                    ..Default::default()
+                };
+                process.usage.cpu = Some(5.0);
+                snapshot.system.apps = Apps::new(&[process]);
                 record.add(&snapshot);
             }
             record.close();
@@ -372,13 +397,18 @@ mod tests {
                 &[]
             };
             assert_eq!(reasons, expected);
+            let minutes = reader.minutes(0, i64::MAX).unwrap();
+            assert_eq!(!minutes.is_empty(), wanted);
         }
     }
 
     #[test]
     fn every_volume_is_recorded_for_the_disks_of_the_user() {
         let folder = tempfile::tempdir().unwrap();
-        let mut record = Record::new(Storage::open(folder.path(), None, || {}), false);
+        let mut record = Record::new(
+            Storage::open(folder.path(), None, || {}),
+            Options::default(),
+        );
         let mut snapshot = Snapshot::default();
         snapshot.system.time = Some(SystemTime::now());
         let ids = ["C:\\", "D:\\", "F:\\"].into_iter();

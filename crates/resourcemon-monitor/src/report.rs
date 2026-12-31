@@ -1749,6 +1749,9 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
             // The seconds around peaks, with their programs.
             "saves_spikes": settings.keep_spikes,
             "spike_days": settings.keep_spike_days,
+            // The busiest programs of each minute, which a diagnosis of a past time names.
+            "saves_programs_by_minute": settings.keep_minutes,
+            "program_minute_days": settings.keep_minute_days,
             // The newest of them, also those of the background service. Ask for a diagnosis of one of these times.
             "kept_moments": peaks.collect::<Vec<_>>(),
             "interval_milliseconds": settings.interval_ms,

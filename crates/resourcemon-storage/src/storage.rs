@@ -12,7 +12,7 @@ use std::{
 };
 
 use resourcemon_core::{
-    Growth, HourlyLows, Probes, ProcessKey, SystemSample, TREND_DAYS, Trend, UsageTotals,
+    Growth, HourlyLows, Minute, Probes, ProcessKey, SystemSample, TREND_DAYS, Trend, UsageTotals,
     milliseconds,
 };
 
@@ -36,6 +36,8 @@ pub struct Kept {
     pub events: u32,
     /// The seconds around peaks.
     pub spikes: u32,
+    /// The programs of each minute.
+    pub minutes: u32,
 }
 
 impl Default for Kept {
@@ -45,6 +47,7 @@ impl Default for Kept {
             usage: USAGE_DAYS,
             events: USAGE_DAYS,
             spikes: KEPT_DAYS,
+            minutes: KEPT_DAYS,
         }
     }
 }
@@ -60,7 +63,7 @@ impl Kept {
             24 + self.usage * 26 / 10
         };
         // Twenty peaks a day of 36 KiB each, and no more than the thousand that are kept.
-        let tenths = 70 + self.trends * 33 + usage + self.spikes * 7;
+        let tenths = 70 + self.trends * 33 + usage + self.spikes * 7 + self.minutes * 24;
         u64::from(tenths.div_ceil(10)) << 20
     }
 }
@@ -105,6 +108,8 @@ enum Work {
     Usage(i64, UsageTotals),
     Probes(Vec<Probes>),
     Lows(i64, HourlyLows),
+    Minute(Minute),
+    ReadMinute(i64, SyncSender<Option<Minute>>),
     Events(Vec<Logged>),
     ReadEvents(i64, SyncSender<Vec<Logged>>),
     Restore {
@@ -264,6 +269,18 @@ impl Storage {
         receiver
     }
 
+    /// Keeps the busiest programs of a finished minute. Older than [`Kept::minutes`] is deleted.
+    pub fn save_minute(&self, minute: Minute) {
+        self.send(Work::Minute(minute));
+    }
+
+    /// The busiest programs of a minute, if they were kept, as [`Storage::trends`].
+    pub fn minute(&self, minute: i64) -> Receiver<Option<Minute>> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(Work::ReadMinute(minute, reply));
+        receiver
+    }
+
     /// Adds events of the log. Those older than [`Kept::events`] are deleted, and so are the oldest of too many.
     pub fn save_events(&self, events: Vec<Logged>) {
         if !events.is_empty() {
@@ -367,6 +384,11 @@ impl Reader {
         merge::usage(self.both(), from, to).map_err(|error| error.to_string())
     }
 
+    /// The busiest programs of each minute from one until another, counted since 1970. The last one is not included.
+    pub fn minutes(&self, from: i64, to: i64) -> Result<Vec<Minute>, String> {
+        merge::minutes(self.both(), from, to).map_err(|error| error.to_string())
+    }
+
     /// What addresses answered from one minute until another. The last one is not included. Only the app asks them.
     pub fn probes(&self, from: i64, to: i64) -> Result<Vec<Probes>, String> {
         let Some(own) = &self.own else {
@@ -448,6 +470,7 @@ fn run(
                 && now.usage >= before.usage
                 && now.events >= before.events
                 && now.spikes >= before.spikes
+                && now.minutes >= before.minutes
             {
                 wake();
                 continue;
@@ -552,7 +575,7 @@ fn perform(
         database.clean(
             future,
             oldest,
-            [minutes(kept.trends), others],
+            [minutes(kept.trends), others, minutes(kept.minutes)],
             hours,
             [events, spikes],
         )
@@ -614,6 +637,17 @@ fn perform(
             .save_lows(hour, &lows)
             .and(clean(database))
             .map_err(text),
+        Work::Minute(minute) => database
+            .save_minute(&minute)
+            .and(clean(database))
+            .map_err(text),
+        Work::ReadMinute(minute, reply) => {
+            let service = merge::beside(beside);
+            let both = [Some(&*database), service.as_ref()];
+            let found = merge::minutes(both, minute, minute + 1).map_err(text)?;
+            let _ = reply.try_send(found.into_iter().next());
+            Ok(())
+        }
         Work::Events(events) => database
             .save_events(&events)
             .and(clean(database))

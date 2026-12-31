@@ -1,6 +1,6 @@
 //! Tells at the first start what is recorded, as nobody looks for that before it is missing.
 
-use eframe::egui::{Context, Id, RichText, Ui};
+use eframe::egui::{Context, Id, RichText, ScrollArea, Ui};
 #[cfg(windows)]
 use resourcemon_core::Events;
 
@@ -29,6 +29,8 @@ fn service_records() -> bool {
 /// What the user chose.
 pub struct Answer {
     pub spikes: bool,
+    /// Whether the programs of each minute are kept.
+    pub minutes: bool,
     /// Whether to go on with the background service.
     #[cfg(windows)]
     pub service: bool,
@@ -78,6 +80,7 @@ pub struct Welcome {
     #[cfg(windows)]
     before: Before,
     spikes: bool,
+    minutes: bool,
     /// Whether the background service records too.
     service: bool,
     /// Whether the app starts at sign-in, now and as chosen.
@@ -93,6 +96,7 @@ impl Welcome {
             #[cfg(windows)]
             before: Before::default(),
             spikes: settings.keep_spikes,
+            minutes: settings.keep_minutes,
             service: service_records(),
             #[cfg(windows)]
             sign_in: [resourcemon_collectors::starts_itself(NAME); 2],
@@ -109,6 +113,16 @@ impl Welcome {
 
     fn ask(&mut self, ui: &mut Ui) -> Option<Answer> {
         ui.set_width(440.0);
+        // The button below must stay in reach in the smallest window, because nothing else closes this.
+        let most = (ui.ctx().content_rect().height() - 120.0).max(120.0);
+        ScrollArea::vertical()
+            .max_height(most)
+            .show(ui, |ui| self.choices(ui));
+        ui.add_space(8.0);
+        self.buttons(ui)
+    }
+
+    fn choices(&mut self, ui: &mut Ui) {
         let title = tr("What ResourceMon remembers");
         ui.label(RichText::new(title).font(theme::semibold(18.0)));
         ui.add_space(8.0);
@@ -128,6 +142,14 @@ impl Welcome {
                 "Saves the names of the busiest programs around each peak and freeze on this computer, so that you can still see tomorrow what was busy. They are not sent anywhere.",
             ),
         );
+        ui.add_space(8.0);
+        ui.add(Check::new(&mut self.minutes, tr("Keep programs by minute")));
+        small(
+            ui,
+            tr(
+                "Saves the names of the busiest programs of every minute on this computer, for up to 7 days. This also shows when you used each of them. They are not sent anywhere.",
+            ),
+        );
         #[cfg(windows)]
         {
             ui.add_space(8.0);
@@ -143,7 +165,9 @@ impl Welcome {
         }
         ui.add_space(12.0);
         small(ui, tr("You can change this later in Preferences."));
-        ui.add_space(8.0);
+    }
+
+    fn buttons(&mut self, ui: &mut Ui) -> Option<Answer> {
         ui.horizontal(|ui| {
             let save = drawn_button(ui, true, tr("Save"), pictures::save);
             if ui.memory(|memory| memory.focused().is_none()) {
@@ -164,12 +188,14 @@ impl Welcome {
                 let answered = (save.clicked() || service) && self.save_sign_in();
                 answered.then_some(Answer {
                     spikes: self.spikes,
+                    minutes: self.minutes,
                     service,
                 })
             }
             #[cfg(not(windows))]
             save.clicked().then_some(Answer {
                 spikes: self.spikes,
+                minutes: self.minutes,
             })
         })
         .inner
@@ -230,5 +256,35 @@ mod tests {
         harness.run();
         harness.get_by_label(title);
         harness.get_by_label_contains("Unexpected shutdown");
+    }
+
+    #[test]
+    fn the_smallest_window_shows_the_button_in_every_language() {
+        let ctx = Context::default();
+        let size = crate::settings::MIN_WINDOW.into();
+        let window = eframe::egui::Rect::from_min_size(Default::default(), size);
+        let run = |draw: &mut dyn FnMut(&mut Ui)| {
+            let input = eframe::egui::RawInput {
+                screen_rect: Some(window),
+                ..Default::default()
+            };
+            ctx.run_ui(input, draw).textures_delta.clear();
+        };
+        run(&mut |ui| theme::install_fonts(ui.ctx()));
+        for (language, _) in crate::lang::LANGUAGES {
+            let mut welcome = Welcome::new(&Monitoring::default());
+            welcome.before.reading = Task::done(Ok(Events::default()));
+            let mut shown = window;
+            // It takes a few frames until it has its size and its place.
+            for _ in 0..5 {
+                run(&mut |ui| {
+                    crate::lang::choose(language);
+                    let modal = dialog::modal(ui.ctx(), Id::unique("what is recorded"));
+                    shown = modal.show(ui.ctx(), |ui| welcome.ask(ui)).response.rect;
+                });
+            }
+            assert!(window.contains_rect(shown), "{language}: {shown}");
+            assert!(shown.height() > 300.0, "{language}: {shown}");
+        }
     }
 }

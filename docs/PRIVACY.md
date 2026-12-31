@@ -27,6 +27,7 @@ Links in the app open in your browser.
 | What | Kept for | At first |
 | --- | --- | --- |
 | One-minute averages of the processor, memory, disks, network and GPU. They name no programs | 7 days, or 1 or 3 if you choose that | On |
+| The five busiest programs of each minute for each kind of use, with their names and what they used. This shows when each was used | 7 days, or 1 or 3 if you choose that | On, after the app has told you and let you turn it off. `resourcemon watch --record` saves them too |
 | What each program used by the hour, with its name | 35 days, or 7 or 14 if you choose that | On |
 | The lowest memory of each running process by the hour | 7 days | On |
 | Detailed readings, with the names of the busiest programs and of processes that started or ended | Up to 1 hour | Off |
@@ -53,9 +54,9 @@ closed, and always keeps the last hour in detail. It counts how much each progra
 look at addresses, at the contents of traffic or at names of files. You can turn off the recording and each of the counts, and choose how long the recording is kept, in
 Preferences, "Background service". Turning off the recording asks whether its history should go too.
 
-The service keeps the seconds around spikes and freezes, with the names of the busiest programs, only if you turn that on there. It
-is off at first, because those are the programs of everyone who uses the computer. They stay as long as its averages, and turning it
-off deletes them.
+The service keeps the busiest programs of each minute, and the seconds around spikes and freezes with the names of the busiest
+programs, only if you turn that on there. Both are off at first, because those are the programs of everyone who uses the computer. They
+stay as long as its averages, and turning one off deletes what it saved.
 
 Its history is in `ResourceMon Background` below Program Files. Only Windows, administrators and the user who installed the
 service can read it. It covers the programs of everyone who uses the computer.

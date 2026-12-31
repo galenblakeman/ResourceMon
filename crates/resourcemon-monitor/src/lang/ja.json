@@ -1592,7 +1592,7 @@
   "Unavailable readings: {count}": "取得できない測定値: {count}",
   "Corrected by the model, because no reading explained: {numbers}": "測定値に根拠がないため、モデルが修正しました: {numbers}",
   "Could not be checked against the readings: {numbers}": "測定値と照合できませんでした: {numbers}",
-  "The programs of that minute were not kept. Saved incidents may have it. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "その 1 分のプログラムは保持されていません。保存済みインシデントに含まれている可能性があります。今後のピークに備えるには、「設定」の「履歴」で「ピーク時のプログラムを保持する」をオンにしてください。",
+  "The detailed readings of that minute were not kept. Saved incidents may have them. For later peaks, turn on “Keep programs of spikes” in Preferences, History.": "その 1 分の詳細な測定値は保持されていません。保存済みインシデントに含まれている可能性があります。今後のピークに備えるには、「設定」の「履歴」で「ピーク時のプログラムを保持する」をオンにしてください。",
   "Kept spike": "保持されたピーク",
   "Keep programs of spikes": "ピーク時のプログラムを保持する",
   "Keep programs of spikes for": "ピーク時のプログラムの保持期間",
@@ -1611,5 +1611,15 @@
   "All rows": "すべての行",
   "{number} points": "{number} ポイント",
   "End the selected process, after a question": "確認のうえ、選択したプロセスを終了",
-  "Del": "Delete"
+  "Del": "Delete",
+  "Keep programs by minute": "1 分ごとのプログラムを保持する",
+  "Keep programs by minute for": "1 分ごとのプログラムの保持期間",
+  "programs by minute": "1 分ごとのプログラム",
+  "Saves the names of the busiest programs of every minute on this computer, for up to 7 days. This also shows when you used each of them. They are not sent anywhere.": "1 分ごとに、負荷の高かったプログラムの名前をこのコンピューターに最長 7 日間保存します。それぞれをいつ使ったかもわかります。どこにも送信されません。",
+  "The busiest programs of each minute, with their names and what they used on average. This also shows when each of them was used. Choose a minute in Longer trends to see them. Turning this off deletes what was saved.": "1 分ごとの負荷の高いプログラムを、名前と平均使用量とともに記録します。それぞれがいつ使われたかもわかります。表示するには、「長期的な傾向」で 1 分を選んでください。オフにすると保存済みの内容は削除されます。",
+  "Saves the names of the busiest programs of every minute for as long as the trends, also those of everyone else who uses this computer. Turning this off deletes what was saved.": "1 分ごとの負荷の高いプログラムの名前を、このコンピューターを使うほかのすべての人の分も含めて、傾向と同じ期間保存します。オフにすると保存済みの内容は削除されます。",
+  "The programs of this minute were not kept.": "この 1 分のプログラムは保持されていません。",
+  "The programs of this minute were not kept. For later ones, turn on “Keep programs by minute” in Preferences, History.": "この 1 分のプログラムは保持されていません。今後の分を保持するには、「設定」の「履歴」で「1 分ごとのプログラムを保持する」をオンにしてください。",
+  "No program is known to have used this in that minute.": "その 1 分にこれを使ったとわかっているプログラムはありません。",
+  "Busiest programs, on average: {programs}.{note}": "負荷の高いプログラム (平均): {programs}。{note}"
 }

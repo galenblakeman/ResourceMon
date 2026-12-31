@@ -1406,6 +1406,7 @@ pub fn recorder(answer: &Value) -> String {
         ("One-minute trends", on("saves_trends")),
         ("Usage by program", on("saves_usage")),
         ("Programs of spikes", on("saves_spikes")),
+        ("Programs by minute", on("saves_programs_by_minute")),
         ("First minute", local(&answer["first_trend_utc"])),
         ("Last minute", local(&answer["last_trend_utc"])),
     ]) + &moments

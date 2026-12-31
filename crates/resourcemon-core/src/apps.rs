@@ -10,7 +10,7 @@ use crate::{ProcessKey, ProcessSample, SortKey, Usage};
 const KEPT: usize = 8;
 
 /// The readings that history keeps for programs, besides the network.
-const KEYS: [SortKey; 5] = [
+pub(crate) const KEYS: [SortKey; 5] = [
     SortKey::Cpu,
     SortKey::Gpu,
     SortKey::Memory,
@@ -69,6 +69,16 @@ mod values {
 }
 
 impl App {
+    /// One with these readings. `None` is one that is unavailable.
+    pub fn new(name: Arc<str>, processes: u32, value: impl Fn(SortKey) -> Option<f64>) -> Self {
+        Self {
+            name,
+            processes,
+            values: KEYS.map(|key| value(key).map_or(f32::NAN, |value| value as f32)),
+            network: value(SortKey::Network).map(|value| value as f32),
+        }
+    }
+
     pub fn value(&self, key: SortKey) -> Option<f64> {
         let value = match key {
             SortKey::Network => self.network?,

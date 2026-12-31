@@ -938,7 +938,7 @@ fn background(change: Option<Background>) -> Result<Value, String> {
         Background::Remove { .. } => Change::Remove,
     });
     if let Some(wanted) = wanted {
-        eprintln!("Windows asks for the permission of an administrator.");
+        tell("Windows asks for the permission of an administrator.");
         ask(wanted).map_err(|error| {
             let error = error.trim_end().trim_end_matches('.');
             format!("The service was not changed: {error}.")
@@ -1143,7 +1143,7 @@ fn stopped() -> io::Result<Arc<AtomicBool>> {
 fn devices(live: &Snapshot) -> Devices {
     let settings = Saved::open().map_or_else(
         |error| {
-            eprintln!("{error}");
+            tell(error);
             Monitoring::default()
         },
         |saved| saved.settings,

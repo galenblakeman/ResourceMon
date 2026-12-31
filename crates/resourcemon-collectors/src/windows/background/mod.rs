@@ -50,7 +50,7 @@ pub use requests::Requests;
 pub use trace::clock;
 pub use traffic::Traffic;
 
-pub const NAME: &str = "ResourceMonBackground";
+const NAME: &str = "ResourceMonBackground";
 
 /// Who may do what with something new, from the text form of Windows.
 struct Access(PSECURITY_DESCRIPTOR);

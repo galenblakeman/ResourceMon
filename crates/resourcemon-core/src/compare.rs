@@ -121,22 +121,24 @@ pub struct DiskUse {
     /// The busiest first.
     pub users: Vec<DiskUser>,
     /// What the disk read and wrote altogether. More than the users did, because samples keep only the busiest programs.
-    pub read: f64,
-    pub write: f64,
+    pub read: Option<f64>,
+    pub write: Option<f64>,
     /// How many samples know who used it.
     pub samples: usize,
 }
 
 impl DiskUse {
     /// What programs did that no sample names.
-    pub fn rest(&self) -> (f64, f64) {
+    pub fn rest(&self) -> (Option<f64>, Option<f64>) {
         let sum = |part: fn(&DiskUser) -> f32| -> f64 {
             self.users.iter().map(|user| f64::from(part(user))).sum()
         };
         // The counts are not taken at the same instant, so the users can seem to have done more.
         (
-            (self.read - sum(|user| user.read)).max(0.0),
-            (self.write - sum(|user| user.write)).max(0.0),
+            self.read
+                .map(|read| (read - sum(|user| user.read)).max(0.0)),
+            self.write
+                .map(|write| (write - sum(|user| user.write)).max(0.0)),
         )
     }
 }
@@ -162,8 +164,9 @@ pub fn disk_use_of<'a>(
         return None;
     }
     let count = disks.len();
-    let mean = |part: fn(&crate::DiskSample) -> Option<f64>| -> f64 {
-        disks.iter().filter_map(|(disk, _)| part(disk)).sum::<f64>() / count as f64
+    let mean = |part: fn(&crate::DiskSample) -> Option<f64>| {
+        let known: Vec<f64> = disks.iter().filter_map(|(disk, _)| part(disk)).collect();
+        (!known.is_empty()).then(|| known.iter().sum::<f64>() / known.len() as f64)
     };
     let mut users: Vec<DiskUser> = Vec::new();
     for user in disks.iter().flat_map(|(_, users)| users.iter()) {
@@ -254,8 +257,8 @@ mod tests {
             }
             let disk = crate::DiskSample {
                 id: "C:".into(),
-                read: Some(1_200.0),
-                write: Some(80.0),
+                read: (second != 4).then_some(1_200.0),
+                write: (second > 50).then_some(80.0),
                 users: (second != 5).then(|| DiskUser::busiest(users.into_iter())),
                 ..Default::default()
             };
@@ -273,8 +276,14 @@ mod tests {
         assert_eq!(names, ["late", "copy"]);
         assert!((found.users[0].read - 5_000.0 / 9.0).abs() < 0.1);
         let rest = found.rest();
-        assert!((rest.0 - (1_200.0 - 100.0 - 5_000.0 / 9.0)).abs() < 0.1);
-        assert_eq!(rest.1, 0.0, "never below zero");
+        assert_eq!(found.read, Some(1_200.0), "one second has no reading");
+        assert!((rest.0.unwrap() - (1_200.0 - 100.0 - 5_000.0 / 9.0)).abs() < 0.1);
+        assert_eq!((found.write, rest.1), (None, None), "not zero");
+        let less = DiskUse {
+            read: Some(1.0),
+            ..found
+        };
+        assert_eq!(less.rest().0, Some(0.0), "never below zero");
         assert_eq!(disk_use(&history, 6.0, "D:"), None);
         assert_eq!(disk_use(&history, 90.0, "C:"), None);
     }

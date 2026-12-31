@@ -126,6 +126,10 @@ struct Compared {
     leaders: Option<Leaders>,
 }
 
+pub fn id() -> ViewportId {
+    ViewportId::from_hash_of("history")
+}
+
 impl HistoryWindow {
     pub fn new(around: &Around<'_>) -> Self {
         let trends = TrendView::new(around.settings.trend_days);
@@ -158,7 +162,6 @@ impl HistoryWindow {
             message: None,
         };
         window.freeze(around);
-        window.find_peak();
         window
     }
 
@@ -402,8 +405,7 @@ impl HistoryWindow {
         self.receive();
         self.receive_spike(around.settings.monitoring.keep_spikes);
         let title = tr("ResourceMon History");
-        let id = ViewportId::from_hash_of("history");
-        dialog::show(ctx, id, title, [1_000.0, 760.0], SMALLEST, |ui| {
+        dialog::show(ctx, id(), title, [1_000.0, 760.0], SMALLEST, |ui| {
             let palette = theme::palette(ui);
             if let Some(tour) = &mut tour {
                 tour.escape(ui.ctx());
@@ -434,7 +436,7 @@ impl HistoryWindow {
                         let kept = around.settings.monitoring.keep_trends;
                         let opened = self.trends.show(ui, around.devices, around.storage, kept);
                         if let Some(moment) = opened {
-                            self.open_moment(moment, around.storage);
+                            self.open_moment(moment, around);
                         }
                     }
                     Tab::Reliability => self.reliability.show(ui),
@@ -924,34 +926,35 @@ impl HistoryWindow {
     pub fn show_moment(&mut self, around: &Around<'_>, milliseconds: i64, measure: usize) {
         self.freeze(around);
         self.trends.look_at(milliseconds, measure);
-        if !self.open_moment(milliseconds, around.storage) {
+        if !self.open_moment(milliseconds, around) {
             self.tab = Tab::Trends;
         }
     }
 
     /// Shows a moment from the longer trends, if it is still in memory. Otherwise storage is asked whether it kept the
     /// peak there. Returns whether it is shown already.
-    fn open_moment(&mut self, milliseconds: i64, storage: Option<&Storage>) -> bool {
+    pub fn open_moment(&mut self, milliseconds: i64, around: &Around<'_>) -> bool {
         let wanted = measures::time(milliseconds);
+        // It can be newer than what this window took over.
+        if nearest(&self.history, wanted).is_none()
+            && nearest(&around.readings.history, wanted).is_some()
+        {
+            self.freeze(around);
+        }
         self.message = None;
         self.spike = None;
         if self.show_nearest(wanted) {
             self.tab = Tab::Detailed;
             return true;
         }
+        let storage = around.storage;
         self.spike = storage.map(|storage| (storage.spike(wanted), wanted));
         false
     }
 
     /// Selects the sample of a time and the resource of the longer trends. Returns whether there is one.
     fn show_nearest(&mut self, wanted: SystemTime) -> bool {
-        let away = |sample: &&SystemSample| {
-            let time = sample.time.unwrap_or(SystemTime::UNIX_EPOCH);
-            let after = time.duration_since(wanted);
-            after.unwrap_or_else(|error| error.duration())
-        };
-        let nearest = self.history.samples().min_by_key(away);
-        let Some(sample) = nearest.filter(|sample| away(sample) < Duration::from_secs(10)) else {
+        let Some(sample) = nearest(&self.history, wanted) else {
             return false;
         };
         self.review.select(sample.elapsed);
@@ -1112,8 +1115,11 @@ fn disk_users(ui: &mut Ui, used: Option<&DiskUse>) {
         programs counts for System.",
     );
     ui.label(RichText::new(note).small().weak());
-    let user = |user: &DiskUser| (user.name.to_string(), user.read.into(), user.write.into());
-    let mut rows: Vec<(String, f64, f64)> = used.users.iter().map(user).collect();
+    let user = |user: &DiskUser| {
+        let rates = [user.read, user.write].map(|rate| Some(f64::from(rate)));
+        (user.name.to_string(), rates[0], rates[1])
+    };
+    let mut rows: Vec<(String, Option<f64>, Option<f64>)> = used.users.iter().map(user).collect();
     let (read, write) = used.rest();
     rows.push((tr("Others").into(), read, write));
     rows.push((tr("Whole disk").into(), used.read, used.write));
@@ -1143,17 +1149,30 @@ fn disk_users(ui: &mut Ui, used: Option<&DiskUse>) {
                 });
                 for value in [read, write] {
                     row.col(|ui| {
-                        ui.with_layout(right, |ui| ui.label(format::rate(Some(*value))));
+                        ui.with_layout(right, |ui| ui.label(format::rate(*value)));
                     });
                 }
                 row_item(&row.response(), None, name, || {
-                    let rate = |value: &f64| format::rate(Some(*value));
-                    vec![(tr("Read"), rate(read)), (tr("Write"), rate(write))]
+                    vec![
+                        (tr("Read"), format::rate(*read)),
+                        (tr("Write"), format::rate(*write)),
+                    ]
                 });
                 lines.push(row.response().rect.bottom());
             });
         });
     row_lines(ui, table.inner_rect, &lines);
+}
+
+/// The sample of a time, or one that is seconds away.
+fn nearest(history: &History, wanted: SystemTime) -> Option<&SystemSample> {
+    let away = |sample: &&SystemSample| {
+        let time = sample.time.unwrap_or(SystemTime::UNIX_EPOCH);
+        let after = time.duration_since(wanted);
+        after.unwrap_or_else(|error| error.duration())
+    };
+    let nearest = history.samples().min_by_key(away);
+    nearest.filter(|sample| away(sample) < Duration::from_secs(10))
 }
 
 /// The events in the time of some samples.
@@ -1353,8 +1372,8 @@ mod tests {
                 read: 3e6,
                 write: 0.0,
             }],
-            read: 5e6,
-            write: 1e6,
+            read: Some(5e6),
+            write: Some(1e6),
             samples: 10,
         };
         let mut ready = false;

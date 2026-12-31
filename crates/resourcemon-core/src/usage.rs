@@ -184,16 +184,16 @@ impl UsageMeter {
             let cpu = process.usage.cpu.map(|cpu| part(cpu.into()) * whole);
             let io = process.usage.io().map(|io| io.max(0.0) * seconds);
             let gpu = process.usage.gpu.map(|gpu| part(gpu.into()) * seconds);
+            let [received, sent] = [process.usage.received, process.usage.sent]
+                .map(|rate| rate.map(|rate| rate.max(0.0) * seconds));
             join(&mut used.cpu, cpu);
             join(&mut used.io, io);
             join(&mut used.gpu, gpu);
-            for (total, rate) in [
-                (&mut used.received, process.usage.received),
-                (&mut used.sent, process.usage.sent),
-            ] {
-                join(total, rate.map(|rate| rate.max(0.0) * seconds));
-            }
-            if [cpu, io, gpu].iter().any(|one| *one > Some(0.0)) {
+            join(&mut used.received, received);
+            join(&mut used.sent, sent);
+            // Storage leaves out programs that did nothing, so their traffic has to count too.
+            let all = [cpu, io, gpu, received, sent];
+            if all.iter().any(|one| *one > Some(0.0)) {
                 used.last = time.or(used.last);
             }
         }
@@ -280,6 +280,21 @@ mod tests {
         hours.add(meter.take());
         hours.add(hours.clone());
         assert_eq!(hours.programs["a"].processes, 1, "the same in each hour");
+    }
+
+    #[test]
+    fn a_program_that_only_receives_was_active() {
+        let mut meter = UsageMeter::default();
+        let mut quiet = process(1, "chat", Some(0.0));
+        quiet.usage.read = Some(0.0);
+        quiet.usage.write = Some(0.0);
+        quiet.usage.received = Some(10.0);
+        meter.observe(&sample(1.0, Some(5.0)), Some(&[quiet.clone()]), 4, SECOND);
+        meter.take();
+        meter.observe(&sample(2.0, Some(5.0)), Some(&[quiet]), 4, SECOND);
+        let used = meter.totals.programs["chat"];
+        assert_eq!((used.processes, used.received), (0, Some(10.0)));
+        assert!(used.last.is_some());
     }
 
     #[test]

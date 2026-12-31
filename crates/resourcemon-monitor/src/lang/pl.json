@@ -1069,6 +1069,7 @@
   "The changes to the background service are not applied yet. Choose Apply or Undo.": "Zmiany usługi w tle nie są jeszcze zastosowane. Wybierz Zastosuj lub Cofnij.",
   "The lists below the chart then have the whole width.": "Listy pod wykresem mają wtedy całą szerokość.",
   "These changes are not applied yet. The service starts anew with them if it runs.": "Te zmiany nie są jeszcze zastosowane. Jeśli usługa działa, uruchomi się z nimi ponownie.",
+  "This model takes at most {most} tokens, which is too few for Ask AI. Choose another one.": "Ten model przyjmuje najwyżej {most} tokenów. To za mało dla „Zapytaj AI”. Wybierz inny.",
   "This needs “Keep usage by program” in Preferences.": "Wymaga to włączenia opcji „Zachowuj użycie według programów” w ustawieniach.",
   "Undo": "Cofnij",
   "Use this style for all gauges": "Użyj tego stylu dla wszystkich wskaźników",

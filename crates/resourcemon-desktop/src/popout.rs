@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use eframe::egui::{
     self, Align, Color32, Context, Frame, Key, Label, Layout, Modifiers, Panel, RichText, Ui,
-    ViewportBuilder, ViewportCommand, ViewportId, WindowLevel, vec2,
+    ViewportBuilder, ViewportId, WindowLevel, vec2,
 };
 use resourcemon_core::{
     CpuSample, DiskSample, GpuSample, History, MemorySample, SortKey, SystemSample, Usage,
@@ -129,9 +129,7 @@ impl PopOut {
     }
 
     pub fn focus(&self, ctx: &Context) {
-        for command in [ViewportCommand::Minimized(false), ViewportCommand::Focus] {
-            ctx.send_viewport_cmd_to(self.viewport(), command);
-        }
+        dialog::raise(ctx, self.viewport());
     }
 
     /// Shows the window. Returns whether it stays open.

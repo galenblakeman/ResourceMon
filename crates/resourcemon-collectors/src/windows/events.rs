@@ -70,9 +70,9 @@ pub fn read(since: Duration, until: Duration) -> Events {
         };
         let query = query(name, selectors, since, until);
         let before = events.list.len();
-        let read = each(&query, EvtQueryReverseDirection.0, deadline, |event| {
+        let read = each_xml(&query, EvtQueryReverseDirection.0, deadline, |xml| {
             // Something odd in one event says nothing about the others.
-            events.list.extend(event);
+            events.list.extend(parse(xml));
             log.limited = events.list.len() >= before + MAX_EVENTS;
             !log.limited
         });
@@ -112,15 +112,6 @@ fn query(log: &str, selectors: &[Selector], since: Duration, until: Duration) ->
 }
 
 /// Hands over events until `next` returns false. `None` if not all could be read.
-fn each(
-    query: &str,
-    direction: u32,
-    deadline: Instant,
-    mut next: impl FnMut(Option<Event>) -> bool,
-) -> Option<()> {
-    each_xml(query, direction, deadline, |xml| next(parse(xml)))
-}
-
 fn each_xml(
     query: &str,
     direction: u32,

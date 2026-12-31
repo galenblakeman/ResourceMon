@@ -66,6 +66,8 @@ pub struct Live {
     pub board: Vec<BoardSensor>,
     /// Bytes received and sent since the service started, by process ID. `None` when they cannot be counted.
     pub traffic: Option<HashMap<u32, (u64, u64)>>,
+    /// Network events that Windows threw away since the service started.
+    pub traffic_lost: u64,
     /// Who used the disks. `None` when that cannot be counted.
     pub disks: Option<DiskTotals>,
     /// Why something is missing, for people.
@@ -133,6 +135,10 @@ impl Reader {
             let before = before.map(|last| (last, live.elapsed - last.elapsed));
             let before = before.filter(|(_, seconds)| *seconds > 0.0);
             self.rates = before.and_then(|(last, seconds)| {
+                // A reader can miss the moment when the service had no answer because of that.
+                if last.traffic_lost != live.traffic_lost {
+                    return None;
+                }
                 let (last, now) = (last.traffic.as_ref()?, live.traffic.as_ref()?);
                 let rates = now.iter().map(|(pid, now)| {
                     let last = last.get(pid).copied().unwrap_or_default();
@@ -181,6 +187,7 @@ impl Live {
                 let _ = writeln!(text, "disk {letter} {pid} {read} {written}");
             }
         }
+        let _ = writeln!(text, "traffic-lost {}", self.traffic_lost);
         if let Some(traffic) = &self.traffic {
             text += "traffic\n";
             for (pid, (received, sent)) in traffic.iter().take(MAX_PROCESSES) {
@@ -238,6 +245,8 @@ impl Live {
             self.disks = Some(disk_totals(rest)?);
         } else if let Some(rest) = line.strip_prefix("disk ") {
             add_disk(self.disks.as_mut()?, rest)?;
+        } else if let Some(lost) = line.strip_prefix("traffic-lost ") {
+            self.traffic_lost = lost.parse().ok()?;
         } else if line == "traffic" {
             self.traffic = Some(HashMap::new());
         } else if !line.starts_with(|first: char| first.is_ascii_lowercase()) {
@@ -440,6 +449,7 @@ mod tests {
                 sensor(BoardSensorKind::Temperature, "VRM MOS", 48.5),
             ],
             traffic: Some(HashMap::from([(4, (1, 2)), (90, (u64::MAX, 0))])),
+            traffic_lost: 7,
             disks: Some(DiskTotals {
                 lost: 3,
                 volumes: "CD".into(),
@@ -506,6 +516,18 @@ mod tests {
             one(50.0, 0.0),
             "another process has the ID"
         );
+        let mut lost = |elapsed, traffic_lost| {
+            let live = live(elapsed, &[(7, (50, 10))]);
+            reader
+                .take(live.map(|live| Live {
+                    traffic_lost,
+                    ..live
+                }))
+                .1
+                .is_none()
+        };
+        assert!(lost(5.0, 3), "events were lost since the last time");
+        assert!(!lost(6.0, 3));
         // The service started again.
         assert_eq!(reader.take(live(0.5, &[(7, (50, 10))])).1, None);
         assert_eq!(reader.take(None), Default::default());
@@ -569,6 +591,7 @@ mod tests {
                 power: None,
                 board: Vec::new(),
                 traffic: Some(traffic),
+                traffic_lost: 0,
                 disks: None,
                 notes: Vec::new(),
             };

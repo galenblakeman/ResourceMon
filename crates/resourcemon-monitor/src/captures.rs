@@ -77,6 +77,7 @@ pub type ReadEvents = fn(Duration, Duration) -> Option<Events>;
 struct ServiceReader {
     ask: SyncSender<()>,
     answers: Receiver<Option<Vec<Service>>>,
+    latest: Option<Vec<Service>>,
 }
 
 impl ServiceReader {
@@ -88,15 +89,22 @@ impl ServiceReader {
         thread
             .inspect_err(|error| tracing::warn!("no service is watched: {error}"))
             .ok()?;
-        Some(Self { ask, answers })
+        Some(Self {
+            ask,
+            answers,
+            latest: None,
+        })
     }
 
-    /// The list that was asked for last time, and asks for the next one.
-    fn take(&self) -> Option<Vec<Service>> {
-        let latest = self.answers.try_iter().last().flatten();
+    /// The newest list there is, and asks for the next one. Reading it can take longer than one interval, and without a
+    /// list the rules would start over.
+    fn take(&mut self) -> Option<&[Service]> {
+        if let Some(newer) = self.answers.try_iter().last() {
+            self.latest = newer;
+        }
         // A full queue means that it still works on the last question.
         let _ = self.ask.try_send(());
-        latest
+        self.latest.as_deref()
     }
 }
 
@@ -160,9 +168,9 @@ impl Captures {
         if self.services.is_none() && self.rules.needs_services() {
             self.services = self.read_services.and_then(ServiceReader::start);
         }
-        let services = self.services.as_ref().and_then(ServiceReader::take);
+        let services = self.services.as_mut().and_then(ServiceReader::take);
         let services = services.zip(processes);
-        let services = services.map(|(all, processes)| service_groups(&all, processes, true));
+        let services = services.map(|(all, processes)| service_groups(all, processes, true));
         let mut fired = self.rules.observe(&Reading {
             elapsed: sample.elapsed,
             interval: settings.interval(),
@@ -327,8 +335,15 @@ pub fn files(folder: &Path) -> io::Result<Vec<(SystemTime, PathBuf)>> {
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
-        let metadata = entry.metadata()?;
-        if metadata.is_file() && path.extension().is_some_and(|ending| ending == EXTENSION) {
+        if path.extension().is_none_or(|ending| ending != EXTENSION) {
+            continue;
+        }
+        let metadata = match entry.metadata() {
+            // Another program deleted it meanwhile.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            metadata => metadata?,
+        };
+        if metadata.is_file() {
             files.push((metadata.modified()?, path));
         }
     }
@@ -941,6 +956,8 @@ mod tests {
         static STOPS: AtomicBool = AtomicBool::new(false);
         fn read() -> Option<Vec<Service>> {
             let stopped = STOPS.load(Ordering::Relaxed);
+            // Longer than a few samples take.
+            thread::sleep(Duration::from_millis(40));
             Some(vec![Service {
                 name: "Spooler".into(),
                 title: String::new(),
@@ -951,7 +968,7 @@ mod tests {
                 stoppable: true,
             }])
         }
-        let mut rule = Rule::new(Metric::ServiceStop, 1.0, 1);
+        let mut rule = Rule::new(Metric::ServiceStop, 1.0, 10);
         (rule.on, rule.program) = (true, "spooler".into());
         let settings = settings(vec![rule]);
         let mut captures = Captures::new(None, &settings);
@@ -963,7 +980,7 @@ mod tests {
             let announced = captures.observe(&sample, Some(&[]), &info, &devices, &settings);
             if let Some(text) = announced.first() {
                 assert!(second > 20);
-                assert_eq!(text, "The service spooler has been stopped for 1 s");
+                assert_eq!(text, "The service spooler has been stopped for 10 s");
                 return;
             }
             thread::sleep(Duration::from_millis(5));

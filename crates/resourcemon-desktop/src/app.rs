@@ -41,7 +41,7 @@ use crate::{
     layouts::Layouts,
     log::{self, Log},
     picture, pictures,
-    preferences::{Closed, Preferences, Section},
+    preferences::{self, Closed, Preferences, Section},
     processes::ProcessPage,
     quick::Quick,
     resources::Devices,
@@ -481,7 +481,7 @@ impl App {
     }
 
     fn open_shortcuts(&mut self, ctx: &egui::Context) {
-        ctx.send_viewport_cmd_to(shortcuts::id(), ViewportCommand::Focus);
+        dialog::raise(ctx, shortcuts::id());
         self.shortcuts = true;
     }
 
@@ -783,10 +783,15 @@ impl App {
     fn show_tour(&mut self, ui: &Ui) {
         // Before the card is drawn, which is in one window at a time.
         self.lead_tour(ui.ctx());
-        if let Some(tour) = self.tour.as_mut().filter(|tour| !tour.in_history) {
-            tour.escape(ui.ctx());
-            tour.show(ui, Some(&mut self.store.settings));
+        if self.tour.as_ref().is_none_or(|tour| tour.in_history) {
+            return;
         }
+        self.share(|app| {
+            if let Some(tour) = &mut app.tour {
+                tour.escape(ui.ctx());
+                tour.show(ui, Some(&mut app.store.settings));
+            }
+        });
     }
 
     /// Shows what the next step is about, or ends the tour.
@@ -825,7 +830,7 @@ impl App {
             (Some(Some(tab)), Some(history)) => history.tab = tab,
             _ => {}
         }
-        tour.end(&mut self.store.settings);
+        self.share(|app| tour.end(&mut app.store.settings));
     }
 
     /// Without menus in the window, the row is there only for a new version.
@@ -862,7 +867,7 @@ impl App {
             self.open_hardware(ui.ctx());
         }
         if ui.input_mut(|input| input.consume_shortcut(&ASK)) && !self.store.settings.compact {
-            self.toggle_ask();
+            self.toggle_ask(ui.ctx());
         }
         if ui.input_mut(|input| input.consume_shortcut(&LOG)) && !self.store.settings.compact {
             self.toggle_log();
@@ -940,7 +945,7 @@ impl App {
 
     fn raise_preferences(&mut self, ctx: &egui::Context) {
         if self.preferences.is_some() {
-            raise(ctx, "preferences");
+            dialog::raise(ctx, preferences::id());
         }
         self.open_preferences();
     }
@@ -956,18 +961,36 @@ impl App {
     }
 
     /// Opens or closes the panel, or explains it as long as it is not set up.
-    pub fn toggle_ask(&mut self) {
+    pub fn toggle_ask(&mut self, ctx: &egui::Context) {
         if self.store.settings.ask.on {
             self.ask.open = !self.ask.open;
         } else {
-            self.open_preferences().show_ask();
+            self.explain_ask(ctx);
+        }
+    }
+
+    fn explain_ask(&mut self, ctx: &egui::Context) {
+        self.open_preferences().show_ask();
+        dialog::raise(ctx, preferences::id());
+    }
+
+    /// Changes settings, which Preferences takes over if it is open. Saving it would otherwise undo them.
+    fn share(&mut self, change: impl FnOnce(&mut Self)) {
+        let before = self.preferences.is_some();
+        let before = before.then(|| self.store.settings.clone());
+        change(self);
+        let now = &self.store.settings;
+        if let Some((preferences, before)) = self.preferences.as_mut().zip(before)
+            && before != *now
+        {
+            preferences.follow(&before, now);
         }
     }
 
     /// Shows what is captured automatically.
     pub fn open_captures(&mut self, ctx: &egui::Context) {
         self.open_preferences().go(Section::Captures);
-        raise(ctx, "preferences");
+        dialog::raise(ctx, preferences::id());
     }
 
     /// Opens or closes the log. Where Ask AI has the whole window, it gives way.
@@ -989,12 +1012,12 @@ impl App {
         }
         if let Some((metric, name)) = self.process_page.watch.take() {
             self.open_preferences().watch(metric, name);
-            raise(ui.ctx(), "preferences");
+            dialog::raise(ui.ctx(), preferences::id());
         }
         #[cfg(windows)]
         if std::mem::take(&mut self.count_traffic) {
             self.open_preferences().go(Section::Service);
-            raise(ui.ctx(), "preferences");
+            dialog::raise(ui.ctx(), preferences::id());
         }
         if !self.can_ask() || !self.ask.open {
             return true;
@@ -1072,7 +1095,7 @@ impl App {
             self.log_asked(ui.ctx(), told);
         }
         match shown.inner {
-            Some(Asked::Preferences) => self.open_preferences().show_ask(),
+            Some(Asked::Preferences) => self.explain_ask(ui.ctx()),
             Some(Asked::Rule(rule)) => {
                 let mut settings = self.store.settings.clone();
                 settings.monitoring.add_rule(&rule);
@@ -1420,7 +1443,7 @@ impl App {
         };
         self.welcome = None;
         let before = self.store.settings.monitoring.clone();
-        self.store.settings.monitoring.keep_spikes = answer.spikes;
+        self.share(|app| app.store.settings.monitoring.keep_spikes = answer.spikes);
         self.keeper.apply(&before, &self.store.settings.monitoring);
         self.store.settings.recording_explained = true;
         self.store.save();
@@ -1463,7 +1486,7 @@ impl App {
 
     fn open_about(&mut self, ctx: &egui::Context) {
         if self.about.is_some() {
-            ctx.send_viewport_cmd_to(about::id(), ViewportCommand::Focus);
+            dialog::raise(ctx, about::id());
             return;
         }
         self.about = Some(About::new(self.store.path()));
@@ -1471,7 +1494,7 @@ impl App {
 
     pub fn open_growth(&mut self, ctx: &egui::Context) {
         if self.growth {
-            ctx.send_viewport_cmd_to(growth::id(), ViewportCommand::Focus);
+            dialog::raise(ctx, growth::id());
         }
         self.growth = true;
     }
@@ -1479,10 +1502,7 @@ impl App {
     /// Opens the History window, or brings it to the front.
     pub fn open_history(&mut self, ctx: &egui::Context) {
         if self.history.is_some() {
-            let id = egui::ViewportId::from_hash_of("history");
-            for command in [ViewportCommand::Minimized(false), ViewportCommand::Focus] {
-                ctx.send_viewport_cmd_to(id, command);
-            }
+            dialog::raise(ctx, history::id());
             return;
         }
         let window = HistoryWindow::new(&self.around_history());
@@ -1499,7 +1519,7 @@ impl App {
 
     fn open_guide(&mut self, ctx: &egui::Context) {
         if self.guide.open {
-            ctx.send_viewport_cmd_to(guide::id(), ViewportCommand::Focus);
+            dialog::raise(ctx, guide::id());
         }
         self.guide.open = true;
     }
@@ -1530,9 +1550,9 @@ impl App {
             guide::Place::History => self.open_history(ctx),
             guide::Place::Preferences(section) => {
                 self.open_preferences().go(section);
-                raise(ctx, "preferences");
+                dialog::raise(ctx, preferences::id());
             }
-            guide::Place::Shortcuts => self.shortcuts = true,
+            guide::Place::Shortcuts => self.open_shortcuts(ctx),
             guide::Place::Growth => self.open_growth(ctx),
             guide::Place::Tests => self.open_tests(ctx),
         }
@@ -1540,14 +1560,14 @@ impl App {
 
     pub fn open_hardware(&mut self, ctx: &egui::Context) {
         if self.hardware.is_some() {
-            ctx.send_viewport_cmd_to(HardwareWindow::id(), ViewportCommand::Focus);
+            dialog::raise(ctx, HardwareWindow::id());
         }
         self.hardware.get_or_insert_default();
     }
 
     pub fn open_tests(&mut self, ctx: &egui::Context) {
         if self.tests.is_some() {
-            ctx.send_viewport_cmd_to(TestsWindow::id(), ViewportCommand::Focus);
+            dialog::raise(ctx, TestsWindow::id());
         }
         self.tests.get_or_insert_default();
     }
@@ -1818,15 +1838,6 @@ pub fn item(ui: &Ui, name: &str, keys: &egui::KeyboardShortcut, narrow: bool) ->
         button
     } else {
         button.shortcut_text(ui.ctx().format_shortcut(keys))
-    }
-}
-
-/// Brings another window of the app to the front.
-fn raise(ctx: &egui::Context, window: &str) {
-    let id = egui::ViewportId::from_hash_of(window);
-    // A minimized window does not take the focus.
-    for command in [ViewportCommand::Minimized(false), ViewportCommand::Focus] {
-        ctx.send_viewport_cmd_to(id, command);
     }
 }
 
@@ -2341,6 +2352,38 @@ mod tests {
             ("cpu_temperature_celsius", Gauges::Thermometer)
         );
         assert_eq!(shown[shown.len() - 1], ("gpu", Gauges::Theme));
+    }
+
+    #[test]
+    fn a_gauge_joins_those_that_are_drawn_in_place_of_a_missing_disk() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        harness.set_size(Vec2::new(1_200.0, 1_400.0));
+        harness.run();
+        let app = harness.state_mut();
+        app.store
+            .settings
+            .shown_gauges
+            .retain(|gauge| gauge.reading == "second-disk");
+        assert_eq!(app.store.settings.shown_gauges.len(), 1);
+        let drawn = app.store.settings.drawn(&app.devices).len();
+        assert!(drawn > 1);
+        app.open_preferences().go(Section::Appearance);
+        harness.run();
+        let list = harness.get_all_by_label("Gauges");
+        list.last().unwrap().click();
+        harness.run();
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Add a gauge")
+            .click();
+        harness.run();
+        harness.get_by_label("CPU temperature").scroll_to_me();
+        harness.run();
+        harness.get_by_label("CPU temperature").click();
+        harness.run();
+        harness.get_by_label("Save").click();
+        harness.run();
+        let app = harness.state();
+        assert_eq!(app.store.settings.drawn(&app.devices).len(), drawn + 1);
     }
 
     #[test]
@@ -5222,6 +5265,24 @@ mod tests {
     }
 
     #[test]
+    fn a_moment_after_history_was_opened_is_found() {
+        let now = SystemTime::now();
+        let mut snapshot = full(1.0, vec![]);
+        snapshot.system.time = Some(now - Duration::from_secs(600));
+        let mut harness = harness(vec![snapshot]);
+        harness.run_steps(3);
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.open_history(&ctx);
+        let mut newer = full(601.0, vec![]).system;
+        newer.time = Some(now);
+        app.readings.history.push(newer, Duration::from_secs(1));
+        let mut window = app.history.take().unwrap();
+        let at = resourcemon_core::milliseconds(now);
+        assert!(window.open_moment(at, &app.around_history()));
+    }
+
+    #[test]
     fn f7_and_the_old_key_open_history() {
         for (modifiers, key) in [(Modifiers::NONE, Key::F7), (Modifiers::COMMAND, Key::H)] {
             let mut harness = harness(vec![full(0.0, vec![])]);
@@ -5694,16 +5755,25 @@ mod tests {
                 harness.get_by_label("Keep programs of spikes").click();
                 harness.run_steps(2);
             }
+            // Preferences can be open behind the question.
+            let settings = harness.state().store.settings.clone();
+            let behind = Preferences::new(&settings, None, tray::Status::Off);
             harness.get_by_label("Save").click();
+            harness.state_mut().preferences = Some(behind);
             harness.run_steps(3);
             assert!(
                 harness
                     .query_by_label("What ResourceMon remembers")
                     .is_none()
             );
-            let saved = Store::open(Some(path)).settings;
+            let saved = Store::open(Some(path.clone())).settings;
             assert!(saved.recording_explained);
             assert_eq!(saved.monitoring.keep_spikes, keeps);
+            harness.get_by_label("Save").click();
+            harness.run_steps(3);
+            assert!(harness.state().preferences.is_none());
+            let saved = Store::open(Some(path)).settings;
+            assert_eq!(saved.monitoring.keep_spikes, keeps, "the answer stays");
         }
     }
 
@@ -6766,6 +6836,8 @@ mod tests {
         let rules = harness.state().store.settings.monitoring.rules.clone();
         let before = harness.state().store.settings.peak_minutes;
         assert_ne!(before, 5);
+        // It takes over what the tour changes, as saving it would undo that.
+        harness.state_mut().open_preferences();
         for (button, after) in [("Restore settings", before), ("Keep changes", 5)] {
             harness.state_mut().start_tour(Topic::Gauges);
             let tour = harness.state_mut().tour.as_mut().unwrap();
@@ -6786,7 +6858,10 @@ mod tests {
             assert!(harness.state().tour.is_none());
             assert_eq!(harness.state().store.settings.peak_minutes, after);
         }
-
+        harness.get_by_label("Save").click();
+        harness.run();
+        assert!(harness.state().preferences.is_none());
+        assert_eq!(harness.state().store.settings.peak_minutes, 5);
         harness.state_mut().start_tour(Topic::Captures);
         harness.run();
         harness.get_by_label("Next").click();
@@ -6855,14 +6930,18 @@ mod tests {
         harness.run();
         harness.get_by_label("Alerts").click();
         harness.run();
-        harness.get_by_label("Program").focus();
-        harness.run();
-        harness.get_by_label("Program").type_text("backup.exe");
-        harness.run();
-        // It is below the visible part.
-        harness.get_by_label("Add").click_accesskit();
-        harness.run();
-        harness.get_by_label("backup.exe: Program exit");
+        // The second one replaces the first, which means the same program.
+        for name in ["Backup", "backup.exe"] {
+            harness.get_by_label("Program").focus();
+            harness.run();
+            harness.get_by_label("Program").type_text(name);
+            harness.run();
+            // It is below the visible part.
+            harness.get_by_label("Add").click_accesskit();
+            harness.run();
+            harness.get_by_label(&format!("{name}: Program exit"));
+        }
+        assert!(harness.query_by_label("Backup: Program exit").is_none());
         harness.get_by_label("Save").click();
         harness.run();
         let settings = &harness.state().store.settings;
@@ -7007,6 +7086,25 @@ mod tests {
         // egui itself sends this one first.
         commands.retain(|command| !matches!(command, ViewportCommand::SetTheme(_)));
         commands
+    }
+
+    #[test]
+    fn a_minimized_window_that_is_opened_again_comes_back() {
+        let mut harness = harness(vec![full(0.0, vec![])]);
+        let app = harness.state_mut();
+        let ctx = egui::Context::default();
+        ctx.begin_pass(egui::RawInput::default());
+        app.open_hardware(&ctx);
+        app.open_hardware(&ctx);
+        // Commands reach only a window that is shown in the same frame.
+        ctx.set_embed_viewports(false);
+        ctx.show_viewport_deferred(HardwareWindow::id(), Default::default(), |_, _| {});
+        let mut output = ctx.end_pass();
+        output.textures_delta.clear();
+        assert_eq!(
+            output.viewport_output[&HardwareWindow::id()].commands,
+            [ViewportCommand::Minimized(false), ViewportCommand::Focus]
+        );
     }
 
     /// What needs a real window is left out without one, and the rest still happens.
@@ -7733,7 +7831,8 @@ mod tests {
         let mut harness = logged();
         harness.set_size(vec2(1_600.0, 900.0));
         harness.state_mut().store.settings.ask.on = true;
-        harness.state_mut().toggle_ask();
+        let ctx = harness.ctx.clone();
+        harness.state_mut().toggle_ask(&ctx);
         harness.run_steps(4);
         let close = |harness: &Harness<'static, App>, name: &str| {
             harness.get_by_label(&format!("{name}: Close")).rect()

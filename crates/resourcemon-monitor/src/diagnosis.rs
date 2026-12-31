@@ -473,7 +473,8 @@ pub fn latest_minutes(now: SystemTime) -> (i64, i64) {
 
 /// What was busy around a time that a saved incident holds.
 fn captured(saved: &Saved, at: SystemTime) -> Option<Value> {
-    let mut incidents = captures::list(&saved.captures(), captures::KEPT).ok()?;
+    // Those that the user saved are never deleted, so there can be more than are kept of the others.
+    let mut incidents = captures::list(&saved.captures(), usize::MAX).ok()?;
     incidents.retain(|incident| apart(incident.time, at) <= HELD);
     incidents.sort_by_key(|incident| apart(incident.time, at));
     incidents.into_iter().take(OPENED).find_map(|incident| {
@@ -578,7 +579,11 @@ fn resources(saved: &Saved, at: SystemTime, now: SystemTime) -> Result<Value, St
     let detailed = || {
         let (history, devices) = saved.detail(SystemTime::UNIX_EPOCH, now).ok()?;
         let range = (ago - AROUND, ago + AROUND);
-        let processors = std::thread::available_parallelism().map_or(1, usize::from);
+        // This program may be allowed fewer of them than the computer has.
+        let processors = history.latest().map(|sample| sample.cpu.logical.len());
+        let processors = processors.filter(|count| *count > 0);
+        let processors = processors
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from));
         let source = "detailed history";
         recorded(
             source,

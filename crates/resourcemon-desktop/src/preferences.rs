@@ -61,6 +61,10 @@ use crate::{
 
 const SIZE: Vec2 = vec2(820.0, 768.0);
 
+pub fn id() -> ViewportId {
+    ViewportId::from_hash_of("preferences")
+}
+
 /// Under which Windows lists what starts at sign-in.
 #[cfg(windows)]
 pub const NAME: &str = "ResourceMon";
@@ -391,11 +395,10 @@ impl Preferences {
     ) -> Option<Closed> {
         self.notice = notice;
         let title = tr("ResourceMon Preferences");
-        let id = ViewportId::from_hash_of("preferences");
         self.receive_files(ctx);
         #[cfg(windows)]
         self.service.follow(ctx);
-        let closed = dialog::show(ctx, id, title, SIZE.into(), [560.0, 420.0], |ui| {
+        let closed = dialog::show(ctx, id(), title, SIZE.into(), [560.0, 420.0], |ui| {
             let mut closed = None;
             // A list or the pictures of the themes or gauges take the key first.
             let pictures = self.shows_pictures();
@@ -858,8 +861,7 @@ impl Preferences {
             let browse = tinted(ui, |ui| ui.button(tr("Browse…")));
             if browse.on_hover_text(tr("Choose a theme")).clicked() {
                 if self.gallery.is_some() {
-                    let front = egui::ViewportCommand::Focus;
-                    ui.ctx().send_viewport_cmd_to(Gallery::id(), front);
+                    dialog::raise(ui.ctx(), Gallery::id());
                 } else {
                     let apart = !looks_as_theme(draft);
                     let gallery =
@@ -1177,7 +1179,7 @@ impl Preferences {
         draft.change_theme(own);
     }
 
-    /// Takes over what was chosen in the menu of the dashboard, except what was changed here too.
+    /// Takes over what was chosen elsewhere, such as in the menu of the dashboard, except what was changed here too.
     pub fn follow(&mut self, before: &Settings, now: &Settings) {
         fn take<T: Clone + PartialEq>(draft: &mut T, before: &T, now: &T) {
             if draft == before {
@@ -1205,6 +1207,16 @@ impl Preferences {
         );
         take(&mut draft.gauges, &before.gauges, &now.gauges);
         take(
+            &mut draft.peak_minutes,
+            &before.peak_minutes,
+            &now.peak_minutes,
+        );
+        take(
+            &mut draft.monitoring.keep_spikes,
+            &before.monitoring.keep_spikes,
+            &now.monitoring.keep_spikes,
+        );
+        take(
             &mut draft.sync_gauges,
             &before.sync_gauges,
             &now.sync_gauges,
@@ -1227,7 +1239,7 @@ impl Preferences {
     /// Opens the pictures of the styles for one gauge or for all of them.
     fn browse_styles(&mut self, ctx: &Context, of: Option<Reading>, title: String, now: Gauges) {
         if self.styles.is_some() {
-            ctx.send_viewport_cmd_to(Styles::id(), egui::ViewportCommand::Focus);
+            dialog::raise(ctx, Styles::id());
         }
         if !self.styles.as_ref().is_some_and(|open| open.is_for(of)) {
             self.styles = Some(Styles::new(of, title, now));
@@ -1392,23 +1404,28 @@ impl Preferences {
         if let Some(at) = remove {
             self.draft.remove_gauge(at);
         }
-        let gauges = &mut self.draft.shown_gauges;
+        let drawn = self.draft.drawn(&devices);
         let others = Reading::all().filter(here);
-        let others = others.filter(|reading| rows.iter().all(|(_, shown)| shown != reading));
+        let others = others.filter(|reading| drawn.iter().all(|(shown, _)| shown != reading));
         let others: Vec<Reading> = others.collect();
         let about = tr("A reading that this computer does not tell stays a dash.");
-        ui.add_enabled_ui(gauges.len() < MAX_GAUGES && !others.is_empty(), |ui| {
+        let mut added = None;
+        let room = self.draft.shown_gauges.len() < MAX_GAUGES;
+        ui.add_enabled_ui(room && !others.is_empty(), |ui| {
             choice(ui, tr("Add a gauge"), about, |ui| {
                 select(ui, tr("Add a gauge"), tr("Choose…").into(), |ui| {
                     let others = others.into_iter().map(|one| (one.resource(), one));
                     fields::by_device(ui, &devices, others, |ui, reading| {
                         if ui.selectable_label(false, reading.name(&devices)).clicked() {
-                            gauges.push(ShownGauge::new(reading));
+                            added = Some(reading);
                         }
                     });
                 });
             });
         });
+        if let Some(reading) = added {
+            self.draft.add_gauge(&devices, reading);
+        }
         let first = SavedLayout::first(&self.draft.monitoring).gauges;
         let changed = GaugeLayout::of(&self.draft) != first;
         ui.add_space(8.0);
@@ -1883,11 +1900,16 @@ impl Preferences {
             .clicked()
                 && let Some((metric, _, limit, seconds)) = chosen
             {
-                monitoring.rules.push(Rule {
+                let rule = Rule {
                     on: true,
                     program: std::mem::take(&mut self.program).trim().into(),
                     ..Rule::new(*metric, *limit, *seconds)
-                });
+                };
+                // Saving keeps only one of them.
+                monitoring
+                    .rules
+                    .retain(|old| !resourcemon_monitor::settings::same(old, &rule));
+                monitoring.rules.push(rule);
             }
         });
     }

@@ -426,7 +426,11 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
     converted.memory = MemorySample {
         total: all.total_memory_bytes.unwrap_or(0),
         used: all.used_memory_bytes.unwrap_or(0),
-        available: all.available_memory_bytes.unwrap_or(0),
+        // Read apart from the others, so it can be missing alone.
+        available: all
+            .available_memory_bytes
+            .or_else(|| all.total_memory_bytes?.checked_sub(all.used_memory_bytes?))
+            .unwrap_or(0),
         committed: all.committed_bytes,
         commit_limit: all.commit_limit_bytes,
         paging: all.paging_reads_per_second,
@@ -436,7 +440,10 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
         compressed: all.compression_store_bytes,
         ..Default::default()
     };
+    // WinMon writes an empty name for what it did not watch.
+    let named = |name: Option<Arc<str>>| name.filter(|name| !name.is_empty());
     let disk = |id: Option<Arc<str>>, space: [Option<u64>; 2]| {
+        let id = named(id);
         Some(DiskSample {
             name: id.clone()?,
             id: id?,
@@ -472,7 +479,7 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
         temperature: all.secondary_disk_temperature_celsius,
         ..disk
     }));
-    converted.networks.extend(all.network_name.map(|id| {
+    converted.networks.extend(named(all.network_name).map(|id| {
         NetworkSample {
             id,
             receive: all.receive_bytes_per_second,
@@ -486,7 +493,7 @@ fn convert(sample: Sample, elapsed: f64) -> SystemSample {
         }
     }));
     let thermals = all.gpu_thermals.unwrap_or_default();
-    converted.gpus.extend(all.gpu_name.map(|name| {
+    converted.gpus.extend(named(all.gpu_name).map(|name| {
         let same = |one: &&Thermal| one.name.as_deref() == Some(&*name);
         let thermal = thermals.iter().find(same);
         GpuSample {
@@ -593,7 +600,7 @@ mod tests {
             "CpuPerformanceLimitPercent":87,"ThermalZones":[{"Name":"TZ00","Celsius":27.9,"Unchanging":false}],
             "UsedMemoryBytes":600,"DiskName":"C:","DiskResponseSeconds":0.004,"DiskTemperatureCelsius":57,
             "GpuName":"A GPU","GpuEngine":"3D","GpuThermals":[{"Name":"A GPU","TemperatureCelsius":41.6,"FanRpm":0,"WarningCelsius":83}],
-            "NetworkName":null}},"Network":null,"Stopped":[],
+            "SecondaryDiskName":"","NetworkName":""}},"Network":null,"Stopped":[],
         "Started":[{"ProcessId":7,"CreationTicks":9,"Name":"new","ImagePath":"C:\\x\\new.exe"}]}"#;
 
     fn incident(version: u32, clocks: &[i64]) -> Vec<u8> {
@@ -633,6 +640,8 @@ mod tests {
         assert_eq!(sample.cpu.is_limited(), Some(true));
         assert_eq!(&*sample.cpu.zones[0].name, "TZ00");
         assert!(sample.networks.is_empty());
+        assert_eq!(sample.disks.len(), 1);
+        assert_eq!(sample.memory.available, 400);
         let second = crate::format::utc(sample.time.unwrap());
         assert!(second.starts_with("2026-12-01T22:24:10"), "{second}");
         let app = |name: &str| {

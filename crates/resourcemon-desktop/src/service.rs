@@ -21,13 +21,16 @@ const READ_EVERY: Duration = Duration::from_secs(2);
 /// The service starts some minutes after Windows, and then can be asked for its version.
 const LOOK_EVERY: Duration = Duration::from_secs(120);
 
-/// Whether the service is of an older version than the app. It works then, but may not know everything.
-fn is_older(live: &Live) -> bool {
-    let version = live.version.as_deref().and_then(Version::parse);
-    version.is_none_or(|version| version < Version::current())
+/// The app offers to update a service that is older than this. Raise it only for a change that is worth asking an
+/// administrator for: see `docs/releasing.md`.
+const WORTH_ASKING: &str = "8.7.0";
+
+/// A version that is missing or cannot be read counts as older.
+fn is_older(version: Option<&str>, than: &str) -> bool {
+    version.and_then(Version::parse) < Version::parse(than)
 }
 
-/// Offers once, after an update of the app, to update the service too.
+/// Offers to update the service too, once for each [`WORTH_ASKING`].
 #[derive(Default)]
 pub struct Offer {
     look: Task<Option<Live>>,
@@ -50,7 +53,7 @@ impl Offer {
             return;
         }
         self.looked = Some(Instant::now());
-        if offered == env!("CARGO_PKG_VERSION") || beside().is_none() {
+        if !is_older(Some(offered), WORTH_ASKING) || beside().is_none() {
             self.done = true;
         } else {
             self.look.start(ctx, || Ok(read()));
@@ -59,7 +62,7 @@ impl Offer {
 
     fn found(&mut self, live: &Live) {
         self.done = true;
-        self.open = is_older(live);
+        self.open = is_older(live.version.as_deref(), WORTH_ASKING);
     }
 
     /// Returns whether the user has answered.
@@ -277,7 +280,7 @@ impl ServicePage {
         if let Some(live) = &status.live {
             let counted = live.traffic.as_ref().map(std::collections::HashMap::len);
             let mut facts = Vec::new();
-            if is_older(live) {
+            if is_older(live.version.as_deref(), env!("CARGO_PKG_VERSION")) {
                 facts.push(tr("From an older version of ResourceMon").to_owned());
             }
             facts.extend(counted.map(|count| tf!("Traffic of {count} processes counted", count)));
@@ -459,20 +462,19 @@ mod tests {
 
     #[test]
     fn an_older_service_is_offered_an_update_once() {
-        let live = |version: Option<&str>| Live {
-            version: version.map(Into::into),
-            ..Live::default()
-        };
         for (version, older) in [
             (None, true),
-            (Some("7.0.9"), true),
-            (Some(env!("CARGO_PKG_VERSION")), false),
+            (Some(""), true),
+            (Some("7.9.12"), true),
+            (Some("7.10.0"), false),
             (Some("99.0.0"), false),
         ] {
-            assert_eq!(is_older(&live(version)), older, "{version:?}");
+            assert_eq!(is_older(version, "7.10.0"), older, "{version:?}");
         }
+        // Otherwise an update would not help, and the app would ask at each start.
+        assert!(Version::parse(WORTH_ASKING).is_some_and(|version| version <= Version::current()));
         let mut offer = Offer::default();
-        offer.found(&live(None));
+        offer.found(&Live::default());
         let state = (offer, false);
         let mut ready = false;
         let mut harness = Harness::new_ui_state(

@@ -51,20 +51,30 @@ Mac copies up to 8.3.0 cannot install updates, and need one more download by han
 
 ## Each time
 
-1. Raise `version` in `Cargo.toml`, run `cargo check`, name the version in `README.md`, commit and push.
-2. Start the workflow "Packages" on `main`, and wait until each system is green.
-3. Download the result and try the installer over the older version, on a Mac the app:
+1. Raise `version` in `Cargo.toml`, run `cargo check`, and name the version in `README.md`.
+2. Look at what changed in the background service since the last release, here 8.7.0:
+
+   ```sh
+   git fetch --tags
+   git diff --stat v8.7.0 -- Cargo.lock crates ':!crates/resourcemon-desktop' ':!crates/resourcemon-cli' ':!crates/resourcemon-mcp'
+   ```
+
+   If its users should have that, set `WORTH_ASKING` in `crates/resourcemon-desktop/src/service.rs` to the new version: for a
+   security fix, wrong readings, lost history or a new choice in Preferences. The app then offers them the update, and Windows asks
+   an administrator. Otherwise leave it. Then commit and push.
+3. Start the workflow "Packages" on `main`, and wait until each system is green.
+4. Download the result and try the installer over the older version, on a Mac the app:
 
    ```sh
    gh run download <run> --name signed-packages --dir release
    ```
-4. Publish. From this moment, installed copies offer the version:
+5. Publish. From this moment, installed copies offer the version:
 
    ```sh
    gh release create v8.7.0 release/* --target <commit of the run> --title "ResourceMon 8.7.0" --notes-file notes.md
    ```
 
-5. For WinGet and Homebrew, write their files from the same packages, after the release is public:
+6. For WinGet and Homebrew, write their files from the same packages, after the release is public:
 
    ```sh
    packaging/manifests.sh 8.7.0 release target/manifests

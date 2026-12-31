@@ -50,6 +50,9 @@ has three services for them. The owner wants all three things, and ResourceMon m
 - The service is not updated by itself. It tells its version, and an app that is newer offers the update once. After "Not now",
   the installed one goes on working, and "Update or repair" in Preferences replaces it at any time. Both sides leave out what
   they do not know, so versions can differ. The first version of the pipe, which was never released, did not have this.
+- Since 31 December 2026 the app offers the update only if the service is older than the last version with a change worth asking an
+  administrator for, not after each release. [Each release](../releasing.md#each-time) decides that by hand. Preferences names
+  any older service.
 - Reading every two seconds takes about 0.8% of one processor and 12 MB on the test computer, instead of 0.4% and 11 MB for a
   reading every five seconds without the detail.
 - Sensors of the main board need code for each kind of monitoring chip. At first only the kind that most MSI boards have

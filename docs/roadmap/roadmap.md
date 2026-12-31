@@ -3,6 +3,11 @@
 **Goal, set by the owner on 24 December 2026:** parity with WinMon's app, command line and MCP server. ResourceMon is no
 longer a prototype. The [parity checklist](parity.md) shows each feature.
 
+## Fewer questions about the background service · 31 December 2026
+
+- **The app offers to update the service only for a change that is worth asking an administrator for**, not after each release.
+  [Each release](../releasing.md#each-time) decides that. See [ADR 0008](../adr/0008-background-service.md#consequences).
+
 ## Freezes come first · 31 December 2026
 
 Ten kept moments of a day of compiling had no freeze among them, and five were about paging.

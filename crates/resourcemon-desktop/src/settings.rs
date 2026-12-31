@@ -880,7 +880,7 @@ pub struct Settings {
     pub to_tray: bool,
     /// Looks for a new version once a day. Only a released build does.
     pub check_updates: bool,
-    /// The version of the app that already offered to update the background service.
+    /// The version of the app that last offered to update the background service.
     pub service_offered: String,
     /// Whether the user was told what is recorded, and chose. Before that, no programs of spikes are saved.
     pub recording_explained: bool,

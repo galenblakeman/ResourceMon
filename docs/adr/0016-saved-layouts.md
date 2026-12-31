@@ -16,6 +16,8 @@ The View menu has "Save layout…", "Apply layout", "Manage layouts…" and "Res
   its resources and time, what is closed, and the open list. The gauges keep the style that all of them had, "Sync gauges" and
   the styles of their own. Layouts saved before 30 December 2026 lack the first two and leave them as they are. The order
   and filters of lists, the devices and all that is measured are not in it, so a layout never changes what the app records.
+- **The log is in it**: whether it is open, how high and how wide. As high as the window, it shares the width of Ask AI, which
+  is not in a layout. Older layouts leave the log as it is.
 - **The theme is in it only with "Include the theme"**, which is off at first. Most layouts are about places, but one for games can
   want another look. The chart of the layout counts, not the one that the theme brings. A chart palette that was
   chosen apart from the theme stays, as with any change of theme.

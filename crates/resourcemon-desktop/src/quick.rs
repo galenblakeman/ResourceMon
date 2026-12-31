@@ -10,7 +10,7 @@ use resourcemon_monitor::reading::Reading;
 
 use crate::{
     app::{App, narrow_menu},
-    dashboard::arrange,
+    dashboard::arrange_beside,
     fields::by_device,
     finishes::Design,
     gallery::{Gallery, Outcome},
@@ -120,7 +120,8 @@ impl App {
         let placed = if before.compact {
             self.compact_arrangement(ui)
         } else {
-            arrange(&before, &self.devices, &design, area.size())
+            let taken = self.log_place.map_or(0.0, |log| log.of_strip);
+            arrange_beside(&before, &self.devices, &design, area.size(), taken)
         };
         let mut menu = Menu {
             design,

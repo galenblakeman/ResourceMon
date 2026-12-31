@@ -343,6 +343,44 @@ pub fn log(painter: &Painter, center: Pos2, color: Color32) {
     }
 }
 
+/// A window with the log at its right, down to `end` of 16.
+fn window_with_log(painter: &Painter, center: Pos2, color: Color32, end: f32) {
+    let window: &[(f32, f32)] = &[
+        (1.0, 2.0),
+        (15.0, 2.0),
+        (15.0, 14.0),
+        (1.0, 14.0),
+        (1.0, 2.0),
+    ];
+    lines(painter, center, color, &[window]);
+    let scale = 14.0 / 16.0;
+    let log = Rect::from_min_max(
+        center + vec2(1.0, -6.0) * scale,
+        center + vec2(7.0, end - 8.0) * scale,
+    );
+    painter.rect_filled(log, 0, color);
+}
+
+pub fn log_beside_gauges(painter: &Painter, center: Pos2, color: Color32) {
+    window_with_log(painter, center, color, 5.5);
+}
+
+pub fn log_beside_chart(painter: &Painter, center: Pos2, color: Color32) {
+    window_with_log(painter, center, color, 9.5);
+}
+
+pub fn log_beside_all(painter: &Painter, center: Pos2, color: Color32) {
+    window_with_log(painter, center, color, 14.0);
+}
+
+/// The signs of two events before their texts.
+pub fn events(painter: &Painter, center: Pos2, color: Color32) {
+    for y in [5.0, 11.0] {
+        let sign = &[(2.0, y + 1.5), (4.0, y - 1.5), (6.0, y + 1.5)];
+        lines(painter, center, color, &[sign, &[(8.5, y), (14.0, y)]]);
+    }
+}
+
 /// Three sliders.
 pub fn general(painter: &Painter, center: Pos2, color: Color32) {
     for (y, knob) in [(4.0, 10.0), (8.0, 5.0), (12.0, 11.0)] {

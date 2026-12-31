@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     app::App,
-    dashboard::{Arranged, arrange},
+    dashboard::{Arranged, arrange_beside},
     finishes::Design,
     lang::tr,
     resources::Devices,
@@ -255,7 +255,8 @@ struct Board<'a> {
 
 impl Board<'_> {
     fn arrange(&self, settings: &Settings) -> Arranged {
-        arrange(settings, self.devices, self.design, self.room)
+        let taken = self.placed.taken;
+        arrange_beside(settings, self.devices, self.design, self.room, taken)
     }
 
     /// The settings after a gauge was dropped. `None` if that changes nothing or there is no room for it.
@@ -617,6 +618,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dashboard::arrange;
 
     #[test]
     fn a_gauge_moves_within_its_group_to_another_and_to_a_new_row() {

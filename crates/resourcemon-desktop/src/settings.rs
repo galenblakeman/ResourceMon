@@ -529,6 +529,26 @@ impl GaugeSide {
     }
 }
 
+/// How high the log at the right is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LogHeight {
+    /// Beside the strip of gauges.
+    Gauges,
+    /// Beside the chart, and beside the gauges above it.
+    #[default]
+    Chart,
+    Window,
+}
+
+impl LogHeight {
+    pub const ALL: [(Self, &str); 3] = [
+        (Self::Gauges, mark("As high as the gauges")),
+        (Self::Chart, mark("As high as the chart")),
+        (Self::Window, mark("As high as the window")),
+    ];
+}
+
 /// The size of a gauge.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -873,8 +893,11 @@ pub struct Settings {
     #[serde(flatten)]
     pub monitoring: Monitoring,
     pub ask: Ask,
-    /// Whether the log is beside the dashboard while Ask AI is not.
+    /// Whether the log is open.
     pub log: bool,
+    pub log_height: LogHeight,
+    /// Its width beside the gauges or the chart. As high as the window, it has that of Ask AI.
+    pub log_width: f32,
     pub log_options: LogOptions,
     pub palettes: Vec<CustomPalette>,
     pub lists: ListChoices,
@@ -936,6 +959,8 @@ impl Default for Settings {
             monitoring: Monitoring::default(),
             ask: Ask::default(),
             log: false,
+            log_height: LogHeight::default(),
+            log_width: 400.0,
             log_options: LogOptions::default(),
             palettes: Vec::new(),
             lists: ListChoices::default(),
@@ -1302,6 +1327,12 @@ impl Settings {
         }
         layouts::sanitize(&mut self.layouts);
         self.log_options.sanitize();
+        self.log_width = if self.log_width.is_finite() {
+            self.log_width
+                .clamp(crate::ask::MIN_WIDTH, crate::ask::MAX_WIDTH)
+        } else {
+            defaults.log_width
+        };
         self.palettes.truncate(MAX_PALETTES);
         if self.custom().is_none() {
             self.custom_palette.clear();

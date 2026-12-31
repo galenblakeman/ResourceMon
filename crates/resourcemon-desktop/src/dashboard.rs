@@ -20,16 +20,17 @@ use resourcemon_monitor::reading::Reading;
 use crate::{
     activity::{Around, Event, Recorded, Tab},
     app::{ASK, App, LOG, PAUSE, SEARCH},
+    ask,
     captures::{Captures, Outcome},
     chart::{self, Chart, ChartKind},
     finishes::{Design, Frames},
-    format, gauges, instruments, pictures,
+    format, gauges, instruments, log, pictures,
     processes::AVERAGE_SECONDS,
     rail,
     resources::{Devices, Resource, Row},
     settings::{
-        GaugeSide, GaugeWidth, Gauges, HISTORY_MINUTES, MIN_WINDOW, PROCESS_TOP, Settings,
-        ShownGauge, Theme,
+        GaugeSide, GaugeWidth, Gauges, HISTORY_MINUTES, LogHeight, MIN_WINDOW, PROCESS_TOP,
+        Settings, ShownGauge, Theme,
     },
     theme::{self, DashboardControls, Palette},
     title,
@@ -79,6 +80,9 @@ const LEAST: [f32; 2] = [190.0, 200.0];
 
 /// Below this height only one of them is open at a time, as neither would be of use in its part.
 const BOTH: f32 = 360.0;
+
+/// The least width of the chart between gauges and the log. The lists keep the whole width below them.
+const NARROW: f32 = 420.0;
 
 impl App {
     /// Keys for the lists, which also bring them back when they are hidden.
@@ -130,7 +134,11 @@ impl App {
         let design = &palette.design;
         let mut whole = ui.available_rect_before_wrap();
         let room = whole.size();
-        let placed = arrange(&self.store.settings, &self.devices, design, room);
+        let log = self.log_place.filter(|log| log.height != LogHeight::Window);
+        let taken = log.map_or(0.0, |log| log.of_strip);
+        let settings = &self.store.settings;
+        let placed = arrange_beside(settings, &self.devices, design, room, taken);
+        let beside_gauges = log.filter(|log| log.height == LogHeight::Gauges);
         self.quick.shrunk = !placed.shrunk.is_empty();
         if !placed.across.is_empty() {
             whole.min.y = self.gauges_across(ui, whole, &placed);
@@ -158,8 +166,16 @@ impl App {
             gauges
         };
         let mut bands = false;
+        let mut top = None;
         if placed.side == GaugeSide::Top {
-            let gauges = strip(self, ui, rest);
+            let mut gauges = strip(self, ui, rest.with_max_x(rest.right() - taken));
+            top = Some(gauges.top());
+            if let Some(log) = beside_gauges {
+                let place =
+                    Rect::from_min_max(gauges.right_top(), pos2(rest.right(), gauges.bottom()));
+                self.log_in(ui, place, &log);
+                gauges.max.x = rest.right();
+            }
             rest.min.y = gauges.bottom();
             if let Some((colors, column)) = blocks {
                 let behind = palette.background;
@@ -173,11 +189,15 @@ impl App {
             rest.max.y -= self.strip_height(ui, &placed);
         }
         ui.scope_builder(UiBuilder::new().max_rect(rest), |ui| {
-            let beside = self.sections(ui, column, bands, whole, &placed);
+            let beside = self.sections(ui, column, bands, (whole, top), &placed);
             sides = beside.unwrap_or(sides);
         });
         if placed.side == GaugeSide::Bottom {
-            let gauges = strip(self, ui, below.with_min_y(rest.bottom()));
+            let place = below.with_min_y(rest.bottom());
+            let gauges = strip(self, ui, place.with_max_x(place.right() - taken));
+            if let Some(log) = beside_gauges {
+                self.log_in(ui, place.with_min_x(gauges.right()), &log);
+            }
             if let Some(([_, two, three, _], column)) = blocks {
                 let area =
                     Rect::from_x_y_ranges(column, gauges.top() + rail::GAP..=gauges.bottom());
@@ -254,6 +274,84 @@ impl App {
         (area, sides)
     }
 
+    /// The most width that a log of this height can have beside a dashboard in `room`, and whether the gauges give it.
+    /// `None` where it does not fit.
+    pub fn log_beside(&self, ui: &Ui, room: Vec2, height: LogHeight) -> Option<(f32, bool)> {
+        let settings = &self.store.settings;
+        let design = theme::palette(ui).design;
+        let placed = arrange(settings, &self.devices, &design, room);
+        let columns = placed.side.is_beside();
+        let strip = if placed.side == GaugeSide::Bottom {
+            self.strip_height(ui, &placed)
+        } else {
+            0.0
+        };
+        // As `sections` has it: in a low window, only the chart or the lists are open.
+        let open = !settings.chart_collapsed
+            && (settings.activity_collapsed || self.chart_first || room.y - strip >= BOTH);
+        let above = placed.side == GaugeSide::Top;
+        let of_gauges = match height {
+            LogHeight::Gauges if !columns => true,
+            LogHeight::Chart if above => true,
+            LogHeight::Chart if open => false,
+            _ => return None,
+        };
+        let window = Rect::from_min_size(egui::Pos2::ZERO, room);
+        let blocks = design.has_rail().then(|| rail::place(window, columns));
+        let blocks = blocks.flatten();
+        let blocks_wide = blocks.map_or(0.0, |(_, rest)| room.x - rest.width());
+        // Blocks need as much beside them as in the smallest window, and so does a strip of gauges.
+        let least = if of_gauges || blocks.is_some() {
+            MIN_WINDOW[0]
+        } else {
+            NARROW
+        };
+        let sides: f32 = placed.beside().iter().sum();
+        let widest = (room.x - sides - blocks_wide - least).min(ask::MAX_WIDTH);
+        (widest >= ask::MIN_WIDTH).then_some((widest, of_gauges))
+    }
+
+    /// Draws the log beside the gauges or the chart. Its left edge changes its width.
+    fn log_in(&mut self, ui: &mut Ui, area: Rect, place: &log::Place) {
+        let palette = theme::palette(ui);
+        let accent = self.accent(&palette);
+        let mut asked = None;
+        framed(ui, area, accent, |ui| {
+            let options = &self.store.settings.log_options;
+            asked = self.log.show(ui, &self.devices, options, place);
+        });
+        let id = egui::Id::unique("width of the log");
+        let handle = Rect::from_center_size(area.left_center(), vec2(8.0, area.height()));
+        let response = ui
+            .interact(handle, id, Sense::drag())
+            .on_hover_and_drag_cursor(CursorIcon::ResizeHorizontal);
+        response.widget_info(|| WidgetInfo::labeled(Role::Slider, true, tr("Resize the log")));
+        let mut wider = -response.drag_delta().x;
+        if response.has_focus() {
+            let filter = EventFilter {
+                horizontal_arrows: true,
+                ..Default::default()
+            };
+            ui.memory_mut(|memory| memory.set_focus_lock_filter(id, filter));
+            ui.input(|input| {
+                wider += 10.0 * input.num_presses(Key::ArrowLeft) as f32;
+                wider -= 10.0 * input.num_presses(Key::ArrowRight) as f32;
+            });
+        }
+        if wider != 0.0 {
+            // From what shows, not from a width that there was no room for.
+            let width = (place.width + wider).clamp(ask::MIN_WIDTH, place.widest);
+            self.store.settings.log_width = width;
+        }
+        let line = if response.hovered() || response.dragged() || response.has_focus() {
+            Stroke::new(2.0, palette.accent)
+        } else {
+            Stroke::new(1.0, palette.border)
+        };
+        ui.painter().vline(area.left(), area.y_range(), line);
+        self.log_asked(ui.ctx(), asked);
+    }
+
     /// The color of what is around the chart and the lists, which can be that of an alert.
     fn accent(&self, palette: &Palette) -> Color32 {
         let frames = palette.design.alert.is_some_and(|alert| alert.frames);
@@ -276,15 +374,16 @@ impl App {
 
     /// The chart and the lists. `column` is where their choices have a place on the left, if they have one, and `bands` is
     /// whether it begins below those of the gauges. Gauges beside the chart only are drawn here, at the sides of `whole`,
-    /// and their sides are returned.
+    /// and their sides are returned. A log beside the chart begins at `top`, that of the gauges above the chart.
     fn sections(
         &mut self,
         ui: &mut Ui,
         column: Option<egui::Rangef>,
         bands: bool,
-        whole: Rect,
+        (whole, top): (Rect, Option<f32>),
         placed: &Arranged,
     ) -> Option<[Rect; 2]> {
+        let log = self.log_place.filter(|log| log.height == LogHeight::Chart);
         let area = ui.available_rect_before_wrap();
         let accent = self.accent(&theme::palette(ui));
         // A tour points at both.
@@ -316,8 +415,19 @@ impl App {
             left = left.map(rail::below_band);
         }
         let mut sides = None;
+        let mut row = chart;
         if placed.of_chart.is_some() {
-            let row = Rect::from_x_y_ranges(whole.x_range(), chart.y_range());
+            row = Rect::from_x_y_ranges(whole.x_range(), chart.y_range());
+        }
+        let beside_chart = log.map(|log| {
+            let left = row.right() - log.width;
+            let from = pos2(left, top.unwrap_or(row.top()));
+            let place = Rect::from_min_max(from, row.right_bottom());
+            row.max.x = left;
+            chart.max.x = left;
+            (place, log)
+        });
+        if placed.of_chart.is_some() {
             let (rest, beside) = self.gauge_sides(ui, row, placed);
             (chart, sides) = (rest, Some(beside));
             // The blocks of the chart stay beside it, and those of the lists at the edge.
@@ -331,6 +441,9 @@ impl App {
         self.quick.areas.push(chart);
         framed(ui, chart, accent, |ui| self.chart(ui, left));
         framed(ui, activity, accent, |ui| self.activity(ui, below));
+        if let Some((place, log)) = beside_chart {
+            self.log_in(ui, place, &log);
+        }
         if squeezed {
             let settings = &mut self.store.settings;
             let hidden = if self.chart_first {
@@ -735,7 +848,7 @@ impl App {
         let (mut ask, asking) = (false, self.can_ask() && self.ask.open);
         let ask_key = ui.ctx().format_shortcut(&ASK);
         let (mut log, log_fits) = (false, self.log_fits);
-        let log_open = self.store.settings.log && log_fits && !asking;
+        let log_open = self.log_place.is_some();
         let log_key = ui.ctx().format_shortcut(&LOG);
         let settings = &mut self.store.settings;
         let resources: Vec<Resource> = self.devices.shown().collect();
@@ -1551,6 +1664,8 @@ pub struct Arranged {
     pub quantum_bank: bool,
     /// The height that the gauges need of the chart, if they are beside it only and not beside the lists.
     pub of_chart: Option<f32>,
+    /// What something beside a strip takes from its width.
+    pub taken: f32,
 }
 
 impl Arranged {
@@ -1596,6 +1711,17 @@ impl Arranged {
 /// Where the gauges are in `room`, which is that of the chart and the lists too. The place and the sizes of the user count
 /// as far as there is room for them.
 pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Vec2) -> Arranged {
+    arrange_beside(settings, devices, design, room, 0.0)
+}
+
+/// The same while a strip has to leave the width `taken` to the log.
+pub fn arrange_beside(
+    settings: &Settings,
+    devices: &Devices,
+    design: &Design,
+    room: Vec2,
+    taken: f32,
+) -> Arranged {
     let styles = settings.gauges(devices).into_iter();
     let styles: Vec<Gauges> = styles.map(|(_, style)| style.or(design.gauges)).collect();
     let margin = gauge_margin(design.frames);
@@ -1674,7 +1800,7 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
     }
     let blocks = design.has_rail() && !settings.compact;
     let blocks = blocks.then(|| rail::place(window, false)).flatten();
-    let width = blocks.map_or(room.x, |(_, rest)| rest.width());
+    let width = blocks.map_or(room.x, |(_, rest)| rest.width()) - taken;
     if settings.gauge_details {
         high += DETAILS;
     }
@@ -1704,6 +1830,7 @@ pub fn arrange(settings: &Settings, devices: &Devices, design: &Design, room: Ve
         rows,
         shrunk,
         own,
+        taken,
         ..Arranged::default()
     }
 }

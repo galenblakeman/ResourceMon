@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Places for the log, a mockup</title>
+<!-- Follows log-panel.html, whose place A was built. plan() has the rules; the rest only draws. The readings are made up. -->
+<style>
+  @font-face { font-family: ShareTech; src: url(../../crates/resourcemon-desktop/assets/fonts/ShareTechMono-Regular.ttf); }
+  * { box-sizing: border-box; min-width: 0; }
+  html { overflow-y: scroll; }
+  body { margin: 0; background: #e4e8ec; color: #1d2730; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header { background: #fff; border-bottom: 1px solid #c6cfd8; padding: 16px 20px; }
+  h1 { font-size: 20px; margin: 0 0 10px; }
+  p { margin: 0; color: #4b5a68; }
+  .choices { display: flex; flex-wrap: wrap; gap: 10px 22px; margin-top: 12px; }
+  .choices > div { max-width: 100%; }
+  h2 { font-size: 13px; margin: 0 0 4px; }
+  .set { display: flex; flex-wrap: wrap; gap: 4px; }
+  .set button, .card > button { font: inherit; color: inherit; background: #f1f4f7; border: 1px solid #c6cfd8; border-radius: 4px; padding: 3px 9px; min-height: 28px; cursor: pointer; }
+  .set button:hover, .card > button:hover { background: #e2e8ee; }
+  .set button[aria-pressed=true] { background: #1469b5; border-color: #1469b5; color: #fff; }
+  :focus-visible { outline: 2px solid #1469b5; outline-offset: 1px; }
+  #cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 20px; padding: 20px; align-items: start; }
+  #cards.one { grid-template-columns: minmax(0, 1fr); }
+  .card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
+  .card h3 { font-size: 16px; margin: 0; } .card p, .fit { grid-column: 1 / -1; } .card p { min-height: 42px; }
+  .card h3 span { font-size: 12px; font-weight: 600; border-radius: 4px; padding: 2px 7px; margin-left: 6px; vertical-align: 2px; white-space: nowrap; background: #1469b5; color: #fff; }
+  .card h3 .no { background: #8a3b12; }
+  .card .facts { min-height: 0; color: #1d2730; font-weight: 600; }
+
+  /* The window of the app */
+  .app { display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 13px/1.35 var(--font); box-shadow: 0 6px 24px #0004; overflow: hidden; }
+  .app .b { background: var(--raised); border: 1px solid var(--line); border-radius: var(--round); height: 28px; line-height: 26px; padding: 0 11px; white-space: nowrap; flex: none; }
+  .app .b.on { background: var(--text); color: var(--bg); }
+  .title { height: 34px; background: var(--chrome); display: flex; align-items: center; gap: 12px; padding: 0 12px; flex: none; }
+  .weak { color: var(--weak); }
+  .h { display: flex; flex: 1; min-height: 0; } .v { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .strip { display: grid; grid-template-columns: repeat(6, 1fr); flex: 1; }
+  .meter dl { margin: 0; height: 72px; flex: none; font-size: 12px; line-height: 24px; } .meter dl div { display: flex; justify-content: space-between; white-space: nowrap; overflow: hidden; border-top: 1px solid var(--line); } .meter dd { margin: 0; }
+  .col { width: 172px; flex: none; display: flex; flex-direction: column; border: solid var(--line); border-width: 0 1px; }
+  .meter { flex: 1; max-height: 270px; min-height: 0; padding: 5px 9px; background: var(--raised); border: solid var(--line); border-width: 0 1px 1px 0; text-align: center; overflow: hidden; display: flex; flex-direction: column; }
+  .meter > div { display: flex; justify-content: space-between; white-space: nowrap; } .meter svg { flex: 1; min-height: 0; width: 100%; max-height: 140px; }
+  .bar { height: 42px; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: var(--head); flex: none; overflow: hidden; }
+  .bar b { font-weight: 600; font-size: 15px; } .bar .end { margin-left: auto; display: flex; gap: 6px; }
+  .chart, .lists { display: flex; flex-direction: column; min-height: 0; } .lists { border-top: 1px solid var(--line); }
+  canvas { flex: 1; min-height: 0; width: 100%; display: block; }
+  .rows { flex: 1; min-height: 0; overflow: hidden; }
+  .rows div { display: grid; grid-template-columns: minmax(0, 1fr) 70px 90px 90px; height: 26px; line-height: 25px; padding: 0 10px; border-top: 1px solid var(--line); }
+  .rows span { text-align: right; } .rows span:first-child { text-align: left; }
+  .side { flex: none; border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--raised); }
+  .chat { flex: 1; overflow: hidden; padding: 10px; } .chat div { border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; margin-bottom: 10px; background: var(--bg); }
+  .question { margin: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; color: var(--weak); }
+
+  .log { display: flex; flex-direction: column; min-height: 0; background: var(--raised); outline: 2px solid var(--accent); outline-offset: -2px; }
+  /* Columns without room wrap out of sight, as the app leaves them out. */
+  .names, .line { display: flex; flex-wrap: wrap; overflow: hidden; padding: 0 10px; height: 20px; line-height: 20px; white-space: nowrap; }
+  .names span, .line > span { width: 42px; } .names span:first-child, .line > span:first-child { width: 62px; } .names span:nth-child(6), .line > span:nth-child(6) { width: 56px; }
+  .names { border-bottom: 1px solid var(--line); flex: none; }
+  .names span, .line span { text-align: right; } .names span:first-child, .line span:first-child, .told span { text-align: left; }
+  .lines { flex: 1; overflow: hidden auto; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; } .line { color: var(--weak); font-variant-numeric: tabular-nums; }
+  .line.told { display: grid; grid-template-columns: 62px 16px minmax(0, 1fr); color: var(--text); box-shadow: inset 3px 0 var(--mark); } .line.told > span { width: auto; overflow: hidden; text-overflow: ellipsis; }
+  .told time { color: var(--weak); } .told svg { margin-top: 5px; }
+  /* Beside the meters there is no height for a title, so its buttons are in the row of the names. */
+  .slim { display: flex; align-items: center; flex: none; height: 24px; border-bottom: 1px solid var(--line); background: var(--head); } .slim .names { flex: 1; border: 0; } .slim .b { height: 20px; line-height: 18px; padding: 0 7px; margin-right: 4px; font-size: 12px; }
+</style>
+<header>
+  <h1>Places for the log</h1>
+  <p>The log is always at the right. Choose a scenario to see its three heights in the same window. It has a colored border here so that it is easy to find, which the app would not draw.</p>
+  <div class="choices" id="choices"></div>
+</header>
+<main id="cards"></main>
+<script>
+const THEMES = {
+  dark: { name: 'Dark', bg: '#15191E', raised: '#20262D', chrome: '#30343B', head: '#252A31', text: '#EDF2F6', weak: '#B3BDC8', line: '#35404B', edge: '#5B6976', hover: '#2E3741', track: '#35404B', accent: '#73FF35', warn: '#FFB454', bad: '#FF7B72', font: '"Segoe UI", system-ui, sans-serif', round: '14px', colors: ['#73FF35', '#6B9FFF', '#FF773D', '#FFD044', '#C083E8', '#00F0C8'] },
+  porcelain: { name: 'Porcelain', bg: '#F5F2EB', raised: '#FFFEFA', chrome: '#E8E2D8', head: '#EEE9E0', text: '#242B31', weak: '#59636A', line: '#CCC5B9', edge: '#8F887C', hover: '#ECE7DC', track: '#D5D0C7', accent: '#365F85', warn: '#8A5200', bad: '#B3261E', font: '"Segoe UI", system-ui, sans-serif', round: '4px', colors: ['#006C96', '#6745A5', '#9E4810', '#776600', '#A02E62', '#08765C'] },
+  phosphor: { name: 'Phosphor', bg: '#031008', raised: '#06200F', chrome: '#031008', head: '#031008', text: '#B6FFC4', weak: '#38C265', line: '#125C2B', edge: '#27B553', hover: '#0B3319', track: '#125C2B', accent: '#3DFF74', warn: '#E8FFB0', bad: '#FFFFFF', font: 'ShareTech, Consolas, monospace', round: '0', colors: ['#B6FFC4', '#3DFF74', '#7DDC93', '#38C265', '#5FC27A', '#D8FFB0'] },
+};
+const NAMES = ['CPU', 'Memory', 'Disk (C:)', 'Disk (D:)', 'Network', 'GPU'];
+const SHORT = ['CPU', 'Mem', 'C:', 'D:', 'Net ↓', 'GPU'];
+const MORE = ['5.47 GHz · 64 °C', '100.3 / 125.6 GiB', '369 KB/s · 53 °C', '454 KB/s · 53 °C', '↑21 KB/s', '652 MHz · 41 °C'];
+const DETAILS = [[['Clock', '5.47 GHz'], ['Fan', '1,120 rpm'], ['Power', '64 W']], [['In use', '100.3 GiB'], ['Free', '25.3 GiB'], ['Commit', '118 GiB']], [['Read', '12 KB/s'], ['Write', '357 KB/s'], ['Free', '412 GiB']], [['Read', '0 KB/s'], ['Write', '454 KB/s'], ['Free', '1.2 TiB']], [['Down', '55 KB/s'], ['Up', '21 KB/s'], ['Peak', '1.2 MB/s']], [['Clock', '652 MHz'], ['Fan', '0 rpm'], ['Power', '31 W']]];
+const APPS = ['chrome.exe', 'Code.exe', 'cl.exe', 'rustc.exe', 'explorer.exe', 'Teams.exe', 'dwm.exe', 'MsMpEng.exe', 'SearchHost.exe', 'svchost.exe', 'Spotify.exe', 'steam.exe', 'pwsh.exe', 'OneDrive.exe', 'node.exe', 'git.exe'];
+const STEP = 2, PER_LINE = 5, SHOWN = 300;
+// What the app has to say, by the step in a loop of 150 steps. The color is a resource, or a kind of news.
+const TOLD = {
+  12: ['probe', 'warn', '1.1.1.1 did not answer'], 16: ['over', 4, '1.1.1.1 answers again after 8 s'],
+  52: ['high', 0, 'CPU above 90%: cl.exe 21%, rustc.exe 18%'], 57: ['rule', 'warn', 'Rule: CPU above 90% for 10 s'],
+  64: ['over', 0, 'CPU below 90% again after 24 s, highest 98%'], 65: ['saved', 'accent', 'Auto capture saved. Open'],
+  95: ['none', 'warn', 'GPU has no reading'], 105: ['over', 5, 'GPU has readings again after 20 s'],
+  124: ['bad', 'bad', 'Slow.exe stopped responding'],
+};
+
+
+let seed = 7;
+const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const samples = [], lines = [];
+const begin = new Date(2026, 11, 30, 19, 45, 0).getTime();
+const clock = at => new Date(begin + at * STEP * 1000).toTimeString().slice(0, 8);
+for (let at = 0; at < 290; at++) {
+  const loop = at % 150, build = loop >= 50 && loop < 64, copy = loop >= 80 && loop < 90;
+  const near = (middle, spread) => Math.max(0, middle + (random() - .5) * spread);
+  samples.push({ at, values: [
+    build ? near(94, 8) : near(9, 9), build ? near(81, 1) : near(78, .8), copy ? near(62, 20) : near(2, 4), copy ? near(48, 20) : near(.4, .8),
+    random() < .06 ? near(420, 300) : near(48, 40), loop >= 95 && loop < 105 ? null : near(3, 3)] });
+  if (TOLD[loop]) lines.push({ at, said: TOLD[loop] });
+  if (at % PER_LINE === PER_LINE - 1) {
+    const last = samples.slice(-PER_LINE);
+    lines.push({ at, values: NAMES.map((_, i) => { const known = last.map(one => one.values[i]).filter(value => value !== null); return known.length ? known.reduce((a, b) => a + b) / known.length : null; }) });
+  }
+}
+
+const PLACES = {
+  meters: ['1. Right of the meters', 'As high as the strip of meters. The chart and the lists keep the whole width.'],
+  chart: ['2. Right of the meters and the chart', 'Ends where the chart ends. The lists keep the whole width.'],
+  right: ['3. Full right', 'As high as the window. This is what the app does today.'],
+};
+// Each with the window, the meters, whether their details are open, and Ask AI.
+const SCENES = {
+  usual: ['Usual window', 1000, 860, 'top'],
+  wide: ['Wide', 1500, 860, 'top'],
+  details: ['Meter details open', 1200, 860, 'top', true],
+  bottom: ['Meters at the bottom', 1200, 860, 'bottom'],
+  left: ['Meters at the left', 1240, 860, 'left'],
+  both: ['Meters at both sides', 1400, 860, 'both'],
+  ask: ['With Ask AI', 1500, 860, 'top', false, true],
+  narrow: ['Too narrow', 800, 860, 'top'],
+};
+const CHOICES = {
+  scene: ['Scenario', Object.fromEntries(Object.entries(SCENES).map(([key, [name]]) => [key, name]))],
+  only: ['Lines', { all: 'All', events: 'Events only' }],
+  theme: ['Theme', Object.fromEntries(Object.entries(THEMES).map(([key, theme]) => [key, theme.name]))],
+};
+const state = { scene: 'usual', only: 'all', theme: 'dark', view: 'all' };
+
+// As in the app: the least width of the dashboard, a panel and a column of meters, and the heights.
+const DASH = 600, PANEL = 280, COLUMN = 172, TITLE = 34, STRIP = 106, OPEN = 72;
+// New here: the least width of a chart beside the log, whose lists keep the whole width.
+const NARROW = 420;
+
+/// Where everything goes for one place, and what became of the log.
+function plan(place, [, w, h, meters, details = false, asking = false]) {
+  // The columns at both sides are only as high as the chart. That at the left is as high as the window.
+  const columns = { left: 1, both: 2 }[meters] ?? 0;
+  // Without room for the columns, the meters are at the top.
+  const placed = room => columns && room < DASH + columns * COLUMN ? 'top' : meters;
+  const panel = Math.min(360, w - DASH);
+  if (panel < PANEL) return { w, h, meters: placed(w), details, asking, cover: asking, log: 'none', logged: 0, panel: 0, why: 'The window is too narrow for a log at the right, so the Log button is off, as today.' };
+  let log = place, why = '';
+  const room = asking || log === 'right' ? w - panel : w;
+  meters = placed(room);
+  const strip = meters === 'top' || meters === 'bottom';
+  const inner = room - (strip ? 0 : columns * COLUMN);
+  const spare = inner - (strip ? DASH : NARROW);
+  if (log !== 'right' && spare < PANEL) [log, why] = ['right', asking ? 'No room for both beside each other, so it is below Ask AI.' : 'No room beside the chart, so it is as high as the window.'];
+  if (log === 'right') meters = placed(w - panel);
+  if (log === 'right' && asking && !why) why = 'Shares the panel with Ask AI. Today, Ask AI covers it instead.';
+  if (log === 'chart' && meters === 'bottom') why = 'The lists are between the chart and the meters here, so it is beside the chart only.';
+  if (log === 'chart' && !strip) why = 'Beside the chart, as high as the chart. The lists keep their width.';
+  return { w, h, meters, details, asking, log, why, panel: asking || log === 'right' ? panel : 0, logged: Math.max(PANEL, Math.min(420, inner * .36, spare)) };
+}
+/// Without a strip of meters there is nothing to be at the right of.
+const places = scene => Object.keys(PLACES).filter(place => place !== 'meters' || ['top', 'bottom'].includes(scene[3]));
+
+const rate = value => value >= 1000 ? (value / 1000).toFixed(1) + ' M' : Math.round(value) + ' K';
+const show = (value, i) => value === null ? '–' : i === 4 ? rate(value) : `${Math.round(value)}%`;
+const color = which => typeof which === 'number' ? THEMES[state.theme].colors[which] : `var(--${which})`;
+const SHAPES = {
+  high: '<path d="M1 8 L5 2 L9 8Z" fill="currentColor"/>', rule: '<path d="M1 2 H9 L5 9Z" fill="none" stroke="currentColor" stroke-width="1.5"/>',
+  over: '<path d="M1 5 L4 8 L9 2" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  saved: '<rect x="1.5" y="1.5" width="7" height="7" fill="currentColor"/>', none: '<circle cx="5" cy="5" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5"/>',
+  probe: '<circle cx="5" cy="5" r="3.5" fill="currentColor"/>', bad: '<path d="M2 2 L8 8 M8 2 L2 8" stroke="currentColor" stroke-width="2"/>',
+};
+
+function lineOf(line) {
+  if (line.said) {
+    const [shape, which, text] = line.said;
+    return `<div class="line told" style="--mark:${color(which)}"><time>${clock(line.at)}</time><svg width="10" height="10" style="color:${color(which)}">${SHAPES[shape]}</svg><span>${text}</span></div>`;
+  }
+  return `<div class="line"><span>${clock(line.at)}</span>${line.values.map((one, i) => `<span${one >= 90 && i !== 4 ? ` style="color:${color(i)}"` : ''}>${show(one, i)}</span>`).join('')}</div>`;
+}
+const chosen = () => state.only === 'all' ? lines : lines.filter(line => line.said);
+const button = (name, on) => `<span class="b${on ? ' on' : ''}">${name}</span>`;
+const names = () => state.only === 'all' ? `<div class="names"><span class="weak">Time</span>${SHORT.map((name, i) => `<span style="color:${color(i)}">${name}</span>`).join('')}</div>` : '';
+const linesOf = (named = true) => `${named ? names() : ''}<div class="lines" tabindex="0" role="log" aria-label="Log">${chosen().map(lineOf).join('')}</div>`;
+const slimLog = width => `<div class="log" style="flex:0 0 ${width}px"><div class="slim">${names() || '<div class="names">Log</div>'}${button('Events', state.only === 'events')}${button('×')}</div>${linesOf(false)}</div>`;
+const logPanel = style => `<div class="log" style="${style}"><div class="bar"><b>Log</b><div class="end">${button('Events only', state.only === 'events')}${button('×')}</div></div>${linesOf()}</div>`;
+const askPanel = () => `<div class="v"><div class="bar"><b>Ask AI</b><div class="end">${button('New chat')}${button('×')}</div></div>
+  <div class="chat"><div><span class="weak">You</span><br>What was busy in the last 5 minutes?</div><div><span class="weak">Example answer</span><br>Mostly the processor, because of a build. It reached 98%, and the busiest programs then were cl.exe and rustc.exe.</div></div><div class="question">Ask a question</div></div>`;
+
+function meter(i, details) {
+  const value = samples.at(-1).values[i], part = i === 4 ? value / 500 : (value ?? 0) / 100;
+  const arc = 'M14 66 A46 46 0 0 1 106 66', stroke = 'fill="none" stroke-width="9" pathLength="100"';
+  return `<div class="meter"><div><span style="color:${color(i)}">${NAMES[i]}</span></div><svg viewBox="0 0 120 84" aria-hidden="true"><path d="${arc}" ${stroke} stroke="var(--track)"/><path d="${arc}" ${stroke} stroke="${color(i)}" stroke-dasharray="${part * 100} 200"/>
+    <text x="60" y="62" text-anchor="middle" font-size="19" fill="${color(i)}">${show(value, i)}</text><text x="60" y="80" text-anchor="middle" font-size="11" fill="var(--text)">${MORE[i]}</text></svg>${details ? `<dl>${DETAILS[i].map(([name, value]) => `<div><dt class="weak">${name}</dt><dd>${value}</dd></div>`).join('')}</dl>` : ''}</div>`;
+}
+const column = (from, to) => `<div class="col">${NAMES.map((_, i) => i).slice(from, to).map(i => meter(i)).join('')}</div>`;
+
+function windowOf({ w, h, log, meters, details, asking, cover, panel, logged }) {
+  const title = '<div class="title"><b>ResourceMon</b><span>File</span><span>View</span><span>Tools</span><span>Help</span></div>';
+  if (cover) return `${title}<div class="h">${askPanel()}</div>`;
+  const isStrip = meters === 'top' || meters === 'bottom', high = isStrip ? STRIP + (details ? OPEN : 0) : 0;
+  // The same share for the chart in all places, so that they can be compared.
+  const share = Math.round((h - TITLE - high) * .54);
+  const row = (height, ...parts) => `<div class="h" style="flex:0 0 ${height}px;border-bottom:1px solid var(--line)">${parts.join('')}</div>`;
+  const strip = `<div class="strip">${NAMES.map((_, i) => meter(i, details)).join('')}</div>`;
+  const chart = `<div class="chart" style="flex:1"><div class="bar"><b>Chart</b>${button('Overlay ▾')}<div class="end">${button('History')}${button('Log', log !== 'none')}${button('Ask AI', asking)}</div></div><canvas aria-label="Chart of the last 10 minutes"></canvas></div>`;
+  const lists = `<div class="lists" style="flex:1"><div class="bar">${['Processes', 'Services', 'Connections'].map((name, i) => button(name, !i)).join('')}</div><div class="rows"><div class="weak"><span>Name</span><span>CPU</span><span>Memory</span><span>Disk</span></div>${[...APPS, ...APPS].map((name, i) => `<div><span>${name}</span><span>${(9 / (i + 2)).toFixed(1)}%</span><span>${Math.round(1900 / (i + 1))} MiB</span><span>${i % 3 ? 0 : 12} KB/s</span></div>`).join('')}</div></div>`;
+  const beside = logPanel(`flex:0 0 ${logged}px`), slim = log === 'meters' ? slimLog(logged) : '', tall = log === 'chart' ? beside : '';
+  const dash = {
+    top: () => log === 'chart' ? row(high + share, `<div class="v">${row(high, strip)}${chart}</div>`, beside) + lists : row(high, strip, slim) + row(share, chart) + lists,
+    bottom: () => row(share, chart, tall) + lists + row(high, strip, slim),
+    left: () => `<div class="h">${column(0, 6)}<div class="v">${row(share, chart, tall)}${lists}</div></div>`,
+    both: () => row(share, column(0, 3), chart, column(3, 6), tall) + lists,
+  }[meters]();
+  const side = panel ? `<div class="side" style="width:${panel}px">${asking ? askPanel() : ''}${log === 'right' ? logPanel(asking ? 'flex:0 0 42%' : 'flex:1') : ''}</div>` : '';
+  return `${title}<div class="h"><div class="v">${dash}</div>${side}</div>`;
+}
+
+function drawChart(canvas) {
+  const theme = THEMES[state.theme], w = canvas.clientWidth, h = canvas.clientHeight, dense = devicePixelRatio || 1;
+  canvas.width = w * dense; canvas.height = h * dense;
+  const pen = canvas.getContext('2d');
+  pen.scale(dense, dense);
+  pen.font = '11px "Segoe UI", sans-serif';
+  const left = 40, right = w - 10, top = 12, bottom = h - 22, newest = samples.at(-1).at;
+  const x = at => right - (newest - at) / (SHOWN - 1) * (right - left), y = value => bottom - value / 100 * (bottom - top);
+  for (const level of [0, 25, 50, 75, 100]) {
+    pen.strokeStyle = theme.line; pen.beginPath(); pen.moveTo(left, y(level)); pen.lineTo(right, y(level)); pen.stroke();
+    pen.fillStyle = theme.weak; pen.textAlign = 'right'; pen.fillText(level + '%', left - 6, y(level) + 4);
+  }
+  pen.textAlign = 'left'; pen.fillText('10 min ago', left, h - 6);
+  NAMES.forEach((_, i) => {
+    pen.strokeStyle = theme.colors[i]; pen.lineWidth = 1.4; pen.beginPath();
+    let gap = true;
+    for (const one of samples) {
+      if (one.values[i] === null) { gap = true; continue; }
+      const point = [x(one.at), y(Math.min(100, i === 4 ? one.values[i] / 6 : one.values[i]))];
+      gap ? pen.moveTo(...point) : pen.lineTo(...point);
+      gap = false;
+    }
+    pen.stroke();
+  });
+}
+
+const cards = document.getElementById('cards'), choices = document.getElementById('choices');
+function draw() {
+  const theme = THEMES[state.theme], scene = SCENES[state.scene];
+  const shown = places(scene).filter(place => ['all', place].includes(state.view));
+  cards.className = state.view === 'all' ? '' : 'one';
+  cards.innerHTML = shown.map(place => {
+    const it = plan(place, scene), [name, text] = PLACES[place];
+    const mark = it.log !== place ? `<span class="no">${it.log === 'none' ? 'Not shown' : 'No room'}</span>` : '';
+    return `<article class="card" data-place="${place}"><h3>${name}${mark}</h3><button data-view="${state.view === 'all' ? place : 'all'}">${state.view === 'all' ? 'Enlarge' : 'All places'}</button>
+      <p>${it.why || text}</p><p class="facts"></p><div class="fit"><div class="app" style="width:${it.w}px;height:${it.h}px">${windowOf(it)}</div></div></article>`;
+  }).join('');
+  for (const card of cards.children) {
+    const app = card.querySelector('.app'), one = part => card.querySelector(part);
+    for (const key of ['bg', 'raised', 'chrome', 'head', 'text', 'weak', 'line', 'edge', 'track', 'accent', 'warn', 'bad', 'font', 'round']) app.style.setProperty('--' + key, theme[key]);
+    // Counted in what was drawn, before it is made smaller.
+    const canvas = one('canvas'), log = one('.lines'), rows = one('.rows');
+    const facts = [canvas && `Chart ${canvas.clientWidth} × ${canvas.clientHeight}`, log ? `${Math.floor(log.clientHeight / 20)} log lines` : 'no log', rows ? `${Math.floor(rows.clientHeight / 26) - 1} processes` : 'no processes'];
+    one('.facts').textContent = facts.filter(Boolean).join(' · ');
+    if (canvas) drawChart(canvas);
+    app.style.zoom = Math.min(1, one('.fit').clientWidth / app.clientWidth);
+    if (log) log.scrollTop = log.scrollHeight;
+  }
+}
+function controls() {
+  choices.innerHTML = Object.entries(CHOICES).map(([key, [name, all]]) => `<div><h2>${name}</h2><div class="set">${Object.entries(all).map(([value, name]) => `<button data-key="${key}" data-value="${value}" aria-pressed="${state[key] === value}">${name}</button>`).join('')}</div></div>`).join('');
+}
+choices.onclick = event => {
+  const { key, value } = event.target.dataset;
+  if (!key) return;
+  state[key] = value;
+  // The place that was enlarged may not be in it.
+  if (key === 'scene' && !places(SCENES[value]).includes(state.view)) state.view = 'all';
+  controls(); draw();
+  choices.querySelector(`[data-value="${value}"][data-key="${key}"]`).focus();
+};
+cards.onclick = event => {
+  const view = event.target.dataset.view;
+  if (!view) return;
+  state.view = view; draw();
+  cards.querySelector('[data-view]').focus();
+};
+
+// The rules, for many windows: what is drawn stays inside, and the chart and the log keep a size that is of use.
+if (location.hash === '#check') {
+  // Borders are whole pixels of the smaller picture, so a meter of 100 points can measure 97.
+  let wrong = 0, seen = 0;
+  for (const w of [600, 700, 879, 880, 900, 1000, 1200, 1239, 1240, 1400, 1500, 1900]) for (const h of [640, 860, 1200]) for (const meters of ['top', 'bottom', 'left', 'both']) for (const details of [false, true]) for (const asking of [false, true]) {
+    SCENES.check = ['Check', w, h, meters, details, asking]; state.scene = 'check'; draw();
+    for (const card of cards.children) {
+      const app = card.querySelector('.app'), canvas = card.querySelector('canvas'), log = card.querySelector('.lines'), one = card.querySelector('.meter');
+      const bad = app.scrollWidth > app.clientWidth || app.scrollHeight > app.clientHeight || canvas && (canvas.clientWidth < 400 || canvas.clientHeight < 100 || one.clientWidth < 95) || log && log.clientHeight < 78;
+      seen++;
+      if (bad) { wrong++; console.error(w, h, meters, details, asking, card.dataset.place, canvas?.clientWidth, canvas?.clientHeight, log?.clientHeight, app.scrollWidth, app.scrollHeight); }
+    }
+  }
+  document.title = `${wrong} wrong of ${seen}`;
+  delete SCENES.check; state.scene = 'usual';
+}
+// For pictures and links: #scene=both&view=chart&theme=phosphor
+const given = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+for (const key of Object.keys(CHOICES)) if (CHOICES[key][1][given[key]]) state[key] = given[key];
+if (places(SCENES[state.scene]).includes(given.view)) state.view = given.view;
+controls(); draw();
+addEventListener('resize', draw);
+</script>
+</html>

@@ -637,6 +637,7 @@ pub fn usage(
     programs.sort_by(|a, b| order(b.1).total_cmp(&order(a.1)).then_with(|| a.0.cmp(b.0)));
     let page = asked.page;
     let shown = programs.iter().skip(page.offset).take(page.limit);
+    let gib = |bytes: Option<f64>| gibibytes(bytes.map(|bytes| bytes as u64));
     let shown = shown.map(|(program, used)| {
         let running = processes.map(|processes| {
             let same = processes.iter().filter(|process| process.name == **program);
@@ -647,9 +648,12 @@ pub fn usage(
             "cpu_seconds": number(used.cpu),
             "cpu_share_percent": number(totals.share(used)),
             "io_bytes": number(used.io.map(f64::round)),
+            "io_gib": gib(used.io),
             "received_bytes": number(used.received.map(f64::round)),
+            "received_gib": gib(used.received),
             "sent_bytes": number(used.sent.map(f64::round)),
-            "received_and_sent_gib": gibibytes(used.network().map(|bytes| bytes as u64)),
+            "sent_gib": gib(used.sent),
+            "received_and_sent_gib": gib(used.network()),
             "gpu_seconds": number(used.gpu),
             "processes": used.processes,
             "running": running,
@@ -2258,7 +2262,7 @@ mod tests {
     fn usage_is_sorted_and_adds_up() {
         let used = |cpu, last| Used {
             cpu: Some(cpu),
-            io: Some(5.4),
+            io: Some(21_600_000_000.0),
             gpu: None,
             processes: 2,
             last,
@@ -2289,6 +2293,10 @@ mod tests {
         assert_eq!(
             (&first["gpu_seconds"], &first["running"]),
             (&Value::Null, &json!(0))
+        );
+        assert_eq!(
+            (&first["io_gib"], &first["received_gib"], &first["sent_gib"]),
+            (&json!(20.117), &Value::Null, &Value::Null)
         );
         assert_eq!(
             (&value["unattributed_cpu_seconds"], &value["next_offset"]),

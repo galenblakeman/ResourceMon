@@ -363,21 +363,8 @@ impl AskPanel {
             }
             _ => self.chat.retold(room, data == Data::Auto),
         };
-        // Not in the instructions, which must stay as they are.
-        let local = format::with_offset(&format::utc(now)).unwrap_or_default();
-        let text = match (!provider.is_cloud() && data != Data::Off)
-            .then(|| evidence.local_summary())
-            .flatten()
-        {
-            Some(summary) => {
-                let summary = super::talk::local_times(&summary);
-                format!(
-                    "[Local time {local}]\n[Earlier measurement evidence: {summary}]\n\n{question}"
-                )
-            }
-            None => format!("[Local time {local}]\n\n{question}"),
-        };
-        messages.push(json!({ "role": "user", "content": text }));
+        let known = (!provider.is_cloud() && data != Data::Off).then_some(&evidence);
+        messages.push(super::talk::asked(&question, now, known));
         if self.chat.turns.is_empty() && self.before.is_none() {
             self.chat = Chat::new();
         }

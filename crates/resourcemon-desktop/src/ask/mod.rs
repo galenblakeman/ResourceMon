@@ -4,6 +4,8 @@
 mod chats;
 mod diagnostics;
 mod direct;
+#[cfg(test)]
+mod eval;
 mod evidence;
 mod keys;
 mod local;

@@ -1,397 +1,103 @@
-//! A small tool menu for local models and the checks that precede a read.
+//! The tools as local models get them, and the checks that precede a read.
 
 use resourcemon_monitor::measures::{self, MEASURES};
 use serde_json::{Value, json};
 
-use super::{
-    provider::Call,
-    talk::{DESKTOP_CONTEXT, INVESTIGATION_PEAK, PREVIOUS_MEASUREMENT, RECORD},
-    tools::Tool,
-};
+use super::{provider::Call, tools::Tool};
 
-const SNAPSHOT: &str = "get_system_snapshot";
 const RECENT: &str = "get_performance_history";
 const SUMMARY: &str = "get_resource_trend_summary";
 const TRENDS: &str = "get_resource_trends";
 const NETWORK: &str = "get_network_reliability";
-const RECORDER: &str = "get_recorder_status";
+const USAGE: &str = "get_usage_history";
 const PROPOSE: &str = "propose_capture_rule";
 
-const GENERAL: &[&str] = &[
-    SNAPSHOT,
-    "get_hardware_info",
-    "list_processes",
-    "get_process_details",
-    "get_usage_history",
-    "list_crashes",
-    "diagnose_system",
-    RECENT,
-    SUMMARY,
-    TRENDS,
-    "get_history_sample",
-    "compare_recent_performance",
-    "get_port_owner",
-    "get_network_connections",
-    "list_services",
-    "get_startup_apps",
-    "list_incident_bundles",
-    "read_incident_bundle",
-    DESKTOP_CONTEXT,
-    INVESTIGATION_PEAK,
-    PREVIOUS_MEASUREMENT,
-    RECORD,
-    PROPOSE,
+/// Left out for local models: they can answer the same with another tool, or are rarely asked for this.
+const LEFT_OUT: [&str; 5] = [
+    "compare_around_moment",
+    "compare_incident_bundles",
+    "get_detailed_history",
+    "get_incident_watch_status",
+    "get_usage",
 ];
+/// Arguments that a short answer does not need.
+const ADVANCED: [&str; 6] = [
+    "offset",
+    "start_token",
+    "before_utc",
+    "include_workers",
+    "include_windows_tasks",
+    "hours",
+];
+const METRICS: &str = "cpu_percent, cpu_temperature_celsius, cpu_limited_percent, memory_used_percent, \
+    memory_committed_percent, memory_paging_reads_per_second, gpu_percent, gpu_temperature_celsius, gpu_hot_percent, \
+    disk_active_percent, disk_read_bytes_per_second, disk_write_bytes_per_second, disk_response_milliseconds, \
+    disk_temperature_celsius, secondary_disk_active_percent and so on for the second disk, network_receive_bytes_per_second \
+    and network_send_bytes_per_second. For a named drive ask for the disk_ and the \
+    secondary_disk_ metric, and use the one whose peak_device is that drive";
 
-pub(super) struct Menu {
-    names: Vec<&'static str>,
+/// What a question says about the time that it is about. Every question gets the same tools, whatever its words and
+/// language: a list of words once hid the right tool from every fourth question. It also stays in the model's cache.
+pub(super) struct Local {
     seconds: Option<u32>,
 }
 
-impl Menu {
+impl Local {
     pub(super) fn new(question: &str) -> Self {
-        let question = question.to_ascii_lowercase();
-        let q = question.trim().trim_end_matches(['?', '.', '!']);
-        let has = |words: &[&str]| words.iter().any(|word| q.contains(word));
-        let seconds = relative_seconds(q);
-        let mut names = Vec::new();
-        if has(&[
-            "stand for",
-            "what is the difference between",
-            "what's the difference between",
-            "in general",
-            "what does the term",
-        ]) && !has(&[
-            " my ",
-            " this computer",
-            " right now",
-            " currently",
-            " on my ",
-        ]) {
-            return Self {
-                names,
-                seconds: None,
-            };
+        Self {
+            seconds: relative_seconds(&question.to_ascii_lowercase()),
         }
-
-        let historical = seconds.is_some()
-            || has(&[
-                "yesterday",
-                " today",
-                "this week",
-                " days ago",
-                " hours ago",
-                "historical",
-                "past ",
-                " last hour",
-                " last day",
-                "that spike",
-                "that peak",
-                "at that time",
-                " over the ",
-            ]);
-        let recorder = has(&[
-            "recorded data",
-            "background recorder",
-            "been collecting history",
-            "history being kept",
-            "how far back",
-        ]) || (has(&["exact", "sample"])
-            && has(&[" days ago", " weeks ago", " months ago"]));
-        let network_probes = has(&[
-            "packet loss",
-            "pings",
-            "ping ",
-            "jitter",
-            "latency probe",
-            "connection been stable",
-            "rubber-band",
-            "call kept cutting",
-            "network reliability",
-        ]);
-        let system_events = has(&[
-            "event log",
-            "system log",
-            "windows update",
-            "restart on its own",
-            "shut down unexpectedly",
-            "computer crash",
-            "display driver reset",
-            "service stopped unexpectedly",
-            "low virtual memory",
-            "firmware been limiting",
-        ]);
-        let app_crashes = has(&[
-            "crash",
-            "quit on me",
-            "falling over",
-            "failing",
-            "hang",
-            "module is at fault",
-        ]);
-        let diagnosis = has(&[
-            "slow",
-            "stutter",
-            "crawled",
-            "froze",
-            "what stands out",
-            "rubber-band",
-            "cutting out",
-        ]);
-        let history_metrics = has(&[
-            "cpu",
-            "processor",
-            "gpu",
-            "graphics card",
-            "memory",
-            "ram",
-            "disk",
-            "drive",
-            "download",
-            "upload",
-            "temperature",
-            "paging",
-            "commit limit",
-            "chart",
-        ]);
-        let app_usage = has(&[
-            "processor time",
-            "cpu time",
-            "gpu time",
-            "bandwidth",
-            "megabytes",
-            "cpu busy this week",
-            "most over the last",
-            "what did i use",
-            "which program got the most",
-        ]);
-        let process = has(&[
-            "process",
-            "running",
-            "threads",
-            "handle count",
-            "app ",
-            ".exe",
-            "signed",
-            "publisher",
-            "ports",
-            "rendering",
-            "by itself",
-            "eating all",
-            "biggest users",
-        ]);
-        let ports = has(&["port ", " ports", "tcp connections", "listening on"]);
-        let signature = has(&[
-            "signed",
-            "publisher",
-            "published",
-            "trust the",
-            "digital signature",
-        ]);
-        let services = has(&["service", "spooler"]);
-        let sampling = has(&[
-            "watch the system",
-            "collect live",
-            "keep an eye",
-            "take fresh measurements",
-            "observe process",
-            "watch it for",
-            "measure for",
-        ]);
-        let capture = has(&[
-            "capture rule",
-            "automatic capture",
-            "captures i've",
-            "capture by itself",
-        ]);
-        let hardware = has(&[
-            "motherboard",
-            "list the drives fitted",
-            "built around",
-            "installed",
-            "hardware",
-            "free space",
-        ]);
-        let desktop = has(&[
-            "currently selected",
-            "selected process",
-            "in processes",
-            "this app's pid",
-            "winmon's pid",
-        ]);
-        let saved_peak = has(&[
-            "that peak",
-            "that spike",
-            "exact timestamp",
-            "that historical sample",
-            "same sample",
-        ]);
-        let previous = has(&[
-            "previous measurement",
-            "what changed",
-            "compare the last",
-            "previous five",
-        ]);
-        let snapshot = has(&[
-            "whole machine",
-            "overall numbers",
-            "refresh the",
-            "current",
-            "right now",
-            "commit limit",
-            "processor is in use",
-            "short on memory",
-            "system-wide",
-            "shared gpu memory",
-            "dedicated video memory",
-            "at 100%",
-            "fans are loud",
-            "health",
-            "free space",
-            "do i have room",
-        ]);
-
-        if recorder {
-            names.push(RECORDER);
-        }
-        if history_metrics && historical && !app_usage && !recorder && !saved_peak {
-            if seconds.is_some_and(|s| s <= 900) {
-                names.push(RECENT);
-            } else {
-                names.push(SUMMARY);
-                if has(&[
-                    "chart",
-                    "plot",
-                    "over time",
-                    "come first",
-                    "when was",
-                    "at what point",
-                ]) {
-                    names.push(TRENDS);
-                }
-            }
-        }
-        if diagnosis {
-            names.push("diagnose_system");
-        }
-        if network_probes {
-            names.push(NETWORK);
-        }
-        if system_events {
-            names.push("get_system_events");
-        }
-        if app_crashes {
-            names.push("list_crashes");
-        }
-        if app_usage {
-            names.push("get_usage_history");
-            if !historical {
-                names.push("get_usage");
-            }
-        }
-        if process
-            || sampling
-            || app_usage
-            || has(&["saturating", "uploading", "which app", "who used"])
-        {
-            names.extend(["list_processes", "get_process_details"]);
-        }
-        if ports {
-            let specific_port = q.split_whitespace().any(|word| word.parse::<u16>().is_ok());
-            names.push(if specific_port {
-                "get_port_owner"
-            } else {
-                "get_network_connections"
-            });
-        }
-        if signature {
-            names.push("get_process_signature");
-        }
-        if services {
-            names.push("list_services");
-        }
-        if sampling {
-            names.push("sample_performance");
-        }
-        if capture {
-            names.push("get_capture_rules");
-        }
-        if has(&["when does", "how far back", "how much history is retained"]) && capture {
-            names.push(RECORDER);
-        }
-        if has(&[
-            "start on login",
-            "start-up",
-            "startup",
-            "sign-in",
-            "signs in",
-            "set to launch",
-            "log in",
-        ]) {
-            names.push("get_startup_apps");
-        }
-        if hardware {
-            names.push("get_hardware_info");
-        }
-        if desktop {
-            names.push(DESKTOP_CONTEXT);
-        }
-        if saved_peak {
-            names.extend([INVESTIGATION_PEAK, "get_history_sample"]);
-        }
-        if previous {
-            names.extend([PREVIOUS_MEASUREMENT, "compare_recent_performance"]);
-        }
-        if snapshot && (!historical || system_events || saved_peak) {
-            names.push(SNAPSHOT);
-        }
-        if has(&[
-            "record an incident",
-            "save an incident",
-            "record a capture",
-            "start a capture",
-        ]) {
-            names.push(RECORD);
-        }
-        if has(&[
-            "draft a rule",
-            "set a capture rule",
-            "add a capture rule",
-            "create a rule",
-        ]) {
-            names.push(PROPOSE);
-        }
-        if names.is_empty() {
-            names.extend(GENERAL);
-        }
-        Self { names, seconds }
     }
+}
 
-    pub(super) fn tools(&self, all: Vec<Tool>) -> Vec<Tool> {
-        all.into_iter().filter(|tool| self.names.contains(&tool.name.as_str())).map(|mut tool| {
-            match tool.name.as_str() {
-                SUMMARY | TRENDS | NETWORK => {
-                    if let Some(fields) = tool.schema["properties"].as_object_mut() {
-                        fields.remove("hours");
-                    }
-                    tool.description.push_str(" Use minutes for the lookback: 60 minutes is one hour.");
-                }
-                RECENT => tool.description.push_str(" Uses seconds, up to 900. For longer requests use the minute trend tools."),
-                _ => {}
+/// The tools for local models, in fewer words.
+pub(super) fn slim(mut tools: Vec<Tool>) -> Vec<Tool> {
+    tools.retain(|tool| !LEFT_OUT.contains(&tool.name.as_str()));
+    for tool in &mut tools {
+        shorten(&mut tool.schema);
+        let Some(fields) = tool.schema["properties"].as_object_mut() else {
+            continue;
+        };
+        // Only this one reads whole hours. The others take minutes too.
+        fields.retain(|name, _| {
+            !ADVANCED.contains(&name.as_str()) || (name == "hours" && tool.name == USAGE)
+        });
+        // Capture rules have their own names.
+        if tool.name == SUMMARY {
+            fields["metrics"]["description"] = json!(METRICS);
+        } else if tool.name != PROPOSE
+            && let Some(metric) = fields.get_mut("metric")
+        {
+            metric["description"] = json!(format!("As in {SUMMARY}"));
+        }
+    }
+    tools
+}
+
+/// Takes out what only a program needs to know.
+fn shorten(schema: &mut Value) {
+    match schema {
+        Value::Object(fields) => {
+            fields.retain(|name, value| {
+                let notes = [
+                    "$schema",
+                    "additionalProperties",
+                    "format",
+                    "minimum",
+                    "title",
+                ];
+                let is_note = notes.contains(&name.as_str());
+                !is_note || value.is_object()
+            });
+            let kinds = fields.get("type").and_then(Value::as_array);
+            let kind = kinds.and_then(|kinds| kinds.iter().find(|kind| *kind != "null"));
+            if let Some(kind) = kind.cloned() {
+                fields.insert("type".into(), kind);
             }
-            if let Some(fields) = tool.schema["properties"].as_object_mut() {
-                let hint = "Use an exact metric key: cpu_percent, cpu_temperature_celsius, memory_used_percent, memory_committed_percent, memory_paging_reads_per_second, gpu_percent, gpu_temperature_celsius, gpu_hot_percent, cpu_limited_percent, disk_active_percent, disk_temperature_celsius, disk_read_bytes_per_second, disk_write_bytes_per_second, secondary_disk_active_percent, secondary_disk_temperature_celsius, secondary_disk_read_bytes_per_second, secondary_disk_response_milliseconds, network_receive_bytes_per_second or network_send_bytes_per_second.";
-                for key in ["metric", "metrics"] {
-                    if let Some(field) = fields.get_mut(key) {
-                        // Capture-rule metrics have their own names and units.
-                        if tool.name != PROPOSE {
-                            field["description"] = json!(hint);
-                        }
-                    }
-                }
-            }
-            tool
-        }).collect()
+            fields.values_mut().for_each(shorten);
+        }
+        Value::Array(list) => list.iter_mut().for_each(shorten),
+        _ => {}
     }
 }
 
@@ -403,9 +109,13 @@ fn relative_seconds(question: &str) -> Option<u32> {
     let [(_, tail)] = tail.as_slice() else {
         return None;
     };
-    if tail.contains("last ") || tail.contains("past ") || tail.contains("previous ") {
+    if ["last ", "past ", "previous ", "before"]
+        .iter()
+        .any(|word| tail.contains(word))
+    {
         return None;
     }
+    let tail = tail.split([',', '?', '.', ';']).next()?;
     super::direct::duration(tail)
 }
 
@@ -414,7 +124,7 @@ fn relative_seconds(question: &str) -> Option<u32> {
 pub(super) fn validate(
     call: &mut Call,
     offered: &[Tool],
-    menu: Option<&Menu>,
+    local: Option<&Local>,
 ) -> Result<(), String> {
     let tool = offered
         .iter()
@@ -425,16 +135,17 @@ pub(super) fn validate(
         .as_mut()
         .and_then(Value::as_object_mut)
         .ok_or_else(|| "The arguments are not a JSON object.".to_owned())?;
-    if let Some(menu) = menu {
-        normalize(&call.name, args, menu.seconds)?;
+    if let Some(local) = local {
+        normalize(&call.name, args, local.seconds)?;
     }
     let properties = &tool.schema["properties"];
     for (name, value) in args {
         let schema = &properties[name];
-        if schema.is_null() && tool.schema["additionalProperties"] == false {
+        if schema.is_null() && (local.is_some() || tool.schema["additionalProperties"] == false) {
             return Err(format!("Unknown argument {name}."));
         }
-        if !valid_type(value, schema) {
+        let is_left_out = value.is_null() && !is_required(tool, name);
+        if !is_left_out && !valid_type(value, schema) {
             return Err(format!("Wrong type for {name}."));
         }
         if let Some(choices) = schema["enum"].as_array()
@@ -458,6 +169,11 @@ pub(super) fn validate(
         }
     }
     Ok(())
+}
+
+fn is_required(tool: &Tool, name: &str) -> bool {
+    let required = tool.schema["required"].as_array();
+    required.is_some_and(|required| required.iter().any(|one| one == name))
 }
 
 fn valid_type(value: &Value, schema: &Value) -> bool {
@@ -507,6 +223,18 @@ fn normalize(
         }
         let expected = seconds.filter(|s| *s % 60 == 0).map(|s| s / 60);
         window(args, "minutes", expected, 10_080)?;
+        let minutes = args.get("minutes").and_then(Value::as_u64);
+        let until_now = args.get("end_utc").is_none_or(Value::is_null);
+        // TRENDS stays open, for a time that has only averages.
+        if name == SUMMARY
+            && until_now
+            && let Some(minutes @ 1..=15) = minutes
+        {
+            return Err(format!(
+                "Averages of minutes are too coarse for this. Call {RECENT} with seconds={} and overview=true.",
+                minutes * 60
+            ));
+        }
     }
     if name == RECENT {
         if seconds.is_some_and(|s| s > 900) {
@@ -603,6 +331,7 @@ mod tests {
             schema: json!({
                 "additionalProperties": false,
                 "properties": {
+                    "metrics": { "type": "array" },
                     "minutes": { "type": ["integer", "null"] },
                     "metric": { "type": "string" },
                 },
@@ -611,52 +340,108 @@ mod tests {
     }
 
     #[test]
-    fn a_long_trend_gets_the_matching_tools_and_requires_the_exact_window() {
-        let menu = Menu::new("How hot did the GPU get in the last 45 minutes?");
-        let offered = menu.tools(vec![tool(SUMMARY), tool("list_services"), tool(RECENT)]);
-        assert_eq!(
-            offered
-                .iter()
-                .map(|tool| tool.name.as_str())
-                .collect::<Vec<_>>(),
-            [SUMMARY]
-        );
+    fn a_trend_requires_the_exact_window() {
+        let local = Local::new("How hot did the GPU get in the last 45 minutes?");
+        let offered = slim(vec![tool(SUMMARY), tool(RECENT)]);
         let mut call = Call {
             id: String::new(),
             name: SUMMARY.into(),
             arguments: Some(json!({ "metric": "gpu-temperature" })),
         };
-        validate(&mut call, &offered, Some(&menu)).unwrap();
+        validate(&mut call, &offered, Some(&local)).unwrap();
         assert_eq!(
             call.arguments,
             Some(json!({ "metric": "gpu_temperature_celsius", "minutes": 45 }))
         );
         call.arguments = Some(json!({ "metric": "gpu", "hours": 45 }));
         assert!(
-            validate(&mut call, &offered, Some(&menu))
+            validate(&mut call, &offered, Some(&local))
                 .unwrap_err()
                 .contains("minutes=45")
         );
         call.name = RECENT.into();
-        assert!(validate(&mut call, &offered, Some(&menu)).is_err());
+        assert!(validate(&mut call, &offered, Some(&local)).is_err());
+    }
+
+    #[test]
+    fn the_last_minutes_are_read_by_the_second() {
+        let offered = slim(vec![tool(SUMMARY), tool(TRENDS)]);
+        let mut call = Call {
+            id: String::new(),
+            name: SUMMARY.into(),
+            arguments: Some(json!({ "metric": "cpu", "minutes": 8 })),
+        };
+        let local = Local::new("");
+        let problem = validate(&mut call, &offered, Some(&local)).unwrap_err();
+        assert!(problem.contains("seconds=480"), "{problem}");
+        call.name = TRENDS.into();
+        validate(&mut call, &offered, Some(&local)).unwrap();
     }
 
     #[test]
     fn listed_trend_summary_accepts_the_exact_minute_window() {
         use super::super::tools::{Tools, tests::busy};
 
-        let menu = Menu::new("How hot did the GPU get in the last 45 minutes?");
+        let local = Local::new("How hot did the GPU get in the last 45 minutes?");
         let tools = Tools::start(busy, None, Vec::new(), false).unwrap();
-        let offered = menu.tools(tools.list);
+        let offered = slim(tools.list);
         let mut call = Call {
             id: String::new(),
             name: SUMMARY.into(),
             arguments: Some(json!({ "metrics": ["gpu-temperature"] })),
         };
-        validate(&mut call, &offered, Some(&menu)).unwrap();
+        validate(&mut call, &offered, Some(&local)).unwrap();
         assert_eq!(
             call.arguments,
             Some(json!({ "metrics": ["gpu_temperature_celsius"], "minutes": 45 }))
         );
+    }
+    #[test]
+    fn every_question_gets_the_same_tools_in_fewer_words() {
+        use super::super::{
+            talk::offered,
+            tools::{Tools, tests::busy},
+        };
+
+        let tools = Tools::start(busy, None, Vec::new(), false).unwrap().list;
+        let size = |tools: &[Tool]| -> usize {
+            let sizes = tools.iter().map(|tool| {
+                tool.name.len() + tool.description.len() + tool.schema.to_string().len()
+            });
+            sizes.sum()
+        };
+        let local = offered(tools.clone(), true);
+        // Ollama and LM Studio read 16,384 tokens, with the instructions, the readings and the answer.
+        assert!(size(&local) < 15_500, "{}", size(&local));
+        assert!(size(&local) < size(&offered(tools, false)));
+        let text = json!(local.iter().map(|tool| &tool.schema).collect::<Vec<_>>()).to_string();
+        assert!(
+            !text.contains("null") && !text.contains("$schema"),
+            "{text}"
+        );
+        for name in LEFT_OUT {
+            assert!(local.iter().all(|tool| tool.name != name));
+        }
+        assert_eq!(
+            relative_seconds("the highest of the past 8 minutes, and when"),
+            Some(480)
+        );
+        assert_eq!(
+            relative_seconds("the last two minutes with the two before"),
+            None
+        );
+    }
+
+    #[test]
+    fn an_argument_that_is_left_out_can_be_null() {
+        let offered = slim(vec![tool(RECENT)]);
+        let mut call = Call {
+            id: String::new(),
+            name: RECENT.into(),
+            arguments: Some(json!({ "metric": "cpu", "minutes": null })),
+        };
+        validate(&mut call, &offered, Some(&Local::new(""))).unwrap();
+        call.arguments = Some(json!({ "minutes": "8" }));
+        assert!(validate(&mut call, &offered, Some(&Local::new(""))).is_err());
     }
 }

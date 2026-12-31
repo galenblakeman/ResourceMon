@@ -46,6 +46,7 @@ Windows on ARM (`aarch64-pc-windows-msvc`) leaves out some code for processors, 
 | Real readings | `resourcemon-collectors/tests/native.rs` | the same |
 | Cost of one sampling pass, and what it read | `resourcemon-collectors/examples/measure.rs` | `cargo run --release --example measure` |
 | Cost of drawing the largest amounts | ignored test in `app.rs` | `cargo test --release -p resourcemon-desktop -- --ignored --nocapture` |
+| How well a local model answers in Ask AI. See [the evaluation](docs/ask-ai-evaluation.md) | ignored test in `resourcemon-desktop/src/ask/eval.rs` | `cargo test -p resourcemon-desktop -- --ignored --nocapture a_local_model_answers` |
 | The performance tests, on real hardware for half a minute | ignored test in `resourcemon-desktop/src/bench/mod.rs` | `cargo test --release -p resourcemon-desktop -- --ignored --nocapture all_tests` |
 | Startup, processor time, memory, frames | `scripts/profile.ps1`, Windows | `cargo build --release; pwsh scripts/profile.ps1` |
 | The pictures of the README | `scripts/screenshots.ps1`, Windows | `cargo build --release; pwsh scripts/screenshots.ps1` |

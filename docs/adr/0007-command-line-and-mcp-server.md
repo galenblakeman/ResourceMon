@@ -66,6 +66,16 @@ The owner wants parity with WinMon's app, command line and MCP server. The three
   the setup, which its own window takes when it is pasted. It cannot tell whether that was done, and the uninstaller cannot undo it.
 - Ollama does not use MCP servers by itself.
 
+## Addition, 30 December 2026: recent readings that were saved
+
+- `get_performance_history` and `compare_recent_performance` read only what this server had collected itself, so a client that had just
+  connected got an error or nothing. Where the server has no readings, they now take the saved ones, of the app or of its
+  background service.
+- Both tell the `source`, which is `collected_by_this_server`, `saved_by_app` (also for those of the background service) or both, and
+  `coverage_percent`. Under 95% a note says that a part is missing, and why.
+- Without any readings both are an error that says why and names the tools to try next. `compare_recent_performance` gave empty values
+  before. Other fields stay, so `schema_version` stays too.
+
 ## Consequences
 
 - Detailed history is only there if the app runs and "Keep history across restarts" is on. Without it, both say so.

@@ -41,6 +41,13 @@ MCP server whose tools have limits, checks and privacy rules.
 - Local models get a bounded set of read-only tools, including recent history, exact observations, trend charts and
   adjacent-interval comparisons. The app keeps full chart readings and sends the summary to models when it can draw
   a chart without sending every point.
+- Since 30 December 2026 a local model gets the same tools for every question, in fewer words than an online one. Before, words of
+  the question chose them, and that hid every fitting tool from 29 of the 113 questions of the
+  [evaluation](../ask-ai-evaluation.md). A fixed list is longer on average but shorter than the longest one was, and
+  the model program can keep it from question to question. Arguments are checked before a read. A summary of the last 15
+  minutes or less is sent to the readings of every second instead.
+- Texts that help a model to choose or to read belong in the MCP server, so that other clients get them too: what each tool is
+  for, which one comes next, amounts in GiB, and what a reading lacks.
 - Since 29 December 2026 Ollama is asked through its own chat API, for a context of 16,384 tokens. By itself it takes 4,096 on
   a graphics card with less than about 24 GB, and through chat completions a program cannot change that. The instructions
   and tools need 3,300 tokens, and one list of processes 3,600. So Ollama dropped the question without an error, and none

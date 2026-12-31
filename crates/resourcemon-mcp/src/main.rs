@@ -17,7 +17,8 @@ async fn main() -> ExitCode {
     let create = || SystemCollector::new().expect("this operating system is not supported");
     let (input, output) = (tokio::io::stdin(), tokio::io::stdout());
     let settings = settings::default_path();
-    match resourcemon_mcp::serve(input, output, create, settings, Vec::new()).await {
+    let beside = resourcemon_storage::background();
+    match resourcemon_mcp::serve(input, output, create, (settings, beside), Vec::new()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");

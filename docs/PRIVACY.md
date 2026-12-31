@@ -30,7 +30,7 @@ Links in the app open in your browser.
 | What each program used by the hour, with its name | 35 days, or 7 or 14 if you choose that | On |
 | The lowest memory of each running process by the hour | 7 days | On |
 | Detailed readings, with the names of the busiest programs and of processes that started or ended | Up to 1 hour | Off |
-| The seconds around times when the processor, the memory, a disk or the GPU was at its limit, with the names of the busiest programs | 7 days, or 1 or 3 if you choose that. The newest 1,000 | Off |
+| The seconds around times when the processor, the memory, a disk or the GPU was at its limit, with the names of the busiest programs | 7 days, or 1 or 3 if you choose that. The newest 1,000 | On, after the first start has told you and let you turn it off. `resourcemon watch --record` saves them too |
 | Whether the addresses that you entered answered, with the addresses | 7 days | Off |
 | Incident files from automatic captures | The newest 200 | Off |
 | Incident files and exports that you save yourself | Until you delete them | |

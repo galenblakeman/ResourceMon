@@ -81,6 +81,12 @@ const LEAST: [f32; 2] = [190.0, 200.0];
 /// Below this height only one of them is open at a time, as neither would be of use in its part.
 const BOTH: f32 = 360.0;
 
+/// Below this height, the gauges beside the lists are only numbers, so that the lists show more than a few rows. A window
+/// is this low on a laptop with 768 lines, or with 1080 lines at 150%.
+const LOW: f32 = 700.0;
+/// The height of a row of gauges that are only numbers.
+const NUMBERS: f32 = 30.0;
+
 /// The least width of the chart between gauges and the log. The lists keep the whole width below them.
 const NARROW: f32 = 420.0;
 
@@ -137,7 +143,25 @@ impl App {
         let log = self.log_place.filter(|log| log.height != LogHeight::Window);
         let taken = log.map_or(0.0, |log| log.of_strip);
         let settings = &self.store.settings;
-        let placed = arrange_beside(settings, &self.devices, design, room, taken);
+        let mut placed = arrange_beside(settings, &self.devices, design, room, taken);
+        // A log beside the gauges needs their height, and a tour and a drag need the gauges themselves.
+        if room.y < LOW
+            && !placed.side.is_beside()
+            && !settings.activity_collapsed
+            && log.is_none()
+            && self.arranging.is_none()
+            && self.tour.is_none()
+        {
+            let details = self.details_open(ui).1 * placed.rows.len() as f32;
+            let drawn = self.strip_height(ui, &placed) - details;
+            let count = settings.gauges(&self.devices).len();
+            let row = gauges_in_row(count, room.x, None);
+            placed.rows = (0..count)
+                .step_by(row)
+                .map(|at| vec![0.0; row.min(count - at)])
+                .collect();
+            placed.numbers = Some(drawn - placed.rows.len() as f32 * NUMBERS);
+        }
         let beside_gauges = log.filter(|log| log.height == LogHeight::Gauges);
         self.quick.shrunk = !placed.shrunk.is_empty();
         if !placed.across.is_empty() {
@@ -389,7 +413,9 @@ impl App {
         // A tour points at both.
         let touring = self.tour.is_some();
         let settings = &mut self.store.settings;
-        let squeezed = area.height() < BOTH
+        // What gauges leave as numbers is for the lists. The chart stays as high as it would be below their drawings.
+        let saved = placed.numbers.unwrap_or(0.0);
+        let squeezed = area.height() - saved < BOTH
             && !touring
             && !settings.chart_collapsed
             && !settings.activity_collapsed;
@@ -399,13 +425,20 @@ impl App {
         } else if squeezed {
             settings.chart_collapsed = true;
         }
-        let heights = split(area.height(), settings, placed.of_chart.unwrap_or(0.0));
+        let saved = if settings.activity_collapsed {
+            0.0
+        } else {
+            saved
+        };
+        let shared = area.height() - saved;
+        let mut heights = split(shared, settings, placed.of_chart.unwrap_or(0.0));
+        heights[1] += saved;
         if !settings.chart_collapsed && !settings.activity_collapsed {
             let handle = Rect::from_min_size(
                 area.min + vec2(0.0, heights[0]),
                 vec2(area.width(), SPLITTER),
             );
-            splitter(ui, handle, area.height(), &mut settings.chart_share);
+            splitter(ui, handle, shared, &mut settings.chart_share);
         }
         let mut chart = Rect::from_min_size(area.min, vec2(area.width(), heights[0]));
         let activity = Rect::from_min_max(pos2(area.left(), area.bottom() - heights[1]), area.max);
@@ -503,8 +536,6 @@ impl App {
         let below = column.painter().add(egui::Shape::Noop);
         let tile = Frame::new().inner_margin(margin);
         let tile = tile.show(column, |ui| {
-            let info = &self.readings.info;
-            let details = || devices.details(gauge.0.resource(), info, sample);
             let tile = ui.scope(|ui| {
                 gauges::show(
                     ui,
@@ -520,36 +551,10 @@ impl App {
             if self.arranging.is_some() {
                 return;
             }
-            tile.response.on_hover_ui(|ui| {
-                // A hint cannot leave the window, which can be as narrow as a gauge.
-                let room = ui.ctx().content_rect().width() - 24.0;
-                ui.set_max_width(room.min(ui.available_width()));
-                for (name, value) in details() {
-                    ui.label(format!("{name}: {value}"));
-                }
-            });
+            self.gauge_hint(tile.response, gauge.0);
         });
-        // A stop for Tab, where keys open the menu of a right click. Without clicks, so that hints and drags stay.
         if self.arranging.is_none() {
-            let area = tile.response.rect;
-            let id = egui::Id::unique(("gauge menu", gauge.0.key()));
-            let stop = column.interact(area, id, Sense::focusable_noninteractive());
-            let label = tf!("Menu of {name}", name = gauge.0.name(devices));
-            stop.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
-            if stop.has_focus() {
-                let line = Stroke::new(1.0, palette.accent);
-                let inside = egui::StrokeKind::Inside;
-                let painter = column.painter();
-                painter.rect_stroke(area.shrink(1.0), palette.corners(4), line, inside);
-                let asked = column.input_mut(|input| {
-                    input.consume_key(Modifiers::NONE, Key::Enter) || menu_key(input)
-                });
-                if asked {
-                    // The arrows then begin at the first item of the menu.
-                    stop.surrender_focus();
-                    column.data_mut(|data| data.insert_temp(crate::quick::key_id(), area.center()));
-                }
-            }
+            self.gauge_stop(column, tile.response.rect, gauge.0);
         }
         if let Some((corners, fill)) = look {
             let panel = panel.unwrap_or(tile.response.rect).shrink2(vec2(3.0, 2.0));
@@ -582,6 +587,112 @@ impl App {
             }
         }
         column.min_rect().bottom()
+    }
+
+    /// Tells the details of a gauge while the pointer rests on it.
+    fn gauge_hint(&self, response: egui::Response, reading: Reading) {
+        response.on_hover_ui(|ui| {
+            // A hint cannot leave the window, which can be as narrow as a gauge.
+            let room = ui.ctx().content_rect().width() - 24.0;
+            ui.set_max_width(room.min(ui.available_width()));
+            let empty = SystemSample::default();
+            let sample = self.readings.latest().unwrap_or(&empty);
+            let info = &self.readings.info;
+            for (name, value) in self.devices.details(reading.resource(), info, sample) {
+                ui.label(format!("{name}: {value}"));
+            }
+        });
+    }
+
+    /// A stop for Tab, where keys open the menu of a right click. Without clicks, so that hints and drags stay.
+    fn gauge_stop(&self, ui: &mut Ui, area: Rect, reading: Reading) {
+        let palette = theme::palette(ui);
+        let id = egui::Id::unique(("gauge menu", reading.key()));
+        let stop = ui.interact(area, id, Sense::focusable_noninteractive());
+        let label = tf!("Menu of {name}", name = reading.name(&self.devices));
+        stop.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+        if stop.has_focus() {
+            let line = Stroke::new(1.0, palette.accent);
+            let inside = egui::StrokeKind::Inside;
+            let painter = ui.painter();
+            painter.rect_stroke(area.shrink(1.0), palette.corners(4), line, inside);
+            let asked = ui.input_mut(|input| {
+                input.consume_key(Modifiers::NONE, Key::Enter) || menu_key(input)
+            });
+            if asked {
+                // The arrows then begin at the first item of the menu.
+                stop.surrender_focus();
+                ui.data_mut(|data| data.insert_temp(crate::quick::key_id(), area.center()));
+            }
+        }
+    }
+
+    /// The gauges as numbers, each beside its name, where the window is too low for their drawings.
+    fn gauge_numbers(&mut self, ui: &mut Ui, placed: &Arranged) {
+        let palette = theme::palette(ui);
+        let line = Stroke::new(1.0, palette.border);
+        let lined = palette.design.frames == Frames::None;
+        let empty = SystemSample::default();
+        let sample = self.readings.latest().unwrap_or(&empty);
+        let shown = self.store.settings.gauges(&self.devices);
+        let mut readings = shown.iter().map(|(reading, _)| *reading);
+        let mut cells = Vec::new();
+        for row in &placed.rows {
+            let size = vec2(ui.available_width(), NUMBERS);
+            let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+            let row: Vec<_> = readings.by_ref().take(row.len()).collect();
+            // For the widest values, so that the others stay where they are when one changes.
+            let needs = |size: f32, margin: f32| -> Vec<f32> {
+                let need = |reading: &Reading| {
+                    let value = gauges::widest(reading.unit(&self.devices));
+                    let name = reading.name(&self.devices);
+                    let texts =
+                        gauges::text_width(ui, &name, size) + gauges::text_width(ui, value, 14.0);
+                    texts + 8.0 + 2.0 * margin
+                };
+                row.iter().map(need).collect()
+            };
+            let (mut size, mut margin) = (12.0, 9.0);
+            let mut widths = needs(size, margin);
+            if widths.iter().sum::<f32>() > area.width() {
+                (size, margin) = (11.0, 4.0);
+                widths = needs(size, margin);
+            }
+            let all: f32 = widths.iter().sum();
+            let mut left = area.left();
+            for (reading, wide) in row.into_iter().zip(widths) {
+                let across = Rangef::new(left, left + area.width() * wide / all);
+                left = across.max;
+                let cell = Rect::from_x_y_ranges(across, area.y_range());
+                let id = egui::Id::unique(("gauge number", reading.key()));
+                self.gauge_hint(ui.interact(cell, id, Sense::hover()), reading);
+                let (value, _) = reading.gauge_text(&self.devices, sample);
+                let strain = reading.strain(&self.devices, sample);
+                let color = palette.alert(strain).unwrap_or(palette.text);
+                let mut inner = cell.shrink2(vec2(margin, 0.0));
+                let wide = gauges::text_width(ui, &value, 14.0) + 8.0;
+                let left_to_right = Layout::left_to_right(Align::Center);
+                let name = RichText::new(reading.name(&self.devices)).size(size).weak();
+                let place = inner.with_max_x(inner.right() - wide);
+                inner.min.x = gauges::put(ui, place, left_to_right, name).right() + 6.0;
+                let value = RichText::new(value).font(theme::semibold(14.0));
+                gauges::put(ui, inner, left_to_right, value.color(color));
+                self.gauge_stop(ui, cell, reading);
+                if lined && left < area.right() - 1.0 {
+                    ui.painter().vline(left, cell.y_range(), line);
+                }
+                cells.push(cell);
+            }
+            if lined {
+                let edge = if placed.side == GaugeSide::Bottom {
+                    area.top()
+                } else {
+                    area.bottom()
+                };
+                ui.painter().hline(area.x_range(), edge, line);
+            }
+        }
+        self.gauge_cells = cells;
     }
 
     /// Draws gauges beside each other, each in its part of the width, and below them as much of their details as `open`
@@ -747,6 +858,9 @@ impl App {
 
     /// How high the gauges are with what shows of their details and the handle.
     fn strip_height(&self, ui: &Ui, placed: &Arranged) -> f32 {
+        if placed.numbers.is_some() {
+            return placed.rows.len() as f32 * NUMBERS;
+        }
         let design = theme::palette(ui).design;
         let (_, open) = self.details_open(ui);
         let around = 2.0 * gauge_margin(design.frames).y + open;
@@ -761,6 +875,10 @@ impl App {
 
     /// The rows of gauges and the handle of their details, which is between them and the chart or the lists.
     fn gauge_strip(&mut self, ui: &mut Ui, placed: &Arranged) {
+        if placed.numbers.is_some() {
+            self.gauge_numbers(ui, placed);
+            return;
+        }
         let palette = theme::palette(ui);
         let frames = palette.design.frames;
         let line = Stroke::new(1.0, palette.border);
@@ -1223,7 +1341,7 @@ impl App {
             ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
         }
         let name = |top: usize| match top {
-            0 => tr("All").to_owned(),
+            0 => tr("All rows").to_owned(),
             top => tf!("Top {top}", top),
         };
         // That list is short, and all of it matters.
@@ -1666,6 +1784,8 @@ pub struct Arranged {
     pub of_chart: Option<f32>,
     /// What something beside a strip takes from its width.
     pub taken: f32,
+    /// The height that the lists get because the gauges are only numbers, if they are.
+    pub numbers: Option<f32>,
 }
 
 impl Arranged {

@@ -1589,5 +1589,20 @@
   "Keep programs of spikes": "ピーク時のプログラムを保持する",
   "Keep programs of spikes for": "ピーク時のプログラムの保持期間",
   "kept spikes": "保持されたピーク",
-  "Worked out from the readings: {results}": "測定値から計算: {results}"
+  "Worked out from the readings: {results}": "測定値から計算: {results}",
+  "What ResourceMon remembers": "ResourceMon が記録する内容",
+  "ResourceMon records while it is open, and the background service while it is closed.": "ResourceMon は開いている間に記録し、閉じている間はバックグラウンド サービスが記録します。",
+  "ResourceMon records only while it is open. It cannot tell you later what happened while it was closed.": "ResourceMon は開いている間だけ記録します。閉じていた間に何が起きたかは、後から確認できません。",
+  "Saves the names of the busiest programs around each peak on this computer, so that you can still see tomorrow what was busy. They are not sent anywhere.": "各ピークの前後で負荷の高かったプログラムの名前をこのコンピューターに保存し、何の負荷が高かったかを翌日でも確認できるようにします。どこにも送信されません。",
+  "You can change this later in Preferences.": "これは後から「設定」で変更できます。",
+  "Save and set up the service…": "保存してサービスを設定…",
+  "{program} used most: {during}.": "最も多く使用したのは {program} です: {during}。",
+  "{program} used most and rose most: from {before} to {during}.": "最も多く使用し、最も増加したのは {program} です: {before} から {during}。",
+  "{program} used most: {during}. It was not among the busiest programs before.": "最も多く使用したのは {program} です: {during}。その前は負荷の高いプログラムに含まれていませんでした。",
+  "{program} rose most: from {before} to {during}.": "最も増加したのは {program} です: {before} から {during}。",
+  "{program} rose most: to {during}. It was not among the busiest programs before.": "最も増加したのは {program} です: {during} まで。その前は負荷の高いプログラムに含まれていませんでした。",
+  "All rows": "すべての行",
+  "{number} points": "{number} ポイント",
+  "End the selected process, after a question": "確認のうえ、選択したプロセスを終了",
+  "Del": "Delete"
 }

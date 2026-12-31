@@ -227,6 +227,6 @@ mod tests {
         });
         drop(storage);
         assert_eq!(left(), 0);
-        assert!(!Monitoring::default().keep_spikes, "off at first");
+        assert!(Monitoring::default().keep_spikes, "on at first");
     }
 }

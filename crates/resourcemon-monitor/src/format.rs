@@ -102,10 +102,15 @@ pub fn percent(value: Option<f32>) -> String {
     value.map_or_else(|| MISSING.into(), |value| format!("{value:.1}%"))
 }
 
-/// A difference with its sign. One that the text rounds to nothing is not negative.
+/// A difference with its sign. One that the text rounds to nothing is not negative. That of percentages is in points: from
+/// 48% to 92% is not 44% more.
 pub fn change(value: f64, minus: char, text: impl Fn(f64) -> String) -> String {
     let size = text(value.abs());
     let less = value < 0.0 && size != text(0.0);
+    let size = match size.strip_suffix('%') {
+        Some(number) => crate::tf!("{number} points", number),
+        None => size,
+    };
     format!("{}{size}", if less { minus } else { '+' })
 }
 

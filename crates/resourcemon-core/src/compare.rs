@@ -83,6 +83,38 @@ pub fn compare(history: &History, at: f64, key: SortKey, count: usize) -> Vec<(A
     programs
 }
 
+/// The programs to name first about a moment. These are readings of the same time, which prove no cause.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Leaders {
+    /// The one that used most during it.
+    pub most: (Arc<str>, Periods),
+    /// The one whose use rose most, if any did. Without a mean before the moment, it was not among the busiest then.
+    pub rose: Option<(Arc<str>, Periods)>,
+}
+
+/// `None` if no program is known to have used anything during the moment.
+pub fn leaders(history: &History, at: f64, key: SortKey) -> Option<Leaders> {
+    let programs = compare(history, at, key, usize::MAX);
+    let during = |periods: &Periods| periods.0[1].map_or(0.0, |mean| mean.value);
+    let mut before = history.between(at + PERIODS[0].0, at + PERIODS[0].1);
+    // At the start of a recording, nobody knows what was new.
+    let known = before.any(|sample| sample.apps.knows(key));
+    let rise = |periods: &Periods| match periods.0[0] {
+        Some(before) => during(periods) - before.value,
+        None if known => during(periods),
+        None => 0.0,
+    };
+    let first = |size: &dyn Fn(&Periods) -> f64| {
+        let some = programs.iter().filter(|(_, periods)| size(periods) > 0.0);
+        some.max_by(|(_, a), (_, b)| size(a).total_cmp(&size(b)))
+            .cloned()
+    };
+    Some(Leaders {
+        most: first(&during)?,
+        rose: first(&rise),
+    })
+}
+
 /// Who used a disk during a moment, as means in bytes per second.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiskUse {
@@ -245,6 +277,32 @@ mod tests {
         assert_eq!(rest.1, 0.0, "never below zero");
         assert_eq!(disk_use(&history, 6.0, "D:"), None);
         assert_eq!(disk_use(&history, 90.0, "C:"), None);
+    }
+
+    #[test]
+    fn the_largest_and_the_one_that_rose_most_are_named() {
+        let named = |history: &History, at| {
+            let found = leaders(history, at, SortKey::Cpu)?;
+            Some((found.most.0, found.rose.map(|(name, _)| name)))
+        };
+        let history = history();
+        // "busy" goes from 10 to 50 and "late" appears with 5, but "steady" uses 60 all the time.
+        assert_eq!(
+            named(&history, 20.0),
+            Some(("steady".into(), Some("busy".into())))
+        );
+        assert_eq!(
+            named(&history, 0.0),
+            Some(("steady".into(), None)),
+            "nobody knows what was before"
+        );
+        assert_eq!(named(&history, 35.0), Some(("steady".into(), None)));
+        assert_eq!(leaders(&history, 20.0, SortKey::Memory), None);
+        // One that was not there before.
+        let found = leaders(&review(20..30, |_| 1.0), 25.0, SortKey::Cpu).unwrap();
+        let rose = found.rose.unwrap();
+        assert_eq!((&*found.most.0, &*rose.0), ("renderer", "renderer"));
+        assert_eq!(rose.1.0[0], None);
     }
 
     #[test]

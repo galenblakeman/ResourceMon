@@ -11,7 +11,7 @@ use resourcemon_core::{
     ProbeOutcome, Probes, ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service,
     ServiceGroup, Signature, Snapshot, SortKey, StartMode, Startup, StartupApp, SystemInfo,
     SystemSample, TRAFFIC_SPAN, Traffic, Trend, Usage, UsageTotals, Used, any_name, arrange,
-    by_program, compare, disk_use, milliseconds, port_owners, service_groups,
+    by_program, compare, disk_use, leaders, milliseconds, port_owners, service_groups,
 };
 use resourcemon_storage::{Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -1130,6 +1130,10 @@ pub fn moment(
         value
     });
     value["programs"] = programs.collect();
+    if let Some(leaders) = (top > 0).then(|| leaders(history, at, key)).flatten() {
+        value["used_most"] = json!(name(&leaders.most.0));
+        value["rose_most"] = json!(leaders.rose.map(|(program, _)| name(&program)));
+    }
     if let Some(disk) = devices.disk(resource, sample) {
         value["disk_programs"] = disk_programs(history, at, &disk.id);
     }

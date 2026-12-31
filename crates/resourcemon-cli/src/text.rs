@@ -952,6 +952,14 @@ pub fn moment(answer: &Value) -> String {
         local(&answer["at_utc"]),
         table(1, &head, rows)
     );
+    for (title, key) in [("Used most", "used_most"), ("Rose most", "rose_most")] {
+        if answer[key].is_string() {
+            text += &format!("\n{title} during it: {}", name(&answer[key]));
+        }
+    }
+    if answer["used_most"].is_string() {
+        text += "\n";
+    }
     let used = &answer["disk_programs"];
     if used.is_object() {
         let users = items(&used["programs"]);
@@ -1556,14 +1564,18 @@ mod tests {
             "value": 90.0,
             "change": 80.0,
             "programs": [{ "name": "a", "during": { "average": 1024.0 }, "change": -1024.0 }],
+            "used_most": "a",
+            "rose_most": null,
             "started": { "processes": [{ "name": "new.exe", "pid": 7 }], "others": 2 },
         });
         let text = moment(&answer);
         assert!(text.contains("Started  new.exe (7), and 2 more"), "{text}");
         assert!(!text.contains("Ended"), "{text}");
-        assert!(text.contains("+80.0%"), "{text}");
-        assert_eq!(signed(&json!(-0.04), percent), "+0.0%");
-        assert_eq!(signed(&json!(-0.06), percent), "-0.1%");
+        assert!(text.contains("\nUsed most during it: a\n"), "{text}");
+        assert!(!text.contains("Rose most"), "{text}");
+        assert!(text.contains("+80.0 points"), "{text}");
+        assert_eq!(signed(&json!(-0.04), percent), "+0.0 points");
+        assert_eq!(signed(&json!(-0.06), percent), "-0.1 points");
         assert!(text.contains("-1.0 KiB"), "{text}");
     }
 }

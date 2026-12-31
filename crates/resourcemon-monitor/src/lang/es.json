@@ -1589,5 +1589,20 @@
   "Keep programs of spikes": "Conservar los programas de los picos",
   "Keep programs of spikes for": "Conservar los programas de los picos durante",
   "kept spikes": "picos conservados",
-  "Worked out from the readings: {results}": "Calculado a partir de las mediciones: {results}"
+  "Worked out from the readings: {results}": "Calculado a partir de las mediciones: {results}",
+  "What ResourceMon remembers": "Lo que ResourceMon recuerda",
+  "ResourceMon records while it is open, and the background service while it is closed.": "ResourceMon registra mientras está abierto, y el servicio en segundo plano mientras está cerrado.",
+  "ResourceMon records only while it is open. It cannot tell you later what happened while it was closed.": "ResourceMon solo registra mientras está abierto. No puede decirle después qué ocurrió mientras estaba cerrado.",
+  "Saves the names of the busiest programs around each peak on this computer, so that you can still see tomorrow what was busy. They are not sent anywhere.": "Guarda en este equipo los nombres de los programas más activos alrededor de cada pico, para que mañana todavía pueda ver qué estaba activo. No se envían a ninguna parte.",
+  "You can change this later in Preferences.": "Puede cambiarlo más adelante en Ajustes.",
+  "Save and set up the service…": "Guardar y configurar el servicio…",
+  "{program} used most: {during}.": "{program} fue el que más usó: {during}.",
+  "{program} used most and rose most: from {before} to {during}.": "{program} fue el que más usó y el que más subió: de {before} a {during}.",
+  "{program} used most: {during}. It was not among the busiest programs before.": "{program} fue el que más usó: {during}. Antes no estaba entre los programas más activos.",
+  "{program} rose most: from {before} to {during}.": "{program} fue el que más subió: de {before} a {during}.",
+  "{program} rose most: to {during}. It was not among the busiest programs before.": "{program} fue el que más subió: a {during}. Antes no estaba entre los programas más activos.",
+  "All rows": "Todas las filas",
+  "{number} points": "{number} puntos",
+  "End the selected process, after a question": "Finalizar el proceso seleccionado, tras una pregunta",
+  "Del": "Supr"
 }

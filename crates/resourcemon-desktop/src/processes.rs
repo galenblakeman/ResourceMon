@@ -642,7 +642,8 @@ impl ProcessPage {
         });
     }
 
-    /// Moves the selection with the arrow keys, which also close and open branches, and opens Properties with Enter.
+    /// Moves the selection with the arrow keys, which also close and open branches, opens Properties with Enter, and asks
+    /// with Delete whether to end what is selected.
     /// Returns the row to bring into view.
     fn keyboard(
         &mut self,
@@ -667,6 +668,10 @@ impl ProcessPage {
         }
         if pressed(Key::Enter) && current.is_some() {
             self.act(ui, Action::Properties, processes);
+            return (None, None);
+        }
+        if pressed(Key::Delete) && current.is_some() {
+            self.act(ui, Action::End, processes);
             return (None, None);
         }
         let (left, right) = (pressed(Key::ArrowLeft), pressed(Key::ArrowRight));

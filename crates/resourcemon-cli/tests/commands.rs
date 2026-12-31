@@ -389,7 +389,7 @@ fn incidents_are_listed_compared_and_explained() {
     let incident = json(folder, &["incident", file]);
     assert_eq!(incident["moment"]["value"], 99.0);
     let compared = text(folder, &["compare", file, file]);
-    assert!(compared.contains("99.0%") && compared.contains("+0.0%"));
+    assert!(compared.contains("99.0%") && compared.contains("+0.0 points"));
     let slow = json(folder, &["diagnose", "--file", file]);
     assert_eq!(slow["source"], "incident");
     let with_app = ["diagnose", "--file", file, "--app", "a"];

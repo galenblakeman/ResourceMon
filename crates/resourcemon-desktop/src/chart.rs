@@ -54,6 +54,8 @@ const LEADER: f32 = 26.0;
 
 /// The lowest row with room for its scale below its name.
 const WITH_SCALE: f32 = 28.0;
+/// The room for the name above the strip of a rate.
+const STRIP_NAME: f32 = 20.0;
 
 fn percent(part: f32) -> String {
     format!("{:.0}%", 100.0 * part)
@@ -466,28 +468,32 @@ impl<'a> Chart<'a> {
         }
     }
 
-    /// Every resource in one plot. Percentages share its scale, and each rate has its own.
+    /// Every resource over the same time. Percentages share one plot. A rate has no place on their scale, where a little
+    /// traffic would look like a high load, so each has a strip of its own below them.
     fn overlay(&self, plot: &mut Plot<'_>) -> Drawn<'a> {
         plot.make_room([percent(1.0)]);
         let named = self.room_for_names(plot);
-        plot.guides(plot.area, percent);
+        let is_rate = |resource: &Resource| self.devices.unit(*resource) == Unit::Rate;
+        let rates = self.shown.iter().filter(|one| is_rate(one)).count();
+        let (percents, mut strips) = strips(plot.area, rates, rates < self.shown.len());
+        if let Some(area) = percents {
+            plot.guides(area, percent);
+        }
         // More than two of them stack into a gray film.
         let wash = if self.shown.len() <= 2 { 0.10 } else { 0.0 };
         let mut traces = Vec::new();
-        let mut label = plot.area.right_top() + vec2(-4.0, 4.0);
-        if self
-            .shown
-            .iter()
-            .any(|resource| matches!(self.devices.unit(*resource), Unit::Percent | Unit::Share))
-        {
-            self.palette.paint_thresholds(&plot.painter, plot.area);
+        if let Some(area) = percents {
+            self.palette.paint_thresholds(&plot.painter, area);
         }
         for (index, resource) in self.shown.iter().enumerate() {
             let lines = self.palette.design.lines;
             let wash = if index == 0 && lines.fade { 0.3 } else { wash };
-            let mut trace = self.trace(plot, plot.area, *resource, wash);
+            let strip = is_rate(resource).then(|| strips.next()).flatten();
+            let area = strip.or(percents).unwrap_or(plot.area);
+            let mut trace = self.trace(plot, area, *resource, wash);
             trace.glow = index == 0;
-            if self.devices.unit(*resource) == Unit::Rate {
+            if strip.is_some() {
+                plot.surface(area);
                 let name = self.devices.name(*resource);
                 let text = tf!(
                     "{name} scale {scale}",
@@ -495,8 +501,7 @@ impl<'a> Chart<'a> {
                     scale = Unit::Rate.scale(trace.top)
                 );
                 let color = self.palette.readout.of(*resource);
-                plot.text(label, Align2::RIGHT_TOP, text, color);
-                label.y += LABEL + 4.0;
+                plot.text(area.left_top(), Align2::LEFT_BOTTOM, text, color);
             }
             plot.line(self.history, &trace);
             traces.push(trace);
@@ -1943,6 +1948,28 @@ fn ticks([least, most]: [f64; 2], step: f64, height: f64) -> Vec<f64> {
     [least, most].into_iter().chain(between).collect()
 }
 
+/// Divides the overlay: the plot of the percentages, if there are any, and below it a strip for each rate, with room for its
+/// name above it.
+fn strips(area: Rect, rates: usize, percents: bool) -> (Option<Rect>, impl Iterator<Item = Rect>) {
+    let count = rates as f32;
+    let step = if percents {
+        // The percentages keep at least 40% of the height.
+        let most = area.height() * 0.6 / count.max(1.0);
+        (area.height() * 0.2 + STRIP_NAME).min(80.0).min(most)
+    } else {
+        area.height() / count.max(1.0)
+    };
+    let top = area.bottom() - step * count;
+    let upper = Rect::from_x_y_ranges(area.x_range(), area.top()..=top);
+    let strips = (0..rates).map(move |at| {
+        let top = top + step * at as f32;
+        // With very little room, the name is over the line instead of the line having none.
+        let name = STRIP_NAME.min(step / 2.0);
+        Rect::from_x_y_ranges(area.x_range(), top + name..=top + step)
+    });
+    (percents.then_some(upper), strips)
+}
+
 /// The top of an axis for stacked programs. Close steps keep the chart filled, and each has four short labels.
 pub fn scale(peak: f64) -> f64 {
     if peak <= 0.0 || !peak.is_finite() {
@@ -2419,6 +2446,27 @@ mod tests {
         assert_eq!(shortened("short"), "short");
         let long = shortened(&"é".repeat(60));
         assert_eq!(long.chars().count(), 28);
+    }
+
+    #[test]
+    fn a_rate_has_a_strip_below_the_percentages() {
+        for height in [40.0, 112.0, 600.0] {
+            let area = Rect::from_min_size(pos2(40.0, 14.0), vec2(500.0, height));
+            for rates in 0..=5 {
+                let (percents, below) = strips(area, rates, true);
+                let percents = percents.unwrap();
+                assert!(percents.height() >= 0.39 * height, "{height} {rates}");
+                let mut end = percents.bottom();
+                for strip in below {
+                    assert!(strip.is_positive() && strip.top() > end);
+                    end = strip.bottom();
+                }
+                assert!((end - area.bottom()).abs() < 0.01, "{height} {rates}");
+            }
+            let (percents, mut below) = strips(area, 1, false);
+            assert_eq!(percents, None, "no scale without percentages");
+            assert!((below.next().unwrap().bottom() - area.bottom()).abs() < 0.01);
+        }
     }
 
     #[test]

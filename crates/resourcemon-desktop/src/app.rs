@@ -52,6 +52,7 @@ use crate::{
     tour::{self, Topic, Tour},
     tray::{self, Tray},
     updates::Updates,
+    welcome::Welcome,
 };
 use crate::{
     lang::tr,
@@ -181,6 +182,8 @@ pub struct App {
     title: Title,
     #[cfg(windows)]
     service: crate::service::Offer,
+    /// What is recorded, until the user has answered.
+    welcome: Option<Welcome>,
 }
 
 impl App {
@@ -261,6 +264,7 @@ impl App {
             title: Title::default(),
             #[cfg(windows)]
             service: Default::default(),
+            welcome: None,
             arranging: None,
             gauge_cells: Vec::new(),
             quick: Quick::default(),
@@ -607,7 +611,9 @@ impl App {
             let options = &settings.log_options;
             log.observe(&system, devices, &answers, captures, monitoring, options);
             readings.history.push(system, interval);
-            keeper.watch(&readings.history, info, devices, monitoring);
+            if settings.recording_explained {
+                keeper.watch(&readings.history, info, devices, monitoring);
+            }
             readings.processes = snapshot.processes;
         });
         keeper.restore(&mut readings.history, interval);
@@ -1398,7 +1404,37 @@ impl App {
         }
     }
 
+    /// Tells once what is recorded and lets the user choose. Returns whether it is open. The compact window has no room for it,
+    /// and without a folder nothing is recorded.
+    fn explain_recording(&mut self, ctx: &egui::Context) -> bool {
+        let settings = &self.store.settings;
+        let lasting = self.store.path().is_some() && !self.store.is_taken();
+        if settings.recording_explained || settings.compact || !lasting {
+            return false;
+        }
+        let welcome = self
+            .welcome
+            .get_or_insert_with(|| Welcome::new(&settings.monitoring));
+        let Some(answer) = welcome.show(ctx) else {
+            return true;
+        };
+        self.welcome = None;
+        let before = self.store.settings.monitoring.clone();
+        self.store.settings.monitoring.keep_spikes = answer.spikes;
+        self.keeper.apply(&before, &self.store.settings.monitoring);
+        self.store.settings.recording_explained = true;
+        self.store.save();
+        #[cfg(windows)]
+        if answer.service {
+            self.open_preferences().go(Section::Service);
+        }
+        true
+    }
+
     fn dialogs(&mut self, ui: &mut Ui) {
+        if self.explain_recording(ui.ctx()) {
+            return;
+        }
         // The compact window has no room for it.
         #[cfg(windows)]
         if !self.store.settings.compact && self.service.show(ui.ctx()) {
@@ -1694,6 +1730,7 @@ impl App {
             activity: before.activity,
             gauge_details: before.gauge_details,
             service_offered: before.service_offered.clone(),
+            recording_explained: before.recording_explained,
             // The panel changes these.
             ask: Ask {
                 width: before.ask.width,
@@ -2059,6 +2096,8 @@ mod tests {
         sampler.set_interval(Duration::from_secs(3_600));
         drop(go_on);
         store.problem = None;
+        // It would cover what the tests are about.
+        store.settings.recording_explained = true;
         let mut themed = false;
         Harness::builder()
             .with_size(Vec2::new(1_100.0, 900.0))
@@ -2612,12 +2651,12 @@ mod tests {
             let half = if compact { 492.0 } else { 592.0 };
             assert_eq!([disk.x - memory.x, gpu.x - network.x], [half; 2]);
         }
-        // Too low for three rows and the lists, so CPU gives up its own.
+        // Too low for three rows and the lists, so all are numbers in one row.
         harness.state_mut().store.settings.compact = false;
         harness.set_size(Vec2::new(1_200.0, 480.0));
         harness.run();
         let [cpu, disk, gpu] = ["CPU", "Disk (C:)", "GPU"].map(|name| place(&harness, name));
-        assert!(cpu.y == disk.y && gpu.y > cpu.y);
+        assert!(cpu.y == disk.y && gpu.y == cpu.y);
     }
 
     #[test]
@@ -5470,7 +5509,7 @@ mod tests {
         assert_eq!(selected(&harness), Some(60.0));
         harness.get_by_role_and_label(Role::ListItem, "CPU, whole machine");
         // The machine and the only program.
-        assert_eq!(harness.query_all_by_label("+8.5%").count(), 2);
+        assert_eq!(harness.query_all_by_label("+8.5 points").count(), 2);
         harness.get_by_label("Next").click();
         harness.run();
         assert_eq!(selected(&harness), Some(61.0));
@@ -5558,7 +5597,13 @@ mod tests {
         harness.run();
         let window = harness.state().history.as_ref().unwrap();
         assert_eq!(window.selected(), Some(50.0), "the peak");
+        harness.get_by_label(
+            "renderer.exe used most: 80.0%. It was not among the busiest programs before.",
+        );
         let rows = harness.query_all_by_label_contains(".exe");
+        // Without the sentence above the table.
+        let name = |label: String| !label.contains(' ');
+        let rows = rows.filter(|row| row.accesskit_node().label().is_some_and(name));
         let first = rows.min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
         let first = first.unwrap();
         assert_eq!(
@@ -5579,6 +5624,104 @@ mod tests {
             3,
             "no baseline, nothing after it and no change"
         );
+    }
+
+    #[test]
+    fn a_low_window_has_numbers_instead_of_gauges_and_more_rows() {
+        let mut harness = harness(vec![full(0.0, vec![process(1, "a.exe", 5.0)])]);
+        // How many gauges there are, and how high one is.
+        let look = |harness: &mut Harness<'_, App>, high| {
+            harness.set_size(Vec2::new(1_280.0, high));
+            harness.run_steps(4);
+            let cells = &harness.state().gauge_cells;
+            (cells.len(), cells[0].height())
+        };
+        let (count, drawn) = look(&mut harness, 860.0);
+        assert!(drawn > 90.0);
+        assert_eq!(look(&mut harness, 680.0), (count, 30.0));
+        assert_eq!(look(&mut harness, 480.0), (count, 30.0));
+        // The menu of a gauge can still be reached, and nothing else changes when the lists are closed.
+        harness.get_by_label("Menu of CPU");
+        harness.state_mut().store.settings.activity_collapsed = true;
+        assert_eq!(look(&mut harness, 680.0), (count, drawn));
+        // Open details would hide the handle that closes them.
+        let settings = &mut harness.state_mut().store.settings;
+        (settings.activity_collapsed, settings.gauge_details) = (false, true);
+        assert_eq!(look(&mut harness, 680.0), (count, 30.0));
+        assert!(look(&mut harness, 860.0).1 > drawn);
+    }
+
+    #[test]
+    fn delete_asks_before_it_ends_the_selected_process() {
+        let mut harness = harness(vec![full(0.0, vec![process(1, "a.exe", 5.0)])]);
+        harness.run_steps(3);
+        harness.key_press(Key::Delete);
+        harness.run_steps(3);
+        assert!(
+            harness.query_by_label("Cancel").is_none(),
+            "none is selected"
+        );
+        harness.key_press(Key::ArrowDown);
+        harness.run_steps(3);
+        harness.key_press(Key::Delete);
+        harness.run_steps(3);
+        harness.get_by_label("Cancel").click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Cancel").is_none());
+        // In the search, it deletes text.
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::F);
+        harness.run_steps(3);
+        harness.key_press(Key::Delete);
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Cancel").is_none());
+    }
+
+    #[test]
+    fn the_first_start_tells_what_is_recorded_and_saves_the_answer() {
+        for keeps in [true, false] {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("settings.toml");
+            let store = Store::open(Some(path.clone()));
+            let mut harness = harness_in(store, vec![full(0.0, vec![])]);
+            harness.state_mut().store.settings.recording_explained = false;
+            harness.run_steps(3);
+            harness.get_by_label_contains("ResourceMon records only while it is open.");
+            // Leaving it some other way is no answer.
+            harness.key_press(Key::Escape);
+            harness.run_steps(3);
+            assert!(!harness.state().store.settings.recording_explained);
+            if !keeps {
+                harness.get_by_label("Keep programs of spikes").click();
+                harness.run_steps(2);
+            }
+            harness.get_by_label("Save").click();
+            harness.run_steps(3);
+            assert!(
+                harness
+                    .query_by_label("What ResourceMon remembers")
+                    .is_none()
+            );
+            let saved = Store::open(Some(path)).settings;
+            assert!(saved.recording_explained);
+            assert_eq!(saved.monitoring.keep_spikes, keeps);
+        }
+    }
+
+    #[test]
+    fn what_is_recorded_is_not_asked_where_nothing_is_saved_or_nothing_fits() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        for (path, compact) in [(None, false), (Some(path), true)] {
+            let mut harness = harness_in(Store::open(path), vec![full(0.0, vec![])]);
+            let settings = &mut harness.state_mut().store.settings;
+            (settings.recording_explained, settings.compact) = (false, compact);
+            harness.run_steps(3);
+            assert!(
+                harness
+                    .query_by_label("What ResourceMon remembers")
+                    .is_none()
+            );
+        }
     }
 
     #[test]

@@ -1589,5 +1589,20 @@
   "Keep programs of spikes": "保留峰值时的程序",
   "Keep programs of spikes for": "峰值时的程序保留时长",
   "kept spikes": "已保留的峰值",
-  "Worked out from the readings: {results}": "根据测量数据计算：{results}"
+  "Worked out from the readings: {results}": "根据测量数据计算：{results}",
+  "What ResourceMon remembers": "ResourceMon 会记住什么",
+  "ResourceMon records while it is open, and the background service while it is closed.": "ResourceMon 在打开时进行记录，关闭时则由后台服务记录。",
+  "ResourceMon records only while it is open. It cannot tell you later what happened while it was closed.": "ResourceMon 仅在打开时进行记录。它之后无法告诉您关闭期间发生了什么。",
+  "Saves the names of the busiest programs around each peak on this computer, so that you can still see tomorrow what was busy. They are not sent anywhere.": "在这台计算机上保存每个峰值前后最繁忙程序的名称，以便您明天仍能看到当时哪些程序繁忙。这些名称不会发送到任何地方。",
+  "You can change this later in Preferences.": "您以后可以在“设置”中更改。",
+  "Save and set up the service…": "保存并设置服务…",
+  "{program} used most: {during}.": "使用最多的是 {program}：{during}。",
+  "{program} used most and rose most: from {before} to {during}.": "使用最多且增长最多的是 {program}：从 {before} 到 {during}。",
+  "{program} used most: {during}. It was not among the busiest programs before.": "使用最多的是 {program}：{during}。此前它不在最繁忙的程序之列。",
+  "{program} rose most: from {before} to {during}.": "增长最多的是 {program}：从 {before} 到 {during}。",
+  "{program} rose most: to {during}. It was not among the busiest programs before.": "增长最多的是 {program}：达到 {during}。此前它不在最繁忙的程序之列。",
+  "All rows": "所有行",
+  "{number} points": "{number} 个百分点",
+  "End the selected process, after a question": "询问后结束所选进程",
+  "Del": "Delete"
 }

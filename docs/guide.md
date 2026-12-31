@@ -67,7 +67,8 @@ on one to see what it means. On Linux and on a Mac they are those of LnxMon and 
 system, memory pressure, compressed and cached memory, and what the graphics card draws. A Mac tells the fan and the
 power of the GPU only with Apple silicon.
 
-A gauge changes color when its reading is almost full, from 85% and again from 95%. In a low window, only the chart or
+A gauge changes color when its reading is almost full, from 85% and again from 95%. In a low window, the gauges are only
+numbers, so that the lists have more rows. In a lower one, only the chart or
 the lists are open; the arrow at the right of the other one opens that instead.
 
 Preferences, under "Appearance" and "Gauges", chooses which gauges there are, in which order and in which style. There can
@@ -157,7 +158,7 @@ Compare resources over time.
 2. Choose a moment in the chart to see what was busy then. Choose "Resume live" to return. Recording goes on meanwhile.
 
 "Overlay" puts everything in one chart, "Focus" shows one resource with its scale and temperature, and "Temperature"
-compares what the sensors say.
+compares what the sensors say. In "Overlay", the network has a strip of its own below, because its speed is not a percentage.
 
 "Load dial" shows the load of the processor and the GPU around a dial, with temperature and power beside it. "System map"
 shows the computer as a network, where stronger connections mean more activity. Both work in every theme. Without enough
@@ -192,7 +193,8 @@ log as high as the window is below it.
 
 View, History shows more than the chart.
 
-- "Find peak" jumps to the highest moment, and "Compare periods" shows what changed around it.
+- "Find peak" jumps to the highest moment, and "Compare periods" shows what changed around it. Above that, it says which program
+  used most then and which one rose most.
 - Below the chart you see which processes started and ended since the reading before the moment. A process that ran
   only between two readings is missing.
 - "Windows events" lists the crashes, errors, updates and shutdowns that Windows wrote down in that time, and marks them in
@@ -208,7 +210,7 @@ name the programs that ran, so they are off at first.
 
 "Keep programs of spikes" in Preferences, under History, saves the seconds around each time that the processor, the memory, a
 disk or the GPU is at its limit, with the names of the busiest programs. A spike of yesterday then still shows them, also after
-a restart. It is off at first and keeps the newest 1,000 for 1, 3 or 7 days. It saves only while the app or `resourcemon watch
+a restart. It is on, unless you turned it off at the first start, and keeps the newest 1,000 for 1, 3 or 7 days. It saves only while the app or `resourcemon watch
 --record` runs, and nothing that lasted less than three seconds.
 
 ### Processes and pins
@@ -244,6 +246,7 @@ Choose a process, then More, Control. This works on Windows, and lasts until the
 - "Save its memory to a file" is for finding faults with a debugger. The file can contain passwords and documents.
 
 "End process…", under More, asks first and then ends a program at once. Work that is not saved is lost.
+Delete does the same for the chosen row.
 
 ### Services and jobs
 

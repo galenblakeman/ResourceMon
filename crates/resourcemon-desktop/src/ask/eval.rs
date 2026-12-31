@@ -692,12 +692,28 @@ fn judge(case: &Case, outcome: &Outcome) -> Vec<String> {
     }
     let derived: Vec<String> = case.derived.iter().map(f64::to_string).collect();
     let words = format!("{}\n{}", outcome.words, derived.join("\n"));
-    let invented = unsourced(&outcome.text, &words, &outcome.readings);
+    let mut invented = unsourced(&outcome.text, &words, &outcome.readings);
+    invented.retain(|number| !case.must.iter().any(|must| is_wanted(number, must)));
     problems.extend(invented.iter().map(|number| format!("invents {number}")));
     problems
 }
 
 // ---- Tests ----
+
+/// Whether a number is one that the answer must have, also with more digits or in bytes.
+fn is_wanted(number: &str, must: &str) -> bool {
+    let wanted = must.split('|').filter_map(|one| {
+        let one = one.trim_end_matches(|c: char| !c.is_ascii_digit());
+        let places = one.split_once('.').map_or(0, |(_, places)| places.len());
+        Some((one.parse::<f64>().ok()?, 0.501 / 10_f64.powi(places as i32)))
+    });
+    let number: Option<f64> = number.parse().ok();
+    let mut wanted = wanted.filter(|(one, _)| *one >= 1.0);
+    wanted.any(|(one, slack)| {
+        let close = |unit: f64| number.is_some_and(|number| (number / unit - one).abs() <= slack);
+        [1.0, 1e6, 1e9, GIB].into_iter().any(close)
+    })
+}
 
 #[test]
 fn every_case_can_be_answered() {

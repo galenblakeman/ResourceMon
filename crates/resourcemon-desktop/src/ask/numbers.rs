@@ -46,8 +46,8 @@ struct Facts {
     moments: Vec<f64>,
     /// What belongs together in the readings, worked out.
     totals: Vec<Fact>,
-    /// The same for one program, with its name.
-    of_program: Vec<(String, Fact)>,
+    /// What the rows with one name have together: the name, the field, the amount, and how many rows.
+    of_name: BTreeMap<(String, String), (Fact, usize)>,
 }
 
 /// A number of an answer.
@@ -73,22 +73,15 @@ pub(super) fn unsourced(answer: &str, words: &str, readings: &[Value]) -> Vec<St
     for reading in readings {
         facts.read(reading, "", Kind::Any, 1.0);
     }
-    // What a day has.
-    facts.amounts.push(Fact {
-        value: 86_400.0,
+    // A day, and the 15 minutes of which there is every second.
+    facts.amounts.extend([86_400.0, 900.0].map(|value| Fact {
+        value,
         kind: Kind::Seconds,
-    });
+    }));
     let answer = plain(answer);
-    let names: Vec<&(String, Fact)> = facts
-        .of_program
-        .iter()
-        .filter(|(name, _)| answer.contains(name) || plain(words).contains(name))
-        .collect();
-    let totals: Vec<Fact> = names
-        .iter()
-        .map(|(_, fact)| *fact)
-        .chain(facts.totals.iter().copied())
-        .collect();
+    let mut totals = facts.of_named(&answer);
+    totals.extend(facts.of_named(&plain(words)));
+    totals.extend(&facts.totals);
 
     let stated: Vec<Result<Stated, String>> = numbers(&answer)
         .into_iter()
@@ -153,7 +146,8 @@ impl Facts {
             Value::Number(number) => {
                 let value = number.as_f64().unwrap_or_default();
                 self.amounts.push(Fact {
-                    value: value * own_scale,
+                    // An answer says that something fell by 5, not by -5.
+                    value: value.abs() * own_scale,
                     kind: own,
                 });
                 self.written.push(number.to_string());
@@ -217,21 +211,41 @@ impl Facts {
         }
         for ((name, key), (sum, count)) in sums {
             let (kind, scale) = field(key).unwrap_or((kind, scale));
-            if count < 2 {
-                continue;
-            }
             let fact = Fact {
                 value: sum * scale,
                 kind,
             };
-            if name.is_empty() {
-                self.totals.push(fact);
-            } else {
+            if !name.is_empty() {
                 let name = name.to_lowercase();
                 let stem = name.strip_suffix(".exe").unwrap_or(&name);
-                self.of_program.push((stem.into(), fact));
+                let place = (stem.to_owned(), key.to_owned());
+                self.of_name.insert(place, (fact, count));
+            } else if count > 1 {
+                self.totals.push(fact);
             }
         }
+    }
+
+    /// The totals of each program or device that a text names, what all of them have together, and how two of them differ.
+    fn of_named(&self, text: &str) -> Vec<Fact> {
+        let mut totals = Vec::new();
+        let mut fields: BTreeMap<&str, Vec<Fact>> = BTreeMap::new();
+        for ((name, field), (fact, count)) in &self.of_name {
+            if text.contains(name) {
+                fields.entry(field).or_default().push(*fact);
+                totals.extend((*count > 1).then_some(*fact));
+            }
+        }
+        for facts in fields.values() {
+            let value = match facts[..] {
+                [a, b] => vec![a.value + b.value, (a.value - b.value).abs()],
+                [_, _, ..] => vec![facts.iter().map(|fact| fact.value).sum()],
+                _ => continue,
+            };
+            let kind = facts[0].kind;
+            totals.extend(value.into_iter().map(|value| Fact { value, kind }));
+        }
+        totals
     }
 
     /// What two fields of one thing give: shares, such as timeouts of all answers, traffic both ways, and used space.
@@ -320,8 +334,9 @@ impl Facts {
             let exact = run.iter().map(|other| self.exact(other)[0]);
             for values in [written.collect::<Vec<f64>>(), exact.collect()] {
                 let mut sum = 0.0;
+                let inner = inner(&values);
                 for (index, value) in values.iter().enumerate() {
-                    sum += value;
+                    sum += if inner[index] { 0.0 } else { *value };
                     let sum = Fact {
                         value: sum,
                         kind: run[index].kind,
@@ -416,7 +431,10 @@ impl Stated {
         let value: f64 = text.parse().ok()?;
         let places = text.split_once('.').map_or(0, |(_, places)| places.len());
         let mut slack = 10_f64.powi(-(places as i32)) * 0.501;
-        if text.len() > 2 && text.ends_with('0') && places == 0 {
+        if places > 1 {
+            // Many cut off instead.
+            slack *= 2.0;
+        } else if text.len() > 2 && text.ends_with('0') && places == 0 {
             // Such as about 800 for 812.
             slack = slack.max(value * 0.02);
         }
@@ -703,6 +721,26 @@ fn numbers(text: &str) -> Vec<(usize, &str)> {
     found
 }
 
+/// Which amounts are already in another one beside them, such as 0.9 and 0.4 in "1.3 (0.9 and 0.4)".
+fn inner(values: &[f64]) -> Vec<bool> {
+    let mut inner = vec![false; values.len()];
+    for (index, whole) in values.iter().enumerate() {
+        let before: Vec<usize> = (0..index).rev().collect();
+        let after: Vec<usize> = (index + 1..values.len()).collect();
+        for side in [before, after] {
+            let mut sum = 0.0;
+            for (count, place) in side.iter().enumerate() {
+                sum += values[*place];
+                if count > 0 && (sum - whole).abs() <= whole * 0.005 {
+                    side[..=count].iter().for_each(|place| inner[*place] = true);
+                    break;
+                }
+            }
+        }
+    }
+    inner
+}
+
 /// How many sentences and lists end in a text. The point after the number of a list does not end one.
 fn parts(text: &str) -> usize {
     let mut last = [' '; 2];
@@ -765,6 +803,9 @@ mod tests {
             "| renderbox | 14.2% |\n| chatterly | 1.9% |\n| atlasdb | 1.1% |\nThese add up to 17.2%.",
             "All of them use 20.7% of the processor.",
             "14,2 % und 1,9 % ergeben 16,1 %.",
+            "Atlasdb holds 9.4 GiB and chatterly 1.3 GiB (0.9 GiB and 0.4 GiB), 10.7 GiB in total.",
+            "Atlasdb and chatterly hold 10.7 GiB.",
+            "Atlasdb holds 6.3 GiB more than renderbox.",
         ] {
             assert_eq!(check(right, &[list()]), [""; 0], "{right}");
         }
@@ -789,6 +830,7 @@ mod tests {
             "metric": "cpu_percent",
             "earlier": { "average": 17.3 },
             "later": { "average": 31.049 },
+            "later_minus_earlier_peak": -47.5,
         });
         let lost = json!({ "replies_and_timeouts": 1_440, "timeouts": 36, "replies": 1_404 });
         let disk = json!({ "read_bytes_per_second": 84e6, "write_bytes_per_second": 12e6 });
@@ -800,6 +842,7 @@ mod tests {
             "36 timeouts of 1,440 answers, so 2.5%.",
             "2.5% of the answers were lost, and 97.5% arrived.",
             "D: moves 96 MB/s in all.",
+            "The peak fell by 47.5 points.",
         ] {
             assert_eq!(check(right, &readings), [""; 0], "{right}");
         }

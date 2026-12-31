@@ -496,6 +496,10 @@ Decided by the owner on 24 December 2026:
   unavailable and added an unsupported 90-day retention claim.
   In the 302-case evaluation, correct read choices rose to 57–59 of 100 on development and 42 of 66 on held-out.
   Development answers based on supplied readings scored 60–64 of 71, and the held-out score stayed at 31 of 35.
+  The [Ask AI evaluation](../ask-ai-evaluation.md) is now in this repository: 68 development and 45 held-out questions about scripted
+  readings. After local models got the same tools for every question, with clearer texts, `gemma4:12b` chose the right reading
+  in 135 of 135 held-out questions, before in 102, and answered 131 right, before 104. It still added up two numbers wrongly
+  once. The MCP tools for recent history now read what was saved, so a client that has just connected gets an answer.
 - **Hardware tests** ran on one PC: the processor and graphics adapter stayed at 100%, and the app still got a reading every
   second. Results were not compared with WinMon's side by side. On an M2 Pro and on a laptop with Linux the processor, memory,
   drive and network tests ran; the one for graphics is for Windows only.

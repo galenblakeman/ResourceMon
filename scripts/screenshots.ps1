@@ -133,7 +133,7 @@ minutes_explained = true
         Start-Sleep 2
         $opened = [Native.Window]::Of($app.Process.Id) | Where-Object { $_ -ne $windows[0] }
         if (!$opened) { throw 'History did not open.' }
-        # Ends below the first program, because the others only tell what else runs here.
+        # Ends above the programs, because they tell what else runs here. The sentence above the table names the one that rose most.
         # shortcut: a number of pixels, right for a screen at 100%; multiply by the scale if another one is used.
         Save-Window @($opened)[0] 'history' 628
     }

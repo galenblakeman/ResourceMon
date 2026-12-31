@@ -9,12 +9,12 @@ Free and open source, for Windows, macOS and Linux. No account, no analytics.
 **[Download](https://github.com/galenblakeman/ResourceMon/releases/latest)** · [Install](#install) ·
 [Guide](docs/guide.md) · [Command line](#command-line) · [Ask AI](#ask-what-slowed-it-down) · [AI agents](#give-your-coding-agent-eyes-on-your-machine)
 
-![The main window, with gauges for the processor, memory, disks, network and GPU above a chart of the last two minutes](docs/images/theme-dark.png)
+![The main window, with a chart of the last two minutes beside gauges for the processor, memory, disks, network and GPU](docs/images/theme-helix.png)
 
 ## What froze my PC?
 
 1. Open **History** and choose **Find peak**.
-2. Read the programs below the chart. Here, the processor went from 29% to 82%, and `rustc.exe` rose most.
+2. Read the programs below the chart. Here, the processor went from 13% to 74%, and `rustc.exe` rose most.
 3. Look at what started just before.
 
 Was it yesterday? Open **Longer trends** there. It lists the spikes and freezes that were kept, and names the busiest programs of

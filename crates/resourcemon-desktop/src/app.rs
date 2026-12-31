@@ -7502,6 +7502,15 @@ mod tests {
                         }
                         let edge = harness.get_by_label(EDGE).rect();
                         assert!(edge.height() > 90.0, "{about}: {edge:?}");
+                        // All its buttons are in it, also those that are above each other.
+                        let names = LogHeight::ALL.map(|(_, name)| name);
+                        for name in names.into_iter().chain(["Log: Close", "Events only"]) {
+                            let button = harness.get_by_label(name).rect();
+                            let inside = edge.expand(1.0).y_range();
+                            let inside =
+                                inside.contains(button.top()) && inside.contains(button.bottom());
+                            assert!(inside, "{about} {name}: {button:?} {edge:?}");
+                        }
                         assert!(window.expand(4.0).contains_rect(edge), "{about}: {edge:?}");
                         let gauges = &harness.state().gauge_cells;
                         let left = edge.center().x;

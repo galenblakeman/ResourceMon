@@ -556,8 +556,23 @@ fn perform(
     kept: Kept,
 ) -> Result<(), String> {
     let text = |error: rusqlite::Error| error.to_string();
-    let clean = |database: &Database| clean(database, settled, kept);
-    // `and` cleans after a failed save too. A full database would otherwise stay full.
+    // Those that are read from end to end only when they grew, and all of them once an hour, which is when lows are saved.
+    let all = matches!(work, Work::Lows(..) | Work::Keep(_));
+    let scanned = Kinds {
+        usage: all,
+        events: all || matches!(work, Work::Events(_)),
+        spikes: all || matches!(work, Work::Spike(..)),
+        ..Default::default()
+    };
+    // Cleans after a failed save too, and then everything. A full database would otherwise stay full.
+    let clean = |saved: rusqlite::Result<()>, database: &Database| {
+        let scanned = if saved.is_ok() {
+            scanned
+        } else {
+            Kinds::SCANNED
+        };
+        saved.and(clean(database, settled, kept, scanned))
+    };
     match work {
         Work::Record(header, samples) => {
             let Some(last) = samples.iter().filter_map(|sample| sample.time).max() else {
@@ -567,15 +582,9 @@ fn perform(
             header
                 .write(&mut data, &samples)
                 .map_err(|error| error.to_string())?;
-            database
-                .save_recording(milliseconds(last), &data)
-                .and(clean(database))
-                .map_err(text)
+            clean(database.save_recording(milliseconds(last), &data), database).map_err(text)
         }
-        Work::Trends(trends) => database
-            .save_trends(&trends)
-            .and(clean(database))
-            .map_err(text),
+        Work::Trends(trends) => clean(database.save_trends(&trends), database).map_err(text),
         Work::Restore {
             since,
             started,
@@ -598,26 +607,16 @@ fn perform(
             let _ = reply.try_send(merge::trends(both, measure, from).map_err(text)?);
             Ok(())
         }
-        Work::Probes(minutes) => database
-            .save_probes(&minutes)
-            .and(clean(database))
-            .map_err(text),
+        Work::Probes(minutes) => clean(database.save_probes(&minutes), database).map_err(text),
         Work::ReadProbes(from, reply) => {
             let _ = reply.try_send(database.probes(from, i64::MAX).map_err(text)?);
             Ok(())
         }
-        Work::Usage(hour, totals) => database
-            .save_usage(hour, &totals)
-            .and(clean(database))
-            .map_err(text),
-        Work::Lows(hour, lows) => database
-            .save_lows(hour, &lows)
-            .and(clean(database))
-            .map_err(text),
-        Work::Minute(minute) => database
-            .save_minute(&minute)
-            .and(clean(database))
-            .map_err(text),
+        Work::Usage(hour, totals) => {
+            clean(database.save_usage(hour, &totals), database).map_err(text)
+        }
+        Work::Lows(hour, lows) => clean(database.save_lows(hour, &lows), database).map_err(text),
+        Work::Minute(minute) => clean(database.save_minute(&minute), database).map_err(text),
         Work::ReadMinute(minute, reply) => {
             let service = merge::beside(beside);
             let both = [Some(&*database), service.as_ref()];
@@ -625,10 +624,7 @@ fn perform(
             let _ = reply.try_send(found.into_iter().next());
             Ok(())
         }
-        Work::Events(events) => database
-            .save_events(&events)
-            .and(clean(database))
-            .map_err(text),
+        Work::Events(events) => clean(database.save_events(&events), database).map_err(text),
         Work::ReadEvents(since, reply) => {
             let _ = reply.try_send(database.events(since).map_err(text)?);
             Ok(())
@@ -647,10 +643,7 @@ fn perform(
             header
                 .write(&mut data, &samples)
                 .map_err(|error| error.to_string())?;
-            database
-                .save_spike(times, &data)
-                .and(clean(database))
-                .map_err(text)
+            clean(database.save_spike(times, &data), database).map_err(text)
         }
         Work::ReadSpike(at, reply) => {
             let service = merge::beside(beside);
@@ -663,14 +656,14 @@ fn perform(
             Ok(())
         }
         Work::Clear(kinds) => database.clear(kinds).map_err(text),
-        Work::Keep(_) => clean(database)
+        Work::Keep(_) => clean(Ok(()), database)
             .and_then(|()| database.shrink())
             .map_err(text),
     }
 }
 
 /// Deletes what is older than what is kept, and what a wrong clock put into the future.
-fn clean(database: &Database, settled: bool, kept: Kept) -> rusqlite::Result<()> {
+fn clean(database: &Database, settled: bool, kept: Kept, scanned: Kinds) -> rusqlite::Result<()> {
     let now = milliseconds(SystemTime::now());
     let future = if settled { now } else { i64::MAX / 2 };
     let oldest = now - KEPT_SAMPLES.as_millis() as i64;
@@ -690,6 +683,7 @@ fn clean(database: &Database, settled: bool, kept: Kept) -> rusqlite::Result<()>
         [minutes(kept.trends), others, minutes(kept.minutes)],
         hours,
         [events, spikes],
+        scanned,
     )
 }
 
@@ -1115,6 +1109,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let ((mut database, _lock), _) = open(folder.path()).unwrap();
         database.save_trends(&[("cpu", trend(1))]).unwrap();
+        database.save_spike([0; 3], &[]).unwrap();
         let refuse =
             "CREATE TRIGGER full BEFORE INSERT ON trends BEGIN SELECT RAISE(ABORT, 'full'); END";
         let other = rusqlite::Connection::open(folder.path().join(FILE)).unwrap();
@@ -1124,6 +1119,48 @@ mod tests {
         let failed = perform(&mut database, None, save, true, Kept::default());
         assert!(failed.unwrap_err().contains("full"));
         assert!(database.trends("cpu", 0).unwrap().is_empty());
+        assert!(database.spikes(0, 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_what_grew_is_read_from_end_to_end_to_clean_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let ((mut database, _lock), _) = open(folder.path()).unwrap();
+        let minute = milliseconds(SystemTime::now()) / 60_000;
+        let old = Logged {
+            time: 0,
+            sign: "up".into(),
+            tone: "cpu".into(),
+            text: "old".into(),
+            file: None,
+        };
+        let fill = |database: &mut Database| {
+            database.save_events(std::slice::from_ref(&old)).unwrap();
+            database.save_spike([0; 3], &[]).unwrap();
+        };
+        let left = |database: &Database| {
+            let spikes = database.spikes(0, 1).unwrap().len();
+            (database.events(0).unwrap().len(), spikes)
+        };
+        let mut after = |work| {
+            fill(&mut database);
+            perform(&mut database, None, work, true, Kept::default()).unwrap();
+            let left = left(&database);
+            database.clear(Kinds::SCANNED).unwrap();
+            left
+        };
+        let trends = Work::Trends(vec![("cpu", trend(minute))]);
+        assert_eq!(after(trends), (1, 1), "a save each minute leaves them");
+        let new = Logged {
+            time: minute * 60_000,
+            ..old.clone()
+        };
+        assert_eq!(after(Work::Events(vec![new])), (1, 1), "the new event");
+        assert_eq!(
+            after(Work::Lows(minute / 60, HourlyLows::default())),
+            (0, 0)
+        );
+        assert_eq!(after(Work::Keep(Kept::default())), (0, 0));
     }
 
     #[test]

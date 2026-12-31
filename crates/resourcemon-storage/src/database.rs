@@ -186,6 +186,18 @@ pub struct Kinds {
     pub minutes: bool,
 }
 
+impl Kinds {
+    /// The kinds with a table that is read from end to end to find what is old in it: `lows`, `events` and `spikes`.
+    pub const SCANNED: Self = Self {
+        recordings: false,
+        trends: false,
+        usage: true,
+        events: true,
+        spikes: true,
+        minutes: false,
+    };
+}
+
 /// Why a database cannot be used.
 #[derive(Debug)]
 pub enum Unusable {
@@ -757,6 +769,7 @@ impl Database {
     /// Deletes recordings that ended before `recordings`, minutes of trends before the first of `minutes`, those of
     /// addresses and the least memory before the second one, those of programs before the third one, hours before
     /// `usage`, and events and peaks before their times. Those from a future that a wrong clock made up go too, which is more than a day after `now`.
+    /// The tables of [`Kinds::SCANNED`] are only cleaned if they are in `scanned`, because that reads all of them.
     pub fn clean(
         &self,
         now: i64,
@@ -764,6 +777,7 @@ impl Database {
         [trends, others, programs]: [i64; 3],
         usage: i64,
         [events, spikes]: [i64; 2],
+        scanned: Kinds,
     ) -> Result<()> {
         let day = 24 * 60;
         let sql = "DELETE FROM recordings WHERE last < ?1 OR last > ?2";
@@ -778,23 +792,29 @@ impl Database {
             self.connection
                 .execute(&sql, [oldest, now / 60_000 + day])?;
         }
-        let sql = "DELETE FROM lows WHERE hour < ?1 OR hour > ?2";
-        self.connection
-            .execute(sql, [others.div_euclid(60), now / 3_600_000 + 24])?;
+        if scanned.usage {
+            let sql = "DELETE FROM lows WHERE hour < ?1 OR hour > ?2";
+            self.connection
+                .execute(sql, [others.div_euclid(60), now / 3_600_000 + 24])?;
+        }
         for table in ["hours", "usage"] {
             let sql = format!("DELETE FROM {table} WHERE hour < ?1 OR hour > ?2");
             self.connection
                 .execute(&sql, [usage, now / 3_600_000 + 24])?;
         }
-        let sql = "DELETE FROM events WHERE time < ?1 OR time > ?2
-            OR id <= (SELECT max(id) FROM events) - ?3";
-        let most = MAX_LOGGED as i64;
-        self.connection
-            .execute(sql, [events, now + day * 60_000, most])?;
-        let sql = "DELETE FROM spikes WHERE last < ?1 OR last > ?2
-            OR id <= (SELECT max(id) FROM spikes) - ?3";
-        self.connection
-            .execute(sql, [spikes, now + day * 60_000, i64::from(MAX_SPIKES)])?;
+        if scanned.events {
+            let sql = "DELETE FROM events WHERE time < ?1 OR time > ?2
+                OR id <= (SELECT max(id) FROM events) - ?3";
+            let most = MAX_LOGGED as i64;
+            self.connection
+                .execute(sql, [events, now + day * 60_000, most])?;
+        }
+        if scanned.spikes {
+            let sql = "DELETE FROM spikes WHERE last < ?1 OR last > ?2
+                OR id <= (SELECT max(id) FROM spikes) - ?3";
+            self.connection
+                .execute(sql, [spikes, now + day * 60_000, i64::from(MAX_SPIKES)])?;
+        }
         Ok(())
     }
 
@@ -944,7 +964,7 @@ mod tests {
             .save_trends(&minutes.map(|minute| trend(minute, "", 1.0, 1.0)))
             .unwrap();
         database
-            .clean(now, now - 5, [999_999; 3], 0, [0; 2])
+            .clean(now, now - 5, [999_999; 3], 0, [0; 2], Kinds::SCANNED)
             .unwrap();
         assert_eq!(recordings(&database, 0).len(), 2);
         let left = database.trends("cpu", 0).unwrap();
@@ -1037,7 +1057,7 @@ mod tests {
         assert_eq!(database.usage(101, 101).unwrap(), UsageTotals::default());
 
         database
-            .clean(101 * 3_600_000, 0, [0; 3], 101, [0; 2])
+            .clean(101 * 3_600_000, 0, [0; 3], 101, [0; 2], Kinds::SCANNED)
             .unwrap();
         assert_eq!(database.usage(0, 200).unwrap().busy, 27.0);
         let usage = Kinds {
@@ -1092,7 +1112,9 @@ mod tests {
         assert_eq!((minutes[0].replies, minutes[0].timeouts), (1, 2));
         assert_eq!((minutes[0].total, minutes[0].slowest), (9.0, Some(9.0)));
         assert_eq!(minutes[1].slowest, None);
-        database.clean(3 * 60_000, 0, [2; 3], 0, [0; 2]).unwrap();
+        database
+            .clean(3 * 60_000, 0, [2; 3], 0, [0; 2], Kinds::SCANNED)
+            .unwrap();
         assert_eq!(database.probes(0, 9).unwrap().len(), 1);
         let trends = Kinds {
             trends: true,
@@ -1130,7 +1152,9 @@ mod tests {
         assert_eq!(app.value(SortKey::Cpu), None, "not zero");
         assert_eq!(database.busiest(0, 9).unwrap().len(), 3);
 
-        database.clean(7 * 60_000, 0, [0, 0, 5], 0, [0; 2]).unwrap();
+        database
+            .clean(7 * 60_000, 0, [0, 0, 5], 0, [0; 2], Kinds::SCANNED)
+            .unwrap();
         assert_eq!(database.busiest(0, 9).unwrap().len(), 2);
         let minutes = Kinds {
             minutes: true,
@@ -1177,7 +1201,7 @@ mod tests {
         };
         assert_eq!(hours(&database), 20);
         database
-            .clean(19 * 3_600_000, 0, [15 * 60; 3], 0, [0; 2])
+            .clean(19 * 3_600_000, 0, [15 * 60; 3], 0, [0; 2], Kinds::SCANNED)
             .unwrap();
         assert_eq!(hours(&database), 5);
         let usage = Kinds {
@@ -1279,7 +1303,9 @@ mod tests {
             database.save_spike(times, data.as_bytes()).unwrap();
         }
         let now = (most + 5) * 60_000;
-        database.clean(now, 0, [0; 3], 0, [0; 2]).unwrap();
+        database
+            .clean(now, 0, [0; 3], 0, [0; 2], Kinds::SCANNED)
+            .unwrap();
         let left = database.spikes(0, i64::MAX).unwrap();
         assert_eq!((left.len(), left[0]), (MAX_SPIKES as usize, 5 * 60_000));
         let found = |at: i64| database.spike(at).unwrap();
@@ -1287,7 +1313,9 @@ mod tests {
         assert_eq!(found(600_000 + 40_000), Some(b"660000".to_vec()));
         assert_eq!(found(600_000 + 28_000), None, "between two");
         let sooner = [0, now - 60_000];
-        database.clean(now, 0, [0; 3], 0, sooner).unwrap();
+        database
+            .clean(now, 0, [0; 3], 0, sooner, Kinds::SCANNED)
+            .unwrap();
         assert_eq!(database.spikes(0, i64::MAX).unwrap().len(), 1);
     }
 }

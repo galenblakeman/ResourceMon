@@ -1,8 +1,8 @@
 # ResourceMon
 
-**Your PC froze for ten seconds. Find out why.**
+**Your computer slowed down. See what was busy.**
 
-Task Manager shows what is busy now. ResourceMon lets you click back to the spike and see which programs were busy.
+Task Manager shows what is happening now. ResourceMon lets you go back to the slowdown and see which programs used the most.
 
 Free and open source, for Windows, macOS and Linux. No account, no analytics.
 
@@ -11,7 +11,7 @@ Free and open source, for Windows, macOS and Linux. No account, no analytics.
 
 ![The main window, with a chart of the last two minutes beside gauges for the processor, memory, disks, network and GPU](docs/images/theme-helix.png)
 
-## What froze my PC?
+## What slowed my computer down?
 
 1. Open **History** and choose **Find peak**.
 2. Read the programs below the chart. Here, the processor went from 13% to 74%, and `rustc.exe` rose most.
@@ -26,6 +26,8 @@ each minute.
 
 - **Look back.** Compare the seconds before, during and after a spike, and see which processes started or ended.
 - **Catch it while you're away.** Save an incident or get an alert when the processor, the memory or a disk stays busy.
+- **Notice freezes too.** ResourceMon keeps the moments when its readings stood still or, on Windows, an app stopped responding.
+  It shows what was busy around them, which is not always the cause.
 - **See what is running now.** Processes, services, connections and startup apps, beside the processor, memory, disks, network
   and GPU.
 - **Script it.** A [command line](#command-line) with JSON, and an [MCP server](#give-your-coding-agent-eyes-on-your-machine) for AI agents.
@@ -124,7 +126,7 @@ saved, so it must have run. The exit code is 0, 1 after a failure and 2 for wron
 
 ## Ask what slowed it down
 
-*"What was busy when my PC froze at 3?"*
+*"What was busy when everything got slow at 3?"*
 
 The optional [Ask AI](docs/guide.md#ask-ai) panel answers with the charts behind its answer. ResourceMon checks the model's numbers
 against its readings and tells you what it could not verify. [How well that works](docs/ask-ai-evaluation.md)

@@ -5,7 +5,7 @@
 
 use resourcemon_core::{TREND_DAYS, USAGE_DAYS};
 
-/// Everything is on until the user turns it off.
+/// Everything is on until the user turns it off, but what names the programs of others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
     /// Count what each program sends and receives.
@@ -21,7 +21,12 @@ pub struct Options {
     /// For how many days history is kept: one of [`TREND_DAYS`] and one of [`USAGE_DAYS`].
     pub trend_days: u32,
     pub usage_days: u32,
+    /// Keep the seconds around peaks, with the programs of everyone who uses the computer, for as long as the trends.
+    pub spikes: bool,
 }
+
+/// The word for the only one that is off at first.
+const SPIKES: &str = "keep-spikes";
 
 impl Default for Options {
     fn default() -> Self {
@@ -33,6 +38,7 @@ impl Default for Options {
             automatic: true,
             trend_days: TREND_DAYS[TREND_DAYS.len() - 1],
             usage_days: USAGE_DAYS[USAGE_DAYS.len() - 1],
+            spikes: false,
         }
     }
 }
@@ -61,6 +67,7 @@ impl Options {
     pub fn read<'a>(words: impl IntoIterator<Item = &'a str>) -> Self {
         let mut options = Self::default();
         for word in words {
+            options.spikes |= word == SPIKES;
             for (name, on) in options.switches() {
                 *on &= name != word;
             }
@@ -87,6 +94,7 @@ impl Options {
         // The longest ones go without saying.
         let shorter = days.filter(|(_, days, choices)| Some(&**days) != choices.last());
         words.extend(shorter.map(|(name, days, _)| format!("{name}{days}")));
+        words.extend(self.spikes.then(|| SPIKES.into()));
         words
     }
 
@@ -120,10 +128,13 @@ mod tests {
         let shorter = Options {
             trend_days: 3,
             usage_days: 14,
+            spikes: true,
             ..Options::default()
         };
-        assert_eq!(shorter.words(), ["trend-days=3", "usage-days=14"]);
-        assert_eq!(Options::read(["trend-days=3", "usage-days=14"]), shorter);
+        let words = ["trend-days=3", "usage-days=14", "keep-spikes"];
+        assert_eq!(shorter.words(), words);
+        assert_eq!(Options::read(words), shorter);
+        assert!(!Options::default().spikes, "it names programs of others");
         let wrong = ["trend-days=0", "trend-days=x", "usage-days=36"];
         assert_eq!(Options::read(wrong), Options::default());
     }

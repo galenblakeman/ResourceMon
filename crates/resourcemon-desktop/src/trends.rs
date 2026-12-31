@@ -16,7 +16,7 @@ use resourcemon_monitor::{
     csv,
     measures::{MEASURES, Part, name, text, time},
 };
-use resourcemon_storage::Storage;
+use resourcemon_storage::{Peak, Storage};
 
 use crate::{
     background::Task,
@@ -49,6 +49,14 @@ pub fn top(part: Part, peak: f64) -> f64 {
     }
 }
 
+/// A moment to look up, in milliseconds since 1970.
+pub enum Opened {
+    /// In the detailed history, or else in what was kept.
+    Minute(i64),
+    /// One whose seconds were kept.
+    Peak(i64),
+}
+
 /// The Longer trends tab. What it shows stays until the user refreshes it.
 pub struct TrendView {
     days: i64,
@@ -64,6 +72,9 @@ pub struct TrendView {
     /// How many addresses these are of.
     addresses: usize,
     waiting_probes: Option<Receiver<Vec<Probes>>>,
+    /// The moments whose seconds were kept, which the averages do not show if the computer stood still.
+    peaks: Vec<Peak>,
+    waiting_peaks: Option<Receiver<Vec<Peak>>>,
     selected: Option<usize>,
     /// The minute to select again when the trends are there. Without one, the newest is.
     keep: Option<i64>,
@@ -83,6 +94,8 @@ impl Default for TrendView {
             probes: Vec::new(),
             addresses: 0,
             waiting_probes: None,
+            peaks: Vec::new(),
+            waiting_peaks: None,
             selected: None,
             keep: None,
             export: Task::default(),
@@ -123,19 +136,20 @@ impl TrendView {
         self.shown = None;
     }
 
-    /// Returns a moment, in milliseconds since 1970, to look up in the detailed history.
+    /// Returns a moment to show.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         devices: &Devices,
         storage: Option<&Storage>,
         kept: bool,
-    ) -> Option<i64> {
+    ) -> Option<Opened> {
         let Some(storage) = storage else {
             ui.label(tr("There is no folder to keep trends in."));
             return None;
         };
         self.load(storage);
+        let mut open = None;
         let choices = ui.horizontal(|ui| {
             let range = |days: i64| {
                 if days == 1 {
@@ -160,6 +174,18 @@ impl TrendView {
                     ui.selectable_value(&mut self.measure, index, name);
                 });
             });
+            if !self.peaks.is_empty() {
+                let title = tr("Kept moments");
+                select(ui, title, title.into(), |ui| {
+                    for peak in &self.peaks {
+                        let when = format::date_and_time(peak.time);
+                        let text = format!("{when}   {}", peak.reason);
+                        if ui.selectable_label(false, text).clicked() {
+                            open = Some(Opened::Peak(milliseconds(peak.time)));
+                        }
+                    }
+                });
+            }
         });
         tour::place(ui.ctx(), tour::Place::InHistory, choices.response.rect);
         if !kept {
@@ -176,12 +202,11 @@ impl TrendView {
             ui.add_space(24.0);
             ui.label(text);
             self.answers(ui);
-            return None;
+            return open;
         }
         let (_, _, part) = MEASURES[self.measure];
         let height = (ui.available_height() - 96.0 - self.answers_height()).max(120.0);
         self.graph(ui, height, part);
-        let mut open = None;
         ui.horizontal(|ui| {
             let last = self.trends.len() - 1;
             let selected = self.selected;
@@ -200,7 +225,8 @@ impl TrendView {
             }
             let some = self.selected.is_some();
             if drawn_button(ui, some, tr("Open detailed history"), pictures::clock).clicked() {
-                open = self.selected.map(|index| self.trends[index].peak);
+                let moment = self.selected.map(|index| self.trends[index].peak);
+                open = moment.map(Opened::Minute);
             }
             let ready = !self.export.running();
             if drawn_button(ui, ready, tr("Export CSV…"), pictures::update).clicked() {
@@ -234,6 +260,14 @@ impl TrendView {
             self.addresses = 0;
             let network = MEASURES[self.measure].1 == Resource::Network;
             self.waiting_probes = network.then(|| storage.probes(from));
+            self.waiting_peaks = Some(storage.peaks());
+        }
+        if let Some(waiting) = &self.waiting_peaks {
+            match waiting.try_recv() {
+                Ok(peaks) => (self.peaks, self.waiting_peaks) = (peaks, None),
+                Err(TryRecvError::Disconnected) => self.waiting_peaks = None,
+                Err(TryRecvError::Empty) => {}
+            }
         }
         if let Some(waiting) = &self.waiting {
             match waiting.try_recv() {

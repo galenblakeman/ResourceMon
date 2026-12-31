@@ -54,6 +54,27 @@ pub struct SystemSample {
     /// versions up to 8.3.0.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changes: Option<crate::Changes>,
+    /// For how many seconds the readings stood still before this one, though the computer was awake. `None` if they came
+    /// in time, or if that is not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stalled: Option<f32>,
+    /// Programs with a window that did not answer. `None` if that is not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hung: Option<Box<[Arc<str>]>>,
+}
+
+/// Programs that do not answer, named for each sample.
+const MAX_HUNG: usize = 8;
+
+/// The programs with a window that does not answer, in the order of their names.
+pub fn hung(processes: &[ProcessSample]) -> Option<Box<[Arc<str>]>> {
+    let known = processes.iter().any(|process| process.hung.is_some());
+    let hung = processes.iter().filter(|one| one.hung == Some(true));
+    let mut names: Vec<Arc<str>> = hung.map(|process| process.name.clone()).collect();
+    names.sort_unstable();
+    names.dedup();
+    names.truncate(MAX_HUNG);
+    known.then(|| names.into())
 }
 
 /// One fan, temperature or voltage, under the name that the board's maker gives it.

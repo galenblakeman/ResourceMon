@@ -29,7 +29,7 @@ use windows::{
         UI::{
             Shell::SHDefExtractIconW,
             WindowsAndMessaging::{
-                EnumWindows, GW_OWNER, GetIconInfo, GetWindow, GetWindowTextLengthW,
+                EnumWindows, GW_OWNER, GetClassNameW, GetIconInfo, GetWindow, GetWindowTextLengthW,
                 GetWindowThreadProcessId, HICON, ICONINFO, IsHungAppWindow, IsWindowVisible,
             },
         },
@@ -363,6 +363,13 @@ fn pixels(bitmap: HBITMAP) -> Option<Vec<u8>> {
 /// The processes with a window that the user can see. Titles are not read, only whether there is one, and whether it has
 /// stopped answering.
 pub fn windowed() -> HashMap<u32, bool> {
+    fn is_ghost(window: HWND) -> bool {
+        let mut class = [0; 8];
+        // SAFETY: the call allows a window that has just closed, and writes at most the length of the live buffer.
+        let length = unsafe { GetClassNameW(window, &mut class) };
+        String::from_utf16_lossy(&class[..length.max(0) as usize]) == "Ghost"
+    }
+
     unsafe extern "system" fn visit(window: HWND, found: LPARAM) -> BOOL {
         // SAFETY: `found` is the map that `windowed` passed, which nothing else uses during the call.
         let found = unsafe { &mut *(found.0 as *mut HashMap<u32, bool>) };
@@ -378,6 +385,8 @@ pub fn windowed() -> HashMap<u32, bool> {
                 size_of::<u32>() as u32,
             );
             IsWindowVisible(window).as_bool()
+                // Windows draws a copy over a window that does not respond. It belongs to dwm.exe, which is not at fault.
+                && !is_ghost(window)
                 // Windows asks one of our own for it, which waits for its thread. That one waits for this when the app closes.
                 && (pid == std::process::id() || GetWindowTextLengthW(window) > 0)
                 // Dialogs belong to another window.

@@ -1573,11 +1573,12 @@ impl Preferences {
             (usage, tr("usage by program")),
         );
         let note = tr(
-            "When the processor, the memory, a disk or the GPU is at its limit for three seconds, the 20 \
-            seconds before the peak and the 15 after it was noticed are saved on this computer, with the \
-            names of the busiest programs. A click on that minute in Longer trends then still shows them, \
-            also after a restart. The newest 1,000 are kept, and none for longer than the days chosen here. \
-            Turning this off deletes what was saved.",
+            "When the processor, the memory, a disk or the GPU is at its limit for three seconds, one program \
+            keeps a processor busy for 30 seconds, an app does not respond, or no readings come for three \
+            seconds, the 20 seconds before it and the 15 after it was noticed are saved on this computer, with \
+            the names of the busiest programs. “Kept moments” in Longer trends lists them, also after a restart. \
+            The newest 1,000 are kept, and none for longer than the days chosen here. Turning this off deletes \
+            what was saved.",
         );
         let spikes = Kinds {
             spikes: true,

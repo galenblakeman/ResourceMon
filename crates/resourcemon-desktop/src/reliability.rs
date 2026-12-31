@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use eframe::egui::{Align, Label, Layout, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
-use resourcemon_core::{Event, Events};
+use resourcemon_core::{Event, EventKind, Events};
 use resourcemon_monitor::{dates::DAY, format, report::ONLY_WINDOWS};
 
 use crate::{
@@ -124,6 +124,26 @@ impl ReliabilityView {
     }
 }
 
+/// The worst problems in a few lines: lost shutdowns, and what apps did most often.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn summary(events: &Events, most: usize) -> Vec<String> {
+    let line = |what: String, count: usize, last: SystemTime| {
+        format!("{what}  ·  {count}×  ·  {}", format::date_and_time(last))
+    };
+    let lost = events.list.iter();
+    let lost = lost.filter(|event| event.kind == EventKind::LostPower);
+    let lost: Vec<SystemTime> = lost.map(|event| event.time).collect();
+    let lost = lost
+        .iter()
+        .max()
+        .map(|last| line(tr(EventKind::LostPower.name()).into(), lost.len(), *last));
+    let apps = events.recurring().into_iter().map(|group| {
+        let what = format!("{}: {}", tr(group.kind.name()), group.failure.app);
+        line(what, group.count, group.last)
+    });
+    lost.into_iter().chain(apps).take(most).collect()
+}
+
 pub fn details(event: &Event) -> String {
     let Some(failure) = &event.failure else {
         return String::new();
@@ -164,7 +184,7 @@ pub fn coverage(events: &Events, start: Option<SystemTime>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use resourcemon_core::{EventKind, Failure, LogState};
+    use resourcemon_core::{Failure, LogState};
 
     use super::*;
 
@@ -185,6 +205,32 @@ mod tests {
         events.logs = vec![log(SystemTime::now() - DAY, false)];
         let text = coverage(&events, start);
         assert!(text.contains("starts on") && text.contains("not be read completely"));
+    }
+
+    #[test]
+    fn a_summary_counts_and_puts_lost_shutdowns_first() {
+        let event = |kind, app: Option<&str>| Event {
+            time: SystemTime::UNIX_EPOCH,
+            kind,
+            source: String::new(),
+            id: 0,
+            failure: app.map(|app| Failure {
+                app: app.into(),
+                ..Default::default()
+            }),
+        };
+        let mut events = Events::default();
+        assert!(summary(&events, 3).is_empty());
+        events.list = vec![
+            event(EventKind::Crash, Some("b.exe")),
+            event(EventKind::Hang, Some("a.exe")),
+            event(EventKind::Hang, Some("a.exe")),
+            event(EventKind::LostPower, None),
+        ];
+        let lines = summary(&events, 2);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with("Unexpected shutdown  ·  1×"));
+        assert!(lines[1].starts_with("App stopped responding: a.exe  ·  2×"));
     }
 
     #[test]

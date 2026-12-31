@@ -354,10 +354,18 @@ impl ServicePage {
             ] {
                 fields::choice(ui, name, "", |ui| fields::days(ui, name, days, &choices));
             }
+            fields::toggle(
+                ui,
+                tr("Keep programs of spikes"),
+                tr(
+                    "Saves the seconds around spikes and freezes for as long as the trends, with the names of the busiest programs of everyone who uses this computer. The service cannot see which apps do not respond. Turning this off deletes what was saved.",
+                ),
+                &mut chosen.spikes,
+            );
             let kept = Kept {
                 trends: chosen.trend_days,
                 usage: chosen.usage_days,
-                spikes: 0,
+                spikes: if chosen.spikes { chosen.trend_days } else { 0 },
                 ..Default::default()
             };
             fields::size(ui, status.size, kept);

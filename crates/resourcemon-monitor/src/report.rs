@@ -1173,9 +1173,16 @@ pub(crate) fn minute(minute: i64) -> Value {
     utc(Some(time(minute.saturating_mul(60_000))))
 }
 
-/// Adds which processes started and ended since the sample before. Left out where nothing did, because most samples would
+/// Adds which processes started and ended since the sample before, for how long there were no readings before it, and which
+/// programs did not respond. Left out where nothing did, because most samples would
 /// only say that.
 fn started_and_ended(value: &mut Value, sample: &SystemSample) {
+    if let Some(seconds) = sample.stalled {
+        value["no_readings_before_seconds"] = number(Some(seconds));
+    }
+    if let Some(hung) = sample.hung.as_ref().filter(|hung| !hung.is_empty()) {
+        value["not_responding"] = hung.iter().map(|program| name(program)).collect();
+    }
     let Some(changes) = &sample.changes else {
         return;
     };
@@ -1697,6 +1704,9 @@ pub fn rules(settings: &Monitoring) -> Value {
     })
 }
 
+/// How many kept moments are listed.
+const PEAKS: usize = 10;
+
 /// Whether the app saves readings, and how recent they are.
 pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
     let reader = Reader::open(&saved.folder, saved.beside.as_deref())?;
@@ -1720,6 +1730,14 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
         .transpose()?;
     let hour = hour.map(|trends| trend_summary(0, &trends, (end - 60, end)));
     let settings = &saved.settings;
+    let peaks = reader.as_ref().map(Reader::peaks).transpose()?;
+    let peaks = peaks.unwrap_or_default().into_iter().take(PEAKS);
+    let peaks = peaks.map(|peak| {
+        json!({
+            "timestamp_utc": utc(Some(peak.time)),
+            "reason": name(&peak.reason),
+        })
+    });
     Ok(answer(
         Some(now),
         json!({
@@ -1731,6 +1749,8 @@ pub fn recorder(saved: &Saved, now: SystemTime) -> Result<Value, String> {
             // The seconds around peaks, with their programs.
             "saves_spikes": settings.keep_spikes,
             "spike_days": settings.keep_spike_days,
+            // The newest of them, also those of the background service. Ask for a diagnosis of one of these times.
+            "kept_moments": peaks.collect::<Vec<_>>(),
             "interval_milliseconds": settings.interval_ms,
             "newest_detail_utc": utc(newest),
             "newest_background_detail_utc": utc(background.newest.map(time)),

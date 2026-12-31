@@ -83,6 +83,19 @@ const ELSEWHERE: &str = "another ResourceMon that is running saves it";
 /// How long a run keeps history from the future. The clock can be wrong until the network corrects it.
 const SETTLING: Duration = Duration::from_secs(3_600);
 
+/// A peak whose seconds are kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Peak {
+    pub time: SystemTime,
+    /// Why they were kept.
+    pub reason: String,
+}
+
+/// How many peaks a list shows.
+const LISTED: usize = 200;
+/// The app and the background service both notice a peak while both run. Within so many milliseconds it is the same one.
+const SAME_PEAK: u64 = 20_000;
+
 /// Processes whose memory kept growing, the largest growth first.
 pub type Growing = Vec<(ProcessKey, Growth)>;
 
@@ -108,6 +121,7 @@ enum Work {
     ReadGrowing(SyncSender<Growing>),
     Spike(Box<Header>, Vec<SystemSample>),
     ReadSpike(i64, SyncSender<Option<Recording>>),
+    ReadPeaks(SyncSender<Vec<Peak>>),
     Clear(Kinds),
     Keep(Kept),
 }
@@ -277,6 +291,13 @@ impl Storage {
         receiver
     }
 
+    /// The newest peaks whose seconds are kept, newest first, as [`Storage::trends`].
+    pub fn peaks(&self) -> Receiver<Vec<Peak>> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(Work::ReadPeaks(reply));
+        receiver
+    }
+
     /// Deletes everything of a kind.
     pub fn clear(&self, kinds: Kinds) {
         self.send(Work::Clear(kinds));
@@ -354,17 +375,22 @@ impl Reader {
         own.probes(from, to).map_err(|error| error.to_string())
     }
 
-    /// As [`Storage::spike`]. Only the app keeps them.
+    /// As [`Storage::spike`].
     pub fn spike(&self, at: SystemTime) -> Result<Option<Recording>, String> {
-        let found = self.own.as_ref().map(|own| spike(own, milliseconds(at)));
-        Ok(found.transpose()?.flatten())
+        spike(self.both(), milliseconds(at))
+    }
+
+    /// As [`Storage::peaks`].
+    pub fn peaks(&self) -> Result<Vec<Peak>, String> {
+        peaks(self.both())
     }
 
     /// When there were peaks that are kept, from one time until another, in milliseconds since 1970.
     pub fn spikes(&self, from: i64, to: i64) -> Result<Vec<i64>, String> {
-        let found = self.own.as_ref().map(|own| own.spikes(from, to));
-        let found = found.transpose().map_err(|error| error.to_string())?;
-        Ok(found.unwrap_or_default())
+        let found = from_both(self.both(), |database| {
+            database.spikes(from, to).map_err(|error| error.to_string())
+        })?;
+        Ok(without_twins(found, |at| *at))
     }
 
     /// As [`Storage::growing`].
@@ -622,7 +648,13 @@ fn perform(
                 .map_err(text)
         }
         Work::ReadSpike(at, reply) => {
-            let _ = reply.try_send(spike(database, at)?);
+            let service = merge::beside(beside);
+            let _ = reply.try_send(spike([Some(&*database), service.as_ref()], at)?);
+            Ok(())
+        }
+        Work::ReadPeaks(reply) => {
+            let service = merge::beside(beside);
+            let _ = reply.try_send(peaks([Some(&*database), service.as_ref()])?);
             Ok(())
         }
         Work::Clear(kinds) => database.clear(kinds).map_err(text),
@@ -632,10 +664,59 @@ fn perform(
     }
 }
 
-fn spike(database: &Database, at: i64) -> Result<Option<Recording>, String> {
-    let data = database.spike(at).map_err(|error| error.to_string())?;
-    let read = |data: Vec<u8>| Recording::read(&*data).map_err(|error| error.to_string());
-    data.map(read).transpose()
+/// What the app has, and then what the background service has. That is only an addition, so a failure there is none.
+fn from_both<T: Default>(
+    [own, service]: [Option<&Database>; 2],
+    read: impl Fn(&Database) -> Result<T, String>,
+) -> Result<[T; 2], String> {
+    let own = own.map(&read).transpose()?.unwrap_or_default();
+    let service = service.map(read).transpose();
+    let service = service.inspect_err(|error| tracing::warn!("background history: {error}"));
+    Ok([own, service.ok().flatten().unwrap_or_default()])
+}
+
+/// The peaks of both in order of their times, without those of the service that the app has too.
+fn without_twins<T>([mut own, service]: [Vec<T>; 2], time: impl Fn(&T) -> i64) -> Vec<T> {
+    let known: Vec<i64> = own.iter().map(&time).collect();
+    let is_new = |one: &T| {
+        let mut known = known.iter();
+        known.all(|known| known.abs_diff(time(one)) > SAME_PEAK)
+    };
+    own.extend(service.into_iter().filter(is_new));
+    own.sort_by_key(time);
+    own
+}
+
+fn spike(both: [Option<&Database>; 2], at: i64) -> Result<Option<Recording>, String> {
+    let [own, service] = from_both(both, |database| {
+        let data = database.spike(at).map_err(|error| error.to_string())?;
+        let read = |data: Vec<u8>| Recording::read(&*data).map_err(|error| error.to_string());
+        data.map(read).transpose()
+    })?;
+    Ok(own.or(service))
+}
+
+fn peaks(both: [Option<&Database>; 2]) -> Result<Vec<Peak>, String> {
+    let found = from_both(both, |database| {
+        let mut peaks = Vec::new();
+        let read = database.newest_spikes(LISTED, |moment, data| {
+            let time = u64::try_from(moment).map(Duration::from_millis);
+            let time = time.map(|since| SystemTime::UNIX_EPOCH + since);
+            match (time, Header::read(data)) {
+                (Ok(time), Ok(header)) => peaks.push(Peak {
+                    time,
+                    reason: header.reason,
+                }),
+                (_, header) => tracing::warn!("a peak is left out: {:?}", header.err()),
+            }
+        });
+        read.map_err(|error| error.to_string())?;
+        Ok(peaks)
+    })?;
+    let mut peaks = without_twins(found, |peak| milliseconds(peak.time));
+    peaks.reverse();
+    peaks.truncate(LISTED);
+    Ok(peaks)
 }
 
 fn restore(
@@ -752,6 +833,42 @@ mod tests {
         let none = storage.restore(ago(300), now).recv_timeout(SOON).unwrap();
         assert!(none.samples.is_empty());
         assert_eq!(storage.problem(), None);
+    }
+
+    #[test]
+    fn peaks_of_the_service_come_too_but_not_twice() {
+        let [own, service] = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let now = SystemTime::now();
+        let at = |ago: u64| now - Duration::from_secs(ago);
+        for (folder, peaks) in [
+            (&own, vec![(600, "both")]),
+            (&service, vec![(602, "both"), (300, "closed")]),
+        ] {
+            let storage = Storage::open(folder.path(), None, || {});
+            for (ago, reason) in peaks {
+                let header = Header {
+                    moment: Some(1.0),
+                    reason: reason.into(),
+                    ..Default::default()
+                };
+                storage.save_spike(header, vec![sample(1.0, at(ago))]);
+            }
+        }
+        let beside = service.path().to_owned();
+        let reader = Reader::open(own.path(), Some(&beside)).unwrap().unwrap();
+        let storage = Storage::open(own.path(), Some(beside), || {});
+        for peaks in [
+            reader.peaks().unwrap(),
+            storage.peaks().recv_timeout(SOON).unwrap(),
+        ] {
+            let reasons: Vec<_> = peaks.iter().map(|peak| &*peak.reason).collect();
+            assert_eq!(reasons, ["closed", "both"], "newest first");
+        }
+        let all = (milliseconds(at(900)), milliseconds(now));
+        assert_eq!(reader.spikes(all.0, all.1).unwrap().len(), 2);
+        assert!(reader.spike(at(300)).unwrap().is_some());
+        let found = storage.spike(at(300)).recv_timeout(SOON).unwrap();
+        assert_eq!(found.unwrap().header.reason, "closed");
     }
 
     #[test]

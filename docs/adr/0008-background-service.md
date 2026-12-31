@@ -39,6 +39,8 @@ has three services for them. The owner wants all three things, and ResourceMon m
   change. So there is still no request to the running service and no file of settings to protect. "Apply" installs it again with
   the new words, with one question of Windows for all of them. An update or repair keeps them. Without a recording, everything is
   read only every ten seconds, to forget the processes that ended.
+- Since 31 December 2026 it can keep the seconds around spikes and freezes for as long as the averages. This is the only choice that is off
+  at first, because it names the programs of every user for days. See [ADR 0017](0017-programs-of-spikes.md).
 
 ## Consequences
 

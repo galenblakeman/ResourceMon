@@ -1,9 +1,11 @@
 //! Tells at the first start what is recorded, as nobody looks for that before it is missing.
 
 use eframe::egui::{Context, Id, RichText, Ui};
+#[cfg(windows)]
+use resourcemon_core::Events;
 
 #[cfg(windows)]
-use crate::preferences::NAME;
+use crate::{background::Task, preferences::NAME, reliability::summary};
 use crate::{
     dialog,
     lang::tr,
@@ -32,7 +34,49 @@ pub struct Answer {
     pub service: bool,
 }
 
+/// Problems that Windows wrote down before there was a ResourceMon.
+#[cfg(windows)]
+#[derive(Default)]
+struct Before {
+    asked: bool,
+    reading: Task<Events>,
+    lines: Vec<String>,
+}
+
+#[cfg(windows)]
+impl Before {
+    /// How many days back, and how many lines.
+    const DAYS: u32 = 30;
+    const LINES: usize = 3;
+
+    fn show(&mut self, ui: &mut Ui) {
+        // Tests must not depend on the logs of this computer.
+        if !std::mem::replace(&mut self.asked, true) && !cfg!(test) {
+            self.reading.start(ui.ctx(), || {
+                let days = Self::DAYS * resourcemon_monitor::dates::DAY;
+                let events = resourcemon_collectors::events(days, std::time::Duration::ZERO);
+                Ok(events.unwrap_or_default())
+            });
+        }
+        if let Some(Ok(events)) = self.reading.take() {
+            self.lines = summary(&events, Self::LINES);
+        }
+        if self.lines.is_empty() {
+            return;
+        }
+        ui.add_space(12.0);
+        ui.label(tr("Windows wrote down these problems in the last 30 days:"));
+        for line in &self.lines {
+            ui.add(eframe::egui::Label::new(RichText::new(line).strong()).truncate());
+        }
+        let more = tr("History has all of them, under Reliability.");
+        ui.label(RichText::new(more).small().weak());
+    }
+}
+
 pub struct Welcome {
+    #[cfg(windows)]
+    before: Before,
     spikes: bool,
     /// Whether the background service records too.
     service: bool,
@@ -46,6 +90,8 @@ pub struct Welcome {
 impl Welcome {
     pub fn new(settings: &Monitoring) -> Self {
         Self {
+            #[cfg(windows)]
+            before: Before::default(),
             spikes: settings.keep_spikes,
             service: service_records(),
             #[cfg(windows)]
@@ -71,13 +117,15 @@ impl Welcome {
         } else {
             tr("ResourceMon records only while it is open. It cannot tell you later what happened while it was closed.")
         });
+        #[cfg(windows)]
+        self.before.show(ui);
         let small = |ui: &mut Ui, text: &str| ui.label(RichText::new(text).small().weak());
         ui.add_space(12.0);
         ui.add(Check::new(&mut self.spikes, tr("Keep programs of spikes")));
         small(
             ui,
             tr(
-                "Saves the names of the busiest programs around each peak on this computer, so that you can still see tomorrow what was busy. They are not sent anywhere.",
+                "Saves the names of the busiest programs around each peak and freeze on this computer, so that you can still see tomorrow what was busy. They are not sent anywhere.",
             ),
         );
         #[cfg(windows)]
@@ -139,5 +187,48 @@ impl Welcome {
         self.sign_in = [before; 2];
         self.problem = Some(crate::tf!("Windows did not allow this: {error}", error));
         false
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use resourcemon_core::{Event, EventKind};
+
+    use super::*;
+
+    #[test]
+    fn problems_from_before_are_told_at_the_first_start() {
+        let event = Event {
+            time: std::time::SystemTime::now(),
+            kind: EventKind::LostPower,
+            source: String::new(),
+            id: 0,
+            failure: None,
+        };
+        let events = Events {
+            list: vec![event],
+            ..Default::default()
+        };
+        let mut welcome = Welcome::new(&Monitoring::default());
+        let mut styled = false;
+        let show = move |ui: &mut Ui, welcome: &mut Welcome| {
+            if !std::mem::replace(&mut styled, true) {
+                theme::install_fonts(ui.ctx());
+                return;
+            }
+            welcome.ask(ui);
+        };
+        let mut harness = Harness::new_ui_state(show, {
+            welcome.before.reading = Task::done(Ok(Events::default()));
+            welcome
+        });
+        harness.run();
+        let title = "Windows wrote down these problems in the last 30 days:";
+        assert!(harness.query_by_label(title).is_none(), "there are none");
+        harness.state_mut().before.reading = Task::done(Ok(events));
+        harness.run();
+        harness.get_by_label(title);
+        harness.get_by_label_contains("Unexpected shutdown");
     }
 }

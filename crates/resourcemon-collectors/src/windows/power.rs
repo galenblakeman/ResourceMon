@@ -1,7 +1,7 @@
 //! The processor's rated speed, and keeping the computer awake.
 #![allow(unsafe_code)]
 
-use std::mem::size_of_val;
+use std::{mem::size_of_val, time::Duration};
 
 use windows::Win32::{
     Foundation::STATUS_SUCCESS,
@@ -14,6 +14,7 @@ use windows::Win32::{
             ALL_PROCESSOR_GROUPS, GetActiveProcessorCount, GetCurrentThread, SetThreadPriority,
             THREAD_PRIORITY_BELOW_NORMAL,
         },
+        WindowsProgramming::QueryUnbiasedInterruptTime,
     },
 };
 
@@ -41,6 +42,15 @@ pub fn rated_mhz() -> Option<u32> {
         .map(|processor| processor.MaxMhz)
         .max()
         .filter(|mhz| *mhz > 0)
+}
+
+/// How long the computer has been awake since it started, without the time for which it slept.
+pub fn awake() -> Option<Duration> {
+    let mut ticks = 0;
+    // SAFETY: `ticks` is a live variable that the call writes to.
+    let known = unsafe { QueryUnbiasedInterruptTime(&mut ticks) };
+    // In units of 100 nanoseconds.
+    known.as_bool().then(|| Duration::from_nanos(ticks * 100))
 }
 
 /// Lets every other program go before this thread, so that the computer can still be used.
@@ -85,6 +95,16 @@ mod tests {
             priority.join().unwrap(),
             super::THREAD_PRIORITY_BELOW_NORMAL.0
         );
+    }
+
+    #[test]
+    fn the_time_awake_goes_on_like_the_clock() {
+        use std::time::{Duration, Instant};
+        let (before, since) = (super::awake().unwrap(), Instant::now());
+        std::thread::sleep(Duration::from_millis(200));
+        let passed = super::awake().unwrap() - before;
+        let away = passed.abs_diff(since.elapsed());
+        assert!(away < Duration::from_millis(100), "{passed:?}");
     }
 
     #[test]

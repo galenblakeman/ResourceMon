@@ -741,6 +741,12 @@ impl Collector for SystemCollector {
                 board: platform.board,
                 probe: None,
                 changes: self.running.update(platform.processes.as_deref()),
+                // The sampling thread knows when this reading was due.
+                stalled: None,
+                hung: platform
+                    .processes
+                    .as_deref()
+                    .and_then(resourcemon_core::hung),
                 apps: platform
                     .processes
                     .as_deref()
@@ -749,6 +755,11 @@ impl Collector for SystemCollector {
             },
             processes: platform.processes,
         }
+    }
+
+    #[cfg(windows)]
+    fn awake(&self) -> Option<Duration> {
+        platform::power::awake()
     }
 }
 

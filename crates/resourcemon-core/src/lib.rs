@@ -35,7 +35,7 @@ pub use keeping::{TREND_DAYS, USAGE_DAYS};
 pub use model::{
     BoardSensor, BoardSensorKind, CpuSample, DiskHealth, DiskSample, DiskUser, GpuSample, Icon,
     MemoryPressure, MemorySample, NetworkSample, ProcessKey, ProcessSample, Program, Signature,
-    Snapshot, SystemInfo, SystemSample, ThermalZone, Usage,
+    Snapshot, SystemInfo, SystemSample, ThermalZone, Usage, hung,
 };
 pub use moments::{Moment, Moments};
 pub use probe::{MAX_TARGETS, ProbeOutcome, ProbeReading, Probes, is_target};

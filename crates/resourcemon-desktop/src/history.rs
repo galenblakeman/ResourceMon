@@ -33,7 +33,7 @@ use crate::{
     settings::Settings,
     theme,
     tour::{self, Tour},
-    trends::TrendView,
+    trends::{Opened, TrendView},
     widgets::{
         Draw, announced, chosen, drawn_button, picture_button, row_item, row_lines, select, tab,
         told_to_close,
@@ -97,8 +97,8 @@ pub struct HistoryWindow {
     interval_ms: u32,
     /// The name of the file that the recording is from, and why it was saved. `None` for this machine's own readings.
     file: Option<(String, String)>,
-    /// The peak that storage was asked for, and the time that was chosen.
-    spike: Option<(Receiver<Option<Recording>>, SystemTime)>,
+    /// The peak that storage was asked for, and the time that was chosen, if that is not the peak itself.
+    spike: Option<(Receiver<Option<Recording>>, Option<SystemTime>)>,
     review: Review,
     resource: Resource,
     below: Below,
@@ -371,7 +371,9 @@ impl HistoryWindow {
             return;
         };
         self.load(tr("Kept spike").into(), recording);
-        self.show_nearest(wanted);
+        if let Some(wanted) = wanted {
+            self.show_nearest(wanted);
+        }
         self.tab = Tab::Detailed;
     }
 
@@ -435,8 +437,17 @@ impl HistoryWindow {
                     Tab::Trends => {
                         let kept = around.settings.monitoring.keep_trends;
                         let opened = self.trends.show(ui, around.devices, around.storage, kept);
-                        if let Some(moment) = opened {
-                            self.open_moment(moment, around);
+                        match opened {
+                            Some(Opened::Minute(moment)) => {
+                                self.open_moment(moment, around);
+                            }
+                            Some(Opened::Peak(moment)) => {
+                                self.message = None;
+                                let peak =
+                                    |storage: &Storage| storage.spike(measures::time(moment));
+                                self.spike = around.storage.map(|storage| (peak(storage), None));
+                            }
+                            None => {}
                         }
                     }
                     Tab::Reliability => self.reliability.show(ui),
@@ -716,6 +727,9 @@ impl HistoryWindow {
         if let Some(text) = heard {
             ui.label(text);
         }
+        if let Some(text) = stood_still(sample) {
+            announced(&ui.label(RichText::new(text).color(palette.critical)));
+        }
         ui.add(Label::new(started_and_ended(sample)).truncate());
         let disk = matches!(self.resource, Resource::Disk(_));
         if self.below == Below::Disk && !disk {
@@ -948,7 +962,7 @@ impl HistoryWindow {
             return true;
         }
         let storage = around.storage;
-        self.spike = storage.map(|storage| (storage.spike(wanted), wanted));
+        self.spike = storage.map(|storage| (storage.spike(wanted), Some(wanted)));
         false
     }
 
@@ -1233,6 +1247,24 @@ fn who(leaders: &Leaders, key: SortKey) -> String {
     format!("{most} {rose}")
 }
 
+/// What did not go on at a moment: the readings before it, or programs.
+fn stood_still(sample: &SystemSample) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(seconds) = sample.stalled {
+        parts.push(tf!(
+            "There were no readings for {seconds} s before this. The computer stood still, or only ResourceMon did.",
+            seconds = format!("{seconds:.0}")
+        ));
+    }
+    if let Some(hung) = sample.hung.as_ref().filter(|hung| !hung.is_empty()) {
+        parts.push(tf!(
+            "Not responding: {programs}",
+            programs = hung.join(", ")
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join("  "))
+}
+
 /// Which processes started and ended since the reading before a moment.
 fn started_and_ended(sample: &SystemSample) -> String {
     let Some(changes) = &sample.changes else {
@@ -1289,6 +1321,19 @@ mod tests {
             part(&[sample(None), sample(Some(20))]).is_none(),
             "nobody knows when"
         );
+    }
+
+    #[test]
+    fn a_moment_tells_what_stood_still_only_if_something_did() {
+        let mut sample = SystemSample::default();
+        assert_eq!(stood_still(&sample), None);
+        sample.hung = Some([].into());
+        assert_eq!(stood_still(&sample), None, "all responded");
+        sample.stalled = Some(9.2);
+        sample.hung = Some(["editor.exe".into()].into());
+        let text = stood_still(&sample).unwrap();
+        assert!(text.starts_with("There were no readings for 9 s before this."));
+        assert!(text.ends_with("Not responding: editor.exe"));
     }
 
     #[test]

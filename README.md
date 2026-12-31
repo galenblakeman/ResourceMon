@@ -9,6 +9,8 @@ Free and open source, for Windows, macOS and Linux. No account, no analytics.
 **[Download](https://github.com/galenblakeman/ResourceMon/releases/latest)** · [Install](#install) ·
 [Guide](docs/guide.md) · [Command line](#command-line) · [Ask AI](#ask-what-slowed-it-down) · [AI agents](#give-your-coding-agent-eyes-on-your-machine)
 
+![The main window, with gauges for the processor, memory, disks, network and GPU above a chart of the last two minutes](docs/images/theme-dark.png)
+
 ## What froze my PC?
 
 1. Open **History** and choose **Find peak**.
@@ -170,7 +172,7 @@ Choose among 31 themes and 34 gauge styles, and save your own layouts. [Browse t
 
 Version 8.7.0. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
 Windows 11 x64, on a Mac with an Apple processor and on Ubuntu under X11; see
-[platforms](docs/architecture/metrics.md#platforms). The picture above is from Windows 11.
+[platforms](docs/architecture/metrics.md#platforms). The pictures above are from Windows 11.
 
 In version 8.0.0, the window opened in 0.34 seconds on a fast desktop PC. [Benchmark results](docs/benchmarks/results.md)
 

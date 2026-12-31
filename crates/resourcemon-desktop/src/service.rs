@@ -23,7 +23,7 @@ const LOOK_EVERY: Duration = Duration::from_secs(120);
 
 /// The app offers to update a service that is older than this. Raise it only for a change that is worth asking an
 /// administrator for: see `docs/releasing.md`.
-const WORTH_ASKING: &str = "8.7.0";
+const WORTH_ASKING: &str = "8.7.1";
 
 /// A version that is missing or cannot be read counts as older.
 fn is_older(version: Option<&str>, than: &str) -> bool {

@@ -52,11 +52,11 @@ Mac copies up to 8.3.0 cannot install updates, and need one more download by han
 ## Each time
 
 1. Raise `version` in `Cargo.toml`, run `cargo check`, and name the version in `README.md`.
-2. Look at what changed in the background service since the last release, here 8.7.0:
+2. Look at what changed in the background service since the last release, here 8.7.1:
 
    ```sh
    git fetch --tags
-   git diff --stat v8.7.0 -- Cargo.lock crates ':!crates/resourcemon-desktop' ':!crates/resourcemon-cli' ':!crates/resourcemon-mcp'
+   git diff --stat v8.7.1 -- Cargo.lock crates ':!crates/resourcemon-desktop' ':!crates/resourcemon-cli' ':!crates/resourcemon-mcp'
    ```
 
    If its users should have that, set `WORTH_ASKING` in `crates/resourcemon-desktop/src/service.rs` to the new version: for a
@@ -71,14 +71,14 @@ Mac copies up to 8.3.0 cannot install updates, and need one more download by han
 5. Publish. From this moment, installed copies offer the version:
 
    ```sh
-   gh release create v8.7.0 release/* --target <commit of the run> --title "ResourceMon 8.7.0" --notes-file notes.md
+   gh release create v8.7.1 release/* --target <commit of the run> --title "ResourceMon 8.7.1" --notes-file notes.md
    ```
 
 6. For WinGet and Homebrew, write their files from the same packages, after the release is public:
 
    ```sh
-   packaging/manifests.sh 8.7.0 release target/manifests
-   winget validate --manifest target/manifests/winget/manifests/g/GalenBlakeman/ResourceMon/8.7.0
+   packaging/manifests.sh 8.7.1 release target/manifests
+   winget validate --manifest target/manifests/winget/manifests/g/GalenBlakeman/ResourceMon/8.7.1
    ```
 
    The first folder goes into a pull request to `microsoft/winget-pkgs`, and `Casks/resourcemon.rb` into the owner's Homebrew

@@ -172,7 +172,7 @@ Choose among 31 themes and 34 gauge styles, and save your own layouts. [Browse t
 
 ## Status
 
-Version 8.7.0. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
+Version 8.7.1. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
 Windows 11 x64, on a Mac with an Apple processor and on Ubuntu under X11; see
 [platforms](docs/architecture/metrics.md#platforms). The pictures above are from Windows 11.
 

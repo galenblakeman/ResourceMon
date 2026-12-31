@@ -66,30 +66,56 @@ struct Stated {
     part: usize,
 }
 
+/// How many earlier answers of a chat a follow-up can be worked out from.
+const ANSWERS: usize = 3;
+
 /// The numbers of an answer that nothing in the conversation before it explains.
 pub(super) fn unsourced_in(answer: &str, messages: &[Value]) -> Vec<String> {
     let (mut words, mut readings) = (String::new(), Vec::new());
+    let answers = messages.iter().rev().filter_map(|one| {
+        let text = one["content"].as_str().filter(|text| !text.is_empty())?;
+        (one["role"] == "assistant").then_some(text)
+    });
+    let earlier: Vec<&str> = answers.take(ANSWERS).collect();
     for text in messages.iter().filter_map(|one| one["content"].as_str()) {
         match serde_json::from_str::<Value>(text) {
             Ok(reading) if reading.is_object() => readings.push(reading),
             _ => words += &format!("{text}\n"),
         }
     }
-    unsourced(answer, &words, &readings)
+    unsourced_after(answer, &words, &earlier, &readings)
 }
 
 /// The numbers of an answer that neither the readings nor the words of the chat explain.
+#[cfg(test)]
 pub(super) fn unsourced(answer: &str, words: &str, readings: &[Value]) -> Vec<String> {
+    unsourced_after(answer, words, &[], readings)
+}
+
+/// `earlier` are the last answers, the newest first. A follow-up can be worked out from the amounts in them.
+fn unsourced_after(answer: &str, words: &str, earlier: &[&str], readings: &[Value]) -> Vec<String> {
     let mut facts = Facts::default();
     facts.read_text(words, false);
     for reading in readings {
         facts.read(reading, "", Kind::Any, 1.0);
     }
-    // A day, and the 15 minutes of which there is every second.
-    facts.amounts.extend([86_400.0, 900.0].map(|value| Fact {
-        value,
-        kind: Kind::Seconds,
-    }));
+    // A day, an hour, a minute, and the 15 minutes of which there is every second.
+    facts
+        .amounts
+        .extend([86_400.0, 3_600.0, 60.0, 900.0].map(|value| Fact {
+            value,
+            kind: Kind::Seconds,
+        }));
+    let earlier: Vec<Vec<Stated>> = earlier
+        .iter()
+        .map(|text| {
+            let text = plain(text);
+            let stated = numbers(&text)
+                .into_iter()
+                .filter_map(|(end, number)| Stated::new(&number.replace(',', ""), &text[end..]));
+            stated.take(NEAR).collect()
+        })
+        .collect();
     let answer = plain(answer);
     let mut totals = facts.of_named(&answer);
     totals.extend(facts.of_named(&plain(words)));
@@ -136,7 +162,9 @@ pub(super) fn unsourced(answer: &str, words: &str, readings: &[Value]) -> Vec<St
             };
             let before: Vec<&Stated> = (0..index).rev().filter_map(sourced).collect();
             let after: Vec<&Stated> = (index + 1..stated.len()).filter_map(sourced).collect();
-            !known[index] && facts.explains(one, &before, &after)
+            !known[index]
+                && (facts.explains(one, &before, &after)
+                    || facts.follows(one, &earlier, &before, &after))
         });
         match next {
             Some(index) => known[index] = true,
@@ -415,6 +443,15 @@ impl Facts {
             return true;
         }
         let around: Vec<Stated> = around.into_iter().cloned().collect();
+        if pairs(&around, &|a, b, kind| {
+            let bytes = Stated {
+                kind,
+                ..one.clone()
+            };
+            a.min(b) > 0.0 && is_duration(one, &bytes, a.max(b) / a.min(b))
+        }) {
+            return true;
+        }
         match one.kind {
             // A share, or how much more or less.
             Kind::Percent => pairs(&around, &|a, b, _| {
@@ -435,6 +472,54 @@ impl Facts {
             }),
             _ => false,
         }
+    }
+
+    /// Whether a number is worked out from the earlier answers, or from one of their amounts and one beside it.
+    fn follows(
+        &self,
+        one: &Stated,
+        earlier: &[Vec<Stated>],
+        before: &[&Stated],
+        after: &[&Stated],
+    ) -> bool {
+        // What all those answers were about, such as the memory of three programs.
+        let mut sum = 0.0;
+        let firsts = earlier.iter().filter_map(|answer| answer.first());
+        for (index, first) in firsts.enumerate() {
+            sum += self.exact(first)[0];
+            let kind = first.kind;
+            if index > 0 && one.goes_with(first) && one.is(Fact { value: sum, kind }) {
+                return true;
+            }
+        }
+        let known: Vec<&Stated> = earlier.iter().flatten().collect();
+        let beside = before.iter().take(NEAR).chain(after.iter().take(NEAR));
+        let others: Vec<&Stated> = known.iter().chain(beside).copied().collect();
+        known.iter().enumerate().any(|(index, a)| {
+            let mut others = others[index + 1..].iter();
+            others.any(|b| self.is_of_two(one, a, b))
+        })
+    }
+
+    /// Whether a number is the sum, difference, share or multiple of two amounts, or how long one lasts at the rate of the other.
+    fn is_of_two(&self, one: &Stated, a: &Stated, b: &Stated) -> bool {
+        let is = |value: f64, kind| one.is(Fact { value, kind });
+        self.exact(a).iter().any(|&a_| {
+            self.exact(b).iter().any(|&b_| {
+                let (less, more) = (a_.min(b_), a_.max(b_));
+                if !a.goes_with(b) || less <= 0.0 {
+                    return false;
+                }
+                let share = 100.0 * less / more;
+                (one.goes_with(a) && (is(more - less, a.kind) || is(more + less, a.kind)))
+                    || (one.kind == Kind::Percent
+                        && [share, 100.0 - share]
+                            .iter()
+                            .any(|value| is(*value, Kind::Percent)))
+                    || (one.kind == Kind::Any && (more / less - one.value).abs() <= one.slack)
+                    || is_duration(one, a, more / less)
+            })
+        })
     }
 
     /// What a number of the answer was before it was rounded, and as it is written.
@@ -544,6 +629,17 @@ impl Stated {
     fn goes_with(&self, other: &Self) -> bool {
         self.kind == other.kind
     }
+}
+
+/// Whether a number is how long some bytes take at a rate, which is in bytes too.
+fn is_duration(one: &Stated, other: &Stated, seconds: f64) -> bool {
+    let kind = Kind::Seconds;
+    one.kind == kind
+        && other.kind == Kind::Bytes
+        && one.is(Fact {
+            value: seconds,
+            kind,
+        })
 }
 
 /// What the name of a field or a metric says about its unit.
@@ -884,6 +980,54 @@ mod tests {
         ] {
             assert_eq!(check(wrong, &[list()]), [number], "{wrong}");
         }
+    }
+
+    #[test]
+    fn follow_ups_are_worked_out_from_earlier_answers() {
+        let ask = |answer: &str, earlier: &[&str]| {
+            let chat = earlier
+                .iter()
+                .map(|text| json!({ "role": "assistant", "content": text }));
+            let mut messages: Vec<Value> = chat.collect();
+            let now = json!({ "temperature_celsius": 58.0, "percent": 23.4 }).to_string();
+            messages.push(json!({ "role": "tool", "content": now }));
+            unsourced_in(answer, &messages)
+        };
+        let hot = ["It is at 58.0 °C.", "The hottest was 83.0 °C, 9 hours ago."];
+        let used = [
+            "render.exe uses 3.1 GiB.",
+            "vmmem uses 2.4 GiB.",
+            "chat.exe uses 1.3 GiB.",
+        ];
+        let cpu = ["The CPU is at 23.4%.", "render.exe uses 14.2% of it."];
+        let lost = ["33 answers timed out.", "Out of 1,428."];
+        let disk = ["There are 96.0 GiB free.", "It is written to at 12 MB/s."];
+        for (right, earlier) in [
+            ("It is 25 °C cooler now.", &hot[..]),
+            ("Together 5.5 GiB.", &used[..2]),
+            ("All three use 6.8 GiB.", &used),
+            ("That leaves 9.2%.", &cpu),
+            ("That is 2.31%.", &lost),
+            ("Full in 2.39 hours.", &disk),
+        ] {
+            assert_eq!(ask(right, earlier), [""; 0], "{right}");
+        }
+        for (wrong, earlier, number) in [
+            ("It is 35 °C cooler now.", &hot[..], "35"),
+            ("Together 5.9 GiB.", &used[..2], "5.9"),
+            (
+                "Both use 1.3%.",
+                &["One uses 1.9%.", "The other uses 0.7%."],
+                "1.3",
+            ),
+            ("That leaves 11.2%.", &cpu, "11.2"),
+            ("That is 3.31%.", &lost, "3.31"),
+            ("Full in 77.5 hours.", &disk, "77.5"),
+        ] {
+            assert_eq!(ask(wrong, earlier), [number], "{wrong}");
+        }
+        // Without the earlier answers there is nothing that it could come from.
+        assert_eq!(ask("It is 25 °C cooler now.", &hot[..1]), ["25"]);
     }
 
     #[test]

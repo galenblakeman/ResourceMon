@@ -18,6 +18,8 @@ computer slows down and recovers before you can check, click back to that moment
   The optional Windows service can keep recording while the app is closed and track disk and network activity by program.
 - **Keep the readings you care about in view.** Monitor up to four disks, save dashboard layouts, switch to a compact view,
   or open a small window that follows one process.
+- **Read what happened as a log.** Beside the chart, the log writes a line of averages every ten seconds and tells what was busy
+  above 90%, which rules noticed something and which addresses did not answer. Choose a line to go to its moment.
 - **Investigate, export or script it.** Check hardware, run performance tests and export readings to CSV. On Windows, review
   crashes and system events or find processes whose memory keeps growing. Monitor from the terminal or get JSON for scripts
   with the [command line](#command-line). [Ask AI](#ask-what-was-busy) and [MCP](#ai-agents) are optional.
@@ -80,6 +82,7 @@ Choose it in the installer, or install it in Preferences, under "Background serv
 resourcemon                                    # the interactive monitor; press ? there for its keys
 resourcemon diagnose                           # what is at its limit now, and what uses it
 resourcemon processes --sort memory --top 20
+resourcemon processes --filter "chrome,code"   # several programs at once
 resourcemon trends --metric cpu --duration 7d
 ```
 
@@ -101,6 +104,7 @@ resourcemon services --state running
 resourcemon traffic            # what each program receives and sends; needs the background service
 resourcemon import old.wmincident
 resourcemon usage-history --days 7
+resourcemon usage-history --hours 24 --filter "chrome,code"
 resourcemon capture --metric cpu --limit 90 --hold 10 --duration 1h
 resourcemon capture --metric any-disk-space --limit 10 --duration 1d   # tell when a drive is almost full
 resourcemon export --kind trends --duration 7d --output trends.csv
@@ -119,6 +123,10 @@ Ask in your own words. The optional [Ask AI](docs/guide.md#ask-ai) panel answers
 answer, and leads to the moment or the program. Claude, OpenAI or a model on your own computer answers, and it is off until
 you choose one. The readings in this picture are real, and the answer is an example.
 [Try it](docs/guide.md#try-it-ask-what-was-busy) in four steps.
+
+Ask for totals, changes and shares too, such as "How much memory do chrome and code use together?" Small models calculate
+wrongly at times, so ResourceMon compares the numbers of a model on your computer with the readings, lets it correct
+itself once, and names what it could not check. [How well that works](docs/ask-ai-evaluation.md)
 
 ## AI agents
 
@@ -139,7 +147,8 @@ Other clients, such as Unsloth, take this, with the real path from the table und
 It has 31 tools for current readings, processes, memory growth, services, connections, startup apps, usage, hardware, history, trends,
 incidents, capture rules, crashes, system events, recorded network probes and a diagnosis. Two of them, `record_incident` and `start_incident_watch`, write incident files when asked,
 and never replace one. The others only read.
-They never return command lines, user names or paths. The client passes the answers, which name running programs, to
+They never return command lines, user names or paths. The answers have totals for programs with several processes, and what changed since
+the average and the peak, so that a model need not calculate them. The client passes the answers, which name running programs, to
 its AI model.
 
 ## Privacy
@@ -156,7 +165,7 @@ The [privacy policy](docs/PRIVACY.md) lists what is saved, for how long, and how
 
 ## Status
 
-Version 8.5.0. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
+Version 8.6.0. Before each release, the tests run on Windows, macOS and Linux, on x64 and ARM64. The window was tried on
 Windows 11 x64, on a Mac with an Apple processor and on Ubuntu under X11; see
 [platforms](docs/architecture/metrics.md#platforms). The pictures above are from Windows 11.
 
@@ -191,7 +200,7 @@ folder: `%APPDATA%`, `~/Library/Application Support` or `~/.config`. Set `RESOUR
 - [Architecture](docs/architecture/overview.md) and [decisions](docs/adr)
 - [What each reading means, and platform limits](docs/architecture/metrics.md)
 - [Review of the earlier programs, and feature comparison](docs/architecture/discovery.md)
-- [Measurements](docs/benchmarks/results.md)
+- [Measurements](docs/benchmarks/results.md), and [how well a local model answers](docs/ask-ai-evaluation.md)
 - [Security and dependencies](docs/architecture/security.md)
 - [Making a release](docs/releasing.md)
 - [Progress, roadmap and recommendation](docs/roadmap/roadmap.md)

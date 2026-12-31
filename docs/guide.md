@@ -216,6 +216,8 @@ Find busy programs, and keep important ones in sight.
 One search serves all lists, and stays when you change the tab. Sorting, filters, pins and the view are remembered. Point at
 the title of a column to read what its numbers mean. "Apps only" leaves out programs that had no window.
 
+To search for several programs at once, put commas between their names, such as `chrome, code`.
+
 "Unattributed" beside the title of the first column is processor time that no process in the list accounts for, such as that of the
 system itself and of processes that ended.
 
@@ -406,6 +408,17 @@ Below an answer are charts of the readings that it used, and buttons that show t
 names in Processes. A moment that is no longer in the detailed history opens in Longer trends. The drawing at the top of
 each question and answer copies it. "Retry" asks again when an answer stopped or was cut off, and the old answer stays
 until there is a new one. Earlier chats keep their charts and readings; a very long chat keeps only the newest.
+
+Ask for totals, changes and shares too, for example:
+
+- "How much memory do chrome and code use together?"
+- "How far is the processor below its peak of the last hour?"
+- "What percentage of the memory in use belongs to chrome?"
+
+A model on this computer can calculate wrongly, so ResourceMon compares the numbers in its answer with the readings.
+If a number has no source there, the model gets one chance to correct its answer. A line below the answer names the
+numbers that were corrected, and those that could not be checked. The latter can still be right. Answers of Claude and
+OpenAI are not checked.
 
 The model changes nothing by itself. Ask it to record, and once you agree it saves an incident of up to five minutes, which a button
 below the answer opens. Ask it to watch for something, and it can suggest a capture rule. You can change its limit and

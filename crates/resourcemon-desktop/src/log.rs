@@ -28,7 +28,7 @@ use crate::{
     resources::{Devices, Resource, Unit},
     settings::{Entry, LogHeight, LogOptions},
     tf, theme,
-    widgets::{Check, Draw, button_width, icon_button, picture_button},
+    widgets::{Check, Draw, button_width, picture_button, small_button},
 };
 
 /// Lines of averages, which cover more than two hours at first. Events have room of their own, so that they stay longer.
@@ -558,89 +558,96 @@ impl Log {
         let palette = theme::palette(ui);
         let mut asked = None;
         self.pointed = None;
-        // Beside the gauges there is hardly any height, so the names of the columns are in the row of the buttons.
+        // Beside the gauges there is hardly any height, so the buttons are above each other at the right.
         let slim = place.height == LogHeight::Gauges;
-        let mut columns = None;
-        let margin = if slim {
-            Margin::symmetric(6, 1)
+        if slim {
+            let side = ((ui.available_height() - 6.0) / 5.0).floor().min(24.0);
+            Panel::right("log-buttons")
+                .frame(
+                    Frame::new()
+                        .fill(palette.header)
+                        .inner_margin(Margin::symmetric(3, 1)),
+                )
+                .resizable(false)
+                .exact_size(side + 6.0)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    asked = self.buttons(ui, place, Some(side));
+                });
         } else {
-            Margin::same(8)
-        };
-        Panel::top("log-head")
-            .frame(Frame::new().fill(palette.header).inner_margin(margin))
-            .show(ui, |ui| {
+            let frame = Frame::new().fill(palette.header).inner_margin(8);
+            Panel::top("log-head").frame(frame).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if !slim {
-                        ui.label(RichText::new(tr("Log")).font(theme::semibold(15.0)));
-                    }
+                    ui.label(RichText::new(tr("Log")).font(theme::semibold(15.0)));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let close = icon_button(ui, tr("Close"), pictures::cancel);
-                        // The window has buttons with the same name.
-                        let name = format!("{}: {}", tr("Log"), tr("Close"));
-                        ui.ctx()
-                            .accesskit_node_builder(close.id, |node| node.set_label(name));
-                        if close.clicked() {
-                            asked = Some(Asked::Close);
-                        }
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        let heights = LogHeight::ALL.into_iter().zip(HEIGHTS).zip(place.fits);
-                        for (((height, name), draw), fits) in heights.rev() {
-                            let now = height == place.height;
-                            let button = |ui: &mut Ui| {
-                                picture_button(ui, tr(name), draw, [true, false, now])
-                            };
-                            let button = ui.add_enabled_ui(fits, button).inner;
-                            toggled(ui, &button, now);
-                            let none = tr("There is no room for this here.");
-                            let button = button.on_hover_text(tr(name));
-                            if button.on_disabled_hover_text(none).clicked() {
-                                asked = Some(Asked::Height(height));
-                            }
-                        }
-                        let name = tr("Events only");
-                        if slim || ui.available_width() < button_width(ui, name) {
-                            let on = [true, false, self.events_only];
-                            let button = picture_button(ui, name, pictures::events, on);
-                            toggled(ui, &button, self.events_only);
-                            if button.on_hover_text(name).clicked() {
-                                self.events_only ^= true;
-                                self.follow = true;
-                            }
-                        } else {
-                            let check = Check::new(&mut self.events_only, name);
-                            self.follow |= ui.add(check).changed();
-                        }
-                        if slim {
-                            let names = Layout::left_to_right(Align::Center);
-                            ui.with_layout(names, |ui| {
-                                let shown = Columns::new(ui, devices, options);
-                                if !self.events_only {
-                                    shown.headings(ui);
-                                }
-                                columns = Some(shown);
-                            });
-                        }
+                        asked = self.buttons(ui, place, None);
                     });
                 });
             });
+        }
         CentralPanel::default()
             .frame(Frame::new().fill(palette.card).inner_margin(if slim {
-                Margin::symmetric(6, 1)
+                Margin::symmetric(2, 1)
             } else {
                 Margin::same(6)
             }))
             .show(ui, |ui| {
-                let columns = columns.unwrap_or_else(|| {
-                    let columns = Columns::new(ui, devices, options);
-                    if !self.events_only {
-                        columns.headings(ui);
-                    }
-                    columns
-                });
+                let columns = Columns::new(ui, devices, options);
+                if !self.events_only {
+                    columns.headings(ui);
+                }
                 if let Some(chosen) = self.show_lines(ui, &columns, options) {
                     asked = Some(chosen);
                 }
             });
+        asked
+    }
+
+    /// Closes the log, sets its height and leaves out the averages. The buttons are small if they have to be: then
+    /// `side` is their width and height, and all are only drawings.
+    fn buttons(&mut self, ui: &mut Ui, place: &Place, side: Option<f32>) -> Option<Asked> {
+        let press = |ui: &mut Ui, name: &str, draw: Draw, on: bool| match side {
+            Some(side) => small_button(ui, name, draw, on, side),
+            None => picture_button(ui, name, draw, [true, false, on]),
+        };
+        let mut asked = None;
+        let close = press(ui, tr("Close"), pictures::cancel, false);
+        // The window has buttons with the same name.
+        let name = format!("{}: {}", tr("Log"), tr("Close"));
+        ui.ctx()
+            .accesskit_node_builder(close.id, |node| node.set_label(name));
+        if close.clicked() {
+            asked = Some(Asked::Close);
+        }
+        let mut heights = [0, 1, 2];
+        if side.is_none() {
+            // From right to left.
+            heights.reverse();
+        }
+        for at in heights {
+            let (height, name) = LogHeight::ALL[at];
+            let now = height == place.height;
+            let button = |ui: &mut Ui| press(ui, tr(name), HEIGHTS[at], now);
+            let button = ui.add_enabled_ui(place.fits[at], button).inner;
+            toggled(ui, &button, now);
+            let none = tr("There is no room for this here.");
+            if button.on_disabled_hover_text(none).clicked() {
+                asked = Some(Asked::Height(height));
+            }
+        }
+        let name = tr("Events only");
+        if side.is_some() || ui.available_width() < button_width(ui, name) {
+            let button = press(ui, name, pictures::events, self.events_only);
+            toggled(ui, &button, self.events_only);
+            if button.clicked() {
+                self.events_only ^= true;
+                self.follow = true;
+            }
+        } else {
+            let check = Check::new(&mut self.events_only, name);
+            self.follow |= ui.add(check).changed();
+        }
         asked
     }
 
@@ -913,6 +920,11 @@ impl Columns {
             }
             end = next;
             resources.push((place, resource, name, unit, end));
+        }
+        // They share what is left, up to where the scroll bar can be.
+        let left = (ui.available_width() - 12.0 - end).max(0.0) / resources.len().max(1) as f32;
+        for (at, (.., end)) in resources.iter_mut().enumerate() {
+            *end += left * (at + 1) as f32;
         }
         Self {
             font,
@@ -1445,6 +1457,33 @@ mod tests {
                 },
                 test,
             )
+    }
+
+    #[test]
+    fn the_columns_fill_the_width_of_the_log() {
+        let mut test = Test::new();
+        test.see(1, Some(10.0), None);
+        let mut sample = SystemSample::default();
+        sample.cpu.total = Some(10.0);
+        let devices = Devices::new(&test.settings, &sample);
+        for width in [300.0, 400.0, 800.0] {
+            let options = test.options;
+            let devices = devices.clone();
+            let seen = std::rc::Rc::new(std::cell::Cell::new(None));
+            let told = seen.clone();
+            let _harness = egui_kittest::Harness::builder()
+                .with_size(vec2(1_000.0, 100.0))
+                .build_ui(move |ui| {
+                    ui.set_max_width(width);
+                    let ends = Columns::new(ui, &devices, &options).resources;
+                    let ends: Vec<f32> = ends.into_iter().map(|(.., end)| end).collect();
+                    assert!(ends.is_sorted(), "{ends:?}");
+                    told.set(ends.last().copied());
+                });
+            let end = seen.get().expect("a column");
+            // They can fill it to the last 6 points by themselves.
+            assert!((6.0..=12.1).contains(&(width - end)), "{end} of {width}");
+        }
     }
 
     #[test]

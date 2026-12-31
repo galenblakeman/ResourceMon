@@ -893,13 +893,19 @@ pub fn drawn_button(ui: &mut Ui, enabled: bool, name: &str, draw: Draw) -> Respo
 /// A button with a drawing before its text, and with a chevron after it if it opens a menu. Without room, only the
 /// drawing shows. `accent` marks the most important one.
 pub fn picture_button(ui: &mut Ui, name: &str, draw: Draw, options: [bool; 3]) -> Response {
-    draw_picture_button(ui, name, draw, options, None)
+    draw_picture_button(ui, name, draw, options, None, 28.0)
+}
+
+/// A square one with only the drawing, for a place without the height of the usual ones.
+pub fn small_button(ui: &mut Ui, name: &str, draw: Draw, accent: bool, side: f32) -> Response {
+    draw_picture_button(ui, name, draw, [true, false, accent], None, side)
 }
 
 /// The dashboard's Pause view and Resume live share one rocker in Studio 84.
 pub fn pause_button(ui: &mut Ui, name: &str, draw: Draw, paused: bool) -> Response {
     let studio = theme::palette(ui).dashboard_controls == DashboardControls::Studio;
-    draw_picture_button(ui, name, draw, [false; 3], studio.then_some(paused))
+    let rocker = studio.then_some(paused);
+    draw_picture_button(ui, name, draw, [false; 3], rocker, 28.0)
 }
 
 fn draw_picture_button(
@@ -908,20 +914,21 @@ fn draw_picture_button(
     draw: Draw,
     [short, menu, accent]: [bool; 3],
     rocker: Option<bool>,
+    side: f32,
 ) -> Response {
     let palette = theme::palette(ui);
     let font = egui::FontId::proportional(13.0);
     let text = ui
         .painter()
         .layout_no_wrap(name.to_owned(), font, palette.text);
-    let mut width = 28.0;
+    let mut width = side;
     if !short {
         width += text.size().x + 10.0;
     }
     if menu {
         width += 14.0;
     }
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, side), Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
     let (mut fill, mut line, mut ink) = palette.button(ui, &response);
@@ -945,10 +952,11 @@ fn draw_picture_button(
     let icon = pos2(
         rect.left()
             + if helix
+                || side < 28.0
                 || palette.dashboard_controls
                     == DashboardControls::Finish(crate::settings::Theme::Airlock)
             {
-                14.0
+                side / 2.0
             } else {
                 15.0
             },
@@ -976,7 +984,15 @@ fn draw_picture_button(
         );
     }
     if helix {
-        helix_bezel(painter, &palette, icon, fill, &response, accent);
+        helix_bezel(
+            painter,
+            &palette,
+            icon,
+            side / 28.0,
+            fill,
+            &response,
+            accent,
+        );
     }
     draw(painter, icon, ink);
     if !short {
@@ -1451,7 +1467,15 @@ pub fn icon_button(
     let (fill, line, ink) = palette.button(ui, &response);
     let painter = ui.painter();
     if palette.dashboard_controls == DashboardControls::Helix {
-        helix_bezel(painter, &palette, rect.center(), fill, &response, false);
+        helix_bezel(
+            painter,
+            &palette,
+            rect.center(),
+            1.0,
+            fill,
+            &response,
+            false,
+        );
     } else if let DashboardControls::Finish(finish) = palette.dashboard_controls {
         control_finishes::action(painter, &palette, finish, &response, fill, line, true);
     } else {
@@ -1472,6 +1496,7 @@ fn helix_bezel(
     painter: &egui::Painter,
     palette: &theme::Palette,
     center: egui::Pos2,
+    scale: f32,
     fill: Color32,
     response: &Response,
     lit: bool,
@@ -1482,10 +1507,14 @@ fn helix_bezel(
         palette.edge
     };
     let inset = fill.lerp_to_gamma(palette.card, 0.65);
-    painter.circle(center, 12.0, inset, Stroke::new(1.2, rim));
-    painter.circle_stroke(center, 9.8, Stroke::new(0.8, rim.gamma_multiply(0.5)));
+    painter.circle(center, 12.0 * scale, inset, Stroke::new(1.2, rim));
+    painter.circle_stroke(
+        center,
+        9.8 * scale,
+        Stroke::new(0.8, rim.gamma_multiply(0.5)),
+    );
     if response.has_focus() {
-        painter.circle_stroke(center, 13.0, Stroke::new(1.5, palette.text));
+        painter.circle_stroke(center, 13.0 * scale, Stroke::new(1.5, palette.text));
     }
 }
 

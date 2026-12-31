@@ -807,7 +807,7 @@ as on most boards of Gigabyte, are not read. See [ADR 0008](../adr/0008-backgrou
 ## Log beside the dashboard · 30 December 2026
 
 "Log" above the chart opens a log at the right. It has the averages of ten seconds and what happened between them.
-Three buttons at its top make it as high as the gauges, the chart or the window, and its left edge sets the width. Without
+Three buttons in it make it as high as the gauges, the chart or the window, and its left edge sets the width. Without
 room for a height it has the next higher one, and in a window under 880 points there is no log. As high as the window, it is
 below Ask AI while that is open. The [mockup of the places](../design/log-places.html) compares them, and the
 [first mockup](../design/log-panel.html) has two that were not chosen. It keeps 1,000 lines of averages and 5,000 events in memory, so events stay longer. The averages are not

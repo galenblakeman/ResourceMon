@@ -53,7 +53,7 @@ pub enum View {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessQuery {
-    /// Matches part of a name or title, ignoring case, or part of a process ID.
+    /// Matches part of a name or title, ignoring case, or part of a process ID. See [`any_name`] for several.
     pub filter: String,
     pub sort: SortKey,
     pub descending: bool,
@@ -196,7 +196,7 @@ fn ended(processes: &[ProcessSample], query: &ProcessQuery, filter: &str) -> Vec
     let running: HashSet<_> = processes.iter().map(|process| &process.name).collect();
     let pinned = query.pinned.iter();
     let ended = pinned.filter(|name| !running.contains(name));
-    let ended = ended.filter(|name| name.to_lowercase().contains(filter));
+    let ended = ended.filter(|name| any_name(filter, |part| name.to_lowercase().contains(part)));
     let mut ended: Vec<_> = ended.cloned().collect();
     ended.sort();
     ended
@@ -362,13 +362,20 @@ fn matches(process: &ProcessSample, query: &ProcessQuery, filter: &str) -> bool 
     matches_name_or_pid(process, filter)
 }
 
+/// Whether a search is empty or one of its names matches. Commas and bars separate several names.
+pub fn any_name(search: &str, matches: impl Fn(&str) -> bool) -> bool {
+    let names = search.split([',', '|']).map(str::trim);
+    search.trim().is_empty() || names.filter(|name| !name.is_empty()).any(matches)
+}
+
 /// Whether a process matches a trimmed, lowercase name or PID search.
 pub fn matches_name_or_pid(process: &ProcessSample, filter: &str) -> bool {
-    filter.is_empty()
-        || process.name.to_lowercase().contains(filter)
-        || process.title().to_lowercase().contains(filter)
-        || (filter.bytes().all(|byte| byte.is_ascii_digit())
-            && process.key.pid.to_string().contains(filter))
+    any_name(filter, |filter| {
+        process.name.to_lowercase().contains(filter)
+            || process.title().to_lowercase().contains(filter)
+            || (filter.bytes().all(|byte| byte.is_ascii_digit())
+                && process.key.pid.to_string().contains(filter))
+    })
 }
 
 fn missing_last(a: Option<f64>, b: Option<f64>, descending: bool) -> Ordering {
@@ -401,6 +408,38 @@ mod tests {
         assert!(arrange(&[], &query).ended.is_empty(), "not known");
         query.filter = "B.".into();
         assert_eq!(arrange(&processes, &query).ended, ["b.exe".into()]);
+    }
+
+    #[test]
+    fn a_search_can_have_several_names() {
+        let processes = [
+            process(31, "render.exe", None, None),
+            process(42, "chat.exe", None, None),
+            process(53, "other.exe", None, None),
+        ];
+        for (search, found) in [
+            ("", vec![31, 42, 53]),
+            ("Render", vec![31]),
+            ("render,chat", vec![31, 42]),
+            (" render | 53 ", vec![31, 53]),
+            // Still being typed.
+            ("chat, ", vec![42]),
+            ("none,nothing", vec![]),
+        ] {
+            let query = ProcessQuery {
+                filter: search.into(),
+                view: View::Individual,
+                sort: SortKey::Pid,
+                descending: false,
+                ..Default::default()
+            };
+            let shown = arrange(&processes, &query).shown;
+            let shown: Vec<u32> = shown
+                .iter()
+                .map(|row| processes[row.members[0]].key.pid)
+                .collect();
+            assert_eq!(shown, found, "{search:?}");
+        }
     }
 
     fn process(pid: u32, name: &str, cpu: Option<f32>, memory: Option<u64>) -> ProcessSample {

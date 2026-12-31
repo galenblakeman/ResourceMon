@@ -141,7 +141,7 @@ fn permit(from: &Semaphore) -> Result<SemaphorePermit<'_>, String> {
 struct ListProcesses {
     /// cpu (default), memory, gpu, io, network, threads, handles, gpu-memory, name or pid
     sort: Option<String>,
-    /// Part of a name or of a process ID, at most 256 characters
+    /// Parts of names or process IDs, with commas between, at most 256 characters
     filter: Option<String>,
     /// Where to go on, from next_offset
     offset: Option<usize>,
@@ -166,7 +166,7 @@ struct NetworkConnections {
     pid: Option<u32>,
     /// start_token of that process from an earlier answer, to be sure that it is still the same
     start_token: Option<String>,
-    /// Part of a program's name or of a process ID, at most 256 characters
+    /// Parts of program names or process IDs, with commas between, at most 256 characters
     filter: Option<String>,
     /// Where to go on, from next_offset
     offset: Option<usize>,
@@ -191,7 +191,7 @@ struct PortOwner {
 struct ListServices {
     /// cpu (default), memory, io or name
     sort: Option<String>,
-    /// Part of a service name, process name or process ID, at most 256 characters
+    /// Parts of service names, process names or process IDs, with commas between, at most 256 characters
     filter: Option<String>,
     /// Only services in this state, such as running or stopped
     state: Option<String>,
@@ -209,7 +209,7 @@ struct ListServices {
 struct Usage {
     /// cpu-time, io, network, gpu-time, processes or last-active. Default cpu-time
     sort: Option<String>,
-    /// Part of a program name, at most 256 characters
+    /// Parts of program names, with commas between, at most 256 characters
     filter: Option<String>,
     /// Where to go on, from next_offset
     offset: Option<usize>,
@@ -229,7 +229,7 @@ struct UsageHistory {
     end_date: Option<String>,
     /// cpu-time, io, network, gpu-time, processes or last-active. Default cpu-time
     sort: Option<String>,
-    /// Part of a program name, at most 256 characters
+    /// Parts of program names, with commas between, at most 256 characters
     filter: Option<String>,
     /// Where to go on, from next_offset
     offset: Option<usize>,

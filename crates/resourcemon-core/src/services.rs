@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::{ProcessSample, Usage};
+use crate::{ProcessSample, Usage, any_name};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartMode {
@@ -65,16 +65,15 @@ impl Service {
 impl ServiceGroup {
     /// Whether a text, in small letters, is in its names or a process ID.
     pub fn matches(&self, text: &str, processes: &[ProcessSample]) -> bool {
-        let has = |name: &str| name.to_lowercase().contains(text);
-        text.is_empty()
-            || self
-                .services
-                .iter()
-                .any(|service| has(&service.name) || has(&service.title))
-            || self.processes.iter().any(|index| {
-                let process = &processes[*index];
-                has(&process.name) || process.key.pid.to_string().contains(text)
-            })
+        any_name(text, |text| {
+            let has = |name: &str| name.to_lowercase().contains(text);
+            let mut services = self.services.iter();
+            services.any(|service| has(&service.name) || has(&service.title))
+                || self.processes.iter().any(|index| {
+                    let process = &processes[*index];
+                    has(&process.name) || process.key.pid.to_string().contains(text)
+                })
+        })
     }
 }
 

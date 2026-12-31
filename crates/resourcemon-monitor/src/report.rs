@@ -10,8 +10,8 @@ use resourcemon_core::{
     Failure, GROWTH_BYTES, GROWTH_HOURS, GpuSample, Growth, History, NetworkSample, Periods,
     ProbeOutcome, Probes, ProcessKey, ProcessQuery, ProcessSample, Protocol, RUNNING, Service,
     ServiceGroup, Signature, Snapshot, SortKey, StartMode, Startup, StartupApp, SystemInfo,
-    SystemSample, TRAFFIC_SPAN, Traffic, Trend, Usage, UsageTotals, Used, arrange, by_program,
-    compare, disk_use, milliseconds, port_owners, service_groups,
+    SystemSample, TRAFFIC_SPAN, Traffic, Trend, Usage, UsageTotals, Used, any_name, arrange,
+    by_program, compare, disk_use, milliseconds, port_owners, service_groups,
 };
 use resourcemon_storage::{Header, Reader, Recording};
 use serde_json::{Map, Value, json};
@@ -567,7 +567,7 @@ pub fn startup(startup: &Startup, filter: &str, windows_tasks: bool, page: Page)
         .collect();
     apps.retain(|(shown, app)| {
         (windows_tasks || !app.source.is_of_system())
-            && (filter.is_empty() || shown.to_lowercase().contains(&filter))
+            && any_name(&filter, |part| shown.to_lowercase().contains(part))
     });
     let count = |state| apps.iter().filter(|(_, app)| app.enabled == state).count();
     let shown = apps.iter().skip(page.offset).take(page.limit);
@@ -633,7 +633,7 @@ pub fn usage(
     let order = usage_sort(asked.sort)?;
     let filter = asked.filter.trim().to_lowercase();
     let mut programs: Vec<_> = totals.programs.iter().collect();
-    programs.retain(|(name, _)| filter.is_empty() || name.to_lowercase().contains(&filter));
+    programs.retain(|(name, _)| any_name(&filter, |part| name.to_lowercase().contains(part)));
     programs.sort_by(|a, b| order(b.1).total_cmp(&order(a.1)).then_with(|| a.0.cmp(b.0)));
     let page = asked.page;
     let shown = programs.iter().skip(page.offset).take(page.limit);
@@ -702,7 +702,8 @@ pub fn traffic(
         sort.ok_or_else(|| format!("Traffic can be sorted by {}.", TRAFFIC_SORTS.join(", ")))?;
     let filter = asked.filter.trim().to_lowercase();
     let programs = traffic.programs();
-    let programs = programs.filter(|name| name.to_lowercase().contains(&filter));
+    let programs =
+        programs.filter(|name| any_name(&filter, |part| name.to_lowercase().contains(part)));
     let mut programs: Vec<(&Arc<str>, [Option<f64>; 4])> = programs
         .map(|name| {
             let [receive, send, received, sent] = traffic.of(name, Some(processes), until, None);
@@ -750,15 +751,17 @@ pub fn connections(
 ) -> Value {
     let filter = filter.trim().to_lowercase();
     let matches = |program: &Endpoints| {
-        let known = program.name.as_deref();
-        known.is_some_and(|name| name.to_lowercase().contains(&filter))
-            || program
-                .pids
-                .iter()
-                .any(|pid| pid.to_string().contains(&filter))
+        any_name(&filter, |part| {
+            let known = program.name.as_deref();
+            known.is_some_and(|name| name.to_lowercase().contains(part))
+                || program
+                    .pids
+                    .iter()
+                    .any(|pid| pid.to_string().contains(part))
+        })
     };
     let mut programs = by_program(&connections.list, processes);
-    programs.retain(|program| filter.is_empty() || matches(program));
+    programs.retain(matches);
     let shown = programs.iter().skip(page.offset).take(page.limit);
     let shown: Vec<Value> = shown
         .map(|program| self::endpoints(program, endpoints))
@@ -1635,7 +1638,11 @@ pub fn reliability(events: &Events, page: Page) -> Value {
 pub fn crashes(events: &Events, filter: &str, page: Page) -> Value {
     let filter = filter.trim().to_lowercase();
     let mut groups = events.recurring();
-    groups.retain(|group| group.failure.app.to_lowercase().contains(&filter));
+    groups.retain(|group| {
+        any_name(&filter, |part| {
+            group.failure.app.to_lowercase().contains(part)
+        })
+    });
     let shown = groups.iter().skip(page.offset).take(page.limit);
     let shown = shown.map(|group| {
         let mut value = failure(&group.failure);
@@ -2307,6 +2314,7 @@ mod tests {
             "a.exe"
         );
         assert_eq!(ask("io", "b.").unwrap()["matching"], 1);
+        assert_eq!(ask("io", "a.exe, B").unwrap()["matching"], 2);
         assert!(ask("size", "").is_err());
     }
 
